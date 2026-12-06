@@ -148,16 +148,146 @@ html[data-android-app='true'] .lattice-tools-quick-action {
     height: 44px;
 }
 
+/* ---------- 墙面悬浮控件的空闲隐去 ----------
+   空闲时钟在 components/wall/useWallChromeIdle.ts：没有任何按下 / 移动 / 按键 / 滚轮过 3.5 秒后挂 is-idle，
+   任何一次输入都叫醒。左上角返回、右下角工具与定位、展开卡里的播放条都隐去；歌名与歌手留在卡片上。
+   面板开着时时钟不走（WallToolsSurface 传的 enabled），所以这里只需要管按钮本身。 */
+html[data-android-app='true'] .lattice-back {
+    transition: transform 200ms ease, background-color 200ms ease, opacity 260ms ease;
+}
+
+html[data-android-app='true'] .lattice-back.is-idle {
+    opacity: 0;
+    pointer-events: none;
+}
+
+html[data-android-app='true'] .lattice-tools.is-idle:not(.is-open) > :not(.lattice-tools-stack) {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* 展开卡的播放条：Framer 把 opacity 写在行内（入场动画），隐去要压过它。 */
+html[data-android-app='true'] .lattice-poster-controls {
+    transition: opacity 260ms ease;
+}
+
+html[data-android-app='true'] .lattice-poster-controls.is-idle {
+    opacity: 0 !important;
+    pointer-events: none;
+}
+
+/* 定位钮（回到正在播放）：触屏没有悬停可等，Android 下一律整颗常驻、48dp 的点按目标，
+   不用毛玻璃（每颗模糊都是一层合成）。缩放归 Android 的 :active 那一下管（压过组件里的 group-hover / md:）。 */
+html[data-android-app='true'] [data-grid-locate] {
+    width: 48px;
+    height: 48px;
+    margin-right: 0;
+    translate: none;
+    opacity: 1;
+    backdrop-filter: none;
+    background: rgb(14 14 18 / 86%);
+}
+
+html[data-android-app='true'] .lattice-tools.is-daylight [data-grid-locate] {
+    background: rgb(255 255 255 / 92%);
+}
+
+/* ---------- Lattice 展开卡底部的播放条 ----------
+   上游的排法是：播放键贴左、↗ 贴右、中间空着一大段，进度条悬在离底 28px 的地方、右端还短 12px。
+   Android 下改成：进度条贴满卡片底边（整条通栏、方头），上面一行按钮居中成组——播放键是实心主按钮，
+   ↗ 是半透明的次按钮；点一下卡片展开其余几颗（上一首 / 下一首 / 循环 / 收藏）时整组仍居中。
+   触屏没有悬停，按钮一律是「按下去那一下」的反馈（:active），松手即退。 */
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-poster-controls {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    padding: 0 24px 0 28px;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome {
+    width: 100%;
+    gap: 14px;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome-transport {
+    justify-content: center;
+    gap: 10px;
+}
+
+/* 时间读数：收起时不让它占位（否则居中的只有播放键，↗ 被挤到右边）；展开时跟在下一首后面。 */
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome:not(.is-revealed) .lattice-chrome-time {
+    display: none;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome-time {
+    margin-left: 4px;
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+html[data-android-app='true'] .lattice-root .lattice-chrome button {
+    border: 0;
+    border-radius: 999px !important;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    transition: background-color 140ms ease, transform 140ms ease;
+}
+
+html[data-android-app='true'] .lattice-root .lattice-chrome button:active {
+    transform: scale(0.92);
+}
+
+html[data-android-app='true'] .lattice-root .lattice-chrome button.is-active {
+    background: color-mix(in srgb, currentColor 26%, transparent);
+}
+
+/* 播放键：实心的主按钮（图标用卡片底色反白）。 */
+html[data-android-app='true'] .lattice-root .lattice-chrome button.lattice-transport-button,
+html[data-android-app='true'] .lattice-root .lattice-chrome button.lattice-transport-button:active {
+    background: var(--lattice-poster-ink);
+    color: var(--lattice-poster-background);
+}
+
+html[data-android-app='true'] .lattice-root .lattice-chrome .lattice-secondary-action {
+    opacity: 1;
+}
+
+/* 进度条：通栏贴底。轨道的命中区整块放在卡片内（线的上方），不伸到卡片外。 */
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-progress {
+    margin: 0 -24px 0 -28px;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-progress > div > div {
+    height: 4px;
+}
+
+/* 圆钮跟着进度走（ProgressBar 里那颗默认不可见的拇指）：触摸拖动时看得见手指按在哪。
+   它的载体默认与轨道等宽，圆钮中心会从 0 走到轨道宽；收窄 14px 再把圆钮往右挪半个身位，
+   中心就从 7px 走到「轨道宽 - 7px」，与 range 输入的拇指映射一致，圆钮在两端都完整留在卡内。 */
+html[data-android-app='true'] .lattice-progress [data-folium-part='progress.track'] > div:has(> [data-folium-part='progress.thumb']) {
+    right: 14px;
+}
+
+html[data-android-app='true'] .lattice-progress [data-folium-part='progress.thumb'] {
+    width: 14px;
+    height: 14px;
+    margin-left: 7px;
+    opacity: 1;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-progress input[type='range'] {
+    top: 50%;
+    height: 48px;
+    transform: translateY(-100%);
+}
+
 @media (min-width: 641px) {
     /* Compensate for Lattice's 0.64-0.76 tablet camera scale so on-card controls remain >=48dp touch targets. */
     html[data-android-app='true'] .lattice-chrome {
         width: min(100%, 540px);
-        gap: 12px;
     }
 
     html[data-android-app='true'] .lattice-chrome-transport {
         min-height: 60px;
-        gap: 6px;
     }
 
     html[data-android-app='true'] .lattice-chrome button {
@@ -170,12 +300,46 @@ html[data-android-app='true'] .lattice-tools-quick-action {
         height: 24px;
     }
 
-    html[data-android-app='true'] .lattice-progress input[type='range'] {
-        height: 54px;
+    html[data-android-app='true'] .lattice-poster.is-expanded .lattice-poster-copy {
+        bottom: 136px;
+    }
+}
+
+@media (max-width: 640px) {
+    /* 手机：展开卡在 0.52 的相机尺度下约 420px 宽，按钮收到 52px 才排得下整组；时间读数让位给按钮。 */
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-poster-controls {
+        padding: 0 18px 0 20px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome {
+        gap: 12px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome-transport {
+        min-height: 52px;
+        gap: 6px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome button {
+        width: 52px;
+        height: 52px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome button svg {
+        width: 22px;
+        height: 22px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome-time {
+        display: none;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-progress {
+        margin: 0 -18px 0 -20px;
     }
 
     html[data-android-app='true'] .lattice-poster.is-expanded .lattice-poster-copy {
-        bottom: 176px;
+        bottom: 124px;
     }
 }
 
