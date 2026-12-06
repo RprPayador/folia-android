@@ -46,6 +46,16 @@ Outputs:
 
 On Samsung One UI tablets (including Galaxy Tab S8 Ultra / SM-X900, Android 14), if system **Settings → Display → Full screen apps** or **Labs → Landscape view for portrait apps** overrides the app's aspect ratio (e.g. 4:3 or 16:9), Android constrains the WebView viewport to a letterboxed area. Set **Folia** to **Full screen (App default)** for full edge-to-edge split-pane and split-stage rendering across the 14.6-inch display.
 
+## Verification Scope & Known Issues (v0.0.1)
+
+- **Real-device verification**: Verified on **Samsung Galaxy Tab S8 Ultra (SM-X900, Android 14, 120Hz OLED)** in both Landscape (`2960×1848` / `1480×924` dp) and Portrait (`1848×2960` / `924×1480` dp), including live Lattice poster-wall dragging (`dumpsys gfxinfo framestats` raw capture over `45.81s`: `4,751` frames, `103.7` avg frames/s / `105.9 Hz` active Vsync cadence, `13.98%` 120Hz FrameTimeline jank, CPU P50 `15ms` / P95 `26ms` / P99 `34ms`, GPU P50 `7ms` / P95 `14ms` / P99 `17ms`), hardware Back navigation, Split Stage, Fullscreen Lyrics, Android 14 `MediaPlaybackService`, Collected Playlists, Collected Albums, and strictly account-generated Personalized Recommendations (`每日推荐` + personal MGC radars).
+- **Phone verification**: Phone layouts (`390×844` portrait / `844×390` landscape) were verified via Playwright layout checks only; no physical Android phone verification was performed for v0.0.1.
+- **Typography note**: Android library and player body/control typography uses `>= 12px`; upstream Lattice poster index badges and compact wall tool panel hints/kbd labels intentionally retain `11px` / `10px`.
+- **Known P2 issues (deferred out of v0.0.1)**:
+  1. Upstream NetEase payload field changes on other accounts could potentially let an official editorial playlist pass the MGC semantic filter if NetEase reuses MGC markers.
+  2. Depending on list height and scroll position, the floating mini-player bar at the bottom of Home can partially overlap the final visible row until scrolled into the bottom spacer.
+  3. Quarantined pre-`75fe6b391` legacy screen recordings have differing capture resolutions and are excluded from current HEAD evidence.
+
 ## License & Attribution
 
 Folia Android preserves the original Git history, attribution, and **GNU Affero General Public License v3.0 (AGPL-3.0)** from [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major). See [LICENSE](../LICENSE).
