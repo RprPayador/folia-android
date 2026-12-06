@@ -103,7 +103,9 @@
     cursor: pointer;
 }
 
-.lattice-back.lattice-sections-pill:hover { transform: scale(1.02); }
+@media (hover: hover) {
+    .lattice-back.lattice-sections-pill:hover { transform: scale(1.02); }
+}
 .lattice-back.lattice-sections-pill:active { transform: scale(0.98); }
 
 .lattice-sections-name {
@@ -168,10 +170,21 @@
     white-space: nowrap;
 }
 
-.lattice-sections-list button:hover,
 .lattice-sections-list button:focus-visible {
     outline: none;
     background: color-mix(in srgb, var(--lattice-poster-ink) 10%, transparent);
+}
+
+.lattice-sections-list button:active {
+    outline: none;
+    background: color-mix(in srgb, var(--lattice-poster-ink) 10%, transparent);
+}
+
+@media (hover: hover) {
+    .lattice-sections-list button:hover {
+        outline: none;
+        background: color-mix(in srgb, var(--lattice-poster-ink) 10%, transparent);
+    }
 }
 
 .lattice-sections-list button.is-current { color: var(--text-accent, var(--lattice-poster-ink)); }

@@ -12,6 +12,7 @@ import { WallToolsQuickRow, WallToolsRow, type WallToolsEntry, type WallToolsQui
 import { useWallToolsCommonActions } from './useWallToolsCommonActions';
 import { WallToolsQueueIsland } from './WallToolsQueueIsland';
 import { useWallToolsHost } from './wallToolsHost';
+import { useWallChromeIdle } from './useWallChromeIdle';
 import './WallToolsButton.css';
 
 // src/components/wall/WallToolsButton.tsx
@@ -94,6 +95,8 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
     const handleToggleLatticePosterTint = useLatticeSettingsStore(state => state.handleToggleLatticePosterTint);
     const isWideLayout = useMediaQuery('(min-width: 640px)');
     const bottomPx = usePlayerBottomBarBottomPx(isWideLayout ? 24 : 16);
+    // 空闲时钟：面板开着时不停（面板正被操作）；空闲后挂 is-idle，Android 壳下由样式把按钮与上方的定位钮一起隐去。
+    const isIdle = useWallChromeIdle(!isOpen);
     // 紧凑档（窗口窄于 960，progress-bar v3）：按钮挂到进度条胶囊的右端（bottomDock.css 平移根节点，面板与浮岛跟着走），
     // 上方那颗定位按钮不画，定位改由胶囊左端的封面按（Lattice / bravais 把定位动作登记进 useBottomDockStore）。
     const isDocked = useIsDockCompactWithCapsule();
@@ -175,7 +178,7 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
         <motion.div
             ref={rootRef}
             style={{ bottom: bottomPx, '--wall-tools-bottom': bottomVar } as unknown as MotionStyle}
-            className={`lattice-tools group dock-companion dock-companion--wall-tools ${isDocked ? 'is-docked' : ''} ${above && !isDocked ? 'has-above' : ''} ${isDaylight ? 'is-daylight' : ''}`}
+            className={`lattice-tools group dock-companion dock-companion--wall-tools ${isDocked ? 'is-docked' : ''} ${above && !isDocked ? 'has-above' : ''} ${isDaylight ? 'is-daylight' : ''} ${isOpen ? 'is-open' : ''} ${isIdle ? 'is-idle' : ''}`}
             // 挂在胶囊上时鼠标停在这里胶囊也算悬停；只认鼠标和笔，手指点完补发的 mouseenter 不算。
             onPointerEnter={(event) => { if (isDocked && event.pointerType !== 'touch') holdCompanionHover(); }}
             onPointerLeave={(event) => { if (event.pointerType !== 'touch') releaseCompanionHover(); }}

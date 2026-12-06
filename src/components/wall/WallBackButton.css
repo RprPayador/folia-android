@@ -25,7 +25,10 @@
 }
 
 .lattice-root.is-daylight .lattice-back { background: rgb(0 0 0 / 5%); }
-.lattice-back:hover { transform: scale(1.05); }
+/* 悬停放大只给有悬停的设备：触屏上 :hover 会粘在最后点过的按钮上（一直大一号）。 */
+@media (hover: hover) {
+    .lattice-back:hover { transform: scale(1.05); }
+}
 .lattice-back:active { transform: scale(0.95); }
 
 /* 隐藏式：出现 / 消失与播放页那颗相同（0.2s 淡入、略缩小并左移 6px）。隐藏时不接指针，热区判定在组件里。 */

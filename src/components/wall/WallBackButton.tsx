@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
+import { useWallChromeIdle } from './useWallChromeIdle';
 import './WallBackButton.css';
 
 // src/components/wall/WallBackButton.tsx
@@ -49,7 +50,9 @@ type WallBackButtonProps = {
 
 export default function WallBackButton({ label, onBack, concealed = false }: WallBackButtonProps) {
     const revealed = useCornerReveal(concealed);
-    const className = concealed ? `lattice-back is-concealed${revealed ? ' is-revealed' : ''}` : 'lattice-back';
+    // 空闲时挂 is-idle：Android 壳下由样式隐去（android.css），桌面端不受影响。
+    const isIdle = useWallChromeIdle();
+    const className = `lattice-back${concealed ? ' is-concealed' : ''}${revealed ? ' is-revealed' : ''}${isIdle ? ' is-idle' : ''}`;
     return (
         <button type="button" className={className} onClick={onBack} aria-label={label} title={label}>
             <ChevronLeft size={20} />

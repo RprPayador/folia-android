@@ -110,8 +110,15 @@
     top: 16px;
 }
 
-.lattice-root.has-poster-tint .lattice-poster:is(.is-kind-playlist, .is-kind-mix):not(.is-expanded, .is-focused, :hover, :focus-visible)::before {
+.lattice-root.has-poster-tint .lattice-poster:is(.is-kind-playlist, .is-kind-mix):not(.is-expanded, .is-focused, :focus-visible)::before {
     opacity: calc(1 - var(--lattice-poster-tint-effective-opacity));
+}
+
+/* 悬停那一条只给有悬停的设备（触屏的 :hover 会粘住）。 */
+@media (hover: hover) {
+    .lattice-root.has-poster-tint .lattice-poster:is(.is-kind-playlist, .is-kind-mix):not(.is-expanded, .is-focused, :focus-visible):hover::before {
+        opacity: 1;
+    }
 }
 
 .lattice-root.is-lights-out .lattice-poster:is(.is-kind-playlist, .is-kind-mix):not(.is-expanded)::before {
@@ -269,7 +276,11 @@
     transition: background-color 0.14s ease;
 }
 
-.lattice-quick-button:hover { background: rgb(var(--lattice-shade-rgb) / 82%); }
+@media (hover: hover) {
+    .lattice-quick-button:hover { background: rgb(var(--lattice-shade-rgb) / 82%); }
+}
+/* 触屏没有悬停：按下去的那一下给同样的底，松手即退。 */
+.lattice-quick-button:active { background: rgb(var(--lattice-shade-rgb) / 82%); }
 .lattice-quick-button:focus-visible { outline: 2px solid var(--text-accent, currentColor); outline-offset: 1px; }
 .lattice-quick-button svg { width: 15px; height: 15px; }
 .lattice-poster.is-expanded .lattice-quick-button { width: 40px; height: 40px; }

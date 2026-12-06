@@ -134,9 +134,12 @@
     transition: box-shadow 300ms ease;
 }
 
-.lattice-poster:hover {
-    z-index: 3;
-    filter: saturate(1.08) brightness(1.05);
+/* 悬停只给有悬停的设备：触屏上 :hover 会粘在最后点过的那张海报上（一直亮着），所以放进 hover: hover。 */
+@media (hover: hover) {
+    .lattice-poster:hover {
+        z-index: 3;
+        filter: saturate(1.08) brightness(1.05);
+    }
 }
 
 /* Keyboard focus. The ring is drawn with box-shadow rather than outline so it follows the
@@ -231,9 +234,15 @@
 
 .lattice-poster.is-current .lattice-poster-tint,
 .lattice-poster.is-focused .lattice-poster-tint,
-.lattice-poster:hover .lattice-poster-tint,
+.lattice-poster.is-expanded .lattice-poster-tint,
 .lattice-poster:focus-visible .lattice-poster-tint {
     opacity: 0;
+}
+
+@media (hover: hover) {
+    .lattice-poster:hover .lattice-poster-tint {
+        opacity: 0;
+    }
 }
 
 .lattice-poster.is-expanded {
