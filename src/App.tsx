@@ -1461,7 +1461,7 @@ export default function App() {
                 useSettingsModalStore.getState().closeSettings();
                 return true;
             }
-            return useAndroidUiStore.getState().closeTopOverlay();
+            return useAndroidUiStore.getState().closeTopOverlay(currentView);
         },
         onPlay: () => mediaSessionPlayRef.current(),
         onPause: () => mediaSessionPauseRef.current(),

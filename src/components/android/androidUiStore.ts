@@ -26,7 +26,7 @@ interface AndroidUiState {
     setStylePickerOpen: (open: boolean) => void;
     setQualityPickerOpen: (open: boolean) => void;
     setKeepScreenOn: (enabled: boolean) => void;
-    closeTopOverlay: () => boolean;
+    closeTopOverlay: (currentView?: 'home' | 'player' | 'lattice') => boolean;
 }
 
 export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
@@ -51,7 +51,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     setStylePickerOpen: isStylePickerOpen => set({ isStylePickerOpen }),
     setQualityPickerOpen: isQualityPickerOpen => set({ isQualityPickerOpen }),
     setKeepScreenOn: keepScreenOn => set({ keepScreenOn }),
-    closeTopOverlay: () => {
+    closeTopOverlay: (currentView = 'home') => {
         const state = get();
         if (state.isCookieDialogOpen) {
             set({ isCookieDialogOpen: false });
@@ -69,7 +69,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
             set({ isQueueSheetOpen: false });
             return true;
         }
-        if (state.selectedCollection) {
+        if (currentView === 'home' && state.selectedCollection) {
             set({ selectedCollection: null });
             return true;
         }
