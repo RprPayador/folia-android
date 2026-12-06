@@ -59,6 +59,85 @@ html[data-android-player-hud='active'] [data-testid='floating-player-controls'] 
     pointer-events: none !important;
 }
 
+/* Android touch, safe-area, and mobile GPU adaptation for the authentic upstream Lattice poster wall. */
+html[data-android-app='true'] .lattice-root::after {
+    display: none;
+}
+
+html[data-android-app='true'] .lattice-back {
+    top: calc(var(--folia-safe-top) + 14px);
+    left: calc(var(--folia-safe-left) + 16px);
+    width: 48px;
+    height: 48px;
+    background: rgb(14 14 18 / 86%);
+    border: 1px solid rgb(255 255 255 / 14%);
+    backdrop-filter: none;
+}
+
+html[data-android-app='true'] .lattice-root.is-daylight .lattice-back {
+    background: rgb(255 255 255 / 90%);
+    border-color: rgb(0 0 0 / 12%);
+}
+
+html[data-android-app='true'] .lattice-refresh {
+    left: calc(var(--folia-safe-left) + 74px);
+}
+
+html[data-android-app='true'] .lattice-tools {
+    --wall-tools-top-reserve: calc(var(--folia-safe-top) + 20px);
+    right: calc(var(--folia-safe-right) + 16px);
+    bottom: calc(var(--folia-safe-bottom) + 16px);
+}
+
+html[data-android-app='true'] .lattice-tools-panel {
+    background: rgb(14 14 18 / 94%);
+    backdrop-filter: none;
+}
+
+html[data-android-app='true'] .lattice-tools.is-daylight .lattice-tools-panel {
+    background: rgb(250 250 252 / 96%);
+}
+
+html[data-android-app='true'] .lattice-tools-action {
+    min-height: 44px;
+    font-size: 14px;
+}
+
+html[data-android-app='true'] .lattice-tools-quick-action {
+    height: 44px;
+}
+
+@media (min-width: 641px) {
+    /* Compensate for Lattice's 0.64-0.76 tablet camera scale so on-card controls remain >=48dp touch targets. */
+    html[data-android-app='true'] .lattice-chrome {
+        width: min(100%, 540px);
+        gap: 12px;
+    }
+
+    html[data-android-app='true'] .lattice-chrome-transport {
+        min-height: 60px;
+        gap: 6px;
+    }
+
+    html[data-android-app='true'] .lattice-chrome button {
+        width: 60px;
+        height: 60px;
+    }
+
+    html[data-android-app='true'] .lattice-chrome button svg {
+        width: 24px;
+        height: 24px;
+    }
+
+    html[data-android-app='true'] .lattice-progress input[type='range'] {
+        height: 54px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded .lattice-poster-copy {
+        bottom: 176px;
+    }
+}
+
 /* Ambient artwork glow animates opacity only (no per-frame blur filter or scale repaints). */
 @keyframes android-halo-opacity {
     0%, 100% {

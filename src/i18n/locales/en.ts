@@ -7611,7 +7611,7 @@ export default {
     "subtitle": {
       "playlists": "Created and collected playlists",
       "albums": "Your subscribed albums",
-      "recommended": "Personalized recommended playlists"
+      "recommended": "Daily mixes & personal radar playlists made for your account"
     },
     "actions": {
       "refresh": "Refresh",
@@ -7643,7 +7643,7 @@ export default {
       "signInHint": "Use QR scan or paste a session cookie to load collected playlists, albums, and personalized recommendations.",
       "playlists": "No collected playlists yet",
       "albums": "No collected albums yet",
-      "recommended": "No recommendations available right now",
+      "recommended": "No account-specific recommendations available right now",
       "tracks": "No tracks found in this collection",
       "selectCollection": "Choose a playlist or album to inspect its tracks"
     },

@@ -117,7 +117,14 @@ class NeteaseBridgeLiveSmokeTest {
         assertEquals(200, albumJson.optInt("code"))
         val albums = albumJson.optJSONArray("data")
 
-        // 4. Personalized daily recommended playlists (/recommend/resource)
+        // 4. Personalized daily songs (/recommend/songs), personal radar (/recommend/resource), & MGC radar block (/homepage/block/page)
+        val dailySongsRes = bridge.handleRequest("/recommend/songs", "cookie=$encodedCookie")
+        assertEquals(200, dailySongsRes.statusCode)
+        val dailySongsJson = parseJsonObjectLenient(dailySongsRes.bodyJson)
+        assertEquals(200, dailySongsJson.optInt("code"))
+        val dailySongs = dailySongsJson.optJSONObject("data")?.optJSONArray("dailySongs")
+        assertTrue("Expected daily recommended songs for signed-in account", dailySongs != null && dailySongs.length() > 0)
+
         // NetEase's upstream payload occasionally emits duplicate keys (e.g. "creator") which JS JSON.parse accepts.
         val rcmdRes = bridge.handleRequest("/recommend/resource", "cookie=$encodedCookie")
         assertEquals(200, rcmdRes.statusCode)
@@ -125,6 +132,22 @@ class NeteaseBridgeLiveSmokeTest {
         assertEquals(200, rcmdJson.optInt("code"))
         val rcmdList = rcmdJson.optJSONArray("recommend")
         assertTrue("Expected daily recommended playlists", rcmdList != null && rcmdList.length() > 0)
+
+        val blocksRes = bridge.handleRequest("/homepage/block/page", "refresh=true&cookie=$encodedCookie")
+        assertEquals(200, blocksRes.statusCode)
+        val blocksJson = parseJsonObjectLenient(blocksRes.bodyJson)
+        assertEquals(200, blocksJson.optInt("code"))
+        val blocks = blocksJson.optJSONObject("data")?.optJSONArray("blocks")
+        var mgcRadarCount = 0
+        if (blocks != null) {
+            for (i in 0 until blocks.length()) {
+                val block = blocks.optJSONObject(i)
+                if (block?.optString("blockCode") == "HOMEPAGE_BLOCK_MGC_PLAYLIST") {
+                    mgcRadarCount = block.optJSONArray("creatives")?.length() ?: 0
+                }
+            }
+        }
+        assertTrue("Expected HOMEPAGE_BLOCK_MGC_PLAYLIST personal radar creatives", mgcRadarCount > 0)
 
         // 5. Track playback URL via XEAPI (/song/url/v1) from user's first playlist
         val plId = userPlaylists.getJSONObject(0).getLong("id")
@@ -156,7 +179,8 @@ class NeteaseBridgeLiveSmokeTest {
         println(
             "[LiveSmoke] Signed-in account OK: uid=$uid, playlists=${userPlaylists.length()}, " +
                 "albums=${albums?.length() ?: 0} (sampleAlbumTracks=$albumTrackCount), " +
-                "dailyRecommended=${rcmdList?.length() ?: 0}, playableUrl=$playableUrlFound"
+                "dailySongs=${dailySongs?.length() ?: 0}, dailyRecommended=${rcmdList?.length() ?: 0}, " +
+                "mgcRadar=$mgcRadarCount, playableUrl=$playableUrlFound"
         )
     }
 

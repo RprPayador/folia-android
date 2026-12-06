@@ -7609,7 +7609,7 @@ export default {
     "subtitle": {
       "playlists": "已创建与收藏的歌单",
       "albums": "已收藏的专辑与唱片",
-      "recommended": "根据听歌口味个性化推荐的歌单"
+      "recommended": "为你账号专属生成的每日推荐与雷达歌单"
     },
     "actions": {
       "refresh": "刷新",
@@ -7641,7 +7641,7 @@ export default {
       "signInHint": "支持扫码登录或粘贴账号 Cookie，自动加载收藏歌单、收藏专辑与个性化推荐歌单。",
       "playlists": "暂无收藏歌单",
       "albums": "暂无收藏专辑",
-      "recommended": "暂无推荐歌单，请稍后刷新重试",
+      "recommended": "暂无账号专属推荐歌单，请稍后刷新重试",
       "tracks": "该列表暂无可播放曲目",
       "selectCollection": "选择一个歌单或专辑查看曲目"
     },

@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     Disc3,
+    Grid3x3,
     KeyRound,
+    LayoutGrid,
     ListMusic,
     Loader2,
     LogIn,
@@ -42,6 +44,7 @@ interface AndroidHomeSurfaceProps {
     onPlaySong: (song: SongResult, playlistCtx?: SongResult[]) => void;
     onTogglePlayback?: () => void;
     onBackToPlayer: () => void;
+    onOpenLattice?: () => void;
     onRefreshUser: () => void;
     onOpenSettings?: (initialTab?: 'help' | 'options') => void;
 }
@@ -84,6 +87,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     onPlaySong,
     onTogglePlayback,
     onBackToPlayer,
+    onOpenLattice,
     onRefreshUser,
     onOpenSettings,
 }) => {
@@ -98,6 +102,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const setSelectedCollection = useAndroidUiStore(state => state.setSelectedCollection);
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
     const setCookieDialogOpen = useAndroidUiStore(state => state.setCookieDialogOpen);
+    const setUseClassicGrid = useAndroidUiStore(state => state.setUseClassicGrid);
 
     const { providers, activeProviderId } = useLibraryAccountProviders(account);
     const activeProvider = providers.find(row => row.providerId === activeProviderId) ?? providers.at(0);
@@ -116,23 +121,20 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const feedOwner = useMemo(() => (
         effectiveUser
             ? { providerId, userId: effectiveUser.id }
-            : { providerId, userId: 'guest' }
+            : null
     ), [effectiveUser, providerId]);
 
     useEffect(() => {
-        if (effectiveUser) {
-            homeResources.favoriteAlbums.setOwner({ providerId, userId: effectiveUser.id });
-        } else {
-            homeResources.favoriteAlbums.setOwner(null);
-        }
-    }, [effectiveUser, homeResources.favoriteAlbums, providerId]);
+        homeResources.favoriteAlbums.setOwner(feedOwner);
+    }, [feedOwner, homeResources.favoriteAlbums]);
 
     useEffect(() => {
         homeResources.radioFeed.setOwner(feedOwner);
     }, [feedOwner, homeResources.radioFeed]);
 
     useEffect(() => {
-        if (activeTab === 'albums' && effectiveUser) {
+        if (!effectiveUser) return;
+        if (activeTab === 'albums') {
             void homeResources.favoriteAlbums.ensure();
         } else if (activeTab === 'recommended') {
             void homeResources.radioFeed.ensure();
@@ -144,7 +146,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             onRefreshUser();
         } else if (activeTab === 'albums' && effectiveUser) {
             void homeResources.favoriteAlbums.reload();
-        } else if (activeTab === 'recommended') {
+        } else if (activeTab === 'recommended' && effectiveUser) {
             void homeResources.radioFeed.reload();
         }
     };
@@ -152,13 +154,28 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const items: ProviderCollection[] = useMemo(() => {
         if (activeTab === 'playlists') return effectivePlaylists;
         if (activeTab === 'albums') return albumsSnap.data;
-        return radioSnap.data?.recommended ?? [];
-    }, [activeTab, albumsSnap.data, effectivePlaylists, radioSnap.data]);
+        const radio = radioSnap.data;
+        if (!radio) return [];
+        const personalList: ProviderCollection[] = [];
+        if (radio.supportsDailySongs !== false && radio.dailyCount > 0) {
+            personalList.push({
+                id: 'daily_recommendations',
+                providerId,
+                name: t('home.dailyRecommendations'),
+                type: 'daily_recommendations',
+                ...(radio.dailyCoverUrl ? { coverUrl: radio.dailyCoverUrl } : {}),
+                description: t('home.dailyRecommendationsDescription'),
+                trackCount: radio.dailyCount,
+            });
+        }
+        personalList.push(...radio.recommended);
+        return personalList;
+    }, [activeTab, albumsSnap.data, effectivePlaylists, providerId, radioSnap.data, t]);
 
     const isLoading = (activeTab === 'albums' && albumsSnap.status === 'loading')
         || (activeTab === 'recommended' && radioSnap.status === 'loading');
 
-    const needsSignInForTab = !effectiveUser && (activeTab === 'playlists' || activeTab === 'albums');
+    const needsSignInForTab = !effectiveUser;
     const useSplitPane = viewport.profile === 'tablet-landscape';
     // Tablets (both landscape and portrait) and landscape phones use a left rail; portrait phones use bottom nav.
     const useLeftRail = viewport.isTablet || viewport.isLandscape;
@@ -270,6 +287,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     const coverSrc = collection.coverUrl ? getSizedCoverUrl(collection.coverUrl, cardCoverSize) : '';
                     const creatorLabel = collection.artists?.map(artist => artist.name).filter(Boolean).join(', ')
                         || collection.creator?.nickname
+                        || collection.description
                         || '';
                     return (
                         <button
@@ -356,6 +374,18 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         </div>
                     </div>
                 </button>
+                {onOpenLattice && (
+                    <button
+                        type="button"
+                        onClick={onOpenLattice}
+                        data-testid="android-mini-lattice-btn"
+                        aria-label={t('home.lattice')}
+                        title={t('home.lattice')}
+                        className={`android-touch-target flex items-center justify-center rounded-full border transition-transform active:scale-95 ${cardTheme}`}
+                    >
+                        <LayoutGrid size={19} />
+                    </button>
+                )}
                 {onTogglePlayback && (
                     <button
                         type="button"
@@ -411,10 +441,33 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     </button>
                                 );
                             })}
+                            {onOpenLattice && (
+                                <button
+                                    type="button"
+                                    data-testid="android-open-lattice-btn"
+                                    onClick={onOpenLattice}
+                                    title={t('home.lattice')}
+                                    aria-label={t('home.lattice')}
+                                    className={`android-touch-target mt-1 flex w-16 flex-col items-center justify-center gap-1 rounded-2xl border py-2.5 text-xs transition-transform active:scale-95 ${cardTheme}`}
+                                >
+                                    <LayoutGrid size={21} />
+                                    <span className="max-w-full truncate px-1">{t('home.lattice')}</span>
+                                </button>
+                            )}
                         </nav>
                     </div>
 
                     <div className="flex flex-col items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setUseClassicGrid(true)}
+                            data-testid="android-classic-grid-btn"
+                            title={t('android.actions.classicGrid')}
+                            aria-label={t('android.actions.classicGrid')}
+                            className={`android-touch-target flex items-center justify-center rounded-2xl ${subtleText}`}
+                        >
+                            <Grid3x3 size={20} />
+                        </button>
                         <button
                             type="button"
                             onClick={event => openLoginWindow(providerId, event.currentTarget)}
@@ -484,6 +537,19 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         </div>
 
                         <div className="flex shrink-0 items-center gap-2">
+                            {onOpenLattice && (
+                                <button
+                                    type="button"
+                                    onClick={onOpenLattice}
+                                    data-testid="android-header-lattice-btn"
+                                    aria-label={t('home.lattice')}
+                                    title={t('home.lattice')}
+                                    className={`android-touch-target hidden items-center gap-1.5 rounded-full border px-4 text-sm font-semibold transition-transform active:scale-95 sm:inline-flex ${cardTheme}`}
+                                >
+                                    <LayoutGrid size={18} />
+                                    <span>{t('home.lattice')}</span>
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 onClick={handleRefresh}
@@ -593,10 +659,22 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 }`}
                             >
                                 {item.icon}
-                                <span>{item.label}</span>
+                                <span className="truncate">{item.label}</span>
                             </button>
                         );
                     })}
+                    {onOpenLattice && (
+                        <button
+                            type="button"
+                            data-testid="android-open-lattice-btn"
+                            onClick={onOpenLattice}
+                            aria-label={t('home.lattice')}
+                            className={`android-touch-target flex flex-1 flex-col items-center justify-center gap-1 rounded-2xl py-1.5 text-xs transition-colors ${subtleText}`}
+                        >
+                            <LayoutGrid size={21} />
+                            <span className="truncate">{t('home.lattice')}</span>
+                        </button>
+                    )}
                 </nav>
             )}
 

@@ -61,6 +61,7 @@ const Home: React.FC<AppHomeProps> = ({ model, isHomeFullyHidden, isInteractive 
                             onPlaySong={model.surfaceProps.onPlaySong}
                             onTogglePlayback={model.surfaceProps.onTogglePlayback}
                             onBackToPlayer={model.surfaceProps.onBackToPlayer}
+                            onOpenLattice={model.surfaceProps.onOpenLattice}
                             onRefreshUser={model.surfaceProps.onRefreshUser}
                             onOpenSettings={model.surfaceProps.onOpenSettings}
                         />
@@ -84,8 +85,12 @@ const Home: React.FC<AppHomeProps> = ({ model, isHomeFullyHidden, isInteractive 
                 <button
                     type="button"
                     onClick={() => setUseClassicGrid(false)}
-                    className="fixed right-4 z-[95] rounded-full border border-white/15 bg-zinc-900/85 px-4 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-md"
-                    style={{ top: 'calc(var(--folia-safe-top, 0px) + 12px)' }}
+                    data-testid="android-touch-library-return"
+                    className="android-touch-target fixed right-4 z-[95] inline-flex items-center rounded-full border border-white/15 bg-zinc-900/95 px-4 text-sm font-semibold text-white shadow-xl"
+                    style={{
+                        top: 'calc(var(--folia-safe-top, 0px) + 12px)',
+                        right: 'calc(var(--folia-safe-right, 0px) + 16px)',
+                    }}
                 >
                     {t('android.actions.touchLibrary')}
                 </button>

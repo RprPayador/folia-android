@@ -7,12 +7,13 @@ Folia Android is a GNU AGPLv3 derivative build of [chthollyphile/folia-major](ht
 - **Bundled source**: NetEase Cloud Music (`FOLIA_BUNDLED_SOURCES=netease`), scoped strictly to:
   1. **收藏歌单** (Collected & created playlists, including Liked Songs)
   2. **收藏专辑** (Collected/subscribed albums)
-  3. **个性化推荐歌单** (Personalized recommended playlists, combining logged-in daily playlist recommendations and personalized discovery playlists)
+  3. **个性化推荐歌单** (Strictly account-generated personalized playlists — **每日推荐 (Daily Mix)** via `/recommend/songs` and official personal **雷达歌单 / 私人雷达** filtered by NetEase MGC data semantics from `/recommend/resource` and `HOMEPAGE_BLOCK_MGC_PLAYLIST`; generic discovery/UGC/hot/chart feeds are excluded)
 - **Self-contained Android bridge**: No external NetEase API server is required. Same-origin requests to `/__folia_source_api/netease/*` are intercepted inside `FoliaBridgeWebViewClient` and served directly by the embedded Kotlin `NeteaseBridge` (WEAPI / EAPI / XEAPI with pure RFC 7748 X25519).
 - **Authentication**: Supports both QR code sign-in and single-device Cookie sign-in (verified live before saving; credentials are never logged or committed).
 - **Background playback & media controls**: Android 14 Foreground Service (`MediaPlaybackService`, `foregroundServiceType="mediaPlayback"`) with `MediaSessionCompat`, lockscreen artwork & seek controls, `AudioFocus` + noisy-audio pause handling, and partial `WakeLock`/`WifiLock` while playing. Heavy lyric animations automatically pause while the app is backgrounded or the screen is off.
-- **Adaptive layouts & Player styles**:
-  - **Tab S8 Ultra Landscape**: Slim navigation rail, 4–6 column adaptive cover grid, side-by-side split playlist/album track detail pane, and toggleable **Split Stage (双栏舞台)** player alongside Folia's **Fullscreen Lyrics (全屏歌词)** mode.
+- **Adaptive layouts, Lattice Poster Wall & Player styles**:
+  - **Upstream Lattice (队列拼贴)**: First-class 1-tap reachable and toggleable from both Library and Player (`Home ↔ Player ↔ Lattice`), preserving the authentic centered expanded playing card with live animated lyrics/translations/controls surrounded by the full queue poster wall, adapted for touch targets, hardware Back, Android safe areas, orientation re-centering, and mobile GPU pacing.
+  - **Tab S8 Ultra Landscape**: Slim navigation rail, 4–6 column adaptive cover grid, side-by-side split playlist/album track detail pane, optional Classic 3D Grid toggle, and toggleable **Split Stage (双栏舞台)** player alongside Folia's **Fullscreen Lyrics (全屏歌词)** mode.
   - **Tab S8 Ultra Portrait & Phones (Portrait / Landscape)**: Safe-area aware edge-to-edge layout, bottom bar or compact rail navigation, touch-first HUD with auto-hide, quick lyric style switcher, audio quality picker, and queue drawer.
 
 ## Building Reproducible APK & AAB

@@ -112,6 +112,8 @@ export default function PosterWall({
     // Nothing is drawn until the field reports its size: the seeded camera and the default
     // viewport would otherwise place the entering wave, and the playing song, off centre.
     const [measured, setMeasured] = useState(false);
+    const measuredRef = useRef(false);
+    const activeRectRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
     // A wall come back to from a collection's page (`startTileId`) stands as it was left from
     // its first frame, for that page's cover flies back to the tile: no opening wave, nothing
     // drawn until the camera is on the tile and the tile is grown (`opened`), and the posters
@@ -170,10 +172,24 @@ export default function PosterWall({
         const container = containerRef.current;
         if (!container) return;
         const observer = new ResizeObserver(([entry]) => {
-            viewportRef.current = { width: entry.contentRect.width, height: entry.contentRect.height };
-            const scale = getScale(entry.contentRect.width);
-            applyCamera({ ...cameraRef.current, scale }, true);
+            const prev = viewportRef.current;
+            const nextWidth = entry.contentRect.width;
+            const nextHeight = entry.contentRect.height;
+            const sizeChanged = Math.abs(prev.width - nextWidth) > 2 || Math.abs(prev.height - nextHeight) > 2;
+            viewportRef.current = { width: nextWidth, height: nextHeight };
+            const scale = getScale(nextWidth);
+            const activeRect = activeRectRef.current;
+            if (measuredRef.current && sizeChanged && activeRect) {
+                applyCamera({
+                    x: nextWidth / 2 - (activeRect.x + activeRect.width / 2) * scale,
+                    y: nextHeight / 2 - (activeRect.y + activeRect.height / 2) * scale,
+                    scale,
+                }, true);
+            } else {
+                applyCamera({ ...cameraRef.current, scale }, true);
+            }
             setCameraScale(previous => previous === scale ? previous : scale);
+            measuredRef.current = true;
             setMeasured(true);
         });
         observer.observe(container);
@@ -302,6 +318,7 @@ export default function PosterWall({
     // ends there. Nothing while the card is out of the window (the listener looks elsewhere), for
     // a card that keeps its place, when another card is grown, or while none is.
     const grownRect = activePoster ? layout.get(activePoster.instance.instanceId) ?? activePoster.instance : null;
+    activeRectRef.current = grownRect;
     const grownId = activePoster?.tile.id ?? null;
     const seatedRef = useRef({ tiles, id: grownId, rect: grownRect });
     useLayoutEffect(() => {

@@ -23,6 +23,7 @@ export interface UseAndroidNativeBridgeOptions {
     currentView: 'home' | 'player' | 'lattice';
     isDaylight: boolean;
     onNavigateHome: () => void;
+    onNavigateBackFromLattice?: () => void;
     onCloseOverlay: () => boolean;
     onPlay: () => Promise<void> | void;
     onPause: () => void;
@@ -43,6 +44,7 @@ export const useAndroidNativeBridge = ({
     currentView,
     isDaylight,
     onNavigateHome,
+    onNavigateBackFromLattice,
     onCloseOverlay,
     onPlay,
     onPause,
@@ -52,6 +54,7 @@ export const useAndroidNativeBridge = ({
 }: UseAndroidNativeBridgeOptions) => {
     const callbacksRef = useRef({
         onNavigateHome,
+        onNavigateBackFromLattice,
         onCloseOverlay,
         onPlay,
         onPause,
@@ -62,6 +65,7 @@ export const useAndroidNativeBridge = ({
     });
     callbacksRef.current = {
         onNavigateHome,
+        onNavigateBackFromLattice,
         onCloseOverlay,
         onPlay,
         onPause,
@@ -70,6 +74,15 @@ export const useAndroidNativeBridge = ({
         onSeek,
         currentView,
     };
+
+    // Mark document root so Android-scoped safe-area, touch-target, and Lattice CSS rules activate deterministically.
+    useEffect(() => {
+        if (!isAndroidApp() || typeof document === 'undefined') return undefined;
+        document.documentElement.setAttribute('data-android-app', 'true');
+        return () => {
+            document.documentElement.removeAttribute('data-android-app');
+        };
+    }, []);
 
     // Query native safe-area insets once and bind native MediaSession + background events.
     useEffect(() => {
@@ -149,22 +162,31 @@ export const useAndroidNativeBridge = ({
     }, []);
 
     // Sync Android system status/navigation bar icon brightness with current surface polarity.
-    // Home follows user daylight theme; Player stage is always dark so system icons stay light.
+    // Home and Lattice follow user daylight theme; Player stage is always dark so system icons stay light.
     useEffect(() => {
         if (!isAndroidApp()) return;
         const plugin = getAndroidNativePlugin();
         if (!plugin) return;
-        const isLightPage = currentView === 'home' && isDaylight;
+        const isLightPage = (currentView === 'home' || currentView === 'lattice') && isDaylight;
         void plugin.setSystemBarAppearance({ light: isLightPage }).catch(() => undefined);
     }, [currentView, isDaylight]);
 
-    // Route Android hardware/gesture Back press cleanly: overlay -> player to home -> moveTaskToBack.
+    // Route Android hardware/gesture Back press cleanly: overlay -> lattice back -> player to home -> moveTaskToBack.
     useEffect(() => {
         if (!isAndroidApp()) return undefined;
         const onBack = (event: Event) => {
             const live = callbacksRef.current;
             if (live.onCloseOverlay()) {
                 event.preventDefault();
+                return;
+            }
+            if (live.currentView === 'lattice') {
+                event.preventDefault();
+                if (live.onNavigateBackFromLattice) {
+                    live.onNavigateBackFromLattice();
+                } else {
+                    live.onNavigateHome();
+                }
                 return;
             }
             if (live.currentView !== 'home') {

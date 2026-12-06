@@ -61,11 +61,19 @@ export const AndroidCollectionDetail: React.FC<AndroidCollectionDetailProps> = (
         setHasMore(false);
         setNextOffset(0);
         try {
-            const page = await omni.getCollectionTracks(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: 0 });
-            if (requestGenRef.current !== gen) return;
-            setTracks(page.items);
-            setHasMore(page.hasMore);
-            setNextOffset(page.nextOffset);
+            if (collection.type === 'daily_recommendations') {
+                const dailySongs = await omni.getDailySongs();
+                if (requestGenRef.current !== gen) return;
+                setTracks(dailySongs);
+                setHasMore(false);
+                setNextOffset(dailySongs.length);
+            } else {
+                const page = await omni.getCollectionTracks(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: 0 });
+                if (requestGenRef.current !== gen) return;
+                setTracks(page.items);
+                setHasMore(page.hasMore);
+                setNextOffset(page.nextOffset);
+            }
         } catch (error) {
             console.warn('[AndroidCollectionDetail] Failed to load collection tracks', error);
             if (requestGenRef.current === gen) {
@@ -76,7 +84,7 @@ export const AndroidCollectionDetail: React.FC<AndroidCollectionDetailProps> = (
                 setIsLoading(false);
             }
         }
-    }, [buildOmniCollection]);
+    }, [buildOmniCollection, collection.type]);
 
     useEffect(() => {
         void loadInitial();
@@ -105,6 +113,7 @@ export const AndroidCollectionDetail: React.FC<AndroidCollectionDetailProps> = (
     const coverSrc = collection.coverUrl ? getSizedCoverUrl(collection.coverUrl, 512) : '';
     const subtitle = collection.artists?.map(artist => artist.name).filter(Boolean).join(', ')
         || collection.creator?.nickname
+        || collection.description
         || '';
     const countLabel = collection.trackCount ?? tracks.length;
 

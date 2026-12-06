@@ -239,7 +239,7 @@ class NeteaseBridge(
                 handleWeapi("/api/album/$action", data, cookies)
             }
 
-            // Scoped: Personalized Recommended Playlists
+            // Scoped: Personalized Account-Generated Recommendations (Daily Songs + Personal Radar)
             "/personalized" -> {
                 val data = JSONObject().apply {
                     put("limit", query["limit"]?.toIntOrNull() ?: 35)
@@ -249,6 +249,19 @@ class NeteaseBridge(
                 handleWeapi("/api/personalized/playlist", data, cookies)
             }
             "/recommend/resource" -> handleWeapi("/api/v1/discovery/recommend/resource", JSONObject(), cookies)
+            "/recommend/songs" -> {
+                val data = JSONObject().apply {
+                    query["afresh"]?.takeIf { it.isNotEmpty() }?.let { put("afresh", it) }
+                }
+                handleWeapi("/api/v3/discovery/recommend/songs", data, cookies)
+            }
+            "/homepage/block/page" -> {
+                val data = JSONObject().apply {
+                    put("refresh", query["refresh"] == "true")
+                    query["cursor"]?.takeIf { it.isNotEmpty() }?.let { put("cursor", it) }
+                }
+                handleWeapi("/api/homepage/block/page", data, cookies)
+            }
 
             // Playback & Lyrics
             "/song/detail" -> {
@@ -289,7 +302,6 @@ class NeteaseBridge(
             "/user/cloud" -> BridgeResponse(200, """{"code":200,"count":0,"data":[],"hasMore":false}""")
             "/user/record" -> BridgeResponse(200, """{"code":200,"weekData":[],"allData":[]}""")
             "/personal_fm", "/personal/fm/mode" -> BridgeResponse(200, """{"code":200,"data":[]}""")
-            "/recommend/songs" -> BridgeResponse(200, """{"code":200,"data":{"dailySongs":[]}}""")
             "/scrobble/v1" -> BridgeResponse(200, """{"code":200}""")
 
             else -> BridgeResponse(404, """{"code":404,"msg":"Not Found","data":null}""")

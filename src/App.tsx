@@ -1452,6 +1452,7 @@ export default function App() {
         currentView,
         isDaylight,
         onNavigateHome: navigateToHome,
+        onNavigateBackFromLattice: navigateBackFromLattice,
         onCloseOverlay: () => {
             if (useLoginWindowStore.getState().isOpen) {
                 closeLoginWindow();
@@ -2468,7 +2469,8 @@ export default function App() {
     // 首页一被面板盖住 / 离开就立即重挂；设置弹窗盖着时首页仍显示在遮罩下面，不重挂。App 只认报告，不认识 suite。
     const libraryOccludesPlayer = useLibraryPlayerOcclusionStore(selectLibraryOccludesPlayer);
     const hasLibraryOcclusionSettled = useLibraryOcclusionSettled(shouldRevealHomeSurface && libraryOccludesPlayer);
-    const androidHomeOccludesPlayer = isAndroidApp() && currentView === 'home';
+    const androidUseClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
+    const androidHomeOccludesPlayer = isAndroidApp() && !androidUseClassicGrid && currentView === 'home';
     const shouldMountVisualizer = !androidHomeOccludesPlayer && shouldMountPlayerVisualizer({
         currentView,
         // Around a wall, the visualizer is taken down and put back by wallLayer.ts's rule.
@@ -2984,6 +2986,7 @@ export default function App() {
                         onVisualizerModeChange={playerPanelModel.panelProps.playback.onVisualizerModeChange}
                         onAudioQualityChange={playerPanelModel.panelProps.account.onAudioQualityChange}
                         onPlaySong={playerPanelModel.panelProps.queue.onPlaySong}
+                        onOpenLattice={() => navigateToLattice()}
                         onOpenSettings={playerPanelModel.panelProps.playback.onOpenSettings}
                     />
                 </Suspense>

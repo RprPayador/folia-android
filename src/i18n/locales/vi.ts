@@ -7611,7 +7611,7 @@ export default {
     "subtitle": {
       "playlists": "Danh sách phát đã tạo và đã lưu",
       "albums": "Album bạn đã lưu",
-      "recommended": "Danh sách phát đề xuất cá nhân hóa"
+      "recommended": "Gợi ý hàng ngày và danh sách radar riêng cho tài khoản của bạn"
     },
     "actions": {
       "refresh": "Làm mới",
@@ -7643,7 +7643,7 @@ export default {
       "signInHint": "Quét mã QR hoặc dán cookie phiên để tải danh sách phát, album và đề xuất cá nhân hóa.",
       "playlists": "Chưa có danh sách phát đã lưu",
       "albums": "Chưa có album đã lưu",
-      "recommended": "Hiện chưa có đề xuất nào",
+      "recommended": "Hiện chưa có gợi ý riêng cho tài khoản của bạn",
       "tracks": "Không có bài hát nào trong bộ sưu tập này",
       "selectCollection": "Chọn danh sách phát hoặc album để xem bài hát"
     },

@@ -6,6 +6,7 @@ import {
     Columns2,
     Disc3,
     Heart,
+    LayoutGrid,
     ListMusic,
     Maximize2,
     Pause,
@@ -54,6 +55,7 @@ export interface AndroidPlayerOverlayProps {
     onVisualizerModeChange: (mode: VisualizerMode) => void;
     onAudioQualityChange: (quality: AudioQualityPreference) => void;
     onPlaySong: (song: SongResult, queue: SongResult[]) => void;
+    onOpenLattice?: () => void;
     onOpenSettings?: () => void;
 }
 
@@ -104,6 +106,7 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
     onVisualizerModeChange,
     onAudioQualityChange,
     onPlaySong,
+    onOpenLattice,
     onOpenSettings,
 }) => {
     const { t } = useTranslation();
@@ -321,6 +324,18 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
                     : 'android-chip-strip mx-auto flex w-fit max-w-full flex-nowrap items-center justify-start gap-2.5 overflow-x-auto py-0.5'
             }
         >
+            {onOpenLattice && (
+                <button
+                    type="button"
+                    onClick={onOpenLattice}
+                    data-testid="android-player-lattice-btn"
+                    className="inline-flex h-11 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/12 px-3.5 text-xs font-medium text-white active:scale-95"
+                >
+                    <LayoutGrid size={15} />
+                    <span>{t('home.lattice')}</span>
+                </button>
+            )}
+
             {canSplitLandscape && (
                 <button
                     type="button"

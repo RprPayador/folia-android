@@ -30,6 +30,10 @@ import { neteaseRaw } from './neteaseRaw';
 import { neteaseCovers } from './neteaseCovers';
 import { neteaseFmCatalog } from './neteaseFmCatalog';
 import { canRunNeteaseSelfCheck, runNeteaseSelfCheck } from './neteaseSelfCheck';
+import {
+    extractPersonalHomepageRadarPlaylists,
+    filterPersonalGeneratedRecommendResources,
+} from './personalRecommendations';
 
 // sources/netease/core/neteaseProvider.ts
 // 网易云音乐的音源定义（folium.sources.register 收的那份）：每个能力族一组成员，形状是公开契约的。宿主的开关由实现了
@@ -462,6 +466,11 @@ const pageOf = <T>(items: T[], offset: number, hasMore: boolean, total?: number)
     items, hasMore, nextOffset: offset + items.length, ...(total === undefined ? {} : { total }),
 });
 
+const isAndroidNeteaseRuntime = (): boolean => (
+    (import.meta as { env?: Record<string, unknown> }).env?.VITE_ANDROID_APP === 'true'
+    || (typeof window !== 'undefined' && Boolean((window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()))
+);
+
 const idOf = (value: string | { id: string }): string => (typeof value === 'object' ? value.id : value);
 
 /** The source (`netease`). */
@@ -713,10 +722,7 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     }
                 },
                 ...(
-                    (
-                        (import.meta as { env?: Record<string, unknown> }).env?.VITE_ANDROID_APP === 'true'
-                        || (typeof window !== 'undefined' && Boolean((window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()))
-                    )
+                    isAndroidNeteaseRuntime()
                         ? {
                             async submitLoginForm(values: Record<string, string>) {
                                 const rawInput = (values.cookie || '').trim();
@@ -913,17 +919,29 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                             merged.push(item);
                         }
                     };
-                    if (
-                        typeof neteaseApi.hasAccountSession === 'function'
-                        && neteaseApi.hasAccountSession()
-                        && typeof neteaseApi.getDailyRecommendedPlaylists === 'function'
-                    ) {
-                        try {
-                            const dailyRes = await neteaseApi.getDailyRecommendedPlaylists();
-                            appendUnique(collectionsIn(dailyRes.recommend));
-                        } catch (error) {
-                            console.warn('[NeteaseProvider] Personalized daily playlists failed, continuing with general recommendations', errorFields(error));
+                    if (isAndroidNeteaseRuntime()) {
+                        const signedIn = typeof neteaseApi.hasAccountSession === 'function' && neteaseApi.hasAccountSession();
+                        if (!signedIn) return [];
+
+                        const [dailyResult, blocksResult] = await Promise.allSettled([
+                            typeof neteaseApi.getDailyRecommendedPlaylists === 'function'
+                                ? neteaseApi.getDailyRecommendedPlaylists()
+                                : Promise.resolve({ recommend: [] }),
+                            typeof neteaseApi.getHomeBlocks === 'function'
+                                ? neteaseApi.getHomeBlocks()
+                                : Promise.resolve({ data: { blocks: [] } }),
+                        ]);
+                        if (dailyResult.status === 'fulfilled') {
+                            appendUnique(collectionsIn(filterPersonalGeneratedRecommendResources(asAnswer(dailyResult.value).recommend)));
+                        } else {
+                            console.warn('[NeteaseProvider] Personal radar resource request failed', errorFields(dailyResult.reason));
                         }
+                        if (blocksResult.status === 'fulfilled') {
+                            appendUnique(collectionsIn(extractPersonalHomepageRadarPlaylists(blocksResult.value)));
+                        } else {
+                            console.warn('[NeteaseProvider] Homepage MGC radar block request failed', errorFields(blocksResult.reason));
+                        }
+                        return merged.slice(0, limit);
                     }
                     const response = await neteaseApi.getPersonalizedPlaylists(limit);
                     appendUnique(collectionsIn(response.result));

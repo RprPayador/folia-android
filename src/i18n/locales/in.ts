@@ -7609,7 +7609,7 @@ export default {
     "subtitle": {
       "playlists": "Daftar putar yang dibuat dan disimpan",
       "albums": "Album favorit Anda",
-      "recommended": "Daftar putar rekomendasi pribadi"
+      "recommended": "Campuran harian & radar pribadi khusus untuk akun Anda"
     },
     "actions": {
       "refresh": "Muat ulang",
@@ -7641,7 +7641,7 @@ export default {
       "signInHint": "Gunakan pindai QR atau tempel cookie sesi untuk memuat daftar putar, album, dan rekomendasi pribadi.",
       "playlists": "Belum ada daftar putar tersimpan",
       "albums": "Belum ada album tersimpan",
-      "recommended": "Belum ada rekomendasi saat ini",
+      "recommended": "Belum ada rekomendasi khusus akun saat ini",
       "tracks": "Tidak ada lagu di koleksi ini",
       "selectCollection": "Pilih daftar putar atau album untuk melihat lagunya"
     },
