@@ -30,6 +30,16 @@
     -webkit-tap-highlight-color: transparent;
 }
 
+/* 书库左栏导航项：没有圆角方块底，图标与文字左对齐到同一条线；按下去只有一下很轻的反馈。 */
+.android-rail-item:active {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+/* 手机竖屏底部导航：选中项只有顶上一道线 + 高亮文字。 */
+.android-bottom-nav-item:active {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
 @media (hover: hover) {
     .android-card-cover {
         transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
