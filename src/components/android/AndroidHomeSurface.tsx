@@ -350,7 +350,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         : 'border-white/12 bg-[#14141a]/96 text-white'
                 }`}
                 style={{
-                    left: useLeftRail ? 'calc(var(--folia-safe-left) + 124px)' : 'calc(var(--folia-safe-left) + 12px)',
+                    left: useLeftRail ? 'calc(var(--folia-safe-left) + 148px)' : 'calc(var(--folia-safe-left) + 12px)',
                     right: `calc(var(--folia-safe-right) + ${splitRightOffset}px)`,
                     bottom: useLeftRail
                         ? 'calc(var(--folia-safe-bottom) + 16px)'
@@ -413,7 +413,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             {/* Tablet (Portrait & Landscape) / Phone Landscape Navigation Rail */}
             {useLeftRail && (
                 <aside
-                    className={`flex w-[108px] shrink-0 flex-col items-stretch justify-between border-r py-4 ${railTheme}`}
+                    className={`flex w-[132px] shrink-0 flex-col items-stretch justify-between border-r py-4 ${railTheme}`}
                     style={{
                         paddingTop: 'calc(var(--folia-safe-top) + 16px)',
                         paddingBottom: 'calc(var(--folia-safe-bottom) + 16px)',

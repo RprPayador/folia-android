@@ -179,12 +179,35 @@ const shot = async (page: Page, name: string) => {
     log(`shot ${name}.png`);
 };
 
+/** 单个步骤的上限：卡住（例如控件空闲隐去后点不到）就记一条失败并继续下一步，不让整轮截图停在这里。 */
+const STEP_TIMEOUT_MS = 60_000;
+
 const step = async (name: string, run: () => Promise<void>) => {
+    let timer: NodeJS.Timeout | undefined;
     try {
-        await run();
+        await Promise.race([
+            run(),
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error(`step timed out after ${STEP_TIMEOUT_MS}ms`)), STEP_TIMEOUT_MS);
+            }),
+        ]);
     } catch (error) {
         log(`STEP FAILED ${name}: ${String(error).split('\n')[0]}`);
+    } finally {
+        if (timer) clearTimeout(timer);
     }
+};
+
+/**
+ * 叫醒空闲时钟：悬浮控件（播放页 HUD、墙上的返回 / 工具 / 展开卡播放条）空闲 3.5s 后会隐去并关掉命中区，
+ * 之后的任何点击都会被 Playwright 的可点检查一直重试到超时。这里往 window 发一次指针移动把时钟重置，
+ * 等淡入结束再点。合成事件不落到任何元素上，不会点出别的东西。
+ */
+const wakeChrome = async (page: Page) => {
+    await page.evaluate(() => {
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'touch', clientX: 4, clientY: 4 }));
+    });
+    await page.waitForTimeout(420);
 };
 
 const waitForHome = async (page: Page) => {
@@ -209,6 +232,7 @@ const openPlayer = async (page: Page) => {
 };
 
 const openLattice = async (page: Page) => {
+    await wakeChrome(page);
     const playerBtn = page.getByTestId('android-player-lattice-btn');
     const homeBtn = page.getByTestId('android-open-lattice-btn').first();
     if (await playerBtn.isVisible().catch(() => false)) await playerBtn.click();
@@ -258,13 +282,16 @@ test.describe('android evidence', () => {
             await shot(page, 't06-player-split-idle-6s');
         });
         await step('player fullscreen', async () => {
-            await page.getByTestId('android-stage-mode-toggle').click();
+            // 上一张是空闲 6s 之后的截图，HUD 已经隐去：先叫醒再点，否则可点检查会一直重试。
+            await wakeChrome(page);
+            await page.getByTestId('android-stage-mode-toggle').click({ timeout: 15_000 });
             await page.waitForTimeout(1500);
             await shot(page, 't07-player-fullscreen-fresh');
             await page.waitForTimeout(6000);
             await shot(page, 't08-player-fullscreen-idle-6s');
         });
         await step('lattice', async () => {
+            await wakeChrome(page);
             await openLattice(page);
             await shot(page, 't09-lattice-expanded-fresh');
             await page.waitForTimeout(6000);
@@ -272,6 +299,7 @@ test.describe('android evidence', () => {
         });
         await step('lattice sticky highlight', async () => {
             // 触屏点一下播放键，再等 1.2s：粘滞高亮的版本里按钮仍带着边框与底色。
+            await wakeChrome(page);
             const btn = page.locator('.lattice-poster.is-expanded .lattice-chrome-transport > button').first();
             const box = await btn.boundingBox();
             if (box) await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
@@ -317,6 +345,7 @@ test.describe('android evidence', () => {
             await shot(page, 't13-lattice-after-locate');
         });
         await step('tools panel', async () => {
+            await wakeChrome(page);
             const tools = page.locator('.lattice-tools .slide-action-button, .lattice-tools button').last();
             const box = await tools.boundingBox();
             if (box) await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
@@ -366,13 +395,15 @@ test.describe('android evidence', () => {
         log(`immersive calls in player: ${JSON.stringify(await readCalls())}`);
         log(`root data-android-immersive: ${await page.evaluate(() => document.documentElement.getAttribute('data-android-immersive'))}`);
         await shot(page, 'i01-immersive-player');
-        await page.getByTestId('android-queue-btn').click();
+        await wakeChrome(page);
+        await page.getByTestId('android-queue-btn').click({ timeout: 15_000 });
         await page.waitForTimeout(600);
         log(`immersive calls with queue sheet open: ${JSON.stringify(await readCalls())}`);
         await shot(page, 'i02-immersive-queue-sheet');
         await page.keyboard.press('Escape');
         await page.waitForTimeout(400);
-        await page.getByTestId('android-player-back').first().click();
+        await wakeChrome(page);
+        await page.getByTestId('android-player-back').first().click({ timeout: 15_000 });
         await page.waitForTimeout(1200);
         log(`immersive calls back on home: ${JSON.stringify(await readCalls())}`);
         expect(true).toBe(true);
