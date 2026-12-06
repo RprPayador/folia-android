@@ -3,6 +3,8 @@
 export const ANDROID_APP_VERSION = '0.0.1';
 export const ANDROID_BACK_EVENT = 'folia-android-back';
 export const ANDROID_BACKGROUND_EVENT = 'folia-android-background';
+/** Browser-side twin of the plugin's `safeAreaInsetsChanged`: the native shell dispatches it on `window`. */
+export const ANDROID_INSETS_CHANGED_EVENT = 'folia-android-insets-changed';
 
 export type AndroidViewportProfile =
     | 'tablet-landscape'
@@ -15,6 +17,19 @@ export interface AndroidSafeAreaInsets {
     right: number;
     bottom: number;
     left: number;
+}
+
+/** Native system-bar snapshot: safe-area insets plus whether the bars are hidden (immersive). */
+export interface AndroidSystemBarsState extends AndroidSafeAreaInsets {
+    immersive: boolean;
+    statusBarVisible: boolean;
+    navigationBarVisible: boolean;
+}
+
+export interface AndroidImmersiveModeState {
+    immersive: boolean;
+    statusBarVisible: boolean;
+    navigationBarVisible: boolean;
 }
 
 export interface AndroidMediaStatePayload {
@@ -44,9 +59,12 @@ export interface FoliaAndroidNativePlugin {
     updateMediaState(payload: AndroidMediaStatePayload): Promise<void>;
     clearMediaState(): Promise<void>;
     moveTaskToBack(): Promise<void>;
-    getSafeAreaInsets(): Promise<AndroidSafeAreaInsets>;
+    getSafeAreaInsets(): Promise<AndroidSystemBarsState>;
     setKeepScreenOn(options: { enabled: boolean }): Promise<void>;
-    setSystemBarAppearance(options: { light: boolean }): Promise<void>;
+    setSystemBarAppearance(options: { light: boolean; immersive?: boolean }): Promise<void>;
+    /** Hides (true) or restores (false) the system status and navigation bars. */
+    setImmersiveMode(options: { enabled: boolean }): Promise<AndroidSystemBarsState>;
+    getImmersiveMode(): Promise<AndroidImmersiveModeState>;
     addListener(
         eventName: 'mediaAction',
         listenerFunc: (event: AndroidMediaActionEvent) => void,
@@ -54,6 +72,10 @@ export interface FoliaAndroidNativePlugin {
     addListener(
         eventName: 'appBackgroundChanged',
         listenerFunc: (event: AndroidBackgroundEvent) => void,
+    ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
+    addListener(
+        eventName: 'safeAreaInsetsChanged',
+        listenerFunc: (event: AndroidSystemBarsState) => void,
     ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
 }
 

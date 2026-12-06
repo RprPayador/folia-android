@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { PlayerState, type SongResult } from '../types';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../services/onlineMusic/songMetadata';
@@ -6,10 +6,15 @@ import { getSizedCoverUrl } from '../utils/coverUrl';
 import {
     ANDROID_BACK_EVENT,
     ANDROID_BACKGROUND_EVENT,
+    ANDROID_INSETS_CHANGED_EVENT,
     getAndroidNativePlugin,
     isAndroidApp,
     type AndroidPluginListenerHandle,
+    type AndroidSystemBarsState,
 } from '../utils/androidRuntime';
+import { useAndroidUiStore } from '../components/android/androidUiStore';
+import { useLoginWindowStore } from '../components/login/loginWindowStore';
+import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 
 // Bridges Folia playback, safe areas, background lifecycle, and hardware back presses with native Android.
 
@@ -34,6 +39,35 @@ export interface UseAndroidNativeBridgeOptions {
 
 const POSITION_SYNC_INTERVAL_MS = 2500;
 
+/**
+ * Mirrors a native system-bar snapshot onto the document root: the four `--android-safe-*` insets and
+ * `data-android-immersive`. The native shell runs the same writes from its own WebView script, so every
+ * write here is guarded by a comparison: an equal value never touches the style, and the page never
+ * reflows twice for the same snapshot. Fields the snapshot does not carry (`getImmersiveMode` answers
+ * without insets) are left alone rather than zeroed.
+ */
+const applySystemBarsState = (state: Partial<AndroidSystemBarsState> | null | undefined): void => {
+    if (typeof document === 'undefined' || !state) return;
+    const root = document.documentElement;
+    const inset = (name: string, value: unknown) => {
+        if (typeof value !== 'number' || !Number.isFinite(value)) return;
+        const next = `${Math.max(0, value)}px`;
+        if (root.style.getPropertyValue(name) !== next) {
+            root.style.setProperty(name, next);
+        }
+    };
+    inset('--android-safe-top', state.top);
+    inset('--android-safe-right', state.right);
+    inset('--android-safe-bottom', state.bottom);
+    inset('--android-safe-left', state.left);
+    if (typeof state.immersive === 'boolean') {
+        const next = state.immersive ? 'true' : 'false';
+        if (root.getAttribute('data-android-immersive') !== next) {
+            root.setAttribute('data-android-immersive', next);
+        }
+    }
+};
+
 export const useAndroidNativeBridge = ({
     currentSong,
     cachedCoverUrl,
@@ -52,6 +86,23 @@ export const useAndroidNativeBridge = ({
     onNext,
     onSeek,
 }: UseAndroidNativeBridgeOptions) => {
+    // Panels and dialogs that sit on top of the stage: while any of them is up the system bars come
+    // back, so their own close buttons and back gestures stay clear of the status bar.
+    const isQueueSheetOpen = useAndroidUiStore(state => state.isQueueSheetOpen);
+    const isStylePickerOpen = useAndroidUiStore(state => state.isStylePickerOpen);
+    const isQualityPickerOpen = useAndroidUiStore(state => state.isQualityPickerOpen);
+    const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
+    const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
+    const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
+    const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCookieDialogOpen
+        || isLoginWindowOpen || isSettingsModalOpen;
+    const shouldImmerse = currentView === 'player' && !isOverlayOpen;
+    // The last state asked of the native shell, not the last state it reported: a report can be stale
+    // (an event from before a request that is still in flight), and trusting one would drop the next
+    // request. Every change of the desired state is sent exactly once.
+    const requestedImmersiveRef = useRef<boolean | null>(null);
+    const [isNativeStateRead, setIsNativeStateRead] = useState(false);
+
     const callbacksRef = useRef({
         onNavigateHome,
         onNavigateBackFromLattice,
@@ -95,14 +146,22 @@ export const useAndroidNativeBridge = ({
 
         void plugin.getSafeAreaInsets()
             .then(insets => {
-                if (disposed || typeof document === 'undefined') return;
-                const root = document.documentElement;
-                root.style.setProperty('--android-safe-top', `${insets.top}px`);
-                root.style.setProperty('--android-safe-right', `${insets.right}px`);
-                root.style.setProperty('--android-safe-bottom', `${insets.bottom}px`);
-                root.style.setProperty('--android-safe-left', `${insets.left}px`);
+                if (disposed) return;
+                applySystemBarsState(insets);
             })
             .catch((error: unknown) => console.warn('[AndroidBridge] Failed to read safe-area insets', error));
+
+        // Live system-bar changes arrive on two channels: the Capacitor plugin event and a plain browser
+        // event the native shell dispatches itself. Both carry the same snapshot; the mirrored writes
+        // are idempotent, so whichever lands first wins and the second is a no-op.
+        const onSystemBarsChanged = (state: AndroidSystemBarsState) => {
+            if (disposed) return;
+            applySystemBarsState(state);
+        };
+        const onBrowserInsetsChanged = (event: Event) => {
+            onSystemBarsChanged((event as CustomEvent<AndroidSystemBarsState>).detail);
+        };
+        window.addEventListener(ANDROID_INSETS_CHANGED_EVENT, onBrowserInsetsChanged);
 
         const registerListeners = async () => {
             try {
@@ -146,6 +205,13 @@ export const useAndroidNativeBridge = ({
                 } else {
                     handles.push(bgHandle);
                 }
+
+                const insetsHandle = await plugin.addListener('safeAreaInsetsChanged', onSystemBarsChanged);
+                if (disposed) {
+                    void insetsHandle.remove();
+                } else {
+                    handles.push(insetsHandle);
+                }
             } catch (error) {
                 console.warn('[AndroidBridge] Failed to attach native listeners', error);
             }
@@ -155,11 +221,57 @@ export const useAndroidNativeBridge = ({
 
         return () => {
             disposed = true;
+            window.removeEventListener(ANDROID_INSETS_CHANGED_EVENT, onBrowserInsetsChanged);
             for (const handle of handles) {
                 void handle.remove();
             }
         };
     }, []);
+
+    // True Android immersive mode: the player stage (split or fullscreen lyrics) hides the status and
+    // navigation bars; the library and the Lattice wall, and any panel or dialog opened over the stage,
+    // bring them back. Only the desired state is sent - the native shell owns the transition, and its
+    // snapshot (returned here and pushed on both channels) is what the page mirrors.
+    //
+    // Nothing is sent until the shell's own state has been read once: a page that reloads inside an
+    // immersive stage (or with the bars already restored) then starts from what the shell shows, instead
+    // of toggling it for nothing. A shell that cannot answer still gets the desired state applied.
+    useEffect(() => {
+        if (!isAndroidApp()) return;
+        const plugin = getAndroidNativePlugin();
+        if (!plugin) return;
+        let cancelled = false;
+        void plugin.getImmersiveMode()
+            .then(state => {
+                if (cancelled) return;
+                requestedImmersiveRef.current = state.immersive;
+                applySystemBarsState(state);
+                setIsNativeStateRead(true);
+            })
+            .catch((error: unknown) => {
+                if (cancelled) return;
+                console.warn('[AndroidBridge] Failed to read immersive mode', error);
+                setIsNativeStateRead(true);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!isAndroidApp() || !isNativeStateRead) return;
+        const plugin = getAndroidNativePlugin();
+        if (!plugin) return;
+        if (requestedImmersiveRef.current === shouldImmerse) return;
+        requestedImmersiveRef.current = shouldImmerse;
+        void plugin.setImmersiveMode({ enabled: shouldImmerse })
+            .then(state => applySystemBarsState(state))
+            .catch((error: unknown) => {
+                // Nothing was applied, so the next change of the desired state must be sent again.
+                requestedImmersiveRef.current = null;
+                console.warn('[AndroidBridge] Failed to set immersive mode', error);
+            });
+    }, [isNativeStateRead, shouldImmerse]);
 
     // Sync Android system status/navigation bar icon brightness with current surface polarity.
     // Home and Lattice follow user daylight theme; Player stage is always dark so system icons stay light.
