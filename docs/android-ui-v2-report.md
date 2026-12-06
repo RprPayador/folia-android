@@ -49,13 +49,13 @@ test/ui/androidEvidence.probe.ts                      338 +++-
 
 | # | 主人提的问题 | 怎么解决的（代码落点） | 证据 |
 |---|---|---|---|
-| 1 | Lattice 展开卡底部两个按钮排列很丑 | `android.css`：按钮居中成组（`justify-content:center` + `gap`），播放键实心主按钮、↗ 半透明次按钮；时间读数收起时不占位 | `after/t09` vs `before/`（无 t09 基线，见 §7） |
+| 1 | Lattice 展开卡底部两个按钮排列很丑 | `android.css`：按钮居中成组（`justify-content:center` + `gap`），播放键实心主按钮、↗ 半透明次按钮；时间读数收起时不占位 | `after/t09`（只有改后，无改前对照，见 §4.1） |
 | 2 | 按钮点过之后高亮不消退 | `LatticeChrome.css`：触屏 `:hover` 会粘在最后点过的按钮上，把悬停规则收进 `@media (hover: hover)`；触屏反馈改成按下去那一下（`:active`）。**此文件在接手 HEAD 已改好，本轮未再动** | `after/t11` |
 | 3 | 全屏沉浸没隐藏系统状态栏 | `useAndroidNativeBridge.ts` + `androidRuntime.ts`：播放页在场且无浮层时调 `setImmersiveMode({enabled:true})`，离开或开浮层时 `{enabled:false}`；先 `getImmersiveMode()` 读一次真实状态再发；双通道事件 + 返回值镜像到 `--android-safe-*` 与 `:root[data-android-immersive]` | `after/i01`、`after/i02` |
 | 4 | 切歌时特别卡 | 性能由 Neon 负责，本轮**没有**动 `lyrics/` 运行时 | —（无前端改动，见 §6） |
-| 5 | 所有悬浮按钮空闲自动隐去，歌名留着 | 墙面：`.lattice-back.is-idle` / `.lattice-tools.is-idle` / `.lattice-poster-controls.is-idle` 透明度归零 + `pointer-events:none`；播放页：`useWallChromeIdle(isPlaying && !anySheetOpen)` 管整层 HUD。空闲 3.5 秒，任何输入叫醒 | `after/t05`→`t06`、`t07`→`t08`、`t09`→`t10`、`b04`→`b05`、`p05`→`p06` |
-| 6 | 进度条为什么没贴满底部 | Lattice：`.lattice-progress` 负 margin 抵消卡片内边距，通栏贴卡片底边；播放页：进度条整条通栏 | `after/t09`、`after/t05` |
-| 7 | 支持缩放，点「回到正在播放」回默认尺度 | 缩放与相机由 Neon 做完（`useWallPointerPan.ts` / `useWallCameraPan.ts` 未动）。本轮只做定位钮的触屏可见性：无悬停设备上整颗常驻、48dp、去掉毛玻璃 | `after/t12`（放大后）→`after/t13`（点定位后） |
+| 5 | 所有悬浮按钮空闲自动隐去，歌名留着 | 墙面：`.lattice-back.is-idle` / `.lattice-tools.is-idle` / `.lattice-poster-controls.is-idle` 透明度归零 + `pointer-events:none`；播放页：`useWallChromeIdle(isPlaying && !anySheetOpen)` 管整层 HUD。空闲 3.5 秒，任何输入叫醒 | `before/t05`→`after/t06`、`before/t07`→`after/t08`（有改前对照）；`after/t09`→`t10`、`b04`→`b05`、`p05`→`p06`（只有改后） |
+| 6 | 进度条为什么没贴满底部 | Lattice：`.lattice-progress` 负 margin 抵消卡片内边距，通栏贴卡片底边；播放页：进度条整条通栏 | `after/t09`（只有改后）；播放页 `before/t05`→`after/t05` |
+| 7 | 支持缩放，点「回到正在播放」回默认尺度 | 缩放与相机由 Neon 做完（`useWallPointerPan.ts` / `useWallCameraPan.ts` 未动）。本轮只做定位钮的触屏可见性：无悬停设备上整颗常驻、48dp、去掉毛玻璃 | `after/t12`（放大后）→`after/t13`（点定位后）；只有改后，改前基线已损失（§4.1） |
 | 8 | 分屏左侧面板巨丑、和右边不搭、过渡生硬 | 左栏常驻挂载、靠 transform 滑进滑出；右侧歌词层改 `left`/`width` 并用同一条曲线（`cubic-bezier(0.22,1,0.36,1)` 420ms）过渡；只在播放页在场时挂过渡，离开时几何立刻归位 | `after/t05`、`after/t07` |
 | 9 | 分屏模式下 UI 也不自动隐去 | 同条目 5，播放页 HUD 的空闲时钟对分屏与全屏一视同仁 | `after/t05`→`t06` |
 | 10 | 进度条和按钮非常丑 | 播放页进度条重做：填充与圆钮落在 range 拇指真正映射到的位置（`calc(8px + (100% - 16px) * progress)`）；按钮改圆形、触屏只留 `:active` 反馈 | `after/t05`、`after/t07` |
@@ -71,16 +71,27 @@ test/ui/androidEvidence.probe.ts                      338 +++-
 
 目录 `android-artifacts/evidence-v2/`（该目录被 `.gitignore` 忽略，截图不入库）。
 
-- `before/` 16 张：`t01`–`t08`、`t12`–`t14`、`p01`–`p06`（接手 HEAD 状态）
-- `before-baseline/` 8 张：`t01`–`t08`（在 `cc61f9b1f` 上重拍的一组，用来确认基线）
-- `after/` 40 张：
+### 4.1 交付前的一次事故：改前基线被我自己覆盖，已损失 13 张
+
+收尾复跑证据探针时，我漏了 `FOLIA_EVIDENCE_PHASE=after`（该变量缺省是 `before`），于是「改后」的截图被写进了 `before/`，覆盖了改前基线。发现后做了这些处理：
+
+- `before/` 里的 `t01`–`t08` 从 `before-baseline/`（12-06 21:03 在 `cc61f9b1f` 上拍的）**恢复**，已逐张核对确实是改前状态（例如 `before/t06` 空闲 6 秒后控件完全没有隐去）。
+- **永久损失**：`before/` 原有的 `t12`–`t14`（Lattice 缩放 / 定位 / 工具面板）与 `p01`–`p06`（手机横屏与竖屏）共 9 张改前截图，以及本轮之前 `before/` 里没有的 `t09`–`t11`、`p07`。证据目录从未入库（`git log --all -- android-artifacts` 为空），无法从 git 恢复；我没有重新回基线补拍。
+- 误写进 `before/` 的 `b*` / `i*` / `w*` 共 17 张（本来就只属于 `after/`）已删除，避免留下冒充「改前」的文件。
+- 已用正确的 `FOLIA_EVIDENCE_PHASE=after` 重跑全部 7 条，`after/` 39 张全部是最终 HEAD `50982a98b` 的截图（7 passed）。这一轮是重拍，我**没有**再逐张打开看；此前各轮拍的那批我逐张看过，条目 17 的开 / 关两端还裁剪放大比对过。
+
+因此下面「改前 / 改后」对照只有 `t01`–`t08` 成立；`t09`–`t14` 与 `p01`–`p07` 只有改后截图。
+
+### 4.2 现有文件
+
+- `before/` 8 张：`t01`–`t08`（接手 HEAD 状态，已恢复并核对）
+- `before-baseline/` 8 张：`t01`–`t08`（在 `cc61f9b1f` 上拍的原组，未被触碰）
+- `after/` 39 张：
   - `t01`–`t14` 平板横屏（书库、页签、分屏、全屏、Lattice 展开 / 空闲 / 点按 / 缩放 / 定位 / 工具面板）
   - `p01`–`p07` 手机横屏与竖屏
   - `i01`–`i02` 沉浸式契约（mock 原生插件）
-  - `b01`–`b08` bravais 触屏（书库首页、详情、mini 播放器、工具钮、空闲、倾斜开 / 面板 / 关）
+  - `b01`–`b08` bravais 触屏（书库首页、详情有歌 / 无歌、mini 播放器、工具钮、空闲、倾斜开 / 面板 / 关；`b02` 有两张）
   - `w01`–`w07` 条目 16 走查
-
-每张都自己打开看过。
 
 ## 5. 验证结果
 
@@ -88,7 +99,7 @@ test/ui/androidEvidence.probe.ts                      338 +++-
 |---|---|
 | `npm run typecheck` | exit 0 |
 | `node dev/dedicatus/cli.mjs --lint --base cc61f9b1f` | 新问题 0 条（error 0），模式 enforce |
-| 证据探针（tablet / phone / immersive / bravais / walkthrough） | 5 段全绿 |
+| 证据探针（tablet / phone / immersive / bravais / walkthrough 共 7 条） | 7 passed（最终 HEAD，`FOLIA_EVIDENCE_PHASE=after`） |
 | 组件测试（bravais / wall / lattice 共 108 条） | 106 passed，2 failed（先前即有，见 §6） |
 | e2e（8 个 spec 共 30 条） | 30 failed（先前即有，见 §6） |
 
@@ -115,5 +126,5 @@ test/ui/androidEvidence.probe.ts                      338 +++-
 1. 「倾斜拼贴」开关入口放在**墙面工具面板底部**（归在 `.lattice-tools-help-section` 里，不破坏 `bravaisChrome.spec.ts` 精确断言的面板顺序），没有放进设置页——设置页文件不在可改清单内。
 2. 音质面板补上「超高」档：偏好是 `ultra` 时原来面板里没有任何一项高亮。
 3. lint 环境用实体拷贝而非 symlink。
-4. 条目 1 / 6 的 Lattice 展开卡没有对应的「改前」基线截图（`before/` 里没有 `t09`–`t11`）——协调者指令要求停止扩展基线证据后，没有再回基线补拍。
-5. 条目 2 的修复在接手 HEAD 已存在（第二轮成果），本轮未重复改。
+4. 条目 2 的修复在接手 HEAD 已存在（第二轮成果），本轮未重复改。
+5. 条目 1 / 6 / 7 与手机视口没有「改前」对照：Lattice 展开卡（`t09`–`t11`）本轮之前就没拍基线；`t12`–`t14` 与 `p01`–`p06` 的基线在 §4.1 的事故里损失了。要补的话，需要在 `cc61f9b1f` 上用 `FOLIA_EVIDENCE_PHASE=before` 重拍一组。
