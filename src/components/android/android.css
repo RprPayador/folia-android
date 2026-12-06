@@ -40,8 +40,11 @@
     }
 }
 
-/* Split Stage framing: positions the visualizer cleanly in the right 58% viewport without animating layout
-   geometry (no per-frame left/width transitions), keeping both centered and left-aligned lyric styles 100% unclipped. */
+/* Split Stage framing: positions the visualizer cleanly in the right 58% viewport, keeping both centered and
+   left-aligned lyric styles 100% unclipped.
+   两种舞台之间的切换不再是瞬跳：左栏常驻挂载、靠 transform 滑进滑出（合成器动画），右边的歌词层改 left / width
+   并用同一条曲线过渡（只在切换舞台那 0.42 秒里重排，之后不再动）。过渡只挂在播放页在场时（data-android-player-hud），
+   离开播放页时属性被撤掉、几何立刻归位，不会在首页淡入的下面滑一下。 */
 html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] {
     left: 42% !important;
     width: 58% !important;
@@ -50,6 +53,44 @@ html[data-android-stage='split-landscape'] [data-testid='player-visual-surface']
 html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] {
     inset: 0 !important;
     width: 100% !important;
+}
+
+html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
+    /* 内联的 transition（墙后画面的模糊）只在首页用；播放页在场时以这条为准。 */
+    transition: left 420ms cubic-bezier(0.22, 1, 0.36, 1), width 420ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+/* 左栏：关着时整块滑出视口并收起（visibility 延后到滑完），开着时滑回原位。 */
+.android-split-panel {
+    visibility: hidden;
+    transform: translateX(-100%);
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 420ms;
+}
+
+.android-split-panel.is-on {
+    visibility: visible;
+    transform: none;
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
+}
+
+/* 全屏歌词的控件在切到全屏时挂上：淡入，别在左栏滑走的那一帧突然出现。 */
+.android-hud-in {
+    animation: android-hud-in 320ms ease-out both;
+}
+
+@keyframes android-hud-in {
+    from { opacity: 0; }
+}
+
+/* 进度条：填充与圆钮都落在 range 输入拇指真正映射到的位置（拇指 16px 宽，中心从 8px 走到 宽 - 8px），
+   手指按到哪里，圆钮就在哪里。 */
+.android-scrubber-fill {
+    width: calc(8px + (100% - 16px) * var(--android-scrubber-progress, 0));
+}
+
+.android-scrubber-thumb {
+    left: calc(8px + (100% - 16px) * var(--android-scrubber-progress, 0));
+    transform: translate(-50%, -50%);
 }
 
 /* Keep desktop floating controls & right panel handle strictly inert on Android player screens. */
@@ -138,27 +179,12 @@ html[data-android-app='true'] .lattice-tools-quick-action {
     }
 }
 
-/* Ambient artwork glow animates opacity only (no per-frame blur filter or scale repaints). */
-@keyframes android-halo-opacity {
-    0%, 100% {
-        opacity: 0.24;
-    }
-    50% {
-        opacity: 0.42;
-    }
-}
-
-.android-stage-halo {
-    animation: android-halo-opacity 6s ease-in-out infinite;
-    will-change: opacity;
-}
-
 @media (prefers-reduced-motion: reduce) {
-    html[data-android-stage] [data-testid='player-visual-surface'] {
+    html[data-android-stage] [data-testid='player-visual-surface'],
+    .android-split-panel,
+    .android-hud-in {
         transition: none;
-    }
-
-    .android-stage-halo {
         animation: none;
     }
 }
+
