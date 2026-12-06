@@ -10,7 +10,8 @@ import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../helpers/appState';
 // 跑法（预览服务已在 4180 上）：
 //   FOLIA_EVIDENCE_PHASE=after FOLIA_PROBE_EXTERNAL_SERVER=true FOLIA_PROBE_BASE_URL=http://127.0.0.1:4180 \
 //     npx playwright test -c test/ui/playwright.android-probe.config.ts androidEvidence.probe.ts
-// 只跑其中一段：FOLIA_EVIDENCE_ONLY=tablet|phone|immersive|bravais。
+// 只跑其中一段：FOLIA_EVIDENCE_ONLY=tablet|phone|immersive|bravais|walkthrough。
+// 注意：这个 config 的 testMatch 是 **/*.probe.ts，不指定文件会把 test/ui 下四个探针全跑一遍。
 
 const PHASE = process.env.FOLIA_EVIDENCE_PHASE || 'before';
 const ONLY = process.env.FOLIA_EVIDENCE_ONLY || '';
@@ -464,8 +465,9 @@ test.describe('android evidence', () => {
         });
         // 点歌单里的一首（不是「播放全部」——那会直接跳到播放页），回到书库首页：有歌、详情关着，迷你条贴回右下角。
         await step('touch library: song playing, detail closed', async () => {
-            const row = page.locator('[data-testid="android-collection-detail"] [data-testid^="android-track-"], [data-testid="android-collection-detail"] li button, [data-testid="android-collection-detail"] button').first();
-            await row.click({ timeout: 15_000 });
+            // 曲目行自己带 testid（android-track-row）。之前用「详情面板里第一颗 button」点到了面板的返回键，
+            // 结果没点出歌、miniPlayer 是空的，条目 15 的「有歌时右下角」就没截到。
+            await page.locator('[data-testid="android-collection-detail"] [data-testid="android-track-row"]').first().click({ timeout: 15_000 });
             await page.waitForTimeout(1500);
             // 回到了播放页就按返回键回书库。
             if (await page.locator('[data-testid="android-player-back"]:visible').count() > 0) {
@@ -473,10 +475,9 @@ test.describe('android evidence', () => {
                 await page.locator('[data-testid="android-player-back"]:visible').first().click({ timeout: 15_000 });
                 await page.waitForTimeout(1200);
             }
-            // 书库首页上关掉分屏详情（详情面板自己的关闭钮），让迷你条右端回到屏幕右边。
-            const close = page.locator('[data-testid="android-collection-detail"] button').filter({ hasText: /^$/ }).first();
+            // 书库首页上关掉分屏详情（详情面板自己的返回键，aria-label 是「返回曲库」），让迷你条右端回到屏幕右边。
             if (await page.getByTestId('android-collection-detail').isVisible().catch(() => false)) {
-                await close.click({ timeout: 10_000 }).catch(() => undefined);
+                await page.locator('[data-testid="android-collection-detail"] button[aria-label="返回曲库"]').first().click({ timeout: 10_000 }).catch(() => undefined);
                 await page.waitForTimeout(900);
             }
             await boxes('touch library with a song, detail closed');
@@ -488,9 +489,6 @@ test.describe('android evidence', () => {
         const stage = page.locator('[data-library-stage="bravais"]');
         await stage.waitFor({ state: 'visible', timeout: 30_000 });
         await page.waitForTimeout(2500);
-        // 截图前叫醒空闲时钟：工具钮空闲 3.5s 后就隐去，不叫醒的话图里右下角是空的（条目 15 的证据就看不出来了）。
-        await wakeChrome(page);
-        await shot(page, 'b04-bravais-home');
 
         // 墙上的悬浮控件（条目 15 / 5）：工具按钮、定位钮、返回键各自的矩形。
         const wallBoxes = async (label: string) => {
@@ -519,6 +517,8 @@ test.describe('android evidence', () => {
             });
             log(`${label}: ${JSON.stringify(found)}`);
         };
+        // 截图前叫醒空闲时钟：工具钮空闲 3.5s 后就隐去，不叫醒的话图里右下角是空的（条目 15 的证据就看不出来了）。
+        await wakeChrome(page);
         await wallBoxes('bravais home, fresh');
         await shot(page, 'b04-bravais-home');
         await page.waitForTimeout(6000);
@@ -594,6 +594,87 @@ test.describe('android evidence', () => {
             expect(off.coverTransform).toBe('matrix(1, 0, 0, 1, 0, 0)');
             expect(off.kickerTransform).toBe('matrix(1, 0, 0, 1, 0, 0)');
             expect(off.stageTransform).toBe('none');
+        });
+    });
+
+    // 条目 16（其余页面深度走查）：S8U 视口下把还没截过的界面全截一遍——设置、播放页的三个面板（歌词样式 / 音质 /
+    // 队列）、专辑详情、bravais 的歌单 / 专辑缝、Lattice 的命令面板。每一步都用 step 包住：某一步点不到只记一条
+    // 失败日志并继续，不让整轮走查停在那里。
+    test('tablet walkthrough of the remaining pages', async ({ page }) => {
+        test.skip(ONLY !== '' && ONLY !== 'walkthrough');
+        test.setTimeout(900_000);
+        await page.setViewportSize({ width: 1480, height: 924 });
+        await setup(page);
+        await waitForHome(page);
+
+        await step('settings', async () => {
+            // 左栏底部那一列里的设置齿轮（与账号、Cookie 登录同一列）。
+            await page.locator('[data-testid="android-home-surface"] button[aria-label="设置"]').first().click({ timeout: 15_000 });
+            await page.getByRole('dialog').first().waitFor({ state: 'visible', timeout: 15_000 });
+            await page.waitForTimeout(1200);
+            await shot(page, 'w01-settings');
+            // 宽屏是左侧栏 + 内容；往下滚一段看分组与开关的排布。
+            await page.getByRole('dialog').first().locator('div.overflow-y-auto').first().evaluate(el => { el.scrollTop = 520; });
+            await page.waitForTimeout(600);
+            await shot(page, 'w02-settings-scrolled');
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(700);
+        });
+
+        await step('album detail in the split pane', async () => {
+            await page.getByTestId('android-tab-albums').first().click({ timeout: 15_000 });
+            await page.waitForTimeout(1000);
+            await page.getByTestId('android-collection-card').first().click({ timeout: 15_000 });
+            await page.getByTestId('android-collection-detail').waitFor({ state: 'visible', timeout: 15_000 });
+            await page.waitForTimeout(1500);
+            await shot(page, 'w03-album-detail-split');
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(700);
+            await page.getByTestId('android-tab-playlists').first().click({ timeout: 15_000 });
+            await page.waitForTimeout(600);
+        });
+
+        await step('player sheets', async () => {
+            await openPlayer(page);
+            await wakeChrome(page);
+            await page.getByTestId('android-lyric-style-btn').click({ timeout: 15_000 });
+            await page.waitForTimeout(800);
+            await shot(page, 'w04-player-style-sheet');
+            await page.locator('[data-testid="android-player-overlay"] button[aria-label="关闭"]:visible').last().click({ timeout: 15_000 });
+            await page.waitForTimeout(500);
+
+            await wakeChrome(page);
+            await page.getByTestId('android-quality-btn').click({ timeout: 15_000 });
+            await page.waitForTimeout(800);
+            await shot(page, 'w05-player-quality-sheet');
+            await page.locator('[data-testid="android-player-overlay"] button[aria-label="关闭"]:visible').last().click({ timeout: 15_000 });
+            await page.waitForTimeout(500);
+
+            await wakeChrome(page);
+            await page.getByTestId('android-queue-btn').click({ timeout: 15_000 });
+            await page.waitForTimeout(800);
+            await shot(page, 'w06-player-queue-sheet');
+            await page.locator('[data-testid="android-player-overlay"] button[aria-label="关闭"]:visible').last().click({ timeout: 15_000 });
+            await page.waitForTimeout(500);
+        });
+
+        await step('lattice command palette', async () => {
+            await wakeChrome(page);
+            await openLattice(page);
+            await wakeChrome(page);
+            // 工具钮向左滑打开命令面板（SlideActionButton 的 onSlide）。
+            const tools = page.locator('.lattice-tools > .relative > button').last();
+            const box = await tools.boundingBox();
+            if (!box) throw new Error('no tools button');
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(box.x + box.width / 2 - 90, box.y + box.height / 2, { steps: 8 });
+            await page.mouse.up();
+            await page.locator('[data-testid="command-palette-panel"]').waitFor({ state: 'visible', timeout: 15_000 });
+            await page.waitForTimeout(900);
+            await shot(page, 'w07-lattice-command-palette');
+            await page.keyboard.press('Escape');
+            await page.waitForTimeout(600);
         });
     });
 });

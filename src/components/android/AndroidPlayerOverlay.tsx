@@ -64,11 +64,14 @@ export interface AndroidPlayerOverlayProps {
     onOpenSettings?: () => void;
 }
 
+// 音质档位的文案用 account.quality*（语言文件里现成的一组，AccountTab 用的也是它，四种语言齐全）。
+// 原来写的 settings.audioQuality* 在语言文件里不存在，屏幕上显示的是键名本身（settings.audioQualityHigh）。
 const QUALITY_OPTIONS: ReadonlyArray<{ id: AudioQualityPreference; labelKey: string }> = [
-    { id: 'standard', labelKey: 'settings.audioQualityStandard' },
-    { id: 'high', labelKey: 'settings.audioQualityHigh' },
-    { id: 'lossless', labelKey: 'settings.audioQualityLossless' },
-    { id: 'hires', labelKey: 'settings.audioQualityHires' },
+    { id: 'standard', labelKey: 'account.qualityStandard' },
+    { id: 'high', labelKey: 'account.qualityExhigh' },
+    { id: 'ultra', labelKey: 'account.qualityUltra' },
+    { id: 'lossless', labelKey: 'account.qualityLossless' },
+    { id: 'hires', labelKey: 'account.qualityHires' },
 ];
 
 /** DOM-driven lyric styles that run comfortably at 60fps with minimal GPU/thermal load on mobile devices. */
