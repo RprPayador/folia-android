@@ -171,8 +171,9 @@ const BravaisSeamPoster: React.FC<{ layer: BravaisLayer; actions: BravaisSeamAct
                     <div className="bravais-poster-shape-ring" style={{ left: `${composition.shape.cx}%`, top: `${composition.shape.cy}%` }} />
                 )}
                 <div className="bravais-poster-grain" />
+                {/* 贯穿线与碎字的角度乘 --bravais-tilt（「倾斜拼贴」总开关，关掉时为 0）：贴正，位置与构图数据不动。 */}
                 {composition.through.map((line, index) => (
-                    <i key={index} className={`bravais-poster-through is-${index}`} style={{ top: `${line.y}%`, transform: `rotate(${line.deg}deg)` }} />
+                    <i key={index} className={`bravais-poster-through is-${index}`} style={{ top: `${line.y}%`, transform: `rotate(calc(${line.deg}deg * var(--bravais-tilt, 1)))` }} />
                 ))}
                 <div className="bravais-poster-corners"><i className="is-tl" /><i className="is-tr" /><i className="is-bl" /><i className="is-br" /></div>
                 <div className="bravais-poster-finder"><i className="is-l" /><i className="is-r" /></div>
@@ -186,7 +187,7 @@ const BravaisSeamPoster: React.FC<{ layer: BravaisLayer; actions: BravaisSeamAct
                             left: `${scrap.x}%`,
                             top: `${scrap.y}%`,
                             fontSize: `min(${Math.round(scrap.size * 8.75)}px, ${scrap.size.toFixed(2)}cqh)`,
-                            transform: `rotate(${scrap.deg.toFixed(1)}deg)`,
+                            transform: `rotate(calc(${scrap.deg.toFixed(1)}deg * var(--bravais-tilt, 1)))`,
                             opacity: scrap.opacity,
                         }}>{word}</span>
                     );

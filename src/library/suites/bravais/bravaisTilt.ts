@@ -36,6 +36,11 @@ export type BravaisTiltInput = {
     reducedMotion: boolean;
     /** 集合页倾不倾斜（useLibraryWallLookStore 的 collectionTilt）：关掉时集合页的角度取 0，首页与海报照表。 */
     collectionTilt: boolean;
+    /**
+     * 「倾斜拼贴」总开关（useBravaisTiltStore，默认开）：关掉时整层一律回正，海报里那些斜着贴的封面、胶带、标签与
+     * 标题词由样式按同一个开关归零（bravaisAlbumPoster.css / bravaisPoster.css 的 --bravais-tilt）。缺省按开。
+     */
+    tiltEnabled?: boolean;
 };
 
 /**
@@ -43,10 +48,10 @@ export type BravaisTiltInput = {
  * table 缺省是出厂的那张表（测试里换一张，各种页面的角度互不相同才分得清走的是哪一格）。
  */
 export const resolveBravaisTiltDeg = (
-    { variant, openWidth, targetAxis, renderedAxis, finite, reducedMotion, collectionTilt }: BravaisTiltInput,
+    { variant, openWidth, targetAxis, renderedAxis, finite, reducedMotion, collectionTilt, tiltEnabled = true }: BravaisTiltInput,
     table: Record<BravaisTiltPage, number> = BRAVAIS_TILT_DEG,
 ): number => {
-    if (reducedMotion || finite || openWidth <= 0 || targetAxis !== 'x' || renderedAxis === 'y') return 0;
+    if (!tiltEnabled || reducedMotion || finite || openWidth <= 0 || targetAxis !== 'x' || renderedAxis === 'y') return 0;
     const page = resolveBravaisTiltPage(variant);
     if (!page || (page === 'collection' && !collectionTilt)) return 0;
     return table[page];

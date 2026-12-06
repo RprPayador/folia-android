@@ -299,7 +299,8 @@
     letter-spacing: 0.04em;
     color: #fff;
     text-shadow: 0.06em 0.06em 0 var(--bravais-poster-extrude-2, #7d7d80), 0.12em 0.12em 0 var(--bravais-poster-extrude-4, #4b4b4e);
-    transform: rotate(-3deg);
+    /* --bravais-tilt：「倾斜拼贴」总开关（BravaisStage 根节点，关掉时为 0）——角度乘 0 就是贴正，构图数据不动。 */
+    transform: rotate(calc(-3deg * var(--bravais-tilt, 1)));
 }
 
 /* 大字：白到灰的渐变填充；立体残影画在同一个字的副本上（渐变字是透明填充，残影不能直接用 text-shadow 叠在它下面）。 */
@@ -383,7 +384,7 @@
     letter-spacing: 0.08em;
     color: #fff;
     text-shadow: 0.06em 0.06em 0 var(--bravais-poster-extrude-2, #7d7d80), 0.12em 0.12em 0 var(--bravais-poster-extrude-4, #4b4b4e);
-    transform: rotate(-3deg);
+    transform: rotate(calc(-3deg * var(--bravais-tilt, 1)));
 }
 
 .bravais-poster .bravais-poster-songs {

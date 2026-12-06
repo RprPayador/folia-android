@@ -50,6 +50,11 @@ export type WallToolsButtonProps = {
     /** 帮助列表的内容（若干 `<li>`）。 */
     help: ReactNode;
     /**
+     * 面板底部「开灯 / 关灯」那一节里额外的一行（两面墙各自的外观开关；不给就没有）。它在这一节里面、叠色行之后，
+     * 面板自己的分组顺序不变。
+     */
+    footer?: ReactNode;
+    /**
      * 按钮正上方、面板之下的一样东西（Lattice 的定位按钮，与集合页的同一个）：与按钮排成一列，面板与浮岛整体上移让开。
      * Lattice 与 bravais 都给（有歌在放时）。
      */
@@ -74,7 +79,7 @@ const resolveSlot = (slot: WallToolsQuickSlot | undefined): WallToolsQuickAction
 );
 
 /** 按钮与面板本身（dock 里与就地渲染都画这一份）。 */
-export function WallToolsSurface({ idPrefix, label, isDaylight, destination, entries, help, above }: WallToolsButtonProps) {
+export function WallToolsSurface({ idPrefix, label, isDaylight, destination, entries, help, footer, above }: WallToolsButtonProps) {
     const { t } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
@@ -203,6 +208,7 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
                             {rows.map(entry => <WallToolsRow key={entry.id} entry={entry} onDone={close} />)}
                             <WallToolsRow entry={tintRow} onDone={close} />
                             <div className="lattice-tools-help-section" role="none">
+                                {footer}
                                 <button
                                     type="button"
                                     role="menuitemcheckbox"
