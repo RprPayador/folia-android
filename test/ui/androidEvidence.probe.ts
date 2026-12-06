@@ -175,7 +175,7 @@ async function setup(page: Page, options: { native?: boolean } = {}) {
 
 const shot = async (page: Page, name: string) => {
     const file = path.join(OUT, `${name}.png`);
-    await page.screenshot({ path: file });
+    await page.screenshot({ path: file, timeout: 30_000 });
     log(`shot ${name}.png`);
 };
 
@@ -233,15 +233,21 @@ const openPlayer = async (page: Page) => {
 
 const openLattice = async (page: Page) => {
     await wakeChrome(page);
-    const playerBtn = page.getByTestId('android-player-lattice-btn');
-    const homeBtn = page.getByTestId('android-open-lattice-btn').first();
-    if (await playerBtn.isVisible().catch(() => false)) await playerBtn.click();
-    else await homeBtn.click();
+    // 全屏舞台下分屏左栏仍挂载着（滑出视口、visibility: hidden），同一个 testid 在 DOM 里有两颗：
+    // 只点看得见的那一颗，否则严格模式报错、落空到书库页的入口上。
+    const playerBtn = page.locator('[data-testid="android-player-lattice-btn"]:visible').first();
+    const homeBtn = page.locator('[data-testid="android-open-lattice-btn"]:visible').first();
+    const fromPlayer = await playerBtn.count() > 0;
+    log(`openLattice: fromPlayer=${fromPlayer}`);
+    // 每一处都带自己的超时：真卡住了，日志里能看出停在哪一步。
+    await (fromPlayer ? playerBtn : homeBtn).click({ timeout: 10_000 });
+    log('openLattice: clicked');
     await page.locator('.lattice-poster.is-expanded.is-current').waitFor({ state: 'visible', timeout: 20_000 });
+    log('openLattice: expanded poster visible');
     await page.waitForFunction(() => {
         const el = document.querySelector('.lattice-field');
         return Boolean(el && Math.abs(el.getBoundingClientRect().left) < 1);
-    }, { timeout: 8_000 }).catch(() => undefined);
+    }, undefined, { timeout: 8_000 }).catch(() => undefined);
     await page.waitForTimeout(1500);
 };
 
@@ -277,6 +283,7 @@ test.describe('android evidence', () => {
         });
         await step('player split', async () => {
             await openPlayer(page);
+            await wakeChrome(page);
             await shot(page, 't05-player-split-fresh');
             await page.waitForTimeout(6000);
             await shot(page, 't06-player-split-idle-6s');
@@ -293,6 +300,7 @@ test.describe('android evidence', () => {
         await step('lattice', async () => {
             await wakeChrome(page);
             await openLattice(page);
+            await wakeChrome(page);
             await shot(page, 't09-lattice-expanded-fresh');
             await page.waitForTimeout(6000);
             await shot(page, 't10-lattice-expanded-idle-6s');
@@ -362,9 +370,12 @@ test.describe('android evidence', () => {
         await waitForHome(page);
         await shot(page, 'p01-phone-landscape-home');
         await openPlayer(page);
+        await wakeChrome(page);
         await shot(page, 'p02-phone-landscape-player');
-        await openLattice(page);
-        await shot(page, 'p03-phone-landscape-lattice');
+        await step('lattice', async () => {
+            await openLattice(page);
+            await shot(page, 'p03-phone-landscape-lattice');
+        });
     });
 
     test('phone portrait 390x844', async ({ page }) => {
@@ -375,11 +386,14 @@ test.describe('android evidence', () => {
         await waitForHome(page);
         await shot(page, 'p04-phone-portrait-home');
         await openPlayer(page);
+        await wakeChrome(page);
         await shot(page, 'p05-phone-portrait-player');
         await page.waitForTimeout(6000);
         await shot(page, 'p06-phone-portrait-player-idle-6s');
-        await openLattice(page);
-        await shot(page, 'p07-phone-portrait-lattice');
+        await step('lattice', async () => {
+            await openLattice(page);
+            await shot(page, 'p07-phone-portrait-lattice');
+        });
     });
 
     test('immersive contract with a mocked native plugin', async ({ page }) => {
@@ -394,18 +408,23 @@ test.describe('android evidence', () => {
         await page.waitForTimeout(800);
         log(`immersive calls in player: ${JSON.stringify(await readCalls())}`);
         log(`root data-android-immersive: ${await page.evaluate(() => document.documentElement.getAttribute('data-android-immersive'))}`);
+        await wakeChrome(page);
         await shot(page, 'i01-immersive-player');
         await wakeChrome(page);
         await page.getByTestId('android-queue-btn').click({ timeout: 15_000 });
         await page.waitForTimeout(600);
         log(`immersive calls with queue sheet open: ${JSON.stringify(await readCalls())}`);
         await shot(page, 'i02-immersive-queue-sheet');
-        await page.keyboard.press('Escape');
-        await page.waitForTimeout(400);
+        // 关抽屉要点抽屉自己的关闭钮：播放页的 Escape 走的是「返回书库」阶梯，按下去人已经不在播放页了。
+        await page.locator('[data-testid="android-player-overlay"] button[aria-label="关闭"]:visible').last().click({ timeout: 15_000 });
+        await page.waitForTimeout(500);
+        log(`immersive calls after closing the queue sheet: ${JSON.stringify(await readCalls())}`);
         await wakeChrome(page);
-        await page.getByTestId('android-player-back').first().click({ timeout: 15_000 });
+        await page.locator('[data-testid="android-player-back"]:visible').first().click({ timeout: 15_000 });
         await page.waitForTimeout(1200);
-        log(`immersive calls back on home: ${JSON.stringify(await readCalls())}`);
-        expect(true).toBe(true);
+        const backOnHome = await readCalls();
+        log(`immersive calls back on home: ${JSON.stringify(backOnHome)}`);
+        // 回书库必须把系统栏叫回来：最后一条沉浸调用是 enabled:false。
+        expect(backOnHome.filter(call => call.method === 'setImmersiveMode').at(-1)?.args).toEqual([{ enabled: false }]);
     });
 });
