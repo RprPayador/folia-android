@@ -176,6 +176,27 @@ html[data-android-app='true'] .lattice-tools.is-idle:not(.is-open) > :not(.latti
     pointer-events: none;
 }
 
+/* 触屏没有悬停：SlideActionButton（components/shared，不在 Android 样式里）落到「translate-x-1/2 opacity-60」那一档——
+   工具按钮整体右移半个身位（24px）伸出屏幕右缘、只剩 60% 不透明度，看上去了「跑到别处去了」。Android 下一律贴回
+   右下角整颗常驻（48dp 点按目标、不透明）。这两条都不在 @layer 里，优先于 Tailwind 的工具类，无需 !important。
+   Tailwind v4 把 translate-x-1/2 编译成独立的 `translate` 属性（不是 transform），所以要连 translate 一起归零。
+   滑动那条路（向左滑打开命令面板）照旧：按下时按钮自己走 drag 反馈，松开复位到这里的样式。 */
+html[data-android-app='true'] .lattice-tools > .relative {
+    /* 压缩器会把「translate: 0 + transform: none」并成一条 transform:none，translate 本身必须留着（Tailwind 的
+       translate-x-1/2 编译成独立的 translate 属性），所以这条用 !important 钉住。 */
+    translate: 0 0 !important;
+    transform: none;
+    opacity: 1;
+}
+
+/* bravais 的隐藏式返回键在触屏上被 WallBackButton.css 的 @media (hover: none) 常驻规则钉住（摸不到热区），
+   那条规则多一个类、特异性更高，会压过上面的 .lattice-back.is-idle。Android 下空闲照样隐去，
+   按一下屏幕（或任何输入）就回来。 */
+html[data-android-app='true'] .lattice-back.is-concealed.is-idle {
+    opacity: 0;
+    pointer-events: none;
+}
+
 /* 展开卡的播放条：Framer 把 opacity 写在行内（入场动画），隐去要压过它。 */
 html[data-android-app='true'] .lattice-poster-controls {
     transition: opacity 260ms ease;

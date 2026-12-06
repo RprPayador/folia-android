@@ -427,4 +427,173 @@ test.describe('android evidence', () => {
         // 回书库必须把系统栏叫回来：最后一条沉浸调用是 enabled:false。
         expect(backOnHome.filter(call => call.method === 'setImmersiveMode').at(-1)?.args).toEqual([{ enabled: false }]);
     });
+
+    // 条目 17（倾斜拼贴总开关）与条目 15（书库右下角按钮的位置）：bravais 墙 + 触屏书库两处的实测。
+    test('bravais wall, tilt switch and bottom-right controls', async ({ page }) => {
+        test.skip(ONLY !== '' && ONLY !== 'bravais');
+        test.setTimeout(900_000);
+        await page.setViewportSize({ width: 1480, height: 924 });
+        await setup(page);
+        await waitForHome(page);
+
+        // 触屏书库右下角（条目 15）：没有歌时这里本来就没有悬浮按钮；有歌时是迷你播放条的两颗键。
+        await shot(page, 'b01-touch-library-home');
+        const boxes = async (label: string) => {
+            const found = await page.evaluate(() => {
+                const viewport = { w: window.innerWidth, h: window.innerHeight };
+                const pick = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)]
+                    .map(element => element.getBoundingClientRect())
+                    .filter(rect => rect.width > 0 && rect.height > 0)
+                    .map(rect => ({ left: Math.round(rect.left), top: Math.round(rect.top), right: Math.round(rect.right), bottom: Math.round(rect.bottom) }));
+                return {
+                    viewport,
+                    miniPlayer: pick('[data-testid="android-mini-player"]'),
+                    miniLattice: pick('[data-testid="android-mini-lattice-btn"]'),
+                    detail: pick('[data-testid="android-collection-detail"]'),
+                };
+            });
+            log(`${label}: ${JSON.stringify(found)}`);
+        };
+        // 分屏详情开着 + 有歌：迷你条让开右边的详情面板（这是布局安排，右端离屏幕右边 452px）。
+        await step('touch library: song playing, detail open', async () => {
+            await page.getByTestId('android-collection-card').first().click({ timeout: 20_000 });
+            await page.getByTestId('android-collection-detail').waitFor({ state: 'visible', timeout: 15_000 });
+            await page.waitForTimeout(1500);
+            await boxes('touch library, no song yet, detail open');
+            await shot(page, 'b02-touch-library-detail-no-song');
+        });
+        // 点歌单里的一首（不是「播放全部」——那会直接跳到播放页），回到书库首页：有歌、详情关着，迷你条贴回右下角。
+        await step('touch library: song playing, detail closed', async () => {
+            const row = page.locator('[data-testid="android-collection-detail"] [data-testid^="android-track-"], [data-testid="android-collection-detail"] li button, [data-testid="android-collection-detail"] button').first();
+            await row.click({ timeout: 15_000 });
+            await page.waitForTimeout(1500);
+            // 回到了播放页就按返回键回书库。
+            if (await page.locator('[data-testid="android-player-back"]:visible').count() > 0) {
+                await wakeChrome(page);
+                await page.locator('[data-testid="android-player-back"]:visible').first().click({ timeout: 15_000 });
+                await page.waitForTimeout(1200);
+            }
+            // 书库首页上关掉分屏详情（详情面板自己的关闭钮），让迷你条右端回到屏幕右边。
+            const close = page.locator('[data-testid="android-collection-detail"] button').filter({ hasText: /^$/ }).first();
+            if (await page.getByTestId('android-collection-detail').isVisible().catch(() => false)) {
+                await close.click({ timeout: 10_000 }).catch(() => undefined);
+                await page.waitForTimeout(900);
+            }
+            await boxes('touch library with a song, detail closed');
+            await shot(page, 'b03-touch-library-mini');
+        });
+
+        // 进 bravais 墙（经典网格）：左栏底部的「3D 网格视图」。
+        await page.getByTestId('android-classic-grid-btn').click({ timeout: 15_000 });
+        const stage = page.locator('[data-library-stage="bravais"]');
+        await stage.waitFor({ state: 'visible', timeout: 30_000 });
+        await page.waitForTimeout(2500);
+        // 截图前叫醒空闲时钟：工具钮空闲 3.5s 后就隐去，不叫醒的话图里右下角是空的（条目 15 的证据就看不出来了）。
+        await wakeChrome(page);
+        await shot(page, 'b04-bravais-home');
+
+        // 墙上的悬浮控件（条目 15 / 5）：工具按钮、定位钮、返回键各自的矩形。
+        const wallBoxes = async (label: string) => {
+            const found = await page.evaluate(() => {
+                const pick = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)]
+                    .map(element => {
+                        const rect = element.getBoundingClientRect();
+                        const style = getComputedStyle(element);
+                        return {
+                            left: Math.round(rect.left), top: Math.round(rect.top), right: Math.round(rect.right), bottom: Math.round(rect.bottom),
+                            opacity: style.opacity, idle: element.classList.contains('is-idle'),
+                        };
+                    })
+                    .filter(rect => rect.right > rect.left && rect.bottom > rect.top);
+                return {
+                    viewport: { w: window.innerWidth, h: window.innerHeight },
+                    tools: pick('.lattice-tools'),
+                    // SlideActionButton 的外层（带 translate-x-1/2 / opacity-60 那一档）与里面的按钮本体。
+                    toolsSlider: pick('.lattice-tools > .relative'),
+                    toolsButton: pick('.lattice-tools > .relative > button'),
+                    locate: pick('[data-grid-locate]'),
+                    back: pick('.lattice-back'),
+                    returnButton: pick('[data-testid="android-touch-library-return"]'),
+                    seamMore: pick('.bravais-seam-tools [data-bravais-seam-action="more"]'),
+                };
+            });
+            log(`${label}: ${JSON.stringify(found)}`);
+        };
+        await wallBoxes('bravais home, fresh');
+        await shot(page, 'b04-bravais-home');
+        await page.waitForTimeout(6000);
+        await wallBoxes('bravais home, idle 6s');
+        await shot(page, 'b05-bravais-home-idle-6s');
+
+        // 条目 17：专辑页海报，倾斜开 → 关。
+        await step('album poster tilt on', async () => {
+            // 首页是两级页签：一级是组（data-bravais-tab="online"），在线组的页是二级切换（data-bravais-section）。
+            const group = page.locator('[data-bravais-seam] [data-bravais-tab="online"]');
+            if (await group.getAttribute('aria-selected') !== 'true') await group.click({ timeout: 15_000 });
+            await page.locator('[data-bravais-seam] [data-bravais-section="albums"]').first().click({ timeout: 15_000 });
+            await page.waitForFunction(() => document.querySelector('[data-library-stage="bravais"]')?.getAttribute('data-bravais-layer') === 'home:albums', undefined, { timeout: 20_000 });
+            await page.waitForTimeout(2500);
+            // 墙是循环拼贴：同一个 card key 有几十颗磁贴，第一颗常常在视口外。挑一颗中心在视口中部、最上层就是它自己的。
+            const slot = await page.evaluate(() => {
+                const tile = [...document.querySelectorAll<HTMLElement>('.bravais-tile[data-library-card^="card:album:"]')].find((element) => {
+                    const rect = element.getBoundingClientRect();
+                    const x = rect.left + rect.width / 2;
+                    const y = rect.top + rect.height / 2;
+                    if (x < 320 || y < 240 || x > window.innerWidth - 320 || y > window.innerHeight - 320) return false;
+                    const hit = document.elementFromPoint(x, y);
+                    return Boolean(hit && element.contains(hit));
+                });
+                return tile?.dataset.bravaisSlot ?? null;
+            });
+            log(`album tile slot: ${slot}`);
+            if (!slot) throw new Error('no album tile inside the viewport');
+            await page.locator(`[data-bravais-slot="${slot}"] article`).click({ timeout: 15_000 });
+            await page.locator('[data-bravais-album-poster]').waitFor({ state: 'visible', timeout: 20_000 });
+            // 等整层倾斜与封面入场落定。
+            await page.waitForTimeout(3500);
+            await shot(page, 'b06-album-poster-tilt-on');
+            const on = await page.evaluate(() => {
+                const root = document.querySelector('[data-library-stage="bravais"]')!;
+                const cover = document.querySelector<HTMLElement>('.bravais-album-cover');
+                const kicker = document.querySelector<HTMLElement>('.bravais-album-kicker');
+                return {
+                    tilt: root.getAttribute('data-bravais-tilt'),
+                    variable: (root as HTMLElement).style.getPropertyValue('--bravais-tilt'),
+                    coverTransform: cover ? getComputedStyle(cover).transform : null,
+                    kickerTransform: kicker ? getComputedStyle(kicker).transform : null,
+                    stageTransform: getComputedStyle(document.querySelector<HTMLElement>('.bravais-seam')!).transform,
+                };
+            });
+            log(`tilt on: ${JSON.stringify(on)}`);
+        });
+
+        await step('album poster tilt off', async () => {
+            await wakeChrome(page);
+            await page.locator('.lattice-tools > .relative > button').last().click({ timeout: 15_000 });
+            await page.locator('[data-bravais-tilt-toggle]').waitFor({ state: 'visible', timeout: 10_000 });
+            await shot(page, 'b07-tools-panel-tilt-toggle');
+            await page.locator('[data-bravais-tilt-toggle]').click({ timeout: 10_000 });
+            await page.waitForTimeout(2600);
+            await shot(page, 'b08-album-poster-tilt-off');
+            const off = await page.evaluate(() => {
+                const root = document.querySelector('[data-library-stage="bravais"]')!;
+                const cover = document.querySelector<HTMLElement>('.bravais-album-cover');
+                const kicker = document.querySelector<HTMLElement>('.bravais-album-kicker');
+                return {
+                    tilt: root.getAttribute('data-bravais-tilt'),
+                    variable: (root as HTMLElement).style.getPropertyValue('--bravais-tilt'),
+                    coverTransform: cover ? getComputedStyle(cover).transform : null,
+                    kickerTransform: kicker ? getComputedStyle(kicker).transform : null,
+                    stageTransform: getComputedStyle(document.querySelector<HTMLElement>('.bravais-seam')!).transform,
+                    stored: localStorage.getItem('library_wall_tilt_enabled'),
+                };
+            });
+            log(`tilt off: ${JSON.stringify(off)}`);
+            expect(off.tilt).toBe('off');
+            expect(off.stored).toBe('false');
+            expect(off.coverTransform).toBe('matrix(1, 0, 0, 1, 0, 0)');
+            expect(off.kickerTransform).toBe('matrix(1, 0, 0, 1, 0, 0)');
+            expect(off.stageTransform).toBe('none');
+        });
+    });
 });
