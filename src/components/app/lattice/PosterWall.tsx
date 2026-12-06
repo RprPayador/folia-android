@@ -16,6 +16,7 @@ import { useWallPointerPan } from '../../wall/useWallPointerPan';
 import { formatWorldTransform } from '../../wall/wallView';
 import type { LatticeTile } from './latticeModel';
 import LatticePoster from './LatticePoster';
+import { prewarmLatticeLyrics } from './lyrics/prewarmLatticeLyrics';
 import LatticeHeading from './LatticeHeading';
 import LatticeSectionFinder from './LatticeSectionFinder';
 import { useWallSections } from './useWallSections';
@@ -77,6 +78,7 @@ const EXPANDED_SIZE = EXPANSION_SPAN.cols * (CELL_SIZE + GAP) - GAP;
 const CAMERA_HOME = { x: 34, y: 80 };
 
 const getScale = (width: number) => width < 640 ? 0.52 : width < 1100 ? 0.64 : 0.76;
+const WALL_ZOOM_BOUNDS = { minScale: 0.38, maxScale: 1.6 } as const;
 
 const getWorldBounds = (camera: LatticeCamera, viewport: { width: number; height: number }): Bounds => ({
     left: -camera.x / camera.scale,
@@ -101,6 +103,7 @@ export default function PosterWall({
     const containerRef = useRef<HTMLDivElement>(null);
     const worldRef = useRef<HTMLDivElement>(null);
     const cameraRef = useRef<LatticeCamera>({ ...CAMERA_HOME, scale: 0.76 });
+    const defaultScaleRef = useRef(cameraRef.current.scale);
     const viewportRef = useRef({ width: 1280, height: 720 });
     const frameRef = useRef<number | null>(null);
     const trackedCurrentPosterRef = useRef<{
@@ -163,7 +166,15 @@ export default function PosterWall({
         cameraWatchRef.current(next);
         if (!updateBounds || frameRef.current !== null) return;
         frameRef.current = requestAnimationFrame(() => {
-            setBounds(getWorldBounds(cameraRef.current, viewportRef.current));
+            const nextBounds = getWorldBounds(cameraRef.current, viewportRef.current);
+            setBounds(previous => (
+                Math.abs(previous.left - nextBounds.left) < 1
+                && Math.abs(previous.right - nextBounds.right) < 1
+                && Math.abs(previous.top - nextBounds.top) < 1
+                && Math.abs(previous.bottom - nextBounds.bottom) < 1
+                    ? previous
+                    : nextBounds
+            ));
             frameRef.current = null;
         });
     }, [publishCurrentPosterVisibility]);
@@ -178,14 +189,17 @@ export default function PosterWall({
             const sizeChanged = Math.abs(prev.width - nextWidth) > 2 || Math.abs(prev.height - nextHeight) > 2;
             viewportRef.current = { width: nextWidth, height: nextHeight };
             const scale = getScale(nextWidth);
+            defaultScaleRef.current = scale;
             const activeRect = activeRectRef.current;
-            if (measuredRef.current && sizeChanged && activeRect) {
+            if (!measuredRef.current) {
+                applyCamera({ ...cameraRef.current, scale }, true);
+            } else if (sizeChanged && activeRect) {
                 applyCamera({
                     x: nextWidth / 2 - (activeRect.x + activeRect.width / 2) * scale,
                     y: nextHeight / 2 - (activeRect.y + activeRect.height / 2) * scale,
                     scale,
                 }, true);
-            } else {
+            } else if (sizeChanged) {
                 applyCamera({ ...cameraRef.current, scale }, true);
             }
             setCameraScale(previous => previous === scale ? previous : scale);
@@ -224,8 +238,18 @@ export default function PosterWall({
         });
     }, []);
 
-    const { panTo, stopPan, animationRef } = useWallCameraPan({ cameraRef, viewportRef, reducedMotion, applyCamera, reserveBounds });
-    const wallSections = useWallSections({ layout: wallLayout, cameraRef, viewportRef, animationRef, panTo, corner: CAMERA_HOME });
+    const { panTo, stopPan, animationRef } = useWallCameraPan({
+        cameraRef,
+        viewportRef,
+        defaultScaleRef,
+        reducedMotion,
+        applyCamera,
+        reserveBounds,
+    });
+    const panToSection = useCallback((rect: { x: number; y: number; width: number; height: number }, instant?: boolean) => {
+        panTo(rect, instant, cameraRef.current.scale);
+    }, [panTo]);
+    const wallSections = useWallSections({ layout: wallLayout, cameraRef, viewportRef, animationRef, panTo: panToSection, corner: CAMERA_HOME });
     cameraWatchRef.current = wallSections.watchCamera;
 
     useEffect(() => {
@@ -299,6 +323,7 @@ export default function PosterWall({
         cameraRef,
         getWorldBounds,
         viewportRef,
+        zoom: WALL_ZOOM_BOUNDS,
     });
 
     // Only the block holding the open card is re-geared; every other poster keeps its base rect.
@@ -397,6 +422,9 @@ export default function PosterWall({
         panTo,
     });
     const currentSongKey = currentSong ? getPlaybackSongKey(currentSong) : null;
+    useEffect(() => {
+        if (currentSongKey) prewarmLatticeLyrics();
+    }, [currentSongKey]);
     const handoff = useLatticeWallHandoff({
         containerRef,
         cameraRef,

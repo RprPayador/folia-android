@@ -103,9 +103,12 @@ export const createHomeFeedResource = <TData>({
     };
 };
 
+/** Guard ceiling against malformed upstream pagination flags on favorite albums. */
+const MAX_FAVORITE_ALBUM_PAGES = 100;
+
 /**
  * 按页读完一个账户的收藏专辑（上游顺序）。上游说没有更多、或下一页的 offset 不再前进时停；
- * 读取作废（换了归属）时不再请求后面的页。
+ * 读取作废（换了归属）时不再请求后面的页。跨页按专辑 id 去重，避免分页期间增删收藏导致重复项。
  */
 export const loadAllFavoriteAlbums = async (
     deps: Pick<OnlineHomeFeedDeps, 'getUserAlbums'>,
@@ -114,12 +117,18 @@ export const loadAllFavoriteAlbums = async (
     pageSize = FAVORITE_ALBUMS_PAGE_SIZE,
 ): Promise<ProviderCollection[]> => {
     const albums: ProviderCollection[] = [];
+    const seenIds = new Set<string>();
     let offset = 0;
     let hasMore = true;
-    while (hasMore && isCurrent()) {
+    for (let pageIndex = 0; pageIndex < MAX_FAVORITE_ALBUM_PAGES && hasMore && isCurrent(); pageIndex++) {
         const page = await deps.getUserAlbums(userId, { limit: pageSize, offset });
-        albums.push(...page.items);
-        hasMore = page.hasMore && page.nextOffset > offset;
+        for (const item of page.items) {
+            const key = String(item.id);
+            if (seenIds.has(key)) continue;
+            seenIds.add(key);
+            albums.push(item);
+        }
+        hasMore = page.hasMore && page.items.length > 0 && page.nextOffset > offset;
         offset = page.nextOffset;
     }
     return albums;

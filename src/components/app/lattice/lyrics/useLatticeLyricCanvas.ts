@@ -1,38 +1,125 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { motionValue } from 'framer-motion';
 import { createLatticeLyricRuntime } from './createLatticeLyricRuntime';
 import { startLatticeLyricSession } from './latticeLyricSession';
 import type { LatticeLyricInput, LatticeLyricRuntime } from './types';
 import { resolveThemeFontStack, resolveThemeTranslationFontStack, resolveThemeFontWeight } from '../../../../utils/fontStacks';
 import { useDevicePixelRatio } from '../../../../hooks/useMediaQuery';
+import { DEFAULT_THEME } from '../../../../services/baseThemes';
 
 // src/components/app/lattice/lyrics/useLatticeLyricCanvas.ts
 // How long the content box must hold still before the renderer is rebuilt at the new size.
 const RESIZE_SETTLE_MS = 120;
-const RUNTIME_REUSE_MS = 2000;
+// Keep a pooled WebGL lyric runtime alive across pauses and poster browsing so switching songs
+// avoids cold-starting a fresh WebGL context and recompiling shaders.
+const RUNTIME_REUSE_MS = 120_000;
+
 type ParkedRuntime = { runtime: LatticeLyricRuntime; timer: ReturnType<typeof setTimeout> };
 const parkedRuntimes = new WeakMap<object, ParkedRuntime>();
+const parkedEntries = new Set<ParkedRuntime>();
+let standbyRuntime: ParkedRuntime | null = null;
+let prewarmAbort: AbortController | null = null;
+let activeRuntimeCount = 0;
+let pageHideBound = false;
+
+const disposeParkedEntry = (entry: ParkedRuntime) => {
+    clearTimeout(entry.timer);
+    parkedEntries.delete(entry);
+    if (standbyRuntime === entry) standbyRuntime = null;
+    entry.runtime.destroy();
+};
+
+const bindPageHideCleanup = () => {
+    if (pageHideBound || typeof window === 'undefined') return;
+    pageHideBound = true;
+    window.addEventListener('pagehide', () => {
+        prewarmAbort?.abort();
+        prewarmAbort = null;
+        for (const entry of [...parkedEntries]) {
+            disposeParkedEntry(entry);
+        }
+    });
+};
 
 /** Keeps one stopped runtime per playback clock so a song change can move it to the next card. */
 const parkRuntime = (clock: object, runtime: LatticeLyricRuntime) => {
+    bindPageHideCleanup();
     runtime.setVisible(false);
     const previous = parkedRuntimes.get(clock);
     if (previous) {
-        clearTimeout(previous.timer);
-        previous.runtime.destroy();
+        parkedRuntimes.delete(clock);
+        disposeParkedEntry(previous);
     }
-    const parked: ParkedRuntime = { runtime, timer: setTimeout(() => {
-        if (parkedRuntimes.get(clock) === parked) parkedRuntimes.delete(clock);
-        runtime.destroy();
-    }, RUNTIME_REUSE_MS) };
+    const parked: ParkedRuntime = {
+        runtime,
+        timer: setTimeout(() => {
+            if (parkedRuntimes.get(clock) === parked) parkedRuntimes.delete(clock);
+            disposeParkedEntry(parked);
+        }, RUNTIME_REUSE_MS),
+    };
     parkedRuntimes.set(clock, parked);
+    parkedEntries.add(parked);
 };
 
-const takeParkedRuntime = (clock: object) => {
+const takeParkedRuntime = (clock: object): LatticeLyricRuntime | null => {
     const parked = parkedRuntimes.get(clock);
-    if (!parked) return null;
-    clearTimeout(parked.timer);
-    parkedRuntimes.delete(clock);
-    return parked.runtime;
+    if (parked) {
+        clearTimeout(parked.timer);
+        parkedRuntimes.delete(clock);
+        parkedEntries.delete(parked);
+        return parked.runtime;
+    }
+    if (standbyRuntime) {
+        const standby = standbyRuntime;
+        standbyRuntime = null;
+        clearTimeout(standby.timer);
+        parkedEntries.delete(standby);
+        return standby.runtime;
+    }
+    return null;
+};
+
+/**
+ * Pre-initializes a single idle WebGL lyric runtime into the standby pool off the critical click
+ * path when no runtime is currently active or parked.
+ */
+export const warmPooledLatticeLyricRuntime = () => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (activeRuntimeCount > 0 || standbyRuntime !== null || parkedEntries.size > 0 || prewarmAbort !== null) return;
+    bindPageHideCleanup();
+    const controller = new AbortController();
+    prewarmAbort = controller;
+    const dummyInput: LatticeLyricInput = {
+        songKey: '__prewarm__',
+        lines: [],
+        currentLineIndex: -1,
+        currentTime: motionValue(0),
+        theme: DEFAULT_THEME,
+        keywordColoringEnabled: true,
+        reducedMotion: false,
+        fontsEpoch: 0,
+    };
+    void createLatticeLyricRuntime(null, dummyInput, controller.signal, () => undefined)
+        .then(runtime => {
+            if (prewarmAbort === controller) prewarmAbort = null;
+            if (!runtime) return;
+            if (controller.signal.aborted || activeRuntimeCount > 0 || standbyRuntime !== null || parkedEntries.size > 0) {
+                runtime.destroy();
+                return;
+            }
+            runtime.setVisible(false);
+            const parked: ParkedRuntime = {
+                runtime,
+                timer: setTimeout(() => {
+                    disposeParkedEntry(parked);
+                }, RUNTIME_REUSE_MS),
+            };
+            standbyRuntime = parked;
+            parkedEntries.add(parked);
+        })
+        .catch(() => {
+            if (prewarmAbort === controller) prewarmAbort = null;
+        });
 };
 
 /** Observes the local content box (not transformed screen bounds) and owns all external subscriptions. */
@@ -51,10 +138,12 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
 
     useEffect(() => {
         const host = hostRef.current, initial = latest.current;
-        setReady(false);
-        if (!host || !initial || !enabled) return;
+        if (!host || !initial || !enabled) {
+            setReady(false);
+            return;
+        }
         let active = true, intersecting = false;
-        box.current = { width: host.clientWidth, height: host.clientHeight };
+        box.current = { width: Math.round(host.clientWidth), height: Math.round(host.clientHeight) };
         let pendingResize: ReturnType<typeof setTimeout> | null = null;
         const visible = () => intersecting && !document.hidden;
         const onVisibility = () => runtimeRef.current?.setVisible(visible());
@@ -62,17 +151,20 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
             if (!active) return;
             console.warn('[Lattice lyrics] Falling back to the song title', error);
             runtimeRef.current?.destroy(); runtimeRef.current = null;
-            setReady(false); setFailedKey(initial.songKey);
+            setReady(false); setFailedKey(latest.current?.songKey ?? initial.songKey);
         };
+        activeRuntimeCount++;
         const session = startLatticeLyricSession(signal => {
             const parked = takeParkedRuntime(initial.currentTime);
+            if (!parked) setReady(false);
             return parked ?? createLatticeLyricRuntime(host, initial, signal, onFailure);
         }, runtime => {
             runtimeRef.current = runtime;
             runtime.attach(host);
             runtime.setErrorHandler(onFailure);
             if (latest.current) runtime.update(latest.current);
-            runtime.setVisible(visible()); runtime.resize(box.current.width, box.current.height, density.current);
+            runtime.setVisible(visible());
+            runtime.resize(box.current.width, box.current.height, density.current);
             setReady(true);
         }, onFailure);
         // A runtime resize reallocates the renderer, re-measures the typography and re-rasterizes
@@ -81,8 +173,11 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
         // the canvas stretched at its old resolution until the box holds still.
         const resize = new ResizeObserver(entries => {
             const rect = entries[0]?.contentRect;
-            if (!rect || (rect.width === box.current.width && rect.height === box.current.height)) return;
-            box.current = { width: rect.width, height: rect.height };
+            if (!rect) return;
+            const nextW = Math.round(rect.width);
+            const nextH = Math.round(rect.height);
+            if (nextW === box.current.width && nextH === box.current.height) return;
+            box.current = { width: nextW, height: nextH };
             if (pendingResize !== null) clearTimeout(pendingResize);
             pendingResize = setTimeout(() => {
                 pendingResize = null;
@@ -98,27 +193,37 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
         const onContextLost = (event: Event) => { event.preventDefault(); onFailure(new Error('WebGL context lost')); };
         host.addEventListener('webglcontextlost', onContextLost, true);
         return () => {
-            active = false; resize.disconnect(); intersection.disconnect();
+            active = false;
+            activeRuntimeCount = Math.max(0, activeRuntimeCount - 1);
+            resize.disconnect(); intersection.disconnect();
             if (pendingResize !== null) clearTimeout(pendingResize);
             document.removeEventListener('visibilitychange', onVisibility);
             host.removeEventListener('webglcontextlost', onContextLost, true);
             const released = session.release();
-            if (released && runtimeRef.current === released) parkRuntime(initial.currentTime, released);
+            const clock = latest.current?.currentTime ?? initial.currentTime;
+            if (released && runtimeRef.current === released) parkRuntime(clock, released);
             else released?.destroy();
             runtimeRef.current = null;
         };
-    }, [hostRef, songKey, enabled]);
+    }, [hostRef, enabled]);
 
     useEffect(() => { if (input) runtimeRef.current?.update(input); }, [input]);
     // Dragging the window onto a display of another density: same box, different pixel budget.
     useEffect(() => { runtimeRef.current?.resize(box.current.width, box.current.height, devicePixelRatio); }, [devicePixelRatio]);
+    const primaryFontSpec = input
+        ? `${resolveThemeFontWeight(input.theme, 600)} 36px ${resolveThemeFontStack(input.theme)}`
+        : '';
+    const subtitleTheme = input ? (input.subtitleTheme ?? input.theme) : null;
+    const translationFontSpec = subtitleTheme
+        ? `${resolveThemeFontWeight(subtitleTheme, 500)} 18px ${resolveThemeTranslationFontStack(subtitleTheme)}`
+        : '';
     useEffect(() => {
-        if (!input || !document.fonts) return;
-        const primary = `${resolveThemeFontWeight(input.theme, 600)} 36px ${resolveThemeFontStack(input.theme)}`;
-        const subtitle = input.subtitleTheme ?? input.theme;
-        const translation = `${resolveThemeFontWeight(subtitle, 500)} 18px ${resolveThemeTranslationFontStack(subtitle)}`;
-        // Trigger custom-face loading even when the full visualizer is not mounted.
-        void Promise.all([document.fonts.load(primary, '国Agyp'), document.fonts.load(translation, '国Agyp')]).catch(() => undefined);
-    }, [input?.theme, input?.subtitleTheme]);
+        if (!primaryFontSpec || !translationFontSpec || !document.fonts) return;
+        // Trigger custom-face loading only when the font stack/weight actually changes, not on cover palette color updates.
+        void Promise.all([
+            document.fonts.load(primaryFontSpec, '国Agyp'),
+            document.fonts.load(translationFontSpec, '国Agyp'),
+        ]).catch(() => undefined);
+    }, [primaryFontSpec, translationFontSpec]);
     return ready && enabled;
 }

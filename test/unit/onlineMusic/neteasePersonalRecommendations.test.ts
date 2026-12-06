@@ -206,6 +206,7 @@ describe('NetEase Android recommendations@1 & library@1 isolation', () => {
                     if (value === null) memoryStore.delete(key);
                     else memoryStore.set(key, value);
                 },
+                keys: () => [...memoryStore.keys()],
             }),
             web: { apiBase: '/__folia_source_api/netease' },
         });

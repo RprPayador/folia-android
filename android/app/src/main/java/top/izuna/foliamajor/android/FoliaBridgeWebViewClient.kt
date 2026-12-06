@@ -17,10 +17,16 @@ import java.nio.charset.StandardCharsets
 class FoliaBridgeWebViewClient(
     bridge: Bridge,
     private val neteaseBridge: NeteaseBridge,
+    private val onPageReady: (() -> Unit)? = null,
 ) : BridgeWebViewClient(bridge) {
 
     companion object {
         const val NETEASE_API_PREFIX = "/__folia_source_api/netease"
+    }
+
+    override fun onPageFinished(view: WebView, url: String) {
+        super.onPageFinished(view, url)
+        onPageReady?.invoke()
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {

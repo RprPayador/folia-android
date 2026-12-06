@@ -6,9 +6,9 @@ import type { Bounds } from './layout';
 import type { LatticeCamera } from './useWallCameraPan';
 import { createWallWheelClassifier, stepWallWheel, wallWheelDelta, WALL_PAN_INERTIA } from './wallPanMotion';
 
-// Drag and wheel panning. Camera writes bypass React state; only the cull bounds are published.
+// Drag, pinch-zoom and wheel panning. Camera writes bypass React state; only the cull bounds are published.
 // 鼠标滚轮平滑、触控板直接跟手（判别与参数见 wallPanMotion.ts）。平滑滚动占用共享的 animationRef，
-// 所以 panTo / bravais 的补间、按下拖动、键盘输入一开始就会把它停在原地；降低动效时滚轮也一帧到位。
+// 所以 panTo / bravais 的补间、按下拖动、双指捏合、键盘输入一开始就会把它停在原地；降低动效时滚轮也一帧到位。
 
 const DRAG_THRESHOLD_PX = 7;
 const CULL_EDGE_MARGIN_PX = 180;
@@ -16,6 +16,42 @@ const CULL_EDGE_MARGIN_PX = 180;
 const WHEEL_LATCH_MS = 160;
 // 锁定期间光标挪开超过这么多才算换了目标（墙在光标下滑动时浏览器补发的 pointermove 坐标不变）。
 const LATCH_MOVE_PX = 4;
+const MIN_PINCH_DISTANCE_PX = 12;
+const PINCH_INERTIA_COOLDOWN_MS = 140;
+const WHEEL_ZOOM_SENSITIVITY = 0.0025;
+const INTERACTIVE_CONTROL_SELECTOR = 'button, input, select, textarea, a, [contenteditable="true"], [role="slider"]';
+
+export type WallZoomBounds = {
+    minScale: number;
+    maxScale: number;
+};
+
+/** Clamps a wall camera scale to the configured zoom range. */
+export const clampWallScale = (scale: number, bounds: WallZoomBounds): number => (
+    Math.min(bounds.maxScale, Math.max(bounds.minScale, scale))
+);
+
+/**
+ * Computes a camera that zooms from `startCamera` to `targetScale` while keeping the world point
+ * under `startAnchor` pinned to `nextAnchor` (both in container-relative screen pixels).
+ */
+export const computeAnchoredZoomCamera = (
+    startCamera: LatticeCamera,
+    startAnchor: { x: number; y: number },
+    nextAnchor: { x: number; y: number },
+    targetScale: number,
+    bounds: WallZoomBounds,
+): LatticeCamera => {
+    const safeStartScale = startCamera.scale > 0 ? startCamera.scale : 1;
+    const scale = clampWallScale(targetScale, bounds);
+    const worldX = (startAnchor.x - startCamera.x) / safeStartScale;
+    const worldY = (startAnchor.y - startCamera.y) / safeStartScale;
+    return {
+        x: nextAnchor.x - worldX * scale,
+        y: nextAnchor.y - worldY * scale,
+        scale,
+    };
+};
 
 type WallPointerPanOptions = {
     applyCamera: (camera: LatticeCamera, updateBounds?: boolean) => void;
@@ -28,14 +64,38 @@ type WallPointerPanOptions = {
     cameraRef: MutableRefObject<LatticeCamera>;
     getWorldBounds: (camera: LatticeCamera, viewport: { width: number; height: number }) => Bounds;
     viewportRef: MutableRefObject<{ width: number; height: number }>;
+    /** Enables two-finger pinch zoom and Ctrl/Meta + wheel zoom within these scale bounds. */
+    zoom?: WallZoomBounds | null;
+};
+
+const safeSetPointerCapture = (target: Element, pointerId: number) => {
+    try {
+        target.setPointerCapture(pointerId);
+    } catch {
+        // Synthetic pointer events or secondary pointers may reject capture; pinch still tracks cleanly.
+    }
+};
+
+const safeReleasePointerCapture = (target: Element, pointerId: number) => {
+    try {
+        if (target.hasPointerCapture(pointerId)) {
+            target.releasePointerCapture(pointerId);
+        }
+    } catch {
+        // Ignore already-released capture.
+    }
 };
 
 export const useWallPointerPan = ({
     applyCamera, animationRef, stopPan, containerRef, reducedMotion, overscan,
-    bounds, cameraRef, getWorldBounds, viewportRef,
+    bounds, cameraRef, getWorldBounds, viewportRef, zoom = null,
 }: WallPointerPanOptions) => {
     const boundsRef = useRef(bounds);
     boundsRef.current = bounds;
+    const zoomRef = useRef(zoom);
+    zoomRef.current = zoom;
+
+    const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
     const pointerRef = useRef<{
         id: number;
         start: { x: number; y: number };
@@ -45,44 +105,131 @@ export const useWallPointerPan = ({
         vy: number;
         dragged: boolean;
     } | null>(null);
-    // Read by the poster click handler so a drag that ends on a card does not open it.
+    const pinchRef = useRef<{
+        ids: [number, number];
+        startDistance: number;
+        startAnchor: { x: number; y: number };
+        startCamera: LatticeCamera;
+        origin: { left: number; top: number };
+    } | null>(null);
+    const pinchCooldownUntilRef = useRef(0);
+    // Read by the poster click handler so a drag or pinch that ends on a card does not open it.
     const didDragRef = useRef(false);
 
     // Republishing bounds is what triggers a re-cull, so only do it near the edge of what is culled.
-    const updateCamera = useCallback((x: number, y: number) => {
-        const next = { ...cameraRef.current, x, y };
+    const publishCamera = useCallback((next: LatticeCamera, forceBounds = false) => {
         const visible = getWorldBounds(next, viewportRef.current);
         const culled = boundsRef.current;
         const padding = overscan - CULL_EDGE_MARGIN_PX;
-        const nearCullEdge = visible.left < culled.left - padding
+        const nearCullEdge = forceBounds
+            || visible.left < culled.left - padding
             || visible.right > culled.right + padding
             || visible.top < culled.top - padding
             || visible.bottom > culled.bottom + padding;
         applyCamera(next, nearCullEdge);
-    }, [applyCamera, cameraRef, getWorldBounds, overscan, viewportRef]);
+    }, [applyCamera, getWorldBounds, overscan, viewportRef]);
+
+    const updateCamera = useCallback((x: number, y: number) => {
+        publishCamera({ ...cameraRef.current, x, y });
+    }, [cameraRef, publishCamera]);
 
     const interrupt = useCallback(() => {
         stopPan();
     }, [stopPan]);
 
     const onPointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
-        if (event.button !== 0 || !event.isPrimary || pointerRef.current) return;
+        const zoomBounds = zoomRef.current;
+        if (!zoomBounds) {
+            if (event.button !== 0 || !event.isPrimary || pointerRef.current) return;
+            interrupt();
+            didDragRef.current = false;
+            // Panning stays available while a card is open, but a drag that starts on the open card
+            // belongs to its own controls - the progress bar seeks by dragging.
+            // Only actual controls are excluded; the cover, title and surrounding space can pan.
+            if (event.target instanceof Element && event.target.closest(INTERACTIVE_CONTROL_SELECTOR)) return;
+            pointerRef.current = {
+                id: event.pointerId,
+                start: { x: event.clientX, y: event.clientY },
+                camera: { x: cameraRef.current.x, y: cameraRef.current.y },
+                last: { x: event.clientX, y: event.clientY, time: event.timeStamp },
+                vx: 0, vy: 0, dragged: false,
+            };
+            return;
+        }
+
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        const active = activePointersRef.current;
+        // Ignore a third finger while a two-finger pinch is already tracked.
+        if (active.size >= 2 && !active.has(event.pointerId)) return;
+        if (active.size === 0 && event.target instanceof Element && event.target.closest(INTERACTIVE_CONTROL_SELECTOR)) return;
+
         interrupt();
-        didDragRef.current = false;
-        // Panning stays available while a card is open, but a drag that starts on the open card
-        // belongs to its own controls - the progress bar seeks by dragging.
-        // Only actual controls are excluded; the cover, title and surrounding space can pan.
-        if (event.target instanceof Element && event.target.closest('button, input, select, textarea, a, [contenteditable="true"], [role="slider"]')) return;
-        pointerRef.current = {
-            id: event.pointerId,
-            start: { x: event.clientX, y: event.clientY },
-            camera: { x: cameraRef.current.x, y: cameraRef.current.y },
-            last: { x: event.clientX, y: event.clientY, time: event.timeStamp },
-            vx: 0, vy: 0, dragged: false,
+        active.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+        if (active.size === 1) {
+            didDragRef.current = false;
+            pinchRef.current = null;
+            pointerRef.current = {
+                id: event.pointerId,
+                start: { x: event.clientX, y: event.clientY },
+                camera: { x: cameraRef.current.x, y: cameraRef.current.y },
+                last: { x: event.clientX, y: event.clientY, time: event.timeStamp },
+                vx: 0, vy: 0, dragged: false,
+            };
+            return;
+        }
+
+        // Second finger down: upgrade cleanly into midpoint-anchored pinch zoom.
+        const entries = [...active.entries()];
+        if (entries.length < 2) return;
+        const [[firstId, firstPos], [secondId, secondPos]] = entries;
+        pointerRef.current = null;
+        didDragRef.current = true;
+        safeSetPointerCapture(event.currentTarget, firstId);
+        safeSetPointerCapture(event.currentTarget, secondId);
+        const rect = containerRef.current?.getBoundingClientRect();
+        const origin = rect ? { left: rect.left, top: rect.top } : { left: 0, top: 0 };
+        pinchRef.current = {
+            ids: [firstId, secondId],
+            startDistance: Math.max(MIN_PINCH_DISTANCE_PX, Math.hypot(secondPos.x - firstPos.x, secondPos.y - firstPos.y)),
+            startAnchor: {
+                x: (firstPos.x + secondPos.x) / 2 - origin.left,
+                y: (firstPos.y + secondPos.y) / 2 - origin.top,
+            },
+            startCamera: { ...cameraRef.current },
+            origin,
         };
-    }, [cameraRef, interrupt]);
+    }, [cameraRef, containerRef, interrupt]);
 
     const onPointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
+        const active = activePointersRef.current;
+        if (active.has(event.pointerId)) {
+            active.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        }
+
+        const pinch = pinchRef.current;
+        const zoomBounds = zoomRef.current;
+        if (pinch && zoomBounds) {
+            const firstPos = active.get(pinch.ids[0]);
+            const secondPos = active.get(pinch.ids[1]);
+            if (!firstPos || !secondPos) return;
+            const distance = Math.max(MIN_PINCH_DISTANCE_PX, Math.hypot(secondPos.x - firstPos.x, secondPos.y - firstPos.y));
+            const nextAnchor = {
+                x: (firstPos.x + secondPos.x) / 2 - pinch.origin.left,
+                y: (firstPos.y + secondPos.y) / 2 - pinch.origin.top,
+            };
+            const targetScale = pinch.startCamera.scale * (distance / pinch.startDistance);
+            const nextCamera = computeAnchoredZoomCamera(
+                pinch.startCamera,
+                pinch.startAnchor,
+                nextAnchor,
+                targetScale,
+                zoomBounds,
+            );
+            publishCamera(nextCamera);
+            return;
+        }
+
         const pointer = pointerRef.current;
         if (!pointer || pointer.id !== event.pointerId) return;
         const dx = event.clientX - pointer.start.x;
@@ -90,7 +237,7 @@ export const useWallPointerPan = ({
         if (!pointer.dragged && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
             pointer.dragged = true;
             didDragRef.current = true;
-            event.currentTarget.setPointerCapture(event.pointerId);
+            safeSetPointerCapture(event.currentTarget, event.pointerId);
         }
         const elapsed = event.timeStamp - pointer.last.time;
         if (elapsed > 0) {
@@ -99,15 +246,43 @@ export const useWallPointerPan = ({
         }
         pointer.last = { x: event.clientX, y: event.clientY, time: event.timeStamp };
         if (pointer.dragged) updateCamera(pointer.camera.x + dx, pointer.camera.y + dy);
-    }, [updateCamera]);
+    }, [publishCamera, updateCamera]);
 
-    // Continue along the release velocity; stale samples and cancelled gestures never coast.
+    // Continue along the release velocity; stale samples, post-pinch releases and cancelled gestures never coast.
     const onPointerUp = useCallback((event: PointerEvent<HTMLDivElement>) => {
+        const active = activePointersRef.current;
+        active.delete(event.pointerId);
+        safeReleasePointerCapture(event.currentTarget, event.pointerId);
+
+        const pinch = pinchRef.current;
+        if (pinch && pinch.ids.includes(event.pointerId)) {
+            pinchRef.current = null;
+            pinchCooldownUntilRef.current = event.timeStamp + PINCH_INERTIA_COOLDOWN_MS;
+            applyCamera(cameraRef.current, true);
+            // Smoothly hand over to single-finger pan if the other finger is still resting on the wall.
+            const remaining = active.entries().next().value;
+            if (remaining) {
+                const [remainingId, remainingPos] = remaining;
+                pointerRef.current = {
+                    id: remainingId,
+                    start: { x: remainingPos.x, y: remainingPos.y },
+                    camera: { x: cameraRef.current.x, y: cameraRef.current.y },
+                    last: { x: remainingPos.x, y: remainingPos.y, time: event.timeStamp },
+                    vx: 0, vy: 0, dragged: true,
+                };
+            }
+            return;
+        }
+
         const pointer = pointerRef.current;
         if (!pointer || pointer.id !== event.pointerId) return;
         pointerRef.current = null;
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-        if (!pointer.dragged || reducedMotion || event.timeStamp - pointer.last.time > WALL_PAN_INERTIA.staleReleaseMs) return;
+        if (
+            !pointer.dragged
+            || reducedMotion
+            || event.timeStamp < pinchCooldownUntilRef.current
+            || event.timeStamp - pointer.last.time > WALL_PAN_INERTIA.staleReleaseMs
+        ) return;
         const speed = Math.hypot(pointer.vx, pointer.vy);
         if (speed < WALL_PAN_INERTIA.minSpeed) return;
         const from = cameraRef.current;
@@ -117,13 +292,23 @@ export const useWallPointerPan = ({
             restDelta: WALL_PAN_INERTIA.restDelta,
             onUpdate: distance => updateCamera(from.x + distance * pointer.vx / speed, from.y + distance * pointer.vy / speed),
         });
-    }, [animationRef, cameraRef, reducedMotion, updateCamera]);
+    }, [animationRef, applyCamera, cameraRef, reducedMotion, updateCamera]);
 
     const onPointerCancel = useCallback((event: PointerEvent<HTMLDivElement>) => {
-        if (pointerRef.current?.id !== event.pointerId) return;
-        pointerRef.current = null;
+        const active = activePointersRef.current;
+        const hadActive = active.delete(event.pointerId);
+        const ownsPinch = Boolean(pinchRef.current?.ids.includes(event.pointerId));
+        const ownsPointer = pointerRef.current?.id === event.pointerId;
+        if (!hadActive && !ownsPinch && !ownsPointer) return;
+        if (ownsPinch) {
+            pinchRef.current = null;
+            applyCamera(cameraRef.current, true);
+        }
+        if (ownsPointer) {
+            pointerRef.current = null;
+        }
         interrupt();
-    }, [interrupt]);
+    }, [applyCamera, cameraRef, interrupt]);
 
     const onClickCapture = useCallback((event: MouseEvent<HTMLDivElement>) => {
         if (!didDragRef.current || event.detail === 0) return;
@@ -209,10 +394,25 @@ export const useWallPointerPan = ({
             onWheel(event);
         };
         const onWheel = (event: WheelEvent) => {
-            if (event.ctrlKey || event.metaKey) return;
+            if (event.ctrlKey || event.metaKey) {
+                const zoomBounds = zoomRef.current;
+                if (!zoomBounds) return;
+                event.preventDefault();
+                if (pinchRef.current || inHandoff()) return;
+                const { dy } = wallWheelDelta(event, viewportRef.current.height);
+                if (dy === 0) return;
+                const rect = container.getBoundingClientRect();
+                const anchor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+                const factor = Math.min(2, Math.max(0.5, Math.exp(-dy * WHEEL_ZOOM_SENSITIVITY)));
+                const from = cameraRef.current;
+                stopPan();
+                stopWheel();
+                publishCamera(computeAnchoredZoomCamera(from, anchor, anchor, from.scale * factor, zoomBounds), true);
+                return;
+            }
             event.preventDefault();
             holdLatch(event);
-            if (pointerRef.current || inHandoff()) return;
+            if (pointerRef.current || pinchRef.current || inHandoff()) return;
             const source = classify(event);
             const { dx, dy } = wallWheelDelta(event, viewportRef.current.height);
             let wheel = wheelRef.current;
@@ -242,14 +442,31 @@ export const useWallPointerPan = ({
             wheel.pending = { x: wheel.pending.x - dx, y: wheel.pending.y - dy };
             if (wheel.frame === null) wheel.frame = requestAnimationFrame(tick);
         };
-        const cancel = () => { pointerRef.current = null; interrupt(); };
+        const cancel = () => {
+            activePointersRef.current.clear();
+            pointerRef.current = null;
+            pinchRef.current = null;
+            interrupt();
+        };
         // 只按修饰键（按住 Shift 横向滚动时 Shift 会自动重复 keydown）不算键盘输入，不打断平滑滚动。
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Shift' || event.key === 'Control' || event.key === 'Alt' || event.key === 'Meta') return;
             cancel();
         };
         const endOutside = (event: globalThis.PointerEvent) => {
-            if (pointerRef.current?.id === event.pointerId) cancel();
+            const active = activePointersRef.current;
+            const hadActive = active.delete(event.pointerId);
+            if (pinchRef.current?.ids.includes(event.pointerId)) {
+                pinchRef.current = null;
+                applyCamera(cameraRef.current, true);
+                if (active.size === 0) pointerRef.current = null;
+                return;
+            }
+            if (pointerRef.current?.id === event.pointerId) {
+                cancel();
+            } else if (hadActive && active.size === 0) {
+                pointerRef.current = null;
+            }
         };
         window.addEventListener('pointerup', endOutside);
         window.addEventListener('pointercancel', endOutside);
@@ -266,7 +483,7 @@ export const useWallPointerPan = ({
             cancel();
             stopWheel();
         };
-    }, [animationRef, cameraRef, containerRef, interrupt, reducedMotion, stopPan, updateCamera, viewportRef]);
+    }, [animationRef, applyCamera, cameraRef, containerRef, interrupt, publishCamera, reducedMotion, stopPan, updateCamera, viewportRef]);
 
     return { didDragRef, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onClickCapture };
 };

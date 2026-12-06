@@ -1,0 +1,1015 @@
+{
+  "label": "after-final-opt",
+  "capturedAt": "2026-12-06T11:32:21.423Z",
+  "viewport": {
+    "width": 1480,
+    "height": 924,
+    "deviceScaleFactor": 2
+  },
+  "switchWindowMs": 1500,
+  "delayedPauseMs": 2300,
+  "initialCounters": {
+    "webglCreations": 8,
+    "lyricRuntimeCreations": 8
+  },
+  "finalCounters": {
+    "webglCreations": 8,
+    "lyricRuntimeCreations": 8
+  },
+  "totalSessionWebglCreations": 8,
+  "totalSessionLyricRuntimeCreations": 8,
+  "totalWindowCdp": {
+    "scriptDurationMs": 2827.29,
+    "taskDurationMs": 24176.91,
+    "layoutDurationMs": 323.75,
+    "recalcStyleDurationMs": 636.78,
+    "layoutCount": 591,
+    "recalcStyleCount": 1003
+  },
+  "summaryAll": {
+    "switches": 12,
+    "longTaskCount": 112,
+    "longTaskTotalMs": 6636,
+    "longTaskMaxMs": 91,
+    "scriptDurationTotalMs": 2550.69,
+    "scriptDurationPerSwitchMs": 212.56,
+    "taskDurationTotalMs": 20528.33,
+    "layoutDurationTotalMs": 270.79,
+    "recalcStyleDurationTotalMs": 536.97,
+    "layoutCountTotal": 475,
+    "recalcStyleCountTotal": 812,
+    "frameStats": {
+      "sampleCount": 514,
+      "p50": 33.3,
+      "p90": 66.6,
+      "p95": 66.7,
+      "p99": 83.4,
+      "max": 100.1,
+      "mean": 36.35,
+      "dropped60fpsCount": 307,
+      "dropped60fpsPct": 59.73,
+      "severeDrop30fpsCount": 246,
+      "severeDrop30fpsPct": 47.86,
+      "over50msCount": 96
+    },
+    "lyricReadyLatencyMs": {
+      "resolvedCount": 12,
+      "p50": 1348,
+      "p95": 1539,
+      "max": 1539
+    },
+    "webglCreationsDuringSwitches": 0,
+    "lyricRuntimeCreationsDuringSwitches": 0
+  },
+  "summaryContinuous10": {
+    "switches": 10,
+    "longTaskCount": 110,
+    "longTaskTotalMs": 6523,
+    "longTaskMaxMs": 91,
+    "scriptDurationTotalMs": 2237.05,
+    "scriptDurationPerSwitchMs": 223.71,
+    "taskDurationTotalMs": 17504.63,
+    "layoutDurationTotalMs": 260.31,
+    "recalcStyleDurationTotalMs": 503.54,
+    "layoutCountTotal": 449,
+    "recalcStyleCountTotal": 719,
+    "frameStats": {
+      "sampleCount": 437,
+      "p50": 33.3,
+      "p90": 66.6,
+      "p95": 66.7,
+      "p99": 83.4,
+      "max": 100.1,
+      "mean": 35.62,
+      "dropped60fpsCount": 239,
+      "dropped60fpsPct": 54.69,
+      "severeDrop30fpsCount": 198,
+      "severeDrop30fpsPct": 45.31,
+      "over50msCount": 87
+    },
+    "lyricReadyLatencyMs": {
+      "resolvedCount": 10,
+      "p50": 1352,
+      "p95": 1539,
+      "max": 1539
+    },
+    "webglCreationsDuringSwitches": 0,
+    "lyricRuntimeCreationsDuringSwitches": 0
+  },
+  "summaryDelayed2": {
+    "switches": 2,
+    "longTaskCount": 2,
+    "longTaskTotalMs": 113,
+    "longTaskMaxMs": 62,
+    "scriptDurationTotalMs": 313.64,
+    "scriptDurationPerSwitchMs": 156.82,
+    "taskDurationTotalMs": 3023.7,
+    "layoutDurationTotalMs": 10.48,
+    "recalcStyleDurationTotalMs": 33.43,
+    "layoutCountTotal": 26,
+    "recalcStyleCountTotal": 93,
+    "frameStats": {
+      "sampleCount": 77,
+      "p50": 33.5,
+      "p90": 50.1,
+      "p95": 66.6,
+      "p99": 66.7,
+      "max": 66.7,
+      "mean": 40.47,
+      "dropped60fpsCount": 68,
+      "dropped60fpsPct": 88.31,
+      "severeDrop30fpsCount": 48,
+      "severeDrop30fpsPct": 62.34,
+      "over50msCount": 9
+    },
+    "lyricReadyLatencyMs": {
+      "resolvedCount": 2,
+      "p50": 107,
+      "p95": 116,
+      "max": 116
+    },
+    "webglCreationsDuringSwitches": 0,
+    "lyricRuntimeCreationsDuringSwitches": 0
+  },
+  "switches": [
+    {
+      "index": 1,
+      "mode": "continuous",
+      "fromSongId": "Probe Song 01 · Probe Artist 1",
+      "toSongId": "Probe Song 02 · Probe Artist 2",
+      "lyricReadyLatencyMs": 1513,
+      "longTaskCount": 11,
+      "longTaskTotalMs": 785,
+      "longTaskMaxMs": 91,
+      "longTasks": [
+        {
+          "startTime": 6760.2,
+          "duration": 68
+        },
+        {
+          "startTime": 6829.3,
+          "duration": 73
+        },
+        {
+          "startTime": 6902.9,
+          "duration": 73
+        },
+        {
+          "startTime": 6978.2,
+          "duration": 75
+        },
+        {
+          "startTime": 7054.7,
+          "duration": 67
+        },
+        {
+          "startTime": 7133.8,
+          "duration": 91
+        },
+        {
+          "startTime": 7226.6,
+          "duration": 68
+        },
+        {
+          "startTime": 7304.6,
+          "duration": 67
+        },
+        {
+          "startTime": 7373.7,
+          "duration": 62
+        },
+        {
+          "startTime": 7437.6,
+          "duration": 68
+        },
+        {
+          "startTime": 7521.5,
+          "duration": 73
+        }
+      ],
+      "frameStats": {
+        "sampleCount": 37,
+        "p50": 33.3,
+        "p90": 83.4,
+        "p95": 99.9,
+        "p99": 100,
+        "max": 100,
+        "mean": 40.99,
+        "dropped60fpsCount": 22,
+        "dropped60fpsPct": 59.46,
+        "severeDrop30fpsCount": 16,
+        "severeDrop30fpsPct": 43.24,
+        "over50msCount": 12
+      },
+      "cdp": {
+        "scriptDurationMs": 276.35,
+        "taskDurationMs": 1927.61,
+        "layoutDurationMs": 33.83,
+        "recalcStyleDurationMs": 53.75,
+        "layoutCount": 42,
+        "recalcStyleCount": 66
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    },
+    {
+      "index": 2,
+      "mode": "continuous",
+      "fromSongId": "Probe Song 02 · Probe Artist 2",
+      "toSongId": "Probe Song 03 · Probe Artist 3",
+      "lyricReadyLatencyMs": 1193,
+      "longTaskCount": 4,
+      "longTaskTotalMs": 212,
+      "longTaskMaxMs": 54,
+      "longTasks": [
+        {
+          "startTime": 8818.4,
+          "duration": 52
+        },
+        {
+          "startTime": 9124.9,
+          "duration": 53
+        },
+        {
+          "startTime": 9178.7,
+          "duration": 54
+        },
+        {
+          "startTime": 9877.9,
+          "duration": 53
+        }
+      ],
+      "frameStats": {
+        "sampleCount": 47,
+        "p50": 33.3,
+        "p90": 50,
+        "p95": 50.1,
+        "p99": 66.6,
+        "max": 66.6,
+        "mean": 33.69,
+        "dropped60fpsCount": 26,
+        "dropped60fpsPct": 55.32,
+        "severeDrop30fpsCount": 21,
+        "severeDrop30fpsPct": 44.68,
+        "over50msCount": 4
+      },
+      "cdp": {
+        "scriptDurationMs": 232.72,
+        "taskDurationMs": 1647.88,
+        "layoutDurationMs": 26.01,
+        "recalcStyleDurationMs": 47.13,
+        "layoutCount": 49,
+        "recalcStyleCount": 75
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    },
+    {
+      "index": 3,
+      "mode": "continuous",
+      "fromSongId": "Probe Song 03 · Probe Artist 3",
+      "toSongId": "Probe Song 04 · Probe Artist 4",
+      "lyricReadyLatencyMs": 1539,
+      "longTaskCount": 14,
+      "longTaskTotalMs": 863,
+      "longTaskMaxMs": 85,
+      "longTasks": [
+        {
+          "startTime": 10929.7,
+          "duration": 56
+        },
+        {
+          "startTime": 10988.4,
+          "duration": 60
+        },
+        {
+          "startTime": 11051.2,
+          "duration": 60
+        },
+        {
+          "startTime": 11112.7,
+          "duration": 58
+        },
+        {
+          "startTime": 11171.7,
+          "duration": 60
+        },
+        {
+          "startTime": 11232.9,
+          "duration": 65
+        },
+        {
+          "startTime": 11309.4,
+          "duration": 58
+        },
+        {
+          "startTime": 11368.9,
+          "duration": 61
+        },
+        {
+          "startTime": 11431.3,
+          "duration": 59
+        },
+        {
+          "startTime": 11491.6,
+          "duration": 85
+        },
+        {
+          "startTime": 11578.1,
+          "duration": 69
+        },
+        {
+          "startTime": 11648.7,
+          "duration": 66
+        },
+        {
+          "startTime": 11728.8,
+          "duration": 54
+        },
+        {
+          "startTime": 11783.5,
+          "duration": 52
+        }
+      ],
+      "frameStats": {
+        "sampleCount": 39,
+        "p50": 33.3,
+        "p90": 66.8,
+        "p95": 83.4,
+        "p99": 100.1,
+        "max": 100.1,
+        "mean": 39.74,
+        "dropped60fpsCount": 21,
+        "dropped60fpsPct": 53.85,
+        "severeDrop30fpsCount": 17,
+        "severeDrop30fpsPct": 43.59,
+        "over50msCount": 13
+      },
+      "cdp": {
+        "scriptDurationMs": 253.48,
+        "taskDurationMs": 1831.2,
+        "layoutDurationMs": 28.88,
+        "recalcStyleDurationMs": 65.37,
+        "layoutCount": 40,
+        "recalcStyleCount": 68
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    },
+    {
+      "index": 4,
+      "mode": "continuous",
+      "fromSongId": "Probe Song 04 · Probe Artist 4",
+      "toSongId": "Probe Song 05 · Probe Artist 5",
+      "lyricReadyLatencyMs": 1359,
+      "longTaskCount": 11,
+      "longTaskTotalMs": 636,
+      "longTaskMaxMs": 65,
+      "longTasks": [
+        {
+          "startTime": 13088.2,
+          "duration": 55
+        },
+        {
+          "startTime": 13195.7,
+          "duration": 51
+        },
+        {
+          "startTime": 13298.1,
+          "duration": 56
+        },
+        {
+          "startTime": 13356,
+          "duration": 54
+        },
+        {
+          "startTime": 13421.5,
+          "duration": 53
+        },
+        {
+          "startTime": 13476.2,
+          "duration": 56
+        },
+        {
+          "startTime": 13533.8,
+          "duration": 55
+        },
+        {
+          "startTime": 13589.9,
+          "duration": 65
+        },
+        {
+          "startTime": 13655.8,
+          "duration": 62
+        },
+        {
+          "startTime": 13719.6,
+          "duration": 64
+        },
+        {
+          "startTime": 14461.3,
+          "duration": 65
+        }
+      ],
+      "frameStats": {
+        "sampleCount": 44,
+        "p50": 33.3,
+        "p90": 66.6,
+        "p95": 66.7,
+        "p99": 66.7,
+        "max": 66.7,
+        "mean": 35.98,
+        "dropped60fpsCount": 23,
+        "dropped60fpsPct": 52.27,
+        "severeDrop30fpsCount": 21,
+        "severeDrop30fpsPct": 47.73,
+        "over50msCount": 10
+      },
+      "cdp": {
+        "scriptDurationMs": 248.38,
+        "taskDurationMs": 1734.41,
+        "layoutDurationMs": 26.6,
+        "recalcStyleDurationMs": 54.74,
+        "layoutCount": 46,
+        "recalcStyleCount": 74
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    },
+    {
+      "index": 5,
+      "mode": "continuous",
+      "fromSongId": "Probe Song 05 · Probe Artist 5",
+      "toSongId": "Probe Song 06 · Probe Artist 6",
+      "lyricReadyLatencyMs": 1364,
+      "longTaskCount": 14,
+      "longTaskTotalMs": 819,
+      "longTaskMaxMs": 65,
+      "longTasks": [
+        {
+          "startTime": 15262.9,
+          "duration": 52
+        },
+        {
+          "startTime": 15316.7,
+          "duration": 53
+        },
+        {
+          "startTime": 15371.5,
+          "duration": 57
+        },
+        {
+          "startTime": 15429.2,
+          "duration": 58
+        },
+        {
+          "startTime": 15488.5,
+          "duration": 56
+        },
+        {
+          "startTime": 15545.7,
+          "duration": 62
+        },
+        {
+          "startTime": 15608.2,
+          "duration": 58
+        },
+        {
+          "startTime": 15677.3,
+          "duration": 60
+        },
+        {
+          "startTime": 15739,
+          "duration": 65
+        },
+        {
+          "startTime": 15805.7,
+          "duration": 61
+        },
+        {
+          "startTime": 15868.7,
+          "duration": 62
+        },
+        {
+          "startTime": 15932.2,
+          "duration": 62
+        },
+        {
+          "startTime": 15994.8,
+          "duration": 55
+        },
+        {
+          "startTime": 16694,
+          "duration": 58
+        }
+      ],
+      "frameStats": {
+        "sampleCount": 42,
+        "p50": 33.4,
+        "p90": 66.6,
+        "p95": 66.7,
+        "p99": 66.8,
+        "max": 66.8,
+        "mean": 37.3,
+        "dropped60fpsCount": 25,
+        "dropped60fpsPct": 59.52,
+        "severeDrop30fpsCount": 22,
+        "severeDrop30fpsPct": 52.38,
+        "over50msCount": 11
+      },
+      "cdp": {
+        "scriptDurationMs": 229.17,
+        "taskDurationMs": 1778.38,
+        "layoutDurationMs": 24.1,
+        "recalcStyleDurationMs": 62.4,
+        "layoutCount": 37,
+        "recalcStyleCount": 70
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    },
+    {
+      "index": 6,
+      "mode": "continuous",
+      "fromSongId": "Probe Song 06 · Probe Artist 6",
+      "toSongId": "Probe Song 07 · Probe Artist 7",
+      "lyricReadyLatencyMs": 1396,
+      "longTaskCount": 14,
+      "longTaskTotalMs": 817,
+      "longTaskMaxMs": 74,
+      "longTasks": [
+        {
+          "startTime": 17483.1,
+          "duration": 53
+        },
+        {
+          "startTime": 17538.2,
+          "duration": 51
+        },
+        {
+          "startTime": 17590.2,
+          "duration": 56
+        },
+        {
+          "startTime": 17647,
+          "duration": 54
+        },
+        {
+          "startTime": 17702.5,
+          "duration": 54
+        },
+        {
+          "startTime": 17757.6,
+          "duration": 61
+        },
+        {
+          "startTime": 17827.1,
+          "duration": 55
+        },
+        {
+          "startTime": 17884.2,
+          "duration": 65
+        },
+        {
+          "startTime": 17951,
+          "duration": 58
+        },
+        {
+          "startTime": 18011.4,
+          "duration": 59
+        },
+        {
+          "startTime": 18070.9,
+          "duration": 57
+        },
+        {
+          "startTime": 18129,
+          "duration": 60
+        },
+        {
+          "startTime": 18201.4,
+          "duration": 60
+        },
+        {
+          "startTime": 18895.7,
+          "duration": 74
+        }
+      ],
+      "frameStats": {
+        "sampleCount": 41,
+        "p50": 33.4,
+        "p90": 66.6,
+        "p95": 66.8,
+        "p99": 83.4,
+        "max": 83.4,
+        "mean": 38.62,
+        "dropped60fpsCount": 26,
+        "dropped60fpsPct": 63.41,
+        "severeDrop30fpsCount": 22,
+        "severeDrop30fpsPct": 53.66,
+        "over50msCount": 10
+      },
+      "cdp": {
+        "scriptDurationMs": 215.09,
+        "taskDurationMs": 1740.15,
+        "layoutDurationMs": 24.72,
+        "recalcStyleDurationMs": 43.4,
+        "layoutCount": 40,
+        "recalcStyleCount": 67
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    },
+    {
+      "index": 7,
+      "mode": "continuous",
+      "fromSongId": "Probe Song 07 · Probe Artist 7",
+      "toSongId": "Probe Song 08 · Probe Artist 8",
+      "lyricReadyLatencyMs": 1348,
+      "longTaskCount": 13,
+      "longTaskTotalMs": 740,
+      "longTaskMaxMs": 63,
+      "longTasks": [
+        {
+          "startTime": 19699,
+          "duration": 53
+        },
+        {
+          "startTime": 19754.2,
+          "duration": 56
+        },
+        {
+          "startTime": 19811.1,
+          "duration": 54
+        },
+        {
+          "startTime": 19866,
+          "duration": 53
+        },
+        {
+          "startTime": 19920.5,
+          "duration": 52
+        },
+        {
+          "startTime": 19974,
+          "duration": 54
+        },
+        {
+          "startTime": 20039.2,
+          "duration": 58
+        },
+        {
+          "startTime": 20099.3,
+          "duration": 62
+        },
+        {
+          "startTime": 20163.9,
+          "duration": 58
+        },
+        {
+          "startTime": 20223.6,
+          "duration": 59
+        },
+        {
+          "startTime": 20283.3,
+          "duration": 63
+        },
+        {
+          "startTime": 20347,
+          "duration": 62
+        },
+        {
+          "startTime": 21062.1,
+          "duration": 56
+        }
+      ],
+      "frameStats": {
+        "sampleCount": 45,
+        "p50": 33.3,
+        "p90": 66.6,
+        "p95": 66.7,
+        "p99": 66.7,
+        "max": 66.7,
+        "mean": 34.44,
+        "dropped60fpsCount": 23,
+        "dropped60fpsPct": 51.11,
+        "severeDrop30fpsCount": 20,
+        "severeDrop30fpsPct": 44.44,
+        "over50msCount": 9
+      },
+      "cdp": {
+        "scriptDurationMs": 210.02,
+        "taskDurationMs": 1689.1,
+        "layoutDurationMs": 25.5,
+        "recalcStyleDurationMs": 48.29,
+        "layoutCount": 48,
+        "recalcStyleCount": 72
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    },
+    {
+      "index": 8,
+      "mode": "continuous",
+      "fromSongId": "Probe Song 08 · Probe Artist 8",
+      "toSongId": "Probe Song 09 · Probe Artist 9",
+      "lyricReadyLatencyMs": 1290,
+      "longTaskCount": 8,
+      "longTaskTotalMs": 457,
+      "longTaskMaxMs": 61,
+      "longTasks": [
+        {
+          "startTime": 21951.6,
+          "duration": 52
+        },
+        {
+          "startTime": 22165.8,
+          "duration": 61
+        },
+        {
+          "startTime": 22227.6,
+          "duration": 56
+        },
+        {
+          "startTime": 22286.5,
+          "duration": 55
+        },
+        {
+          "startTime": 22343,
+          "duration": 61
+        },
+        {
+          "startTime": 22404.9,
+          "duration": 58
+        },
+        {
+          "startTime": 22463.3,
+          "duration": 61
+        },
+        {
+          "startTime": 23161.3,
+          "duration": 53
+        }
+      ],
+      "frameStats": {
+        "sampleCount": 46,
+        "p50": 33.3,
+        "p90": 50.1,
+        "p95": 66.7,
+        "p99": 66.7,
+        "max": 66.7,
+        "mean": 34.05,
+        "dropped60fpsCount": 28,
+        "dropped60fpsPct": 60.87,
+        "severeDrop30fpsCount": 21,
+        "severeDrop30fpsPct": 45.65,
+        "over50msCount": 5
+      },
+      "cdp": {
+        "scriptDurationMs": 180.86,
+        "taskDurationMs": 1841,
+        "layoutDurationMs": 19.85,
+        "recalcStyleDurationMs": 42.62,
+        "layoutCount": 42,
+        "recalcStyleCount": 72
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    },
+    {
+      "index": 9,
+      "mode": "continuous",
+      "fromSongId": "Probe Song 09 · Probe Artist 9",
+      "toSongId": "Probe Song 10 · Probe Artist 10",
+      "lyricReadyLatencyMs": 1346,
+      "longTaskCount": 13,
+      "longTaskTotalMs": 747,
+      "longTaskMaxMs": 61,
+      "longTasks": [
+        {
+          "startTime": 23945.2,
+          "duration": 53
+        },
+        {
+          "startTime": 23999.4,
+          "duration": 55
+        },
+        {
+          "startTime": 24057.3,
+          "duration": 53
+        },
+        {
+          "startTime": 24111.5,
+          "duration": 54
+        },
+        {
+          "startTime": 24166.2,
+          "duration": 53
+        },
+        {
+          "startTime": 24269.4,
+          "duration": 60
+        },
+        {
+          "startTime": 24338.4,
+          "duration": 58
+        },
+        {
+          "startTime": 24397.5,
+          "duration": 59
+        },
+        {
+          "startTime": 24458.4,
+          "duration": 60
+        },
+        {
+          "startTime": 24519.6,
+          "duration": 61
+        },
+        {
+          "startTime": 24581.7,
+          "duration": 59
+        },
+        {
+          "startTime": 24641.8,
+          "duration": 61
+        },
+        {
+          "startTime": 25360.9,
+          "duration": 61
+        }
+      ],
+      "frameStats": {
+        "sampleCount": 43,
+        "p50": 33.3,
+        "p90": 66.6,
+        "p95": 66.7,
+        "p99": 66.7,
+        "max": 66.7,
+        "mean": 35.27,
+        "dropped60fpsCount": 24,
+        "dropped60fpsPct": 55.81,
+        "severeDrop30fpsCount": 20,
+        "severeDrop30fpsPct": 46.51,
+        "over50msCount": 7
+      },
+      "cdp": {
+        "scriptDurationMs": 210.25,
+        "taskDurationMs": 1707.91,
+        "layoutDurationMs": 26.92,
+        "recalcStyleDurationMs": 48.93,
+        "layoutCount": 43,
+        "recalcStyleCount": 69
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    },
+    {
+      "index": 10,
+      "mode": "continuous",
+      "fromSongId": "Probe Song 10 · Probe Artist 10",
+      "toSongId": "Probe Song 11 · Probe Artist 11",
+      "lyricReadyLatencyMs": 1352,
+      "longTaskCount": 8,
+      "longTaskTotalMs": 447,
+      "longTaskMaxMs": 63,
+      "longTasks": [
+        {
+          "startTime": 26137.5,
+          "duration": 52
+        },
+        {
+          "startTime": 26241.8,
+          "duration": 52
+        },
+        {
+          "startTime": 26355.7,
+          "duration": 52
+        },
+        {
+          "startTime": 26409,
+          "duration": 53
+        },
+        {
+          "startTime": 26463.4,
+          "duration": 60
+        },
+        {
+          "startTime": 26523.9,
+          "duration": 59
+        },
+        {
+          "startTime": 26585.8,
+          "duration": 63
+        },
+        {
+          "startTime": 26649.4,
+          "duration": 56
+        }
+      ],
+      "frameStats": {
+        "sampleCount": 53,
+        "p50": 16.7,
+        "p90": 50.1,
+        "p95": 66.6,
+        "p99": 66.7,
+        "max": 66.7,
+        "mean": 29.25,
+        "dropped60fpsCount": 21,
+        "dropped60fpsPct": 39.62,
+        "severeDrop30fpsCount": 18,
+        "severeDrop30fpsPct": 33.96,
+        "over50msCount": 6
+      },
+      "cdp": {
+        "scriptDurationMs": 180.73,
+        "taskDurationMs": 1606.99,
+        "layoutDurationMs": 23.9,
+        "recalcStyleDurationMs": 36.91,
+        "layoutCount": 62,
+        "recalcStyleCount": 86
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    },
+    {
+      "index": 11,
+      "mode": "delayed-after-pause",
+      "fromSongId": "Probe Song 11 · Probe Artist 11",
+      "toSongId": "Probe Song 08 · Probe Artist 8",
+      "lyricReadyLatencyMs": 107,
+      "longTaskCount": 0,
+      "longTaskTotalMs": 0,
+      "longTaskMaxMs": 0,
+      "longTasks": [],
+      "frameStats": {
+        "sampleCount": 39,
+        "p50": 33.4,
+        "p90": 50,
+        "p95": 66.6,
+        "p99": 66.6,
+        "max": 66.6,
+        "mean": 39.74,
+        "dropped60fpsCount": 35,
+        "dropped60fpsPct": 89.74,
+        "severeDrop30fpsCount": 25,
+        "severeDrop30fpsPct": 64.1,
+        "over50msCount": 3
+      },
+      "cdp": {
+        "scriptDurationMs": 150.4,
+        "taskDurationMs": 1512.56,
+        "layoutDurationMs": 5.25,
+        "recalcStyleDurationMs": 15.97,
+        "layoutCount": 13,
+        "recalcStyleCount": 47
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    },
+    {
+      "index": 12,
+      "mode": "delayed-after-pause",
+      "fromSongId": "Probe Song 08 · Probe Artist 8",
+      "toSongId": "Probe Song 07 · Probe Artist 7",
+      "lyricReadyLatencyMs": 116,
+      "longTaskCount": 2,
+      "longTaskTotalMs": 113,
+      "longTaskMaxMs": 62,
+      "longTasks": [
+        {
+          "startTime": 34867.3,
+          "duration": 62
+        },
+        {
+          "startTime": 35418.4,
+          "duration": 51
+        }
+      ],
+      "frameStats": {
+        "sampleCount": 38,
+        "p50": 49.9,
+        "p90": 50.1,
+        "p95": 66.6,
+        "p99": 66.7,
+        "max": 66.7,
+        "mean": 41.23,
+        "dropped60fpsCount": 33,
+        "dropped60fpsPct": 86.84,
+        "severeDrop30fpsCount": 23,
+        "severeDrop30fpsPct": 60.53,
+        "over50msCount": 6
+      },
+      "cdp": {
+        "scriptDurationMs": 163.24,
+        "taskDurationMs": 1511.14,
+        "layoutDurationMs": 5.23,
+        "recalcStyleDurationMs": 17.46,
+        "layoutCount": 13,
+        "recalcStyleCount": 46
+      },
+      "webglCreationsDelta": 0,
+      "lyricRuntimeCreationsDelta": 0
+    }
+  ]
+}

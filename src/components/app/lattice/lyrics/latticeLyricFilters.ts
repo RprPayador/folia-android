@@ -1,10 +1,10 @@
-import type { Filter, Texture, UniformGroup } from 'pixi.js';
+import type { Filter, GlProgram, Texture, UniformGroup } from 'pixi.js';
 import { PIXI_FILTER_VERTEX } from '../../../visualizer/pixiFilterVertex';
 
 // src/components/app/lattice/lyrics/latticeLyricFilters.ts
 type Pixi = typeof import('pixi.js');
 
-/** Filter vertex stage (Pixi filter conventions): used by the whole-stage edge fade only. */
+/** Filter vertex stage (Pixi filter conventions): used by the standalone edge fade helper. */
 const filterVertex = PIXI_FILTER_VERTEX;
 const fade = `
 in vec2 vTextureCoord;
@@ -24,6 +24,7 @@ void main() {
  * Mesh vertex stage (Pixi mesh conventions). The three matrices and `uColor` are bound by
  * Pixi's mesh pipe (global + local uniform groups); `uColor` carries the ancestors' alpha,
  * premultiplied, so the fragment multiplies it in exactly as Pixi's default mesh shader does.
+ * `vStageUV` computes the stage-space edge fade directly per glyph without a full-canvas filter FBO.
  */
 const meshVertex = `
 in vec2 aPosition;
@@ -32,24 +33,32 @@ uniform mat3 uProjectionMatrix;
 uniform mat3 uWorldTransformMatrix;
 uniform mat3 uTransformMatrix;
 uniform vec4 uColor;
+uniform vec2 uStageSize;
+uniform vec2 uStageOffset;
+uniform float uStageScale;
 out vec2 vUV;
 out vec4 vColor;
+out vec2 vStageUV;
 void main() {
-    gl_Position = vec4((uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix * vec3(aPosition, 1.0)).xy, 0.0, 1.0);
+    vec2 localPos = (uTransformMatrix * vec3(aPosition, 1.0)).xy;
+    gl_Position = vec4((uProjectionMatrix * uWorldTransformMatrix * vec3(localPos, 1.0)).xy, 0.0, 1.0);
     vUV = aUV;
     vColor = uColor;
+    vec2 stagePos = uStageOffset + localPos * uStageScale;
+    vStageUV = stagePos / max(uStageSize, vec2(1.0));
 }`;
 /**
  * Sweep drawn straight from the glyph texture onto the current render target. Each piece is a
  * unit quad scaled to its raster size, so `vUV` is the normalized position across the piece and
  * `uFront` / `uSoftness` / `uGlyphRange` / `uVerticalFade` are all expressed in that space; with
  * `uRtl` set the horizontal axis is read from the right edge, so an RTL word fills right to left.
- * Running this as a per-sprite shader instead of a Filter removes one render-to-texture pass per
- * visible word (the dominant GPU cost of the card on every frame).
+ * Running both sweep and edge fade in this per-sprite shader removes every render-to-texture pass
+ * from ordinary text rendering.
  */
 const sweep = `
 in vec2 vUV;
 in vec4 vColor;
+in vec2 vStageUV;
 out vec4 finalColor;
 uniform sampler2D uTexture;
 uniform vec4 uBase;
@@ -75,10 +84,12 @@ void main() {
     vec3 ink = mix(uBase.rgb, uWord.rgb, uProgress);
     float alpha = mask * gradient * step(0.000001, uProgress) * (1.0 - uPassed);
     float vertical = 1.0 - smoothstep(uVerticalFade.x, uVerticalFade.y, vUV.y);
-    finalColor = vec4(ink * alpha + base.rgb * base.a * (1.0 - alpha), alpha + base.a * (1.0 - alpha)) * glyphAlpha * vertical * vColor;
+    float edge = smoothstep(0.0, 0.09, vStageUV.y) * smoothstep(0.0, 0.09, 1.0 - vStageUV.y)
+        * smoothstep(0.0, 0.04, vStageUV.x) * smoothstep(0.0, 0.04, 1.0 - vStageUV.x);
+    finalColor = vec4(ink * alpha + base.rgb * base.a * (1.0 - alpha), alpha + base.a * (1.0 - alpha)) * glyphAlpha * vertical * edge * vColor;
 }`;
 
-/** One unit quad shared by every piece of a line view; each mesh scales it to its raster size. */
+/** One unit quad shared across every line and piece in the runtime; each mesh scales it to its raster size. */
 export function createLatticeQuadGeometry(pixi: Pixi) {
     return new pixi.MeshGeometry({
         positions: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
@@ -87,7 +98,19 @@ export function createLatticeQuadGeometry(pixi: Pixi) {
     });
 }
 
-export function createLatticeSweepShader(pixi: Pixi, base: number[], word: number[], texture: Texture) {
+/** Shared compiled GL program for all word-sweep shaders inside a runtime. */
+export function createLatticeSweepProgram(pixi: Pixi): GlProgram {
+    return pixi.GlProgram.from({ vertex: meshVertex, fragment: sweep, name: 'lattice-lyric-sweep' });
+}
+
+export function createLatticeSweepShader(
+    pixi: Pixi,
+    base: number[],
+    word: number[],
+    texture: Texture,
+    sharedProgram?: GlProgram,
+    stageSize?: Float32Array,
+) {
     const group = new pixi.UniformGroup({
         uBase: { value: base, type: 'vec4<f32>' }, uWord: { value: word, type: 'vec4<f32>' },
         uProgress: { value: 0, type: 'f32' }, uFront: { value: 0, type: 'f32' },
@@ -95,9 +118,12 @@ export function createLatticeSweepShader(pixi: Pixi, base: number[], word: numbe
         uGlyphRange: { value: [0, 1], type: 'vec2<f32>' },
         uVerticalFade: { value: [2, 3], type: 'vec2<f32>' },
         uRtl: { value: 0, type: 'f32' },
+        uStageSize: { value: stageSize ?? new Float32Array([1000, 1000]), type: 'vec2<f32>' },
+        uStageOffset: { value: new Float32Array([0, 0]), type: 'vec2<f32>' },
+        uStageScale: { value: 1, type: 'f32' },
     });
     const shader = new pixi.Shader({
-        glProgram: pixi.GlProgram.from({ vertex: meshVertex, fragment: sweep, name: 'lattice-lyric-sweep' }),
+        glProgram: sharedProgram ?? createLatticeSweepProgram(pixi),
         resources: { uTexture: texture.source, uSampler: texture.source.style, sweepUniforms: group },
     });
     return { shader, uniforms: group.uniforms };

@@ -273,12 +273,14 @@ const fetchWithCreds = async (endpoint: string, options: RequestInit = {}, limit
         mode: 'cors',
     };
 
-    // Selective Timestamp: Only for login, user, and playlist detail endpoints
-    // as per request to avoid caching issues on dynamic user data, but keep content cacheable.
+    // Selective Timestamp: Dynamic user, login, subscribed album list, playlist detail, and signed
+    // audio URL endpoints must bypass stale HTTP/proxy caches so expired URLs and mutations stay fresh.
     const needsTimestamp =
         endpoint.includes('/login') ||
-    endpoint.includes('/user') ||
-    endpoint.includes('/playlist/detail');
+        endpoint.includes('/user') ||
+        endpoint.includes('/playlist/detail') ||
+        endpoint.includes('/album/sublist') ||
+        endpoint.includes('/song/url');
 
     let finalUrl = url;
     if (needsTimestamp) {
@@ -863,10 +865,33 @@ export const neteaseApi = {
         const encoded = encodeURIComponent(candidateCookie);
         const base = await getApiBase();
         const ts = Date.now();
-        const statusRes = await fetch(`${base}/login/status?timestamp=${ts}&cookie=${encoded}`, { mode: 'cors', credentials: 'include' });
-        const statusJson = await statusRes.json() as NeteaseAnswer;
-        const accountRes = await fetch(`${base}/user/account?timestamp=${ts}&cookie=${encoded}`, { mode: 'cors', credentials: 'include' });
-        const accountJson = await accountRes.json() as NeteaseAnswer;
+        const fetchVerifyJson = async (route: string): Promise<NeteaseAnswer> => {
+            let res: Response;
+            try {
+                res = await fetch(`${base}${route}?timestamp=${ts}&cookie=${encoded}`, { mode: 'cors', credentials: 'include' });
+            } catch (error) {
+                throw Object.assign(
+                    new Error(`NetEase API request ${route} failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error }),
+                    { networkFailure: true },
+                );
+            }
+            const text = await res.text();
+            let parsed: unknown;
+            try {
+                parsed = JSON.parse(text);
+            } catch {
+                throw Object.assign(
+                    new Error(`NetEase API ${route} returned HTTP ${res.status} without a JSON body`),
+                    { httpStatus: res.status },
+                );
+            }
+            if (!res.ok && typeof parsed === 'object' && parsed !== null) {
+                errorStatuses.set(parsed, res.status);
+            }
+            return parsed as NeteaseAnswer;
+        };
+        const statusJson = await fetchVerifyJson('/login/status');
+        const accountJson = await fetchVerifyJson('/user/account');
         return { status: statusJson, account: accountJson };
     },
 

@@ -49,6 +49,41 @@ export interface LyricPiece {
     rtl: boolean;
 }
 
+/** Finds the furthest end index in `[first + 1, limit]` whose measured width fits in `available`. */
+const fitGraphemeSpan = (
+    glyphs: string[],
+    first: number,
+    limit: number,
+    available: number,
+    font: string,
+    measure: MeasureText,
+): { last: number; text: string; width: number } => {
+    const fullText = glyphs.slice(first, limit).join('');
+    const fullWidth = measure(fullText, font).width;
+    if (fullWidth <= available || limit <= first + 1) {
+        return { last: limit, text: fullText, width: fullWidth };
+    }
+    let low = first + 1;
+    let high = limit - 1;
+    let best = first + 1;
+    let bestText = glyphs[first];
+    let bestWidth = measure(bestText, font).width;
+    while (low <= high) {
+        const mid = (low + high) >> 1;
+        const candidate = glyphs.slice(first, mid).join('');
+        const candidateWidth = measure(candidate, font).width;
+        if (candidateWidth <= available) {
+            best = mid;
+            bestText = candidate;
+            bestWidth = candidateWidth;
+            low = mid + 1;
+        } else {
+            high = mid - 1;
+        }
+    }
+    return { last: best, text: bestText, width: bestWidth };
+};
+
 /**
  * Wraps at token boundaries; oversized tokens split only at grapheme boundaries, preserving their clock offsets.
  * RTL text fills each row from the right edge, so its first token sits rightmost.
@@ -58,23 +93,103 @@ export function wrapLatticeTokens(tokens: MonetDisplayToken[], width: number, fo
     const pieces: LyricPiece[] = [];
     let x = 0, row = 0;
     for (const token of tokens) {
+        const hasNewline = token.text.includes('\n');
+        // Untimed tokens (e.g. translation subtitles) never sweep grapheme-by-grapheme, so avoid
+        // O(N) prefix measuring upfront and bisect only when a line actually wraps.
+        if (!token.timed) {
+            const fullWidth = hasNewline ? 0 : measure(token.text, font).width;
+            if (!hasNewline && x > 0 && x + fullWidth > width) { row++; x = 0; }
+            if (!hasNewline && x + fullWidth <= width) {
+                if (token.text.length > 0) {
+                    pieces.push({
+                        text: token.text,
+                        x: rtl ? width - x - fullWidth : x,
+                        y: row * lineHeight,
+                        width: fullWidth,
+                        row,
+                        token,
+                        offsets: [0, fullWidth],
+                        tokenOffset: 0,
+                        translation,
+                        rtl,
+                    });
+                    x += fullWidth;
+                }
+                continue;
+            }
+            const glyphs = splitMonetGraphemes(token.text);
+            let first = 0;
+            let consumedWidth = 0;
+            while (first < glyphs.length) {
+                if (glyphs[first] === '\n') { row++; x = 0; first++; continue; }
+                let segmentEnd = first + 1;
+                while (segmentEnd < glyphs.length && glyphs[segmentEnd] !== '\n') segmentEnd++;
+                const fitted = fitGraphemeSpan(glyphs, first, segmentEnd, Math.max(0, width - x), font, measure);
+                pieces.push({
+                    text: fitted.text,
+                    x: rtl ? width - x - fitted.width : x,
+                    y: row * lineHeight,
+                    width: fitted.width,
+                    row,
+                    token,
+                    offsets: [0, fitted.width],
+                    tokenOffset: consumedWidth,
+                    translation,
+                    rtl,
+                });
+                consumedWidth += fitted.width;
+                x += fitted.width;
+                first = fitted.last;
+                if (first < glyphs.length && glyphs[first] !== '\n') { row++; x = 0; }
+            }
+            continue;
+        }
+
         const glyphs = splitMonetGraphemes(token.text);
         const offsets = [0];
         for (let i = 1; i <= glyphs.length; i++) offsets.push(measure(glyphs.slice(0, i).join(''), font).width);
         const fullWidth = offsets.at(-1) ?? 0;
-        if (!token.text.includes('\n') && x > 0 && x + fullWidth > width) { row++; x = 0; }
+        if (!hasNewline && x > 0 && x + fullWidth > width) { row++; x = 0; }
+        // Fast-path: the common case where an entire timed word fits on the current row.
+        if (!hasNewline && x + fullWidth <= width) {
+            if (glyphs.length > 0) {
+                pieces.push({
+                    text: token.text,
+                    x: rtl ? width - x - fullWidth : x,
+                    y: row * lineHeight,
+                    width: fullWidth,
+                    row,
+                    token,
+                    offsets,
+                    tokenOffset: 0,
+                    translation,
+                    rtl,
+                });
+                x += fullWidth;
+            }
+            continue;
+        }
+
         let first = 0;
         while (first < glyphs.length) {
             if (glyphs[first] === '\n') { row++; x = 0; first++; continue; }
-            let last = first + 1;
-            while (last < glyphs.length && glyphs[last] !== '\n'
-                && measure(glyphs.slice(first, last + 1).join(''), font).width + x <= width) last++;
-            const text = glyphs.slice(first, last).join('');
-            const pieceWidth = measure(text, font).width;
-            pieces.push({ text, x: rtl ? width - x - pieceWidth : x, y: row * lineHeight, width: pieceWidth, row, token, offsets,
-                tokenOffset: offsets[first], translation, rtl });
-            x += pieceWidth;
-            first = last;
+            let segmentEnd = first + 1;
+            while (segmentEnd < glyphs.length && glyphs[segmentEnd] !== '\n') segmentEnd++;
+            const fitted = fitGraphemeSpan(glyphs, first, segmentEnd, Math.max(0, width - x), font, measure);
+            pieces.push({
+                text: fitted.text,
+                x: rtl ? width - x - fitted.width : x,
+                y: row * lineHeight,
+                width: fitted.width,
+                row,
+                token,
+                offsets,
+                tokenOffset: offsets[first],
+                translation,
+                rtl,
+            });
+            x += fitted.width;
+            first = fitted.last;
             if (first < glyphs.length && glyphs[first] !== '\n') { row++; x = 0; }
         }
     }

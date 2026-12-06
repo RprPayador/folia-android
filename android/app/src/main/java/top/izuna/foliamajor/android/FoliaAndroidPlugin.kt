@@ -14,8 +14,8 @@ import top.izuna.foliamajor.android.media.MediaPlaybackService
 
 /**
  * Native Capacitor bridge exposing Android 14 Foreground MediaPlaybackService controls,
- * safe-area inset queries, keep-screen-on toggle, background lifecycle events, and
- * non-destructive moveTaskToBack navigation.
+ * true immersive fullscreen system-bar control, live safe-area inset queries/events,
+ * keep-screen-on toggle, background lifecycle events, and non-destructive moveTaskToBack navigation.
  */
 @CapacitorPlugin(name = "FoliaAndroid")
 class FoliaAndroidPlugin : Plugin() {
@@ -50,6 +50,20 @@ class FoliaAndroidPlugin : Plugin() {
             put("background", isBackground)
         }
         notifyListeners("appBackgroundChanged", payload, true)
+    }
+
+    fun emitSafeAreaInsets(state: SystemBarsState) {
+        notifyListeners("safeAreaInsetsChanged", buildSystemBarsPayload(state), true)
+    }
+
+    private fun buildSystemBarsPayload(state: SystemBarsState): JSObject = JSObject().apply {
+        put("top", state.top)
+        put("right", state.right)
+        put("bottom", state.bottom)
+        put("left", state.left)
+        put("immersive", state.immersive)
+        put("statusBarVisible", state.statusBarVisible)
+        put("navigationBarVisible", state.navigationBarVisible)
     }
 
     @PluginMethod
@@ -116,12 +130,35 @@ class FoliaAndroidPlugin : Plugin() {
     @PluginMethod
     fun getSafeAreaInsets(call: PluginCall) {
         val act = activity as? MainActivity
-        val insets = act?.currentSafeInsetsDp ?: MainActivity.SafeInsetsDp(0, 0, 0, 0)
+        val state = act?.currentSystemBarsState ?: SystemBarsState.DEFAULT
+        call.resolve(buildSystemBarsPayload(state))
+    }
+
+    @PluginMethod
+    fun setImmersiveMode(call: PluginCall) {
+        val enabled = when {
+            call.data.has("enabled") -> call.getBoolean("enabled", false) ?: false
+            call.data.has("immersive") -> call.getBoolean("immersive", false) ?: false
+            else -> false
+        }
+        val act = activity as? MainActivity
+        if (act == null) {
+            call.resolve(buildSystemBarsPayload(SystemBarsState.DEFAULT.copy(immersive = enabled)))
+            return
+        }
+        act.setImmersiveMode(enabled) { state ->
+            call.resolve(buildSystemBarsPayload(state))
+        }
+    }
+
+    @PluginMethod
+    fun getImmersiveMode(call: PluginCall) {
+        val act = activity as? MainActivity
+        val state = act?.currentSystemBarsState ?: SystemBarsState.DEFAULT
         val result = JSObject().apply {
-            put("top", insets.top)
-            put("right", insets.right)
-            put("bottom", insets.bottom)
-            put("left", insets.left)
+            put("immersive", state.immersive)
+            put("statusBarVisible", state.statusBarVisible)
+            put("navigationBarVisible", state.navigationBarVisible)
         }
         call.resolve(result)
     }
@@ -142,12 +179,21 @@ class FoliaAndroidPlugin : Plugin() {
     @PluginMethod
     fun setSystemBarAppearance(call: PluginCall) {
         val isLightPage = call.getBoolean("light", false) ?: false
-        activity?.runOnUiThread {
-            val win = activity?.window ?: return@runOnUiThread
+        val hasImmersive = call.data.has("immersive")
+        val immersive = if (hasImmersive) (call.getBoolean("immersive", false) ?: false) else null
+        val act = activity
+        act?.runOnUiThread {
+            val win = act.window ?: return@runOnUiThread
             WindowInsetsControllerCompat(win, win.decorView).apply {
                 isAppearanceLightStatusBars = isLightPage
                 isAppearanceLightNavigationBars = isLightPage
             }
+        }
+        if (immersive != null && act is MainActivity) {
+            act.setImmersiveMode(immersive) { state ->
+                call.resolve(buildSystemBarsPayload(state))
+            }
+            return
         }
         call.resolve()
     }

@@ -16,19 +16,36 @@ import java.util.concurrent.TimeUnit
  * - Authentication (QR code login, login status, user account, anonymous session, logout)
  * - Collected playlists (/user/playlist, /playlist/detail, /playlist/track/all, /likelist, /like)
  * - Collected albums (/album/sublist, /album, /album/detail/dynamic)
- * - Personalized recommended playlists (/personalized, /recommend/resource)
+ * - Personalized recommended playlists (/recommend/resource, /recommend/songs, /homepage/block/page)
  * - Track playback & lyrics (/song/detail, /song/url/v1, /lyric/new, /song/chorus)
  *
  * Strictly avoids logging cookies, tokens, or raw credentials.
  */
 class NeteaseBridge(
     private val httpClient: OkHttpClient = defaultClient(),
+    private val bridgeCache: NeteaseBridgeCache = NeteaseBridgeCache(),
 ) {
     companion object {
         private const val DOMAIN = "https://music.163.com"
         private const val API_DOMAIN = "https://interface.music.163.com"
         private const val EAPI_DOMAIN = "https://interfacepc.music.163.com"
         private const val XEAPI_DOMAIN = "https://interface3.music.163.com"
+
+        private const val SONG_DETAIL_CHUNK_SIZE = 400
+        private const val PLAYLIST_TRACK_IDS_TTL_MS = 60_000L
+        private const val LIST_CACHE_TTL_MS = 20_000L
+        private const val ALBUM_CACHE_TTL_MS = 30_000L
+
+        private val AUTH_REFUSAL_CODES = setOf(301, 401, 403)
+        private val NO_ANON_FALLBACK_ROUTES = setOf(
+            "/login/status",
+            "/user/account",
+            "/logout",
+            "/login/qr/key",
+            "/login/qr/create",
+            "/login/qr/check",
+            "/register/anonimous",
+        )
 
         private const val UA_WEAPI =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0"
@@ -58,6 +75,45 @@ class NeteaseBridge(
             .writeTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
+
+        fun encodeTypeForLevel(level: String): String = when (level.lowercase()) {
+            "standard", "higher", "exhigh", "vivid" -> "mp3"
+            else -> "flac"
+        }
+
+        fun fallbackLevelsFor(requestedLevel: String): List<String> {
+            val normalized = requestedLevel.ifBlank { "exhigh" }.lowercase()
+            val ladder = when (normalized) {
+                "jymaster", "sky", "jyeffect" -> listOf(normalized, "hires", "lossless", "exhigh", "standard")
+                "hires" -> listOf("hires", "lossless", "exhigh", "standard")
+                "lossless" -> listOf("lossless", "exhigh", "standard")
+                "exhigh" -> listOf("exhigh", "higher", "standard")
+                "higher" -> listOf("higher", "standard")
+                "standard" -> listOf("standard")
+                else -> listOf(normalized, "exhigh", "standard")
+            }
+            return ladder.distinct()
+        }
+
+        fun normalizeHttpsAudioUrl(bodyJson: String, forceHttps: Boolean): String {
+            if (!forceHttps) return bodyJson
+            return try {
+                val json = JSONObject(bodyJson)
+                val data = json.optJSONArray("data") ?: return bodyJson
+                var changed = false
+                for (i in 0 until data.length()) {
+                    val item = data.optJSONObject(i) ?: continue
+                    val rawUrl = item.optString("url", "")
+                    if (rawUrl.startsWith("http://")) {
+                        item.put("url", "https://" + rawUrl.removePrefix("http://"))
+                        changed = true
+                    }
+                }
+                if (changed) json.toString() else bodyJson
+            } catch (_: Exception) {
+                bodyJson
+            }
+        }
 
         fun parseQueryParams(rawQuery: String?): Map<String, String> {
             if (rawQuery.isNullOrBlank()) return emptyMap()
@@ -141,6 +197,10 @@ class NeteaseBridge(
         }
         val queryCookie = query["cookie"]
         if (!queryCookie.isNullOrBlank()) {
+            // Explicit query cookie is authoritative for session identity (e.g. candidate cookie verification);
+            // strip stale WebView session tokens so they cannot bleed into the request.
+            mergedCookies.remove("MUSIC_U")
+            mergedCookies.remove("MUSIC_A")
             mergedCookies.putAll(parseCookieString(queryCookie))
         }
 
@@ -160,50 +220,100 @@ class NeteaseBridge(
         query: Map<String, String>,
         cookies: MutableMap<String, String>,
     ): BridgeResponse {
+        val allowAnonFallback = route !in NO_ANON_FALLBACK_ROUTES
+        val accountFp = NeteaseBridgeCache.accountFingerprint(cookies)
+        val bypassCache = query["refresh"] == "true"
+
         return when (route) {
             "/register/anonimous" -> handleRegisterAnonymous(cookies)
             "/login/qr/key" -> handleLoginQrKey(cookies)
             "/login/qr/create" -> handleLoginQrCreate(query)
             "/login/qr/check" -> handleLoginQrCheck(query, cookies)
             "/login/status" -> handleLoginStatus(cookies)
-            "/user/account" -> handleWeapi("/api/nuser/account/get", JSONObject(), cookies)
-            "/logout" -> handleEapi("/api/logout", JSONObject(), cookies)
+            "/user/account" -> handleWeapi("/api/nuser/account/get", JSONObject(), cookies, allowAnonFallback = false)
+            "/logout" -> {
+                cachedAnonToken = ""
+                bridgeCache.invalidateAccount(accountFp)
+                handleEapi("/api/logout", JSONObject(), cookies, allowAnonFallback = false)
+            }
 
             // Scoped: Collected Playlists
             "/user/playlist" -> {
+                val uid = query["uid"] ?: "0"
+                val limit = query["limit"]?.toIntOrNull() ?: 50
+                val offset = query["offset"]?.toIntOrNull() ?: 0
+                val cacheKey = "/user/playlist:$uid:$limit:$offset"
+                if (!bypassCache) {
+                    bridgeCache.getResponse(accountFp, cacheKey)?.let { return BridgeResponse(200, it) }
+                }
                 val data = JSONObject().apply {
-                    put("uid", query["uid"] ?: "0")
-                    put("limit", query["limit"]?.toIntOrNull() ?: 50)
-                    put("offset", query["offset"]?.toIntOrNull() ?: 0)
+                    put("uid", uid)
+                    put("limit", limit)
+                    put("offset", offset)
                     put("includeVideo", true)
                 }
-                handleWeapi("/api/user/playlist", data, cookies)
+                val res = handleWeapi("/api/user/playlist", data, cookies, allowAnonFallback)
+                cacheIfSuccess(accountFp, cacheKey, res, LIST_CACHE_TTL_MS)
+                res
             }
             "/playlist/detail" -> {
+                val playlistId = query["id"] ?: "0"
                 val data = JSONObject().apply {
-                    put("id", query["id"] ?: "0")
+                    put("id", playlistId)
                     put("n", 100000)
                     put("s", query["s"]?.toIntOrNull() ?: 8)
                 }
-                handleEapi("/api/v6/playlist/detail", data, cookies)
+                val res = handleEapi("/api/v6/playlist/detail", data, cookies, allowAnonFallback)
+                if (res.statusCode == 200) {
+                    val parsed = safeJsonObject(res.bodyJson)
+                    if (parsed.optInt("code", -1) == 200) {
+                        val ids = extractTrackIds(parsed)
+                        if (ids.isNotEmpty()) {
+                            bridgeCache.putTrackIds(accountFp, playlistId, ids, PLAYLIST_TRACK_IDS_TTL_MS)
+                        }
+                    }
+                }
+                res
             }
-            "/playlist/track/all" -> handlePlaylistTrackAll(query, cookies)
+            "/playlist/track/all" -> handlePlaylistTrackAll(query, cookies, accountFp, bypassCache)
             "/playlist/detail/dynamic" -> {
                 val data = JSONObject().apply {
                     put("id", query["id"] ?: "0")
                     put("n", 100000)
                     put("s", query["s"]?.toIntOrNull() ?: 8)
                 }
-                handleEapi("/api/playlist/detail/dynamic", data, cookies)
+                handleEapi("/api/playlist/detail/dynamic", data, cookies, allowAnonFallback)
             }
             "/playlist/subscribe" -> {
+                val playlistId = query["id"] ?: "0"
                 val action = if (query["t"] == "1") "subscribe" else "unsubscribe"
-                val data = JSONObject().apply { put("id", query["id"] ?: "0") }
-                handleWeapi("/api/playlist/$action", data, cookies)
+                val data = JSONObject().apply { put("id", playlistId) }
+                val res = handleWeapi("/api/playlist/$action", data, cookies, allowAnonFallback)
+                bridgeCache.invalidateResponsePrefixes(accountFp, "/user/playlist:")
+                bridgeCache.invalidatePlaylistTrackIds(accountFp, playlistId)
+                res
+            }
+            "/playlist/tracks" -> {
+                val pid = query["pid"] ?: "0"
+                val op = if (query["op"] == "del") "del" else "add"
+                val tracksParam = (query["tracks"] ?: "")
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && it.all(Char::isDigit) }
+                val data = JSONObject().apply {
+                    put("op", op)
+                    put("pid", pid)
+                    put("trackIds", JSONArray(tracksParam).toString())
+                    put("imme", "true")
+                }
+                val res = handleWeapi("/api/playlist/manipulate/tracks", data, cookies, allowAnonFallback)
+                bridgeCache.invalidateResponsePrefixes(accountFp, "/user/playlist:")
+                bridgeCache.invalidatePlaylistTrackIds(accountFp, pid)
+                res
             }
             "/likelist" -> {
                 val data = JSONObject().apply { put("uid", query["uid"] ?: "0") }
-                handleEapi("/api/song/like/get", data, cookies)
+                handleEapi("/api/song/like/get", data, cookies, allowAnonFallback)
             }
             "/like" -> {
                 val isLike = query["like"] != "false"
@@ -213,30 +323,50 @@ class NeteaseBridge(
                     put("like", isLike)
                     put("time", "3")
                 }
-                handleWeapi("/api/radio/like", data, cookies)
+                val res = handleWeapi("/api/radio/like", data, cookies, allowAnonFallback)
+                bridgeCache.invalidateResponsePrefixes(accountFp, "/user/playlist:")
+                bridgeCache.invalidatePlaylistTrackIds(accountFp)
+                res
             }
 
             // Scoped: Collected Albums
             "/album/sublist" -> {
+                val limit = query["limit"]?.toIntOrNull() ?: 25
+                val offset = query["offset"]?.toIntOrNull() ?: 0
+                val cacheKey = "/album/sublist:$limit:$offset"
+                if (!bypassCache) {
+                    bridgeCache.getResponse(accountFp, cacheKey)?.let { return BridgeResponse(200, it) }
+                }
                 val data = JSONObject().apply {
-                    put("limit", query["limit"]?.toIntOrNull() ?: 25)
-                    put("offset", query["offset"]?.toIntOrNull() ?: 0)
+                    put("limit", limit)
+                    put("offset", offset)
                     put("total", true)
                 }
-                handleWeapi("/api/album/sublist", data, cookies)
+                val res = handleWeapi("/api/album/sublist", data, cookies, allowAnonFallback)
+                cacheIfSuccess(accountFp, cacheKey, res, LIST_CACHE_TTL_MS)
+                res
             }
             "/album" -> {
                 val albumId = query["id"]?.filter { it.isDigit() } ?: "0"
-                handleWeapi("/api/v1/album/$albumId", JSONObject(), cookies)
+                val cacheKey = "/album:$albumId"
+                if (!bypassCache) {
+                    bridgeCache.getResponse(accountFp, cacheKey)?.let { return BridgeResponse(200, it) }
+                }
+                val res = handleWeapi("/api/v1/album/$albumId", JSONObject(), cookies, allowAnonFallback)
+                cacheIfSuccess(accountFp, cacheKey, res, ALBUM_CACHE_TTL_MS)
+                res
             }
             "/album/detail/dynamic" -> {
                 val data = JSONObject().apply { put("id", query["id"] ?: "0") }
-                handleWeapi("/api/album/detail/dynamic", data, cookies)
+                handleWeapi("/api/album/detail/dynamic", data, cookies, allowAnonFallback)
             }
             "/album/sub" -> {
+                val albumId = query["id"] ?: "0"
                 val action = if (query["t"] == "1") "sub" else "unsub"
-                val data = JSONObject().apply { put("id", query["id"] ?: "0") }
-                handleWeapi("/api/album/$action", data, cookies)
+                val data = JSONObject().apply { put("id", albumId) }
+                val res = handleWeapi("/api/album/$action", data, cookies, allowAnonFallback)
+                bridgeCache.invalidateResponsePrefixes(accountFp, "/album/sublist:", "/album:$albumId")
+                res
             }
 
             // Scoped: Personalized Account-Generated Recommendations (Daily Songs + Personal Radar)
@@ -246,21 +376,21 @@ class NeteaseBridge(
                     put("total", true)
                     put("n", 1000)
                 }
-                handleWeapi("/api/personalized/playlist", data, cookies)
+                handleWeapi("/api/personalized/playlist", data, cookies, allowAnonFallback)
             }
-            "/recommend/resource" -> handleWeapi("/api/v1/discovery/recommend/resource", JSONObject(), cookies)
+            "/recommend/resource" -> handleWeapi("/api/v1/discovery/recommend/resource", JSONObject(), cookies, allowAnonFallback)
             "/recommend/songs" -> {
                 val data = JSONObject().apply {
                     query["afresh"]?.takeIf { it.isNotEmpty() }?.let { put("afresh", it) }
                 }
-                handleWeapi("/api/v3/discovery/recommend/songs", data, cookies)
+                handleWeapi("/api/v3/discovery/recommend/songs", data, cookies, allowAnonFallback)
             }
             "/homepage/block/page" -> {
                 val data = JSONObject().apply {
                     put("refresh", query["refresh"] == "true")
                     query["cursor"]?.takeIf { it.isNotEmpty() }?.let { put("cursor", it) }
                 }
-                handleWeapi("/api/homepage/block/page", data, cookies)
+                handleWeapi("/api/homepage/block/page", data, cookies, allowAnonFallback)
             }
 
             // Playback & Lyrics
@@ -274,7 +404,7 @@ class NeteaseBridge(
                 } else {
                     val cJson = "[" + ids.joinToString(",") { """{"id":$it}""" } + "]"
                     val data = JSONObject().apply { put("c", cJson) }
-                    handleWeapi("/api/v3/song/detail", data, cookies)
+                    handleWeapi("/api/v3/song/detail", data, cookies, allowAnonFallback)
                 }
             }
             "/song/url/v1" -> handleSongUrlV1(query, cookies)
@@ -290,12 +420,12 @@ class NeteaseBridge(
                     put("ytv", 0)
                     put("yrv", 0)
                 }
-                handleEapi("/api/song/lyric/v1", data, cookies)
+                handleEapi("/api/song/lyric/v1", data, cookies, allowAnonFallback)
             }
             "/song/chorus" -> {
                 val id = query["id"] ?: "0"
                 val data = JSONObject().apply { put("ids", "[\"$id\"]") }
-                handleEapi("/api/song/chorus", data, cookies)
+                handleEapi("/api/song/chorus", data, cookies, allowAnonFallback)
             }
 
             // Out-of-scope optional auxiliary probes return clean empty payloads so shared controllers stay healthy
@@ -308,10 +438,30 @@ class NeteaseBridge(
         }
     }
 
+    private fun cacheIfSuccess(accountFp: String, key: String, res: BridgeResponse, ttlMs: Long) {
+        if (res.statusCode != 200) return
+        val parsed = safeJsonObject(res.bodyJson)
+        if (parsed.optInt("code", -1) == 200) {
+            bridgeCache.putResponse(accountFp, key, res.bodyJson, ttlMs)
+        }
+    }
+
+    private fun extractTrackIds(detailJson: JSONObject): List<Long> {
+        val playlist = detailJson.optJSONObject("playlist")
+        val trackIds = playlist?.optJSONArray("trackIds") ?: return emptyList()
+        val out = ArrayList<Long>(trackIds.length())
+        for (i in 0 until trackIds.length()) {
+            val entry = trackIds.optJSONObject(i) ?: continue
+            val id = entry.optLong("id", 0L)
+            if (id > 0L) out.add(id)
+        }
+        return out
+    }
+
     private fun handleRegisterAnonymous(cookies: MutableMap<String, String>): BridgeResponse {
         val devId = deviceId
         val encodedUsername = NeteaseCrypto.encodeAnonymousUsername(devId)
-        val res = postXeapi("/api/register/anonimous", mapOf("username" to encodedUsername), cookies)
+        val res = postXeapi("/api/register/anonimous", mapOf("username" to encodedUsername), cookies, allowAnonFallback = false)
         val json = safeJsonObject(res.bodyText)
         val joinedCookie = formatSetCookies(res.setCookies)
         if (json.optInt("code") == 200 && joinedCookie.isNotEmpty()) {
@@ -324,7 +474,7 @@ class NeteaseBridge(
 
     private fun handleLoginQrKey(cookies: MutableMap<String, String>): BridgeResponse {
         val data = JSONObject().apply { put("type", 3) }
-        val upstream = postEapi("/api/login/qrcode/unikey", data, cookies)
+        val upstream = postEapi("/api/login/qrcode/unikey", data, cookies, allowAnonFallback = false)
         val inner = safeJsonObject(upstream.bodyText)
         val wrapped = JSONObject().apply {
             put("code", 200)
@@ -357,7 +507,7 @@ class NeteaseBridge(
             put("key", key)
             put("type", 3)
         }
-        val upstream = postEapi("/api/login/qrcode/client/login", data, cookies)
+        val upstream = postEapi("/api/login/qrcode/client/login", data, cookies, allowAnonFallback = false)
         val json = safeJsonObject(upstream.bodyText)
         val joinedCookie = formatSetCookies(upstream.setCookies)
         json.put("cookie", joinedCookie)
@@ -365,7 +515,7 @@ class NeteaseBridge(
     }
 
     private fun handleLoginStatus(cookies: MutableMap<String, String>): BridgeResponse {
-        val upstream = postWeapi("/api/w/nuser/account/get", JSONObject(), cookies)
+        val upstream = postWeapi("/api/w/nuser/account/get", JSONObject(), cookies, allowAnonFallback = false)
         val inner = safeJsonObject(upstream.bodyText)
         return if (inner.optInt("code") == 200) {
             val wrapped = JSONObject().apply {
@@ -378,102 +528,190 @@ class NeteaseBridge(
         }
     }
 
-    private fun handlePlaylistTrackAll(query: Map<String, String>, cookies: MutableMap<String, String>): BridgeResponse {
-        val detailData = JSONObject().apply {
-            put("id", query["id"] ?: "0")
-            put("n", 100000)
-            put("s", query["s"]?.toIntOrNull() ?: 8)
-        }
+    private fun handlePlaylistTrackAll(
+        query: Map<String, String>,
+        cookies: MutableMap<String, String>,
+        accountFp: String,
+        bypassCache: Boolean,
+    ): BridgeResponse {
+        val playlistId = query["id"] ?: "0"
         val limit = (query["limit"]?.toIntOrNull() ?: 1000).coerceIn(1, 1000)
         val offset = (query["offset"]?.toIntOrNull() ?: 0).coerceAtLeast(0)
 
-        val detailRes = postEapi("/api/v6/playlist/detail", detailData, cookies)
-        val detailJson = safeJsonObject(detailRes.bodyText)
-        if (detailJson.optInt("code", -1) != 200) {
-            return BridgeResponse(detailRes.statusCode, detailJson.toString())
+        var trackIds = if (!bypassCache) bridgeCache.getTrackIds(accountFp, playlistId) else null
+        if (trackIds == null) {
+            val detailData = JSONObject().apply {
+                put("id", playlistId)
+                put("n", 100000)
+                put("s", query["s"]?.toIntOrNull() ?: 8)
+            }
+            val detailRes = postEapi("/api/v6/playlist/detail", detailData, cookies, allowAnonFallback = true)
+            val detailJson = safeJsonObject(detailRes.bodyText)
+            if (detailJson.optInt("code", -1) != 200) {
+                return BridgeResponse(detailRes.statusCode, detailJson.toString())
+            }
+            trackIds = extractTrackIds(detailJson)
+            bridgeCache.putTrackIds(accountFp, playlistId, trackIds, PLAYLIST_TRACK_IDS_TTL_MS)
         }
 
-        val playlist = detailJson.optJSONObject("playlist")
-        val trackIds = playlist?.optJSONArray("trackIds") ?: JSONArray()
-        val end = minOf(offset + limit, trackIds.length())
+        val total = trackIds.size
+        val end = minOf(offset + limit, total)
         if (offset >= end) {
-            return BridgeResponse(200, """{"code":200,"songs":[],"privileges":[]}""")
+            val emptyPayload = JSONObject().apply {
+                put("code", 200)
+                put("songs", JSONArray())
+                put("privileges", JSONArray())
+                put("total", total)
+                put("hasMore", false)
+                put("nextOffset", offset)
+            }
+            return BridgeResponse(200, emptyPayload.toString())
         }
 
-        val slice = ArrayList<String>(end - offset)
-        for (i in offset until end) {
-            val entry = trackIds.optJSONObject(i) ?: continue
-            val id = entry.optLong("id", 0L)
-            if (id > 0L) slice.add("""{"id":$id}""")
-        }
-        if (slice.isEmpty()) {
-            return BridgeResponse(200, """{"code":200,"songs":[],"privileges":[]}""")
+        val pageIds = trackIds.subList(offset, end)
+        val mergedSongs = JSONArray()
+        val mergedPrivileges = JSONArray()
+
+        for (chunk in pageIds.chunked(SONG_DETAIL_CHUNK_SIZE)) {
+            val cJson = "[" + chunk.joinToString(",") { """{"id":$it}""" } + "]"
+            val songDetailData = JSONObject().apply { put("c", cJson) }
+            val chunkRes = postEapi("/api/v3/song/detail", songDetailData, cookies, allowAnonFallback = true)
+            val chunkJson = safeJsonObject(chunkRes.bodyText)
+            if (chunkJson.optInt("code", -1) != 200) {
+                return BridgeResponse(chunkRes.statusCode, chunkJson.toString())
+            }
+            val songs = chunkJson.optJSONArray("songs")
+            if (songs != null) {
+                for (i in 0 until songs.length()) mergedSongs.put(songs.get(i))
+            }
+            val privileges = chunkJson.optJSONArray("privileges")
+            if (privileges != null) {
+                for (i in 0 until privileges.length()) mergedPrivileges.put(privileges.get(i))
+            }
         }
 
-        val songDetailData = JSONObject().apply {
-            put("c", "[" + slice.joinToString(",") + "]")
+        val combined = JSONObject().apply {
+            put("code", 200)
+            put("songs", mergedSongs)
+            put("privileges", mergedPrivileges)
+            put("total", total)
+            put("hasMore", end < total)
+            put("nextOffset", end)
         }
-        return handleEapi("/api/v3/song/detail", songDetailData, cookies)
+        return BridgeResponse(200, combined.toString())
     }
 
     private fun handleSongUrlV1(query: Map<String, String>, cookies: MutableMap<String, String>): BridgeResponse {
         val id = query["id"]?.filter { it.isDigit() } ?: "0"
-        val level = query["level"]?.ifBlank { "exhigh" } ?: "exhigh"
-        val encodeType = if (level == "vivid") "mp3" else "flac"
-        val params = LinkedHashMap<String, String>().apply {
-            put("ids", "[$id]")
-            put("level", level)
-            put("encodeType", encodeType)
-        }
-        if (level == "sky") {
-            params["immerseType"] = query["immerseType"]?.ifBlank { "c51" } ?: "c51"
-        }
+        val requestedLevel = query["level"]?.ifBlank { "exhigh" } ?: "exhigh"
+        val forceHttps = query["https"] != "false"
+        val signedIn = !cookies["MUSIC_U"].isNullOrBlank()
+        val levels = fallbackLevelsFor(requestedLevel)
 
-        return try {
-            val upstream = postXeapi("/api/song/enhance/player/url/v1", params, cookies)
-            val parsed = safeJsonObject(upstream.bodyText)
-            val firstUrl = parsed.optJSONArray("data")?.optJSONObject(0)?.optString("url", "") ?: ""
-            if (parsed.optInt("code") == 200 && firstUrl.startsWith("http")) {
-                BridgeResponse(upstream.statusCode, upstream.bodyText)
-            } else {
-                // Fallback to EAPI player url, then download url v1 when XEAPI is risk-controlled or empty
-                val eapiData = JSONObject().apply {
-                    put("ids", "[$id]")
-                    put("level", level)
-                    put("encodeType", encodeType)
+        var firstResponse: BridgeResponse? = null
+        var bestTrialResponse: BridgeResponse? = null
+
+        for (level in levels) {
+            val encodeType = encodeTypeForLevel(level)
+            val params = LinkedHashMap<String, String>().apply {
+                put("ids", "[$id]")
+                put("level", level)
+                put("encodeType", encodeType)
+            }
+            if (level == "sky") {
+                params["immerseType"] = query["immerseType"]?.ifBlank { "c51" } ?: "c51"
+            }
+
+            val xeapiResult: UpstreamResult? = try {
+                postXeapi("/api/song/enhance/player/url/v1", params, cookies, allowAnonFallback = true)
+            } catch (_: Exception) {
+                null
+            }
+
+            if (xeapiResult != null) {
+                val xeapiJson = safeJsonObject(xeapiResult.bodyText)
+                val topCode = xeapiJson.optInt("code", 200)
+                if (topCode in AUTH_REFUSAL_CODES) {
+                    return BridgeResponse(xeapiResult.statusCode, xeapiResult.bodyText)
                 }
-                val eapiRes = postEapi("/api/song/enhance/player/url/v1", eapiData, cookies)
-                val eapiJson = safeJsonObject(eapiRes.bodyText)
-                val eapiUrl = eapiJson.optJSONArray("data")?.optJSONObject(0)?.optString("url", "") ?: ""
-                if (eapiJson.optInt("code") == 200 && eapiUrl.startsWith("http")) {
-                    BridgeResponse(eapiRes.statusCode, eapiRes.bodyText)
-                } else {
-                    BridgeResponse(upstream.statusCode, upstream.bodyText)
+                val item = xeapiJson.optJSONArray("data")?.optJSONObject(0)
+                val url = item?.optString("url", "") ?: ""
+                val isTrial = item?.optJSONObject("freeTrialInfo") != null
+                val candidate = BridgeResponse(xeapiResult.statusCode, normalizeHttpsAudioUrl(xeapiResult.bodyText, forceHttps))
+                if (firstResponse == null) firstResponse = candidate
+
+                if (topCode == 200 && url.startsWith("http")) {
+                    if (!isTrial || !signedIn) {
+                        return candidate
+                    }
+                    if (bestTrialResponse == null) bestTrialResponse = candidate
                 }
             }
-        } catch (_: Exception) {
-            // Fallback to EAPI if XEAPI key exchange fails transiently
+
+            // Fallback to EAPI at this level when XEAPI failed, returned empty URL, or returned a risk-controlled trial.
             val eapiData = JSONObject().apply {
                 put("ids", "[$id]")
                 put("level", level)
                 put("encodeType", encodeType)
             }
-            handleEapi("/api/song/enhance/player/url/v1", eapiData, cookies)
+            val eapiResult = try {
+                postEapi("/api/song/enhance/player/url/v1", eapiData, cookies, allowAnonFallback = true)
+            } catch (_: Exception) {
+                null
+            }
+            if (eapiResult != null) {
+                val eapiJson = safeJsonObject(eapiResult.bodyText)
+                val topCode = eapiJson.optInt("code", 200)
+                if (topCode in AUTH_REFUSAL_CODES) {
+                    return BridgeResponse(eapiResult.statusCode, eapiResult.bodyText)
+                }
+                val item = eapiJson.optJSONArray("data")?.optJSONObject(0)
+                val url = item?.optString("url", "") ?: ""
+                val isTrial = item?.optJSONObject("freeTrialInfo") != null
+                val candidate = BridgeResponse(eapiResult.statusCode, normalizeHttpsAudioUrl(eapiResult.bodyText, forceHttps))
+                if (firstResponse == null) firstResponse = candidate
+
+                if (topCode == 200 && url.startsWith("http")) {
+                    if (!isTrial) {
+                        return candidate
+                    }
+                    if (bestTrialResponse == null) bestTrialResponse = candidate
+                }
+            }
         }
+
+        return bestTrialResponse
+            ?: firstResponse
+            ?: BridgeResponse(502, """{"code":502,"msg":"No audio URL resolved"}""")
     }
 
-    private fun handleWeapi(uri: String, data: JSONObject, cookies: MutableMap<String, String>): BridgeResponse {
-        val upstream = postWeapi(uri, data, cookies)
+    private fun handleWeapi(
+        uri: String,
+        data: JSONObject,
+        cookies: MutableMap<String, String>,
+        allowAnonFallback: Boolean = true,
+    ): BridgeResponse {
+        val upstream = postWeapi(uri, data, cookies, allowAnonFallback)
         return BridgeResponse(upstream.statusCode, upstream.bodyText)
     }
 
-    private fun handleEapi(uri: String, data: JSONObject, cookies: MutableMap<String, String>): BridgeResponse {
-        val upstream = postEapi(uri, data, cookies)
+    private fun handleEapi(
+        uri: String,
+        data: JSONObject,
+        cookies: MutableMap<String, String>,
+        allowAnonFallback: Boolean = true,
+    ): BridgeResponse {
+        val upstream = postEapi(uri, data, cookies, allowAnonFallback)
         return BridgeResponse(upstream.statusCode, upstream.bodyText)
     }
 
-    private fun postWeapi(uri: String, data: JSONObject, rawCookies: MutableMap<String, String>): UpstreamResult {
-        val cookies = enrichCookies(rawCookies)
+    private fun postWeapi(
+        uri: String,
+        data: JSONObject,
+        rawCookies: MutableMap<String, String>,
+        allowAnonFallback: Boolean = true,
+    ): UpstreamResult {
+        val cookies = enrichCookies(rawCookies, allowAnonFallback)
         val payload = JSONObject(data.toString()).apply {
             put("csrf_token", cookies["__csrf"] ?: "")
         }
@@ -489,8 +727,13 @@ class NeteaseBridge(
         return executePlainRequest(req)
     }
 
-    private fun postEapi(uri: String, data: JSONObject, rawCookies: MutableMap<String, String>): UpstreamResult {
-        val cookies = enrichCookies(rawCookies)
+    private fun postEapi(
+        uri: String,
+        data: JSONObject,
+        rawCookies: MutableMap<String, String>,
+        allowAnonFallback: Boolean = true,
+    ): UpstreamResult {
+        val cookies = enrichCookies(rawCookies, allowAnonFallback)
         val headerObj = JSONObject().apply {
             put("osver", cookies["osver"] ?: "14")
             put("deviceId", cookies["deviceId"] ?: deviceId)
@@ -526,8 +769,9 @@ class NeteaseBridge(
         params: Map<String, String>,
         rawCookies: MutableMap<String, String>,
         allowKeyRetry: Boolean = true,
+        allowAnonFallback: Boolean = true,
     ): UpstreamResult {
-        val cookies = enrichCookies(rawCookies)
+        val cookies = enrichCookies(rawCookies, allowAnonFallback)
         val keyState = ensureXeapiPublicKey(forceRefresh = false)
         val xeapiOs = "android"
         val xeapiAppver = if (cookies["os"] == "android" && !cookies["appver"].isNullOrBlank()) cookies["appver"]!! else "9.1.65"
@@ -571,7 +815,7 @@ class NeteaseBridge(
             val code = parsed.optInt("code", 200)
             if (allowKeyRetry && (code == -460 || code == 400 || rawBytes.isEmpty())) {
                 ensureXeapiPublicKey(forceRefresh = true)
-                return postXeapi(uri, params, rawCookies, allowKeyRetry = false)
+                return postXeapi(uri, params, rawCookies, allowKeyRetry = false, allowAnonFallback = allowAnonFallback)
             }
             return UpstreamResult(response.code, bodyText, setCookies)
         }
@@ -638,7 +882,7 @@ class NeteaseBridge(
         }
     }
 
-    private fun enrichCookies(input: Map<String, String>): MutableMap<String, String> {
+    private fun enrichCookies(input: Map<String, String>, allowAnonFallback: Boolean): MutableMap<String, String> {
         val out = LinkedHashMap<String, String>(input)
         out.putIfAbsent("__remember_me", "true")
         out.putIfAbsent("ntes_kaola_ad", "1")
@@ -652,7 +896,7 @@ class NeteaseBridge(
         out.putIfAbsent("osver", "Microsoft-Windows-10-Professional-build-19045-64bit")
         out.putIfAbsent("channel", "netease")
         out.putIfAbsent("deviceId", deviceId)
-        if (!out.containsKey("MUSIC_U") && !out.containsKey("MUSIC_A") && cachedAnonToken.isNotEmpty()) {
+        if (allowAnonFallback && !out.containsKey("MUSIC_U") && !out.containsKey("MUSIC_A") && cachedAnonToken.isNotEmpty()) {
             out["MUSIC_A"] = cachedAnonToken
         }
         return out
