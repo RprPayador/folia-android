@@ -48,8 +48,15 @@ On Samsung One UI tablets (including Galaxy Tab S8 Ultra / SM-X900, Android 14),
 
 ## Verification Scope & Known Issues (v0.0.1)
 
-- **Real-device verification**: Verified on **Samsung Galaxy Tab S8 Ultra (SM-X900, Android 14, 120Hz OLED)** in both Landscape (`2960×1848` / `1480×924` dp) and Portrait (`1848×2960` / `924×1480` dp), including live Lattice poster-wall dragging (`dumpsys gfxinfo framestats` raw capture over `45.81s`: `4,751` frames, `103.7` avg frames/s / `105.9 Hz` active Vsync cadence, `13.98%` 120Hz FrameTimeline jank, CPU P50 `15ms` / P95 `26ms` / P99 `34ms`, GPU P50 `7ms` / P95 `14ms` / P99 `17ms`), hardware Back navigation, Split Stage, Fullscreen Lyrics, Android 14 `MediaPlaybackService`, Collected Playlists, Collected Albums, and strictly account-generated Personalized Recommendations (`每日推荐` + personal MGC radars).
-- **Phone verification**: Phone layouts (`390×844` portrait / `844×390` landscape) were verified via Playwright layout checks only; no physical Android phone verification was performed for v0.0.1.
+- **Real-device verification**: Verified on **Samsung Galaxy Tab S8 Ultra (SM-X900, Android 14, 120Hz OLED)** in both Landscape (`2960×1848` / `1480×924` dp) and Portrait (`1848×2960` / `924×1480` dp), covering hardware Back navigation, Landscape Split Stage, Portrait Fullscreen Lyrics, Landscape & Portrait Lattice, Android 14 `MediaPlaybackService`, Collected Playlists, Collected Albums, and strictly account-generated Personalized Recommendations (`每日推荐` + personal MGC radars).
+- **Lattice `dumpsys gfxinfo framestats` performance disclosure** (verbatim raw dump [`s8u_lattice_framestats_raw.txt`](https://github.com/RprPayador/folia-android/releases/download/v0.0.1/s8u_lattice_framestats_raw.txt), `132,639` B byte-preserved, and parser [`parse_framestats.mjs`](https://github.com/RprPayador/folia-android/releases/download/v0.0.1/parse_framestats.mjs), `6,531` B, published as Release `v0.0.1` assets; no concurrent `screenrecord`):
+  - **统计窗口**：`45.81s` 为 `gfxinfo` 统计窗口（含滑动间停顿；原始文件头标注 `~12s continuous` 系采集者误写，原始文件保持字节不变），总计 `4,751` 帧。
+  - **帧时间（IntendedVsync→FrameCompleted）**：`P50 15 / P90 23 / P95 26 / P99 34 ms`。
+  - **FrameTimeline jank（自适应截止时间）**：`664/4751 = 13.98%`；同一次采集 legacy 口径 `3782/4751 = 79.60%`。
+  - **GPU 耗时**：`GPU P50 7 / P90 12 / P95 14 / P99 17 ms`（仅取自 `gfxinfo` 聚合块，未逐帧复核）。
+  - **PROFILEDATA 采样**：`357` 帧 = `3` 次 ring buffer 采样 × `119` 帧，覆盖约 `3.34s`（占 `45.81s` 窗口 `7.3%`）；帧起始 Vsync 间隔：均值 `9.44ms`、中位 `8.27ms`（`1-vsync 306 / 2-vsync 46 / 3-vsync 2`）。
+  - **原始诊断计数与列语义披露**：`Missed Vsync = 33`、`Slow UI thread = 135`、`Slow bitmap uploads = 0`、`Slow issue draw commands = 664`、`High input latency = 8091`（未解释）、`InputEventId` 全 `0`；`GpuCompleted == FrameCompleted` 与 `CommandSubmissionCompleted == SwapBuffers` 为原始列值，尚未独立核对厂商语义。
+- **Phone verification**: 手机仅做了 Playwright 布局检查，未做手机真机验收；`390×844` 竖屏有对应布局截图，`844×390` 横屏仅有测试断言声明，证据包中不含该截图。
 - **Typography note**: Android library and player body/control typography uses `>= 12px`; upstream Lattice poster index badges and compact wall tool panel hints/kbd labels intentionally retain `11px` / `10px`.
 - **Known P2 issues (deferred out of v0.0.1)**:
   1. Upstream NetEase payload field changes on other accounts could potentially let an official editorial playlist pass the MGC semantic filter if NetEase reuses MGC markers.
