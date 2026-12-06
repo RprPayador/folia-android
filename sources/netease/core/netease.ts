@@ -858,6 +858,18 @@ export const neteaseApi = {
         return res;
     },
 
+    // Verifies a candidate cookie string against NetEase without mutating stored credentials.
+    verifyCookieAccount: async (candidateCookie: string) => {
+        const encoded = encodeURIComponent(candidateCookie);
+        const base = await getApiBase();
+        const ts = Date.now();
+        const statusRes = await fetch(`${base}/login/status?timestamp=${ts}&cookie=${encoded}`, { mode: 'cors', credentials: 'include' });
+        const statusJson = await statusRes.json() as NeteaseAnswer;
+        const accountRes = await fetch(`${base}/user/account?timestamp=${ts}&cookie=${encoded}`, { mode: 'cors', credentials: 'include' });
+        const accountJson = await accountRes.json() as NeteaseAnswer;
+        return { status: statusJson, account: accountJson };
+    },
+
     // --- User Data ---
     likeSong: async (id: number, like = true) => {
         return fetchWithCreds(`/like?id=${id}&like=${like}`);

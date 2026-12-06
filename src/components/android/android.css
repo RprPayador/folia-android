@@ -1,0 +1,88 @@
+/* Android mobile and Samsung Galaxy Tab S8 Ultra adaptive layout, safe areas, and GPU-composited split-stage framing. */
+
+:root {
+    --folia-safe-top: max(env(safe-area-inset-top, 0px), var(--android-safe-top, 0px));
+    --folia-safe-right: max(env(safe-area-inset-right, 0px), var(--android-safe-right, 0px));
+    --folia-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px));
+    --folia-safe-left: max(env(safe-area-inset-left, 0px), var(--android-safe-left, 0px));
+}
+
+.android-scroll {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+}
+
+.android-chip-strip {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    touch-action: pan-x;
+}
+
+.android-chip-strip::-webkit-scrollbar {
+    display: none;
+}
+
+.android-touch-target {
+    min-width: 48px;
+    min-height: 48px;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: hover) {
+    .android-card-cover {
+        transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .group:hover .android-card-cover {
+        transform: scale(1.03);
+    }
+}
+
+/* Split Stage framing: GPU-composited transform shifts the centered lyric stage cleanly into the right 58%
+   viewport without mutating layout width/height or triggering WebGL/PixiJS ResizeObserver buffer reallocations. */
+html[data-android-stage] [data-testid='player-visual-surface'] {
+    will-change: transform;
+    transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] {
+    transform: translate3d(21%, 0, 0);
+}
+
+html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] {
+    transform: translate3d(0, 0, 0);
+}
+
+/* Keep desktop floating controls & right panel handle strictly inert on Android player screens. */
+html[data-android-player-hud='active'] [data-testid='unified-panel-handle'],
+html[data-android-player-hud='active'] [data-testid='floating-player-controls'] {
+    display: none !important;
+    pointer-events: none !important;
+}
+
+/* Ambient artwork glow animates opacity only (no per-frame blur filter or scale repaints). */
+@keyframes android-halo-opacity {
+    0%, 100% {
+        opacity: 0.24;
+    }
+    50% {
+        opacity: 0.42;
+    }
+}
+
+.android-stage-halo {
+    animation: android-halo-opacity 6s ease-in-out infinite;
+    will-change: opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-android-stage] [data-testid='player-visual-surface'] {
+        transition: none;
+    }
+
+    .android-stage-halo {
+        animation: none;
+    }
+}

@@ -1,0 +1,135 @@
+// Runtime helpers for the Android Capacitor build and adaptive tablet/phone layout.
+
+export const ANDROID_APP_VERSION = '0.0.1';
+export const ANDROID_BACK_EVENT = 'folia-android-back';
+export const ANDROID_BACKGROUND_EVENT = 'folia-android-background';
+
+export type AndroidViewportProfile =
+    | 'tablet-landscape'
+    | 'tablet-portrait'
+    | 'phone-landscape'
+    | 'phone-portrait';
+
+export interface AndroidSafeAreaInsets {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+}
+
+export interface AndroidMediaStatePayload {
+    title: string;
+    artist: string;
+    album: string;
+    coverUrl: string;
+    isPlaying: boolean;
+    durationMs: number;
+    positionMs: number;
+}
+
+export interface AndroidMediaActionEvent {
+    action: 'play' | 'pause' | 'next' | 'previous' | 'seekTo';
+    positionMs?: number;
+}
+
+export interface AndroidBackgroundEvent {
+    background: boolean;
+}
+
+export interface AndroidPluginListenerHandle {
+    remove: () => Promise<void> | void;
+}
+
+export interface FoliaAndroidNativePlugin {
+    updateMediaState(payload: AndroidMediaStatePayload): Promise<void>;
+    clearMediaState(): Promise<void>;
+    moveTaskToBack(): Promise<void>;
+    getSafeAreaInsets(): Promise<AndroidSafeAreaInsets>;
+    setKeepScreenOn(options: { enabled: boolean }): Promise<void>;
+    setSystemBarAppearance(options: { light: boolean }): Promise<void>;
+    addListener(
+        eventName: 'mediaAction',
+        listenerFunc: (event: AndroidMediaActionEvent) => void,
+    ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
+    addListener(
+        eventName: 'appBackgroundChanged',
+        listenerFunc: (event: AndroidBackgroundEvent) => void,
+    ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
+}
+
+interface CapacitorBridgeGlobal {
+    isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+    Plugins?: {
+        FoliaAndroid?: FoliaAndroidNativePlugin;
+    };
+}
+
+const getCapacitorGlobal = (): CapacitorBridgeGlobal | undefined => {
+    if (typeof window === 'undefined') return undefined;
+    return (window as Window & { Capacitor?: CapacitorBridgeGlobal }).Capacitor;
+};
+
+/** True when running inside the native Capacitor Android WebView container. */
+export const isCapacitorNativeAndroid = (): boolean => {
+    const cap = getCapacitorGlobal();
+    return Boolean(cap?.isNativePlatform?.() && cap.getPlatform?.() === 'android');
+};
+
+/** True for Android APK builds or Android preview mode (`VITE_ANDROID_APP=true`). */
+export const isAndroidApp = (): boolean => {
+    if (isCapacitorNativeAndroid()) return true;
+    return import.meta.env.MODE !== 'test' && String(import.meta.env.VITE_ANDROID_APP || '') === 'true';
+};
+
+/** Same-origin path intercepted by Android's native WebViewClient for bundled sources. */
+export const resolveAndroidNativeSourceApiBase = (sourceId: string): string => {
+    if (!isAndroidApp()) return '';
+    return `/__folia_source_api/${encodeURIComponent(sourceId)}`;
+};
+
+/** Returns the native Capacitor FoliaAndroid plugin when available on Android. */
+export const getAndroidNativePlugin = (): FoliaAndroidNativePlugin | null => {
+    if (!isCapacitorNativeAndroid()) return null;
+    return getCapacitorGlobal()?.Plugins?.FoliaAndroid ?? null;
+};
+
+/**
+ * Classifies viewport dimensions for Samsung Galaxy Tab S8 Ultra (1480x924 / 924x1480 dp)
+ * and common Android phones in both portrait and landscape orientations.
+ */
+export const classifyAndroidViewport = (width: number, height: number): AndroidViewportProfile => {
+    const safeWidth = Math.max(1, width);
+    const safeHeight = Math.max(1, height);
+    const shortest = Math.min(safeWidth, safeHeight);
+    const isTablet = shortest >= 600;
+    const isLandscape = safeWidth > safeHeight;
+    if (isTablet) {
+        return isLandscape ? 'tablet-landscape' : 'tablet-portrait';
+    }
+    return isLandscape ? 'phone-landscape' : 'phone-portrait';
+};
+
+/** Responsive grid column counts tuned for Tab S8 Ultra and phones. */
+export const resolveAndroidGridColumns = (width: number, height: number, hasDetailPane: boolean): number => {
+    const profile = classifyAndroidViewport(width, height);
+    if (profile === 'tablet-landscape') {
+        if (hasDetailPane) return width >= 1320 ? 4 : 3;
+        return width >= 1320 ? 6 : 5;
+    }
+    if (profile === 'tablet-portrait') {
+        return width >= 820 ? 4 : 3;
+    }
+    if (profile === 'phone-landscape') {
+        return width >= 760 ? 4 : 3;
+    }
+    return width >= 460 ? 3 : 2;
+};
+
+/** Caps canvas/WebGL devicePixelRatio on Android to sustain 60fps and limit thermal load. */
+export const resolveAndroidDevicePixelRatioCap = (): number => {
+    if (typeof window === 'undefined') return 1;
+    const dpr = window.devicePixelRatio || 1;
+    if (!isAndroidApp()) return dpr;
+    return Math.min(dpr, 2);
+};

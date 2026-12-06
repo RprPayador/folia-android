@@ -1,5 +1,6 @@
 import source from 'virtual:folia-source/netease';
 import { createSource } from '../../../../sources/netease/core';
+import { resolveAndroidNativeSourceApiBase } from '../../../utils/androidRuntime';
 import { registerFoliumWebSource } from './foliumWebSource';
 
 // src/services/onlineMusic/web/netease.ts
@@ -11,6 +12,7 @@ import { registerFoliumWebSource } from './foliumWebSource';
 const getWebApiBase = (): string => (
     (import.meta.env.MODE !== 'test' ? String(import.meta.env.VITE_NETEASE_API_BASE || '') : '')
     || (typeof process !== 'undefined' ? (process.env.VITE_NETEASE_API_BASE || '') : '')
+    || resolveAndroidNativeSourceApiBase(source.manifest.id)
 );
 
 /** Registers the source on the web; hands back its host ids. */

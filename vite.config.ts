@@ -133,6 +133,23 @@ function devLyricProxyPlugin() {
   };
 }
 
+function androidOfflineBundlePlugin(enabled: boolean) {
+  return {
+    name: 'folia-android-offline-bundle',
+    transformIndexHtml(html: string) {
+      if (!enabled) return html;
+      return html.replace(/<script\s+type="importmap">[\s\S]*?<\/script>/i, '');
+    },
+    transform(code: string, id: string) {
+      if (!enabled || !id.endsWith('index.css')) return null;
+      return {
+        code: code.replace(/@font-face\s*\{[^}]*cdn\.jsdmirror\.cn[^}]*\}/g, ''),
+        map: null,
+      };
+    },
+  };
+}
+
 export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig> {
   let commitHash = '';
   if (process.env.VERCEL_GIT_COMMIT_SHA) {
@@ -190,7 +207,8 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
   // 开发服务器可以用 FOLIA_DEV_BUILD_KIND 钉住（Playwright 用）；vite build 不认这个变量。
   const buildKind = resolveDevBuildKindOverride(_config.command, process.env) ?? resolveBuildKind(process.env);
 
-  const appVersionLabel = process.env.APP_VERSION_LABEL?.trim() || 'Realeco';
+  const isAndroidBuild = process.env.VITE_ANDROID_APP === 'true';
+  const appVersionLabel = process.env.APP_VERSION_LABEL?.trim() || (isAndroidBuild ? 'Android v0.0.1' : 'Realeco');
   const appReleaseChannel = process.env.APP_RELEASE_CHANNEL?.trim().toLowerCase() || 'realeco';
   const dockerStackVersion = process.env.DOCKER_STACK_VERSION?.trim() || '';
 
@@ -271,10 +289,11 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
         // those up starves the dev server for minutes before it answers the first page.
         // dist-mods/ is the build output of the source mods (dev/sources/build.mjs --watch rewrites it); the app's
         // main process reloads it, the page never imports it.
-        ignored: ['**/release/**', '**/models/**', '**/.claude/**', '**/dist-mods/**'],
+        ignored: ['**/release/**', '**/models/**', '**/.claude/**', '**/dist-mods/**', '**/android/**', '**/android-artifacts/**'],
       },
     },
     plugins: [
+      androidOfflineBundlePlugin(isAndroidBuild),
       devLyricProxyPlugin(),
       commandPinyinPlugin(),
       traditionalLocalePlugin(),
@@ -283,6 +302,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
       nebbiaStrokesPlugin(),
       react(),
       VitePWA({
+        disable: isAndroidBuild,
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg'],
         devOptions: {

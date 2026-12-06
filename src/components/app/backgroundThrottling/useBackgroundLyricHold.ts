@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { ANDROID_BACKGROUND_EVENT, isAndroidApp } from '../../../utils/androidRuntime';
 import { setLyricHoldReason } from './backgroundLyricHoldStore';
 
 // src/components/app/backgroundThrottling/useBackgroundLyricHold.ts
@@ -17,7 +18,26 @@ export const useBackgroundLyricHold = () => {
     useEffect(() => {
         const electron = window.electron;
         if (!electron?.getBackgroundThrottlingState) {
-            return;
+            if (!isAndroidApp()) {
+                return;
+            }
+            let nativeBackground = false;
+            const syncAndroid = () => {
+                setLyricHoldReason('background', nativeBackground || document.visibilityState === 'hidden');
+            };
+            const onNativeBackground = (event: Event) => {
+                const detail = (event as CustomEvent<{ background?: boolean } | null>).detail;
+                nativeBackground = Boolean(detail?.background);
+                syncAndroid();
+            };
+            syncAndroid();
+            document.addEventListener('visibilitychange', syncAndroid);
+            window.addEventListener(ANDROID_BACKGROUND_EVENT, onNativeBackground);
+            return () => {
+                document.removeEventListener('visibilitychange', syncAndroid);
+                window.removeEventListener(ANDROID_BACKGROUND_EVENT, onNativeBackground);
+                setLyricHoldReason('background', false);
+            };
         }
         let state: BackgroundThrottlingState = { active: false, hidden: false };
         let disposed = false;

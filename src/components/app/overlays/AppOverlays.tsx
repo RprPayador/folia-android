@@ -13,6 +13,7 @@ import { useBottomLayoutTracking } from '../../../hooks/useBottomLayoutTracking'
 import { useNowPlayingCardLayoutStore } from './now-playing-toast/nowPlayingCardLayoutStore';
 import { useTrackEndCountdownStore, withTrackEndCountdown } from './now-playing-toast/trackEndCountdownStore';
 import { useTransitionBorderCue } from './now-playing-toast/useTransitionBorderCue';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 
 // Centralized app-level overlay renderer so App.tsx does not mount leaf overlays directly.
 type AppOverlaysProps = {
@@ -60,9 +61,9 @@ const AppOverlays: React.FC<AppOverlaysProps> = ({ model }) => {
 
             {memoryMonitor && <MemoryMonitorWindow {...memoryMonitor} />}
 
-            {floatingControls && showsCapsule && <FloatingPlayerControls {...floatingControls} />}
+            {!isAndroidApp() && floatingControls && showsCapsule && <FloatingPlayerControls {...floatingControls} />}
 
-            {nowPlayingToast && (!capsuleCarriesCard || isPositioningCard) && <NowPlayingToast {...nowPlayingToast} />}
+            {!isAndroidApp() && nowPlayingToast && (!capsuleCarriesCard || isPositioningCard) && <NowPlayingToast {...nowPlayingToast} />}
 
             {/* The one HiFi signal-path sheet: the badge, the controls tab tile and the palette command open it through hifiPanelStore. */}
             <HifiSignalPathPanel />

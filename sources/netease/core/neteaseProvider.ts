@@ -712,6 +712,36 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                         default: return { state: 'error', message: describeQrResponse(response), failure: neteaseCheckFailure(response) };
                     }
                 },
+                ...(
+                    (
+                        (import.meta as { env?: Record<string, unknown> }).env?.VITE_ANDROID_APP === 'true'
+                        || (typeof window !== 'undefined' && Boolean((window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()))
+                    )
+                        ? {
+                            async submitLoginForm(values: Record<string, string>) {
+                                const rawInput = (values.cookie || '').trim();
+                                if (!rawInput) {
+                                    throw neteaseError('auth-required', 'Cookie is required');
+                                }
+                                const normalizedCookie = rawInput.includes('=')
+                                    ? rawInput
+                                    : `MUSIC_U=${rawInput}`;
+                                const verified = await neteaseApi.verifyCookieAccount(normalizedCookie);
+                                const statusData = asAnswer(verified.status.data);
+                                const loginProfile = asAnswer(statusData.profile);
+                                const accountProfile = asAnswer(verified.account.profile);
+                                const accountMeta = asAnswer(verified.account.account);
+                                const loginId = String(loginProfile.userId ?? loginProfile.id ?? '');
+                                const accountId = String(accountMeta.id ?? accountProfile.userId ?? '');
+                                if (!loginId || !accountId || loginId !== accountId) {
+                                    throw neteaseError('auth-required', 'NetEase rejected the provided cookie');
+                                }
+                                neteaseEnv().pageStore('netease').set('cookie', normalizedCookie);
+                                return normalizeUser({ ...loginProfile, ...accountProfile });
+                            },
+                        }
+                        : {}
+                ),
                 describeLoginFailure: describeNeteaseLoginFailure,
                 getLoginDiagnostics: () => collectNeteaseLoginDiagnostics(lastLoginStatusCheck),
                 canRunLoginSelfCheck: canRunNeteaseSelfCheck,
@@ -874,8 +904,30 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     return songsIn(response.data);
                 },
                 async getRecommendedCollections(limit) {
+                    const merged: FoliumSourceCollection[] = [];
+                    const seenIds = new Set<string>();
+                    const appendUnique = (items: FoliumSourceCollection[]) => {
+                        for (const item of items) {
+                            if (!item.id || seenIds.has(item.id)) continue;
+                            seenIds.add(item.id);
+                            merged.push(item);
+                        }
+                    };
+                    if (
+                        typeof neteaseApi.hasAccountSession === 'function'
+                        && neteaseApi.hasAccountSession()
+                        && typeof neteaseApi.getDailyRecommendedPlaylists === 'function'
+                    ) {
+                        try {
+                            const dailyRes = await neteaseApi.getDailyRecommendedPlaylists();
+                            appendUnique(collectionsIn(dailyRes.recommend));
+                        } catch (error) {
+                            console.warn('[NeteaseProvider] Personalized daily playlists failed, continuing with general recommendations', errorFields(error));
+                        }
+                    }
                     const response = await neteaseApi.getPersonalizedPlaylists(limit);
-                    return collectionsIn(response.result);
+                    appendUnique(collectionsIn(response.result));
+                    return merged.slice(0, limit);
                 },
                 async getHistoryEntries() {
                     const response = await neteaseApi.getDailyRecommendationHistoryDates();

@@ -7598,5 +7598,71 @@ export default {
         "select": "在空白处拖出一个框，框住的卡片就选中了；按住 {{mod}} 点卡片可以逐张加减。选中的卡片旁边浮出一块板：入队、加入歌单、移出、取消选择。选中的来自不同来源时，加入歌单是灰的。"
       }
     }
+  },
+  "android": {
+    "versionBadge": "Android v{{version}}",
+    "tabs": {
+      "playlists": "收藏歌单",
+      "albums": "收藏专辑",
+      "recommended": "个性推荐"
+    },
+    "subtitle": {
+      "playlists": "已创建与收藏的歌单",
+      "albums": "已收藏的专辑与唱片",
+      "recommended": "根据听歌口味个性化推荐的歌单"
+    },
+    "actions": {
+      "refresh": "刷新",
+      "playAll": "播放全部",
+      "openPlayer": "进入播放页",
+      "backToLibrary": "返回曲库",
+      "qrLogin": "扫码登录",
+      "cookieLogin": "Cookie 登录",
+      "switchAccount": "账号",
+      "signInRequired": "登录账号",
+      "close": "关闭",
+      "retry": "重试",
+      "queue": "播放队列",
+      "lyricStyle": "歌词样式",
+      "quality": "音质",
+      "splitStage": "双栏舞台",
+      "fullscreenLyrics": "全屏歌词",
+      "classicGrid": "3D 网格视图",
+      "touchLibrary": "触控曲库视图",
+      "keepScreenOn": "歌词常亮",
+      "settings": "设置",
+      "loopMode": "循环模式",
+      "previous": "上一首",
+      "next": "下一首",
+      "seekProgress": "播放进度"
+    },
+    "empty": {
+      "signInTitle": "登录以同步你的音乐曲库",
+      "signInHint": "支持扫码登录或粘贴账号 Cookie，自动加载收藏歌单、收藏专辑与个性化推荐歌单。",
+      "playlists": "暂无收藏歌单",
+      "albums": "暂无收藏专辑",
+      "recommended": "暂无推荐歌单，请稍后刷新重试",
+      "tracks": "该列表暂无可播放曲目",
+      "selectCollection": "选择一个歌单或专辑查看曲目"
+    },
+    "cookieDialog": {
+      "title": "使用 Cookie 登录",
+      "description": "粘贴完整 Cookie 或 MUSIC_U 值，验证通过后才会保存；不会记录到日志或上传到第三方服务器。",
+      "placeholder": "粘贴 MUSIC_U=... 或完整 Cookie",
+      "submit": "验证并登录",
+      "verifying": "正在验证登录状态…",
+      "invalid": "Cookie 无效或已过期，请检查后重试"
+    },
+    "meta": {
+      "tracksCount": "{{count}} 首",
+      "nowPlaying": "正在播放",
+      "paused": "已暂停",
+      "tapStageHint": "轻触画面切换控制栏",
+      "queueEmpty": "当前队列为空",
+      "loadingTracks": "正在加载曲目…",
+      "loadFailed": "加载失败，请检查网络后重试",
+      "styleLightweight": "轻量推荐（DOM 低功耗）",
+      "styleVisualEngine": "视觉引擎（Canvas / WebGL）"
+    }
   }
 } as const;

@@ -46,7 +46,7 @@ export default tseslint.config(
             'api/qq.js', 'mods/**', 'docs/**',
             // 已签名的模组和测试夹具：签名覆盖原始字节，不能被 --fix 改动
             'test/fixtures/folium-signature/**',
-            'sync-server/dist/**', 'build/*/**',
+            'sync-server/dist/**', 'build/*/**', 'android/**', 'android-artifacts/**',
         ],
     },
     {

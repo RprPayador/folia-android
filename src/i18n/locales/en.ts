@@ -7600,5 +7600,71 @@ export default {
         "select": "Drag a box on an empty spot to select the cards inside it; {{mod}}-click a card to add or remove it. A panel floats beside the selected cards: add to queue, add to playlist, take out, clear selection. When the selection mixes sources, add to playlist is greyed out."
       }
     }
+  },
+  "android": {
+    "versionBadge": "Android v{{version}}",
+    "tabs": {
+      "playlists": "Playlists",
+      "albums": "Albums",
+      "recommended": "For You"
+    },
+    "subtitle": {
+      "playlists": "Created and collected playlists",
+      "albums": "Your subscribed albums",
+      "recommended": "Personalized recommended playlists"
+    },
+    "actions": {
+      "refresh": "Refresh",
+      "playAll": "Play All",
+      "openPlayer": "Now Playing",
+      "backToLibrary": "Back to Library",
+      "qrLogin": "QR Sign-In",
+      "cookieLogin": "Cookie Sign-In",
+      "switchAccount": "Account",
+      "signInRequired": "Sign In",
+      "close": "Close",
+      "retry": "Retry",
+      "queue": "Queue",
+      "lyricStyle": "Lyric Style",
+      "quality": "Quality",
+      "splitStage": "Split Stage",
+      "fullscreenLyrics": "Full Lyrics",
+      "classicGrid": "3D Grid View",
+      "touchLibrary": "Touch Library",
+      "keepScreenOn": "Keep Awake",
+      "settings": "Settings",
+      "loopMode": "Loop Mode",
+      "previous": "Previous",
+      "next": "Next",
+      "seekProgress": "Playback progress"
+    },
+    "empty": {
+      "signInTitle": "Sign in to sync your music library",
+      "signInHint": "Use QR scan or paste a session cookie to load collected playlists, albums, and personalized recommendations.",
+      "playlists": "No collected playlists yet",
+      "albums": "No collected albums yet",
+      "recommended": "No recommendations available right now",
+      "tracks": "No tracks found in this collection",
+      "selectCollection": "Choose a playlist or album to inspect its tracks"
+    },
+    "cookieDialog": {
+      "title": "Sign In with Cookie",
+      "description": "Paste your session cookie or MUSIC_U token. It is verified before saving and never logged or sent to third parties.",
+      "placeholder": "Paste MUSIC_U=... or full cookie string",
+      "submit": "Verify & Sign In",
+      "verifying": "Verifying session…",
+      "invalid": "Invalid or expired cookie. Please check and try again."
+    },
+    "meta": {
+      "tracksCount": "{{count}} tracks",
+      "nowPlaying": "Now Playing",
+      "paused": "Paused",
+      "tapStageHint": "Tap stage to toggle controls",
+      "queueEmpty": "Play queue is empty",
+      "loadingTracks": "Loading tracks…",
+      "loadFailed": "Failed to load. Check your connection and retry.",
+      "styleLightweight": "Lightweight (DOM Recommended)",
+      "styleVisualEngine": "Visual Engine (Canvas / WebGL)"
+    }
   }
 } as const;

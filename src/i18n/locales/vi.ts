@@ -7600,5 +7600,71 @@ export default {
         "select": "Kéo một khung ở chỗ trống để chọn các thẻ bên trong; {{mod}}-nhấn một thẻ để thêm hoặc bỏ chọn. Một bảng nổi bên cạnh các thẻ đã chọn: thêm vào hàng đợi, thêm vào danh sách phát, bỏ ra, bỏ chọn. Khi mục chọn đến từ nhiều nguồn, thêm vào danh sách phát sẽ bị mờ."
       }
     }
+  },
+  "android": {
+    "versionBadge": "Android v{{version}}",
+    "tabs": {
+      "playlists": "Danh sách phát",
+      "albums": "Album",
+      "recommended": "Đề xuất"
+    },
+    "subtitle": {
+      "playlists": "Danh sách phát đã tạo và đã lưu",
+      "albums": "Album bạn đã lưu",
+      "recommended": "Danh sách phát đề xuất cá nhân hóa"
+    },
+    "actions": {
+      "refresh": "Làm mới",
+      "playAll": "Phát tất cả",
+      "openPlayer": "Đang phát",
+      "backToLibrary": "Quay lại thư viện",
+      "qrLogin": "Đăng nhập QR",
+      "cookieLogin": "Đăng nhập Cookie",
+      "switchAccount": "Tài khoản",
+      "signInRequired": "Đăng nhập",
+      "close": "Đóng",
+      "retry": "Thử lại",
+      "queue": "Hàng đợi",
+      "lyricStyle": "Kiểu lời",
+      "quality": "Chất lượng",
+      "splitStage": "Sân khấu đôi",
+      "fullscreenLyrics": "Toàn màn hình lời",
+      "classicGrid": "Lưới 3D",
+      "touchLibrary": "Thư viện cảm ứng",
+      "keepScreenOn": "Giữ màn hình sáng",
+      "settings": "Cài đặt",
+      "loopMode": "Chế độ lặp",
+      "previous": "Bài trước",
+      "next": "Bài tiếp",
+      "seekProgress": "Tiến độ phát"
+    },
+    "empty": {
+      "signInTitle": "Đăng nhập để đồng bộ thư viện nhạc",
+      "signInHint": "Quét mã QR hoặc dán cookie phiên để tải danh sách phát, album và đề xuất cá nhân hóa.",
+      "playlists": "Chưa có danh sách phát đã lưu",
+      "albums": "Chưa có album đã lưu",
+      "recommended": "Hiện chưa có đề xuất nào",
+      "tracks": "Không có bài hát nào trong bộ sưu tập này",
+      "selectCollection": "Chọn danh sách phát hoặc album để xem bài hát"
+    },
+    "cookieDialog": {
+      "title": "Đăng nhập bằng Cookie",
+      "description": "Dán cookie phiên hoặc mã MUSIC_U của bạn. Hệ thống sẽ xác minh trước khi lưu và không bao giờ ghi nhật ký.",
+      "placeholder": "Dán MUSIC_U=... hoặc chuỗi cookie đầy đủ",
+      "submit": "Xác minh & Đăng nhập",
+      "verifying": "Đang xác minh phiên…",
+      "invalid": "Cookie không hợp lệ hoặc đã hết hạn. Vui lòng thử lại."
+    },
+    "meta": {
+      "tracksCount": "{{count}} bài",
+      "nowPlaying": "Đang phát",
+      "paused": "Đã tạm dừng",
+      "tapStageHint": "Chạm vào sân khấu để ẩn/hiện điều khiển",
+      "queueEmpty": "Hàng đợi trống",
+      "loadingTracks": "Đang tải bài hát…",
+      "loadFailed": "Tải thất bại. Kiểm tra mạng và thử lại.",
+      "styleLightweight": "Nhẹ nhàng (DOM khuyên dùng)",
+      "styleVisualEngine": "Đồ họa nâng cao (Canvas / WebGL)"
+    }
   }
 } as const;

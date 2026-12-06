@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import GridViewOverlayHost from '../../library/app/GridViewOverlayHost';
 import LibraryAccountHost from '../../library/app/LibraryAccountHost';
 import { resolveLibrarySurface } from '../../library/registry';
@@ -11,6 +12,10 @@ import { useFoliumHomeNavigation } from './home/useFoliumHomeNavigation';
 import { closeFoliumHomeTab } from '../../mods/folium/registries/homeTabs';
 import { FoliumHomePage } from './home/FoliumHomePage';
 import { countRender } from '../../dev/renderCount';
+import { isAndroidApp } from '../../utils/androidRuntime';
+import { useAndroidUiStore } from '../android/androidUiStore';
+
+const AndroidHomeSurface = React.lazy(() => import('../android/AndroidHomeSurface'));
 
 // App-level entry for the home surface backed by a view model.
 // 首页 surface 经 Library registry 解析：选中的 suite 实现了首页就用它，否则回退默认 suite（网格的 Grid3D）。
@@ -23,6 +28,10 @@ type AppHomeProps = {
 
 const Home: React.FC<AppHomeProps> = ({ model, isHomeFullyHidden, isInteractive = true }) => {
     countRender('Home');
+    const { t } = useTranslation();
+    const isAndroid = isAndroidApp();
+    const useClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
+    const setUseClassicGrid = useAndroidUiStore(state => state.setUseClassicGrid);
     // 模组的首页页面：外壳只订阅生成扩展页签必需的条目与选中态；页面自己要的订阅随 FoliumHomePage 挂载。
     const { extraTabs, activeEntry } = useFoliumHomeNavigation();
     // 只在切换 suite 时变（开发版浮层）；同一个回退结果是同一个组件，首页不会因此重新挂载。
@@ -38,11 +47,49 @@ const Home: React.FC<AppHomeProps> = ({ model, isHomeFullyHidden, isInteractive 
         return null;
     }
 
+    if (isAndroid && !useClassicGrid) {
+        return (
+            <>
+                <div className="absolute inset-0">
+                    <React.Suspense fallback={null}>
+                        <AndroidHomeSurface
+                            account={model.account}
+                            homeResources={homeResources}
+                            user={model.surfaceProps.user}
+                            playlists={model.surfaceProps.playlists}
+                            currentTrack={model.surfaceProps.currentTrack}
+                            onPlaySong={model.surfaceProps.onPlaySong}
+                            onTogglePlayback={model.surfaceProps.onTogglePlayback}
+                            onBackToPlayer={model.surfaceProps.onBackToPlayer}
+                            onRefreshUser={model.surfaceProps.onRefreshUser}
+                            onOpenSettings={model.surfaceProps.onOpenSettings}
+                        />
+                    </React.Suspense>
+                </div>
+                <LibraryAccountHost
+                    account={model.account}
+                    theme={model.surfaceProps.theme}
+                    isInteractive={isInteractive}
+                />
+            </>
+        );
+    }
+
     const homeSurface = resolveLibrarySurface('home', suiteId);
     const HomeSurface = homeSurface.component;
 
     return (
         <>
+            {isAndroid && useClassicGrid && (
+                <button
+                    type="button"
+                    onClick={() => setUseClassicGrid(false)}
+                    className="fixed right-4 z-[95] rounded-full border border-white/15 bg-zinc-900/85 px-4 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-md"
+                    style={{ top: 'calc(var(--folia-safe-top, 0px) + 12px)' }}
+                >
+                    {t('android.actions.touchLibrary')}
+                </button>
+            )}
             {/* 模组页面开着时原生首页整层 inert，并且自成层叠上下文（isolate）：集合层（GridView / GridMap / TUI 的
                 z-[110]）、宿主对话框（z-[120]/[140]）、开发版 suite 切换浮层只在这一层里比高低，整层压在页面（z-[60]）
                 下面——集合开着时 openHomeTab 打开的页面不会被它盖住。就地渲染的登录弹窗不在这一层里，仍在页面之上。 */}

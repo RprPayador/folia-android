@@ -74,6 +74,8 @@ export const CREDENTIAL_WRITERS = {
     'sources/netease/core/neteaseProvider.ts': {
         // 扫码轮询确认（803）的分支
         checkLogin: ['cookie'],
+        // 单设备 Cookie 登录：先经 /login/status 与 /user/account 校验一致后再写入
+        submitLoginForm: ['cookie'],
         // 只写 null：退出登录，或网易云说这次问的登录已经失效（迁移前经 providerStorage 的 remove 删，不在检查范围里）
         dropNeteaseSignIn: ['cookie'],
     },

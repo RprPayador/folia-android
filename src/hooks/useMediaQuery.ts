@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { resolveAndroidDevicePixelRatioCap } from '../utils/androidRuntime';
 
 // src/hooks/useMediaQuery.ts
 // Shared media query subscription so layout branches can read a breakpoint without hand-rolling matchMedia.
@@ -32,9 +33,7 @@ export const useMediaQuery = (query: string): boolean => {
     return useSyncExternalStore(subscribe, getSnapshot, () => false);
 };
 
-const readDevicePixelRatio = (): number => (
-    typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
-);
+const readDevicePixelRatio = (): number => resolveAndroidDevicePixelRatioCap();
 
 /**
  * Current `devicePixelRatio`, so raster sources can be picked at the resolution the screen will

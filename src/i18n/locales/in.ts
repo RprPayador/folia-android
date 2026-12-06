@@ -7598,5 +7598,71 @@ export default {
         "select": "Seret kotak di tempat kosong untuk memilih kartu di dalamnya; {{mod}}-klik sebuah kartu untuk menambah atau menguranginya. Sebuah panel mengambang di samping kartu yang dipilih: tambahkan ke antrean, tambahkan ke daftar putar, keluarkan, batalkan pilihan. Bila pilihan berasal dari sumber berbeda, tambahkan ke daftar putar menjadi abu-abu."
       }
     }
+  },
+  "android": {
+    "versionBadge": "Android v{{version}}",
+    "tabs": {
+      "playlists": "Daftar Putar",
+      "albums": "Album",
+      "recommended": "Rekomendasi"
+    },
+    "subtitle": {
+      "playlists": "Daftar putar yang dibuat dan disimpan",
+      "albums": "Album favorit Anda",
+      "recommended": "Daftar putar rekomendasi pribadi"
+    },
+    "actions": {
+      "refresh": "Muat ulang",
+      "playAll": "Putar Semua",
+      "openPlayer": "Sedang Diputar",
+      "backToLibrary": "Kembali ke Pustaka",
+      "qrLogin": "Masuk QR",
+      "cookieLogin": "Masuk Cookie",
+      "switchAccount": "Akun",
+      "signInRequired": "Masuk",
+      "close": "Tutup",
+      "retry": "Coba lagi",
+      "queue": "Antrean",
+      "lyricStyle": "Gaya Lirik",
+      "quality": "Kualitas",
+      "splitStage": "Panggung Ganda",
+      "fullscreenLyrics": "Lirik Penuh",
+      "classicGrid": "Tampilan Grid 3D",
+      "touchLibrary": "Pustaka Sentuh",
+      "keepScreenOn": "Layar Tetap Aktif",
+      "settings": "Pengaturan",
+      "loopMode": "Mode Ulang",
+      "previous": "Sebelumnya",
+      "next": "Berikutnya",
+      "seekProgress": "Progres pemutaran"
+    },
+    "empty": {
+      "signInTitle": "Masuk untuk menyinkronkan pustaka musik",
+      "signInHint": "Gunakan pindai QR atau tempel cookie sesi untuk memuat daftar putar, album, dan rekomendasi pribadi.",
+      "playlists": "Belum ada daftar putar tersimpan",
+      "albums": "Belum ada album tersimpan",
+      "recommended": "Belum ada rekomendasi saat ini",
+      "tracks": "Tidak ada lagu di koleksi ini",
+      "selectCollection": "Pilih daftar putar atau album untuk melihat lagunya"
+    },
+    "cookieDialog": {
+      "title": "Masuk dengan Cookie",
+      "description": "Tempel cookie sesi atau token MUSIC_U Anda. Diverifikasi sebelum disimpan dan tidak pernah dicatat ke log.",
+      "placeholder": "Tempel MUSIC_U=... atau string cookie lengkap",
+      "submit": "Verifikasi & Masuk",
+      "verifying": "Memverifikasi sesi…",
+      "invalid": "Cookie tidak valid atau kedaluwarsa. Periksa lalu coba lagi."
+    },
+    "meta": {
+      "tracksCount": "{{count}} lagu",
+      "nowPlaying": "Sedang Diputar",
+      "paused": "Dijeda",
+      "tapStageHint": "Ketuk panggung untuk menampilkan kontrol",
+      "queueEmpty": "Antrean putar kosong",
+      "loadingTracks": "Memuat lagu…",
+      "loadFailed": "Gagal memuat. Periksa koneksi lalu coba lagi.",
+      "styleLightweight": "Ringan (DOM Disarankan)",
+      "styleVisualEngine": "Mesin Visual (Canvas / WebGL)"
+    }
   }
 } as const;
