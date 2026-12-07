@@ -10,7 +10,7 @@
 [![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://github.com/RprPayador/folia-android/releases)
 [![License](https://img.shields.io/github/license/RprPayador/folia-android)](https://github.com/RprPayador/folia-android/blob/main/LICENSE)
 
-[下载 APK](https://github.com/RprPayador/folia-android/releases/download/v0.0.1/Folia-Android-v0.0.1.apk) · [Releases](https://github.com/RprPayador/folia-android/releases) · [Android 文档](https://github.com/RprPayador/folia-android/blob/feat/android-v0.0.1/docs/android.md) · [上游 Folia](https://github.com/chthollyphile/folia-major)
+[下载 APK](https://github.com/RprPayador/folia-android/releases/download/v0.0.4/Folia-Android-v0.0.4-release.apk) · [Releases](https://github.com/RprPayador/folia-android/releases) · [Android 文档](https://github.com/RprPayador/folia-android/blob/feat/android-v0.0.1/docs/android.md) · [上游 Folia](https://github.com/chthollyphile/folia-major)
 
 </div>
 
@@ -25,12 +25,12 @@ Folia Android 是基于 [chthollyphile/folia-major](https://github.com/chthollyp
 
 ## 下载与安装
 
-当前公开版本：**v0.0.1（早期体验版）**
+当前公开版本：**v0.0.4（早期体验版）**
 
-- **[下载 Release APK](https://github.com/RprPayador/folia-android/releases/download/v0.0.1/Folia-Android-v0.0.1.apk)**：普通 Android 设备安装请选择这个文件。
-- [Debug APK](https://github.com/RprPayador/folia-android/releases/download/v0.0.1/Folia-Android-v0.0.1-debug.apk)：用于开发调试和问题复现。
-- [AAB](https://github.com/RprPayador/folia-android/releases/download/v0.0.1/Folia-Android-v0.0.1.aab)：用于分发平台或高级打包流程，不能直接作为普通 APK 安装。
-- [SHA-256 校验文件](https://github.com/RprPayador/folia-android/releases/download/v0.0.1/SHA256SUMS.txt)。
+- **[下载 Release APK](https://github.com/RprPayador/folia-android/releases/download/v0.0.4/Folia-Android-v0.0.4-release.apk)**：普通 Android 设备安装请选择这个文件。
+- [Debug APK](https://github.com/RprPayador/folia-android/releases/download/v0.0.4/Folia-Android-v0.0.4-debug.apk)：用于开发调试和问题复现。
+- [AAB](https://github.com/RprPayador/folia-android/releases/download/v0.0.4/Folia-Android-v0.0.4-release.aab)：用于分发平台或高级打包流程，不能直接作为普通 APK 安装。
+- [SHA-256 校验文件](https://github.com/RprPayador/folia-android/releases/download/v0.0.4/SHA256SUMS.txt)。
 
 安装前请允许浏览器或文件管理器“安装未知应用”。如果设备已安装使用其他签名构建的 Folia Android，可能需要先备份数据并卸载旧版本。
 
