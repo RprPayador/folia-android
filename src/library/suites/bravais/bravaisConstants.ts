@@ -53,6 +53,17 @@ export const BRAVAIS_NARROW_VIEWPORT_PX = 900;
 export const BRAVAIS_OVERSCAN = 420;
 /** 离已渲染范围的边缘还剩这么多（世界单位）时重新裁剪。 */
 export const BRAVAIS_CULL_EDGE_MARGIN = 160;
+/** Android 端同步用于裁剪渲染与重裁剪阈值的缓冲区，避免两者失配引发露白或高频重排。 */
+export const ANDROID_BRAVAIS_OVERSCAN = 320;
+export const ANDROID_BRAVAIS_CULL_EDGE_MARGIN = 48;
+
+export const resolveBravaisOverscan = (isAndroid: boolean): number => (
+    isAndroid ? ANDROID_BRAVAIS_OVERSCAN : BRAVAIS_OVERSCAN
+);
+
+export const resolveBravaisCullEdgeMargin = (isAndroid: boolean): number => (
+    isAndroid ? ANDROID_BRAVAIS_CULL_EDGE_MARGIN : BRAVAIS_CULL_EDGE_MARGIN
+);
 
 /** 相机缩放档位，与 Lattice 的 PosterWall 相同（<640: .52，<1100: .64，否则 .76）。 */
 export const getBravaisScale = (viewportWidth: number) => (

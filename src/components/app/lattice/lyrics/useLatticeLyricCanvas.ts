@@ -6,6 +6,7 @@ import type { LatticeLyricInput, LatticeLyricRuntime } from './types';
 import { resolveThemeFontStack, resolveThemeTranslationFontStack, resolveThemeFontWeight } from '../../../../utils/fontStacks';
 import { useDevicePixelRatio } from '../../../../hooks/useMediaQuery';
 import { DEFAULT_THEME } from '../../../../services/baseThemes';
+import { isLatticeLyricHostMounted } from './prewarmLatticeLyrics';
 
 // src/components/app/lattice/lyrics/useLatticeLyricCanvas.ts
 // How long the content box must hold still before the renderer is rebuilt at the new size.
@@ -29,16 +30,19 @@ const disposeParkedEntry = (entry: ParkedRuntime) => {
     entry.runtime.destroy();
 };
 
+/** Immediately destroys any parked or prewarming WebGL lyric runtimes (used when closing Lattice). */
+export const releaseParkedLatticeLyricRuntimes = (): void => {
+    prewarmAbort?.abort();
+    prewarmAbort = null;
+    for (const entry of [...parkedEntries]) {
+        disposeParkedEntry(entry);
+    }
+};
+
 const bindPageHideCleanup = () => {
     if (pageHideBound || typeof window === 'undefined') return;
     pageHideBound = true;
-    window.addEventListener('pagehide', () => {
-        prewarmAbort?.abort();
-        prewarmAbort = null;
-        for (const entry of [...parkedEntries]) {
-            disposeParkedEntry(entry);
-        }
-    });
+    window.addEventListener('pagehide', releaseParkedLatticeLyricRuntimes);
 };
 
 /** Keeps one stopped runtime per playback clock so a song change can move it to the next card. */
@@ -211,7 +215,9 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
             host.removeEventListener('webglcontextlost', onContextLost, true);
             const released = session.release();
             const clock = latest.current?.currentTime ?? initial.currentTime;
-            if (released && runtimeRef.current === released) parkRuntime(clock, released);
+            // Only park for instant song-switch reuse while a Lattice wall host is still mounted;
+            // when Lattice itself unmounts, destroy WebGL immediately so Graphics PSS drops cleanly.
+            if (released && runtimeRef.current === released && isLatticeLyricHostMounted()) parkRuntime(clock, released);
             else released?.destroy();
             runtimeRef.current = null;
         };

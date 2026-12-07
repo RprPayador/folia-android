@@ -270,7 +270,8 @@
 }
 
 .lattice-poster.is-expanded.is-current .lattice-poster-tint,
-.lattice-poster.is-expanded.is-current .lattice-poster-lights-out {
+.lattice-poster.is-expanded.is-current .lattice-poster-lights-out,
+.lattice-poster.is-expanded.is-current::after {
     display: none;
 }
 

@@ -1,5 +1,6 @@
 import type { Texture } from 'pixi.js';
 import type { MeasureText } from './latticeLyricLayout';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
 
 // src/components/app/lattice/lyrics/latticeLyricRaster.ts
 // Typography probing bisects the font sizes and token wrapping measures every grapheme prefix, so one
@@ -11,6 +12,8 @@ const MEASURE_CACHE_LIMIT = 4096;
 // words across lines and song switches reuse GPU textures without unbounded VRAM growth.
 const TEXTURE_CACHE_LIMIT = 256;
 const TEXTURE_CACHE_MAX_PIXELS = 12_000_000;
+const ANDROID_TEXTURE_CACHE_LIMIT = 128;
+const ANDROID_TEXTURE_CACHE_MAX_PIXELS = 4_000_000;
 
 interface CachedGlyphEntry {
     key: string;
@@ -71,10 +74,13 @@ export function createLatticeRaster(pixi: typeof import('pixi.js')) {
         entry.texture.destroy(true);
     };
 
+    const maxEntries = isAndroidApp() ? ANDROID_TEXTURE_CACHE_LIMIT : TEXTURE_CACHE_LIMIT;
+    const maxPixels = isAndroidApp() ? ANDROID_TEXTURE_CACHE_MAX_PIXELS : TEXTURE_CACHE_MAX_PIXELS;
+
     const evictIfNeeded = () => {
-        if (glyphCache.size <= TEXTURE_CACHE_LIMIT && cachedPixels <= TEXTURE_CACHE_MAX_PIXELS) return;
+        if (glyphCache.size <= maxEntries && cachedPixels <= maxPixels) return;
         for (const entry of glyphCache.values()) {
-            if (glyphCache.size <= TEXTURE_CACHE_LIMIT && cachedPixels <= TEXTURE_CACHE_MAX_PIXELS) break;
+            if (glyphCache.size <= maxEntries && cachedPixels <= maxPixels) break;
             if (entry.refs <= 0) destroyEntry(entry);
         }
     };

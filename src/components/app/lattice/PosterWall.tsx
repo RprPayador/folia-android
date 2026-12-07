@@ -72,8 +72,9 @@ const GAP = 8;
 const OVERSCAN = 500;
 const ANDROID_OVERSCAN = 340;
 const CULL_EDGE_MARGIN = 110;
-const ANDROID_CULL_EDGE_MARGIN = 96;
+const ANDROID_CULL_EDGE_MARGIN = 48;
 const CULL_SETTLE_DELAY_MS = 180;
+const ANDROID_ENTRANCE_LYRICS_DELAY_MS = 620;
 // How much of the flight path may stay rendered while the camera travels, in viewports.
 const MAX_RESERVED_VIEWPORTS = 3;
 // Metro tile landing: the wave starts at the top-left of the viewport and runs down the diagonal.
@@ -139,9 +140,18 @@ export default function PosterWall({
     // its first frame, for that page's cover flies back to the tile: no opening wave, nothing
     // drawn until the camera is on the tile and the tile is grown (`opened`), and the posters
     // of the render that draws it first mounted as they are drawn (`hasDrawnRef`).
+    // Normal entries with an auto-focused playing song also hold `opened` for that single effect
+    // turn so posters mount directly at the focused song instead of double-mounting at CAMERA_HOME.
     const isReturn = startTileId !== null;
+    const autoFocusOnSongChange = useLatticeSettingsStore(state => state.autoFocusOnSongChange);
+    const currentSongKey = currentSong ? getPlaybackSongKey(currentSong) : null;
+    const waitsForInitialFocus = isReturn || (
+        autoFocusOnSongChange
+        && currentSongKey !== null
+        && tiles.some(tile => tile.id === currentSongKey)
+    );
     const [entranceDone, setEntranceDone] = useState(isReturn);
-    const [opened, setOpened] = useState(!isReturn);
+    const [opened, setOpened] = useState(!waitsForInitialFocus);
     const hasDrawnRef = useRef(!isReturn);
     useEffect(() => {
         if (opened) hasDrawnRef.current = true;
@@ -152,12 +162,23 @@ export default function PosterWall({
     const reducedMotion = useReducedMotionFor('lattice');
     // 从资料库墙翻牌交接进来（或淡入交叉）：入场由交接代替，不跑抬起落下的波次。
     const entranceSuppressed = useWallHandoffStore(state => resolveWallHandoffRole(state.session, 'lattice') === 'in');
-    const autoFocusOnSongChange = useLatticeSettingsStore(state => state.autoFocusOnSongChange);
     const devicePixelRatio = useDevicePixelRatio();
     const pixelScale = cameraScale * devicePixelRatio;
     const androidWall = isAndroidApp();
     const wallOverscan = androidWall ? ANDROID_OVERSCAN : OVERSCAN;
     const wallCullEdgeMargin = androidWall ? ANDROID_CULL_EDGE_MARGIN : CULL_EDGE_MARGIN;
+    // On Android, defer heavy PixiJS WebGL lyric canvas initialization past the opening wave drop so
+    // WebGL context creation and glyph rasterization never collide with the entrance animation.
+    const [entranceLyricsReady, setEntranceLyricsReady] = useState(() => !androidWall || isReturn || reducedMotion);
+    useEffect(() => {
+        if (entranceLyricsReady || !measured || !opened) return;
+        if (entranceDone || reducedMotion || entranceSuppressed) {
+            setEntranceLyricsReady(true);
+            return;
+        }
+        const timer = window.setTimeout(() => setEntranceLyricsReady(true), ANDROID_ENTRANCE_LYRICS_DELAY_MS);
+        return () => window.clearTimeout(timer);
+    }, [entranceDone, entranceLyricsReady, entranceSuppressed, measured, opened, reducedMotion]);
 
     const wallLayout = useMemo(
         () => (sections ? createExploreLayout(sections, METRICS) : createQueueLayout(tiles.length, METRICS)),
@@ -233,8 +254,9 @@ export default function PosterWall({
                     // Lead the cull window along the fling direction so high-speed inertia coasts
                     // across fewer React recull commits without bloating the mounted poster count.
                     const safeScale = current.scale > 0 ? current.scale : 1;
-                    const leadX = Math.max(-vw * 0.45, Math.min(vw * 0.45, (-vel.vx * 0.24) / safeScale));
-                    const leadY = Math.max(-vh * 0.45, Math.min(vh * 0.45, (-vel.vy * 0.24) / safeScale));
+                    const maxLeadRatio = androidWall ? 0.28 : 0.45;
+                    const leadX = Math.max(-vw * maxLeadRatio, Math.min(vw * maxLeadRatio, (-vel.vx * 0.24) / safeScale));
+                    const leadY = Math.max(-vh * maxLeadRatio, Math.min(vh * maxLeadRatio, (-vel.vy * 0.24) / safeScale));
                     nextBounds = {
                         left: Math.min(visible.left, visible.left + leadX),
                         right: Math.max(visible.right, visible.right + leadX),
@@ -252,7 +274,7 @@ export default function PosterWall({
                     : nextBounds
             ));
         });
-    }, [cancelSettleBounds, publishCurrentPosterVisibility]);
+    }, [androidWall, cancelSettleBounds, publishCurrentPosterVisibility]);
 
     // Defers post-motion offscreen trimming until the camera has rested, only committing when
     // excess offscreen area accumulated (after zoom-in or long reserved flights) or coverage is needed.
@@ -314,10 +336,14 @@ export default function PosterWall({
 
     // Widens the culled region to cover a pan or zoom-out destination the moment it starts. Held
     // arrow keys interrupt each pan before it settles, so bounds cannot wait for the animation to end.
-    const reserveBounds = useCallback((camera: LatticeCamera) => {
+    const reserveBounds = useCallback((camera: LatticeCamera, replace = false) => {
         cancelSettleBounds();
         boundsDirtyRef.current = false;
         const destination = getWorldBounds(camera, viewportRef.current);
+        if (replace) {
+            setBounds(destination);
+            return;
+        }
         const safeOverscan = wallOverscan - wallCullEdgeMargin;
         setBounds(current => mergeWallReservedBounds(current, destination, safeOverscan, MAX_RESERVED_VIEWPORTS));
     }, [cancelSettleBounds, wallCullEdgeMargin, wallOverscan]);
@@ -349,12 +375,14 @@ export default function PosterWall({
     }, [entranceDone, entranceSuppressed, measured, reducedMotion]);
 
     // Posters landing in the opening wave are held back by their distance from that corner; once
-    // the wave is over every poster mounts in place, so panning never replays it.
-    const getEntranceDelay = useCallback((rect: { x: number; y: number }) => {
+    // the wave is over every poster mounts in place, so panning never replays it. Offscreen overscan
+    // posters skip the entrance WAAPI animation so they never promote invisible GPU layers on entry.
+    const getEntranceDelay = useCallback((rect: WallRect) => {
         if (entranceDone || reducedMotion || entranceSuppressed) return null;
+        if (!overlaps(toBounds(rect), bounds)) return null;
         const steps = Math.max(0, rect.x - bounds.left) + Math.max(0, rect.y - bounds.top);
         return Math.min(ENTRANCE_MAX_DELAY, (steps / (CELL_SIZE + GAP)) * ENTRANCE_STAGGER);
-    }, [bounds.left, bounds.top, entranceDone, entranceSuppressed, reducedMotion]);
+    }, [bounds, entranceDone, entranceSuppressed, reducedMotion]);
 
     // The entry wave reaches the top-left first; leaving reverses that order while cards retrace
     // their upward flight, so the wall empties back toward the corner it entered from.
@@ -532,10 +560,9 @@ export default function PosterWall({
         setFocused,
         panTo,
     });
-    const currentSongKey = currentSong ? getPlaybackSongKey(currentSong) : null;
     useEffect(() => {
-        if (currentSongKey) prewarmLatticeLyrics();
-    }, [currentSongKey]);
+        if (currentSongKey && entranceLyricsReady) prewarmLatticeLyrics();
+    }, [currentSongKey, entranceLyricsReady]);
     const handoff = useLatticeWallHandoff({
         containerRef,
         cameraRef,
@@ -566,11 +593,13 @@ export default function PosterWall({
             return;
         }
         const rects = latestPosterRectsRef.current;
+        const exitBounds = exitWaveRef.current.bounds;
         const animations: Animation[] = [];
         let maxEndMs = 0;
         for (const [id, node] of nodes) {
             const rect = rects.get(id);
             if (!rect || typeof node.animate !== 'function') continue;
+            if (androidWall && !overlaps(toBounds(rect), exitBounds)) continue;
             const delay = getExitDelay(rect);
             if (delay === null) {
                 finish();
@@ -605,7 +634,7 @@ export default function PosterWall({
             window.clearTimeout(timer);
             for (const anim of animations) anim.cancel();
         };
-    }, [getExitDelay, isPresent, posterNodesRef, reducedMotion, safeToRemove]);
+    }, [androidWall, getExitDelay, isPresent, posterNodesRef, reducedMotion, safeToRemove]);
 
     // A flight to a section leaves the focused poster far outside the window, where it is taken
     // down: with the focus still on it the field would hear no key after. The field takes the
@@ -689,7 +718,7 @@ export default function PosterWall({
                             mountsInPlace={!hasDrawnRef.current}
                             handoff={handoff.getPosterHandoff(instance.instanceId, rect)}
                             expanded={expanded}
-                            expansionSettled={expanded && settledExpandedId === instance.instanceId}
+                            expansionSettled={expanded && entranceLyricsReady && settledExpandedId === instance.instanceId}
                             reducedMotion={reducedMotion}
                             didDragRef={didDragRef}
                             registerNode={registerPosterNode}

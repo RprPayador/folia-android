@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { calcGeneratorDuration, spring } from 'framer-motion';
+import { calcGeneratorDuration, cubicBezier, spring } from 'framer-motion';
 import type { QueueInstance, WallRect } from '../../wall/layout';
 import { WALL_REFLOW_SPRING } from '../../wall/wallReflowMotion';
 import { ENTRANCE_LIFT } from './tileMotion';
@@ -106,28 +106,34 @@ const writePosterNodeStyle = (node: HTMLElement, x: number, y: number, width: nu
 
 // Pre-sampled opening-wave spring curve (`stiffness: 360, damping: 24`) shared across all posters
 // so WAAPI opening-wave animations reproduce Framer Motion's exact spring drop without JS rAF work.
-let cachedEntranceCurve: { durationMs: number; samples: number[] } | null = null;
+const ENTRANCE_FADE_MS = 240;
+const entranceFadeEase = cubicBezier(0, 0, 0.58, 1);
+let cachedEntranceCurve: { durationMs: number; samples: { progress: number; opacity: number }[] } | null = null;
 const getEntranceSpringCurve = () => {
     if (cachedEntranceCurve) return cachedEntranceCurve;
     const generator = spring({ stiffness: 360, damping: 24, keyframes: [0, 1] });
     const durationMs = Math.max(120, calcGeneratorDuration(generator, 1));
     const steps = 28;
-    const samples: number[] = [];
+    const samples: { progress: number; opacity: number }[] = [];
     for (let i = 0; i <= steps; i += 1) {
-        samples.push(i === steps ? 1 : generator.next((durationMs * i) / steps).value);
+        const tMs = (durationMs * i) / steps;
+        const progress = i === steps ? 1 : generator.next(tMs).value;
+        const opacity = tMs >= ENTRANCE_FADE_MS ? 1 : entranceFadeEase(tMs / ENTRANCE_FADE_MS);
+        samples.push({ progress, opacity });
     }
     cachedEntranceCurve = { durationMs, samples };
     return cachedEntranceCurve;
 };
 
-/** Builds WAAPI keyframes matching the opening-wave spring landing (y - 90 -> y, scale 0.88 -> 1). */
+/** Builds single-track WAAPI keyframes matching the opening-wave spring landing (y - 90 -> y, scale 0.88 -> 1, 240ms ease-out fade). */
 export const buildLatticeEntranceKeyframes = (x: number, y: number): { keyframes: Keyframe[]; durationMs: number } => {
     const { durationMs, samples } = getEntranceSpringCurve();
-    const keyframes: Keyframe[] = samples.map(progress => {
+    const keyframes: Keyframe[] = samples.map(({ progress, opacity }) => {
         const currentY = y - ENTRANCE_LIFT * (1 - progress);
         const currentScale = 0.88 + 0.12 * progress;
         return {
             transform: `translateX(${x}px) translateY(${currentY}px) scale(${currentScale})`,
+            opacity,
         };
     });
     return { keyframes, durationMs };

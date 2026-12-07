@@ -24,7 +24,10 @@ import type { ProviderCollection, ProviderUser } from '../../types/onlineMusic';
 import { useLibraryAccountProviders } from '../../library/core/account/useLibraryAccount';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { usePlaybackStore } from '../../stores/usePlaybackStore';
+import { useLibraryPlayerOcclusionStore } from '../../stores/useLibraryPlayerOcclusionStore';
+import { openSettings } from '../../stores/useSettingsModalStore';
 import { openLoginWindow } from '../login/loginWindowStore';
+import { schedulePrewarmLatticeLyricsChunk } from '../app/lattice/lyrics/prewarmLatticeLyrics';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import {
@@ -85,6 +88,7 @@ const FoliaBrandMark: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) => (
 
 const COLLECTION_GRID_BOTTOM_SPACER = 144;
 const MINI_COVER_PX = 96;
+const LEFT_RAIL_WIDTH_PX = 148;
 
 interface AndroidCollectionCardProps {
     collection: ProviderCollection;
@@ -245,6 +249,22 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const setCookieDialogOpen = useAndroidUiStore(state => state.setCookieDialogOpen);
     const setUseClassicGrid = useAndroidUiStore(state => state.setUseClassicGrid);
 
+    // AndroidHomeSurface paints an opaque full-viewport background; reporting player occlusion lets
+    // App unmount the hidden Visualizer canvases while browsing Home, freeing Graphics VRAM and 60fps work.
+    useEffect(() => {
+        const owner = { suiteId: 'android-touch-home' };
+        const store = useLibraryPlayerOcclusionStore.getState();
+        store.mount(owner);
+        store.report(owner, true);
+        return () => {
+            useLibraryPlayerOcclusionStore.getState().release(owner);
+        };
+    }, []);
+
+    // Warm the Lattice lyric/Pixi JS chunk off the enter path (module parse/eval only, zero WebGL
+    // context or GPU textures) so opening the poster wall does not stall for ~150ms on module eval.
+    useEffect(() => schedulePrewarmLatticeLyricsChunk(400), []);
+
     const { providers, activeProviderId } = useLibraryAccountProviders(account);
     const activeProvider = providers.find(row => row.providerId === activeProviderId) ?? providers.at(0);
     const providerId = activeProvider ? activeProvider.providerId : activeProviderId;
@@ -322,11 +342,13 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     // Tablets (both landscape and portrait) and landscape phones use a left rail; portrait phones use bottom nav.
     const useLeftRail = viewport.isTablet || viewport.isLandscape;
     const columns = resolveAndroidGridColumns(viewport.width, viewport.height, isSplitOpen);
-    const cardCoverSize = viewport.isTablet ? 360 : 288;
+    // Align Home card sizes with Android wall ladder steps (384 / 256) so switching to Bravais or
+    // Detail reuses the exact same decoded cover bitmap without allocating duplicate GPU textures.
+    const cardCoverSize = viewport.isTablet ? 384 : 256;
     const isWideViewport = viewport.width >= 640;
     const estimatedGridWidth = Math.max(
         240,
-        viewport.width - (useLeftRail ? 132 : 0) - (isSplitOpen ? 436 : 0),
+        viewport.width - (useLeftRail ? LEFT_RAIL_WIDTH_PX : 0) - (isSplitOpen ? 436 : 0),
     );
     const [measuredGrid, setMeasuredGrid] = useState<{ splitOpen: boolean; width: number } | null>(null);
     const gridWidth = measuredGrid && measuredGrid.splitOpen === isSplitOpen
@@ -513,7 +535,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         : 'border-white/12 bg-[#14141a]/96 text-white'
                 }`}
                 style={{
-                    left: useLeftRail ? 'calc(var(--folia-safe-left) + 148px)' : 'calc(var(--folia-safe-left) + 12px)',
+                    left: useLeftRail ? `calc(var(--folia-safe-left) + ${LEFT_RAIL_WIDTH_PX + 16}px)` : 'calc(var(--folia-safe-left) + 12px)',
                     right: `calc(var(--folia-safe-right) + ${splitRightOffset}px)`,
                     bottom: useLeftRail
                         ? 'calc(var(--folia-safe-bottom) + 16px)'
@@ -576,8 +598,10 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             {/* Tablet (Portrait & Landscape) / Phone Landscape Navigation Rail */}
             {useLeftRail && (
                 <aside
-                    className={`flex w-[132px] shrink-0 flex-col items-stretch justify-between border-r py-4 ${railTheme}`}
+                    data-testid="android-left-rail"
+                    className={`android-rail-scroll flex shrink-0 flex-col items-stretch justify-between overflow-y-auto border-r py-4 ${railTheme}`}
                     style={{
+                        width: `calc(${LEFT_RAIL_WIDTH_PX}px + var(--folia-safe-left))`,
                         paddingTop: 'calc(var(--folia-safe-top) + 16px)',
                         paddingBottom: 'calc(var(--folia-safe-bottom) + 16px)',
                         paddingLeft: 'var(--folia-safe-left)',
@@ -588,7 +612,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             <FoliaBrandMark isDaylight={isDaylight} />
                             <span
                                 data-testid="android-rail-version"
-                                className={`max-w-[116px] truncate text-center text-xs font-medium ${subtleText}`}
+                                className={`max-w-[132px] truncate text-center text-xs font-medium ${subtleText}`}
                             >
                                 {versionInfo.isPreview
                                     ? t('android.versionPreviewShort', { version: versionInfo.version })
@@ -617,7 +641,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                             />
                                         )}
                                         <span className="flex h-5 w-5 shrink-0 items-center justify-center">{item.icon}</span>
-                                        <span className="whitespace-nowrap">{item.label}</span>
+                                        <span className="truncate whitespace-nowrap">{item.label}</span>
                                     </button>
                                 );
                             })}
@@ -631,60 +655,102 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors active:scale-95 ${navIdleTheme}`}
                                 >
                                     <span className="flex h-5 w-5 shrink-0 items-center justify-center"><LayoutGrid size={20} /></span>
-                                    <span className="whitespace-nowrap">{t('home.lattice')}</span>
+                                    <span className="truncate whitespace-nowrap">{t('home.lattice')}</span>
                                 </button>
                             )}
+                            <button
+                                type="button"
+                                onClick={() => setUseClassicGrid(true)}
+                                data-testid="android-classic-grid-btn"
+                                title={t('android.actions.classicGrid')}
+                                aria-label={t('android.actions.classicGrid')}
+                                className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors active:scale-95 ${navIdleTheme}`}
+                            >
+                                <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Grid3x3 size={20} /></span>
+                                <span className="truncate whitespace-nowrap">{t('android.actions.classicGrid')}</span>
+                            </button>
                         </nav>
                     </div>
 
-                    <div className="flex flex-col items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={() => setUseClassicGrid(true)}
-                            data-testid="android-classic-grid-btn"
-                            title={t('android.actions.classicGrid')}
-                            aria-label={t('android.actions.classicGrid')}
-                            className={`android-touch-target flex items-center justify-center rounded-full ${subtleText}`}
+                    {/* Full-width labelled bottom rail groups: Account/Login clearly separated from AI Theme & Settings
+                        to eliminate dead hit wings and accidental Cookie-login mis-taps near system navigation bars. */}
+                    <div
+                        data-testid="android-rail-footer"
+                        className="mt-4 flex flex-col items-stretch"
+                    >
+                        <div
+                            className={`flex flex-col items-stretch gap-1 border-t pt-3 ${
+                                isDaylight ? 'border-black/10' : 'border-white/10'
+                            }`}
                         >
-                            <Grid3x3 size={20} />
-                        </button>
-                        <button
-                            type="button"
-                            onClick={event => openLoginWindow(providerId, event.currentTarget)}
-                            title={effectiveUser?.nickname ?? t('android.actions.switchAccount')}
-                            aria-label={effectiveUser?.nickname ?? t('android.actions.switchAccount')}
-                            className="android-touch-target flex items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/8"
-                        >
-                            {effectiveUser?.avatarUrl ? (
-                                <img
-                                    src={getSizedCoverUrl(effectiveUser.avatarUrl, 96)}
-                                    alt={effectiveUser.nickname}
-                                    decoding="async"
-                                    className="h-9 w-9 rounded-full object-cover"
-                                />
-                            ) : (
-                                <User size={20} />
-                            )}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setCookieDialogOpen(true)}
-                            title={t('android.actions.cookieLogin')}
-                            aria-label={t('android.actions.cookieLogin')}
-                            className={`android-touch-target flex items-center justify-center rounded-full ${subtleText}`}
-                        >
-                            <KeyRound size={20} />
-                        </button>
-                        {onOpenSettings && (
                             <button
                                 type="button"
-                                onClick={() => onOpenSettings('options')}
-                                title={t('android.actions.settings')}
-                                aria-label={t('android.actions.settings')}
-                                className={`android-touch-target flex items-center justify-center rounded-full ${subtleText}`}
+                                data-testid="android-rail-account-btn"
+                                onClick={event => openLoginWindow(providerId, event.currentTarget)}
+                                title={effectiveUser?.nickname ?? t('android.actions.switchAccount')}
+                                aria-label={effectiveUser?.nickname ?? t('android.actions.switchAccount')}
+                                className={`android-rail-item android-touch-target flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
                             >
-                                <Settings size={20} />
+                                <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/8">
+                                    {effectiveUser?.avatarUrl ? (
+                                        <img
+                                            src={getSizedCoverUrl(effectiveUser.avatarUrl, 96)}
+                                            alt={effectiveUser.nickname}
+                                            decoding="async"
+                                            className="h-6 w-6 rounded-full object-cover"
+                                        />
+                                    ) : (
+                                        <User size={16} />
+                                    )}
+                                </span>
+                                <span className="min-w-0 flex-1 truncate">
+                                    {effectiveUser?.nickname ?? t('android.actions.switchAccount')}
+                                </span>
                             </button>
+                            <button
+                                type="button"
+                                data-testid="android-rail-cookie-btn"
+                                onClick={() => setCookieDialogOpen(true)}
+                                title={t('android.actions.cookieLogin')}
+                                aria-label={t('android.actions.cookieLogin')}
+                                className={`android-rail-item android-touch-target flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
+                            >
+                                <span className="flex h-5 w-5 shrink-0 items-center justify-center"><KeyRound size={18} /></span>
+                                <span className="min-w-0 flex-1 truncate">{t('android.actions.cookieLogin')}</span>
+                            </button>
+                        </div>
+
+                        {onOpenSettings && (
+                            <div
+                                className={`mt-3 flex flex-col items-stretch gap-1.5 border-t pt-3 ${
+                                    isDaylight ? 'border-black/10' : 'border-white/10'
+                                }`}
+                            >
+                                <button
+                                    type="button"
+                                    data-testid="android-rail-ai-btn"
+                                    onClick={() => openSettings('options', 'ai')}
+                                    title={t('options.settingsPageAi')}
+                                    aria-label={t('options.settingsPageAi')}
+                                    className={`android-rail-item android-touch-target flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
+                                >
+                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Sparkles size={18} /></span>
+                                    <span className="min-w-0 flex-1 truncate">{t('options.settingsPageAi')}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    data-testid="android-rail-settings-btn"
+                                    onClick={() => onOpenSettings('options')}
+                                    title={t('android.actions.settings')}
+                                    aria-label={t('android.actions.settings')}
+                                    className={`android-rail-item android-touch-target flex min-h-[52px] w-full flex-row items-center gap-3 py-3 pl-4 pr-3 text-left text-[13px] font-medium leading-5 transition-colors ${
+                                        isDaylight ? 'text-zinc-900' : 'text-white'
+                                    }`}
+                                >
+                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Settings size={19} /></span>
+                                    <span className="min-w-0 flex-1 truncate">{t('android.actions.settings')}</span>
+                                </button>
+                            </div>
                         )}
                     </div>
                 </aside>
@@ -748,6 +814,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 <>
                                     <button
                                         type="button"
+                                        data-testid="android-header-cookie-btn"
                                         onClick={() => setCookieDialogOpen(true)}
                                         aria-label={t('android.actions.cookieLogin')}
                                         className="android-touch-target flex items-center justify-center rounded-full opacity-80 transition-opacity hover:opacity-100"
@@ -756,6 +823,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     </button>
                                     <button
                                         type="button"
+                                        data-testid="android-header-account-btn"
                                         onClick={event => openLoginWindow(providerId, event.currentTarget)}
                                         aria-label={t('android.actions.switchAccount')}
                                         className="android-touch-target flex items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/8"
@@ -774,6 +842,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     {onOpenSettings && (
                                         <button
                                             type="button"
+                                            data-testid="android-header-settings-btn"
                                             onClick={() => onOpenSettings('options')}
                                             aria-label={t('android.actions.settings')}
                                             className="android-touch-target flex items-center justify-center rounded-full opacity-80 transition-opacity hover:opacity-100"

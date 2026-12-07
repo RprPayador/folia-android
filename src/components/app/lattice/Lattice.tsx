@@ -28,6 +28,9 @@ import { useReducedMotionFor } from '../../../hooks/useReducedMotionFor';
 import { isFlightBackArmed, planPageFromWall } from './wallFlight';
 import { beginWallTrip, WallTripLog } from './wallTripLog';
 import { LATTICE_WALL_ATTR } from '../../collectionFlight';
+import { registerLatticeLyricWallHost } from './lyrics/prewarmLatticeLyrics';
+import { trimWallPosterArtworkCache } from '../../wall/useWallPosterArtwork';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 
 // The wall's display layer. It renders the play queue and never mutates it; opened from the
 // explore tab (`latticeSource` in useAppViewStore) it renders the explore page's entries in the
@@ -91,6 +94,13 @@ export default function Lattice({
 }: LatticeProps) {
     countRender('Lattice');
     const { t } = useTranslation();
+    useEffect(() => {
+        const unregisterLyricHost = registerLatticeLyricWallHost();
+        return () => {
+            unregisterLyricHost();
+            if (isAndroidApp()) trimWallPosterArtworkCache();
+        };
+    }, []);
     const vignette = useLatticeSettingsStore(state => state.latticeVignette);
     const lightsOn = useLatticeSettingsStore(state => state.latticeLightsOn);
     const posterTintEnabled = useLatticeSettingsStore(state => state.latticePosterTintEnabled);

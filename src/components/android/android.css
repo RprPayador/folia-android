@@ -35,6 +35,17 @@
     background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
+.android-rail-scroll {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+}
+
+.android-rail-scroll::-webkit-scrollbar {
+    display: none;
+}
+
 /* 手机竖屏底部导航：选中项只有顶上一道线 + 高亮文字。 */
 .android-bottom-nav-item:active {
     background: color-mix(in srgb, currentColor 8%, transparent);
@@ -363,6 +374,14 @@ html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .l
 
 html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-progress > div > div {
     height: 4px;
+}
+
+/* ProgressBar quantizes updates to quarter-pixel steps (~2Hz). Clearing permanent will-change hints
+   inside Lattice keeps the expanded scrubber from forcing full-viewport [Overlap] GPU layer
+   promotions (.lattice-root.has-vignette::before and root shell) on every scroll frame. */
+html[data-android-app='true'] .lattice-progress [data-folium-part='progress.fill'],
+html[data-android-app='true'] .lattice-progress [data-folium-part='progress.track'] > div {
+    will-change: auto !important;
 }
 
 /* 圆钮跟着进度走（ProgressBar 里那颗默认不可见的拇指）：触摸拖动时看得见手指按在哪。

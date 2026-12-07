@@ -241,16 +241,17 @@ export const resolveCoverSizeStep = (size: number): number => (
 );
 
 /**
- * Compact poster-wall cover buckets for Android tablets and phones. Keeping 3x3 / 4x4 resting wall
- * tiles on the 512px bucket (instead of jumping to 1024px) and capping expanded posters at 768px
- * cuts WebView decoded-bitmap Graphics PSS and texture upload work by ~60-75% while preserving
- * crisp artwork on 2x tablet OLED displays.
+ * Compact poster-wall cover buckets for Android tablets and phones. Keeping resting wall tiles on
+ * `[256, 384, 512]` (sharing `384`/`256` with Touch Library cards and Detail Hero) and capping
+ * expanded posters at `600px` (sharing the exact Player / Monet / playedTrackCache bucket) cuts
+ * WebView decoded-bitmap Graphics PSS and eliminates duplicate multi-size texture uploads.
  */
 export const ANDROID_WALL_COVER_SIZE_STEPS = [256, 384, 512] as const;
-export const ANDROID_WALL_COVER_MAX_SIZE = 768;
+export const ANDROID_WALL_COVER_MAX_SIZE = 600;
 export const ANDROID_MOSAIC_COVER_MAX_SIZE = 1024;
 const ANDROID_WALL_384_THRESHOLD = 440;
 const ANDROID_WALL_512_THRESHOLD = 900;
+const ANDROID_WALL_RESTING_COVER_CAP = 512;
 
 export const resolveWallCoverSizeSteps = (isAndroid: boolean): readonly number[] => (
     isAndroid ? ANDROID_WALL_COVER_SIZE_STEPS : COVER_SIZE_STEPS
@@ -259,6 +260,23 @@ export const resolveWallCoverSizeSteps = (isAndroid: boolean): readonly number[]
 export const resolveWallCoverMaxSize = (isAndroid: boolean): number => (
     isAndroid ? ANDROID_WALL_COVER_MAX_SIZE : COVER_MAX_SIZE
 );
+
+/**
+ * Computes the physical pixel target for a poster tile's artwork. Desktop uses the full longest
+ * edge (`max(width, height) * pixelScale`); Android caps unexpanded resting tiles (including wide
+ * 6×2 / 6×3 / 6×4 strips) at 512px so only expanded posters request the 600px tier.
+ */
+export const resolveWallPosterCoverSizePx = (
+    width: number,
+    height: number,
+    pixelScale: number,
+    expanded: boolean,
+    isAndroid: boolean,
+): number => {
+    const longestPx = Math.max(width, height) * pixelScale;
+    if (!isAndroid || expanded) return longestPx;
+    return Math.min(ANDROID_WALL_RESTING_COVER_CAP, longestPx);
+};
 
 /**
  * Maps a poster box's physical pixel span to its cover ladder step. Desktop keeps the exact

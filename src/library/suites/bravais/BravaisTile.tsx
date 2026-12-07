@@ -5,7 +5,7 @@ import { parseWallSlotKey } from '../../../components/wall/wallSlots';
 import { isWallDoubleClickOn, noteWallPress } from '../../../components/wall/wallDoubleClick';
 import { countRender } from '../../../dev/renderCount';
 import { isAndroidApp } from '../../../utils/androidRuntime';
-import { getSizedCoverUrl } from '../../../utils/coverUrl';
+import { getSizedCoverUrl, resolveWallPosterCoverSizePx } from '../../../utils/coverUrl';
 import {
     BRAVAIS_ALBUM_COVER_PX,
     BRAVAIS_METRICS,
@@ -97,7 +97,7 @@ type BravaisTileProps = {
 
 const rotation = (degrees: number) => `perspective(1400px) rotateY(${degrees}deg)`;
 /** 整墙出场 / 入场（lift wave）里内容层离开时的样子：往上抬、缩小、淡出。 */
-const LIFTED: Keyframe = { transform: `translate3d(0, -${WALL_WAVE_LIFT}px, 0) scale(0.88)`, opacity: 0 };
+const LIFTED: Keyframe = { transform: `translateY(-${WALL_WAVE_LIFT}px) scale(0.88)`, opacity: 0 };
 const SETTLED: Keyframe = { transform: 'none', opacity: 1 };
 /** 降低动态效果的淡出 / 淡入（各占一半时长）。 */
 const FADED: Keyframe = { opacity: 0 };
@@ -277,23 +277,38 @@ function BravaisTile({
     // 只在新的一次入场时跑（rect 取那一刻的）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [entranceToken]);
-    useLayoutEffect(() => () => {
-        inAnimationRef.current?.cancel();
-        outAnimationRef.current?.cancel();
-    }, []);
 
-    // 透着的磁贴不画封面（2026-10-09 起连封面底条也不画），不取图；聚焦卡与普通磁贴按自己的尺寸取图。
-    const coverUrl = useWallPosterArtwork(
-        face.seeThrough ? undefined : display?.coverUrl,
-        Math.max(rect.width, rect.height) * pixelScale,
-    );
     const isTrack = display?.kind === 'track';
     const isWindow = face.kind === 'window';
     // 探索形状的 section 标题：只有字（序号、标题、这一段有几项哪几种），不能点、不进键盘走位（它不是条目）。
     const isHeading = face.kind === 'heading';
-    const cover = display ? (coverUrl ? `url("${coverUrl}")` : fallbackBackground(display.key)) : undefined;
-    const isCurrent = Boolean(display && nowPlayingKey && display.key === nowPlayingKey);
     const isExpanded = expanded && isTrack;
+    // 透着的磁贴不画封面（2026-10-09 起连封面底条也不画），不取图；聚焦卡与普通磁贴按自己的尺寸取图。
+    const coverSizePx = resolveWallPosterCoverSizePx(rect.width, rect.height, pixelScale, isExpanded, isAndroidApp());
+    const coverUrl = useWallPosterArtwork(
+        face.seeThrough ? undefined : display?.coverUrl,
+        coverSizePx,
+    );
+    const cover = display ? (coverUrl ? `url("${coverUrl}")` : fallbackBackground(display.key)) : undefined;
+    const faceBackgroundImage = display && !face.seeThrough && !isHeading ? (cover ?? '') : '';
+    const latestFaceBackgroundRef = useRef(faceBackgroundImage);
+    latestFaceBackgroundRef.current = faceBackgroundImage;
+
+    // Release the face element's CSS background-image ref on unmount (and restore on StrictMode remount).
+    useLayoutEffect(() => {
+        const faceNode = faceRef.current;
+        if (faceNode && faceNode.style.backgroundImage === 'none') {
+            faceNode.style.backgroundImage = latestFaceBackgroundRef.current;
+        }
+        return () => {
+            inAnimationRef.current?.cancel();
+            outAnimationRef.current?.cancel();
+            if (faceNode) {
+                faceNode.style.backgroundImage = 'none';
+            }
+        };
+    }, []);
+    const isCurrent = Boolean(display && nowPlayingKey && display.key === nowPlayingKey);
     const form = display ? resolveBravaisTileForm(display) : 'poster';
     const isStack = form === 'stack';
     const isPortrait = form === 'portrait';

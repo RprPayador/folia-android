@@ -13,6 +13,7 @@ import {
     resolveWallCoverMaxSize,
     resolveWallCoverSizeStep,
     resolveWallCoverSizeSteps,
+    resolveWallPosterCoverSizePx,
 } from '@/utils/coverUrl';
 
 // test/unit/utils/coverUrl.test.ts
@@ -134,7 +135,13 @@ describe('coverUrl utilities', () => {
         expect(resolveWallCoverSizeStep(815, true)).toBe(512);
         expect(resolveWallCoverSizeStep(901, true)).toBe(Number.POSITIVE_INFINITY);
         expect(getSizedCoverUrl('https://p1.music.126.net/abc/109951.jpg', resolveWallCoverMaxSize(true)))
-            .toBe('https://p1.music.126.net/abc/109951.jpg?param=768y768');
+            .toBe('https://p1.music.126.net/abc/109951.jpg?param=600y600');
+        // Wide resting strips (6x2 / 6x4) stay capped at 512px on Android while expanded 6x6 posters
+        // upgrade cleanly to the 600px tier shared with Player and Monet.
+        expect(resolveWallPosterCoverSizePx(808, 264, 1.52, false, true)).toBe(512);
+        expect(resolveWallPosterCoverSizePx(808, 808, 1.52, true, true)).toBeCloseTo(808 * 1.52, 2);
+        expect(resolveWallPosterCoverSizePx(264, 264, 1.52, false, true)).toBeCloseTo(264 * 1.52, 2);
+        expect(resolveWallPosterCoverSizePx(808, 264, 1.52, false, false)).toBeCloseTo(808 * 1.52, 2);
     });
 
     it('keeps every step on a variant the providers actually serve', () => {

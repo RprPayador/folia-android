@@ -25,6 +25,8 @@ import { buildLatticeEntranceKeyframes } from './useLatticeReflowDriver';
 import { useFlightBackTo } from './wallFlight';
 import { isWallDoubleClickOn, noteWallPress } from '../../wall/wallDoubleClick';
 import { useWallChromeIdle } from '../../wall/useWallChromeIdle';
+import { isAndroidApp } from '../../../utils/androidRuntime';
+import { resolveWallPosterCoverSizePx } from '../../../utils/coverUrl';
 
 // Renders one poster and its expanded Player Chrome controls. A poster of the explore page that
 // is a collection (album, playlist, artist, mix) has one button there instead, which opens its page.
@@ -166,7 +168,11 @@ function LatticePoster({
     // The artwork only has to cover the card's own box, and a square cover is scaled to the longer
     // edge. Both inputs are discrete - gears are integer spans and the camera only rescales on a
     // breakpoint - so this is not a per-frame value even while the card animates towards the size.
-    const coverUrl = useWallPosterArtwork(tile.coverUrl, Math.max(rect.width, rect.height) * pixelScale);
+    const coverSizePx = resolveWallPosterCoverSizePx(rect.width, rect.height, pixelScale, expanded, isAndroidApp());
+    const coverUrl = useWallPosterArtwork(tile.coverUrl, coverSizePx);
+    const backgroundImage = coverUrl ? `url("${coverUrl}")` : fallbackBackground(tile.id);
+    const latestBackgroundRef = useRef(backgroundImage);
+    latestBackgroundRef.current = backgroundImage;
     // Hover and press are the last moments before the open: warming here keeps the lyric chunk,
     // the Pixi module and the first shader compile off the click path.
     const warmLyrics = () => { if (isCurrent) prewarmLatticeLyrics(); };
@@ -185,13 +191,27 @@ function LatticePoster({
     }, [chrome.articleRef, instanceId, registerNode]);
 
     const mountAnimRef = useRef<Animation | null>(null);
-    const opacityAnimRef = useRef<Animation | null>(null);
     const popAnimRef = useRef<Animation | null>(null);
     const handoffAnimRef = useRef<Animation | null>(null);
 
-    // Mount entrance: opening wave (spring drop from y - 90, scale 0.88). Virtualized posters mounted
-    // after the opening wave (landing === null, e.g. zoom-out or pan) mount directly at full opacity
-    // so revealed areas never flash black or promote transient compositor layers.
+    // Release the element's CSS background-image reference immediately when unmounted (scrolled offscreen
+    // or wall closed) so Blink does not retain decoded bitmap refs until a later GC cycle.
+    // Restoring in setup keeps React StrictMode's mount -> cleanup -> mount cycle intact.
+    useLayoutEffect(() => {
+        const node = nodeRef.current;
+        if (node && node.style.backgroundImage === 'none') {
+            node.style.backgroundImage = latestBackgroundRef.current;
+        }
+        return () => {
+            if (node) {
+                node.style.backgroundImage = 'none';
+            }
+        };
+    }, []);
+
+    // Mount entrance: opening wave (spring drop from y - 90, scale 0.88, 240ms ease-out fade in one
+    // WAAPI animation). Virtualized posters mounted after the opening wave or offscreen (landing === null)
+    // mount directly at full opacity so revealed areas never flash black or promote transient layers.
     useLayoutEffect(() => {
         const node = nodeRef.current;
         if (!node || typeof node.animate !== 'function') return;
@@ -201,16 +221,11 @@ function LatticePoster({
         const { keyframes, durationMs } = buildLatticeEntranceKeyframes(rect.x, rect.y);
         const delayMs = landing * 1000;
         const drop = node.animate(keyframes, { duration: durationMs, delay: delayMs, fill: 'backwards' });
-        const fade = node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, delay: delayMs, easing: 'ease-out', fill: 'backwards' });
         mountAnimRef.current = drop;
-        opacityAnimRef.current = fade;
         drop.onfinish = () => { if (mountAnimRef.current === drop) mountAnimRef.current = null; };
-        fade.onfinish = () => { if (opacityAnimRef.current === fade) opacityAnimRef.current = null; };
         return () => {
             mountAnimRef.current?.cancel();
             mountAnimRef.current = null;
-            opacityAnimRef.current?.cancel();
-            opacityAnimRef.current = null;
         };
     // Mount-only entrance: captures initial slot and wave delay once.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Mount-only entrance runs once per poster mount.
@@ -347,14 +362,20 @@ function LatticePoster({
             ref={setArticleRef}
             onPointerEnter={(event: PointerEvent<HTMLElement>) => { warmLyrics(); chrome.onPointerEnter(event); }}
             onPointerLeave={chrome.onPointerLeave}
-            onPointerDownCapture={(event: PointerEvent<HTMLElement>) => { warmLyrics(); warmExpandedArtwork(); chrome.onPointerDownCapture(event); }}
+            onPointerDownCapture={(event: PointerEvent<HTMLElement>) => {
+                warmLyrics();
+                // Touch pointerdowns overwhelmingly start a wall pan swipe; only prewarm expanded artwork
+                // on non-touch presses so swipes never fire wasted 600px cover fetches and decodes.
+                if (event.pointerType !== 'touch') warmExpandedArtwork();
+                chrome.onPointerDownCapture(event);
+            }}
             onFocusCapture={chrome.onFocusCapture}
             onBlurCapture={chrome.onBlurCapture}
             className={`lattice-poster ${expanded ? 'is-expanded' : ''} ${isFocused ? 'is-focused' : ''} ${isCurrent ? 'is-current' : ''} ${tile.kind === 'collection' ? 'is-collection' : ''} ${tile.entryKind && tile.entryKind !== 'song' ? `is-kind-${tile.entryKind}` : ''} ${awaitsFlight ? 'is-awaiting-flight' : ''}`}
             data-instance-id={instanceId}
             {...(isFlightEnd ? { [LATTICE_TILE_ATTR]: tile.id } : {})}
             style={{
-                backgroundImage: coverUrl ? `url("${coverUrl}")` : fallbackBackground(tile.id),
+                backgroundImage,
                 transform: inlineTransform,
                 width: `${drawRect.width}px`,
                 height: `${drawRect.height}px`,
