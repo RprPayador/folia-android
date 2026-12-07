@@ -654,7 +654,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             {!useLeftRail && (
                 <nav
                     aria-label={t('home.navMenu')}
-                    className={`fixed inset-x-0 bottom-0 z-30 flex items-center justify-around gap-2 border-t px-2 pt-1.5 ${railTheme}`}
+                    className={`fixed inset-x-0 bottom-0 z-30 flex items-center justify-around gap-1 border-t px-1.5 pt-1.5 ${railTheme}`}
                     style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 8px)' }}
                 >
                     {navItems.map(item => {
@@ -666,18 +666,18 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 data-testid={`android-tab-${item.id}`}
                                 aria-current={active ? 'page' : undefined}
                                 onClick={() => setActiveTab(item.id)}
-                                className={`android-bottom-nav-item android-touch-target relative flex flex-1 flex-col items-center justify-center gap-1 py-1.5 text-xs transition-colors ${
+                                className={`android-bottom-nav-item android-touch-target relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 py-1.5 text-[11px] transition-colors ${
                                     active ? activeNavTheme : navIdleTheme
                                 }`}
                             >
                                 <span
                                     aria-hidden="true"
-                                    className={`absolute inset-x-5 top-0 h-[2px] rounded-b-full transition-opacity ${navMarkTheme} ${
+                                    className={`absolute inset-x-3 top-0 h-[2px] rounded-b-full transition-opacity ${navMarkTheme} ${
                                         active ? 'opacity-100' : 'opacity-0'
                                     }`}
                                 />
                                 {item.icon}
-                                <span className="truncate">{item.label}</span>
+                                <span className="max-w-full truncate">{item.label}</span>
                             </button>
                         );
                     })}
@@ -687,12 +687,22 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             data-testid="android-open-lattice-btn"
                             onClick={onOpenLattice}
                             aria-label={t('home.lattice')}
-                            className={`android-touch-target flex flex-1 flex-col items-center justify-center gap-1 py-1.5 text-xs transition-colors ${navIdleTheme}`}
+                            className={`android-bottom-nav-item android-touch-target flex min-w-0 flex-1 flex-col items-center justify-center gap-1 py-1.5 text-[11px] transition-colors ${navIdleTheme}`}
                         >
                             <LayoutGrid size={21} />
-                            <span className="truncate">{t('home.lattice')}</span>
+                            <span className="max-w-full truncate">{t('home.lattice')}</span>
                         </button>
                     )}
+                    <button
+                        type="button"
+                        data-testid="android-classic-grid-btn"
+                        onClick={() => setUseClassicGrid(true)}
+                        title={t('android.actions.classicGrid')}
+                        className={`android-bottom-nav-item android-touch-target flex min-w-0 flex-1 flex-col items-center justify-center gap-1 py-1.5 text-[11px] transition-colors ${navIdleTheme}`}
+                    >
+                        <Grid3x3 size={21} />
+                        <span className="max-w-full truncate">{t('libraryBravais.homeTitle')}</span>
+                    </button>
                 </nav>
             )}
 
