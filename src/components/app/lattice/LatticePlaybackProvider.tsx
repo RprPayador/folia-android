@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { MotionValue } from 'framer-motion';
 import type { LyricData, SongResult } from '../../../types';
@@ -51,6 +51,16 @@ type Props = {
 
 export default function LatticePlaybackProvider({ actions, currentSong, queue, lyrics, currentTime, lyricCurrentTime, duration, onSeek, isDaylight, children }: Props) {
     const [timelineOpen, setTimelineOpen] = useState(false);
+    // Keep inline callbacks from App.tsx behind refs so unrelated App renders do not invalidate
+    // the playback context consumed by LatticePlaybackControls and LatticeExtraControls.
+    const fmDislikeRef = useRef(actions.fmDislike);
+    fmDislikeRef.current = actions.fmDislike;
+    const toggleSongLikeRef = useRef(actions.playback.toggleSongLike);
+    toggleSongLikeRef.current = actions.playback.toggleSongLike;
+    const onDislike = useCallback(() => { fmDislikeRef.current(); }, []);
+    const onLike = useCallback(() => { void toggleSongLikeRef.current(); }, []);
+    const onToggleTimeline = useCallback(() => setTimelineOpen(value => !value), []);
+
     // The timeline highlights and seeks on the lyric clock; a click is turned back into media time
     // here (see resolveLyricSeekMediaTime for a line outside a preview clip).
     const seekLyricTime = (lyricTimeSec: number) => {
@@ -59,30 +69,64 @@ export default function LatticePlaybackProvider({ actions, currentSong, queue, l
         });
         if (target !== null) onSeek(target);
     };
+    const {
+        loopMode,
+        invokeCommandById,
+        canInvokeCommandById,
+        isStageActive,
+        disabled,
+        playback: {
+            prev,
+            next,
+            toggleLoop,
+            shuffleQueue,
+            isSongLiked,
+            isFmMode,
+        },
+    } = actions;
+    const hasLyrics = Boolean(lyrics?.lines.length);
     const context = useMemo<LatticePlaybackContext>(() => {
-        const neighbors = resolvePlaybackNeighbors({ playQueue: queue, currentSong, loopMode: actions.loopMode,
-            isFmMode: actions.playback.isFmMode, isStageActive: Boolean(actions.isStageActive) });
+        const neighbors = resolvePlaybackNeighbors({ playQueue: queue, currentSong, loopMode,
+            isFmMode, isStageActive: Boolean(isStageActive) });
         return {
-            loopMode: actions.loopMode,
-            onToggleLoop: actions.playback.toggleLoop,
-            onPrev: actions.playback.prev,
-            onNext: actions.playback.next,
-            canPrev: neighbors.prev.canGo && !actions.disabled,
-            canNext: neighbors.next.canGo && !actions.disabled,
-            onShuffle: actions.playback.shuffleQueue,
-            canShuffle: canShuffleQueue(queue.length, actions.playback.isFmMode, Boolean(actions.isStageActive)),
-            onLike: () => { void actions.playback.toggleSongLike(); },
-            isLiked: actions.playback.isSongLiked,
-            likeDisabled: resolveLikeAvailability(currentSong, Boolean(actions.disabled), Boolean(actions.isStageActive)).disabled,
-            hasLyrics: Boolean(lyrics?.lines.length),
-            onToggleTimeline: () => setTimelineOpen(value => !value),
-            invokeCommandById: actions.invokeCommandById,
-            canInvokeCommandById: actions.canInvokeCommandById,
-            isFmMode: actions.playback.isFmMode,
-            onDislike: actions.fmDislike,
-            canDislike: actions.playback.isFmMode && !actions.disabled && !actions.isStageActive && canDislikeCurrentSong(currentSong),
+            loopMode,
+            onToggleLoop: toggleLoop,
+            onPrev: prev,
+            onNext: next,
+            canPrev: neighbors.prev.canGo && !disabled,
+            canNext: neighbors.next.canGo && !disabled,
+            onShuffle: shuffleQueue,
+            canShuffle: canShuffleQueue(queue.length, isFmMode, Boolean(isStageActive)),
+            onLike,
+            isLiked: isSongLiked,
+            likeDisabled: resolveLikeAvailability(currentSong, Boolean(disabled), Boolean(isStageActive)).disabled,
+            hasLyrics,
+            onToggleTimeline,
+            invokeCommandById,
+            canInvokeCommandById,
+            isFmMode,
+            onDislike,
+            canDislike: isFmMode && !disabled && !isStageActive && canDislikeCurrentSong(currentSong),
         };
-    }, [actions, currentSong, lyrics, queue]);
+    }, [
+        canInvokeCommandById,
+        currentSong,
+        disabled,
+        hasLyrics,
+        invokeCommandById,
+        isFmMode,
+        isSongLiked,
+        isStageActive,
+        loopMode,
+        next,
+        onDislike,
+        onLike,
+        onToggleTimeline,
+        prev,
+        queue,
+        shuffleQueue,
+        toggleLoop,
+    ]);
     return <PlaybackContext.Provider value={context}>
         {children}
         {timelineOpen && createPortal(<Suspense fallback={null}>

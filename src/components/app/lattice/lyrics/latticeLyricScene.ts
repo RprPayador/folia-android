@@ -21,7 +21,7 @@ export interface LatticeLineSharedResources {
 
 interface PieceView {
     sprite: Mesh<MeshGeometry, Shader>;
-    glow: Sprite[];
+    glow: [Sprite, Sprite];
     texture: Texture;
     sweep: LatticeSweep;
     pad: number;
@@ -34,10 +34,12 @@ interface PieceView {
 
 const GLOW_VISIBLE_EPSILON = 0.004;
 
+type LatticeLineRaster = Pick<LatticeRaster, 'measure' | 'rasterize' | 'clearMeasureCache'> & Partial<Pick<LatticeRaster, 'release'>>;
+
 /** Builds only the rows near the card viewport; a long lyric never allocates a song-sized texture. */
 export function createLatticeLineView(
     pixi: Pixi,
-    raster: LatticeRaster,
+    raster: LatticeLineRaster,
     parent: Container,
     entry: MonetVisibleLineEntry,
     layout: LatticeLineLayout,
@@ -66,6 +68,8 @@ export function createLatticeLineView(
     const blur = new pixi.BlurFilter({ strength: 0, quality: 2, resolution: 1 });
     let blurAttached = false;
     const pieces = new Map<number, PieceView>();
+    const pieceTokens = layout.pieces.map(piece => piece.token);
+    const pieceHasInk = layout.pieces.map(piece => /\S/.test(piece.text));
     const ownsQuad = !shared;
     const quad = shared?.quad ?? createLatticeQuadGeometry(pixi);
     const sweepProgram = shared?.sweepProgram;
@@ -75,19 +79,32 @@ export function createLatticeLineView(
 
     let colors = new Map<string, string>();
     let accent = '';
+    let accentColorArray: number[] = [];
     let primaryColorArray: number[] = [];
     let subtitleColorArray: number[] = [];
     const resolvePalette = (source: LatticeLyricInput) => {
         const matchers = prepareWordColorMatchers(source.theme.wordColors, source.keywordColoringEnabled);
-        colors = resolveTokenColorMap(layout.pieces.map(p => p.token), buildWordColorRangesFromMatchers(entry.line.fullText, matchers));
+        colors = resolveTokenColorMap(pieceTokens, buildWordColorRangesFromMatchers(entry.line.fullText, matchers));
         accent = chorus ? mixColors(source.theme.primaryColor, source.theme.accentColor, 0.48) : colorWithAlpha(source.theme.primaryColor, 0.98);
+        accentColorArray = new pixi.Color(accent).toArray();
         primaryColorArray = new pixi.Color(source.theme.primaryColor).toArray();
         subtitleColorArray = new pixi.Color((source.subtitleTheme ?? source.theme).primaryColor).toArray();
     };
     resolvePalette(input);
 
+    const resolveWordColorArray = (piece: LyricPiece, color: string): number[] => {
+        if (piece.translation) return [...subtitleColorArray];
+        if (color === accent) return [...accentColorArray];
+        return new pixi.Color(color).toArray();
+    };
+
     const destroyPiece = (view: PieceView) => {
-        view.sprite.destroy(); view.sweep.shader.destroy(); view.glow.forEach(sprite => sprite.destroy()); view.texture.destroy(true);
+        view.sprite.destroy();
+        view.sweep.shader.destroy();
+        view.glow[0].destroy();
+        view.glow[1].destroy();
+        if (raster.release) raster.release(view.texture);
+        else view.texture.destroy(true);
     };
 
     const createPiece = (piece: LyricPiece): PieceView => {
@@ -95,7 +112,7 @@ export function createLatticeLineView(
         const image = raster.rasterize(piece.text, piece.translation ? type.translationFont : type.font, px, resolution, piece.rtl);
         const color = piece.translation ? (input.subtitleTheme ?? input.theme).primaryColor : colors.get(piece.token.key) ?? accent;
         const base = [...primaryColorArray];
-        const word = piece.translation ? [...subtitleColorArray] : new pixi.Color(color).toArray();
+        const word = resolveWordColorArray(piece, color);
         const sweep = createLatticeSweepShader(pixi, base, word, image.texture, sweepProgram, stageSize);
         sweep.uniforms.uGlyphRange = [(image.pad - piece.tokenOffset) / image.width, (piece.offsets.at(-1) ?? piece.width) / image.width];
         sweep.uniforms.uRtl = piece.rtl ? 1 : 0;
@@ -104,14 +121,15 @@ export function createLatticeLineView(
         const sprite = new pixi.Mesh({ geometry: quad, shader: sweep.shader, texture: image.texture });
         sprite.scale.set(image.width, image.height);
         sprite.position.set(piece.x - image.pad, piece.y - image.pad); text.addChild(sprite);
-        const glow = [near, far].map(layer => {
-            const clone = new pixi.Sprite(image.texture);
-            clone.position.copyFrom(sprite.position);
-            clone.visible = false;
-            layer.addChild(clone);
-            return clone;
-        });
-        return { ...image, sprite, glow, sweep, piece, color, base };
+        const nearSprite = new pixi.Sprite(image.texture);
+        nearSprite.position.copyFrom(sprite.position);
+        nearSprite.visible = false;
+        near.addChild(nearSprite);
+        const farSprite = new pixi.Sprite(image.texture);
+        farSprite.position.copyFrom(sprite.position);
+        farSprite.visible = false;
+        far.addChild(farSprite);
+        return { ...image, sprite, glow: [nearSprite, farSprite], sweep, piece, color, base };
     };
 
     /** Updates shader colors in-place when dynamic album palette changes, avoiding glyph re-rasterization. */
@@ -127,9 +145,7 @@ export function createLatticeLineView(
             view.base[1] = primaryColorArray[1];
             view.base[2] = primaryColorArray[2];
             view.base[3] = primaryColorArray[3];
-            view.sweep.uniforms.uWord = view.piece.translation
-                ? [...subtitleColorArray]
-                : new pixi.Color(color).toArray();
+            view.sweep.uniforms.uWord = resolveWordColorArray(view.piece, color);
         }
     };
 
@@ -158,23 +174,28 @@ export function createLatticeLineView(
     const update = (time: number, status: MonetVisibleLineEntry['status'], baseAlpha: number, viewportHeight: number,
         top: number, scale: number, quiet: boolean) => {
         const maxText = status === 'active' ? Infinity : type.lineHeight * 2;
+        const softness = resolveMonetSweepEdgeSoftness(type.fontPx);
+        const lineEndTime = getLineRenderEndTime(entry.line);
         let glowing = false;
         for (let i = 0; i < layout.pieces.length; i++) {
-            const piece = layout.pieces[i];
             // Pure whitespace contributes no visible ink or glow; skip empty GPU canvas/texture allocations.
-            if (!/\S/.test(piece.text)) continue;
+            if (!pieceHasInk[i]) continue;
+            const piece = layout.pieces[i];
             const y = piece.translation && status !== 'active' ? Math.min(layout.textHeight, maxText) + type.fontPx * 0.3 + piece.row * type.translationLineHeight : piece.y;
             const visible = (piece.translation ? status === 'active' : piece.y < maxText) && (top + y * scale > -type.lineHeight * 2)
                 && (top + y * scale < viewportHeight + type.lineHeight * 2);
             const old = pieces.get(i);
             if (!visible) { if (old) { destroyPiece(old); pieces.delete(i); } continue; }
-            const view = old ?? createPiece(piece); pieces.set(i, view);
-            view.sprite.y = y - view.pad; view.glow.forEach(sprite => { sprite.y = view.sprite.y; });
+            const view = old ?? createPiece(piece);
+            if (!old) pieces.set(i, view);
+            const spriteY = y - view.pad;
+            view.sprite.y = spriteY;
+            view.glow[0].y = spriteY;
+            view.glow[1].y = spriteY;
             const token = piece.token, start = token.startTime ?? Infinity, end = token.endTime ?? Infinity;
             const passed = token.timed && (status === 'passed' || (status === 'active' && time > end));
             const progress = status === 'active' && token.timed ? clampMonetProgress((time - start) / Math.max(0.001, end - start)) : 0;
             const width = status === 'active' ? resolveMonetFillWidth(time, start, end, piece.offsets, token.graphemeTimings) : 0;
-            const softness = resolveMonetSweepEdgeSoftness(type.fontPx);
             const front = resolveMonetSweepEnd(width, piece.offsets.at(-1) ?? 0, softness);
             const uniforms = view.sweep.uniforms;
             if (piece.translation) {
@@ -188,20 +209,28 @@ export function createLatticeLineView(
             uniforms.uVerticalFade[0] = clipped ? (view.pad + type.lineHeight * 0.55) / view.height : 2;
             uniforms.uVerticalFade[1] = clipped ? (view.pad + type.lineHeight) / view.height : 3;
             const glow = !quiet && !piece.translation && token.timed && status !== 'waiting'
-                ? resolveMonetGlow(time, start, end, getLineRenderEndTime(entry.line)) : 0;
+                ? resolveMonetGlow(time, start, end, lineEndTime) : 0;
+            if (glow <= 0) {
+                view.glow[0].alpha = 0;
+                view.glow[0].visible = false;
+                view.glow[1].alpha = 0;
+                view.glow[1].visible = false;
+                continue;
+            }
             const word = uniforms.uWord;
             const r = Math.round((view.base[0] + (word[0] - view.base[0]) * glow) * 255);
             const g = Math.round((view.base[1] + (word[1] - view.base[1]) * glow) * 255);
             const b = Math.round((view.base[2] + (word[2] - view.base[2]) * glow) * 255);
             const glowAlpha = glow * (chorus ? 1 : 0.88) * resolveGlowColorStrength(r, g, b);
             const spriteGlowVisible = glowAlpha > GLOW_VISIBLE_EPSILON;
+            const tint = (r << 16) | (g << 8) | b;
             glowing ||= glowAlpha > 0;
-            for (const sprite of view.glow) {
-                sprite.alpha = glowAlpha;
-                sprite.tint = (r << 16) | (g << 8) | b;
-                // Tightly bound glow filter FBOs around only the currently glowing words.
-                sprite.visible = spriteGlowVisible;
-            }
+            view.glow[0].alpha = glowAlpha;
+            view.glow[0].tint = tint;
+            view.glow[0].visible = spriteGlowVisible;
+            view.glow[1].alpha = glowAlpha;
+            view.glow[1].tint = tint;
+            view.glow[1].visible = spriteGlowVisible;
         }
         near.renderable = far.renderable = glowing;
         near.visible = far.visible = glowing;

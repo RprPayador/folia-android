@@ -7,6 +7,29 @@ import type { MeasureText } from './latticeLyricLayout';
 // dropped whenever a web font finishes loading.
 const MEASURE_CACHE_LIMIT = 4096;
 
+// Bound the per-runtime glyph texture cache by both entry count and decoded pixel area so repeated
+// words across lines and song switches reuse GPU textures without unbounded VRAM growth.
+const TEXTURE_CACHE_LIMIT = 256;
+const TEXTURE_CACHE_MAX_PIXELS = 12_000_000;
+
+interface CachedGlyphEntry {
+    key: string;
+    texture: Texture;
+    width: number;
+    height: number;
+    pad: number;
+    pixels: number;
+    refs: number;
+    stale: boolean;
+}
+
+export interface RasterizedGlyph {
+    texture: Texture;
+    width: number;
+    height: number;
+    pad: number;
+}
+
 // The measurement context and its cache outlive any one runtime: a lyric scene is torn down and built
 // again whenever its card stops showing lyrics (the radio wall does so on every song switch, browse and
 // drag), and a fresh cache paid the whole typography probe and every line's wrapping again each time.
@@ -19,18 +42,55 @@ let sharedContext: CanvasRenderingContext2D | null = null;
 const measurements = new Map<string, Map<string, { width: number; height: number }>>();
 let measured = 0;
 const clearMeasureCache = () => { measurements.clear(); measured = 0; };
+const textureInvalidators = new Set<() => void>();
+const onDocumentFontsLoaded = () => {
+    clearMeasureCache();
+    textureInvalidators.forEach(invalidate => invalidate());
+};
 let watchingFonts = false;
 
-/** One shared measurement context; textures are owned by visible pieces and released with them. */
+/** One shared measurement context; glyph textures are pooled in a bounded per-runtime LRU cache. */
 export function createLatticeRaster(pixi: typeof import('pixi.js')) {
     sharedContext ??= document.createElement('canvas').getContext('2d');
     const context = sharedContext;
     if (!context) throw new Error('Lattice text rasterization is unavailable');
     if (!watchingFonts) {
         watchingFonts = true;
-        // Lives as long as the cache does (the page): one listener, never removed.
-        document.fonts.addEventListener('loadingdone', clearMeasureCache);
+        // Lives as long as the cache does (the page): one listener shared by every runtime.
+        document.fonts.addEventListener('loadingdone', onDocumentFontsLoaded);
     }
+
+    const glyphCache = new Map<string, CachedGlyphEntry>();
+    const textureToEntry = new Map<Texture, CachedGlyphEntry>();
+    let cachedPixels = 0;
+
+    const destroyEntry = (entry: CachedGlyphEntry) => {
+        if (glyphCache.get(entry.key) === entry) glyphCache.delete(entry.key);
+        textureToEntry.delete(entry.texture);
+        cachedPixels = Math.max(0, cachedPixels - entry.pixels);
+        entry.texture.destroy(true);
+    };
+
+    const evictIfNeeded = () => {
+        if (glyphCache.size <= TEXTURE_CACHE_LIMIT && cachedPixels <= TEXTURE_CACHE_MAX_PIXELS) return;
+        for (const entry of glyphCache.values()) {
+            if (glyphCache.size <= TEXTURE_CACHE_LIMIT && cachedPixels <= TEXTURE_CACHE_MAX_PIXELS) break;
+            if (entry.refs <= 0) destroyEntry(entry);
+        }
+    };
+
+    const invalidateTextures = () => {
+        for (const entry of [...glyphCache.values()]) {
+            if (entry.refs <= 0) {
+                destroyEntry(entry);
+            } else {
+                entry.stale = true;
+                glyphCache.delete(entry.key);
+            }
+        }
+    };
+    textureInvalidators.add(invalidateTextures);
+
     const measure: MeasureText = (text, font) => {
         let byText = measurements.get(font);
         const cached = byText?.get(text);
@@ -49,15 +109,32 @@ export function createLatticeRaster(pixi: typeof import('pixi.js')) {
      * `rtl` paints with an RTL base direction, so a word's trailing space lands on its left and the
      * first letter sits at the raster's right edge, where the mirrored sweep starts.
      */
-    const rasterize = (text: string, font: string, fontPx: number, resolution: number, rtl = false): { texture: Texture; width: number; height: number; pad: number } => {
+    const rasterize = (text: string, font: string, fontPx: number, resolution: number, rtl = false): RasterizedGlyph => {
+        const key = `${font}\0${resolution}\0${rtl ? '1' : '0'}\0${text}`;
+        const cached = glyphCache.get(key);
+        if (cached) {
+            cached.refs += 1;
+            // Refresh LRU recency so hot words survive evictions across line and song changes.
+            glyphCache.delete(key);
+            glyphCache.set(key, cached);
+            return { texture: cached.texture, width: cached.width, height: cached.height, pad: cached.pad };
+        }
         context.font = font;
         const metrics = context.measureText(text);
-        const pad = Math.ceil(Math.max(fontPx * 0.5, metrics.actualBoundingBoxLeft, metrics.actualBoundingBoxRight - metrics.width, 2));
+        const leftOverhang = Number.isFinite(metrics.actualBoundingBoxLeft) ? Math.max(0, metrics.actualBoundingBoxLeft) : 0;
+        const rightOverhang = Number.isFinite(metrics.actualBoundingBoxRight) ? Math.max(0, metrics.actualBoundingBoxRight - metrics.width) : 0;
+        const actualAscent = Number.isFinite(metrics.actualBoundingBoxAscent) ? Math.max(0, metrics.actualBoundingBoxAscent) : 0;
+        const actualDescent = Number.isFinite(metrics.actualBoundingBoxDescent) ? Math.max(0, metrics.actualBoundingBoxDescent) : 0;
+        // Glow halos are expanded by Pixi's BlurFilter padding, not by glyph canvas margins; keep
+        // measured overhang plus a tight AA cushion so glyph textures upload ~50% fewer empty pixels.
+        const pad = Math.ceil(Math.max(fontPx * 0.12, leftOverhang + 2, rightOverhang + 2, 4));
         const width = Math.max(1, Math.ceil(metrics.width + pad * 2));
-        const ascent = Math.max(fontPx, metrics.actualBoundingBoxAscent);
-        const height = Math.ceil(ascent + Math.max(fontPx * 0.3, metrics.actualBoundingBoxDescent) + pad * 2);
+        const ascent = Math.max(fontPx, actualAscent);
+        const height = Math.ceil(ascent + Math.max(fontPx * 0.3, actualDescent) + pad * 2);
         const surface = document.createElement('canvas');
-        surface.width = Math.ceil(width * resolution); surface.height = Math.ceil(height * resolution);
+        const pixelWidth = Math.ceil(width * resolution);
+        const pixelHeight = Math.ceil(height * resolution);
+        surface.width = pixelWidth; surface.height = pixelHeight;
         const paint = surface.getContext('2d');
         if (!paint) throw new Error('Lattice text texture is unavailable');
         paint.scale(resolution, resolution); paint.font = font; paint.fillStyle = '#ffffff';
@@ -72,8 +149,39 @@ export function createLatticeRaster(pixi: typeof import('pixi.js')) {
         // TextureSource treats the resulting NaN as "no width given".
         const source = new pixi.CanvasSource({ resource: surface, resolution: 1 });
         source.resolution = resolution;
-        return { texture: new pixi.Texture({ source }), width, height, pad };
+        const texture = new pixi.Texture({ source });
+        const pixels = pixelWidth * pixelHeight;
+        const entry: CachedGlyphEntry = { key, texture, width, height, pad, pixels, refs: 1, stale: false };
+        glyphCache.set(key, entry);
+        textureToEntry.set(texture, entry);
+        cachedPixels += pixels;
+        evictIfNeeded();
+        return { texture, width, height, pad };
     };
-    return { measure, rasterize, clearMeasureCache };
+
+    const release = (texture: Texture) => {
+        const entry = textureToEntry.get(texture);
+        if (!entry) {
+            texture.destroy(true);
+            return;
+        }
+        entry.refs = Math.max(0, entry.refs - 1);
+        if (entry.refs === 0) {
+            if (entry.stale) destroyEntry(entry);
+            else evictIfNeeded();
+        }
+    };
+
+    const destroy = () => {
+        textureInvalidators.delete(invalidateTextures);
+        for (const entry of [...textureToEntry.values()]) {
+            destroyEntry(entry);
+        }
+        glyphCache.clear();
+        textureToEntry.clear();
+        cachedPixels = 0;
+    };
+
+    return { measure, rasterize, release, clearMeasureCache, invalidateTextures, destroy };
 }
 export type LatticeRaster = ReturnType<typeof createLatticeRaster>;

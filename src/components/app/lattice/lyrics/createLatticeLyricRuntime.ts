@@ -87,7 +87,14 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
     let input = initial, width = 1, height = 1, resolution = app.renderer.resolution, destroyed = false;
     let reportError = onError;
     let lastTypographyKey = typographySignature(input);
+    let typographyBoxKey = `${lastTypographyKey}|${width}x${height}`;
     let typography = resolveLatticeTypography(input, width, height, raster.measure);
+    const syncTypography = () => {
+        const nextBoxKey = `${lastTypographyKey}|${width}x${height}`;
+        if (nextBoxKey === typographyBoxKey) return;
+        typographyBoxKey = nextBoxKey;
+        typography = resolveLatticeTypography(input, width, height, raster.measure);
+    };
     const stage = new pixi.Container(); stage.sortableChildren = true; app.stage.addChild(stage);
     const shared: LatticeLineSharedResources = {
         quad: createLatticeQuadGeometry(pixi),
@@ -115,7 +122,6 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
     const refreshEntries = (entries: MonetVisibleLineEntry[]) => {
         dirty = true;
         for (const track of tracks.values()) {
-            uncacheTrack(track);
             track.leaving = true; track.fromAlpha = track.alpha; track.fromBlur = track.blur; track.elapsed = 0;
         }
         for (const entry of entries) {
@@ -135,8 +141,16 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
             }
             track.status = entry.status; track.offset = entry.offset; track.leaving = false;
         }
-        // Rapid seeks must not accumulate fading copies of every visited line.
-        for (const [key, track] of tracks) if (track.leaving && tracks.size > 5) { uncacheTrack(track); track.view.destroy(); tracks.delete(key); }
+        // Leaving tracks whose blur does not change (already defocused passed/waiting lines) keep
+        // their cached texture so exit fades run as a single textured quad instead of 4 blur passes/frame.
+        for (const [key, track] of tracks) {
+            if (!track.leaving) continue;
+            if (tracks.size > 5) { uncacheTrack(track); track.view.destroy(); tracks.delete(key); continue; }
+            const tone = resolveMonetTone(track.status, track.offset);
+            if (track.cached && Math.abs(track.fromBlur - tone.blur) >= 0.05) {
+                uncacheTrack(track);
+            }
+        }
     };
     const draw = (delta: number) => {
         try {
@@ -183,9 +197,17 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
                 track.view.container.position.set(posX, track.y);
                 track.view.container.scale.set(track.scale); track.view.container.alpha = track.alpha;
                 track.view.container.zIndex = track.status === 'active' ? 4 : track.status === 'waiting' ? 2 : 1;
-                const blurEnabled = !quiet && track.blur > 0.05;
+                if (track.leaving && track.cached) {
+                    continue;
+                }
+                const blurEnabled = !quiet && track.blur > 0.05 && track.alpha > 0.02;
                 track.view.setBlurStrength(quiet ? 0 : track.blur, blurEnabled);
-                const canCacheContext = !trackMoving && !track.leaving && track.status !== 'active' && blurEnabled;
+                const visuallySettled = quiet || (
+                    track.elapsed >= 0.32
+                    && Math.abs(track.y - targetY) < 0.5
+                    && Math.abs(track.scale - tone.scale) < 0.002
+                );
+                const canCacheContext = visuallySettled && !track.leaving && track.status !== 'active' && blurEnabled;
                 if (canCacheContext) {
                     if (!track.cached) {
                         track.view.update(time, track.status, tone.baseAlpha, height, track.y, track.scale, quiet);
@@ -225,8 +247,14 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
                 || next.keywordColoringEnabled !== input.keywordColoringEnabled
             );
             const modeChanged = next.reducedMotion !== input.reducedMotion || next.staticMode !== input.staticMode;
-            if (next.currentTime !== input.currentTime) { unsubscribe(); unsubscribe = next.currentTime.on('change', loop.wake); }
-            if (next.fontsEpoch !== input.fontsEpoch) { clearMonetMeasurementCaches(); raster.clearMeasureCache(); }
+            const clockChanged = next.currentTime !== input.currentTime;
+            if (clockChanged) { unsubscribe(); unsubscribe = next.currentTime.on('change', loop.wake); }
+            if (next.fontsEpoch !== input.fontsEpoch) {
+                clearMonetMeasurementCaches();
+                raster.clearMeasureCache();
+                raster.invalidateTextures();
+                typographyBoxKey = '';
+            }
             input = next;
             if (contentChanged) {
                 clear();
@@ -234,7 +262,7 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
                 lastTime = input.currentTime.get();
                 if (typographyChanged) {
                     lastTypographyKey = nextTypographyKey;
-                    typography = resolveLatticeTypography(input, width, height, raster.measure);
+                    syncTypography();
                 }
             } else if (colorChanged) {
                 tracks.forEach(track => {
@@ -246,7 +274,9 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
                 tracks.forEach(uncacheTrack);
                 dirty = true;
             }
-            loop.wake();
+            if (contentChanged || colorChanged || modeChanged || clockChanged || dirty) {
+                loop.wake();
+            }
         },
         resize(w, h, devicePixelRatio) {
             const rw = Math.max(0, Math.round(w));
@@ -257,13 +287,14 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
             shared.stageSize[0] = Math.max(1, width);
             shared.stageSize[1] = Math.max(1, height);
             app.renderer.resize(Math.max(1, width), Math.max(1, height), resolution);
-            typography = resolveLatticeTypography(input, width, height, raster.measure);
+            syncTypography();
             clear(); loop.wake();
         },
         setVisible(visible) { loop.setVisible(visible); },
         destroy() {
             if (destroyed) return;
             destroyed = true; unsubscribe(); loop.destroy(); clear();
+            raster.destroy();
             shared.quad.destroy(true);
             destroyApplication(app);
         },

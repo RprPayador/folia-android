@@ -335,7 +335,7 @@ function RadioCard({
                                 {revealed && <LatticeQuickActions tile={tile} width={rest.width} expanded={expanded} />}
                                 {showsLyrics ? (
                                     <Suspense fallback={<span className="lattice-poster-copy"><WallTitle title={tile.title} expanded targetPosterWidth={rest.width} {...EXPANDED_TITLE} /><small>{tile.artist}</small></span>}>
-                                        <LatticeLyrics key={tile.id} tile={tile} reducedMotion={reducedMotion} />
+                                        <LatticeLyrics tile={tile} reducedMotion={reducedMotion} />
                                     </Suspense>
                                 ) : (
                                     <span className="lattice-poster-copy">

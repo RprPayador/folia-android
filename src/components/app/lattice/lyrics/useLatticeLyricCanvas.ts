@@ -142,7 +142,16 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
             setReady(false);
             return;
         }
-        let active = true, intersecting = false;
+        let active = true;
+        // Seed initial viewport visibility synchronously so an attached runtime renders on the very
+        // next frame instead of waiting for an async IntersectionObserver turn; the observer takes over.
+        const initialRect = host.getBoundingClientRect();
+        let intersecting = initialRect.width > 0
+            && initialRect.height > 0
+            && initialRect.bottom > 0
+            && initialRect.right > 0
+            && initialRect.top < window.innerHeight
+            && initialRect.left < window.innerWidth;
         box.current = { width: Math.round(host.clientWidth), height: Math.round(host.clientHeight) };
         let pendingResize: ReturnType<typeof setTimeout> | null = null;
         const visible = () => intersecting && !document.hidden;
@@ -162,9 +171,10 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
             runtimeRef.current = runtime;
             runtime.attach(host);
             runtime.setErrorHandler(onFailure);
+            // Resize before pushing the new song input so an attach at a changed box size clears once.
+            runtime.resize(box.current.width, box.current.height, density.current);
             if (latest.current) runtime.update(latest.current);
             runtime.setVisible(visible());
-            runtime.resize(box.current.width, box.current.height, density.current);
             setReady(true);
         }, onFailure);
         // A runtime resize reallocates the renderer, re-measures the typography and re-rasterizes

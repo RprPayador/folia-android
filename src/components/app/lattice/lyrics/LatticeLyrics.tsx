@@ -1,13 +1,20 @@
-import { useMemo, useRef } from 'react';
+import { memo, useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import type { Line } from '../../../../types';
 import { useFontsEpoch } from '../../../../hooks/useFontsEpoch';
-import { useLatticeLyrics } from './LatticeLyricsProvider';
+import { useLatticeLyricLineIndex, useLatticeLyrics } from './LatticeLyricsProvider';
 import { useLatticeLyricCanvas } from './useLatticeLyricCanvas';
 import VisualizerHarmonyOverlay, { HarmonyTopContext } from '../../../visualizer/VisualizerHarmonyOverlay';
 import type { LatticeTile } from '../latticeModel';
 import './LatticeLyrics.css';
 
 // src/components/app/lattice/lyrics/LatticeLyrics.tsx
+const LatticeLyricAnnouncer = memo(function LatticeLyricAnnouncer({ lines }: { lines: Line[] }) {
+    const currentLineIndex = useLatticeLyricLineIndex();
+    const line = lines[currentLineIndex];
+    return <span className="sr-only">{line?.fullText}</span>;
+});
+
 export default function LatticeLyrics({ tile, reducedMotion }: { tile: LatticeTile; reducedMotion: boolean }) {
     const source = useLatticeLyrics();
     const fontsEpoch = useFontsEpoch();
@@ -15,7 +22,6 @@ export default function LatticeLyrics({ tile, reducedMotion }: { tile: LatticeTi
     const input = useMemo(() => source && source.songKey === tile.id
         ? { ...source, fontsEpoch, reducedMotion } : null, [source, tile.id, fontsEpoch, reducedMotion]);
     const ready = useLatticeLyricCanvas(host, input);
-    const line = input?.lines[input.currentLineIndex];
     return <>
         <AnimatePresence initial={false}>
             <motion.span
@@ -49,7 +55,7 @@ export default function LatticeLyrics({ tile, reducedMotion }: { tile: LatticeTi
                     />
                 </HarmonyTopContext.Provider>
             )}
-            {ready && <span className="sr-only">{line?.fullText}</span>}
+            {ready && input && <LatticeLyricAnnouncer lines={input.lines} />}
         </div>
     </>;
 }
