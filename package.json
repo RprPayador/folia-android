@@ -74,6 +74,11 @@
     "build:windowtolayer": "node packaging/linux/build-windowtolayer.mjs",
     "build:wallpaper-helper": "node packaging/windows/build-wallpaper-helper.mjs",
     "build:ffmpeg": "node packaging/ffmpeg/fetch-ffmpeg.mjs",
+    "build:android:web": "cross-env FOLIA_BUNDLED_SOURCES=netease VITE_ANDROID_APP=true vite build",
+    "cap:sync:android": "npm run build:android:web && npx cap sync android",
+    "build:android:debug": "npm run cap:sync:android && node dev/android/gradle.mjs assembleDebug",
+    "build:android:release": "npm run cap:sync:android && node dev/android/gradle.mjs assembleRelease bundleRelease",
+    "test:android:native": "node dev/android/gradle.mjs testDebugUnitTest",
     "contributors:add": "npx all-contributors-cli add",
     "contributors:generate": "npx all-contributors-cli generate",
     "models:fetch": "node build/fetchModels.mjs",
@@ -270,6 +275,10 @@
     }
   },
   "dependencies": {
+    "@capacitor/app": "8.1.2",
+    "@capacitor/core": "8.6.3",
+    "@capacitor/splash-screen": "8.0.1",
+    "@capacitor/status-bar": "8.0.1",
     "@google/genai": "^2.24.0",
     "@neteasecloudmusicapienhanced/api": "4.41.1",
     "@xhayper/discord-rpc": "^1.5.1",
@@ -292,6 +301,8 @@
   },
   "devDependencies": {
     "@applemusic-like-lyrics/ttml": "^1.0.1",
+    "@capacitor/android": "8.6.3",
+    "@capacitor/cli": "8.6.3",
     "@chenglou/pretext": "^0.0.9",
     "@electron/asar": "3.4.1",
     "@emnapi/core": "1.11.3",

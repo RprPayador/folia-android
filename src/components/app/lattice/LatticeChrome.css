@@ -30,9 +30,16 @@
 .lattice-root .lattice-chrome button { border-radius: 12px !important; }
 .lattice-chrome button svg { width: 20px; height: 20px; }
 .lattice-secondary-action, .lattice-chrome-actions button { opacity: 0.65; }
-/* The rounded frame is a hover affordance only; at rest the row stays free of strokes. */
-.lattice-chrome button:hover { border-color: color-mix(in srgb, currentColor 26%, transparent); }
-.lattice-chrome button:hover, .lattice-chrome button.is-active { opacity: 1; background: color-mix(in srgb, currentColor 16%, transparent); }
+/* The rounded frame is a hover affordance only; at rest the row stays free of strokes.
+   悬停那一条只给有悬停的设备：触屏上 :hover 会粘在最后点过的按钮上（边框与底色一直不褪），
+   所以放进 hover: hover；触屏的反馈是按下去那一下（:active），松手即退。
+   is-active 是真的状态（循环、收藏），与悬停无关，照旧常亮。 */
+.lattice-chrome button.is-active { opacity: 1; background: color-mix(in srgb, currentColor 16%, transparent); }
+.lattice-chrome button:active { background: color-mix(in srgb, currentColor 22%, transparent); }
+@media (hover: hover) {
+    .lattice-chrome button:hover { border-color: color-mix(in srgb, currentColor 26%, transparent); }
+    .lattice-chrome button:hover { opacity: 1; background: color-mix(in srgb, currentColor 16%, transparent); }
+}
 .lattice-chrome button:disabled { opacity: 0.25; cursor: default; border-color: transparent; background: transparent; }
 .lattice-chrome button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 /* The one control of a grown collection card (explore wall): a word beside the glyph, so it is as wide as the word needs. */

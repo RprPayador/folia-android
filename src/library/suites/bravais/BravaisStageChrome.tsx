@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { Blinds, PanelsTopLeft } from 'lucide-react';
+import { Blinds, Italic, PanelsTopLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { GridLocateButton } from '../../../components/app/playing-song-locator/GridLocateButton';
 import { useRegisterWallLocate } from '../../../components/app/playing-song-locator/useRegisterWallLocate';
@@ -12,6 +12,7 @@ import { PRIMARY_MODIFIER_LABEL } from '../../../utils/platform';
 import type { LibraryWallLook } from '../../../utils/libraryWallLook';
 import { BRAVAIS_HELP_ROWS } from './bravaisHelp';
 import { nextWallLook } from './bravaisLook';
+import { useBravaisTiltStore } from './bravaisTiltStore';
 import type { BravaisBackStep } from './bravaisBack';
 
 // src/library/suites/bravais/BravaisStageChrome.tsx
@@ -57,9 +58,17 @@ const BravaisStageChrome: React.FC<BravaisStageChromeProps> = ({
     onOpenLattice,
     toolsClaimed = true,
 }) => {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const look = useLibraryWallLookStore(state => state.look);
     const setLook = useLibraryWallLookStore(state => state.setLook);
+    // 「倾斜拼贴」总开关（默认开）：整层倾斜与海报里斜着贴的封面 / 胶带 / 标签 / 标题词一起回正。
+    // 文案键还没进语言文件（src/i18n/locales 不在本次改动的范围内），先用 defaultValue 顶上：键缺失时 i18next 把
+    // defaultValue 交给 parseMissingKeyHandler（config.ts），所以屏幕上显示的是这里的字而不是键名；补键后这里不用改。
+    const tiltEnabled = useBravaisTiltStore(state => state.enabled);
+    const setTiltEnabled = useBravaisTiltStore(state => state.setEnabled);
+    const tiltLabel = t('libraryBravais.toolsTilt', {
+        defaultValue: i18n.language.startsWith('zh') ? '倾斜拼贴' : 'Tilted collage',
+    });
 
     // 定位器正在问这一层（按钮转圈，与网格定位按钮的「正在找」同一个意思）。
     const isLocateAsked = usePlayingSongLocatorStore(state => (
@@ -122,6 +131,22 @@ const BravaisStageChrome: React.FC<BravaisStageChromeProps> = ({
                 ) : undefined}
                 destination={destination}
                 entries={entries}
+                footer={(
+                    <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={tiltEnabled}
+                        className="lattice-tools-action lattice-tools-footer-row"
+                        data-bravais-tilt-toggle=""
+                        onClick={() => setTiltEnabled(!tiltEnabled)}
+                    >
+                        <Italic aria-hidden="true" />
+                        <span>{tiltLabel}</span>
+                        <span className={`lattice-tools-toggle ${tiltEnabled ? 'is-on' : ''}`} aria-hidden="true">
+                            <span />
+                        </span>
+                    </button>
+                )}
                 help={BRAVAIS_HELP_ROWS.map(row => (
                     <li key={row.id} data-bravais-help={row.id}>
                         <span>{t(row.labelKey)}</span>

@@ -12,6 +12,7 @@ import { WallToolsQuickRow, WallToolsRow, type WallToolsEntry, type WallToolsQui
 import { useWallToolsCommonActions } from './useWallToolsCommonActions';
 import { WallToolsQueueIsland } from './WallToolsQueueIsland';
 import { useWallToolsHost } from './wallToolsHost';
+import { useWallChromeIdle } from './useWallChromeIdle';
 import './WallToolsButton.css';
 
 // src/components/wall/WallToolsButton.tsx
@@ -49,6 +50,11 @@ export type WallToolsButtonProps = {
     /** 帮助列表的内容（若干 `<li>`）。 */
     help: ReactNode;
     /**
+     * 面板底部「开灯 / 关灯」那一节里额外的一行（两面墙各自的外观开关；不给就没有）。它在这一节里面、叠色行之后，
+     * 面板自己的分组顺序不变。
+     */
+    footer?: ReactNode;
+    /**
      * 按钮正上方、面板之下的一样东西（Lattice 的定位按钮，与集合页的同一个）：与按钮排成一列，面板与浮岛整体上移让开。
      * Lattice 与 bravais 都给（有歌在放时）。
      */
@@ -73,7 +79,7 @@ const resolveSlot = (slot: WallToolsQuickSlot | undefined): WallToolsQuickAction
 );
 
 /** 按钮与面板本身（dock 里与就地渲染都画这一份）。 */
-export function WallToolsSurface({ idPrefix, label, isDaylight, destination, entries, help, above }: WallToolsButtonProps) {
+export function WallToolsSurface({ idPrefix, label, isDaylight, destination, entries, help, footer, above }: WallToolsButtonProps) {
     const { t } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
@@ -94,6 +100,8 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
     const handleToggleLatticePosterTint = useLatticeSettingsStore(state => state.handleToggleLatticePosterTint);
     const isWideLayout = useMediaQuery('(min-width: 640px)');
     const bottomPx = usePlayerBottomBarBottomPx(isWideLayout ? 24 : 16);
+    // 空闲时钟：面板开着时不停（面板正被操作）；空闲后挂 is-idle，Android 壳下由样式把按钮与上方的定位钮一起隐去。
+    const isIdle = useWallChromeIdle(!isOpen);
     // 紧凑档（窗口窄于 960，progress-bar v3）：按钮挂到进度条胶囊的右端（bottomDock.css 平移根节点，面板与浮岛跟着走），
     // 上方那颗定位按钮不画，定位改由胶囊左端的封面按（Lattice / bravais 把定位动作登记进 useBottomDockStore）。
     const isDocked = useIsDockCompactWithCapsule();
@@ -175,7 +183,7 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
         <motion.div
             ref={rootRef}
             style={{ bottom: bottomPx, '--wall-tools-bottom': bottomVar } as unknown as MotionStyle}
-            className={`lattice-tools group dock-companion dock-companion--wall-tools ${isDocked ? 'is-docked' : ''} ${above && !isDocked ? 'has-above' : ''} ${isDaylight ? 'is-daylight' : ''}`}
+            className={`lattice-tools group dock-companion dock-companion--wall-tools ${isDocked ? 'is-docked' : ''} ${above && !isDocked ? 'has-above' : ''} ${isDaylight ? 'is-daylight' : ''} ${isOpen ? 'is-open' : ''} ${isIdle ? 'is-idle' : ''}`}
             // 挂在胶囊上时鼠标停在这里胶囊也算悬停；只认鼠标和笔，手指点完补发的 mouseenter 不算。
             onPointerEnter={(event) => { if (isDocked && event.pointerType !== 'touch') holdCompanionHover(); }}
             onPointerLeave={(event) => { if (event.pointerType !== 'touch') releaseCompanionHover(); }}
@@ -200,6 +208,7 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
                             {rows.map(entry => <WallToolsRow key={entry.id} entry={entry} onDone={close} />)}
                             <WallToolsRow entry={tintRow} onDone={close} />
                             <div className="lattice-tools-help-section" role="none">
+                                {footer}
                                 <button
                                     type="button"
                                     role="menuitemcheckbox"

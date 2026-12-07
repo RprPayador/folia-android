@@ -32,6 +32,7 @@ import { useBravaisBlockPlates } from './useBravaisBlockPlates';
 import { useBravaisReflowDriver } from './useBravaisReflowDriver';
 import { useBravaisPlayerSafeArea } from './useBravaisPlayerSafeArea';
 import { resolveBravaisTiltDeg, resolveBravaisTiltPage } from './bravaisTilt';
+import { useBravaisTiltStore } from './bravaisTiltStore';
 import { useBravaisTilt } from './useBravaisTilt';
 import { albumPaletteVars, posterPaletteVars, resolvePosterPaletteSources, useBravaisPosterPalette } from './bravaisPosterPalette';
 import { useBravaisSeam } from './useBravaisSeam';
@@ -154,6 +155,8 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     const stackEdges = useLibraryWallLookStore(state => state.collectionStackEdges);
     const seamDirection = useLibraryWallLookStore(state => state.seamDirection);
     const collectionTilt = useLibraryWallLookStore(state => state.collectionTilt);
+    // 「倾斜拼贴」总开关（默认开）：关掉时整层回正，海报里斜着贴的封面 / 胶带 / 标签 / 标题词由根节点的 --bravais-tilt 归零。
+    const tiltEnabled = useBravaisTiltStore(state => state.enabled);
     const portrait = useMediaQuery(LIBRARY_WALL_PORTRAIT_QUERY);
     const seamHorizontal = resolveLibraryWallSeamHorizontal(seamDirection, portrait);
     // 换层编排里按层算开口时读最新的（不进回调的依赖）。
@@ -226,6 +229,8 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     reducedMotionRef.current = reducedMotion;
     const collectionTiltRef = useRef(collectionTilt);
     collectionTiltRef.current = collectionTilt;
+    const tiltEnabledRef = useRef(tiltEnabled);
+    tiltEnabledRef.current = tiltEnabled;
     const tiltFor = useCallback((target: BravaisLayer) => {
         const resolved = resolveSeamTarget(seamInputFor(target));
         const axis = resolveSeamAxis(resolved.variant, seamHorizontalRef.current);
@@ -237,6 +242,7 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
             finite: target.mode === 'finite',
             reducedMotion: reducedMotionRef.current,
             collectionTilt: collectionTiltRef.current,
+            tiltEnabled: tiltEnabledRef.current,
         });
     }, [seamInputFor]);
 
@@ -280,6 +286,7 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
             finite: layer?.mode === 'finite',
             reducedMotion,
             collectionTilt,
+            tiltEnabled,
         }),
         seamFollowsTilt: renderedTiltPage !== null && renderedTiltPage !== 'poster',
         // 翻牌交接：缝一合上就量磁贴的位置，回正要赶上（useBravaisWallHandoff）。
@@ -591,6 +598,8 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
                 '--bravais-focus-reveal-delay': `${WALL_REFLOW_CONTROLS_REVEAL.delayMs}ms`,
                 '--bravais-focus-reveal-duration': `${WALL_REFLOW_CONTROLS_REVEAL.durationMs}ms`,
                 '--bravais-focus-reveal-rise': `${WALL_REFLOW_CONTROLS_REVEAL.risePx}px`,
+                // 海报里那些斜着贴的元素（封面、胶带、标签、标题词、贯穿线、碎字）按这个系数乘角度；关掉倾斜时为 0。
+                '--bravais-tilt': tiltEnabled ? 1 : 0,
                 ...seamStyleVars,
                 ...posterVars,
             } as CSSProperties}
@@ -612,6 +621,7 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
             data-bravais-look={display?.look ?? wallLook.look}
             data-bravais-seam-style={seamLook.seamStyle ?? 'clear'}
             data-bravais-seam-axis={seam.rendered.axis ?? undefined}
+            data-bravais-tilt={tiltEnabled ? 'on' : 'off'}
             aria-label={t('libraryBravais.wallLabel')}
         >
             {/* 交接时关窗：透光档墙面之下的一层实色（与实色档的墙面同一份底色与光晕），开 / 关各淡 0.2s。 */}

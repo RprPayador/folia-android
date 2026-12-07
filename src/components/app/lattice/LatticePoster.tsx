@@ -26,6 +26,7 @@ import { LATTICE_TILE_ATTR, MORPH_SHADE_ATTR } from '../../collectionFlight';
 import { ENTRANCE_LIFT, LEAVING } from './tileMotion';
 import { useFlightBackTo } from './wallFlight';
 import { isWallDoubleClickOn, noteWallPress } from '../../wall/wallDoubleClick';
+import { useWallChromeIdle } from '../../wall/useWallChromeIdle';
 
 // Renders one poster and its expanded Player Chrome controls. A poster of the explore page that
 // is a collection (album, playlist, artist, mix) has one button there instead, which opens its page.
@@ -166,6 +167,8 @@ function LatticePoster({
     countRender('LatticePoster');
     const { t } = useTranslation();
     const chrome = useLatticeChromeDisclosure(expanded);
+    // 展开卡里播放条的空闲时钟：空闲后挂 is-idle，Android 壳下由样式隐去（歌名留着），点一下墙面就回来。
+    const chromeIdle = useWallChromeIdle(expanded);
     // The open card is already the foreground and carries the lyric canvas, so it never pops.
     const popped = !expanded && (chrome.hovered || isFocused);
     const popScaleX = popped && rect.width > 0 ? (rect.width + gap * 2) / rect.width : 1;
@@ -345,7 +348,7 @@ function LatticePoster({
             {tile.kind === 'song' && <LatticeQuickActions tile={tile} width={rect.width} expanded={expanded} />}
             {expanded && expansionSettled && isCurrent ? (
                 <Suspense fallback={<span className="lattice-poster-copy"><WallTitle title={tile.title} expanded={expanded} targetPosterWidth={rect.width} /><small>{tile.artist}</small></span>}>
-                    <LatticeLyrics key={tile.id} tile={tile} reducedMotion={Boolean(reducedMotion)} />
+                    <LatticeLyrics tile={tile} reducedMotion={Boolean(reducedMotion)} />
                 </Suspense>
             ) : <span className="lattice-poster-copy">
                 {/* `rect` is the slot the card is heading for, in world units, so the title is fitted
@@ -355,7 +358,7 @@ function LatticePoster({
             </span>}
             {expanded && (
                 <motion.div
-                    className="lattice-poster-controls"
+                    className={`lattice-poster-controls${chromeIdle ? ' is-idle' : ''}`}
                     initial={{ opacity: 0, y: WALL_REFLOW_CONTROLS_REVEAL.risePx }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{

@@ -1,0 +1,221 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { neteaseApi } from '../../../sources/netease/core/netease';
+import { setNeteaseEnv } from '../../../sources/netease/core/neteaseEnv';
+import { createNeteaseSource } from '../../../sources/netease/core/neteaseProvider';
+import { loadAllFavoriteAlbums } from '@/library/core/home/online/onlineHomeFeeds.service';
+import type { ProviderCollection } from '@/types/onlineMusic';
+
+// test/unit/onlineMusic/neteaseAndroidRegression.test.ts
+// Regression suite for scoped Android NetEase chains:
+// 1) login expiry & error reporting, 2) pagination / lazy loading,
+// 3) audio URL expiry / failure fallback, 4) cache eviction on transient failure.
+
+describe('NetEase Android scoped backend regression chains', () => {
+    const originalWindow = globalThis.window;
+    let memoryStore: Map<string, string>;
+
+    beforeEach(() => {
+        memoryStore = new Map<string, string>();
+        setNeteaseEnv({
+            modId: 'netease',
+            call: async () => undefined as never,
+            text: key => ({ key }) as never,
+            translate: key => key,
+            error: (code, message, cause) => Object.assign(new Error(message), { code, cause }) as never,
+            isPureMusicText: () => false,
+            pageStore: () => ({
+                get: key => memoryStore.get(key) ?? null,
+                set: (key, value) => {
+                    if (value === null) memoryStore.delete(key);
+                    else memoryStore.set(key, value);
+                },
+                keys: () => [...memoryStore.keys()],
+            }),
+            web: { apiBase: '/__folia_source_api/netease' },
+        });
+        Object.defineProperty(globalThis, 'window', {
+            configurable: true,
+            value: {
+                ...(originalWindow ?? {}),
+                Capacitor: { isNativePlatform: () => true },
+            },
+        });
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        Object.defineProperty(globalThis, 'window', {
+            configurable: true,
+            value: originalWindow,
+        });
+    });
+
+    describe('1. Login expiry and error reporting', () => {
+        it('propagates auth-required on 301 across playlists, albums, daily songs, and personal radar', async () => {
+            const source = createNeteaseSource();
+            vi.spyOn(neteaseApi, 'hasAccountSession').mockReturnValue(true);
+            vi.spyOn(neteaseApi, 'getUserPlaylists').mockResolvedValue({ code: 301, msg: '需要登录' });
+            vi.spyOn(neteaseApi, 'getFavoriteAlbums').mockResolvedValue({ code: 301, msg: '需要登录' });
+            vi.spyOn(neteaseApi, 'getDailyRecommendedSongs').mockResolvedValue({ code: 301, msg: '需要登录', songs: [] } as unknown as { songs: [] });
+            vi.spyOn(neteaseApi, 'getDailyRecommendedPlaylists').mockResolvedValue({ code: 301, msg: '需要登录' });
+            vi.spyOn(neteaseApi, 'getHomeBlocks').mockResolvedValue({ code: 301, msg: '需要登录' });
+
+            await expect(source.capabilities['library@1']!.getUserPlaylists!('1001', 50, 0))
+                .rejects.toMatchObject({ code: 'auth-required' });
+            await expect(source.capabilities['library@1']!.getUserAlbums!('1001', 50, 0))
+                .rejects.toMatchObject({ code: 'auth-required' });
+            await expect(source.capabilities['recommendations@1']!.getDailySongs!())
+                .rejects.toMatchObject({ code: 'auth-required' });
+            await expect(source.capabilities['recommendations@1']!.getRecommendedCollections!(20))
+                .rejects.toMatchObject({ code: 'auth-required' });
+        });
+
+        it('distinguishes 502 bridge refusal from invalid cookie during Android cookie sign-in', async () => {
+            const source = createNeteaseSource();
+            vi.spyOn(neteaseApi, 'verifyCookieAccount').mockResolvedValueOnce({
+                status: { code: 502, msg: 'Upstream timeout' },
+                account: { code: 502, msg: 'Upstream timeout' },
+            });
+            await expect(source.capabilities['auth@1']!.submitLoginForm!({ cookie: 'sample_token' }))
+                .rejects.toMatchObject({ code: 'unavailable' });
+
+            vi.spyOn(neteaseApi, 'verifyCookieAccount').mockResolvedValueOnce({
+                status: { code: 200, data: { code: 200, profile: null } },
+                account: { code: 200, profile: null, account: null },
+            });
+            await expect(source.capabilities['auth@1']!.submitLoginForm!({ cookie: 'expired_token' }))
+                .rejects.toMatchObject({ code: 'auth-required' });
+        });
+
+        it('keeps partial resilience on Android personal radar when one endpoint fails transiently', async () => {
+            const source = createNeteaseSource();
+            vi.spyOn(neteaseApi, 'hasAccountSession').mockReturnValue(true);
+            vi.spyOn(neteaseApi, 'getDailyRecommendedPlaylists').mockResolvedValue({ code: 502, msg: 'Transient failure' });
+            vi.spyOn(neteaseApi, 'getHomeBlocks').mockResolvedValue({
+                code: 200,
+                data: {
+                    blocks: [{
+                        blockCode: 'HOMEPAGE_BLOCK_MGC_PLAYLIST',
+                        creatives: [{
+                            creativeType: 'list',
+                            resources: [{
+                                resourceType: 'list',
+                                resourceId: '5320167908',
+                                uiElement: {
+                                    mainTitle: { title: '时光雷达' },
+                                    image: { imageUrl: 'https://p4.music.126.net/radar.jpg' },
+                                },
+                                resourceExtInfo: { specialType: 100 },
+                            }],
+                        }],
+                    }],
+                },
+            });
+
+            const list = await source.capabilities['recommendations@1']!.getRecommendedCollections!(10);
+            expect(list).toHaveLength(1);
+            expect(list[0].id).toBe('5320167908');
+        });
+    });
+
+    describe('2. Pagination and lazy loading', () => {
+        it('honors NetEase `more` flag on /user/playlist even when offset 0 returns limit + 1 items', async () => {
+            const source = createNeteaseSource();
+            vi.spyOn(neteaseApi, 'getUserPlaylists').mockResolvedValueOnce({
+                code: 200,
+                more: true,
+                playlist: [
+                    { id: 1, name: '我喜欢的音乐', specialType: 5, creator: { userId: 7 } },
+                    { id: 2, name: '歌单 2', creator: { userId: 7 } },
+                    { id: 3, name: '歌单 3', creator: { userId: 7 } },
+                ],
+            });
+
+            const page = await source.capabilities['library@1']!.getUserPlaylists!('7', 2, 0);
+            expect(page.items).toHaveLength(3);
+            expect(page.hasMore).toBe(true);
+            expect(page.nextOffset).toBe(3);
+        });
+
+        it('honors explicit total/hasMore/nextOffset on /playlist/track/all when catalog songs are missing', async () => {
+            const source = createNeteaseSource();
+            vi.spyOn(neteaseApi, 'getPlaylistTracks').mockResolvedValueOnce({
+                code: 200,
+                songs: [
+                    { id: 101, name: 'Track 1', ar: [{ id: 1, name: 'A' }], al: { id: 10, name: 'Al' }, dt: 180000 },
+                    { id: 102, name: 'Track 2', ar: [{ id: 1, name: 'A' }], al: { id: 10, name: 'Al' }, dt: 180000 },
+                ],
+                total: 5,
+                hasMore: true,
+                nextOffset: 3,
+            });
+
+            const page = await source.capabilities['catalog@1']!.getPlaylistTracks!('999', 3, 0);
+            expect(page.items).toHaveLength(2);
+            expect(page.hasMore).toBe(true);
+            expect(page.nextOffset).toBe(3);
+            expect(page.total).toBe(5);
+        });
+
+        it('deduplicates overlapping favorite albums across pages and stops cleanly on empty pages', async () => {
+            const album = (id: string): ProviderCollection => ({
+                id,
+                providerId: 'netease',
+                type: 'album',
+                name: `Album ${id}`,
+                coverUrl: '',
+            });
+            const getUserAlbums = vi.fn()
+                .mockResolvedValueOnce({ items: [album('1'), album('2')], hasMore: true, nextOffset: 2 })
+                .mockResolvedValueOnce({ items: [album('2'), album('3')], hasMore: true, nextOffset: 4 })
+                .mockResolvedValueOnce({ items: [], hasMore: true, nextOffset: 6 });
+
+            const result = await loadAllFavoriteAlbums({ getUserAlbums }, 'user-1', () => true, 2);
+            expect(result.map(item => item.id)).toEqual(['1', '2', '3']);
+            expect(getUserAlbums).toHaveBeenCalledTimes(3);
+        });
+    });
+
+    describe('3. Audio URL freshness and cache resilience', () => {
+        it('appends timestamp on /song/url/v1 requests so expired URL recovery bypasses stale caches', async () => {
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({
+                    code: 200,
+                    data: [{ id: 12345, url: 'http://m7.music.126.net/track.mp3', code: 200, level: 'exhigh' }],
+                }),
+            } as unknown as Response);
+
+            memoryStore.set('cookie', 'MUSIC_U=mock_unit_session');
+            const source = createNeteaseSource();
+            const audio = await source.capabilities['playback.audio@1']!.getAudioSource!(
+                { id: '12345', title: 'Song', artists: [] },
+                'high',
+            );
+
+            expect(audio?.url).toBe('https://m7.music.126.net/track.mp3');
+            const requestedUrl = String(fetchSpy.mock.calls[0]?.[0] ?? '');
+            expect(requestedUrl).toContain('/song/url/v1');
+            expect(requestedUrl).toContain('timestamp=');
+        });
+
+        it('evicts failed chorus lookups from cache so a subsequent retry succeeds', async () => {
+            const source = createNeteaseSource();
+            const chorusSpy = vi.spyOn(neteaseApi, 'getChorus')
+                .mockRejectedValueOnce(new Error('transient offline'))
+                .mockResolvedValueOnce({ code: 200, chorus: [{ startTime: 10_000, endTime: 25_000 }] });
+            vi.spyOn(neteaseApi, 'getLyric').mockResolvedValue({
+                code: 200,
+                lrc: { lyric: '[00:01.00]hello' },
+            });
+
+            const first = await source.capabilities['lyrics@1']!.getLyrics!({ id: '777001', title: 'S', artists: [] });
+            expect(first?.chorusRanges).toEqual([]);
+
+            const second = await source.capabilities['lyrics@1']!.getLyrics!({ id: '777001', title: 'S', artists: [] });
+            expect(second?.chorusRanges).toEqual([{ startTime: 10, endTime: 25 }]);
+            expect(chorusSpy).toHaveBeenCalledTimes(2);
+        });
+    });
+});

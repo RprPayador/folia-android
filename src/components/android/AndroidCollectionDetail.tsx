@@ -1,0 +1,299 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ArrowLeft, Disc3, Loader2, Music2, Play, RefreshCw } from 'lucide-react';
+import type { SongResult } from '../../types';
+import type { OmniCollection, ProviderCollection } from '../../types/onlineMusic';
+import { omni } from '../../services/onlineMusic/omni';
+import { getSizedCoverUrl } from '../../utils/coverUrl';
+import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
+import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
+
+// Responsive playlist and album track list pane for Tab S8 Ultra split view and mobile sheets.
+
+const TRACKS_PAGE_SIZE = 100;
+
+interface AndroidCollectionDetailProps {
+    collection: ProviderCollection;
+    providerId: string;
+    currentTrack?: SongResult | null;
+    isDaylight: boolean;
+    isSplitPane: boolean;
+    onPlaySong: (song: SongResult, playlistCtx?: SongResult[]) => void;
+    onClose: () => void;
+}
+
+const formatDuration = (durationMs?: number): string => {
+    if (!durationMs || !Number.isFinite(durationMs) || durationMs <= 0) return '';
+    const totalSeconds = Math.floor(durationMs / 1000);
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${minutes}:${String(seconds).padStart(2, '0')}`;
+};
+
+export const AndroidCollectionDetail: React.FC<AndroidCollectionDetailProps> = ({
+    collection,
+    providerId,
+    currentTrack,
+    isDaylight,
+    isSplitPane,
+    onPlaySong,
+    onClose,
+}) => {
+    const { t } = useTranslation();
+    const [tracks, setTracks] = useState<SongResult[]>([]);
+    const [isLoading, setIsLoading] = useState(true);
+    const [isLoadingMore, setIsLoadingMore] = useState(false);
+    const [hasError, setHasError] = useState(false);
+    const [hasMore, setHasMore] = useState(false);
+    const [nextOffset, setNextOffset] = useState(0);
+    const requestGenRef = useRef(0);
+
+    const buildOmniCollection = useCallback((): OmniCollection => ({
+        ...collection,
+        providerId: collection.providerId || providerId,
+    }), [collection, providerId]);
+
+    const loadInitial = useCallback(async () => {
+        const gen = ++requestGenRef.current;
+        setIsLoading(true);
+        setHasError(false);
+        setTracks([]);
+        setHasMore(false);
+        setNextOffset(0);
+        try {
+            if (collection.type === 'daily_recommendations') {
+                const dailySongs = await omni.getDailySongs();
+                if (requestGenRef.current !== gen) return;
+                setTracks(dailySongs);
+                setHasMore(false);
+                setNextOffset(dailySongs.length);
+            } else {
+                const page = await omni.getCollectionTracks(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: 0 });
+                if (requestGenRef.current !== gen) return;
+                setTracks(page.items);
+                setHasMore(page.hasMore);
+                setNextOffset(page.nextOffset);
+            }
+        } catch (error) {
+            console.warn('[AndroidCollectionDetail] Failed to load collection tracks', error);
+            if (requestGenRef.current === gen) {
+                setHasError(true);
+            }
+        } finally {
+            if (requestGenRef.current === gen) {
+                setIsLoading(false);
+            }
+        }
+    }, [buildOmniCollection, collection.type]);
+
+    useEffect(() => {
+        void loadInitial();
+    }, [loadInitial]);
+
+    const loadMore = async () => {
+        if (isLoadingMore || !hasMore) return;
+        const gen = requestGenRef.current;
+        setIsLoadingMore(true);
+        try {
+            const page = await omni.getCollectionTracks(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: nextOffset });
+            if (requestGenRef.current !== gen) return;
+            setTracks(prev => [...prev, ...page.items]);
+            setHasMore(page.hasMore);
+            setNextOffset(page.nextOffset);
+        } catch (error) {
+            console.warn('[AndroidCollectionDetail] Failed to load next track page', error);
+        } finally {
+            if (requestGenRef.current === gen) {
+                setIsLoadingMore(false);
+            }
+        }
+    };
+
+    const currentSongKey = currentTrack ? getPlaybackSongKey(currentTrack) : null;
+    const coverSrc = collection.coverUrl ? getSizedCoverUrl(collection.coverUrl, 512) : '';
+    const subtitle = collection.artists?.map(artist => artist.name).filter(Boolean).join(', ')
+        || collection.creator?.nickname
+        || collection.description
+        || '';
+    const countLabel = collection.trackCount ?? tracks.length;
+
+    const surfaceBg = isDaylight
+        ? 'bg-[#fafafa] text-zinc-900 border-black/10'
+        : 'bg-[#0c0c10] text-[#e4e4e7] border-white/10';
+    const subtleText = isDaylight ? 'text-zinc-600' : 'text-zinc-400';
+    const rowHover = isDaylight ? 'active:bg-black/8' : 'active:bg-white/10';
+    const activeRow = isDaylight ? 'bg-zinc-900/10 text-zinc-950' : 'bg-white/12 text-white';
+    const playBtnClass = isDaylight
+        ? 'bg-zinc-900 text-white shadow-lg shadow-black/15'
+        : 'bg-white text-zinc-950 shadow-lg shadow-black/30';
+
+    return (
+        <section
+            data-testid="android-collection-detail"
+            className={`flex h-full min-h-0 flex-col overflow-hidden ${isSplitPane ? 'border-l' : ''} ${surfaceBg}`}
+            style={!isSplitPane ? { paddingTop: 'var(--folia-safe-top)' } : undefined}
+        >
+            {/* Header bar */}
+            <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2.5">
+                <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label={t('android.actions.backToLibrary')}
+                    className="android-touch-target inline-flex items-center gap-1.5 rounded-full px-3 text-sm font-medium opacity-85 transition-opacity hover:opacity-100"
+                >
+                    <ArrowLeft size={20} />
+                    {!isSplitPane && <span>{t('android.actions.backToLibrary')}</span>}
+                </button>
+                <button
+                    type="button"
+                    onClick={() => { void loadInitial(); }}
+                    aria-label={t('android.actions.refresh')}
+                    className="android-touch-target flex items-center justify-center rounded-full opacity-75 transition-opacity hover:opacity-100"
+                >
+                    <RefreshCw size={19} className={isLoading ? 'animate-spin' : ''} />
+                </button>
+            </div>
+
+            {/* Hero & track list scroll area */}
+            <div className="android-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-36">
+                <div className="flex items-end gap-4 pb-5 pt-1">
+                    <div className="relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl bg-white/5 shadow-xl sm:h-32 sm:w-32">
+                        {coverSrc ? (
+                            <img
+                                src={coverSrc}
+                                alt={collection.name}
+                                className="h-full w-full object-cover"
+                                decoding="async"
+                            />
+                        ) : (
+                            <div className="flex h-full w-full items-center justify-center opacity-35">
+                                <Disc3 size={36} />
+                            </div>
+                        )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                        <h2 className="line-clamp-2 text-lg font-bold leading-snug sm:text-xl">
+                            {collection.name}
+                        </h2>
+                        {subtitle && (
+                            <p className={`truncate text-xs font-medium sm:text-sm ${subtleText}`}>
+                                {subtitle}
+                            </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                            {countLabel > 0 && (
+                                <span className={`text-xs sm:text-sm ${subtleText}`}>
+                                    {t('android.meta.tracksCount', { count: countLabel })}
+                                </span>
+                            )}
+                            <button
+                                type="button"
+                                disabled={tracks.length === 0}
+                                onClick={() => {
+                                    if (tracks.length > 0) {
+                                        onPlaySong(tracks[0], tracks);
+                                    }
+                                }}
+                                data-testid="android-collection-play-all"
+                                className={`android-touch-target inline-flex items-center gap-2 rounded-full px-5 text-sm font-semibold transition-transform active:scale-95 disabled:opacity-40 ${playBtnClass}`}
+                            >
+                                <Play size={16} fill="currentColor" />
+                                <span>{t('android.actions.playAll')}</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                {isLoading ? (
+                    <div className={`flex flex-col items-center justify-center gap-3 py-16 text-sm ${subtleText}`}>
+                        <Loader2 size={24} className="animate-spin" />
+                        <span>{t('android.meta.loadingTracks')}</span>
+                    </div>
+                ) : hasError ? (
+                    <div className={`flex flex-col items-center justify-center gap-3 py-16 text-center text-sm ${subtleText}`}>
+                        <span>{t('android.meta.loadFailed')}</span>
+                        <button
+                            type="button"
+                            onClick={() => { void loadInitial(); }}
+                            className="android-touch-target rounded-full bg-white/10 px-5 text-sm font-medium text-current"
+                        >
+                            {t('android.actions.retry')}
+                        </button>
+                    </div>
+                ) : tracks.length === 0 ? (
+                    <div className={`flex flex-col items-center justify-center gap-2 py-16 text-sm ${subtleText}`}>
+                        <Music2 size={24} className="opacity-45" />
+                        <span>{t('android.empty.tracks')}</span>
+                    </div>
+                ) : (
+                    <div className="space-y-1.5">
+                        {tracks.map((song, index) => {
+                            const songKey = getPlaybackSongKey(song);
+                            const isActive = currentSongKey !== null && songKey === currentSongKey;
+                            const thumbUrl = getSongCoverUrl(song);
+                            const sizedThumb = thumbUrl ? getSizedCoverUrl(thumbUrl, 128) : '';
+                            const artistLabel = getSongArtistLabel(song) || t('player.unknownArtist');
+                            const durationLabel = formatDuration(song.durationMs);
+                            return (
+                                <button
+                                    key={`${songKey}:${index}`}
+                                    type="button"
+                                    onClick={() => onPlaySong(song, tracks)}
+                                    data-testid="android-track-row"
+                                    className={`flex min-h-[60px] w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors ${isActive ? activeRow : rowHover}`}
+                                >
+                                    <span className={`w-7 shrink-0 text-center text-xs font-medium tabular-nums sm:text-sm ${isActive ? 'font-bold' : subtleText}`}>
+                                        {index + 1}
+                                    </span>
+                                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-white/5">
+                                        {sizedThumb ? (
+                                            <img
+                                                src={sizedThumb}
+                                                alt=""
+                                                loading="lazy"
+                                                decoding="async"
+                                                className="h-full w-full object-cover"
+                                            />
+                                        ) : (
+                                            <div className="flex h-full w-full items-center justify-center opacity-35">
+                                                <Music2 size={16} />
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="truncate text-sm font-medium sm:text-[15px]">
+                                            {song.name}
+                                        </div>
+                                        <div className={`truncate text-xs sm:text-[13px] ${subtleText}`}>
+                                            {artistLabel}
+                                        </div>
+                                    </div>
+                                    {durationLabel && (
+                                        <span className={`shrink-0 text-xs tabular-nums sm:text-[13px] ${subtleText}`}>
+                                            {durationLabel}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })}
+                        {hasMore && (
+                            <div className="flex justify-center pt-4">
+                                <button
+                                    type="button"
+                                    disabled={isLoadingMore}
+                                    onClick={() => { void loadMore(); }}
+                                    className="android-touch-target inline-flex items-center gap-2 rounded-full bg-white/10 px-5 text-sm font-medium"
+                                >
+                                    {isLoadingMore && <Loader2 size={15} className="animate-spin" />}
+                                    <span>{t('android.actions.refresh')}</span>
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                )}
+            </div>
+        </section>
+    );
+};
+
+export default AndroidCollectionDetail;

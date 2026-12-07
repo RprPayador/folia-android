@@ -181,6 +181,13 @@
     border-top: 1px solid rgb(255 255 255 / 10%);
 }
 
+/* 墙自己给底部那一节添的一行（WallToolsButtonProps 的 footer）：自己占满一行，开关在右端。 */
+.lattice-tools-footer-row {
+    flex: 0 0 100%;
+    width: 100%;
+    margin-bottom: 4px;
+}
+
 .lattice-tools-lights-toggle {
     display: inline-grid;
     grid-template-columns: 1fr 1fr;

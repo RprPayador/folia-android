@@ -30,6 +30,10 @@ import { neteaseRaw } from './neteaseRaw';
 import { neteaseCovers } from './neteaseCovers';
 import { neteaseFmCatalog } from './neteaseFmCatalog';
 import { canRunNeteaseSelfCheck, runNeteaseSelfCheck } from './neteaseSelfCheck';
+import {
+    extractPersonalHomepageRadarPlaylists,
+    filterPersonalGeneratedRecommendResources,
+} from './personalRecommendations';
 
 // sources/netease/core/neteaseProvider.ts
 // 网易云音乐的音源定义（folium.sources.register 收的那份）：每个能力族一组成员，形状是公开契约的。宿主的开关由实现了
@@ -355,6 +359,7 @@ export const parseNeteaseChorusRanges = (value: unknown): ChorusRange[] => {
         .filter(range => Number.isFinite(range.startTime) && Number.isFinite(range.endTime) && range.endTime > range.startTime);
 };
 
+const NETEASE_CHORUS_CACHE_LIMIT = 256;
 const neteaseChorusRangesCache = new Map<string, Promise<ChorusRange[]>>();
 
 const getNeteaseChorusRanges = async (songId: string): Promise<ChorusRange[]> => {
@@ -364,11 +369,23 @@ const getNeteaseChorusRanges = async (songId: string): Promise<ChorusRange[]> =>
     if (cached) return cached;
 
     const request = Promise.resolve(neteaseApi.getChorus(parsedId))
-        .then(parseNeteaseChorusRanges)
+        .then(response => {
+            if (isRefusedNeteaseAnswer(response)) {
+                neteaseChorusRangesCache.delete(cacheKey);
+                return [];
+            }
+            return parseNeteaseChorusRanges(response);
+        })
         .catch((error) => {
+            // Do not poison the cache permanently on transient network/bridge errors.
+            neteaseChorusRangesCache.delete(cacheKey);
             console.warn(`[NeteaseProvider] Failed to fetch chorus ranges for song ${songId}:`, errorFields(error));
             return [];
         });
+    if (neteaseChorusRangesCache.size >= NETEASE_CHORUS_CACHE_LIMIT) {
+        const oldestKey = neteaseChorusRangesCache.keys().next().value;
+        if (oldestKey !== undefined) neteaseChorusRangesCache.delete(oldestKey);
+    }
     neteaseChorusRangesCache.set(cacheKey, request);
     return request;
 };
@@ -461,6 +478,11 @@ const collectionsIn = (list: unknown, type?: string): FoliumSourceCollection[] =
 const pageOf = <T>(items: T[], offset: number, hasMore: boolean, total?: number): FoliumSourcePage<T> => ({
     items, hasMore, nextOffset: offset + items.length, ...(total === undefined ? {} : { total }),
 });
+
+const isAndroidNeteaseRuntime = (): boolean => (
+    (import.meta as { env?: Record<string, unknown> }).env?.VITE_ANDROID_APP === 'true'
+    || (typeof window !== 'undefined' && Boolean((window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()))
+);
 
 const idOf = (value: string | { id: string }): string => (typeof value === 'object' ? value.id : value);
 
@@ -712,6 +734,35 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                         default: return { state: 'error', message: describeQrResponse(response), failure: neteaseCheckFailure(response) };
                     }
                 },
+                ...(
+                    isAndroidNeteaseRuntime()
+                        ? {
+                            async submitLoginForm(values: Record<string, string>) {
+                                const rawInput = (values.cookie || '').trim();
+                                if (!rawInput) {
+                                    throw neteaseError('auth-required', 'Cookie is required');
+                                }
+                                const normalizedCookie = rawInput.includes('=')
+                                    ? rawInput
+                                    : `MUSIC_U=${rawInput}`;
+                                const verified = await neteaseApi.verifyCookieAccount(normalizedCookie);
+                                throwIfLoginCheckRefused(verified.status, '/login/status');
+                                throwIfLoginCheckRefused(verified.account, '/user/account');
+                                const statusData = asAnswer(verified.status.data);
+                                const loginProfile = asAnswer(statusData.profile);
+                                const accountProfile = asAnswer(verified.account.profile);
+                                const accountMeta = asAnswer(verified.account.account);
+                                const loginId = String(loginProfile.userId ?? loginProfile.id ?? '');
+                                const accountId = String(accountMeta.id ?? accountProfile.userId ?? '');
+                                if (!loginId || !accountId || loginId !== accountId) {
+                                    throw neteaseError('auth-required', 'NetEase rejected the provided cookie');
+                                }
+                                neteaseEnv().pageStore('netease').set('cookie', normalizedCookie);
+                                return normalizeUser({ ...loginProfile, ...accountProfile });
+                            },
+                        }
+                        : {}
+                ),
                 describeLoginFailure: describeNeteaseLoginFailure,
                 getLoginDiagnostics: () => collectNeteaseLoginDiagnostics(lastLoginStatusCheck),
                 canRunLoginSelfCheck: canRunNeteaseSelfCheck,
@@ -720,11 +771,17 @@ export const createNeteaseSource = (): FoliumSourceDef => {
             'library@1': {
                 async getUserPlaylists(userId, limit, offset) {
                     const response = await neteaseApi.getUserPlaylists(toNeteaseId(userId), limit, offset);
+                    if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the user playlists');
                     // 只有用户歌单列表知道「这是谁的歌单」，「我喜欢的音乐」在这里标 isLiked；归一化结果带着它进缓存，回灌时照样保留。
                     const items = collectionsIn(Array.isArray(response.playlist)
                         ? response.playlist.map((item: NeteaseAnswer) => (isOwnNeteaseLikedPlaylist(item, userId) ? { ...item, isLiked: true } : item))
                         : []);
-                    return pageOf(items, offset, items.length === limit);
+                    // NetEase `/user/playlist` frequently returns `limit + 1` on offset 0 (prepending liked music)
+                    // or fewer than `limit` when a private list is filtered out; honor `response.more` when present.
+                    const hasMore = typeof response.more === 'boolean'
+                        ? response.more && items.length > 0
+                        : items.length >= limit && items.length > 0;
+                    return pageOf(items, offset, hasMore);
                 },
                 getLikedSongIds,
                 // NetEase has no smaller request for the count that this adapter knows to be of the same
@@ -734,8 +791,10 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                 },
                 async getUserAlbums(_userId, limit, offset) {
                     const response = await neteaseApi.getFavoriteAlbums(limit, offset);
+                    if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the favorite albums');
                     const items = collectionsIn(response.data, 'album');
-                    return pageOf(items, offset, Boolean(response.hasMore));
+                    const total = toFiniteNumber(response.count);
+                    return pageOf(items, offset, items.length > 0 && Boolean(response.hasMore), total);
                 },
                 async getCloudCollection(user) {
                     const response = await neteaseApi.getUserCloud(1, 0);
@@ -767,7 +826,22 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     const response = await neteaseApi.getPlaylistTracks(toNeteaseId(id), limit, offset);
                     if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the playlist tracks');
                     const items = songsIn(response.songs);
-                    return pageOf(items, offset, items.length === limit);
+                    // Honor explicit pagination metadata when the bridge supplies it so a deleted catalog
+                    // track inside a page never prematurely truncates later pages or shifts nextOffset.
+                    const total = toFiniteNumber(response.total);
+                    const explicitHasMore = typeof response.hasMore === 'boolean' ? response.hasMore : undefined;
+                    const explicitNextOffset = toFiniteNumber(response.nextOffset);
+                    const hasMore = explicitHasMore !== undefined
+                        ? explicitHasMore
+                        : (total !== undefined ? offset + items.length < total : items.length === limit && items.length > 0);
+                    return {
+                        items,
+                        hasMore,
+                        nextOffset: explicitNextOffset !== undefined && explicitNextOffset > offset
+                            ? explicitNextOffset
+                            : offset + items.length,
+                        ...(total !== undefined ? { total } : {}),
+                    };
                 },
                 async getCloudTracks(limit, offset) {
                     const response = await neteaseApi.getUserCloud(limit, offset);
@@ -867,6 +941,7 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                 },
                 async getDailySongs(refresh) {
                     const response = await neteaseApi.getDailyRecommendedSongs(refresh);
+                    if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the daily recommended songs');
                     return songsIn(response.songs);
                 },
                 async getPersonalFm(options) {
@@ -874,8 +949,72 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     return songsIn(response.data);
                 },
                 async getRecommendedCollections(limit) {
+                    const merged: FoliumSourceCollection[] = [];
+                    const seenIds = new Set<string>();
+                    const appendUnique = (items: FoliumSourceCollection[]) => {
+                        for (const item of items) {
+                            if (!item.id || seenIds.has(item.id)) continue;
+                            seenIds.add(item.id);
+                            merged.push(item);
+                        }
+                    };
+                    if (isAndroidNeteaseRuntime()) {
+                        const signedIn = typeof neteaseApi.hasAccountSession === 'function' && neteaseApi.hasAccountSession();
+                        if (!signedIn) return [];
+
+                        const [dailyResult, blocksResult] = await Promise.allSettled([
+                            typeof neteaseApi.getDailyRecommendedPlaylists === 'function'
+                                ? neteaseApi.getDailyRecommendedPlaylists()
+                                : Promise.resolve({ recommend: [] }),
+                            typeof neteaseApi.getHomeBlocks === 'function'
+                                ? neteaseApi.getHomeBlocks()
+                                : Promise.resolve({ data: { blocks: [] } }),
+                        ]);
+                        let authRefusal: NeteaseAnswer | null = null;
+                        let firstFailure: unknown = null;
+                        let succeededSources = 0;
+
+                        if (dailyResult.status === 'fulfilled') {
+                            if (isRefusedNeteaseAnswer(dailyResult.value)) {
+                                const code = Number(asAnswer(dailyResult.value).code);
+                                if ([301, 401, 403].includes(code)) authRefusal = dailyResult.value;
+                                else if (!firstFailure) firstFailure = neteaseAnswerError(dailyResult.value, 'the personal recommended playlists');
+                            } else {
+                                succeededSources++;
+                                appendUnique(collectionsIn(filterPersonalGeneratedRecommendResources(asAnswer(dailyResult.value).recommend)));
+                            }
+                        } else {
+                            if (!firstFailure) firstFailure = dailyResult.reason;
+                            console.warn('[NeteaseProvider] Personal radar resource request failed', errorFields(dailyResult.reason));
+                        }
+                        if (blocksResult.status === 'fulfilled') {
+                            if (isRefusedNeteaseAnswer(blocksResult.value)) {
+                                const code = Number(asAnswer(blocksResult.value).code);
+                                if ([301, 401, 403].includes(code)) authRefusal ??= blocksResult.value;
+                                else if (!firstFailure) firstFailure = neteaseAnswerError(blocksResult.value, 'the homepage radar playlists');
+                            } else {
+                                succeededSources++;
+                                appendUnique(collectionsIn(extractPersonalHomepageRadarPlaylists(blocksResult.value)));
+                            }
+                        } else {
+                            if (!firstFailure) firstFailure = blocksResult.reason;
+                            console.warn('[NeteaseProvider] Homepage MGC radar block request failed', errorFields(blocksResult.reason));
+                        }
+
+                        if (merged.length === 0) {
+                            if (authRefusal) throw neteaseAnswerError(authRefusal, 'the personal recommended playlists');
+                            if (succeededSources === 0 && firstFailure) {
+                                throw firstFailure instanceof Error
+                                    ? firstFailure
+                                    : neteaseError('unavailable', typeof firstFailure === 'string' ? firstFailure : 'Personal recommendations request failed', firstFailure);
+                            }
+                        }
+                        return merged.slice(0, limit);
+                    }
                     const response = await neteaseApi.getPersonalizedPlaylists(limit);
-                    return collectionsIn(response.result);
+                    if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the recommended playlists');
+                    appendUnique(collectionsIn(response.result));
+                    return merged.slice(0, limit);
                 },
                 async getHistoryEntries() {
                     const response = await neteaseApi.getDailyRecommendationHistoryDates();

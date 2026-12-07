@@ -1,0 +1,385 @@
+/* Android mobile and Samsung Galaxy Tab S8 Ultra adaptive layout, safe areas, and GPU-composited split-stage framing. */
+
+:root {
+    --folia-safe-top: max(env(safe-area-inset-top, 0px), var(--android-safe-top, 0px));
+    --folia-safe-right: max(env(safe-area-inset-right, 0px), var(--android-safe-right, 0px));
+    --folia-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px));
+    --folia-safe-left: max(env(safe-area-inset-left, 0px), var(--android-safe-left, 0px));
+}
+
+.android-scroll {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+}
+
+.android-chip-strip {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    touch-action: pan-x;
+}
+
+.android-chip-strip::-webkit-scrollbar {
+    display: none;
+}
+
+.android-touch-target {
+    min-width: 48px;
+    min-height: 48px;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* 书库左栏导航项：没有圆角方块底，图标与文字左对齐到同一条线；按下去只有一下很轻的反馈。 */
+.android-rail-item:active {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+/* 手机竖屏底部导航：选中项只有顶上一道线 + 高亮文字。 */
+.android-bottom-nav-item:active {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+@media (hover: hover) {
+    .android-card-cover {
+        transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .group:hover .android-card-cover {
+        transform: scale(1.03);
+    }
+}
+
+/* Split Stage framing: positions the visualizer cleanly in the right 58% viewport, keeping both centered and
+   left-aligned lyric styles 100% unclipped.
+   两种舞台之间的切换不再是瞬跳：左栏常驻挂载、靠 transform 滑进滑出（合成器动画），右边的歌词层改 left / width
+   并用同一条曲线过渡（只在切换舞台那 0.42 秒里重排，之后不再动）。过渡只挂在播放页在场时（data-android-player-hud），
+   离开播放页时属性被撤掉、几何立刻归位，不会在首页淡入的下面滑一下。 */
+html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] {
+    left: 42% !important;
+    width: 58% !important;
+}
+
+html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] {
+    inset: 0 !important;
+    width: 100% !important;
+}
+
+html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
+    /* 内联的 transition（墙后画面的模糊）只在首页用；播放页在场时以这条为准。 */
+    transition: left 420ms cubic-bezier(0.22, 1, 0.36, 1), width 420ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+/* 左栏：关着时整块滑出视口并收起（visibility 延后到滑完），开着时滑回原位。 */
+.android-split-panel {
+    visibility: hidden;
+    transform: translateX(-100%);
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 420ms;
+}
+
+.android-split-panel.is-on {
+    visibility: visible;
+    transform: none;
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
+}
+
+/* 全屏歌词的控件在切到全屏时挂上：淡入，别在左栏滑走的那一帧突然出现。 */
+.android-hud-in {
+    animation: android-hud-in 320ms ease-out both;
+}
+
+@keyframes android-hud-in {
+    from { opacity: 0; }
+}
+
+/* 进度条：填充与圆钮都落在 range 输入拇指真正映射到的位置（拇指 16px 宽，中心从 8px 走到 宽 - 8px），
+   手指按到哪里，圆钮就在哪里。 */
+.android-scrubber-fill {
+    width: calc(8px + (100% - 16px) * var(--android-scrubber-progress, 0));
+}
+
+.android-scrubber-thumb {
+    left: calc(8px + (100% - 16px) * var(--android-scrubber-progress, 0));
+    transform: translate(-50%, -50%);
+}
+
+/* Keep desktop floating controls & right panel handle strictly inert on Android player screens. */
+html[data-android-player-hud='active'] [data-testid='unified-panel-handle'],
+html[data-android-player-hud='active'] [data-testid='floating-player-controls'] {
+    display: none !important;
+    pointer-events: none !important;
+}
+
+/* Android touch, safe-area, and mobile GPU adaptation for the authentic upstream Lattice poster wall. */
+html[data-android-app='true'] .lattice-root::after {
+    display: none;
+}
+
+html[data-android-app='true'] .lattice-back {
+    top: calc(var(--folia-safe-top) + 14px);
+    left: calc(var(--folia-safe-left) + 16px);
+    width: 48px;
+    height: 48px;
+    background: rgb(14 14 18 / 86%);
+    border: 1px solid rgb(255 255 255 / 14%);
+    backdrop-filter: none;
+}
+
+html[data-android-app='true'] .lattice-root.is-daylight .lattice-back {
+    background: rgb(255 255 255 / 90%);
+    border-color: rgb(0 0 0 / 12%);
+}
+
+html[data-android-app='true'] .lattice-refresh {
+    left: calc(var(--folia-safe-left) + 74px);
+}
+
+html[data-android-app='true'] .lattice-tools {
+    --wall-tools-top-reserve: calc(var(--folia-safe-top) + 20px);
+    right: calc(var(--folia-safe-right) + 16px);
+    bottom: calc(var(--folia-safe-bottom) + 16px);
+}
+
+html[data-android-app='true'] .lattice-tools-panel {
+    background: rgb(14 14 18 / 94%);
+    backdrop-filter: none;
+}
+
+html[data-android-app='true'] .lattice-tools.is-daylight .lattice-tools-panel {
+    background: rgb(250 250 252 / 96%);
+}
+
+html[data-android-app='true'] .lattice-tools-action {
+    min-height: 44px;
+    font-size: 14px;
+}
+
+html[data-android-app='true'] .lattice-tools-quick-action {
+    height: 44px;
+}
+
+/* ---------- 墙面悬浮控件的空闲隐去 ----------
+   空闲时钟在 components/wall/useWallChromeIdle.ts：没有任何按下 / 移动 / 按键 / 滚轮过 3.5 秒后挂 is-idle，
+   任何一次输入都叫醒。左上角返回、右下角工具与定位、展开卡里的播放条都隐去；歌名与歌手留在卡片上。
+   面板开着时时钟不走（WallToolsSurface 传的 enabled），所以这里只需要管按钮本身。 */
+html[data-android-app='true'] .lattice-back {
+    transition: transform 200ms ease, background-color 200ms ease, opacity 260ms ease;
+}
+
+html[data-android-app='true'] .lattice-back.is-idle {
+    opacity: 0;
+    pointer-events: none;
+}
+
+html[data-android-app='true'] .lattice-tools.is-idle:not(.is-open) > :not(.lattice-tools-stack) {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* 触屏没有悬停：SlideActionButton（components/shared，不在 Android 样式里）落到「translate-x-1/2 opacity-60」那一档——
+   工具按钮整体右移半个身位（24px）伸出屏幕右缘、只剩 60% 不透明度，看上去了「跑到别处去了」。Android 下一律贴回
+   右下角整颗常驻（48dp 点按目标、不透明）。这两条都不在 @layer 里，优先于 Tailwind 的工具类，无需 !important。
+   Tailwind v4 把 translate-x-1/2 编译成独立的 `translate` 属性（不是 transform），所以要连 translate 一起归零。
+   滑动那条路（向左滑打开命令面板）照旧：按下时按钮自己走 drag 反馈，松开复位到这里的样式。 */
+html[data-android-app='true'] .lattice-tools > .relative {
+    /* 压缩器会把「translate: 0 + transform: none」并成一条 transform:none，translate 本身必须留着（Tailwind 的
+       translate-x-1/2 编译成独立的 translate 属性），所以这条用 !important 钉住。 */
+    translate: 0 0 !important;
+    transform: none;
+    opacity: 1;
+}
+
+/* bravais 的隐藏式返回键在触屏上被 WallBackButton.css 的 @media (hover: none) 常驻规则钉住（摸不到热区），
+   那条规则多一个类、特异性更高，会压过上面的 .lattice-back.is-idle。Android 下空闲照样隐去，
+   按一下屏幕（或任何输入）就回来。 */
+html[data-android-app='true'] .lattice-back.is-concealed.is-idle {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* 展开卡的播放条：Framer 把 opacity 写在行内（入场动画），隐去要压过它。 */
+html[data-android-app='true'] .lattice-poster-controls {
+    transition: opacity 260ms ease;
+}
+
+html[data-android-app='true'] .lattice-poster-controls.is-idle {
+    opacity: 0 !important;
+    pointer-events: none;
+}
+
+/* 定位钮（回到正在播放）：触屏没有悬停可等，Android 下一律整颗常驻、48dp 的点按目标，
+   不用毛玻璃（每颗模糊都是一层合成）。缩放归 Android 的 :active 那一下管（压过组件里的 group-hover / md:）。 */
+html[data-android-app='true'] [data-grid-locate] {
+    width: 48px;
+    height: 48px;
+    margin-right: 0;
+    translate: none;
+    opacity: 1;
+    backdrop-filter: none;
+    background: rgb(14 14 18 / 86%);
+}
+
+html[data-android-app='true'] .lattice-tools.is-daylight [data-grid-locate] {
+    background: rgb(255 255 255 / 92%);
+}
+
+/* ---------- Lattice 展开卡底部的播放条 ----------
+   上游的排法是：播放键贴左、↗ 贴右、中间空着一大段，进度条悬在离底 28px 的地方、右端还短 12px。
+   Android 下改成：进度条贴满卡片底边（整条通栏、方头），上面一行按钮居中成组——播放键是实心主按钮，
+   ↗ 是半透明的次按钮；点一下卡片展开其余几颗（上一首 / 下一首 / 循环 / 收藏）时整组仍居中。
+   触屏没有悬停，按钮一律是「按下去那一下」的反馈（:active），松手即退。 */
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-poster-controls {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    padding: 0 24px 0 28px;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome {
+    width: 100%;
+    gap: 14px;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome-transport {
+    justify-content: center;
+    gap: 10px;
+}
+
+/* 时间读数：收起时不让它占位（否则居中的只有播放键，↗ 被挤到右边）；展开时跟在下一首后面。 */
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome:not(.is-revealed) .lattice-chrome-time {
+    display: none;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome-time {
+    margin-left: 4px;
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+html[data-android-app='true'] .lattice-root .lattice-chrome button {
+    border: 0;
+    border-radius: 999px !important;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    transition: background-color 140ms ease, transform 140ms ease;
+}
+
+html[data-android-app='true'] .lattice-root .lattice-chrome button:active {
+    transform: scale(0.92);
+}
+
+html[data-android-app='true'] .lattice-root .lattice-chrome button.is-active {
+    background: color-mix(in srgb, currentColor 26%, transparent);
+}
+
+/* 播放键：实心的主按钮（图标用卡片底色反白）。 */
+html[data-android-app='true'] .lattice-root .lattice-chrome button.lattice-transport-button,
+html[data-android-app='true'] .lattice-root .lattice-chrome button.lattice-transport-button:active {
+    background: var(--lattice-poster-ink);
+    color: var(--lattice-poster-background);
+}
+
+html[data-android-app='true'] .lattice-root .lattice-chrome .lattice-secondary-action {
+    opacity: 1;
+}
+
+/* 进度条：通栏贴底。轨道的命中区整块放在卡片内（线的上方），不伸到卡片外。 */
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-progress {
+    margin: 0 -24px 0 -28px;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-progress > div > div {
+    height: 4px;
+}
+
+/* 圆钮跟着进度走（ProgressBar 里那颗默认不可见的拇指）：触摸拖动时看得见手指按在哪。
+   它的载体默认与轨道等宽，圆钮中心会从 0 走到轨道宽；收窄 14px 再把圆钮往右挪半个身位，
+   中心就从 7px 走到「轨道宽 - 7px」，与 range 输入的拇指映射一致，圆钮在两端都完整留在卡内。 */
+html[data-android-app='true'] .lattice-progress [data-folium-part='progress.track'] > div:has(> [data-folium-part='progress.thumb']) {
+    right: 14px;
+}
+
+html[data-android-app='true'] .lattice-progress [data-folium-part='progress.thumb'] {
+    width: 14px;
+    height: 14px;
+    margin-left: 7px;
+    opacity: 1;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-progress input[type='range'] {
+    top: 50%;
+    height: 48px;
+    transform: translateY(-100%);
+}
+
+@media (min-width: 641px) {
+    /* Compensate for Lattice's 0.64-0.76 tablet camera scale so on-card controls remain >=48dp touch targets. */
+    html[data-android-app='true'] .lattice-chrome {
+        width: min(100%, 540px);
+    }
+
+    html[data-android-app='true'] .lattice-chrome-transport {
+        min-height: 60px;
+    }
+
+    html[data-android-app='true'] .lattice-chrome button {
+        width: 60px;
+        height: 60px;
+    }
+
+    html[data-android-app='true'] .lattice-chrome button svg {
+        width: 24px;
+        height: 24px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded .lattice-poster-copy {
+        bottom: 136px;
+    }
+}
+
+@media (max-width: 640px) {
+    /* 手机：展开卡在 0.52 的相机尺度下约 420px 宽，按钮收到 52px 才排得下整组；时间读数让位给按钮。 */
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-poster-controls {
+        padding: 0 18px 0 20px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome {
+        gap: 12px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome-transport {
+        min-height: 52px;
+        gap: 6px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome button {
+        width: 52px;
+        height: 52px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome button svg {
+        width: 22px;
+        height: 22px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-chrome-time {
+        display: none;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .lattice-progress {
+        margin: 0 -18px 0 -20px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded .lattice-poster-copy {
+        bottom: 124px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-android-stage] [data-testid='player-visual-surface'],
+    .android-split-panel,
+    .android-hud-in {
+        transition: none;
+        animation: none;
+    }
+}
+

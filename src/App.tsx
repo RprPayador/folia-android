@@ -118,6 +118,12 @@ import { useLocalLibraryAutoScan } from './hooks/useLocalLibraryAutoScan';
 import { useElectronVideoExportController } from './hooks/useElectronVideoExportController';
 import { useElectronWindowPlaybackHandoff } from './components/app/playback/restore/useElectronWindowPlaybackHandoff';
 import { useMediaSessionBridge } from './hooks/useMediaSessionBridge';
+import { useAndroidNativeBridge } from './hooks/useAndroidNativeBridge';
+import { isAndroidApp } from './utils/androidRuntime';
+import { useAndroidUiStore } from './components/android/androidUiStore';
+import { closeLoginWindow, useLoginWindowStore } from './components/login/loginWindowStore';
+
+const AndroidPlayerOverlay = lazy(() => import('./components/android/AndroidPlayerOverlay'));
 import { usePlayerChromeAutoHide } from './hooks/usePlayerChromeAutoHide';
 import { useMacWallpaperHitRegions } from './hooks/useMacWallpaperHitRegions';
 import { useIdleCursorHide } from './hooks/useIdleCursorHide';
@@ -1435,6 +1441,40 @@ export default function App() {
         isNowPlayingControlDisabledRef,
     };
     useMediaSessionBridge(mediaSessionOptions);
+    // Android Capacitor container: syncs Foreground MediaPlaybackService, lockscreen controls, safe areas, and back presses.
+    useAndroidNativeBridge({
+        currentSong: displaySong,
+        cachedCoverUrl: displayCoverUrl ?? cachedCoverUrl,
+        playerState: displayPlayerState,
+        duration: displayDuration,
+        currentTime,
+        unknownArtistLabel: t('player.unknownArtist'),
+        currentView,
+        isDaylight,
+        onNavigateHome: navigateToHome,
+        onNavigateBackFromLattice: navigateBackFromLattice,
+        onCloseOverlay: () => {
+            if (useLoginWindowStore.getState().isOpen) {
+                closeLoginWindow();
+                return true;
+            }
+            if (useSettingsModalStore.getState().settingsModalState.isOpen) {
+                useSettingsModalStore.getState().closeSettings();
+                return true;
+            }
+            return useAndroidUiStore.getState().closeTopOverlay(currentView);
+        },
+        onPlay: () => mediaSessionPlayRef.current(),
+        onPause: () => mediaSessionPauseRef.current(),
+        onPrev: () => mediaSessionPrevRef.current(),
+        onNext: () => mediaSessionNextRef.current(),
+        onSeek: timeSec => {
+            if (audioRef.current) {
+                audioRef.current.currentTime = timeSec;
+                currentTime.set(timeSec);
+            }
+        },
+    });
     // Linux: on the HiFi route the system media controls come from main's MPRIS, fed the same.
     useHifiMpris(mediaSessionOptions);
     useHifiMediaSessionKeepAlive();
@@ -2429,13 +2469,15 @@ export default function App() {
     // 首页一被面板盖住 / 离开就立即重挂；设置弹窗盖着时首页仍显示在遮罩下面，不重挂。App 只认报告，不认识 suite。
     const libraryOccludesPlayer = useLibraryPlayerOcclusionStore(selectLibraryOccludesPlayer);
     const hasLibraryOcclusionSettled = useLibraryOcclusionSettled(shouldRevealHomeSurface && libraryOccludesPlayer);
-    const shouldMountVisualizer = shouldMountPlayerVisualizer({
+    const androidUseClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
+    const androidHomeOccludesPlayer = isAndroidApp() && !androidUseClassicGrid && currentView === 'home';
+    const shouldMountVisualizer = !androidHomeOccludesPlayer && shouldMountPlayerVisualizer({
         currentView,
         // Around a wall, the visualizer is taken down and put back by wallLayer.ts's rule.
         hasLatticeExited: visualizerAroundWall.isUp,
         shouldRevealHomeSurface,
-        libraryOccludesPlayer,
-        hasLibraryOcclusionSettled,
+        libraryOccludesPlayer: libraryOccludesPlayer || androidHomeOccludesPlayer,
+        hasLibraryOcclusionSettled: hasLibraryOcclusionSettled || androidHomeOccludesPlayer,
         handoffKeepsVisualizer: wallHandoff.keepsVisualizer,
     });
     // 首页墙透出来的 visualizer 加模糊（bravais「墙后的画面」，stage 报告；只在首页墙露着时）。
@@ -2915,10 +2957,39 @@ export default function App() {
 
             {/* 思索教程。常驻的只有悬停探测和提示胶囊；教程层自己走 React.lazy，
                 animejs 不进 bootstrap chunk。 */}
-            <PonderHost theme={theme} isDaylight={isDaylight} />
+            {!isAndroidApp() && <PonderHost theme={theme} isDaylight={isDaylight} />}
 
-            {currentView === 'player' && !(isLyricMatchOpen && isLocalPlaybackSong(currentSong)) && (
+            {!isAndroidApp() && currentView === 'player' && !(isLyricMatchOpen && isLocalPlaybackSong(currentSong)) && (
                 <PlayerPanel model={playerPanelModel} />
+            )}
+
+            {isAndroidApp() && currentView === 'player' && (
+                <Suspense fallback={null}>
+                    <AndroidPlayerOverlay
+                        currentSong={playerPanelModel.panelProps.playback.currentSong}
+                        coverUrl={playerPanelModel.panelProps.playback.coverUrl}
+                        playerState={playerPanelModel.panelProps.playback.playerState}
+                        currentTime={currentTime}
+                        duration={displayDuration}
+                        loopMode={playerPanelModel.panelProps.playback.loopMode}
+                        isLiked={playerPanelModel.panelProps.playback.isLiked}
+                        visualizerMode={playerPanelModel.panelProps.playback.visualizerMode}
+                        audioQuality={playerPanelModel.panelProps.account.audioQuality}
+                        playQueue={playerPanelModel.panelProps.queue.playQueue}
+                        onBack={playerPanelModel.panelProps.playback.onNavigateHome}
+                        onTogglePlay={playerPanelModel.panelProps.playback.onTogglePlay}
+                        onPrevTrack={playerPanelModel.panelProps.playback.onPrevTrack}
+                        onNextTrack={playerPanelModel.panelProps.playback.onNextTrack}
+                        onSeek={seekMainAudio}
+                        onToggleLoop={playerPanelModel.panelProps.playback.onToggleLoop}
+                        onToggleLike={playerPanelModel.panelProps.playback.onLike}
+                        onVisualizerModeChange={playerPanelModel.panelProps.playback.onVisualizerModeChange}
+                        onAudioQualityChange={playerPanelModel.panelProps.account.onAudioQualityChange}
+                        onPlaySong={playerPanelModel.panelProps.queue.onPlaySong}
+                        onOpenLattice={() => navigateToLattice()}
+                        onOpenSettings={playerPanelModel.panelProps.playback.onOpenSettings}
+                    />
+                </Suspense>
             )}
 
             <ThemeQuickEditorHost onSaveAiTheme={saveEditedAiDualTheme} onSaveCustomTheme={saveCustomDualTheme} />
@@ -2935,12 +3006,14 @@ export default function App() {
             />
 
             {/* 速记簿：左缘的把手与滑出的抽屉，非模态，三个视图里都在；播放页隐藏 UI 时把手跟着藏起来。 */}
-            <ScratchpadHost
-                isDaylight={isDaylight}
-                playback={scratchpadPlayback}
-                queue={scratchpadQueue}
-                isHandleHidden={currentView === 'player' && isPlayerChromeHidden}
-            />
+            {!isAndroidApp() && (
+                <ScratchpadHost
+                    isDaylight={isDaylight}
+                    playback={scratchpadPlayback}
+                    queue={scratchpadQueue}
+                    isHandleHidden={currentView === 'player' && isPlayerChromeHidden}
+                />
+            )}
 
             {/* 胶囊槽位「记下这个时刻」弹出的小框：全局一份，钉在点下的那个按钮上方。 */}
             <SongNotePinHost />
@@ -2979,12 +3052,12 @@ export default function App() {
             <LoginHost account={accountController} />
             {signOutDialog}
             <ReleaseNotesDialog
-                isOpen={startupExperience.isReleaseNotesOpen}
+                isOpen={!isAndroidApp() && startupExperience.isReleaseNotesOpen}
                 isDaylight={isDaylight}
                 onClose={startupExperience.closeReleaseNotes}
             />
-            <UserGuideModal theme={theme} />
-            <PlaybackEntryViewPrompt theme={theme} />
+            {!isAndroidApp() && <UserGuideModal theme={theme} />}
+            {!isAndroidApp() && <PlaybackEntryViewPrompt theme={theme} />}
             <LocalFolderAccessPrompt theme={theme} />
             {/* With 自动 AI 分词 on, segments a song that has no saved split by itself (issue #960). */}
             <AutoLyricSegmentationHost visualizerMode={visualizerMode} isLyricsLoading={isLyricsLoading} save={lyricSegmentationActions.save} />

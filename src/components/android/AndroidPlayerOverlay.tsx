@@ -1,0 +1,729 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { MotionValue } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
+import {
+    ChevronLeft,
+    Columns2,
+    Disc3,
+    Heart,
+    LayoutGrid,
+    ListMusic,
+    Maximize2,
+    Pause,
+    Play,
+    Repeat,
+    Repeat1,
+    Settings,
+    SkipBack,
+    SkipForward,
+    SlidersHorizontal,
+    Sparkles,
+    Sun,
+    X,
+} from 'lucide-react';
+import { PlayerState, type SongResult, type VisualizerMode } from '../../types';
+import type { AudioQualityPreference } from '../../types/onlineMusic';
+import { VISUALIZER_REGISTRY, getVisualizerModeLabel } from '../visualizer/registry';
+import { getSizedCoverUrl } from '../../utils/coverUrl';
+import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
+import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
+import { getAndroidNativePlugin } from '../../utils/androidRuntime';
+import { useWallChromeIdle } from '../wall/useWallChromeIdle';
+import { useAndroidUiStore } from './androidUiStore';
+import { useAndroidViewport } from './useAndroidViewport';
+import './android.css';
+
+// Touch-first Android Player HUD: fullscreen lyrics by default on phones/portrait, toggleable Split Stage on tablet landscape.
+// 两种舞台的控件都由同一个空闲时钟管（useWallChromeIdle）：播放中且没有面板开着时，空闲 3.5 秒后整层控件隐去，
+// 分屏与全屏一样；暂停或面板开着时常显。曲目信息（封面小卡 + 歌名）在全屏里是角落里的常驻小卡，不跟着隐去。
+// 分屏的左栏常驻挂载、靠 transform 滑进滑出（合成器动画），右边的歌词层改几何（left / width）用同一时长过渡，
+// 所以两种舞台之间不再瞬跳。
+
+export interface AndroidPlayerOverlayProps {
+    currentSong: SongResult | null;
+    coverUrl: string | null;
+    playerState: PlayerState;
+    currentTime: MotionValue<number>;
+    duration: number;
+    loopMode: 'off' | 'all' | 'one';
+    isLiked: boolean;
+    visualizerMode: VisualizerMode;
+    audioQuality: AudioQualityPreference;
+    playQueue: SongResult[];
+    onBack: () => void;
+    onTogglePlay: () => void;
+    onPrevTrack: () => void;
+    onNextTrack: () => void;
+    onSeek: (timeSec: number) => void;
+    onToggleLoop: () => void;
+    onToggleLike: () => void;
+    onVisualizerModeChange: (mode: VisualizerMode) => void;
+    onAudioQualityChange: (quality: AudioQualityPreference) => void;
+    onPlaySong: (song: SongResult, queue: SongResult[]) => void;
+    onOpenLattice?: () => void;
+    onOpenSettings?: () => void;
+}
+
+// 音质档位的文案用 account.quality*（语言文件里现成的一组，AccountTab 用的也是它，四种语言齐全）。
+// 原来写的 settings.audioQuality* 在语言文件里不存在，屏幕上显示的是键名本身（settings.audioQualityHigh）。
+const QUALITY_OPTIONS: ReadonlyArray<{ id: AudioQualityPreference; labelKey: string }> = [
+    { id: 'standard', labelKey: 'account.qualityStandard' },
+    { id: 'high', labelKey: 'account.qualityExhigh' },
+    { id: 'ultra', labelKey: 'account.qualityUltra' },
+    { id: 'lossless', labelKey: 'account.qualityLossless' },
+    { id: 'hires', labelKey: 'account.qualityHires' },
+];
+
+/** DOM-driven lyric styles that run comfortably at 60fps with minimal GPU/thermal load on mobile devices. */
+const LIGHTWEIGHT_VISUALIZER_MODES = new Set<string>([
+    'monet',
+    'classic',
+    'cadenza',
+    'partita',
+    'cappella',
+    'still',
+    'fume',
+]);
+
+const formatClock = (seconds: number): string => {
+    if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+    const whole = Math.floor(seconds);
+    const min = Math.floor(whole / 60);
+    const sec = whole % 60;
+    return `${min}:${String(sec).padStart(2, '0')}`;
+};
+
+/** 控件隐去的过渡类：显示时立刻接上，隐藏时淡出并停止接指针。 */
+const hudFade = (visible: boolean) => (visible
+    ? 'pointer-events-auto opacity-100'
+    : 'pointer-events-none opacity-0');
+
+export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
+    currentSong,
+    coverUrl,
+    playerState,
+    currentTime,
+    duration,
+    loopMode,
+    isLiked,
+    visualizerMode,
+    audioQuality,
+    playQueue,
+    onBack,
+    onTogglePlay,
+    onPrevTrack,
+    onNextTrack,
+    onSeek,
+    onToggleLoop,
+    onToggleLike,
+    onVisualizerModeChange,
+    onAudioQualityChange,
+    onPlaySong,
+    onOpenLattice,
+    onOpenSettings,
+}) => {
+    const { t } = useTranslation();
+    const viewport = useAndroidViewport();
+
+    const stageStyle = useAndroidUiStore(state => state.stageStyle);
+    const toggleStageStyle = useAndroidUiStore(state => state.toggleStageStyle);
+    const isQueueSheetOpen = useAndroidUiStore(state => state.isQueueSheetOpen);
+    const setQueueSheetOpen = useAndroidUiStore(state => state.setQueueSheetOpen);
+    const isStylePickerOpen = useAndroidUiStore(state => state.isStylePickerOpen);
+    const setStylePickerOpen = useAndroidUiStore(state => state.setStylePickerOpen);
+    const isQualityPickerOpen = useAndroidUiStore(state => state.isQualityPickerOpen);
+    const setQualityPickerOpen = useAndroidUiStore(state => state.setQualityPickerOpen);
+    const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
+    const setKeepScreenOn = useAndroidUiStore(state => state.setKeepScreenOn);
+
+    const [displaySec, setDisplaySec] = useState(() => currentTime.get());
+    const [scrubbingSec, setScrubbingSec] = useState<number | null>(null);
+    const lastClockSyncRef = useRef(0);
+
+    const isPlaying = playerState === PlayerState.PLAYING;
+    // Split Stage is offered on tablet landscape (default) and optional on wide landscape; phones & portrait default to Fullscreen Lyrics.
+    const canSplitLandscape = viewport.isLandscape && viewport.width >= 900;
+    const isSplitLandscape = canSplitLandscape && (stageStyle === 'split' || (stageStyle === 'auto' && viewport.profile === 'tablet-landscape'));
+
+    // Sync HTML attributes driving the Split Stage framing and hiding desktop chrome.
+    useEffect(() => {
+        const root = document.documentElement;
+        root.setAttribute('data-android-stage', isSplitLandscape ? 'split-landscape' : 'fullscreen');
+        root.setAttribute('data-android-player-hud', 'active');
+        return () => {
+            root.removeAttribute('data-android-stage');
+            root.removeAttribute('data-android-player-hud');
+        };
+    }, [isSplitLandscape]);
+
+    // Sync optional Keep-Screen-On wake flag to native Android window.
+    useEffect(() => {
+        const plugin = getAndroidNativePlugin();
+        if (!plugin) return undefined;
+        void plugin.setKeepScreenOn({ enabled: keepScreenOn }).catch(() => undefined);
+        return () => {
+            void plugin.setKeepScreenOn({ enabled: false }).catch(() => undefined);
+        };
+    }, [keepScreenOn]);
+
+    // Throttle progress bar clock reads to ~4Hz so slider stays smooth without per-frame React churn.
+    useEffect(() => {
+        setDisplaySec(currentTime.get());
+        return currentTime.on('change', next => {
+            const now = performance.now();
+            if (now - lastClockSyncRef.current >= 250) {
+                lastClockSyncRef.current = now;
+                setDisplaySec(next);
+            }
+        });
+    }, [currentTime]);
+
+    // Auto-hide every control after 3.5s without any pointer/key/wheel activity while playing; paused or with a sheet
+    // open they stay. Any press, move or key wakes them (the hook listens on window), so a tap on the stage is enough.
+    const anySheetOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen;
+    const hudIdle = useWallChromeIdle(isPlaying && !anySheetOpen);
+    const hudVisible = !hudIdle;
+
+    const rawArtwork = coverUrl || (currentSong ? getSongCoverUrl(currentSong) : '') || '';
+    const largeArtwork = rawArtwork ? getSizedCoverUrl(rawArtwork, 1000) : '';
+    const smallArtwork = rawArtwork ? getSizedCoverUrl(rawArtwork, 160) : '';
+    const artistLabel = currentSong ? (getSongArtistLabel(currentSong) || t('player.unknownArtist')) : '';
+    const albumLabel = currentSong ? getSongAlbumLabel(currentSong) : '';
+    const safeDuration = Number.isFinite(duration) && duration > 0
+        ? duration
+        : Math.max(0, (currentSong?.durationMs ?? 0) / 1000);
+    const activeTimeSec = scrubbingSec ?? displaySec;
+    const progressPercent = safeDuration > 0 ? Math.min(100, Math.max(0, (activeTimeSec / safeDuration) * 100)) : 0;
+
+    const currentSongKey = currentSong ? getPlaybackSongKey(currentSong) : null;
+    const { lightweightStyles, visualEngineStyles } = useMemo(() => {
+        const all = VISUALIZER_REGISTRY.map(entry => ({
+            mode: entry.mode,
+            label: getVisualizerModeLabel(entry.mode, t),
+        }));
+        return {
+            lightweightStyles: all.filter(item => LIGHTWEIGHT_VISUALIZER_MODES.has(item.mode)),
+            visualEngineStyles: all.filter(item => !LIGHTWEIGHT_VISUALIZER_MODES.has(item.mode)),
+        };
+    }, [t]);
+
+    const commitSeek = (value: number) => {
+        setScrubbingSec(null);
+        if (Number.isFinite(value)) {
+            onSeek(Math.max(0, Math.min(safeDuration || value, value)));
+        }
+    };
+
+    // Elapsed — thin track — remaining on one row; the thumb's own position is drawn at the exact value the
+    // invisible range input maps to (see .android-scrubber in android.css), so what is touched is what moves.
+    const renderScrubber = () => (
+        <div className="flex w-full items-center gap-2.5">
+            <span className="w-9 shrink-0 text-right text-[11px] font-medium tabular-nums text-white/70">
+                {formatClock(activeTimeSec)}
+            </span>
+            <div
+                className="android-scrubber relative flex h-11 min-w-0 flex-1 items-center"
+                style={{ '--android-scrubber-progress': `${progressPercent / 100}` } as React.CSSProperties}
+            >
+                <div className="h-1 w-full overflow-hidden rounded-full bg-white/25">
+                    <div className="android-scrubber-fill h-full rounded-full bg-white" />
+                </div>
+                <span
+                    aria-hidden="true"
+                    className="android-scrubber-thumb pointer-events-none absolute top-1/2 h-3.5 w-3.5 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.45)]"
+                />
+                <input
+                    type="range"
+                    min={0}
+                    max={Math.max(1, safeDuration)}
+                    step={0.5}
+                    value={Math.min(safeDuration, activeTimeSec)}
+                    aria-label={t('android.actions.seekProgress')}
+                    onChange={event => {
+                        const val = Number(event.target.value);
+                        setScrubbingSec(val);
+                    }}
+                    onPointerUp={event => commitSeek(Number((event.target as HTMLInputElement).value))}
+                    onPointerCancel={event => commitSeek(Number((event.target as HTMLInputElement).value))}
+                    onKeyUp={event => {
+                        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End') {
+                            commitSeek(Number((event.target as HTMLInputElement).value));
+                        }
+                    }}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+            </div>
+            <span className="w-9 shrink-0 text-[11px] font-medium tabular-nums text-white/70">
+                {formatClock(safeDuration)}
+            </span>
+        </div>
+    );
+
+    const renderTransportRow = (largeTablet = false) => (
+        <div className="flex w-full items-center justify-between gap-2">
+            <button
+                type="button"
+                onClick={onToggleLoop}
+                aria-label={t('android.actions.loopMode')}
+                className={`android-touch-target flex items-center justify-center rounded-full transition-colors active:scale-90 ${
+                    loopMode === 'off' ? 'text-white/50' : 'text-white'
+                }`}
+            >
+                {loopMode === 'one' ? <Repeat1 size={21} /> : <Repeat size={21} />}
+            </button>
+
+            <button
+                type="button"
+                onClick={onPrevTrack}
+                aria-label={t('android.actions.previous')}
+                className="flex h-14 w-14 items-center justify-center rounded-full text-white/90 transition-transform active:scale-90"
+            >
+                <SkipBack size={largeTablet ? 27 : 25} fill="currentColor" />
+            </button>
+
+            <button
+                type="button"
+                onClick={onTogglePlay}
+                data-testid="android-player-toggle-play"
+                aria-label={isPlaying ? t('android.meta.paused') : t('android.meta.nowPlaying')}
+                className={`flex items-center justify-center rounded-full bg-white text-zinc-950 shadow-[0_10px_28px_rgba(0,0,0,0.35)] transition-transform active:scale-95 ${
+                    largeTablet ? 'h-[68px] w-[68px]' : 'h-16 w-16'
+                }`}
+            >
+                {isPlaying
+                    ? <Pause size={largeTablet ? 27 : 26} fill="currentColor" />
+                    : <Play size={largeTablet ? 27 : 26} fill="currentColor" className="translate-x-0.5" />}
+            </button>
+
+            <button
+                type="button"
+                onClick={onNextTrack}
+                aria-label={t('android.actions.next')}
+                className="flex h-14 w-14 items-center justify-center rounded-full text-white/90 transition-transform active:scale-90"
+            >
+                <SkipForward size={largeTablet ? 27 : 25} fill="currentColor" />
+            </button>
+
+            <button
+                type="button"
+                onClick={onToggleLike}
+                aria-label={t('player.like')}
+                className={`android-touch-target flex items-center justify-center rounded-full transition-transform active:scale-90 ${
+                    isLiked ? 'text-rose-400' : 'text-white/50'
+                }`}
+            >
+                <Heart size={21} fill={isLiked ? 'currentColor' : 'none'} />
+            </button>
+        </div>
+    );
+
+    const renderActionChips = (allowWrap = false) => (
+        <div
+            className={
+                allowWrap
+                    ? 'flex w-full flex-wrap items-center justify-center gap-2'
+                    : 'android-chip-strip mx-auto flex w-fit max-w-full flex-nowrap items-center justify-start gap-2 overflow-x-auto'
+            }
+        >
+            {onOpenLattice && (
+                <button
+                    type="button"
+                    onClick={onOpenLattice}
+                    data-testid="android-player-lattice-btn"
+                    className="inline-flex h-10 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-medium text-white/90 active:scale-95 active:bg-white/20"
+                >
+                    <LayoutGrid size={15} />
+                    <span>{t('home.lattice')}</span>
+                </button>
+            )}
+
+            {canSplitLandscape && (
+                <button
+                    type="button"
+                    onClick={() => toggleStageStyle(isSplitLandscape)}
+                    data-testid="android-stage-mode-toggle"
+                    className="inline-flex h-10 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-medium text-white/90 active:scale-95 active:bg-white/20"
+                >
+                    {isSplitLandscape ? <Maximize2 size={15} /> : <Columns2 size={15} />}
+                    <span>{isSplitLandscape ? t('android.actions.fullscreenLyrics') : t('android.actions.splitStage')}</span>
+                </button>
+            )}
+
+            <button
+                type="button"
+                onClick={() => setStylePickerOpen(true)}
+                data-testid="android-lyric-style-btn"
+                className="inline-flex h-10 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-medium text-white/90 active:scale-95 active:bg-white/20"
+            >
+                <Sparkles size={15} />
+                <span>{t('android.actions.lyricStyle')}</span>
+            </button>
+
+            <button
+                type="button"
+                onClick={() => setQualityPickerOpen(true)}
+                data-testid="android-quality-btn"
+                className="inline-flex h-10 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-medium text-white/90 active:scale-95 active:bg-white/20"
+            >
+                <SlidersHorizontal size={15} />
+                <span>{t('android.actions.quality')}</span>
+            </button>
+
+            <button
+                type="button"
+                onClick={() => setQueueSheetOpen(true)}
+                data-testid="android-queue-btn"
+                className="inline-flex h-10 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-medium text-white/90 active:scale-95 active:bg-white/20"
+            >
+                <ListMusic size={15} />
+                <span>{t('android.actions.queue')}</span>
+            </button>
+
+            <button
+                type="button"
+                onClick={() => setKeepScreenOn(!keepScreenOn)}
+                className={`inline-flex h-10 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium active:scale-95 ${
+                    keepScreenOn
+                        ? 'bg-amber-400/20 text-amber-100'
+                        : 'bg-white/10 text-white/90 active:bg-white/20'
+                }`}
+            >
+                <Sun size={15} />
+                <span>{t('android.actions.keepScreenOn')}</span>
+            </button>
+        </div>
+    );
+
+    const renderStyleGroup = (title: string, styles: ReadonlyArray<{ mode: VisualizerMode; label: string }>) => (
+        <div className="space-y-2">
+            <div className="text-xs font-semibold tracking-wide text-white/60">{title}</div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                {styles.map(style => {
+                    const active = style.mode === visualizerMode;
+                    return (
+                        <button
+                            key={style.mode}
+                            type="button"
+                            onClick={() => {
+                                onVisualizerModeChange(style.mode);
+                                setStylePickerOpen(false);
+                            }}
+                            className={`android-touch-target rounded-2xl border px-3 py-2.5 text-sm font-medium transition-colors ${
+                                active
+                                    ? 'border-white bg-white text-zinc-950 font-semibold'
+                                    : 'border-white/12 bg-white/6 text-white/85'
+                            }`}
+                        >
+                            {style.label}
+                        </button>
+                    );
+                })}
+            </div>
+        </div>
+    );
+
+    return (
+        <div className="pointer-events-none fixed inset-0 z-[75] text-white" data-testid="android-player-overlay">
+            {/* Fullscreen Lyrics HUD (default on phone portrait/landscape & tablet portrait). Mounted only while it is the
+                stage, so its controls are the only ones on screen; it fades in where the split panel has slid away. */}
+            {!isSplitLandscape && (
+                <>
+                    <header
+                        className="android-hud-in pointer-events-none fixed inset-x-0 top-0 z-10 flex items-center gap-2 px-4 pb-6"
+                        style={{
+                            paddingTop: 'calc(var(--folia-safe-top) + 10px)',
+                            paddingLeft: 'calc(var(--folia-safe-left) + 16px)',
+                            paddingRight: 'calc(var(--folia-safe-right) + 16px)',
+                        }}
+                    >
+                        <div
+                            aria-hidden="true"
+                            className={`pointer-events-none fixed inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 via-black/25 to-transparent transition-opacity duration-300 ${
+                                hudVisible ? 'opacity-100' : 'opacity-0'
+                            }`}
+                        />
+                        <button
+                            type="button"
+                            onClick={onBack}
+                            data-testid="android-player-back"
+                            aria-label={t('android.actions.backToLibrary')}
+                            className={`android-touch-target relative z-10 inline-flex items-center justify-center rounded-full bg-black/45 text-white transition-opacity duration-300 active:scale-95 ${hudFade(hudVisible)}`}
+                        >
+                            <ChevronLeft size={22} />
+                        </button>
+
+                        {/* 曲目信息小卡：封面 + 歌名 + 歌手，缩在左上角，控件隐去后它留着（不抢歌词）。 */}
+                        <div className="pointer-events-auto relative z-10 flex min-w-0 max-w-[62%] items-center gap-2.5 rounded-full bg-black/35 py-1 pl-1 pr-3.5">
+                            <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full bg-white/10">
+                                {smallArtwork ? (
+                                    <img src={smallArtwork} alt="" className="h-full w-full object-cover" />
+                                ) : (
+                                    <div className="flex h-full w-full items-center justify-center opacity-60">
+                                        <Disc3 size={18} />
+                                    </div>
+                                )}
+                            </div>
+                            <div className="min-w-0">
+                                <div className="truncate text-[13px] font-semibold leading-tight">{currentSong?.name ?? ''}</div>
+                                <div className="truncate text-[11px] leading-tight text-white/65">{artistLabel}</div>
+                            </div>
+                        </div>
+
+                        <span className="flex-1" />
+
+                        {onOpenSettings && (
+                            <button
+                                type="button"
+                                onClick={onOpenSettings}
+                                aria-label={t('android.actions.settings')}
+                                className={`android-touch-target relative z-10 flex items-center justify-center rounded-full bg-black/45 text-white transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                            >
+                                <Settings size={20} />
+                            </button>
+                        )}
+                    </header>
+
+                    <footer
+                        className={`android-hud-in fixed inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/80 via-black/45 to-transparent px-4 pt-10 transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                        style={{
+                            paddingBottom: 'calc(var(--folia-safe-bottom) + 12px)',
+                            paddingLeft: 'calc(var(--folia-safe-left) + 16px)',
+                            paddingRight: 'calc(var(--folia-safe-right) + 16px)',
+                        }}
+                    >
+                        <div className="mx-auto max-w-2xl space-y-1.5">
+                            {renderScrubber()}
+                            {renderTransportRow(false)}
+                            <div className="pt-1">{renderActionChips()}</div>
+                        </div>
+                    </footer>
+                </>
+            )}
+
+            {/* Split Stage — Tablet Landscape Left 42% panel. Always mounted: it slides in and out on the compositor
+                (transform), in step with the lyric surface's own geometry transition. The artwork itself, blurred and
+                darkened, is the panel's ground, so the two halves read as one picture instead of a black slab. */}
+            <aside
+                data-testid="android-split-stage-left"
+                inert={!isSplitLandscape}
+                className={`android-split-panel fixed inset-y-0 left-0 z-10 flex w-[42%] flex-col justify-between overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}`}
+                style={{
+                    paddingTop: 'calc(var(--folia-safe-top) + 16px)',
+                    paddingBottom: 'calc(var(--folia-safe-bottom) + 20px)',
+                    paddingLeft: 'calc(var(--folia-safe-left) + 24px)',
+                }}
+            >
+                {largeArtwork && (
+                    <img
+                        aria-hidden="true"
+                        src={largeArtwork}
+                        alt=""
+                        className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-2xl saturate-150"
+                    />
+                )}
+                <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/60 via-black/50 to-black/75"
+                />
+
+                <div className={`relative z-10 flex items-center justify-between gap-2 transition-opacity duration-300 ${hudFade(hudVisible)}`}>
+                    <button
+                        type="button"
+                        onClick={onBack}
+                        data-testid="android-player-back"
+                        className="android-touch-target inline-flex items-center gap-1.5 rounded-full bg-black/35 px-4 text-sm font-medium text-white active:scale-95"
+                    >
+                        <ChevronLeft size={20} />
+                        <span>{t('android.actions.backToLibrary')}</span>
+                    </button>
+                    {onOpenSettings && (
+                        <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            aria-label={t('android.actions.settings')}
+                            className="android-touch-target flex items-center justify-center rounded-full bg-black/35 text-white/90"
+                        >
+                            <Settings size={20} />
+                        </button>
+                    )}
+                </div>
+
+                <div className="relative z-10 my-auto flex flex-col items-center py-3">
+                    <div className="relative aspect-square w-full max-w-[290px]">
+                        <div className="relative h-full w-full overflow-hidden rounded-[28px] border border-white/15 bg-zinc-900 shadow-[0_24px_64px_rgba(0,0,0,0.6)]">
+                            {largeArtwork ? (
+                                <img
+                                    src={largeArtwork}
+                                    alt={currentSong?.name ?? ''}
+                                    className="h-full w-full object-cover"
+                                />
+                            ) : (
+                                <div className="flex h-full w-full items-center justify-center opacity-35">
+                                    <Disc3 size={64} />
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="mt-5 w-full max-w-[360px] text-center">
+                        <h2 className="truncate text-xl font-bold tracking-tight sm:text-2xl">
+                            {currentSong?.name ?? 'Folia'}
+                        </h2>
+                        <p className="mt-1 truncate text-sm text-white/75 sm:text-[15px]">
+                            {artistLabel}{albumLabel ? ` · ${albumLabel}` : ''}
+                        </p>
+                    </div>
+                </div>
+
+                <div className={`relative z-10 mx-auto w-full max-w-[520px] space-y-2 transition-opacity duration-300 ${hudFade(hudVisible)}`}>
+                    <div className="mx-auto w-full max-w-[400px] space-y-1">
+                        {renderScrubber()}
+                        {renderTransportRow(true)}
+                    </div>
+                    {renderActionChips(true)}
+                </div>
+            </aside>
+
+            {/* Lyric Style Quick-Switcher Sheet grouped by Mobile GPU Cost */}
+            {isStylePickerOpen && (
+                <div
+                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+                    onClick={() => setStylePickerOpen(false)}
+                >
+                    <div
+                        className="max-h-[78vh] w-full max-w-lg overflow-hidden rounded-t-3xl border border-white/12 bg-[#121218] p-5 shadow-2xl sm:rounded-3xl"
+                        style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 18px)' }}
+                        onClick={event => event.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between pb-3">
+                            <h3 className="text-base font-bold sm:text-lg">{t('android.actions.lyricStyle')}</h3>
+                            <button
+                                type="button"
+                                onClick={() => setStylePickerOpen(false)}
+                                aria-label={t('android.actions.close')}
+                                className="android-touch-target flex items-center justify-center rounded-full"
+                            >
+                                <X size={20} />
+                            </button>
+                        </div>
+                        <div className="android-scroll max-h-[58vh] space-y-5 overflow-y-auto pr-1">
+                            {renderStyleGroup(t('android.meta.styleLightweight'), lightweightStyles)}
+                            {renderStyleGroup(t('android.meta.styleVisualEngine'), visualEngineStyles)}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Audio Quality Picker Sheet */}
+            {isQualityPickerOpen && (
+                <div
+                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+                    onClick={() => setQualityPickerOpen(false)}
+                >
+                    <div
+                        className="w-full max-w-sm rounded-t-3xl border border-white/12 bg-[#121218] p-5 shadow-2xl sm:rounded-3xl"
+                        style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 18px)' }}
+                        onClick={event => event.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between pb-3">
+                            <h3 className="text-base font-bold sm:text-lg">{t('android.actions.quality')}</h3>
+                            <button
+                                type="button"
+                                onClick={() => setQualityPickerOpen(false)}
+                                aria-label={t('android.actions.close')}
+                                className="android-touch-target flex items-center justify-center rounded-full"
+                            >
+                                <X size={20} />
+                            </button>
+                        </div>
+                        <div className="space-y-2.5">
+                            {QUALITY_OPTIONS.map(option => {
+                                const active = option.id === audioQuality;
+                                return (
+                                    <button
+                                        key={option.id}
+                                        type="button"
+                                        onClick={() => {
+                                            onAudioQualityChange(option.id);
+                                            setQualityPickerOpen(false);
+                                        }}
+                                        className={`android-touch-target flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-sm font-medium ${
+                                            active
+                                                ? 'border-white bg-white text-zinc-950 font-semibold'
+                                                : 'border-white/12 bg-white/6 text-white/90'
+                                        }`}
+                                    >
+                                        <span>{t(option.labelKey)}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Play Queue Drawer */}
+            {isQueueSheetOpen && (
+                <div
+                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+                    onClick={() => setQueueSheetOpen(false)}
+                >
+                    <div
+                        className="flex max-h-[78vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-white/12 bg-[#121218] p-5 shadow-2xl sm:rounded-3xl"
+                        style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 16px)' }}
+                        onClick={event => event.stopPropagation()}
+                    >
+                        <div className="flex shrink-0 items-center justify-between pb-3">
+                            <h3 className="text-base font-bold sm:text-lg">
+                                {t('android.actions.queue')} ({playQueue.length})
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setQueueSheetOpen(false)}
+                                aria-label={t('android.actions.close')}
+                                className="android-touch-target flex items-center justify-center rounded-full"
+                            >
+                                <X size={20} />
+                            </button>
+                        </div>
+                        <div className="android-scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto">
+                            {playQueue.length === 0 ? (
+                                <div className="py-12 text-center text-sm text-white/60">
+                                    {t('android.meta.queueEmpty')}
+                                </div>
+                            ) : playQueue.map((song, idx) => {
+                                const songKey = getPlaybackSongKey(song);
+                                const isActive = currentSongKey !== null && songKey === currentSongKey;
+                                return (
+                                    <button
+                                        key={`${songKey}:${idx}`}
+                                        type="button"
+                                        onClick={() => {
+                                            onPlaySong(song, playQueue);
+                                            setQueueSheetOpen(false);
+                                        }}
+                                        className={`flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left ${
+                                            isActive ? 'bg-white/14 text-white font-semibold' : 'active:bg-white/10'
+                                        }`}
+                                    >
+                                        <span className="w-7 shrink-0 text-center text-xs tabular-nums text-white/65">
+                                            {idx + 1}
+                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                            <div className="truncate text-sm font-medium sm:text-[15px]">{song.name}</div>
+                                            <div className="truncate text-xs text-white/70">
+                                                {getSongArtistLabel(song) || t('player.unknownArtist')}
+                                            </div>
+                                        </div>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+};
+
+export default AndroidPlayerOverlay;

@@ -36,7 +36,8 @@ export const GridLocateButton: React.FC<GridLocateButtonProps> = ({ isDaylight, 
                 onLocate();
             }}
             // It moves with the action button below it: half out of the way on a narrow window, whole on a wide one.
-            className={`relative mr-1 flex h-10 w-10 translate-x-1/2 items-center justify-center rounded-full opacity-60 shadow-lg backdrop-blur-md transition-all duration-300 active:scale-90 group-hover:translate-x-0 group-hover:opacity-100 md:translate-x-0 md:opacity-100 md:hover:scale-105 ${isDaylight ? 'bg-white/70 text-zinc-900' : 'bg-black/40 text-white'}`}
+            // 触屏没有悬停可等：没有悬停能力的设备上窄窗口也整颗常驻（否则它永远停在半隐状态），悬停放大只给有悬停的设备。
+            className={`relative mr-1 flex h-10 w-10 translate-x-1/2 items-center justify-center rounded-full opacity-60 shadow-lg backdrop-blur-md transition-all duration-300 active:scale-90 group-hover:translate-x-0 group-hover:opacity-100 md:translate-x-0 md:opacity-100 [@media(hover:hover)]:hover:scale-105 ${isDaylight ? 'bg-white/70 text-zinc-900' : 'bg-black/40 text-white'}`}
         >
             {isSeeking
                 ? <span className="locate-seeking pointer-events-none absolute inset-0 rounded-full border" style={{ borderColor: accentColor }} />

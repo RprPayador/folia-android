@@ -2474,7 +2474,7 @@
       "count": 1
     },
     "dedicatus/hot-callback-state": {
-      "count": 2
+      "count": 1
     }
   },
   "src/components/app/lattice/exploreLayout.ts": {
@@ -2533,9 +2533,6 @@
   "src/components/app/lattice/lyrics/useLatticeLyricCanvas.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
     }
   },
   "src/components/app/lattice/useLatticeWallHandoff.ts": {

@@ -1,0 +1,245 @@
+package top.izuna.foliamajor.android
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.webkit.WebSettings
+import androidx.activity.OnBackPressedCallback
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.getcapacitor.BridgeActivity
+import top.izuna.foliamajor.android.netease.NeteaseBridge
+
+/**
+ * Folia Android MainActivity:
+ * - Registers FoliaAndroidPlugin and same-origin Kotlin NeteaseBridge WebView interceptor
+ * - Enables edge-to-edge display and true transient-swipe immersive fullscreen mode
+ * - Deduplicates safe-area CSS custom property updates to avoid spurious WebView reflows
+ * - Configures WebView for uninterrupted audio autoplay and strict HTTPS mixed-content blocking
+ * - Routes hardware/gesture Back presses into Folia JS with safe moveTaskToBack fallback
+ */
+class MainActivity : BridgeActivity() {
+
+    private val systemBarsTracker = SystemBarsStateTracker()
+
+    val currentSystemBarsState: SystemBarsState
+        get() = systemBarsTracker.snapshot()
+
+    val currentSafeInsetsDp: SafeInsetsDp
+        get() = systemBarsTracker.snapshot().insets
+
+    @Volatile
+    var immersiveRequested: Boolean = false
+        private set
+
+    private val neteaseBridge = NeteaseBridge()
+    private var notificationPermissionRequested = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        registerPlugin(FoliaAndroidPlugin::class.java)
+        super.onCreate(savedInstanceState)
+
+        configureEdgeToEdge()
+        configureWebView()
+        installBackHandler()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureEdgeToEdge() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
+        val root = window.decorView
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
+            val immersive = immersiveRequested
+            // While immersive playback is active, keep only physical cutout insets so transient
+            // swipe-revealed bars never trigger a full-page WebView reflow.
+            val insetMask = if (immersive) {
+                WindowInsetsCompat.Type.displayCutout()
+            } else {
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            }
+            val activeInsets = windowInsets.getInsets(insetMask)
+            val statusBarVisible = windowInsets.isVisible(WindowInsetsCompat.Type.statusBars())
+            val navigationBarVisible = windowInsets.isVisible(WindowInsetsCompat.Type.navigationBars())
+            val next = SystemBarsState.fromPixels(
+                topPx = activeInsets.top,
+                rightPx = activeInsets.right,
+                bottomPx = activeInsets.bottom,
+                leftPx = activeInsets.left,
+                density = resources.displayMetrics.density,
+                immersive = immersive,
+                statusBarVisible = statusBarVisible,
+                navigationBarVisible = navigationBarVisible,
+            )
+            if (systemBarsTracker.update(next)) {
+                dispatchSystemBarsState(next)
+            }
+            ViewCompat.onApplyWindowInsets(view, windowInsets)
+        }
+        ViewCompat.requestApplyInsets(root)
+    }
+
+    /**
+     * Toggles true Android immersive fullscreen mode by hiding or restoring both
+     * status and navigation bars with transient swipe reveal behavior.
+     */
+    fun setImmersiveMode(enabled: Boolean, onApplied: ((SystemBarsState) -> Unit)? = null) {
+        immersiveRequested = enabled
+        runOnUiThread {
+            applyImmersiveToWindow(enabled)
+            val root = window.decorView
+            val rootInsets = ViewCompat.getRootWindowInsets(root)
+            val next = if (rootInsets != null) {
+                val insetMask = if (enabled) {
+                    WindowInsetsCompat.Type.displayCutout()
+                } else {
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                }
+                val activeInsets = rootInsets.getInsets(insetMask)
+                SystemBarsState.fromPixels(
+                    topPx = activeInsets.top,
+                    rightPx = activeInsets.right,
+                    bottomPx = activeInsets.bottom,
+                    leftPx = activeInsets.left,
+                    density = resources.displayMetrics.density,
+                    immersive = enabled,
+                    statusBarVisible = !enabled && rootInsets.isVisible(WindowInsetsCompat.Type.statusBars()),
+                    navigationBarVisible = !enabled && rootInsets.isVisible(WindowInsetsCompat.Type.navigationBars()),
+                )
+            } else {
+                currentSystemBarsState.copy(
+                    insets = if (enabled) SafeInsetsDp(0, 0, 0, 0) else currentSystemBarsState.insets,
+                    immersive = enabled,
+                    statusBarVisible = !enabled,
+                    navigationBarVisible = !enabled,
+                )
+            }
+            if (systemBarsTracker.update(next)) {
+                dispatchSystemBarsState(next)
+            }
+            ViewCompat.requestApplyInsets(root)
+            onApplied?.invoke(systemBarsTracker.snapshot())
+        }
+    }
+
+    private fun applyImmersiveToWindow(enabled: Boolean) {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val systemBarTypes = WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
+        if (enabled) {
+            controller.hide(systemBarTypes)
+        } else {
+            controller.show(systemBarTypes)
+        }
+    }
+
+    private fun dispatchSystemBarsState(state: SystemBarsState) {
+        pushSystemBarsStateToWebView(state)
+        FoliaAndroidPlugin.activeInstance?.emitSafeAreaInsets(state)
+    }
+
+    private fun pushSystemBarsStateToWebView(state: SystemBarsState) {
+        val webView = bridge?.webView ?: return
+        val js = SystemBarsState.buildWebSyncScript(state)
+        webView.post { webView.evaluateJavascript(js, null) }
+    }
+
+    private fun configureWebView() {
+        val webView = bridge?.webView ?: return
+        webView.setBackgroundColor(Color.parseColor("#09090b"))
+        webView.overScrollMode = android.view.View.OVER_SCROLL_NEVER
+        webView.settings.apply {
+            mediaPlaybackRequiresUserGesture = false
+            domStorageEnabled = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+        }
+        bridge.webViewClient = FoliaBridgeWebViewClient(bridge, neteaseBridge) {
+            systemBarsTracker.markPageReloaded()
+            systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
+        }
+    }
+
+    private fun installBackHandler() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val webView = bridge?.webView
+                if (webView == null) {
+                    moveTaskToBack(true)
+                    return
+                }
+                val js = """
+                    (function(){
+                        var ev = new CustomEvent('folia-android-back', { cancelable: true });
+                        window.dispatchEvent(ev);
+                        return ev.defaultPrevented ? 'handled' : 'unhandled';
+                    })();
+                """.trimIndent()
+                webView.evaluateJavascript(js) { raw ->
+                    val handled = raw != null && raw.contains("handled") && !raw.contains("unhandled")
+                    if (!handled) {
+                        moveTaskToBack(true)
+                    }
+                }
+            }
+        })
+    }
+
+    fun ensureNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || notificationPermissionRequested) {
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            notificationPermissionRequested = true
+            runOnUiThread {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    4102,
+                )
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && immersiveRequested) {
+            applyImmersiveToWindow(true)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        FoliaAndroidPlugin.activeInstance?.emitBackgroundState(false)
+        if (immersiveRequested) {
+            applyImmersiveToWindow(true)
+        }
+        systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
+    }
+
+    override fun onStop() {
+        FoliaAndroidPlugin.activeInstance?.emitBackgroundState(true)
+        super.onStop()
+    }
+}

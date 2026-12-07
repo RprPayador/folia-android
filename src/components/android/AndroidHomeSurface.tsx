@@ -1,0 +1,712 @@
+import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+    Disc3,
+    Grid3x3,
+    KeyRound,
+    LayoutGrid,
+    ListMusic,
+    Loader2,
+    LogIn,
+    Pause,
+    Play,
+    QrCode,
+    RefreshCw,
+    Settings,
+    Sparkles,
+    User,
+} from 'lucide-react';
+import { PlayerState, type SongResult } from '../../types';
+import type { LibraryAccountController } from '../../library/core/account/account.contract';
+import type { LibraryHomeResources } from '../../library/core/home/homeModel.contract';
+import type { ProviderCollection, ProviderUser } from '../../types/onlineMusic';
+import { useLibraryAccountProviders } from '../../library/core/account/useLibraryAccount';
+import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
+import { usePlaybackStore } from '../../stores/usePlaybackStore';
+import { openLoginWindow } from '../login/loginWindowStore';
+import { getSizedCoverUrl } from '../../utils/coverUrl';
+import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
+import { ANDROID_APP_VERSION, resolveAndroidGridColumns } from '../../utils/androidRuntime';
+import { AndroidCollectionDetail } from './AndroidCollectionDetail';
+import { AndroidCookieLoginDialog } from './AndroidCookieLoginDialog';
+import { type AndroidLibraryTab, useAndroidUiStore } from './androidUiStore';
+import { useAndroidViewport } from './useAndroidViewport';
+import './android.css';
+
+// Touch-first adaptive Android home library scoped to collected playlists, collected albums, and personalized recommendations.
+
+interface AndroidHomeSurfaceProps {
+    account: LibraryAccountController;
+    homeResources: LibraryHomeResources;
+    user: ProviderUser | null;
+    playlists: ProviderCollection[];
+    currentTrack?: SongResult | null;
+    onPlaySong: (song: SongResult, playlistCtx?: SongResult[]) => void;
+    onTogglePlayback?: () => void;
+    onBackToPlayer: () => void;
+    onOpenLattice?: () => void;
+    onRefreshUser: () => void;
+    onOpenSettings?: (initialTab?: 'help' | 'options') => void;
+}
+
+const useFeedSnapshot = <T,>(resource: {
+    subscribe: (listener: () => void) => () => void;
+    getSnapshot: () => T;
+}): T => useSyncExternalStore(resource.subscribe, resource.getSnapshot, resource.getSnapshot);
+
+/** Upstream Folia four-color block F brand mark (#f7c918 / #e3342a / #1f5bc6 / #ffffff). */
+const FoliaBrandMark: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) => (
+    <svg
+        width="26"
+        height="34"
+        viewBox="0 0 250 340"
+        fill="none"
+        aria-hidden="true"
+        className="shrink-0"
+    >
+        <rect x="0" y="0" width="88" height="156" rx="16" fill="#e3342a" />
+        <rect x="100" y="0" width="150" height="84" rx="16" fill="#f7c918" />
+        <rect x="0" y="168" width="200" height="80" rx="16" fill="#1f5bc6" />
+        <rect
+            x="0"
+            y="260"
+            width="88"
+            height="80"
+            rx="16"
+            fill={isDaylight ? '#18181b' : '#ffffff'}
+        />
+    </svg>
+);
+
+export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
+    account,
+    homeResources,
+    user,
+    playlists,
+    currentTrack,
+    onPlaySong,
+    onTogglePlayback,
+    onBackToPlayer,
+    onOpenLattice,
+    onRefreshUser,
+    onOpenSettings,
+}) => {
+    const { t } = useTranslation();
+    const isDaylight = useThemeSettingsStore(state => state.isDaylight);
+    const playerState = usePlaybackStore(state => state.playerState);
+    const viewport = useAndroidViewport();
+
+    const activeTab = useAndroidUiStore(state => state.activeTab);
+    const setActiveTab = useAndroidUiStore(state => state.setActiveTab);
+    const selectedCollection = useAndroidUiStore(state => state.selectedCollection);
+    const setSelectedCollection = useAndroidUiStore(state => state.setSelectedCollection);
+    const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
+    const setCookieDialogOpen = useAndroidUiStore(state => state.setCookieDialogOpen);
+    const setUseClassicGrid = useAndroidUiStore(state => state.setUseClassicGrid);
+
+    const { providers, activeProviderId } = useLibraryAccountProviders(account);
+    const activeProvider = providers.find(row => row.providerId === activeProviderId) ?? providers.at(0);
+    const providerId = activeProvider ? activeProvider.providerId : activeProviderId;
+    const effectiveUser = activeProvider ? (activeProvider.user ?? user) : user;
+    const effectivePlaylists = useMemo(() => {
+        const source = activeProvider && activeProvider.collections.length > 0
+            ? activeProvider.collections
+            : playlists;
+        return source.filter(item => item.type !== 'cloud' && item.type !== 'listening_rank');
+    }, [activeProvider, playlists]);
+
+    const albumsSnap = useFeedSnapshot(homeResources.favoriteAlbums);
+    const radioSnap = useFeedSnapshot(homeResources.radioFeed);
+
+    const feedOwner = useMemo(() => (
+        effectiveUser
+            ? { providerId, userId: effectiveUser.id }
+            : null
+    ), [effectiveUser, providerId]);
+
+    useEffect(() => {
+        homeResources.favoriteAlbums.setOwner(feedOwner);
+    }, [feedOwner, homeResources.favoriteAlbums]);
+
+    useEffect(() => {
+        homeResources.radioFeed.setOwner(feedOwner);
+    }, [feedOwner, homeResources.radioFeed]);
+
+    useEffect(() => {
+        if (!effectiveUser) return;
+        if (activeTab === 'albums') {
+            void homeResources.favoriteAlbums.ensure();
+        } else if (activeTab === 'recommended') {
+            void homeResources.radioFeed.ensure();
+        }
+    }, [activeTab, effectiveUser, homeResources.favoriteAlbums, homeResources.radioFeed]);
+
+    const handleRefresh = () => {
+        if (activeTab === 'playlists') {
+            onRefreshUser();
+        } else if (activeTab === 'albums' && effectiveUser) {
+            void homeResources.favoriteAlbums.reload();
+        } else if (activeTab === 'recommended' && effectiveUser) {
+            void homeResources.radioFeed.reload();
+        }
+    };
+
+    const items: ProviderCollection[] = useMemo(() => {
+        if (activeTab === 'playlists') return effectivePlaylists;
+        if (activeTab === 'albums') return albumsSnap.data;
+        const radio = radioSnap.data;
+        if (!radio) return [];
+        const personalList: ProviderCollection[] = [];
+        if (radio.supportsDailySongs !== false && radio.dailyCount > 0) {
+            personalList.push({
+                id: 'daily_recommendations',
+                providerId,
+                name: t('home.dailyRecommendations'),
+                type: 'daily_recommendations',
+                ...(radio.dailyCoverUrl ? { coverUrl: radio.dailyCoverUrl } : {}),
+                description: t('home.dailyRecommendationsDescription'),
+                trackCount: radio.dailyCount,
+            });
+        }
+        personalList.push(...radio.recommended);
+        return personalList;
+    }, [activeTab, albumsSnap.data, effectivePlaylists, providerId, radioSnap.data, t]);
+
+    const isLoading = (activeTab === 'albums' && albumsSnap.status === 'loading')
+        || (activeTab === 'recommended' && radioSnap.status === 'loading');
+
+    const needsSignInForTab = !effectiveUser;
+    const useSplitPane = viewport.profile === 'tablet-landscape';
+    // Tablets (both landscape and portrait) and landscape phones use a left rail; portrait phones use bottom nav.
+    const useLeftRail = viewport.isTablet || viewport.isLandscape;
+    const columns = resolveAndroidGridColumns(viewport.width, viewport.height, useSplitPane && selectedCollection !== null);
+    const cardCoverSize = viewport.isTablet ? 512 : 400;
+
+    const navItems: Array<{ id: AndroidLibraryTab; label: string; icon: React.ReactNode }> = [
+        { id: 'playlists', label: t('android.tabs.playlists'), icon: <ListMusic size={21} /> },
+        { id: 'albums', label: t('android.tabs.albums'), icon: <Disc3 size={21} /> },
+        { id: 'recommended', label: t('android.tabs.recommended'), icon: <Sparkles size={21} /> },
+    ];
+
+    const rootTheme = isDaylight
+        ? 'bg-[#f5f5f7] text-zinc-900'
+        : 'bg-[#09090b] text-[#e4e4e7]';
+    const railTheme = isDaylight
+        ? 'bg-white/95 border-black/10'
+        : 'bg-[#0e0e12]/96 border-white/10';
+    const cardTheme = isDaylight
+        ? 'bg-white border-black/8 active:bg-zinc-100'
+        : 'bg-white/[0.04] border-white/[0.08] active:bg-white/[0.09]';
+    const activeCardTheme = isDaylight
+        ? 'border-zinc-900/50 bg-zinc-900/[0.07]'
+        : 'border-white/40 bg-white/[0.12]';
+    // 选中的导航项：只有左缘一道白条 + 高亮文字，不画圆角方块底。图标与文字左对齐到同一条线上，
+    // 三个标签（收藏歌单 / 收藏专辑 / 个性推荐）都是四字，不会再被挤成竖排。
+    const activeNavTheme = isDaylight
+        ? 'text-zinc-950 font-semibold'
+        : 'text-white font-semibold';
+    const navMarkTheme = isDaylight ? 'bg-zinc-950' : 'bg-white';
+    const navIdleTheme = isDaylight ? 'text-zinc-500' : 'text-zinc-400';
+    const primaryBtnTheme = isDaylight
+        ? 'bg-zinc-900 text-white shadow-lg shadow-black/15'
+        : 'bg-white text-zinc-950 shadow-lg shadow-black/35';
+    const subtleText = isDaylight ? 'text-zinc-600' : 'text-zinc-400';
+
+    const currentCover = currentTrack ? getSongCoverUrl(currentTrack) : null;
+    const sizedMiniCover = currentCover ? getSizedCoverUrl(currentCover, 128) : '';
+    const isPlaying = playerState === PlayerState.PLAYING;
+
+    const renderCollectionGrid = () => {
+        if (needsSignInForTab) {
+            return (
+                <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
+                    <div className={`flex h-16 w-16 items-center justify-center rounded-3xl ${isDaylight ? 'bg-zinc-900/8 text-zinc-900' : 'bg-white/10 text-white'}`}>
+                        <LogIn size={28} />
+                    </div>
+                    <h2 className="mt-5 text-xl font-bold tracking-tight sm:text-2xl">
+                        {t('android.empty.signInTitle')}
+                    </h2>
+                    <p className={`mt-2 max-w-md text-sm leading-relaxed sm:text-[15px] ${subtleText}`}>
+                        {t('android.empty.signInHint')}
+                    </p>
+                    <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                        <button
+                            type="button"
+                            onClick={event => openLoginWindow(providerId, event.currentTarget)}
+                            data-testid="android-qr-login-btn"
+                            className={`android-touch-target inline-flex items-center gap-2 rounded-2xl px-5 text-sm font-semibold transition-transform active:scale-[0.97] ${primaryBtnTheme}`}
+                        >
+                            <QrCode size={18} />
+                            <span>{t('android.actions.qrLogin')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setCookieDialogOpen(true)}
+                            data-testid="android-cookie-login-btn"
+                            className={`android-touch-target inline-flex items-center gap-2 rounded-2xl border px-5 text-sm font-semibold transition-transform active:scale-[0.97] ${cardTheme}`}
+                        >
+                            <KeyRound size={18} />
+                            <span>{t('android.actions.cookieLogin')}</span>
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+
+        if (isLoading && items.length === 0) {
+            return (
+                <div className={`flex flex-1 flex-col items-center justify-center gap-3 py-20 text-sm sm:text-[15px] ${subtleText}`}>
+                    <Loader2 size={28} className="animate-spin" />
+                    <span>{t('android.meta.loadingTracks')}</span>
+                </div>
+            );
+        }
+
+        if (items.length === 0) {
+            return (
+                <div className={`flex flex-1 flex-col items-center justify-center gap-4 py-20 text-sm sm:text-[15px] ${subtleText}`}>
+                    <span>{t(`android.empty.${activeTab}`)}</span>
+                    <button
+                        type="button"
+                        onClick={handleRefresh}
+                        className={`android-touch-target inline-flex items-center gap-2 rounded-full border px-5 text-sm font-medium ${cardTheme}`}
+                    >
+                        <RefreshCw size={16} />
+                        <span>{t('android.actions.refresh')}</span>
+                    </button>
+                </div>
+            );
+        }
+
+        return (
+            <div
+                className="grid gap-4 pb-36 sm:gap-5"
+                style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+                data-testid="android-collection-grid"
+            >
+                {items.map((collection, index) => {
+                    const isSelected = selectedCollection !== null
+                        && selectedCollection.id === collection.id
+                        && selectedCollection.type === collection.type;
+                    const coverSrc = collection.coverUrl ? getSizedCoverUrl(collection.coverUrl, cardCoverSize) : '';
+                    const creatorLabel = collection.artists?.map(artist => artist.name).filter(Boolean).join(', ')
+                        || collection.creator?.nickname
+                        || collection.description
+                        || '';
+                    return (
+                        <button
+                            key={`${collection.type}:${collection.id}:${index}`}
+                            type="button"
+                            onClick={() => setSelectedCollection(collection)}
+                            data-testid="android-collection-card"
+                            className={`group flex flex-col overflow-hidden rounded-2xl border p-2.5 text-left transition-transform duration-120 active:scale-[0.97] ${
+                                isSelected ? activeCardTheme : cardTheme
+                            }`}
+                        >
+                            <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-white/5">
+                                {coverSrc ? (
+                                    <img
+                                        src={coverSrc}
+                                        alt={collection.name}
+                                        loading="lazy"
+                                        decoding="async"
+                                        className="android-card-cover h-full w-full object-cover"
+                                    />
+                                ) : (
+                                    <div className="flex h-full w-full items-center justify-center opacity-30">
+                                        <Disc3 size={34} />
+                                    </div>
+                                )}
+                                {collection.trackCount !== undefined && collection.trackCount > 0 && (
+                                    <span className="absolute bottom-2 right-2 rounded-full bg-black/75 px-2.5 py-0.5 text-xs font-medium text-white">
+                                        {t('android.meta.tracksCount', { count: collection.trackCount })}
+                                    </span>
+                                )}
+                            </div>
+                            <div className="mt-2.5 line-clamp-2 text-sm font-semibold leading-snug sm:text-[15px]">
+                                {collection.name}
+                            </div>
+                            {creatorLabel && (
+                                <div className={`mt-1 truncate text-xs sm:text-[13px] ${subtleText}`}>
+                                    {creatorLabel}
+                                </div>
+                            )}
+                        </button>
+                    );
+                })}
+            </div>
+        );
+    };
+
+    const renderMiniPlayer = () => {
+        if (!currentTrack) return null;
+        const splitRightOffset = useSplitPane && selectedCollection ? 452 : 16;
+        return (
+            <div
+                data-testid="android-mini-player"
+                className={`pointer-events-auto fixed z-40 flex items-center gap-3 rounded-full border py-1.5 pl-2 pr-3 shadow-2xl ${
+                    isDaylight
+                        ? 'border-black/10 bg-white/96 text-zinc-900'
+                        : 'border-white/12 bg-[#14141a]/96 text-white'
+                }`}
+                style={{
+                    left: useLeftRail ? 'calc(var(--folia-safe-left) + 148px)' : 'calc(var(--folia-safe-left) + 12px)',
+                    right: `calc(var(--folia-safe-right) + ${splitRightOffset}px)`,
+                    bottom: useLeftRail
+                        ? 'calc(var(--folia-safe-bottom) + 16px)'
+                        : 'calc(var(--folia-safe-bottom) + 80px)',
+                }}
+            >
+                <button
+                    type="button"
+                    onClick={onBackToPlayer}
+                    className="flex min-h-[48px] min-w-0 flex-1 items-center gap-3 text-left"
+                >
+                    <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full bg-white/10">
+                        {sizedMiniCover ? (
+                            <img src={sizedMiniCover} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                            <div className="flex h-full w-full items-center justify-center opacity-50">
+                                <Disc3 size={20} />
+                            </div>
+                        )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-semibold sm:text-[15px]">{currentTrack.name}</div>
+                        <div className={`truncate text-xs sm:text-[13px] ${subtleText}`}>
+                            {getSongArtistLabel(currentTrack) || t('player.unknownArtist')}
+                        </div>
+                    </div>
+                </button>
+                {onOpenLattice && (
+                    <button
+                        type="button"
+                        onClick={onOpenLattice}
+                        data-testid="android-mini-lattice-btn"
+                        aria-label={t('home.lattice')}
+                        title={t('home.lattice')}
+                        className={`android-touch-target flex items-center justify-center rounded-full border transition-transform active:scale-95 ${cardTheme}`}
+                    >
+                        <LayoutGrid size={19} />
+                    </button>
+                )}
+                {onTogglePlayback && (
+                    <button
+                        type="button"
+                        onClick={onTogglePlayback}
+                        aria-label={isPlaying ? t('android.meta.paused') : t('android.meta.nowPlaying')}
+                        className={`android-touch-target flex items-center justify-center rounded-full transition-transform active:scale-95 ${primaryBtnTheme}`}
+                    >
+                        {isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
+                    </button>
+                )}
+            </div>
+        );
+    };
+
+    return (
+        <div
+            data-testid="android-home-surface"
+            data-android-viewport={viewport.profile}
+            className={`relative flex h-full w-full overflow-hidden ${rootTheme}`}
+        >
+            {/* Tablet (Portrait & Landscape) / Phone Landscape Navigation Rail */}
+            {useLeftRail && (
+                <aside
+                    className={`flex w-[132px] shrink-0 flex-col items-stretch justify-between border-r py-4 ${railTheme}`}
+                    style={{
+                        paddingTop: 'calc(var(--folia-safe-top) + 16px)',
+                        paddingBottom: 'calc(var(--folia-safe-bottom) + 16px)',
+                        paddingLeft: 'var(--folia-safe-left)',
+                    }}
+                >
+                    <div className="flex flex-col items-stretch gap-5">
+                        <div className="flex flex-col items-center gap-1.5">
+                            <FoliaBrandMark isDaylight={isDaylight} />
+                            <span className={`text-xs font-medium ${subtleText}`}>
+                                {ANDROID_APP_VERSION}
+                            </span>
+                        </div>
+                        <nav className="flex flex-col items-stretch gap-1" aria-label={t('home.navMenu')}>
+                            {navItems.map(item => {
+                                const active = activeTab === item.id;
+                                return (
+                                    <button
+                                        key={item.id}
+                                        type="button"
+                                        data-testid={`android-tab-${item.id}`}
+                                        aria-current={active ? 'page' : undefined}
+                                        onClick={() => setActiveTab(item.id)}
+                                        className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-3 py-2.5 pl-5 pr-2 text-[13px] transition-colors ${
+                                            active ? activeNavTheme : navIdleTheme
+                                        }`}
+                                    >
+                                        <span
+                                            aria-hidden="true"
+                                            className={`absolute inset-y-1.5 left-0 w-[3px] rounded-r-full transition-opacity ${navMarkTheme} ${
+                                                active ? 'opacity-100' : 'opacity-0'
+                                            }`}
+                                        />
+                                        <span className="shrink-0">{item.icon}</span>
+                                        <span className="whitespace-nowrap">{item.label}</span>
+                                    </button>
+                                );
+                            })}
+                            {onOpenLattice && (
+                                <button
+                                    type="button"
+                                    data-testid="android-open-lattice-btn"
+                                    onClick={onOpenLattice}
+                                    title={t('home.lattice')}
+                                    aria-label={t('home.lattice')}
+                                    className={`android-rail-item android-touch-target relative mt-2 flex w-full flex-row items-center gap-3 py-2.5 pl-5 pr-2 text-[13px] transition-colors active:scale-95 ${navIdleTheme}`}
+                                >
+                                    <span className="shrink-0"><LayoutGrid size={21} /></span>
+                                    <span className="whitespace-nowrap">{t('home.lattice')}</span>
+                                </button>
+                            )}
+                        </nav>
+                    </div>
+
+                    <div className="flex flex-col items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setUseClassicGrid(true)}
+                            data-testid="android-classic-grid-btn"
+                            title={t('android.actions.classicGrid')}
+                            aria-label={t('android.actions.classicGrid')}
+                            className={`android-touch-target flex items-center justify-center rounded-full ${subtleText}`}
+                        >
+                            <Grid3x3 size={20} />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={event => openLoginWindow(providerId, event.currentTarget)}
+                            title={effectiveUser?.nickname ?? t('android.actions.switchAccount')}
+                            aria-label={effectiveUser?.nickname ?? t('android.actions.switchAccount')}
+                            className="android-touch-target flex items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/8"
+                        >
+                            {effectiveUser?.avatarUrl ? (
+                                <img
+                                    src={getSizedCoverUrl(effectiveUser.avatarUrl, 96)}
+                                    alt={effectiveUser.nickname}
+                                    className="h-9 w-9 rounded-full object-cover"
+                                />
+                            ) : (
+                                <User size={20} />
+                            )}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setCookieDialogOpen(true)}
+                            title={t('android.actions.cookieLogin')}
+                            aria-label={t('android.actions.cookieLogin')}
+                            className={`android-touch-target flex items-center justify-center rounded-full ${subtleText}`}
+                        >
+                            <KeyRound size={20} />
+                        </button>
+                        {onOpenSettings && (
+                            <button
+                                type="button"
+                                onClick={() => onOpenSettings('options')}
+                                title={t('android.actions.settings')}
+                                aria-label={t('android.actions.settings')}
+                                className={`android-touch-target flex items-center justify-center rounded-full ${subtleText}`}
+                            >
+                                <Settings size={20} />
+                            </button>
+                        )}
+                    </div>
+                </aside>
+            )}
+
+            {/* Main content column */}
+            <div className="flex min-w-0 flex-1 overflow-hidden">
+                <main
+                    className="flex min-w-0 flex-1 flex-col overflow-hidden"
+                    style={{
+                        paddingTop: 'var(--folia-safe-top)',
+                        paddingRight: useSplitPane && selectedCollection ? '0px' : 'var(--folia-safe-right)',
+                        paddingLeft: useLeftRail ? '0px' : 'var(--folia-safe-left)',
+                    }}
+                >
+                    {/* Top header */}
+                    <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3.5 sm:px-7">
+                        <div className="min-w-0">
+                            <div className="flex min-w-0 items-center gap-2.5">
+                                {!useLeftRail && <FoliaBrandMark isDaylight={isDaylight} />}
+                                <h1 className="min-w-0 truncate text-xl font-bold tracking-tight sm:text-2xl">
+                                    {t(`android.tabs.${activeTab}`)}
+                                </h1>
+                                <span className={`hidden shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium sm:inline-flex ${cardTheme}`}>
+                                    {t('android.versionBadge', { version: ANDROID_APP_VERSION })}
+                                </span>
+                            </div>
+                            <p className={`mt-0.5 truncate text-xs sm:text-sm ${subtleText}`}>
+                                {effectiveUser ? `${effectiveUser.nickname} · ` : ''}{t(`android.subtitle.${activeTab}`)}
+                            </p>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                            {onOpenLattice && (
+                                <button
+                                    type="button"
+                                    onClick={onOpenLattice}
+                                    data-testid="android-header-lattice-btn"
+                                    aria-label={t('home.lattice')}
+                                    title={t('home.lattice')}
+                                    className={`android-touch-target hidden items-center gap-1.5 rounded-full border px-4 text-sm font-semibold transition-transform active:scale-95 sm:inline-flex ${cardTheme}`}
+                                >
+                                    <LayoutGrid size={18} />
+                                    <span>{t('home.lattice')}</span>
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={handleRefresh}
+                                aria-label={t('android.actions.refresh')}
+                                className="android-touch-target flex items-center justify-center rounded-full opacity-80 transition-opacity hover:opacity-100"
+                            >
+                                <RefreshCw size={20} className={isLoading ? 'animate-spin' : ''} />
+                            </button>
+                            {!useLeftRail && (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() => setCookieDialogOpen(true)}
+                                        aria-label={t('android.actions.cookieLogin')}
+                                        className="android-touch-target flex items-center justify-center rounded-full opacity-80 transition-opacity hover:opacity-100"
+                                    >
+                                        <KeyRound size={20} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={event => openLoginWindow(providerId, event.currentTarget)}
+                                        aria-label={t('android.actions.switchAccount')}
+                                        className="android-touch-target flex items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/8"
+                                    >
+                                        {effectiveUser?.avatarUrl ? (
+                                            <img
+                                                src={getSizedCoverUrl(effectiveUser.avatarUrl, 96)}
+                                                alt={effectiveUser.nickname}
+                                                className="h-9 w-9 rounded-full object-cover"
+                                            />
+                                        ) : (
+                                            <User size={19} />
+                                        )}
+                                    </button>
+                                    {onOpenSettings && (
+                                        <button
+                                            type="button"
+                                            onClick={() => onOpenSettings('options')}
+                                            aria-label={t('android.actions.settings')}
+                                            className="android-touch-target flex items-center justify-center rounded-full opacity-80 transition-opacity hover:opacity-100"
+                                        >
+                                            <Settings size={20} />
+                                        </button>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    </header>
+
+                    {/* Scrollable collection grid */}
+                    <div className="android-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-4 sm:px-7">
+                        {renderCollectionGrid()}
+                    </div>
+                </main>
+
+                {/* Tab S8 Ultra Landscape Split Detail Pane */}
+                {useSplitPane && selectedCollection && (
+                    <div
+                        className="w-[436px] shrink-0"
+                        style={{ paddingTop: 'var(--folia-safe-top)', paddingRight: 'var(--folia-safe-right)' }}
+                    >
+                        <AndroidCollectionDetail
+                            collection={selectedCollection}
+                            providerId={providerId}
+                            currentTrack={currentTrack}
+                            isDaylight={isDaylight}
+                            isSplitPane
+                            onPlaySong={onPlaySong}
+                            onClose={() => setSelectedCollection(null)}
+                        />
+                    </div>
+                )}
+            </div>
+
+            {/* Phone Portrait Full-Screen Collection Sheet */}
+            {!useSplitPane && selectedCollection && (
+                <div className="fixed inset-0 z-50">
+                    <AndroidCollectionDetail
+                        collection={selectedCollection}
+                        providerId={providerId}
+                        currentTrack={currentTrack}
+                        isDaylight={isDaylight}
+                        isSplitPane={false}
+                        onPlaySong={onPlaySong}
+                        onClose={() => setSelectedCollection(null)}
+                    />
+                </div>
+            )}
+
+            {/* Phone Portrait Bottom Navigation Bar (opaque rich surface, no full-width blur cost) */}
+            {!useLeftRail && (
+                <nav
+                    aria-label={t('home.navMenu')}
+                    className={`fixed inset-x-0 bottom-0 z-30 flex items-center justify-around gap-2 border-t px-2 pt-1.5 ${railTheme}`}
+                    style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 8px)' }}
+                >
+                    {navItems.map(item => {
+                        const active = activeTab === item.id;
+                        return (
+                            <button
+                                key={item.id}
+                                type="button"
+                                data-testid={`android-tab-${item.id}`}
+                                aria-current={active ? 'page' : undefined}
+                                onClick={() => setActiveTab(item.id)}
+                                className={`android-bottom-nav-item android-touch-target relative flex flex-1 flex-col items-center justify-center gap-1 py-1.5 text-xs transition-colors ${
+                                    active ? activeNavTheme : navIdleTheme
+                                }`}
+                            >
+                                <span
+                                    aria-hidden="true"
+                                    className={`absolute inset-x-5 top-0 h-[2px] rounded-b-full transition-opacity ${navMarkTheme} ${
+                                        active ? 'opacity-100' : 'opacity-0'
+                                    }`}
+                                />
+                                {item.icon}
+                                <span className="truncate">{item.label}</span>
+                            </button>
+                        );
+                    })}
+                    {onOpenLattice && (
+                        <button
+                            type="button"
+                            data-testid="android-open-lattice-btn"
+                            onClick={onOpenLattice}
+                            aria-label={t('home.lattice')}
+                            className={`android-touch-target flex flex-1 flex-col items-center justify-center gap-1 py-1.5 text-xs transition-colors ${navIdleTheme}`}
+                        >
+                            <LayoutGrid size={21} />
+                            <span className="truncate">{t('home.lattice')}</span>
+                        </button>
+                    )}
+                </nav>
+            )}
+
+            {renderMiniPlayer()}
+
+            <AndroidCookieLoginDialog
+                isOpen={isCookieDialogOpen}
+                providerId={providerId}
+                account={account}
+                isDaylight={isDaylight}
+                onClose={() => setCookieDialogOpen(false)}
+            />
+        </div>
+    );
+};
+
+export default AndroidHomeSurface;

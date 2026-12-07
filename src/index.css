@@ -45,15 +45,20 @@
 }
 
 /* Custom Global Styles */
+/* 界面主字体跟随系统（--font-sans 以 ui-sans-serif / system-ui 开头）：平板与手机上用的是设备自带的字体，
+   桌面端是系统 UI 字体。原来这里写死 'Inter'（仓库里没有它的 @font-face，从不生效），拉丁字母与数字实际落到
+   --font-cjk-sans 里那套 CJK 字体的拉丁字形，和系统字体不一致；弹窗、命令面板等挂在 body 上的浮层尤其明显。
+   衬线展示字体（Folia Noto Serif SC、--font-serif）仍只用在海报 / 封面等装饰处，不受这条影响。 */
 body {
   background-color: #09090b;
   color: #e4e4e7;
-  font-family: 'Inter', var(--font-cjk-sans), sans-serif;
+  font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
   overflow: hidden;
 }
 
+/* 越南语：:root:lang(vi) 已把越南语字形齐全的 Segoe UI 放到 --font-sans 的最前面，这里跟着用同一个变量。 */
 body:lang(vi) {
-  font-family: 'Inter', "Segoe UI", system-ui, var(--font-cjk-sans), sans-serif;
+  font-family: var(--font-sans, "Segoe UI", ui-sans-serif, system-ui, sans-serif);
 }
 
 /* 播放页空闲时隐藏鼠标指针。挂点在播放页的视觉层容器上，弹窗和浮动控件都在它外面，
