@@ -26,10 +26,11 @@ import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { openLoginWindow } from '../login/loginWindowStore';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
-import { ANDROID_APP_VERSION, resolveAndroidGridColumns } from '../../utils/androidRuntime';
+import { resolveAndroidGridColumns } from '../../utils/androidRuntime';
 import { AndroidCollectionDetail } from './AndroidCollectionDetail';
 import { AndroidCookieLoginDialog } from './AndroidCookieLoginDialog';
 import { type AndroidLibraryTab, useAndroidUiStore } from './androidUiStore';
+import { useAndroidVersionInfo } from './androidVersionStore';
 import { useAndroidViewport } from './useAndroidViewport';
 import './android.css';
 
@@ -95,6 +96,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
     const playerState = usePlaybackStore(state => state.playerState);
     const viewport = useAndroidViewport();
+    const versionInfo = useAndroidVersionInfo();
 
     const activeTab = useAndroidUiStore(state => state.activeTab);
     const setActiveTab = useAndroidUiStore(state => state.setActiveTab);
@@ -183,9 +185,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const cardCoverSize = viewport.isTablet ? 512 : 400;
 
     const navItems: Array<{ id: AndroidLibraryTab; label: string; icon: React.ReactNode }> = [
-        { id: 'playlists', label: t('android.tabs.playlists'), icon: <ListMusic size={21} /> },
-        { id: 'albums', label: t('android.tabs.albums'), icon: <Disc3 size={21} /> },
-        { id: 'recommended', label: t('android.tabs.recommended'), icon: <Sparkles size={21} /> },
+        { id: 'playlists', label: t('android.tabs.playlists'), icon: <ListMusic size={20} /> },
+        { id: 'albums', label: t('android.tabs.albums'), icon: <Disc3 size={20} /> },
+        { id: 'recommended', label: t('android.tabs.recommended'), icon: <Sparkles size={20} /> },
     ];
 
     const rootTheme = isDaylight
@@ -206,7 +208,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         ? 'text-zinc-950 font-semibold'
         : 'text-white font-semibold';
     const navMarkTheme = isDaylight ? 'bg-zinc-950' : 'bg-white';
-    const navIdleTheme = isDaylight ? 'text-zinc-500' : 'text-zinc-400';
+    const navIdleTheme = isDaylight ? 'text-zinc-500 font-medium' : 'text-zinc-400 font-medium';
     const primaryBtnTheme = isDaylight
         ? 'bg-zinc-900 text-white shadow-lg shadow-black/15'
         : 'bg-white text-zinc-950 shadow-lg shadow-black/35';
@@ -423,8 +425,13 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     <div className="flex flex-col items-stretch gap-5">
                         <div className="flex flex-col items-center gap-1.5">
                             <FoliaBrandMark isDaylight={isDaylight} />
-                            <span className={`text-xs font-medium ${subtleText}`}>
-                                {ANDROID_APP_VERSION}
+                            <span
+                                data-testid="android-rail-version"
+                                className={`max-w-[116px] truncate text-center text-xs font-medium ${subtleText}`}
+                            >
+                                {versionInfo.isPreview
+                                    ? t('android.versionPreviewShort', { version: versionInfo.version })
+                                    : `v${versionInfo.version}`}
                             </span>
                         </div>
                         <nav className="flex flex-col items-stretch gap-1" aria-label={t('home.navMenu')}>
@@ -437,17 +444,18 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                         data-testid={`android-tab-${item.id}`}
                                         aria-current={active ? 'page' : undefined}
                                         onClick={() => setActiveTab(item.id)}
-                                        className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-3 py-2.5 pl-5 pr-2 text-[13px] transition-colors ${
+                                        className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors ${
                                             active ? activeNavTheme : navIdleTheme
                                         }`}
                                     >
-                                        <span
-                                            aria-hidden="true"
-                                            className={`absolute inset-y-1.5 left-0 w-[3px] rounded-r-full transition-opacity ${navMarkTheme} ${
-                                                active ? 'opacity-100' : 'opacity-0'
-                                            }`}
-                                        />
-                                        <span className="shrink-0">{item.icon}</span>
+                                        {active && (
+                                            <span
+                                                aria-hidden="true"
+                                                data-android-rail-indicator="active"
+                                                className={`pointer-events-none absolute inset-y-2 left-0 w-[3px] rounded-r-full ${navMarkTheme}`}
+                                            />
+                                        )}
+                                        <span className="flex h-5 w-5 shrink-0 items-center justify-center">{item.icon}</span>
                                         <span className="whitespace-nowrap">{item.label}</span>
                                     </button>
                                 );
@@ -459,9 +467,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={onOpenLattice}
                                     title={t('home.lattice')}
                                     aria-label={t('home.lattice')}
-                                    className={`android-rail-item android-touch-target relative mt-2 flex w-full flex-row items-center gap-3 py-2.5 pl-5 pr-2 text-[13px] transition-colors active:scale-95 ${navIdleTheme}`}
+                                    className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors active:scale-95 ${navIdleTheme}`}
                                 >
-                                    <span className="shrink-0"><LayoutGrid size={21} /></span>
+                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center"><LayoutGrid size={20} /></span>
                                     <span className="whitespace-nowrap">{t('home.lattice')}</span>
                                 </button>
                             )}
@@ -538,8 +546,13 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 <h1 className="min-w-0 truncate text-xl font-bold tracking-tight sm:text-2xl">
                                     {t(`android.tabs.${activeTab}`)}
                                 </h1>
-                                <span className={`hidden shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium sm:inline-flex ${cardTheme}`}>
-                                    {t('android.versionBadge', { version: ANDROID_APP_VERSION })}
+                                <span
+                                    data-testid="android-header-version-badge"
+                                    className={`hidden shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium sm:inline-flex ${cardTheme}`}
+                                >
+                                    {versionInfo.isPreview
+                                        ? t('android.versionPreviewBadge', { version: versionInfo.version })
+                                        : t('android.versionBadge', { version: versionInfo.version })}
                                 </span>
                             </div>
                             <p className={`mt-0.5 truncate text-xs sm:text-sm ${subtleText}`}>

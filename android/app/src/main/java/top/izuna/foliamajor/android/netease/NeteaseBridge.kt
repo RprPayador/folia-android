@@ -45,6 +45,8 @@ class NeteaseBridge(
             "/login/qr/create",
             "/login/qr/check",
             "/register/anonimous",
+            "/like",
+            "/likelist",
         )
 
         private const val UA_WEAPI =
@@ -312,10 +314,16 @@ class NeteaseBridge(
                 res
             }
             "/likelist" -> {
+                if (cookies["MUSIC_U"].isNullOrBlank()) {
+                    return BridgeResponse(200, """{"code":301,"msg":"需要登录"}""")
+                }
                 val data = JSONObject().apply { put("uid", query["uid"] ?: "0") }
-                handleEapi("/api/song/like/get", data, cookies, allowAnonFallback)
+                handleEapi("/api/song/like/get", data, cookies, allowAnonFallback = false)
             }
             "/like" -> {
+                if (cookies["MUSIC_U"].isNullOrBlank()) {
+                    return BridgeResponse(200, """{"code":301,"msg":"需要登录"}""")
+                }
                 val isLike = query["like"] != "false"
                 val data = JSONObject().apply {
                     put("alg", "itembased")
@@ -323,9 +331,11 @@ class NeteaseBridge(
                     put("like", isLike)
                     put("time", "3")
                 }
-                val res = handleWeapi("/api/radio/like", data, cookies, allowAnonFallback)
-                bridgeCache.invalidateResponsePrefixes(accountFp, "/user/playlist:")
-                bridgeCache.invalidatePlaylistTrackIds(accountFp)
+                val res = handleWeapi("/api/radio/like", data, cookies, allowAnonFallback = false)
+                if (res.statusCode == 200 && safeJsonObject(res.bodyJson).optInt("code", -1) == 200) {
+                    bridgeCache.invalidateResponsePrefixes(accountFp, "/user/playlist:")
+                    bridgeCache.invalidatePlaylistTrackIds(accountFp)
+                }
                 res
             }
 

@@ -7601,7 +7601,9 @@ export default {
     }
   },
   "android": {
-    "versionBadge": "Android v{{version}}",
+    "versionBadge": "Folia Android v{{version}}",
+    "versionPreviewBadge": "Pratinjau Web · v{{version}}",
+    "versionPreviewShort": "Pratinjau · v{{version}}",
     "tabs": {
       "playlists": "Daftar Putar",
       "albums": "Album",
@@ -7664,6 +7666,133 @@ export default {
       "loadFailed": "Gagal memuat. Periksa koneksi lalu coba lagi.",
       "styleLightweight": "Ringan (DOM Disarankan)",
       "styleVisualEngine": "Mesin Visual (Canvas / WebGL)"
+    },
+    "updates": {
+      "releaseNotesTitle": "Catatan Rilis Folia Android",
+      "releaseNotesDesc": "Lihat pembaruan dan riwayat versi Folia Android v{{version}}",
+      "releaseTag": "Folia Android v{{version}}",
+      "previewLabel": "Pratinjau Web (dasar v{{version}})",
+      "previewSubtitle": "Pratinjau Web · Bukan APK terpasang (dasar v{{version}})",
+      "previewVersionLine": "Pratinjau Web Folia Android (dasar v{{version}})",
+      "previewDisclaimer": "Berjalan di pratinjau peramban, bukan APK Android yang terpasang. APK resmi membaca versionName PackageInfo asli.",
+      "buildCode": "Build {{code}}",
+      "intro": "Folia Android v{{version}} dirancang untuk ponsel dan tablet Android dengan pustaka sentuh, dinding poster imersif, lirik layar penuh, serta pemeriksaan pembaruan mandiri.",
+      "highlights": {
+        "adaptiveShell": {
+          "title": "Tata Letak Adaptif Ponsel & Tablet",
+          "description": "Ikon sumber yang jelas dan bilah aksi lebar penuh di ponsel, serta bilah samping tablet yang sejajar rapi."
+        },
+        "posterWalls": {
+          "title": "Mode Imersif Terpadu",
+          "description": "Menyembunyikan bilah sistem Android secara konsisten di Pemutar, Lattice, dan Bravais dengan gestur tepi."
+        },
+        "immersiveLyrics": {
+          "title": "Lirik Layar Penuh & Panggung Ganda",
+          "description": "Sampul persegi dengan judul dan artis yang jelas di kiri atas layar lirik penuh."
+        },
+        "dualLikes": {
+          "title": "Pisah Suka Cloud & Favorit Lokal",
+          "description": "Suka akun cloud dan favorit lokal Folia memiliki ikon, label, status, dan penyimpanan terpisah."
+        }
+      },
+      "noRemoteNotes": "Belum ada catatan tambahan untuk rilis ini. Buka halaman GitHub Release untuk detail lengkap.",
+      "checkTitle": "Periksa Pembaruan Folia Android",
+      "checkHint": "Memeriksa rilis resmi RprPayador/folia-android tanpa unduhan otomatis di latar belakang.",
+      "checkHintPreview": "Mode pratinjau web (dasar v{{version}}); membandingkan dengan rilis terbaru dari {{repo}}.",
+      "checkNow": "Periksa Pembaruan",
+      "checking": "Memeriksa…",
+      "upToDate": "Sudah versi terbaru (v{{version}}, terbaru {{latest}})",
+      "updateAvailable": "Pembaruan tersedia: {{version}}",
+      "viewRelease": "Lihat Rilis",
+      "openReleasesPage": "Buka Halaman Rilis",
+      "manualDownloadNote": "Hanya memeriksa GitHub Releases. Buka halaman Release resmi untuk mengunduh APK secara manual.",
+      "offline": "Anda sedang luring dan tidak dapat memeriksa pembaruan",
+      "errorRateLimited": "Batas API GitHub tercapai. Coba lagi nanti atau buka halaman Rilis langsung.",
+      "errorTimeout": "Pemeriksaan pembaruan habis waktu. Periksa jaringan lalu coba lagi.",
+      "errorNoReleases": "Belum ada rilis resmi yang dapat dibandingkan.",
+      "errorInvalidResponse": "Format data rilis tidak valid. Buka halaman Rilis untuk memeriksa.",
+      "errorHttp": "Gagal memeriksa pembaruan (HTTP {{status}})",
+      "errorNetwork": "Tidak dapat menghubungi GitHub Releases. Periksa koneksi jaringan Anda."
+    },
+    "likes": {
+      "cloudLike": "Suka {{provider}}",
+      "cloudLikeGeneric": "Suka Cloud",
+      "localFavorite": "Favorit Lokal",
+      "cloudAdded": "Ditambahkan ke Suka {{provider}}",
+      "cloudRemoved": "Dihapus dari Suka {{provider}}",
+      "localAdded": "Disimpan ke Favorit Lokal",
+      "localRemoved": "Dihapus dari Favorit Lokal",
+      "cloudRequiresSignIn": "Masuk ke {{provider}} terlebih dahulu untuk Suka Cloud",
+      "cloudRequiresOnline": "Suka Cloud hanya tersedia untuk lagu daring",
+      "cloudUnsupported": "Sumber ini belum mendukung Suka Cloud",
+      "signedOutShort": "Belum masuk",
+      "nonOnlineShort": "Khusus daring"
+    },
+    "ai": {
+      "keystoreBackedNotice": "Kunci API dienkripsi di perangkat menggunakan Android Keystore (AES-256-GCM) dan dikirim lewat proxy OkHttp asli tanpa dicatat ke log.",
+      "webPreviewStorageNotice": "Mode Pratinjau Web: kunci API hanya disimpan sementara di sessionStorage tab ini (bukan localStorage). APK Android resmi otomatis memakai enkripsi Android Keystore.",
+      "generateCurrentTheme": "Buat tema untuk lagu saat ini",
+      "generateAction": "Buat Tema",
+      "generateReadyHint": "Buat palet tema AI dari lagu dan lirik saat ini, lalu sesuaikan atau simpan di Taman Tema.",
+      "generateFallbackHint": "Kunci API AI belum diatur; Folia akan mengekstrak warna sampul atau Anda dapat mengaturnya di Layanan AI.",
+      "generateNoSongHint": "Putar sebuah lagu terlebih dahulu untuk membuat tema khusus di sini.",
+      "playerThemeTitle": "Tema & Palet"
+    },
+    "system": {
+      "groupTitle": "Integrasi Sistem Android",
+      "notificationsLabel": "Pemutaran Latar & Notifikasi",
+      "notificationsDesc": "Izinkan layanan media latar depan Folia menampilkan kontrol pemutaran di layar kunci dan bilah notifikasi.",
+      "batteryLabel": "Optimasi Baterai",
+      "batteryDesc": "Buka pengaturan baterai Android agar pemutaran latar belakang tidak dihentikan sistem.",
+      "appDetailsLabel": "Izin & Info Aplikasi",
+      "appDetailsDesc": "Buka halaman Info Aplikasi Android untuk mengelola notifikasi dan izin sistem.",
+      "shareAppLabel": "Bagikan Folia Android",
+      "shareAppDesc": "Bagikan tautan rilis Folia Android melalui lembar berbagi Android.",
+      "shareAppText": "Mendengarkan di Folia Android v{{version}}: {{url}}",
+      "openAction": "Buka Pengaturan",
+      "shareAction": "Bagikan",
+      "nativeOnlyHint": "Tindakan ini membuka layar pengaturan sistem Android di APK yang terpasang.",
+      "webPreviewFoot": "Halaman pengaturan sistem Android memerlukan APK terpasang; tombol Bagikan memakai Web Share atau salin ke papan klip.",
+      "shareCopiedFallback": "Disalin ke papan klip",
+      "shareFailed": "Gagal membagikan atau menyalin saat ini"
+    },
+    "playback": {
+      "keepScreenOnDesc": "Jaga layar Android tetap menyala selama pemutaran (terhubung dengan tombol Layar Tetap Aktif di pemutar)."
+    },
+    "sources": {
+      "bundledFoot": "Android menyertakan sumber musik daring bawaan dengan jembatan asli; periksa status akun dan masuk di sini.",
+      "signedInAs": "Masuk sebagai {{name}}",
+      "signedOutHint": "Belum masuk — masuk untuk mengakses daftar putar, suka cloud, dan kualitas penuh",
+      "statusSignedIn": "Masuk",
+      "statusSignedOut": "Belum masuk",
+      "statusReady": "Siap",
+      "signIn": "Masuk",
+      "manageAccount": "Kelola",
+      "localLibraryLabel": "Pustaka Musik Lokal",
+      "localLibraryHint": "Impor dan putar berkas audio perangkat bersama daftar favorit lokal",
+      "desktopModsNote": "Mod sumber .zip desktop dan pasar mod desktop hanya tersedia di aplikasi desktop."
+    },
+    "storage": {
+      "nativeGroupTitle": "Penyimpanan Aplikasi Android",
+      "nativeCacheLabel": "Direktori Cache Asli",
+      "nativeCacheDesc": "Cache privat aplikasi Android untuk sampul sementara, jaringan, dan buffer audio",
+      "nativeFilesLabel": "Data Privat Aplikasi",
+      "webPreviewValue": "Khusus APK",
+      "nativeCacheCleared": "Cache asli Android telah dibersihkan",
+      "nativeCacheClearFailed": "Gagal membersihkan cache asli",
+      "nativeCachePreviewHint": "Ukuran direktori cache asli hanya tersedia pada APK Android terpasang.",
+      "scopedStorageFoot": "Mengikuti Scoped Storage Android di dalam direktori privat aplikasi tanpa perlu memilih jalur manual."
+    },
+    "developer": {
+      "shareLogsLabel": "Bagikan Log Runtime",
+      "shareLogsDesc": "Ekspor log diagnostik terbaru dengan kunci API, token, dan cookie yang otomatis disensor.",
+      "shareLogsAction": "Bagikan Log",
+      "shareLogsEmpty": "Belum ada log runtime yang tercatat",
+      "shareLogsCopied": "Log tersensor disalin ke papan klip",
+      "desktopDiagnosticsNote": "Menulis file log lokal dan pemantauan memori proses hanya tersedia di desktop; gunakan penampil dan tombol Bagikan di atas pada Android."
+    },
+    "integration": {
+      "desktopOnlyNote": "Discord Rich Presence, server OBS Browser Source lokal, dan Lyric HTTP API lokal hanya tersedia di desktop. Navidrome, Sync Server, Scrobble, dan Web Stage Mode berfungsi penuh di Android."
     }
   }
 } as const;

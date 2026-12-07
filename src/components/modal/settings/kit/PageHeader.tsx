@@ -1,5 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
 import { Tabs } from './Tabs';
 
 // src/components/modal/settings/kit/PageHeader.tsx
@@ -29,6 +30,7 @@ type PageHeaderProps = {
 const UNDER_ROW_PADDING = 'px-4 pt-1 md:px-8 md:pt-2';
 
 export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeId, onSelect, summary, closeLabel, onClose, showClose = true }) => {
+    const isAndroid = isAndroidApp();
     const hasTabs = summary === undefined && contents.length > 1;
 
     return (
@@ -40,9 +42,10 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeI
                         type="button"
                         onClick={onClose}
                         aria-label={closeLabel}
-                        className="st-t-fast grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[color:var(--st-t2)] transition-colors hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)]"
+                        data-testid="settings-header-close"
+                        className={`st-t-fast grid shrink-0 place-items-center text-[color:var(--st-t2)] transition-colors hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)] ${isAndroid ? 'h-11 w-11 rounded-xl active:bg-[var(--st-fill2)]' : 'h-8 w-8 rounded-lg'}`}
                     >
-                        <X size={16} />
+                        <X size={isAndroid ? 20 : 16} />
                     </button>
                 )}
             </div>

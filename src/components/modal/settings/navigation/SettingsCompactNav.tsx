@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Menu as MenuIcon, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useReducedMotionFor } from '../../../../hooks/useReducedMotionFor';
+import { isAndroidApp, registerAndroidBackHandler } from '../../../../utils/androidRuntime';
 import { tabTarget } from '../../../shared/sheetKeys';
 import { kitTransition } from '../kit/motion';
 import SettingsSearchField from './SettingsSearchField';
@@ -48,6 +49,7 @@ export const SettingsCompactNav: React.FC<SettingsCompactNavProps> = ({
     closeLabel,
 }) => {
     const { t } = useTranslation();
+    const isAndroid = isAndroidApp();
     const calm = useReducedMotionFor('uiMicroMotion');
     const [isOpen, setIsOpen] = useState(false);
     const menuRef = useRef<HTMLButtonElement>(null);
@@ -82,6 +84,16 @@ export const SettingsCompactNav: React.FC<SettingsCompactNavProps> = ({
         return () => window.removeEventListener('keydown', handleKeyDown, true);
     }, [isOpen]);
 
+    // Android hardware/gesture Back closes the category drawer before propagating to SettingsModal.
+    useEffect(() => {
+        if (!isAndroid || !isOpen) return undefined;
+        return registerAndroidBackHandler(() => {
+            setIsOpen(false);
+            menuRef.current?.focus({ preventScroll: true });
+            return true;
+        });
+    }, [isAndroid, isOpen]);
+
     // Tab 只在这个抽屉里转：鼠标点不到遮罩后面的顶栏和内容，键盘也不该跑出去。
     const handleDrawerKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
         if (event.key !== 'Tab' || !drawerRef.current) {
@@ -99,7 +111,14 @@ export const SettingsCompactNav: React.FC<SettingsCompactNavProps> = ({
 
     return (
         <>
-            <div className="relative z-20 flex shrink-0 items-center gap-2 border-b border-[var(--st-line)] bg-[var(--st-side)] px-3 py-2">
+            <div
+                className={`relative z-20 flex shrink-0 items-center border-b border-[var(--st-line)] bg-[var(--st-side)] ${isAndroid ? 'gap-2.5 pb-2.5' : 'gap-2 px-3 py-2'}`}
+                style={isAndroid ? {
+                    paddingTop: 'calc(var(--folia-safe-top, 0px) + 10px)',
+                    paddingLeft: 'calc(var(--folia-safe-left, 0px) + 12px)',
+                    paddingRight: 'calc(var(--folia-safe-right, 0px) + 12px)',
+                } : undefined}
+            >
                 <button
                     ref={menuRef}
                     type="button"
@@ -109,9 +128,9 @@ export const SettingsCompactNav: React.FC<SettingsCompactNavProps> = ({
                     aria-label={navLabel}
                     title={navLabel}
                     data-testid="settings-nav-toggle"
-                    className="st-t-fast grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[color:var(--st-t2)] transition-colors hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)]"
+                    className={`st-t-fast grid shrink-0 place-items-center rounded-xl text-[color:var(--st-t2)] transition-colors hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)] ${isAndroid ? 'h-11 w-11 active:bg-[var(--st-fill2)]' : 'h-8 w-8 rounded-lg'}`}
                 >
-                    <MenuIcon size={16} />
+                    <MenuIcon size={isAndroid ? 20 : 16} />
                 </button>
                 <SettingsSearchField
                     query={query}
@@ -125,9 +144,9 @@ export const SettingsCompactNav: React.FC<SettingsCompactNavProps> = ({
                     aria-label={closeLabel}
                     title={closeLabel}
                     data-testid="settings-close"
-                    className="st-t-fast grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[color:var(--st-t2)] transition-colors hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)]"
+                    className={`st-t-fast grid shrink-0 place-items-center rounded-xl text-[color:var(--st-t2)] transition-colors hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)] ${isAndroid ? 'h-11 w-11 active:bg-[var(--st-fill2)]' : 'h-8 w-8 rounded-lg'}`}
                 >
-                    <X size={16} />
+                    <X size={isAndroid ? 20 : 16} />
                 </button>
             </div>
             <AnimatePresence>
@@ -156,7 +175,7 @@ export const SettingsCompactNav: React.FC<SettingsCompactNavProps> = ({
                             animate={{ x: 0 }}
                             exit={{ x: '-100%' }}
                             transition={kitTransition('unfold', calm)}
-                            className="absolute inset-y-0 left-0 flex w-[248px] max-w-[82%] flex-col shadow-[0_18px_48px_rgba(0,0,0,0.35)]"
+                            className={`absolute inset-y-0 left-0 flex flex-col shadow-[0_18px_48px_rgba(0,0,0,0.35)] ${isAndroid ? 'w-[276px] max-w-[84vw]' : 'w-[248px] max-w-[82%]'}`}
                         >
                             <SettingsSideList
                                 groups={groups}

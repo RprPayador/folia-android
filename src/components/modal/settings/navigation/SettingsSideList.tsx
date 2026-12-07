@@ -1,6 +1,7 @@
 import React from 'react';
 import { CircleHelp, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
 import SettingsSearchField from './SettingsSearchField';
 import type { SettingsNavGroup, SettingsSectionId } from './settingsNavModel';
 // src/components/modal/settings/navigation/SettingsSideList.tsx
@@ -34,13 +35,34 @@ export const SettingsSideList: React.FC<SettingsSideListProps> = ({
     showSearch = true,
 }) => {
     const { t } = useTranslation();
+    const isAndroid = isAndroidApp();
 
     const renderItem = (id: SettingsSectionId | 'help', Icon: LucideIcon, label: string, onSelect: () => void) => {
         const isActive = activeId === id;
+        if (isAndroid) {
+            return (
+                <button
+                    key={id}
+                    type="button"
+                    data-settings-nav={id}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={onSelect}
+                    className={`relative flex min-h-[44px] w-full shrink-0 items-center gap-3 whitespace-nowrap rounded-lg px-3.5 text-left text-[14px] transition-colors active:bg-[var(--st-fill)] ${isActive ? 'font-semibold text-[color:var(--st-t1)]' : 'font-normal text-[color:var(--st-t2)]'}`}
+                >
+                    <span
+                        aria-hidden="true"
+                        className={`absolute bottom-2.5 left-0 top-2.5 w-[3px] rounded-r-full bg-[var(--st-t1)] transition-opacity ${isActive ? 'opacity-100' : 'opacity-0'}`}
+                    />
+                    <Icon size={18} className={`shrink-0 ${isActive ? 'opacity-100' : 'opacity-70'}`} />
+                    <span className="truncate">{label}</span>
+                </button>
+            );
+        }
         return (
             <button
                 key={id}
                 type="button"
+                data-settings-nav={id}
                 aria-current={isActive ? 'page' : undefined}
                 onClick={onSelect}
                 className={`flex h-8 w-full shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 text-left text-[13px] transition-colors ${isActive ? 'bg-[var(--st-fill2)] text-[color:var(--st-t1)]' : 'text-[color:var(--st-t2)] hover:bg-[var(--st-fill)]'}`}
@@ -52,7 +74,14 @@ export const SettingsSideList: React.FC<SettingsSideListProps> = ({
     };
 
     return (
-        <aside className={`flex h-full min-h-0 w-full shrink-0 flex-col bg-[var(--st-side)] px-2.5 pb-2.5 pt-3.5 ${showSearch ? 'border-r border-[var(--st-line)]' : ''}`}>
+        <aside
+            className={`flex h-full min-h-0 w-full shrink-0 flex-col bg-[var(--st-side)] ${isAndroid ? 'px-2.5' : 'px-2.5 pb-2.5 pt-3.5'} ${showSearch ? 'border-r border-[var(--st-line)]' : ''}`}
+            style={isAndroid ? {
+                paddingTop: showSearch ? '14px' : 'calc(var(--folia-safe-top, 0px) + 14px)',
+                paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 14px)',
+                paddingLeft: showSearch ? '10px' : 'calc(var(--folia-safe-left, 0px) + 10px)',
+            } : undefined}
+        >
             {showSearch && (
                 <SettingsSearchField
                     query={query}
@@ -61,7 +90,7 @@ export const SettingsSideList: React.FC<SettingsSideListProps> = ({
                     className="shrink-0"
                 />
             )}
-            <nav className="mt-1 flex min-h-0 flex-1 flex-col gap-0 overflow-y-auto overflow-x-hidden">
+            <nav className={`mt-1 flex min-h-0 flex-1 flex-col gap-0 overflow-y-auto overflow-x-hidden ${isAndroid ? 'android-scroll' : ''}`}>
                 {groups.map(group => (
                     <div key={group.id} className="flex flex-col gap-px">
                         <div className="block px-2.5 pb-1 pt-3.5 text-xs leading-[18px] text-[color:var(--st-t3)]">

@@ -1,0 +1,239 @@
+package top.izuna.foliamajor.android.ai
+
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.util.concurrent.TimeUnit
+
+/**
+ * Native OkHttp proxy for Android AI provider requests (Gemini, OpenAI-compatible, Anthropic).
+ * Injects decrypted keys from AndroidKeystoreSecretStore natively, bypasses WebView CORS,
+ * enforces endpoint binding and URL hygiene, and redacts secrets from all returned text/errors.
+ */
+data class AiProxyRequest(
+    val method: String,
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val body: String? = null,
+    val authSlot: String,
+    val authScheme: String,
+    val endpointUrl: String? = null,
+    val draftApiKey: String? = null,
+    val timeoutMs: Long = 60_000L,
+)
+
+data class AiProxyResponse(
+    val ok: Boolean,
+    val status: Int,
+    val statusText: String,
+    val bodyText: String,
+    val durationMs: Long,
+    val errorCode: String? = null,
+    val errorMessage: String? = null,
+)
+
+class AndroidAiHttpProxy(
+    private val secretStore: AndroidKeystoreSecretStore,
+    private val baseClient: OkHttpClient = defaultClient(),
+) {
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private const val MAX_BODY_CHARS = 512_000
+
+        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .build()
+
+        fun isAllowedAiUrl(rawUrl: String): Boolean {
+            val uri = try {
+                URI(rawUrl.trim())
+            } catch (_: Exception) {
+                return false
+            }
+            val scheme = uri.scheme?.lowercase() ?: return false
+            val host = uri.host?.lowercase() ?: return false
+            if (host.isBlank()) return false
+            if (scheme == "https") return true
+            if (scheme == "http") {
+                return host == "localhost"
+                    || host == "127.0.0.1"
+                    || host == "10.0.2.2"
+                    || host.startsWith("192.168.")
+                    || host.startsWith("10.")
+                    || Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\.").containsMatchIn(host)
+            }
+            return false
+        }
+
+        fun redactSecret(text: String, secret: String?): String {
+            if (text.isEmpty() || secret.isNullOrBlank()) return text
+            return text.replace(secret, "[REDACTED]")
+        }
+    }
+
+    fun execute(req: AiProxyRequest): AiProxyResponse {
+        val startedAt = System.currentTimeMillis()
+        val method = req.method.trim().uppercase()
+        if (method != "GET" && method != "POST") {
+            return AiProxyResponse(
+                ok = false,
+                status = 0,
+                statusText = "",
+                bodyText = "",
+                durationMs = 0L,
+                errorCode = "invalid-method",
+                errorMessage = "Unsupported HTTP method",
+            )
+        }
+        if (!isAllowedAiUrl(req.url)) {
+            return AiProxyResponse(
+                ok = false,
+                status = 0,
+                statusText = "",
+                bodyText = "",
+                durationMs = 0L,
+                errorCode = "invalid-url",
+                errorMessage = "Only HTTPS (or local LAN HTTP) AI endpoints are allowed",
+            )
+        }
+
+        val apiKey = resolveApiKey(req)
+        if (apiKey.errorCode != null) {
+            return AiProxyResponse(
+                ok = false,
+                status = 0,
+                statusText = "",
+                bodyText = "",
+                durationMs = System.currentTimeMillis() - startedAt,
+                errorCode = apiKey.errorCode,
+                errorMessage = apiKey.errorMessage,
+            )
+        }
+        val resolvedSecret = apiKey.value!!
+
+        val safeTimeout = req.timeoutMs.coerceIn(5_000L, 120_000L)
+        val client = baseClient.newBuilder()
+            .callTimeout(safeTimeout, TimeUnit.MILLISECONDS)
+            .readTimeout(safeTimeout, TimeUnit.MILLISECONDS)
+            .build()
+
+        val builder = Request.Builder().url(req.url.trim())
+        for ((name, value) in req.headers) {
+            val lower = name.trim().lowercase()
+            // Prevent caller headers from overriding injected auth credentials.
+            if (lower == "authorization" || lower == "x-api-key" || lower == "x-goog-api-key" || lower.isEmpty()) {
+                continue
+            }
+            builder.header(name.trim(), value)
+        }
+
+        when (req.authScheme.trim().lowercase()) {
+            "bearer" -> builder.header("Authorization", "Bearer $resolvedSecret")
+            "x-api-key" -> builder.header("x-api-key", resolvedSecret)
+            "x-goog-api-key" -> builder.header("x-goog-api-key", resolvedSecret)
+            else -> return AiProxyResponse(
+                ok = false,
+                status = 0,
+                statusText = "",
+                bodyText = "",
+                durationMs = System.currentTimeMillis() - startedAt,
+                errorCode = "invalid-auth-scheme",
+                errorMessage = "Unsupported authentication scheme",
+            )
+        }
+
+        if (method == "POST") {
+            val bodyStr = req.body ?: "{}"
+            builder.post(bodyStr.toRequestBody(JSON_MEDIA_TYPE))
+        } else {
+            builder.get()
+        }
+
+        return try {
+            client.newCall(builder.build()).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
+                val bounded = if (rawBody.length > MAX_BODY_CHARS) rawBody.substring(0, MAX_BODY_CHARS) else rawBody
+                AiProxyResponse(
+                    ok = response.isSuccessful,
+                    status = response.code,
+                    statusText = response.message,
+                    bodyText = redactSecret(bounded, resolvedSecret),
+                    durationMs = System.currentTimeMillis() - startedAt,
+                )
+            }
+        } catch (err: SocketTimeoutException) {
+            AiProxyResponse(
+                ok = false,
+                status = 0,
+                statusText = "",
+                bodyText = "",
+                durationMs = System.currentTimeMillis() - startedAt,
+                errorCode = "timeout",
+                errorMessage = "AI request timed out",
+            )
+        } catch (err: InterruptedIOException) {
+            AiProxyResponse(
+                ok = false,
+                status = 0,
+                statusText = "",
+                bodyText = "",
+                durationMs = System.currentTimeMillis() - startedAt,
+                errorCode = "timeout",
+                errorMessage = "AI request timed out",
+            )
+        } catch (err: Exception) {
+            val msg = redactSecret(err.message ?: err.javaClass.simpleName, resolvedSecret)
+            AiProxyResponse(
+                ok = false,
+                status = 0,
+                statusText = "",
+                bodyText = "",
+                durationMs = System.currentTimeMillis() - startedAt,
+                errorCode = "network",
+                errorMessage = msg,
+            )
+        }
+    }
+
+    private data class ResolvedKey(
+        val value: String? = null,
+        val errorCode: String? = null,
+        val errorMessage: String? = null,
+    )
+
+    private fun resolveApiKey(req: AiProxyRequest): ResolvedKey {
+        val draft = req.draftApiKey?.trim().orEmpty()
+        if (draft.isNotEmpty()) {
+            return ResolvedKey(value = draft)
+        }
+        val slot = req.authSlot.trim()
+        if (!AndroidKeystoreSecretStore.isValidKeyName(slot)) {
+            return ResolvedKey(errorCode = "invalid-slot", errorMessage = "Invalid AI key slot")
+        }
+        val saved = secretStore.readApiKey(slot)
+        if (saved.isNullOrBlank()) {
+            return ResolvedKey(
+                errorCode = "missing-key",
+                errorMessage = "$slot is not configured in settings",
+            )
+        }
+        if (slot == AndroidKeystoreSecretStore.KEY_OPENAI) {
+            val boundEndpoint = secretStore.readOpenAiBoundEndpoint()
+            val targetEndpoint = AndroidKeystoreSecretStore.normalizeEndpoint(req.endpointUrl ?: req.url)
+            if (boundEndpoint != null && targetEndpoint != null && boundEndpoint != targetEndpoint) {
+                return ResolvedKey(
+                    errorCode = "endpoint-mismatch",
+                    errorMessage = "Saved API key is bound to another endpoint ($boundEndpoint). Re-enter your API key for this endpoint.",
+                )
+            }
+        }
+        return ResolvedKey(value = saved)
+    }
+}

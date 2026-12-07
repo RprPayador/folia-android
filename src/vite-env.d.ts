@@ -17,6 +17,8 @@ declare global {
   const __BUILD_HOST__: string;
   const __APP_VERSION__: string;
   const __APP_VERSION_LABEL__: string;
+  const __ANDROID_APP_VERSION__: string;
+  const __ANDROID_VERSION_CODE__: number;
   const __APP_RELEASE_CHANNEL__: string;
   const __DOCKER_STACK_VERSION__: string;
 

@@ -24,7 +24,7 @@ export const CACHE_ROWS = [
 export const O = {
     mediaCache: option(MEDIA, 'enableMediaCache', 'options.enableMediaCache'),
     cacheDirectory: option(MEDIA, 'cacheDirectory', 'options.cacheDirectory', { electronOnly: true }),
-    cacheLimit: option(MEDIA, 'mediaCacheLimit', 'options.mediaCacheLimit', { electronOnly: true }),
+    cacheLimit: option(MEDIA, 'mediaCacheLimit', 'options.mediaCacheLimit', { electronOnly: true, androidSupported: true }),
     autoScan: option(WATCH, 'localLibraryAutoScan', 'options.localLibraryAutoScan'),
     exportConfig: option(BACKUP, 'exportConfig', 'options.exportThemeLabel'),
     importConfig: option(BACKUP, 'importConfig', 'options.importBtn'),

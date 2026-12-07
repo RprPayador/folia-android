@@ -1,7 +1,10 @@
 package top.izuna.foliamajor.android
 
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -10,7 +13,14 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import top.izuna.foliamajor.android.ai.AiCredentialStatus
+import top.izuna.foliamajor.android.ai.AiProxyRequest
+import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
+import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.media.MediaPlaybackService
+import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * Native Capacitor bridge exposing Android 14 Foreground MediaPlaybackService controls,
@@ -23,6 +33,14 @@ class FoliaAndroidPlugin : Plugin() {
     companion object {
         @Volatile
         var activeInstance: FoliaAndroidPlugin? = null
+    }
+
+    private val aiExecutor: ExecutorService = Executors.newCachedThreadPool()
+    private val aiSecretStore: AndroidKeystoreSecretStore by lazy {
+        AndroidKeystoreSecretStore.create(context)
+    }
+    private val aiHttpProxy: AndroidAiHttpProxy by lazy {
+        AndroidAiHttpProxy(aiSecretStore)
     }
 
     override fun load() {
@@ -42,6 +60,7 @@ class FoliaAndroidPlugin : Plugin() {
             activeInstance = null
         }
         MediaPlaybackService.actionListener = null
+        aiExecutor.shutdownNow()
         super.handleOnDestroy()
     }
 
@@ -196,5 +215,267 @@ class FoliaAndroidPlugin : Plugin() {
             return
         }
         call.resolve()
+    }
+
+    @PluginMethod
+    fun getAppInfo(call: PluginCall) {
+        try {
+            val pm = context.packageManager
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+            val versionName = pkgInfo.versionName?.trim().orEmpty()
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkgInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pkgInfo.versionCode.toLong()
+            }
+            val result = JSObject().apply {
+                put("versionName", versionName)
+                put("versionCode", versionCode)
+                put("packageName", context.packageName)
+            }
+            call.resolve(result)
+        } catch (err: Exception) {
+            call.reject("Failed to read installed package info", err)
+        }
+    }
+
+    @PluginMethod
+    fun openExternalUrl(call: PluginCall) {
+        val rawUrl = call.getString("url")?.trim().orEmpty()
+        val parsed = try {
+            Uri.parse(rawUrl)
+        } catch (_: Exception) {
+            null
+        }
+        if (parsed == null || parsed.scheme?.lowercase() != "https" || parsed.host.isNullOrBlank()) {
+            call.reject("Only valid HTTPS URLs may be opened externally")
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            call.resolve()
+        } catch (err: Exception) {
+            call.reject("Failed to open external URL", err)
+        }
+    }
+
+    private fun buildAiStatusPayload(status: AiCredentialStatus): JSObject = JSObject().apply {
+        put("GEMINI_API_KEY", status.geminiConfigured)
+        put("OPENAI_API_KEY", status.openaiConfigured)
+        put("OPENAI_API_KEY_ENDPOINT", status.openaiEndpoint ?: JSObject.NULL)
+    }
+
+    @PluginMethod
+    fun getAiCredentialStatus(call: PluginCall) {
+        try {
+            call.resolve(buildAiStatusPayload(aiSecretStore.getStatus()))
+        } catch (err: Exception) {
+            call.reject("Failed to read Android AI credential status", err)
+        }
+    }
+
+    @PluginMethod
+    fun saveAiApiKey(call: PluginCall) {
+        val keyName = call.getString("keyName")?.trim().orEmpty()
+        val apiKey = call.getString("apiKey") ?: ""
+        val endpointUrl = call.getString("endpointUrl")
+        if (!AndroidKeystoreSecretStore.isValidKeyName(keyName)) {
+            call.reject("Unsupported AI key name")
+            return
+        }
+        try {
+            val status = aiSecretStore.saveApiKey(keyName, apiKey, endpointUrl)
+            call.resolve(buildAiStatusPayload(status))
+        } catch (err: Exception) {
+            call.reject("Failed to encrypt and save AI API key", err)
+        }
+    }
+
+    @PluginMethod
+    fun clearAiApiKey(call: PluginCall) {
+        val keyName = call.getString("keyName")?.trim().orEmpty()
+        if (!AndroidKeystoreSecretStore.isValidKeyName(keyName)) {
+            call.reject("Unsupported AI key name")
+            return
+        }
+        try {
+            val status = aiSecretStore.clearApiKey(keyName)
+            call.resolve(buildAiStatusPayload(status))
+        } catch (err: Exception) {
+            call.reject("Failed to clear AI API key", err)
+        }
+    }
+
+    @PluginMethod
+    fun aiHttpRequest(call: PluginCall) {
+        val method = call.getString("method") ?: "POST"
+        val url = call.getString("url")?.trim().orEmpty()
+        val body = call.getString("body")
+        val authSlot = call.getString("authSlot")?.trim().orEmpty()
+        val authScheme = call.getString("authScheme")?.trim().orEmpty()
+        val endpointUrl = call.getString("endpointUrl")
+        val draftApiKey = call.getString("draftApiKey")
+        val timeoutMs = (call.getInt("timeoutMs") ?: 60_000).toLong()
+
+        val headers = LinkedHashMap<String, String>()
+        val rawHeaders = call.getObject("headers")
+        if (rawHeaders != null) {
+            val keys = rawHeaders.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = rawHeaders.optString(key, "")
+                if (value.isNotEmpty()) {
+                    headers[key] = value
+                }
+            }
+        }
+
+        val request = AiProxyRequest(
+            method = method,
+            url = url,
+            headers = headers,
+            body = body,
+            authSlot = authSlot,
+            authScheme = authScheme,
+            endpointUrl = endpointUrl,
+            draftApiKey = draftApiKey,
+            timeoutMs = timeoutMs,
+        )
+
+        aiExecutor.execute {
+            val res = aiHttpProxy.execute(request)
+            val payload = JSObject().apply {
+                put("ok", res.ok)
+                put("status", res.status)
+                put("statusText", res.statusText)
+                put("bodyText", res.bodyText)
+                put("durationMs", res.durationMs)
+                if (res.errorCode != null) put("errorCode", res.errorCode)
+                if (res.errorMessage != null) put("errorMessage", res.errorMessage)
+            }
+            call.resolve(payload)
+        }
+    }
+
+    @PluginMethod
+    fun openAppSettings(call: PluginCall) {
+        val target = call.getString("target")?.trim()?.lowercase() ?: "app"
+        val intent = when (target) {
+            "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                }
+            }
+            "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+            call.resolve()
+        } catch (_: Exception) {
+            // Fallback to general app details if a vendor ROM removes battery optimization settings.
+            try {
+                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+                call.resolve()
+            } catch (err: Exception) {
+                call.reject("Failed to open Android system settings", err)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun shareText(call: PluginCall) {
+        val text = call.getString("text")?.trim().orEmpty()
+        val title = call.getString("title")?.trim().orEmpty()
+        if (text.isEmpty()) {
+            call.reject("Nothing to share")
+            return
+        }
+        try {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+                if (title.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, title)
+            }
+            val chooser = Intent.createChooser(sendIntent, title.ifEmpty { "Folia" }).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            call.resolve()
+        } catch (err: Exception) {
+            call.reject("Failed to launch Android share sheet", err)
+        }
+    }
+
+    private fun directorySizeBytes(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.add(dir)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                if (child.isDirectory) {
+                    stack.add(child)
+                } else {
+                    total += child.length()
+                }
+            }
+        }
+        return total
+    }
+
+    private fun buildStorageInfoPayload(): JSObject = JSObject().apply {
+        put("cacheBytes", directorySizeBytes(context.cacheDir))
+        put("filesBytes", directorySizeBytes(context.filesDir))
+        put("cachePath", context.cacheDir?.absolutePath ?: "")
+        put("filesPath", context.filesDir?.absolutePath ?: "")
+    }
+
+    @PluginMethod
+    fun getStorageInfo(call: PluginCall) {
+        aiExecutor.execute {
+            try {
+                call.resolve(buildStorageInfoPayload())
+            } catch (err: Exception) {
+                call.reject("Failed to inspect Android storage", err)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun clearNativeCache(call: PluginCall) {
+        aiExecutor.execute {
+            try {
+                context.cacheDir?.listFiles()?.forEach { child ->
+                    child.deleteRecursively()
+                }
+                call.resolve(buildStorageInfoPayload())
+            } catch (err: Exception) {
+                call.reject("Failed to clear Android cache directory", err)
+            }
+        }
     }
 }

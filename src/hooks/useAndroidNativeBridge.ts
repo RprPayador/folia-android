@@ -9,11 +9,14 @@ import {
     ANDROID_INSETS_CHANGED_EVENT,
     getAndroidNativePlugin,
     isAndroidApp,
+    runAndroidBackHandlers,
     type AndroidPluginListenerHandle,
     type AndroidSystemBarsState,
 } from '../utils/androidRuntime';
 import { useAndroidUiStore } from '../components/android/androidUiStore';
+import { useAndroidVersionStore } from '../components/android/androidVersionStore';
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
+import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 
 // Bridges Folia playback, safe areas, background lifecycle, and hardware back presses with native Android.
@@ -68,6 +71,26 @@ const applySystemBarsState = (state: Partial<AndroidSystemBarsState> | null | un
     }
 };
 
+/**
+ * Determines whether Android should hide system status and navigation bars.
+ * Unified across Player (split & fullscreen), Lattice poster wall, and Bravais library poster wall;
+ * restores system bars on Touch Home Library or whenever an overlay/dialog/sheet is open on top.
+ */
+export const resolveAndroidShouldImmerse = ({
+    currentView,
+    useClassicGrid,
+    isOverlayOpen,
+}: {
+    currentView: 'home' | 'player' | 'lattice';
+    useClassicGrid: boolean;
+    isOverlayOpen: boolean;
+}): boolean => {
+    if (isOverlayOpen) return false;
+    return currentView === 'player'
+        || currentView === 'lattice'
+        || (currentView === 'home' && useClassicGrid);
+};
+
 export const useAndroidNativeBridge = ({
     currentSong,
     cachedCoverUrl,
@@ -88,15 +111,18 @@ export const useAndroidNativeBridge = ({
 }: UseAndroidNativeBridgeOptions) => {
     // Panels and dialogs that sit on top of the stage: while any of them is up the system bars come
     // back, so their own close buttons and back gestures stay clear of the status bar.
+    const useClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
     const isQueueSheetOpen = useAndroidUiStore(state => state.isQueueSheetOpen);
     const isStylePickerOpen = useAndroidUiStore(state => state.isStylePickerOpen);
     const isQualityPickerOpen = useAndroidUiStore(state => state.isQualityPickerOpen);
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
+    const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
+    const preventDisplaySleepDuringPlayback = useDesktopSettingsStore(state => state.preventDisplaySleepDuringPlayback);
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
     const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCookieDialogOpen
         || isLoginWindowOpen || isSettingsModalOpen;
-    const shouldImmerse = currentView === 'player' && !isOverlayOpen;
+    const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen });
     // The last state asked of the native shell, not the last state it reported: a report can be stale
     // (an event from before a request that is still in flight), and trusting one would drop the next
     // request. Every change of the desired state is sent exactly once.
@@ -150,6 +176,15 @@ export const useAndroidNativeBridge = ({
                 applySystemBarsState(insets);
             })
             .catch((error: unknown) => console.warn('[AndroidBridge] Failed to read safe-area insets', error));
+
+        if (typeof plugin.getAppInfo === 'function') {
+            void plugin.getAppInfo()
+                .then(info => {
+                    if (disposed || !info?.versionName) return;
+                    useAndroidVersionStore.getState().setNativeAppInfo(info);
+                })
+                .catch((error: unknown) => console.warn('[AndroidBridge] Failed to read installed app info', error));
+        }
 
         // Live system-bar changes arrive on two channels: the Capacitor plugin event and a plain browser
         // event the native shell dispatches itself. Both carry the same snapshot; the mirrored writes
@@ -228,10 +263,11 @@ export const useAndroidNativeBridge = ({
         };
     }, []);
 
-    // True Android immersive mode: the player stage (split or fullscreen lyrics) hides the status and
-    // navigation bars; the library and the Lattice wall, and any panel or dialog opened over the stage,
-    // bring them back. Only the desired state is sent - the native shell owns the transition, and its
-    // snapshot (returned here and pushed on both channels) is what the page mirrors.
+    // True Android immersive mode: player stage (split or fullscreen lyrics), Lattice poster wall, and
+    // Bravais library poster wall all hide the status and navigation bars consistently; the touch library
+    // home screen and any panel or dialog opened over the stage bring them back. Only the desired state is
+    // sent - the native shell owns the transition, and its snapshot (returned here and pushed on both
+    // channels) is what the page mirrors.
     //
     // Nothing is sent until the shell's own state has been read once: a page that reloads inside an
     // immersive stage (or with the bars already restored) then starts from what the shell shows, instead
@@ -283,10 +319,30 @@ export const useAndroidNativeBridge = ({
         void plugin.setSystemBarAppearance({ light: isLightPage }).catch(() => undefined);
     }, [currentView, isDaylight]);
 
+    // Keep screen awake whenever the Player toggle is on OR "Prevent display sleep during playback" is enabled while playing.
+    const shouldKeepScreenOn = (currentView === 'player' && keepScreenOn)
+        || (preventDisplaySleepDuringPlayback && playerState === PlayerState.PLAYING);
+    useEffect(() => {
+        if (!isAndroidApp()) return undefined;
+        const plugin = getAndroidNativePlugin();
+        if (!plugin) return undefined;
+        void plugin.setKeepScreenOn({ enabled: shouldKeepScreenOn }).catch(() => undefined);
+        return () => {
+            void plugin.setKeepScreenOn({ enabled: false }).catch(() => undefined);
+        };
+    }, [shouldKeepScreenOn]);
+
     // Route Android hardware/gesture Back press cleanly: overlay -> lattice back -> player to home -> moveTaskToBack.
     useEffect(() => {
         if (!isAndroidApp()) return undefined;
         const onBack = (event: Event) => {
+            if (event.defaultPrevented) {
+                return;
+            }
+            if (runAndroidBackHandlers()) {
+                event.preventDefault();
+                return;
+            }
             const live = callbacksRef.current;
             if (live.onCloseOverlay()) {
                 event.preventDefault();

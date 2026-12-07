@@ -1,6 +1,7 @@
 import React from 'react';
 import { Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { isAndroidAiKeystoreBacked } from '../../../../../services/androidAiClient';
 import { AI_PROVIDER_PRESETS, inferAiProviderFromUrl, modelAlwaysThinks, resolveAiConnection, resolveAiProviderPreset, retiredModelHint } from '../../../../../services/aiText';
 import { openAIEndpointOf } from '../../../../../utils/openAIEndpoint';
 import { Button, Group, NumberField, Reveal, Row, Select, TextField, Toggle, Value, option, parseNumberText, type SettingsGroupDef, type SettingsOptionDef } from '../../kit';
@@ -11,7 +12,7 @@ import { AiModelPicker } from './AiModelPicker';
 // One AI connection for the whole app — song themes and anything else that
 // asks services/aiText. The group id stays `electronSettings`: commands and links name that anchor.
 // It has a page of its own, so it shows open rather than folded into one row.
-const AI: SettingsGroupDef = { id: 'electronSettings', titleKey: 'options.aiServiceProviders', electronOnly: true };
+const AI: SettingsGroupDef = { id: 'electronSettings', titleKey: 'options.aiServiceProviders', electronOnly: true, androidSupported: true };
 const O = {
     provider: option(AI, 'aiProvider', 'options.aiProvider'),
     endpoint: option(AI, 'aiEndpoint', 'options.aiEndpoint'),
@@ -22,7 +23,7 @@ const O = {
     geminiModel: option(AI, 'geminiApiModel', 'options.aiModel'),
     temperature: option(AI, 'openaiApiTemperature', 'options.openaiApiTemperature'),
     stream: option(AI, 'openaiApiStream', 'options.openaiApiStream'),
-    proxy: option(AI, 'useSystemProxyAI', 'options.useSystemProxyAI'),
+    proxy: option(AI, 'useSystemProxyAI', 'options.useSystemProxyAI', { electronOnly: true }),
 };
 export const AI_SETTINGS_OPTIONS: SettingsOptionDef[] = Object.values(O);
 
@@ -64,7 +65,9 @@ const AiKeyField: React.FC<{ value: string; saved: boolean; onChange: (key: stri
 
 const AiProviderSettings: React.FC = () => {
     const { t } = useTranslation();
-    const { electronSettings: settings, setElectronSettings, onSaveElectronSettings, electronSaveStatus, savedAiApiKeys, savedOpenAIKeyEndpoint, onClearAiApiKey } = useSettingsPage().viewProps.desktop.model;
+    const { isElectron, isAndroid, viewProps } = useSettingsPage();
+    const { electronSettings: settings, setElectronSettings, onSaveElectronSettings, electronSaveStatus, savedAiApiKeys, savedOpenAIKeyEndpoint, onClearAiApiKey } = viewProps.desktop.model;
+    const keystoreBacked = Boolean(isAndroid) && isAndroidAiKeystoreBacked();
     const preset = resolveAiProviderPreset(settings);
     const gemini = preset.protocol === 'gemini';
     const keyName: AiApiKeyName = gemini ? 'GEMINI_API_KEY' : 'OPENAI_API_KEY';
@@ -182,21 +185,30 @@ const AiProviderSettings: React.FC = () => {
                     <Toggle checked={settings.OPENAI_API_STREAM} onChange={enabled => setAi({ OPENAI_API_STREAM: enabled })} />
                 </Row>
             </Reveal>
-            <Row option={O.proxy} hint={t('options.useSystemProxyAIDesc')}>
-                <Toggle checked={settings.USE_SYSTEM_PROXY_FOR_AI} onChange={enabled => setAi({ USE_SYSTEM_PROXY_FOR_AI: enabled })} />
-            </Row>
+            {isElectron && (
+                <Row option={O.proxy} hint={t('options.useSystemProxyAIDesc')}>
+                    <Toggle checked={settings.USE_SYSTEM_PROXY_FOR_AI} onChange={enabled => setAi({ USE_SYSTEM_PROXY_FOR_AI: enabled })} />
+                </Row>
+            )}
             <Row
+                testId="ai-settings-actions-row"
                 label={connection.result && <AiConnectionTestStatus result={connection.result} />}
                 below={connection.result && <AiConnectionTestReply result={connection.result} />}
             >
                 {electronSaveStatus === 'saved' && <Value>{t('options.settingsSaved')}</Value>}
-                <Button icon={Zap} tip={t('options.aiTestConnectionDesc')} onClick={() => void connection.run()} disabled={connection.running || !connectionReady}>
+                <Button testId="ai-test-connection-btn" icon={Zap} tip={t('options.aiTestConnectionDesc')} onClick={() => void connection.run()} disabled={connection.running || !connectionReady}>
                     {t(connection.running ? 'options.aiTestRunning' : 'options.aiTestConnection')}
                 </Button>
-                <Button variant="primary" onClick={() => void onSaveElectronSettings()} disabled={electronSaveStatus === 'saving' || !connectionReady}>
+                <Button testId="ai-save-settings-btn" variant="primary" onClick={() => void onSaveElectronSettings()} disabled={electronSaveStatus === 'saving' || !connectionReady}>
                     {t(electronSaveStatus === 'saving' ? 'options.settingsSaving' : 'options.save')}
                 </Button>
             </Row>
+            {Boolean(isAndroid) && !isElectron && (
+                <Row
+                    testId="android-ai-storage-notice"
+                    notice={t(keystoreBacked ? 'android.ai.keystoreBackedNotice' : 'android.ai.webPreviewStorageNotice')}
+                />
+            )}
             {/* 这一份是所有 AI 功能共用的，不是某一个风格自己的。 */}
             <Row notice={t('options.aiServiceDesc')} />
         </Group>

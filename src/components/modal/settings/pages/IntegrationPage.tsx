@@ -24,7 +24,7 @@ const OBS_GUIDE_STEPS = [1, 2, 3, 4, 5, 6];
 
 const IntegrationPage: React.FC = () => {
     const { t } = useTranslation();
-    const { isElectron, viewProps, onToggleTransparentPlayerBackground } = useSettingsPage();
+    const { isElectron, isAndroid, viewProps, onToggleTransparentPlayerBackground } = useSettingsPage();
     const { discord, lyricApi, stage } = viewProps.integration;
     const obs = stage.obsBrowserSourceStatus;
     const lyricApiStatus = lyricApi.status;
@@ -129,6 +129,9 @@ const IntegrationPage: React.FC = () => {
                     </>
                 )}
                 {isElectron ? <DesktopStageRows /> : <WebStageRows />}
+                {!isElectron && isAndroid && (
+                    <Row notice={t('android.integration.desktopOnlyNote')} />
+                )}
             </Group>
         </>
     );
