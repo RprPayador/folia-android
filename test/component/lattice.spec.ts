@@ -70,7 +70,8 @@ test('expanded cover drags and coasts; pressing again stops inertia', async ({ m
 });
 
 // 触控板式的增量（单轴小于一格、或两轴同时）照旧当帧直接写进相机；鼠标滚轮的平滑见 wallWheelSmoothing.spec.ts。
-test('trackpad-sized wheel deltas apply immediately without a tail and leave browser zoom intact', async ({ mount, page }) => {
+// Lattice 开启了画布缩放，Ctrl+wheel 由墙面接管缩放并阻止浏览器整页缩放。
+test('trackpad-sized wheel deltas apply immediately without a tail and Ctrl+wheel zooms the wall', async ({ mount, page }) => {
     const wall = await mount('lattice');
     await settle(page);
     const before = await cameraX(wall);
@@ -88,11 +89,16 @@ test('trackpad-sized wheel deltas apply immediately without a tail and leave bro
     expect(result.x).toBeCloseTo(before - 60, 4);
     await page.waitForTimeout(300);
     expect(await cameraX(wall)).toBeCloseTo(before - 60, 0);
-    expect(await wall.locator('.lattice-field').evaluate(node => {
+    const zoomResult = await wall.locator('.lattice-field').evaluate(node => {
+        const world = node.querySelector('.lattice-world')!;
+        const beforeScale = new DOMMatrix(getComputedStyle(world).transform).a;
         const event = new WheelEvent('wheel', { ctrlKey: true, deltaY: 20, bubbles: true, cancelable: true });
         node.dispatchEvent(event);
-        return event.defaultPrevented;
-    })).toBe(false);
+        const afterScale = new DOMMatrix(getComputedStyle(world).transform).a;
+        return { prevented: event.defaultPrevented, beforeScale, afterScale };
+    });
+    expect(zoomResult.prevented).toBe(true);
+    expect(zoomResult.afterScale).toBeLessThan(zoomResult.beforeScale);
 });
 
 test('playback buttons and seek gestures do not pan; slider arrows keep native behavior', async ({ mount, page }) => {
@@ -153,7 +159,7 @@ test('the system preference alone no longer reduces motion', async ({ mount, pag
     expect(await cameraX(wall)).toBeGreaterThan(released + COAST_MIN_PX);
 });
 
-test('touch swipe coasts and a secondary pointer cannot replace the gesture', async ({ mount, page }) => {
+test('touch swipe coasts and a non-primary mouse pointer cannot replace the gesture', async ({ mount, page }) => {
     const wall = await mount('lattice');
     await settle(page);
     const field = wall.locator('.lattice-field');
@@ -165,8 +171,10 @@ test('touch swipe coasts and a secondary pointer cannot replace the gesture', as
         await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 500 + step * 20, y: 250, id: 0 }] });
         await page.waitForTimeout(16);
     }
-    await field.dispatchEvent('pointerdown', { pointerId: 99, isPrimary: false, pointerType: 'touch', button: 0, clientX: 100, clientY: 100 });
-    // The first finger keeps moving after the secondary pointer, which also keeps the release
+    // A second touch finger intentionally upgrades Lattice into two-finger pinch zoom (which
+    // suppresses post-pinch coasting); a non-primary mouse button is ignored and must not disrupt the swipe.
+    await field.dispatchEvent('pointerdown', { pointerId: 99, isPrimary: false, pointerType: 'mouse', button: 2, clientX: 100, clientY: 100 });
+    // The first finger keeps moving after the ignored pointer, which also keeps the release
     // sample fresh: the hook ignores samples older than 80ms, and on a loaded machine a single CDP
     // round trip can exceed that. So the last move and the release are pipelined, not awaited in
     // turn, and the camera is measured only after the release.
