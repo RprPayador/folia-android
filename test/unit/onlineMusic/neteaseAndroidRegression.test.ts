@@ -218,4 +218,35 @@ describe('NetEase Android scoped backend regression chains', () => {
             expect(chorusSpy).toHaveBeenCalledTimes(2);
         });
     });
+
+    describe('4. Cloud like mutation response validation', () => {
+        it('rejects 301/502 like refusals instead of faking success and appends timestamp on /like', async () => {
+            const source = createNeteaseSource();
+            const song = { id: '5201314', title: 'Track', artists: [] };
+
+            vi.spyOn(neteaseApi, 'likeSong').mockResolvedValueOnce({ code: 301, msg: '需要登录' });
+            await expect(source.capabilities['mutations@1']!.likeSong!(song, true))
+                .rejects.toMatchObject({ code: 'auth-required' });
+
+            vi.spyOn(neteaseApi, 'likeSong').mockResolvedValueOnce({ code: 502, msg: 'Upstream error' });
+            await expect(source.capabilities['mutations@1']!.likeSong!(song, true))
+                .rejects.toMatchObject({ code: 'unavailable' });
+
+            vi.spyOn(neteaseApi, 'likeSong').mockResolvedValueOnce({ code: 200 });
+            await expect(source.capabilities['mutations@1']!.likeSong!(song, false))
+                .resolves.toBeUndefined();
+
+            vi.restoreAllMocks();
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({ code: 200 }),
+            } as unknown as Response);
+            memoryStore.set('cookie', 'MUSIC_U=mock_unit_session');
+            await neteaseApi.likeSong(5201314, true);
+            const url = String(fetchSpy.mock.calls[0]?.[0] ?? '');
+            expect(url).toContain('/like?id=5201314&like=true');
+            expect(url).toContain('timestamp=');
+        });
+    });
 });

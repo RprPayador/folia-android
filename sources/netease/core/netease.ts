@@ -897,7 +897,7 @@ export const neteaseApi = {
 
     // --- User Data ---
     likeSong: async (id: number, like = true) => {
-        return fetchWithCreds(`/like?id=${id}&like=${like}`);
+        return fetchWithCreds(`/like?id=${id}&like=${like}&timestamp=${Date.now()}`);
     },
 
     /**

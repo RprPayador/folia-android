@@ -39,7 +39,7 @@ const O = {
     queueBehavior: option(BEHAVIOR, 'queueDefaultBehavior', 'options.queueDefaultBehavior'),
     autoSkipUnplayable: option(BEHAVIOR, 'autoSkipUnplayable', 'options.autoSkipUnplayable'),
     shuffleRoundNoRepeat: option(BEHAVIOR, 'shuffleRoundNoRepeat', 'options.shuffleRoundNoRepeat'),
-    preventSleep: option(BEHAVIOR, 'preventDisplaySleepDuringPlayback', 'options.preventDisplaySleepDuringPlayback', { electronOnly: true }),
+    preventSleep: option(BEHAVIOR, 'preventDisplaySleepDuringPlayback', 'options.preventDisplaySleepDuringPlayback', { electronOnly: true, androidSupported: true }),
     voiceInputPause: option(BEHAVIOR, 'voiceInputPause', 'options.voiceInputPause', { electronOnly: true, available: () => runsOnWindows() }),
 };
 
@@ -55,7 +55,7 @@ const previewCue = (renderer: TransitionRenderer) => (
 
 const PlaybackPage: React.FC = () => {
     const { t } = useTranslation();
-    const { isElectron, viewProps } = useSettingsPage();
+    const { isElectron, isAndroid, viewProps } = useSettingsPage();
     const { replayGainMode, onReplayGainModeChange, onAudioOutputDeviceChange } = viewProps.playback;
     const { voiceInputPause } = viewProps.lab;
     const automix = useAutomixSettingsStore(useShallow(state => ({
@@ -234,8 +234,11 @@ const PlaybackPage: React.FC = () => {
                 <Row option={O.shuffleRoundNoRepeat} note={t('options.shuffleRoundNoRepeatDesc')}>
                     <Toggle checked={audio.shuffleRoundNoRepeat} onChange={audio.setShuffleRoundNoRepeat} />
                 </Row>
-                {isElectron && (
-                    <Row option={O.preventSleep} hint={t('options.preventDisplaySleepDuringPlaybackDesc')}>
+                {(isElectron || isAndroid) && (
+                    <Row
+                        option={O.preventSleep}
+                        hint={t(isAndroid ? 'android.playback.keepScreenOnDesc' : 'options.preventDisplaySleepDuringPlaybackDesc')}
+                    >
                         <Toggle checked={preventSleep} onChange={setPreventSleep} />
                     </Row>
                 )}

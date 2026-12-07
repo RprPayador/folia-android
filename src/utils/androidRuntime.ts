@@ -1,10 +1,46 @@
 // Runtime helpers for the Android Capacitor build and adaptive tablet/phone layout.
 
-export const ANDROID_APP_VERSION = '0.0.1';
+/** Build-time Android versionName injected from android/app/build.gradle via Vite define. */
+export const ANDROID_APP_VERSION: string = typeof __ANDROID_APP_VERSION__ === 'string' && __ANDROID_APP_VERSION__.trim()
+    ? __ANDROID_APP_VERSION__.trim()
+    : '0.0.0-dev';
+
+/** Build-time Android versionCode injected from android/app/build.gradle via Vite define. */
+export const ANDROID_BUILD_VERSION_CODE: number = typeof __ANDROID_VERSION_CODE__ === 'number' && Number.isFinite(__ANDROID_VERSION_CODE__)
+    ? __ANDROID_VERSION_CODE__
+    : 0;
+
 export const ANDROID_BACK_EVENT = 'folia-android-back';
 export const ANDROID_BACKGROUND_EVENT = 'folia-android-background';
 /** Browser-side twin of the plugin's `safeAreaInsetsChanged`: the native shell dispatches it on `window`. */
 export const ANDROID_INSETS_CHANGED_EVENT = 'folia-android-insets-changed';
+
+type AndroidBackHandler = () => boolean;
+const androidBackHandlers: AndroidBackHandler[] = [];
+
+/**
+ * Registers a LIFO Android hardware/gesture Back handler (e.g. a nested Settings drawer or StudioWindow).
+ * Handlers run newest-first inside `useAndroidNativeBridge` before top-level overlay closing.
+ */
+export const registerAndroidBackHandler = (handler: AndroidBackHandler): (() => void) => {
+    androidBackHandlers.push(handler);
+    return () => {
+        const index = androidBackHandlers.lastIndexOf(handler);
+        if (index >= 0) {
+            androidBackHandlers.splice(index, 1);
+        }
+    };
+};
+
+/** Runs registered Android Back handlers newest-first; returns true if any handler consumed the press. */
+export const runAndroidBackHandlers = (): boolean => {
+    for (let i = androidBackHandlers.length - 1; i >= 0; i -= 1) {
+        if (androidBackHandlers[i]?.()) {
+            return true;
+        }
+    }
+    return false;
+};
 
 export type AndroidViewportProfile =
     | 'tablet-landscape'
@@ -51,6 +87,56 @@ export interface AndroidBackgroundEvent {
     background: boolean;
 }
 
+export interface AndroidAppInfo {
+    versionName: string;
+    versionCode: number;
+    packageName?: string;
+}
+
+export interface AndroidAiCredentialStatus {
+    GEMINI_API_KEY: boolean;
+    OPENAI_API_KEY: boolean;
+    OPENAI_API_KEY_ENDPOINT: string | null;
+}
+
+export interface AndroidAiProxyRequest {
+    method: 'GET' | 'POST';
+    url: string;
+    headers?: Record<string, string>;
+    body?: string;
+    authSlot: 'GEMINI_API_KEY' | 'OPENAI_API_KEY';
+    authScheme: 'bearer' | 'x-api-key' | 'x-goog-api-key';
+    endpointUrl?: string;
+    draftApiKey?: string;
+    timeoutMs?: number;
+}
+
+export interface AndroidAiProxyResponse {
+    ok: boolean;
+    status: number;
+    statusText: string;
+    bodyText: string;
+    durationMs: number;
+    errorCode?: string;
+    errorMessage?: string;
+}
+
+export interface AndroidStorageInfo {
+    cacheBytes: number;
+    filesBytes: number;
+    cachePath: string;
+    filesPath: string;
+}
+
+export interface AndroidVersionSnapshot {
+    /** Real installed APK versionName (native) or build target versionName from build.gradle (web preview). */
+    version: string;
+    versionCode: number;
+    /** True when running VITE_ANDROID_APP=true inside a desktop/mobile browser rather than an installed Capacitor APK. */
+    isPreview: boolean;
+    source: 'native-apk' | 'web-preview';
+}
+
 export interface AndroidPluginListenerHandle {
     remove: () => Promise<void> | void;
 }
@@ -65,6 +151,26 @@ export interface FoliaAndroidNativePlugin {
     /** Hides (true) or restores (false) the system status and navigation bars. */
     setImmersiveMode(options: { enabled: boolean }): Promise<AndroidSystemBarsState>;
     getImmersiveMode(): Promise<AndroidImmersiveModeState>;
+    /** Returns the installed Android package's versionName and versionCode. */
+    getAppInfo?: () => Promise<AndroidAppInfo>;
+    /** Opens an HTTPS URL in the Android system browser. */
+    openExternalUrl?: (options: { url: string }) => Promise<void>;
+    /** Reads which AI provider keys are stored in Android Keystore (never returns plaintext keys). */
+    getAiCredentialStatus?: () => Promise<AndroidAiCredentialStatus>;
+    /** Encrypts and persists an AI provider API key in Android Keystore. */
+    saveAiApiKey?: (options: { keyName: 'GEMINI_API_KEY' | 'OPENAI_API_KEY'; apiKey: string; endpointUrl?: string }) => Promise<AndroidAiCredentialStatus>;
+    /** Removes a saved AI provider API key from Android Keystore. */
+    clearAiApiKey?: (options: { keyName: 'GEMINI_API_KEY' | 'OPENAI_API_KEY' }) => Promise<AndroidAiCredentialStatus>;
+    /** Executes an HTTPS AI provider request through native OkHttp with Keystore credential injection. */
+    aiHttpRequest?: (options: AndroidAiProxyRequest) => Promise<AndroidAiProxyResponse>;
+    /** Opens Android App Notification / Battery / Application Details settings. */
+    openAppSettings?: (options: { target: 'notifications' | 'battery' | 'app' }) => Promise<void>;
+    /** Opens the native Android Share Sheet with plain text content. */
+    shareText?: (options: { title?: string; text: string }) => Promise<void>;
+    /** Inspects Android app-scoped cache and files directory usage. */
+    getStorageInfo?: () => Promise<AndroidStorageInfo>;
+    /** Clears the native Android cacheDir safely. */
+    clearNativeCache?: () => Promise<AndroidStorageInfo>;
     addListener(
         eventName: 'mediaAction',
         listenerFunc: (event: AndroidMediaActionEvent) => void,
@@ -168,6 +274,34 @@ export const computeAndroidCollectionRowHeight = (
     // Title (mt-2.5 + 2 lines) + subtitle (mt-1 + 1 line) + card vertical padding/border (22px).
     const metaHeight = isWideViewport ? 102 : 94;
     return Math.ceil(coverHeight + metaHeight + gap);
+};
+
+/** Resolves a single consistent Android version snapshot, clearly distinguishing installed APK from web preview. */
+export const resolveAndroidVersionSnapshot = (
+    nativeInfo: AndroidAppInfo | null | undefined,
+    nativePlatform: boolean = isCapacitorNativeAndroid(),
+    buildVersion: string = ANDROID_APP_VERSION,
+    buildVersionCode: number = ANDROID_BUILD_VERSION_CODE,
+): AndroidVersionSnapshot => {
+    const cleanBuildVersion = buildVersion.trim() || '0.0.0-dev';
+    const cleanNativeVersion = nativeInfo?.versionName?.trim() || '';
+    const cleanNativeCode = typeof nativeInfo?.versionCode === 'number' && Number.isFinite(nativeInfo.versionCode) && nativeInfo.versionCode > 0
+        ? nativeInfo.versionCode
+        : buildVersionCode;
+    if (nativePlatform) {
+        return {
+            version: cleanNativeVersion || cleanBuildVersion,
+            versionCode: cleanNativeCode,
+            isPreview: false,
+            source: 'native-apk',
+        };
+    }
+    return {
+        version: cleanBuildVersion,
+        versionCode: buildVersionCode,
+        isPreview: true,
+        source: 'web-preview',
+    };
 };
 
 /** Caps canvas/WebGL devicePixelRatio on Android to sustain 60fps and limit thermal load. */

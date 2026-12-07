@@ -9,6 +9,10 @@ import { QQ_COMMUNITY_GROUP_NUMBER } from '../../../shared/qqCommunity';
 import { HELP_TAB_PLAYER_CONTROLS, HELP_TAB_PRIMARY_SHORTCUTS } from '../../userGuideContent';
 import { Button, CopyButton, CopyValue, Group, Keys, Row, type SettingsGroupDef } from '../kit';
 import { openOutsideLink } from '../../../../utils/system/outsideLink';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { ANDROID_REPO_SLUG, ANDROID_REPO_URL } from '../../../../services/androidUpdateService';
+import { AndroidUpdateSection } from '../../../android/AndroidUpdateSection';
+import { useAndroidVersionInfo } from '../../../android/androidVersionStore';
 import { FoundUpdateRow } from './FoundUpdateRow';
 import { ChinaDrivesRow } from './ChinaDrivesRow';
 import { iconLabel } from './iconLabel';
@@ -99,6 +103,17 @@ type HelpPageProps = {
 
 const HelpPage: React.FC<HelpPageProps> = ({ onOpenReleaseNotes, onOpenAiHelp, onProjectLabelClick }) => {
     const { t } = useTranslation();
+    const androidBuild = isAndroidApp();
+    const androidVersion = useAndroidVersionInfo();
+
+    const shortCommit = __COMMIT_HASH__.split('/')[0] || __COMMIT_HASH__;
+    const displayedVersionInfo = androidBuild
+        ? (androidVersion.isPreview
+            ? `${t('android.updates.previewVersionLine', { version: androidVersion.version })} · ${shortCommit}`
+            : `Folia Android v${androidVersion.version}${androidVersion.versionCode > 0 ? ` (${androidVersion.versionCode})` : ''} · ${shortCommit}`)
+        : VERSION_INFO;
+    const repoUrl = androidBuild ? ANDROID_REPO_URL : REPOSITORY_URL;
+    const repoName = androidBuild ? ANDROID_REPO_SLUG : REPOSITORY_NAME;
 
     return (
         <>
@@ -106,8 +121,10 @@ const HelpPage: React.FC<HelpPageProps> = ({ onOpenReleaseNotes, onOpenAiHelp, o
                 <Tile
                     testId="help-release-notes"
                     icon={Sparkles}
-                    title={t('help.releaseNotes')}
-                    line={t('help.releaseNotesDescription')}
+                    title={androidBuild ? t('android.updates.releaseNotesTitle') : t('help.releaseNotes')}
+                    line={androidBuild
+                        ? t('android.updates.releaseNotesDesc', { version: androidVersion.version })
+                        : t('help.releaseNotesDescription')}
                     onClick={onOpenReleaseNotes}
                 />
                 <Tile
@@ -156,23 +173,32 @@ const HelpPage: React.FC<HelpPageProps> = ({ onOpenReleaseNotes, onOpenAiHelp, o
                 <Row label={t('help.version')}>
                     {/* One piece of the row: a version too long for its line breaks inside itself and keeps the button beside it. */}
                     <span className="flex min-w-0 items-center gap-2">
-                        <span className="min-w-0 select-text text-right font-mono text-xs text-[color:var(--st-t2)] [overflow-wrap:anywhere]">{VERSION_INFO}</span>
-                        <CopyButton text={VERSION_INFO} />
+                        <span
+                            data-testid="help-version-info"
+                            className="min-w-0 select-text text-right font-mono text-xs text-[color:var(--st-t2)] [overflow-wrap:anywhere]"
+                        >
+                            {displayedVersionInfo}
+                        </span>
+                        <CopyButton text={displayedVersionInfo} />
                     </span>
                 </Row>
-                {BUILD_KIND !== 'official' && (
+                {!androidBuild && BUILD_KIND !== 'official' && (
                     <Row sub notice={t(BUILD_KIND === 'unofficial' ? 'options.unofficialBuildNotice' : 'options.selfHostedBuildNotice')} />
                 )}
-                <FoundUpdateRow sub />
-                <ChinaDrivesRow sub quiet />
+                {androidBuild ? <AndroidUpdateSection sub /> : (
+                    <>
+                        <FoundUpdateRow sub />
+                        <ChinaDrivesRow sub quiet />
+                    </>
+                )}
                 <Row
                     label={(
                         // The settings window counts the clicks and shows the cat at the seventh.
                         <button type="button" onClick={onProjectLabelClick} className="cursor-default">{t('help.madeBy')}</button>
                     )}
                 >
-                    <Button variant="quiet" onClick={() => openOutsideLink(REPOSITORY_URL)}>
-                        {REPOSITORY_NAME}
+                    <Button variant="quiet" onClick={() => openOutsideLink(repoUrl)}>
+                        {repoName}
                         <ExternalLink size={12} />
                     </Button>
                 </Row>

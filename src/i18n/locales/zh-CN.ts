@@ -7601,7 +7601,9 @@ export default {
     }
   },
   "android": {
-    "versionBadge": "Android v{{version}}",
+    "versionBadge": "Folia Android v{{version}}",
+    "versionPreviewBadge": "网页预览 · 基于 v{{version}}",
+    "versionPreviewShort": "预览 · v{{version}}",
     "tabs": {
       "playlists": "收藏歌单",
       "albums": "收藏专辑",
@@ -7664,6 +7666,133 @@ export default {
       "loadFailed": "加载失败，请检查网络后重试",
       "styleLightweight": "轻量推荐（DOM 低功耗）",
       "styleVisualEngine": "视觉引擎（Canvas / WebGL）"
+    },
+    "updates": {
+      "releaseNotesTitle": "Folia Android 版本说明",
+      "releaseNotesDesc": "查看 Folia Android v{{version}} 的更新内容与版本记录",
+      "releaseTag": "Folia Android v{{version}}",
+      "previewLabel": "网页预览（基于 v{{version}}）",
+      "previewSubtitle": "网页预览 · 非已安装 APK（构建基线 v{{version}}）",
+      "previewVersionLine": "Folia Android 网页预览（基线 v{{version}}）",
+      "previewDisclaimer": "当前运行在浏览器预览环境，不代表手机或平板上实际安装的 APK 版本；正式安装包会直接读取系统 PackageInfo 版本号。",
+      "buildCode": "Build {{code}}",
+      "intro": "Folia Android v{{version}} 专注触屏与大屏平板体验，提供原汁原味的曲库海报墙、全屏与双栏歌词舞台以及移动端独立更新检查。",
+      "highlights": {
+        "adaptiveShell": {
+          "title": "手机与平板自适应布局",
+          "description": "手机端采用清晰的图标来源切换与全宽底部操作排，平板端对齐左侧导航并精简选中态。"
+        },
+        "posterWalls": {
+          "title": "无界海报与 3D 曲库沉浸式体验",
+          "description": "统一隐藏系统状态栏与导航栏，支持边缘滑动临时唤出，空闲自动淡出悬浮提示。"
+        },
+        "immersiveLyrics": {
+          "title": "全屏歌词与双栏舞台",
+          "description": "全屏歌词左上角改为方形封面与清晰曲目信息，平板横屏可平滑切换双栏舞台。"
+        },
+        "dualLikes": {
+          "title": "云端红心与本地喜欢分离",
+          "description": "在线账号红心与 Folia 本地喜欢各自独立显示与存储，互不覆盖，未登录或请求失败有明确反馈。"
+        }
+      },
+      "noRemoteNotes": "该正式版本暂未附带更多说明，可前往 GitHub Release 查看完整记录。",
+      "checkTitle": "检查 Folia Android 更新",
+      "checkHint": "对比 RprPayador/folia-android 正式 Release，不会后台自动下载或安装。",
+      "checkHintPreview": "网页预览模式（基线 v{{version}}），可对比 {{repo}} 的最新正式 Release。",
+      "checkNow": "检查更新",
+      "checking": "检查中…",
+      "upToDate": "当前已是最新版本（v{{version}}，最新 {{latest}}）",
+      "updateAvailable": "发现新版本 {{version}}",
+      "viewRelease": "查看正式版",
+      "openReleasesPage": "打开发布页",
+      "manualDownloadNote": "仅检查 GitHub 正式发布信息；需要更新时请手动打开 Release 页面下载安装 APK。",
+      "offline": "当前处于离线状态，无法检查更新",
+      "errorRateLimited": "GitHub 接口访问受限，请稍后再试或直接打开发布页",
+      "errorTimeout": "检查更新超时，请检查网络连接后重试",
+      "errorNoReleases": "尚未找到可比对的正式发布版本",
+      "errorInvalidResponse": "发布数据格式异常，请直接打开发布页查看",
+      "errorHttp": "检查更新失败（HTTP {{status}}）",
+      "errorNetwork": "无法连接到 GitHub Release，请检查网络或代理设置"
+    },
+    "likes": {
+      "cloudLike": "{{provider}}红心",
+      "cloudLikeGeneric": "云端红心",
+      "localFavorite": "本地喜欢",
+      "cloudAdded": "已加入{{provider}}红心",
+      "cloudRemoved": "已取消{{provider}}红心",
+      "localAdded": "已加入本地喜欢",
+      "localRemoved": "已移出本地喜欢",
+      "cloudRequiresSignIn": "请先登录{{provider}}后再操作云端红心",
+      "cloudRequiresOnline": "仅在线歌曲支持云端红心",
+      "cloudUnsupported": "当前音源暂不支持云端红心",
+      "signedOutShort": "未登录",
+      "nonOnlineShort": "仅在线"
+    },
+    "ai": {
+      "keystoreBackedNotice": "API Key 使用 Android Keystore（AES-256-GCM）加密存储于本机，请求经原生安全通道发送，不会写入日志或导出配置。",
+      "webPreviewStorageNotice": "当前为网页预览环境，API Key 仅暂存于当前标签页会话（sessionStorage），不会写入 localStorage；安装正式 Android APK 后将自动使用 Android Keystore 加密存储。",
+      "generateCurrentTheme": "为当前曲目生成主题",
+      "generateAction": "生成主题",
+      "generateReadyHint": "基于当前歌词与曲目气质生成专属 AI 主题配色，可在主题乐园中微调并保存。",
+      "generateFallbackHint": "尚未配置 AI API Key；将自动按封面提取色彩生成主题，或先前往「AI 服务」配置密钥。",
+      "generateNoSongHint": "开始播放任意歌曲后，即可在此为其生成专属主题。",
+      "playerThemeTitle": "主题与配色"
+    },
+    "system": {
+      "groupTitle": "Android 系统集成",
+      "notificationsLabel": "后台播放与通知栏控制",
+      "notificationsDesc": "允许 Folia 前台媒体服务显示锁屏与通知栏播放控制，确保切到后台持续播放。",
+      "batteryLabel": "电池优化与后台保活",
+      "batteryDesc": "前往系统电池设置，避免锁屏或后台播放时系统过早限制网络与音频服务。",
+      "appDetailsLabel": "应用权限与系统信息",
+      "appDetailsDesc": "打开 Android 系统应用详情页管理存储、通知与其他权限。",
+      "shareAppLabel": "分享 Folia Android",
+      "shareAppDesc": "通过系统分享面板将 Folia Android 发布地址分享给其他应用。",
+      "shareAppText": "我正在使用 Folia Android v{{version}}：{{url}}",
+      "openAction": "前往系统设置",
+      "shareAction": "分享",
+      "nativeOnlyHint": "该操作需要在 Android 真机 APK 中调起系统页面。",
+      "webPreviewFoot": "网页预览环境下无法直接唤起 Android 系统设置页；分享按钮会自动回退为浏览器分享或剪贴板复制。",
+      "shareCopiedFallback": "已复制到剪贴板",
+      "shareFailed": "分享或复制失败，请稍后重试"
+    },
+    "playback": {
+      "keepScreenOnDesc": "播放期间保持屏幕常亮（与播放页「歌词常亮」共用 Android 窗口常亮能力）。"
+    },
+    "sources": {
+      "bundledFoot": "Android 端已内置受支持的在线音乐平台与原生桥接；你可以在此查看账号状态并快速登录。",
+      "signedInAs": "已登录：{{name}}",
+      "signedOutHint": "未登录，部分完整音质、歌单与收藏功能需登录后使用",
+      "statusSignedIn": "已登录",
+      "statusSignedOut": "未登录",
+      "statusReady": "已就绪",
+      "signIn": "登录",
+      "manageAccount": "管理账号",
+      "localLibraryLabel": "本地音乐库",
+      "localLibraryHint": "导入并播放设备中的音频文件与本地喜欢列表",
+      "desktopModsNote": "桌面端第三方 .zip 音源模组与桌面模组市场暂不适用于 Android 端。"
+    },
+    "storage": {
+      "nativeGroupTitle": "Android 应用存储",
+      "nativeCacheLabel": "原生缓存目录",
+      "nativeCacheDesc": "Android 应用私有缓存（网络响应、临时封面与解码缓存）",
+      "nativeFilesLabel": "应用私有数据",
+      "webPreviewValue": "仅 APK 可读",
+      "nativeCacheCleared": "已清理 Android 原生缓存",
+      "nativeCacheClearFailed": "清理原生缓存失败，请重试",
+      "nativeCachePreviewHint": "当前为网页预览模式，原生缓存目录仅在 Android APK 中可用。",
+      "scopedStorageFoot": "遵循 Android 分区存储规范，所有缓存均位于应用私有目录中，无需自定义路径。"
+    },
+    "developer": {
+      "shareLogsLabel": "分享运行日志",
+      "shareLogsDesc": "导出最近运行日志用于排查问题（自动脱敏 API Key、Token 与 Cookie）。",
+      "shareLogsAction": "分享日志",
+      "shareLogsEmpty": "当前暂无已记录的运行日志",
+      "shareLogsCopied": "脱敏日志已复制到剪贴板",
+      "desktopDiagnosticsNote": "本地日志文件写入与桌面进程内存采样仅适用于桌面端；移动端可直接使用上方日志查看与一键脱敏分享。"
+    },
+    "integration": {
+      "desktopOnlyNote": "Discord Rich Presence、本地 OBS 浏览器源服务与本地歌词 HTTP 服务依赖桌面常驻进程，仅适用于桌面端；Navidrome、同步服务、听歌报告与网页舞台模式均已在 Android 端完整支持。"
     }
   }
 } as const;

@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion, useIsPresent } from 'framer-motion';
 import { ChevronLeft } from 'lucide-react';
 import type { Theme } from '../../types';
+import { isAndroidApp } from '../../utils/androidRuntime';
 import { Tooltip } from '../modal/settings/kit';
 import { SettingsKitThemeContext, settingsTokens } from '../modal/settings/kit/kitTheme';
 import { kitMotionTokens, kitTransition, useKitReducedMotion } from '../modal/settings/kit/motion';
@@ -61,6 +62,7 @@ const LEAVE_TO = { opacity: 0, y: 8, scale: 0.99 };
 export const StudioWindow: React.FC<StudioWindowProps> = ({
     title, onBack, backLabel, slot, actions, stage, children, over, onOverClose, isDaylight, theme, ponderId,
 }) => {
+    const isAndroid = isAndroidApp();
     const reduced = useKitReducedMotion();
     // False from the moment the window starts to leave: nothing in it can be used then, and the
     // layer around it still takes the presses, so none falls through to the page behind.
@@ -159,7 +161,9 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
 
     return (
         <div
-            className="fixed inset-0 z-[140] flex items-center justify-center p-3 sm:p-5"
+            className={isAndroid
+                ? 'fixed inset-0 z-[140] flex items-center justify-center p-0 md:p-4'
+                : 'fixed inset-0 z-[140] flex items-center justify-center p-3 sm:p-5'}
             // Only a press that began on the dim layer closes: a slider let go outside the window does not.
             onMouseDown={(event) => {
                 pressedOutside.current = event.target === event.currentTarget;
@@ -175,7 +179,7 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
                 exit={{ opacity: 0 }}
                 transition={kitTransition('move', reduced)}
                 // The dim layer of the app's dialogs (Sheet), over a blur: the settings window lies behind.
-                className={`pointer-events-none absolute inset-0 backdrop-blur-xl ${isDaylight ? 'bg-[rgba(24,18,12,0.36)]' : 'bg-[rgba(0,0,0,0.52)]'}`}
+                className={`pointer-events-none absolute inset-0 ${isAndroid ? '' : 'backdrop-blur-xl '}${isDaylight ? 'bg-[rgba(24,18,12,0.36)]' : 'bg-[rgba(0,0,0,0.52)]'}`}
             />
             <motion.div
                 ref={panelRef}
@@ -185,35 +189,49 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
                 tabIndex={-1}
                 inert={!isPresent}
                 data-ponder={ponderId}
+                data-android-studio={isAndroid ? 'true' : undefined}
                 onKeyDown={keepTabInside}
                 initial={ARRIVE_FROM}
                 animate={{ opacity: 1, y: 0, scale: 1, transition: kitTransition('unfold', reduced) }}
                 exit={{ ...LEAVE_TO, transition: kitTransition('move', reduced) }}
-                className="st-window relative grid h-[780px] max-h-full w-[1240px] max-w-full grid-rows-[64px_minmax(0,1fr)] overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]"
+                className={isAndroid
+                    ? 'st-window st-window-android relative grid h-[100dvh] w-full grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-none bg-[var(--st-win)] text-[color:var(--st-t1)] md:h-[calc(100dvh-32px)] md:max-h-[820px] md:w-[min(1240px,calc(100vw-32px))] md:rounded-2xl md:shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'
+                    : 'st-window relative grid h-[780px] max-h-full w-[1240px] max-w-full grid-rows-[64px_minmax(0,1fr)] overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'}
                 // The window holds focus without a mark of its own.
                 style={{ outline: 'none', ...settingsTokens(isDaylight, theme), ...kitMotionTokens(reduced) }}
             >
                 <SettingsKitThemeContext.Provider value={kitTheme}>
-                    <header inert={hasOver} className="flex min-w-0 items-center gap-2 pl-4 pr-5">
+                    <header
+                        inert={hasOver}
+                        className={isAndroid
+                            ? 'flex min-h-[58px] min-w-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-[var(--st-line)] px-3 pb-2.5 md:min-h-[64px] md:flex-nowrap md:border-b-0 md:px-5 md:pb-0'
+                            : 'flex min-w-0 items-center gap-2 pl-4 pr-5'}
+                        style={isAndroid ? {
+                            paddingTop: 'calc(var(--folia-safe-top, 0px) + 10px)',
+                            paddingLeft: 'calc(var(--folia-safe-left, 0px) + 12px)',
+                            paddingRight: 'calc(var(--folia-safe-right, 0px) + 12px)',
+                        } : undefined}
+                    >
                         <Tooltip text={backLabel} className="inline-flex shrink-0">
                             <button
                                 type="button"
                                 onClick={onBack}
                                 aria-label={backLabel}
-                                className="st-t-fast grid h-8 w-8 place-items-center rounded-lg text-[color:var(--st-t2)] transition-colors hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)]"
+                                data-testid="studio-window-back"
+                                className={`st-t-fast grid place-items-center text-[color:var(--st-t2)] transition-colors hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)] ${isAndroid ? 'h-11 w-11 rounded-xl active:bg-[var(--st-fill2)]' : 'h-8 w-8 rounded-lg'}`}
                             >
-                                <ChevronLeft size={18} />
+                                <ChevronLeft size={isAndroid ? 22 : 18} />
                             </button>
                         </Tooltip>
-                        <h2 id={titleId} className="ml-1 mr-2 shrink-0 whitespace-nowrap text-xl font-semibold leading-8">{title}</h2>
-                        <div className="flex min-w-0 flex-1 items-center gap-2">{slot}</div>
-                        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+                        <h2 id={titleId} className={`ml-0.5 mr-1 shrink-0 whitespace-nowrap font-semibold ${isAndroid ? 'text-lg leading-7 md:text-xl md:leading-8' : 'ml-1 mr-2 text-xl leading-8'}`}>{title}</h2>
+                        <div className={isAndroid ? 'order-3 flex min-w-0 basis-full items-center gap-2 md:order-none md:basis-auto md:flex-1' : 'flex min-w-0 flex-1 items-center gap-2'}>{slot}</div>
+                        {actions && <div className={isAndroid ? 'ml-auto flex shrink-0 items-center gap-2 md:ml-0' : 'flex shrink-0 items-center gap-2'}>{actions}</div>}
                     </header>
                     {stage === undefined ? (
                         <div inert={hasOver} className="min-h-0 min-w-0 overflow-hidden">{children}</div>
                     ) : (
-                        <div inert={hasOver} className="st-scroll flex min-h-0 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_420px] lg:overflow-hidden">
-                            <section className="flex h-[64vh] min-h-[380px] min-w-0 shrink-0 flex-col gap-4 px-4 pb-6 sm:px-6 lg:h-auto lg:min-h-0">{stage}</section>
+                        <div inert={hasOver} className={`st-scroll flex min-h-0 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_420px] lg:overflow-hidden ${isAndroid ? 'android-scroll' : ''}`}>
+                            <section className={`flex min-w-0 shrink-0 flex-col gap-4 px-4 pb-5 sm:px-6 lg:h-auto lg:min-h-0 ${isAndroid ? 'h-[40vh] min-h-[250px] pt-3 lg:pt-0' : 'h-[64vh] min-h-[380px] pb-6'}`}>{stage}</section>
                             <aside className="flex min-w-0 shrink-0 flex-col border-t border-[var(--st-line)] lg:min-h-0 lg:border-l lg:border-t-0">
                                 {children}
                             </aside>
@@ -227,8 +245,15 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
 };
 
 /** The part of the column under its tabs: it holds the open tab's groups and scrolls where the window is wide enough for two columns. */
-export const StudioColumnBody: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-    <div className="st-scroll px-4 pb-10 sm:pl-6 sm:pr-3 lg:min-h-0 lg:flex-1 lg:overflow-y-scroll">{children}</div>
-);
+export const StudioColumnBody: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+    const isAndroid = isAndroidApp();
+    return (
+        <div
+            className={`st-scroll px-4 sm:pl-6 sm:pr-3 lg:min-h-0 lg:flex-1 lg:overflow-y-scroll ${isAndroid ? 'android-scroll pb-[calc(var(--folia-safe-bottom,0px)+28px)]' : 'pb-10'}`}
+        >
+            {children}
+        </div>
+    );
+};
 
 export default StudioWindow;

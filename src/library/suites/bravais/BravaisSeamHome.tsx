@@ -32,6 +32,9 @@ import { BRAVAIS_SEAM_FLIP_IN_MS } from './bravaisConstants';
 import BravaisSeamFilterField from './BravaisSeamFilterField';
 import { useBravaisUiStore } from './bravaisUiStore';
 import { openBravaisFilter } from './useBravaisSeamFilter';
+import { BravaisSeamSourceIcon, shouldUsePhoneSourceTabIcons } from './BravaisSeamSourceIcon';
+import { isAndroidApp } from '../../../utils/androidRuntime';
+import { useAndroidViewport } from '../../../components/android/useAndroidViewport';
 import './bravaisHome.css';
 
 // src/library/suites/bravais/BravaisSeamHome.tsx
@@ -246,10 +249,12 @@ const HomeSeamHead: React.FC<{
     hideTitle: boolean;
     tabs: readonly BravaisSeamTab[];
     shorts: readonly string[] | null;
+    iconMode: boolean;
     lead: React.ReactNode;
     onSelectTab?: (key: string) => void;
     measure?: boolean;
-}> = ({ title, hideTitle, tabs, shorts, lead, onSelectTab, measure = false }) => {
+}> = ({ title, hideTitle, tabs, shorts, iconMode, lead, onSelectTab, measure = false }) => {
+    const tabsClass = `bravais-seam-tabs${!iconMode && shorts ? ' is-short' : ''}${iconMode ? ' is-icon-tabs' : ''}`;
     return (
         <div className="bravais-seam-home-head">
             <div className={`bravais-seam-home-title${hideTitle ? ' is-hidden' : ''}`} data-bravais-home-title={measure ? undefined : hideTitle ? 'hidden' : 'shown'}>
@@ -258,26 +263,31 @@ const HomeSeamHead: React.FC<{
             <div className="bravais-seam-home-side">
                 {lead}
                 {tabs.length > 0 && (measure ? (
-                    <div className="bravais-seam-tabs">
-                        {tabs.map(tab => <span key={tab.key} className={seamTabClassName({ ...tab, active: false })}>{tab.label}</span>)}
+                    <div className={tabsClass}>
+                        {tabs.map(tab => (
+                            <span key={tab.key} className={seamTabClassName({ ...tab, active: false })}>
+                                {iconMode ? <BravaisSeamSourceIcon tabKey={tab.key} /> : tab.label}
+                            </span>
+                        ))}
                     </div>
                 ) : (
-                    <div className={`bravais-seam-tabs${shorts ? ' is-short' : ''}`} role="tablist" aria-label={title} aria-orientation="vertical">
+                    <div className={tabsClass} role="tablist" aria-label={title} aria-orientation="vertical">
                         {tabs.map((tab, index) => (
                             <button
                                 key={tab.key}
                                 type="button"
                                 role="tab"
                                 aria-selected={tab.active}
-                                aria-label={shorts ? tab.label : undefined}
+                                aria-label={iconMode || shorts ? tab.label : undefined}
                                 title={tab.title ?? tab.label}
                                 disabled={tab.disabled}
                                 data-bravais-tab={tab.key}
-                                data-bravais-tab-short={shorts ? 'true' : undefined}
+                                data-bravais-tab-icon={iconMode ? 'true' : undefined}
+                                data-bravais-tab-short={!iconMode && shorts ? 'true' : undefined}
                                 className={seamTabClassName(tab)}
                                 onClick={() => onSelectTab?.(tab.key)}
                             >
-                                {shorts ? shorts[index] : tab.label}
+                                {iconMode ? <BravaisSeamSourceIcon tabKey={tab.key} /> : (shorts ? shorts[index] : tab.label)}
                             </button>
                         ))}
                     </div>
@@ -295,6 +305,8 @@ const BravaisSeamHome: React.FC<{
     openShortcut?: (shortcut: BravaisHomeShortcut) => void;
 }> = ({ layer, compact, setLevel, openShortcut }) => {
     const { t } = useTranslation();
+    const viewport = useAndroidViewport();
+    const iconMode = shouldUsePhoneSourceTabIcons(isAndroidApp(), viewport.isTablet);
     const { seam } = layer;
     const home = seam.home;
     const tabs = seam.tabs ?? [];
@@ -345,9 +357,9 @@ const BravaisSeamHome: React.FC<{
             data-bravais-home-fit={level} data-bravais-home-shortcuts={hasJumps ? (shortcutsInColumn ? 'column' : 'menu') : undefined}>
             <div ref={navRef} className={`bravais-seam-home-nav${overflowing ? ' is-overflowing' : ''}`}>
                 <div className="bravais-seam-home-nav-content">
-                    <div ref={headRef}>
+                    <div ref={headRef} className="w-full">
                         <HomeSeamHead title={seam.title} hideTitle={level !== 'titled'} tabs={tabs} shorts={short ? shortLabels : null}
-                            lead={foldButton} onSelectTab={seam.onSelectTab} />
+                            iconMode={iconMode} lead={foldButton} onSelectTab={seam.onSelectTab} />
                     </div>
                     {/* fb3：中段在页头与工具格之间的剩余空间里竖直居中。 */}
                     <div ref={middleRef} className="bravais-seam-home-middle">
@@ -384,11 +396,11 @@ const BravaisSeamHome: React.FC<{
             {/* 全名页头的测量副本：与页头同宽、绝对定位不占位（useBravaisSeamTabsFit 量它）。
                 fb2 第二轮：两份——带标题的全名页头、不带标题的全名页头。fb3：再加一份全名二级切换（容器常在）。 */}
             <div ref={titledHeadRef} className="bravais-seam-home-measure" aria-hidden>
-                <HomeSeamHead title={seam.title} hideTitle={false} tabs={tabs} shorts={null} measure
+                <HomeSeamHead title={seam.title} hideTitle={false} tabs={tabs} shorts={null} iconMode={iconMode} measure
                     lead={<span className="bravais-seam-icon" />} />
             </div>
             <div ref={bareHeadRef} className="bravais-seam-home-measure" aria-hidden>
-                <HomeSeamHead title={seam.title} hideTitle tabs={tabs} shorts={null} measure
+                <HomeSeamHead title={seam.title} hideTitle tabs={tabs} shorts={null} iconMode={iconMode} measure
                     lead={<span className="bravais-seam-icon" />} />
             </div>
             {/* 全名二级切换的测量副本；直达入口一列的测量副本（fb11：入口贴在中段底部，单独量）。 */}

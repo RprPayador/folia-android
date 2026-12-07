@@ -243,4 +243,36 @@ class NeteaseBridgeRegressionTest {
         bridge.handleRequest("/album", "id=123&cookie=MUSIC_U%3DuserA")
         assertEquals(3, albumHits.get())
     }
+
+    @Test
+    fun likeAndLikelistRequireMusicUAndOnlyInvalidateCacheOnSuccess() {
+        val networkHits = AtomicInteger(0)
+        val cache = NeteaseBridgeCache()
+        val client = mockClient { url, _, _ ->
+            networkHits.incrementAndGet()
+            when {
+                url.contains("/weapi/radio/like") -> 200 to """{"code":500,"msg":"server busy"}"""
+                else -> 200 to """{"code":200}"""
+            }
+        }
+        val bridge = NeteaseBridge(httpClient = client, bridgeCache = cache)
+
+        // Signed-out requests must fail fast with 301 without falling back to anonymous cookies.
+        val unauthLike = bridge.handleRequest("/like", "id=5201314&like=true")
+        assertEquals(200, unauthLike.statusCode)
+        assertEquals(301, JSONObject(unauthLike.bodyJson).getInt("code"))
+
+        val unauthList = bridge.handleRequest("/likelist", "uid=1001")
+        assertEquals(200, unauthList.statusCode)
+        assertEquals(301, JSONObject(unauthList.bodyJson).getInt("code"))
+        assertEquals(0, networkHits.get())
+
+        // Failed /like with authenticated cookie must NOT evict cached playlist data.
+        val fp = NeteaseBridgeCache.accountFingerprint(mapOf("MUSIC_U" to "userA"))
+        cache.putResponse(fp, "/user/playlist:1001:50:0", """{"code":200,"playlist":[]}""", 60_000L)
+        val failedLike = bridge.handleRequest("/like", "id=5201314&like=true&cookie=MUSIC_U%3DuserA")
+        assertEquals(500, JSONObject(failedLike.bodyJson).getInt("code"))
+        assertEquals(1, networkHits.get())
+        assertEquals("""{"code":200,"playlist":[]}""", cache.getResponse(fp, "/user/playlist:1001:50:0"))
+    }
 }

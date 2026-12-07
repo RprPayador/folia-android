@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Share2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { selectWebObsSource } from '../../../../../services/obs/webObsTarget';
 import { useStageSettingsStore } from '../../../../../stores/useStageSettingsStore';
 import { setStatusMessage } from '../../../../../stores/useStatusMessageStore';
+import { shareAndroidText } from '../../../../../utils/androidShare';
 import { compressConfig } from '../../../../../utils/appearanceCodec';
 import type { ImportPlan } from '../../../../../utils/appearanceImportPlan';
 import ImportConfirmDialog from '../../ImportConfirmDialog';
@@ -20,7 +22,7 @@ import { applyImportedConfig, buildCurrentConfig, planConfigImport, type ExportT
 
 export const ConfigTransferRows: React.FC = () => {
     const { t } = useTranslation();
-    const { isElectron, viewProps } = useSettingsPage();
+    const { isElectron, isAndroid, viewProps } = useSettingsPage();
     const { isDaylight } = useSettingsKitTheme();
     const theme = viewProps.appearance;
     const { aiTheme, customTheme } = theme;
@@ -84,12 +86,32 @@ export const ConfigTransferRows: React.FC = () => {
         setPendingImport(null);
     };
 
+    const handleShareConfigCode = async () => {
+        try {
+            const code = compressConfig(buildCurrentConfig(theme, exportThemeType));
+            const outcome = await shareAndroidText(code, t('options.exportThemeLabel'));
+            if (outcome === 'clipboard') {
+                setStatusMessage({ type: 'success', text: t('android.system.shareCopiedFallback') });
+            } else if (outcome === 'failed') {
+                setStatusMessage({ type: 'error', text: t('android.system.shareFailed') });
+            }
+        } catch (error) {
+            console.warn('[Settings] Failed to share config code', error);
+            setStatusMessage({ type: 'error', text: t('android.system.shareFailed') });
+        }
+    };
+
     return (
         <>
             <Row option={O.exportConfig}>
                 <Select value={exportThemeType} options={exportThemeOptions} onChange={pickExportThemeType} />
                 <CopyButton text={() => JSON.stringify(buildCurrentConfig(theme, exportThemeType), null, 2)}>{t('options.copyJson')}</CopyButton>
                 <CopyButton text={() => compressConfig(buildCurrentConfig(theme, exportThemeType))}>{t('options.exportBtn')}</CopyButton>
+                {!isElectron && isAndroid && (
+                    <Button testId="android-share-config-btn" icon={Share2} onClick={() => void handleShareConfigCode()}>
+                        {t('android.system.shareAction')}
+                    </Button>
+                )}
             </Row>
             <Row
                 option={O.importConfig}

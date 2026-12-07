@@ -177,7 +177,7 @@ import { selectDesktopSettingsSnapshot, useDesktopSettingsStore } from './stores
 import { selectSleepTimerSnapshot, useSleepTimerStore } from './stores/useSleepTimerStore';
 import { selectStageSettingsSnapshot, useStageSettingsStore } from './stores/useStageSettingsStore';
 import { selectAudioSettingsSnapshot, useAudioSettingsStore } from './stores/useAudioSettingsStore';
-import { useSettingsModalStore } from './stores/useSettingsModalStore';
+import { openSettings, useSettingsModalStore } from './stores/useSettingsModalStore';
 import { audioBands, audioPower, bass, currentTime, lowMid, lyricCurrentTime, mid, spectrum, treble, vocal } from './stores/motionSignals';
 import { useAppChromeStore } from './stores/useAppChromeStore';
 import { useAppViewStore } from './stores/useAppViewStore';
@@ -932,6 +932,8 @@ export default function App() {
         handleClearOnlineLyricsState,
         handleAutoMatchBestLyricForCurrentSong,
         handleLike,
+        handleToggleLocalFavorite,
+        handleToggleCloudLike,
     } = useLibraryPlaybackController({
         setLyrics,
         setIsLyricsLoading,
@@ -2973,6 +2975,7 @@ export default function App() {
                         duration={displayDuration}
                         loopMode={playerPanelModel.panelProps.playback.loopMode}
                         isLiked={playerPanelModel.panelProps.playback.isLiked}
+                        isLocalLiked={isFoliaSongLiked(playerPanelModel.panelProps.playback.currentSong)}
                         visualizerMode={playerPanelModel.panelProps.playback.visualizerMode}
                         audioQuality={playerPanelModel.panelProps.account.audioQuality}
                         playQueue={playerPanelModel.panelProps.queue.playQueue}
@@ -2983,11 +2986,21 @@ export default function App() {
                         onSeek={seekMainAudio}
                         onToggleLoop={playerPanelModel.panelProps.playback.onToggleLoop}
                         onToggleLike={playerPanelModel.panelProps.playback.onLike}
+                        onToggleLocalLike={handleToggleLocalFavorite}
+                        onToggleCloudLike={handleToggleCloudLike}
                         onVisualizerModeChange={playerPanelModel.panelProps.playback.onVisualizerModeChange}
                         onAudioQualityChange={playerPanelModel.panelProps.account.onAudioQualityChange}
                         onPlaySong={playerPanelModel.panelProps.queue.onPlaySong}
                         onOpenLattice={() => navigateToLattice()}
                         onOpenSettings={playerPanelModel.panelProps.playback.onOpenSettings}
+                        bgMode={bgMode}
+                        hasAiTheme={Boolean(aiTheme)}
+                        hasCustomTheme={hasCustomTheme}
+                        isGeneratingTheme={isGeneratingTheme}
+                        onSelectThemeMode={handleBgModeChange}
+                        onGenerateTheme={generateCurrentSongTheme}
+                        onOpenThemePark={() => openSettings('options', 'themePark')}
+                        onOpenAiSettings={() => openSettings('options', 'ai', null, 'electronSettings')}
                     />
                 </Suspense>
             )}

@@ -7603,7 +7603,9 @@ export default {
     }
   },
   "android": {
-    "versionBadge": "Android v{{version}}",
+    "versionBadge": "Folia Android v{{version}}",
+    "versionPreviewBadge": "Bản xem trước Web · v{{version}}",
+    "versionPreviewShort": "Xem trước · v{{version}}",
     "tabs": {
       "playlists": "Danh sách phát",
       "albums": "Album",
@@ -7666,6 +7668,133 @@ export default {
       "loadFailed": "Tải thất bại. Kiểm tra mạng và thử lại.",
       "styleLightweight": "Nhẹ nhàng (DOM khuyên dùng)",
       "styleVisualEngine": "Đồ họa nâng cao (Canvas / WebGL)"
+    },
+    "updates": {
+      "releaseNotesTitle": "Ghi chú phát hành Folia Android",
+      "releaseNotesDesc": "Xem thay đổi và lịch sử phiên bản của Folia Android v{{version}}",
+      "releaseTag": "Folia Android v{{version}}",
+      "previewLabel": "Bản xem trước Web (nền v{{version}})",
+      "previewSubtitle": "Bản xem trước Web · Không phải APK đã cài (nền v{{version}})",
+      "previewVersionLine": "Bản xem trước Web Folia Android (nền v{{version}})",
+      "previewDisclaimer": "Đang chạy trên trình duyệt xem trước, không phải APK Android đã cài đặt. Bản cài APK sẽ đọc versionName thật từ PackageInfo.",
+      "buildCode": "Build {{code}}",
+      "intro": "Folia Android v{{version}} được tối ưu cho điện thoại và máy tính bảng Android với thư viện cảm ứng, tường áp phích toàn màn hình, lời bài hát thích ứng và kiểm tra cập nhật riêng.",
+      "highlights": {
+        "adaptiveShell": {
+          "title": "Bố cục thích ứng điện thoại & máy tính bảng",
+          "description": "Biểu tượng nguồn rõ ràng và hàng nút rộng đủ trên điện thoại, thanh bên căn đều và tinh gọn trên máy tính bảng."
+        },
+        "posterWalls": {
+          "title": "Toàn màn hình đồng nhất",
+          "description": "Ẩn thanh hệ thống Android đồng nhất trên Trình phát, Lattice và Bravais, hỗ trợ vuốt cạnh để hiện tạm."
+        },
+        "immersiveLyrics": {
+          "title": "Lời toàn màn hình & sân khấu đôi",
+          "description": "Ảnh bìa vuông cùng tên bài và nghệ sĩ rõ nét ở góc trên bên trái khi xem lời toàn màn hình."
+        },
+        "dualLikes": {
+          "title": "Tách biệt Thích Đám mây & Yêu thích Cục bộ",
+          "description": "Tim tài khoản trực tuyến và yêu thích cục bộ của Folia có biểu tượng, nhãn, trạng thái và lưu trữ riêng biệt."
+        }
+      },
+      "noRemoteNotes": "Phiên bản này chưa có ghi chú bổ sung. Mở trang GitHub Release để xem đầy đủ.",
+      "checkTitle": "Kiểm tra cập nhật Folia Android",
+      "checkHint": "Kiểm tra bản phát hành chính thức từ RprPayador/folia-android, không tự động tải hay cài ngầm.",
+      "checkHintPreview": "Chế độ xem trước web (nền v{{version}}); đối chiếu với bản phát hành mới nhất từ {{repo}}.",
+      "checkNow": "Kiểm tra cập nhật",
+      "checking": "Đang kiểm tra…",
+      "upToDate": "Bạn đang dùng bản mới nhất (v{{version}}, mới nhất {{latest}})",
+      "updateAvailable": "Có phiên bản mới: {{version}}",
+      "viewRelease": "Xem bản phát hành",
+      "openReleasesPage": "Mở trang phát hành",
+      "manualDownloadNote": "Chỉ kiểm tra thông tin GitHub Releases. Mở trang phát hành chính thức để tải và cài APK thủ công.",
+      "offline": "Hiện đang ngoại tuyến, không thể kiểm tra cập nhật",
+      "errorRateLimited": "Đã chạm giới hạn API GitHub. Vui lòng thử lại sau hoặc mở trang phát hành.",
+      "errorTimeout": "Kiểm tra cập nhật quá thời gian. Vui lòng kiểm tra mạng và thử lại.",
+      "errorNoReleases": "Chưa có bản phát hành chính thức nào để so sánh.",
+      "errorInvalidResponse": "Dữ liệu phát hành không hợp lệ. Vui lòng mở trang phát hành để kiểm tra.",
+      "errorHttp": "Kiểm tra cập nhật thất bại (HTTP {{status}})",
+      "errorNetwork": "Không thể kết nối tới GitHub Releases. Vui lòng kiểm tra mạng."
+    },
+    "likes": {
+      "cloudLike": "Tim {{provider}}",
+      "cloudLikeGeneric": "Tim Đám mây",
+      "localFavorite": "Yêu thích cục bộ",
+      "cloudAdded": "Đã thêm vào Tim {{provider}}",
+      "cloudRemoved": "Đã bỏ khỏi Tim {{provider}}",
+      "localAdded": "Đã lưu vào Yêu thích cục bộ",
+      "localRemoved": "Đã bỏ khỏi Yêu thích cục bộ",
+      "cloudRequiresSignIn": "Đăng nhập {{provider}} để dùng Tim Đám mây",
+      "cloudRequiresOnline": "Tim Đám mây chỉ dùng cho bài hát trực tuyến",
+      "cloudUnsupported": "Nguồn này chưa hỗ trợ Tim Đám mây",
+      "signedOutShort": "Chưa đăng nhập",
+      "nonOnlineShort": "Chỉ trực tuyến"
+    },
+    "ai": {
+      "keystoreBackedNotice": "Khóa API được mã hóa trên thiết bị bằng Android Keystore (AES-256-GCM) và gửi qua proxy OkHttp gốc, không ghi nhật ký hay xuất cấu hình.",
+      "webPreviewStorageNotice": "Chế độ xem trước Web: khóa API chỉ lưu tạm trong sessionStorage của tab này (không lưu vào localStorage). Bản APK Android sẽ tự động dùng mã hóa Android Keystore.",
+      "generateCurrentTheme": "Tạo chủ đề cho bài đang phát",
+      "generateAction": "Tạo chủ đề",
+      "generateReadyHint": "Tạo bảng màu chủ đề AI từ bài hát và lời hiện tại, có thể tinh chỉnh và lưu trong Công viên Chủ đề.",
+      "generateFallbackHint": "Chưa cấu hình khóa API AI; Folia sẽ trích xuất màu từ ảnh bìa, hoặc bạn có thể cấu hình tại Dịch vụ AI.",
+      "generateNoSongHint": "Hãy phát một bài hát để tạo chủ đề riêng tại đây.",
+      "playerThemeTitle": "Chủ đề & Bảng màu"
+    },
+    "system": {
+      "groupTitle": "Tích hợp Hệ thống Android",
+      "notificationsLabel": "Phát nền & Điều khiển Thông báo",
+      "notificationsDesc": "Cho phép dịch vụ phương tiện nền của Folia hiển thị điều khiển phát trên màn hình khóa và thanh thông báo.",
+      "batteryLabel": "Tối ưu hóa Pin",
+      "batteryDesc": "Mở cài đặt pin Android để tránh hệ thống ngắt phát nhạc và mạng khi chạy nền.",
+      "appDetailsLabel": "Quyền & Thông tin Ứng dụng",
+      "appDetailsDesc": "Mở trang Thông tin Ứng dụng Android để quản lý thông báo, lưu trữ và quyền hệ thống.",
+      "shareAppLabel": "Chia sẻ Folia Android",
+      "shareAppDesc": "Chia sẻ liên kết phát hành Folia Android qua bảng chia sẻ gốc của Android.",
+      "shareAppText": "Đang nghe nhạc trên Folia Android v{{version}}: {{url}}",
+      "openAction": "Mở Cài đặt",
+      "shareAction": "Chia sẻ",
+      "nativeOnlyHint": "Thao tác này mở trang cài đặt hệ thống Android khi chạy trên APK đã cài đặt.",
+      "webPreviewFoot": "Các trang cài đặt hệ thống Android cần APK đã cài đặt; nút Chia sẻ sẽ dùng Web Share hoặc sao chép vào bộ nhớ tạm.",
+      "shareCopiedFallback": "Đã sao chép vào bộ nhớ tạm",
+      "shareFailed": "Không thể chia sẻ hoặc sao chép lúc này"
+    },
+    "playback": {
+      "keepScreenOnDesc": "Giữ màn hình Android luôn sáng khi đang phát nhạc (đồng bộ với nút Giữ màn hình sáng ở trình phát)."
+    },
+    "sources": {
+      "bundledFoot": "Android tích hợp sẵn các nguồn nhạc trực tuyến hỗ trợ kèm cầu nối gốc; xem trạng thái tài khoản và đăng nhập tại đây.",
+      "signedInAs": "Đã đăng nhập: {{name}}",
+      "signedOutHint": "Chưa đăng nhập — đăng nhập để truy cập danh sách phát, tim đám mây và chất lượng đầy đủ",
+      "statusSignedIn": "Đã đăng nhập",
+      "statusSignedOut": "Chưa đăng nhập",
+      "statusReady": "Sẵn sàng",
+      "signIn": "Đăng nhập",
+      "manageAccount": "Quản lý",
+      "localLibraryLabel": "Thư viện Nhạc Cục bộ",
+      "localLibraryHint": "Nhập và phát tệp âm thanh trên thiết bị cùng danh sách yêu thích cục bộ",
+      "desktopModsNote": "Mod nguồn .zip và chợ mod máy tính chỉ khả dụng trên bản desktop."
+    },
+    "storage": {
+      "nativeGroupTitle": "Lưu trữ Ứng dụng Android",
+      "nativeCacheLabel": "Thư mục Bộ nhớ đệm Gốc",
+      "nativeCacheDesc": "Bộ nhớ đệm riêng của ứng dụng Android cho ảnh bìa tạm, mạng và đệm phát lại",
+      "nativeFilesLabel": "Dữ liệu Riêng của Ứng dụng",
+      "webPreviewValue": "Chỉ trên APK",
+      "nativeCacheCleared": "Đã dọn bộ nhớ đệm gốc Android",
+      "nativeCacheClearFailed": "Dọn bộ nhớ đệm gốc thất bại",
+      "nativeCachePreviewHint": "Dung lượng bộ nhớ đệm gốc chỉ khả dụng trên bản APK Android đã cài đặt.",
+      "scopedStorageFoot": "Tuân thủ Scoped Storage của Android trong thư mục riêng của ứng dụng, không cần chọn đường dẫn thủ công."
+    },
+    "developer": {
+      "shareLogsLabel": "Chia sẻ Nhật ký Chạy",
+      "shareLogsDesc": "Xuất nhật ký chẩn đoán gần đây với khóa API, token và cookie được tự động ẩn.",
+      "shareLogsAction": "Chia sẻ Nhật ký",
+      "shareLogsEmpty": "Chưa có nhật ký chạy nào được ghi lại",
+      "shareLogsCopied": "Đã sao chép nhật ký đã ẩn thông tin nhạy cảm",
+      "desktopDiagnosticsNote": "Ghi tệp nhật ký ra đĩa và theo dõi bộ nhớ tiến trình chỉ khả dụng trên desktop; trên Android hãy dùng trình xem và nút Chia sẻ ở trên."
+    },
+    "integration": {
+      "desktopOnlyNote": "Discord Rich Presence, máy chủ OBS Browser Source nội bộ và Lyric HTTP API nội bộ chỉ khả dụng trên desktop. Navidrome, Sync Server, Scrobble và Chế độ Sân khấu Web đều hoạt động trên Android."
     }
   }
 } as const;
