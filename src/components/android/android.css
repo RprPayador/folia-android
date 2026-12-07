@@ -70,8 +70,20 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
     transition: left 420ms cubic-bezier(0.22, 1, 0.36, 1), width 420ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
+.android-detail-pane,
+.android-list-row,
+.android-card-item {
+    contain: layout style;
+}
+
+.android-split-backdrop {
+    contain: strict;
+    will-change: auto;
+}
+
 /* 左栏：关着时整块滑出视口并收起（visibility 延后到滑完），开着时滑回原位。 */
 .android-split-panel {
+    contain: layout style;
     visibility: hidden;
     transform: translateX(-100%);
     transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 420ms;
@@ -93,14 +105,17 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
 }
 
 /* 进度条：填充与圆钮都落在 range 输入拇指真正映射到的位置（拇指 16px 宽，中心从 8px 走到 宽 - 8px），
-   手指按到哪里，圆钮就在哪里。 */
+   手指按到哪里，圆钮就在哪里。全部走合成器 transform，避免 4Hz 播放时钟和切歌时反复触发整栏 layout。 */
 .android-scrubber-fill {
-    width: calc(8px + (100% - 16px) * var(--android-scrubber-progress, 0));
+    transform: translateX(calc(-100% + 8px + (100% - 16px) * var(--android-scrubber-progress, 0)));
+}
+
+.android-scrubber-thumb-track {
+    transform: translateX(calc((var(--android-scrubber-progress, 0) - 1) * 100%));
 }
 
 .android-scrubber-thumb {
-    left: calc(8px + (100% - 16px) * var(--android-scrubber-progress, 0));
-    transform: translate(-50%, -50%);
+    transform: translate(50%, -50%);
 }
 
 /* Keep desktop floating controls & right panel handle strictly inert on Android player screens. */
@@ -140,13 +155,72 @@ html[data-android-app='true'] .lattice-tools {
     bottom: calc(var(--folia-safe-bottom) + 16px);
 }
 
-html[data-android-app='true'] .lattice-tools-panel {
+html[data-android-app='true'] .lattice-tools-panel,
+html[data-android-app='true'] .lattice-tools-island {
     background: rgb(14 14 18 / 94%);
     backdrop-filter: none;
 }
 
-html[data-android-app='true'] .lattice-tools.is-daylight .lattice-tools-panel {
+html[data-android-app='true'] .lattice-tools.is-daylight .lattice-tools-panel,
+html[data-android-app='true'] .lattice-tools.is-daylight .lattice-tools-island {
     background: rgb(250 250 252 / 96%);
+}
+
+html[data-android-app='true'] .lattice-tools > .relative > button {
+    backdrop-filter: none;
+    background: rgb(14 14 18 / 86%);
+}
+
+html[data-android-app='true'] .lattice-tools.is-daylight > .relative > button {
+    background: rgb(255 255 255 / 92%);
+}
+
+html[data-android-app='true'] .lattice-sections-list {
+    backdrop-filter: none;
+    background: rgb(14 14 18 / 94%);
+}
+
+html[data-android-app='true'] .lattice-root.is-daylight .lattice-sections-list {
+    background: rgb(250 250 252 / 96%);
+}
+
+html[data-android-app='true'] .status-toast {
+    --toast-glass: rgba(20, 20, 26, 0.92);
+    backdrop-filter: none;
+}
+
+html[data-android-app='true'] .status-toast.is-daylight {
+    --toast-glass: rgba(252, 252, 254, 0.94);
+}
+
+/* Android 悬浮与弹窗玻璃降级：移除实时 backdrop-filter 与滤镜重绘开销，保持可读性与原视觉对比度。 */
+html[data-android-app='true'] .lattice-chrome,
+html[data-android-app='true'] .bravais-focus-actions {
+    filter: none;
+}
+
+html[data-android-app='true'] .bravais-focus-menu,
+html[data-android-app='true'] .bravais-root.has-seam-blur .bravais-seam,
+html[data-android-app='true'] .bravais-root.has-seam-blur .bravais-seam-tab,
+html[data-android-app='true'] .bravais-tile-quick .bravais-chrome-button,
+html[data-android-app='true'] .bravais-focus-more .bravais-focus-more-toggle,
+html[data-android-app='true'] [data-monet-glass],
+html[data-android-app='true'] [data-folia-keyboard-window='true'] {
+    backdrop-filter: none;
+}
+
+html[data-android-app='true'] .bravais-focus-menu {
+    background: rgb(14 14 18 / 92%);
+}
+
+html[data-android-app='true'] .bravais-tile-quick .bravais-chrome-button,
+html[data-android-app='true'] .bravais-focus-more .bravais-focus-more-toggle {
+    background: rgb(0 0 0 / 62%);
+}
+
+html[data-android-app='true'] .bravais-root.is-daylight .bravais-tile-quick .bravais-chrome-button,
+html[data-android-app='true'] .bravais-root.is-daylight .bravais-focus-more .bravais-focus-more-toggle {
+    background: rgb(255 255 255 / 90%);
 }
 
 html[data-android-app='true'] .lattice-tools-action {

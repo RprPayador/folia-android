@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { COVER_MAX_SIZE, COVER_SIZE_STEPS, getOriginalCoverUrl, getSizedCoverUrl, resolveCoverSizeStep } from '../../utils/coverUrl';
+import {
+    ANDROID_MOSAIC_COVER_MAX_SIZE,
+    getOriginalCoverUrl,
+    getSizedCoverUrl,
+    resolveWallCoverMaxSize,
+    resolveWallCoverSizeStep,
+    resolveWallCoverSizeSteps,
+} from '../../utils/coverUrl';
+import { isAndroidApp } from '../../utils/androidRuntime';
 
 // src/components/wall/useWallPosterArtwork.ts
 // Picks which variant of a cover one poster paints. The wall draws the same list (the play queue,
@@ -14,6 +22,8 @@ import { COVER_MAX_SIZE, COVER_SIZE_STEPS, getOriginalCoverUrl, getSizedCoverUrl
  * recorded, so this stays far smaller than the number of posters on screen.
  */
 const MAX_TRACKED_VARIANTS = 600;
+const ANDROID_MAX_TRACKED_VARIANTS = 240;
+const ANDROID_MAX_CONCURRENT_DECODES = 4;
 const decodedVariants = new Map<string, true>();
 /** In-flight decodes, so one URL is fetched once however many posters want it at the same moment. */
 const decodingVariants = new Map<string, Promise<boolean>>();
@@ -24,7 +34,29 @@ const decodingVariants = new Map<string, Promise<boolean>>();
  */
 const failedVariants = new Map<string, true>();
 
-/** Ladder step the URL was cut at; `Infinity` stands for `COVER_MAX_SIZE`, or the provider's own asset where a poster keeps it. */
+let activeAndroidDecodes = 0;
+const androidDecodeWaiters: Array<() => void> = [];
+
+const acquireAndroidDecodeSlot = (): Promise<void> => {
+    if (activeAndroidDecodes < ANDROID_MAX_CONCURRENT_DECODES) {
+        activeAndroidDecodes += 1;
+        return Promise.resolve();
+    }
+    return new Promise<void>(resolve => {
+        androidDecodeWaiters.push(() => {
+            activeAndroidDecodes += 1;
+            resolve();
+        });
+    });
+};
+
+const releaseAndroidDecodeSlot = (): void => {
+    activeAndroidDecodes = Math.max(0, activeAndroidDecodes - 1);
+    const next = androidDecodeWaiters.shift();
+    if (next) next();
+};
+
+/** Ladder step the URL was cut at; `Infinity` stands for the wall cap, or the provider's own asset where a poster keeps it. */
 type PosterArtwork = {
     /** Cover this variant came from. A queue shift can point one slot at a different song. */
     cover: string;
@@ -33,21 +65,26 @@ type PosterArtwork = {
 };
 
 const remember = (registry: Map<string, true>, url: string): void => {
+    const limit = isAndroidApp() ? ANDROID_MAX_TRACKED_VARIANTS : MAX_TRACKED_VARIANTS;
     registry.delete(url);
     registry.set(url, true);
-    while (registry.size > MAX_TRACKED_VARIANTS) {
+    while (registry.size > limit) {
         const oldest = registry.keys().next().value as string | undefined;
         if (oldest === undefined) break;
         registry.delete(oldest);
     }
 };
 
-// Past the top step a poster gets COVER_MAX_SIZE, not the provider's original: a wall of distinct
+// Past the top step a poster gets the wall cap, not the provider's original: a wall of distinct
 // multi-megapixel covers outgrows Chromium's decode cache and each tile raster decodes one again.
-// A poster that is one picture spread over a whole block (`keepOriginal`) keeps the original.
-const variantUrl = (cover: string, step: number, keepOriginal = false): string => {
+// A poster that is one picture spread over a whole block (`keepOriginal`) keeps the original on
+// desktop, and caps at 1024px on Android so a single album wall never pulls a 3000px asset.
+const variantUrl = (cover: string, step: number, keepOriginal = false, android = isAndroidApp()): string => {
     if (Number.isFinite(step)) return getSizedCoverUrl(cover, step);
-    return keepOriginal ? getOriginalCoverUrl(cover) : getSizedCoverUrl(cover, COVER_MAX_SIZE);
+    if (keepOriginal) {
+        return android ? getSizedCoverUrl(cover, ANDROID_MOSAIC_COVER_MAX_SIZE) : getOriginalCoverUrl(cover);
+    }
+    return getSizedCoverUrl(cover, resolveWallCoverMaxSize(android));
 };
 
 // Waits for a decoded frame rather than a load event: the swap that follows is then a repaint of
@@ -57,24 +94,31 @@ const decodeVariant = (url: string): Promise<boolean> => {
     const pending = decodingVariants.get(url);
     if (pending) return pending;
 
-    const image = new Image();
-    image.decoding = 'async';
-    image.src = url;
-    const request = (typeof image.decode === 'function'
-        ? image.decode()
-        : new Promise<void>((resolve, reject) => {
-            image.onload = () => resolve();
-            image.onerror = () => reject(new Error(`Cover variant failed: ${url}`));
-        }))
-        .then(() => {
-            remember(decodedVariants, url);
-            return true;
-        })
-        .catch(() => {
-            remember(failedVariants, url);
-            return false;
-        })
-        .finally(() => { decodingVariants.delete(url); });
+    const throttled = isAndroidApp();
+    const runDecode = (): Promise<boolean> => {
+        const image = new Image();
+        image.decoding = 'async';
+        image.src = url;
+        return (typeof image.decode === 'function'
+            ? image.decode()
+            : new Promise<void>((resolve, reject) => {
+                image.onload = () => resolve();
+                image.onerror = () => reject(new Error(`Cover variant failed: ${url}`));
+            }))
+            .then(() => {
+                remember(decodedVariants, url);
+                return true;
+            })
+            .catch(() => {
+                remember(failedVariants, url);
+                return false;
+            });
+    };
+
+    const request = (throttled
+        ? acquireAndroidDecodeSlot().then(() => runDecode().finally(releaseAndroidDecodeSlot))
+        : runDecode()
+    ).finally(() => { decodingVariants.delete(url); });
     decodingVariants.set(url, request);
     return request;
 };
@@ -86,14 +130,15 @@ const decodeVariant = (url: string): Promise<boolean> => {
  * hand a thumbnail-sized card the full-size bitmap some other card pulled, which is the cost this
  * whole path exists to avoid. With nothing decoded the box's own step is returned and simply loads.
  */
-const pickDisplay = (cover: string, targetStep: number, keepOriginal: boolean): PosterArtwork => {
-    const targetUrl = variantUrl(cover, targetStep, keepOriginal);
+const pickDisplay = (cover: string, targetStep: number, keepOriginal: boolean, android: boolean): PosterArtwork => {
+    const targetUrl = variantUrl(cover, targetStep, keepOriginal, android);
     if (decodedVariants.has(targetUrl)) return { cover, step: targetStep, url: targetUrl };
 
-    for (let index = COVER_SIZE_STEPS.length - 1; index >= 0; index -= 1) {
-        const step = COVER_SIZE_STEPS[index];
+    const steps = resolveWallCoverSizeSteps(android);
+    for (let index = steps.length - 1; index >= 0; index -= 1) {
+        const step = steps[index];
         if (step >= targetStep) continue;
-        const url = variantUrl(cover, step);
+        const url = variantUrl(cover, step, false, android);
         if (decodedVariants.has(url)) return { cover, step, url };
     }
 
@@ -103,7 +148,8 @@ const pickDisplay = (cover: string, targetStep: number, keepOriginal: boolean): 
 /** Fetches the variant a box of `sizePx` will need, off the path of the interaction that opens it. */
 export const prewarmWallPosterArtwork = (cover: string | undefined, sizePx: number): void => {
     if (!cover) return;
-    const url = variantUrl(cover, resolveCoverSizeStep(sizePx));
+    const android = isAndroidApp();
+    const url = variantUrl(cover, resolveWallCoverSizeStep(sizePx, android), false, android);
     if (!url || decodedVariants.has(url) || failedVariants.has(url)) return;
     void decodeVariant(url);
 };
@@ -125,17 +171,18 @@ export const useWallPosterArtwork = (
     { keepOriginal = false }: { keepOriginal?: boolean } = {},
 ): string => {
     const source = cover ?? '';
-    const targetStep = resolveCoverSizeStep(sizePx);
-    const [ready, setReady] = useState<PosterArtwork>(() => pickDisplay(source, targetStep, keepOriginal));
+    const android = isAndroidApp();
+    const targetStep = resolveWallCoverSizeStep(sizePx, android);
+    const [ready, setReady] = useState<PosterArtwork>(() => pickDisplay(source, targetStep, keepOriginal, android));
     // Recomputed only when this slot changes song; the artwork of the previous one must not linger.
     const current = useMemo(
-        () => (ready.cover === source ? ready : pickDisplay(source, targetStep, keepOriginal)),
-        [ready, source, targetStep, keepOriginal],
+        () => (ready.cover === source ? ready : pickDisplay(source, targetStep, keepOriginal, android)),
+        [ready, source, targetStep, keepOriginal, android],
     );
 
     useEffect(() => {
         if (!source || (current.cover === source && current.step >= targetStep)) return;
-        const url = variantUrl(source, targetStep, keepOriginal);
+        const url = variantUrl(source, targetStep, keepOriginal, android);
         const upgrade = () => setReady({ cover: source, step: targetStep, url });
         if (decodedVariants.has(url)) {
             upgrade();
@@ -146,7 +193,7 @@ export const useWallPosterArtwork = (
             if (decoded && !cancelled) upgrade();
         });
         return () => { cancelled = true; };
-    }, [current, source, targetStep, keepOriginal]);
+    }, [current, source, targetStep, keepOriginal, android]);
 
     return current.url;
 };

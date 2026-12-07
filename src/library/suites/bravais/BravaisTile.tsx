@@ -4,6 +4,7 @@ import { useWallPosterArtwork } from '../../../components/wall/useWallPosterArtw
 import { parseWallSlotKey } from '../../../components/wall/wallSlots';
 import { isWallDoubleClickOn, noteWallPress } from '../../../components/wall/wallDoubleClick';
 import { countRender } from '../../../dev/renderCount';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 import { getSizedCoverUrl } from '../../../utils/coverUrl';
 import {
     BRAVAIS_ALBUM_COVER_PX,
@@ -303,11 +304,11 @@ function BravaisTile({
     // 专辑墙（has-album-wall）：整面墙拼成的那一块，或从封面上切下来的碎片（bravaisAlbumWall）。聚焦卡画整张封面。
     const art = display && !face.seeThrough && !isExpanded ? display.coverArt : undefined;
     const artSpots = useBravaisCoverSpots(art?.mode === 'shard' ? art.url : undefined);
-    // 拼贴整块只有一张图，解码一次就够，保留原图；碎片每块一张不同的封面，和墙上一样封顶。
+    // 拼贴整块只有一张图，解码一次就够，桌面保留原图、Android 走封顶避免 3000px 解码占用；碎片每块一张不同的封面，和墙上一样封顶。
     const artUrl = useWallPosterArtwork(
         art?.url,
         (art?.mode === 'mosaic' ? BRAVAIS_ALBUM_MOSAIC_PX : Math.max(rect.width, rect.height) * 2.75) * pixelScale,
-        { keepOriginal: art?.mode === 'mosaic' },
+        { keepOriginal: art?.mode === 'mosaic' && !isAndroidApp() },
     );
     // 拼贴的大图到之前垫一张海报封面那档（已经在缓存里，放大后是糊的）：两层背景，大图解码完就盖住它。
     const artStandIn = art?.mode === 'mosaic' ? getSizedCoverUrl(art.url, BRAVAIS_ALBUM_COVER_PX) : '';
@@ -340,7 +341,9 @@ function BravaisTile({
     };
 
     const style = {
-        transform: `translate3d(${rect.x}px, ${rect.y}px, 0)`,
+        // 2D translate keeps resting tiles in the shared viewport layer instead of promoting
+        // 60-100+ sparse tiles to separate GPU-backed layers via Trivial3DTransform.
+        transform: `translate(${rect.x}px, ${rect.y}px)`,
         width: rect.width,
         height: rect.height,
         '--bravais-pop-x': ((rect.width + BRAVAIS_METRICS.gap * 2) / Math.max(rect.width, 1)).toFixed(4),

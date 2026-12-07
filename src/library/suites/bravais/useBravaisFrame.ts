@@ -1,5 +1,5 @@
 import { useCallback, useRef, type RefObject } from 'react';
-import { formatWorldTransform, type WallView, type WallViewCenter } from '../../../components/wall/wallView';
+import { formatFlatWorldTransform, formatWorldTransform, type WallView, type WallViewCenter } from '../../../components/wall/wallView';
 import { computeBravaisFrame, posterSafeArea, seamTiltInsets, seamTransforms, wallHintRowSpan, wallHintSpan, withTilt } from './bravaisFrame';
 
 // src/library/suites/bravais/useBravaisFrame.ts
@@ -68,9 +68,20 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         tiltSettled: true,
         tiltLiftY: 0,
     });
-    /** 上一次写给轨道与缝的 transform（连同写给的节点）：只在变了时写（读回的 style.transform 会被浏览器规范化，不能拿来比）。 */
-    const writtenRef = useRef<{ trackNode: HTMLElement | null; track: string; seamNode: HTMLElement | null; seam: string; insetsNode: HTMLElement | null; insets: string }>({
-        trackNode: null, track: '', seamNode: null, seam: '', insetsNode: null, insets: '',
+    /** 上一次写给两半墙、轨道与缝的 transform（连同写给的节点）：只在变了时写（读回的 style.transform 会被浏览器规范化，不能拿来比）。 */
+    const writtenRef = useRef<{
+        leftNode: HTMLElement | null;
+        left: string;
+        rightNode: HTMLElement | null;
+        right: string;
+        trackNode: HTMLElement | null;
+        track: string;
+        seamNode: HTMLElement | null;
+        seam: string;
+        insetsNode: HTMLElement | null;
+        insets: string;
+    }>({
+        leftNode: null, left: '', rightNode: null, right: '', trackNode: null, track: '', seamNode: null, seam: '', insetsNode: null, insets: '',
     });
 
     const renderFrame = useCallback(() => {
@@ -89,8 +100,24 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
             liftY: state.tiltLiftY,
         });
         const { left, right, seam, seamTrack, seamContent, tab, hint } = refs;
-        if (left.current) left.current.style.transform = withTilt(formatWorldTransform(frame.left.x, frame.left.y, frame.scale), frame.tilt);
-        if (right.current) right.current.style.transform = withTilt(formatWorldTransform(frame.right.x, frame.right.y, frame.scale), frame.tilt);
+        const written = writtenRef.current;
+        const isFlat = Math.abs(frame.tilt.deg) < 0.001;
+        const leftTransform = isFlat
+            ? formatFlatWorldTransform(frame.left.x, frame.left.y, frame.scale)
+            : withTilt(formatWorldTransform(frame.left.x, frame.left.y, frame.scale), frame.tilt);
+        const rightTransform = isFlat
+            ? formatFlatWorldTransform(frame.right.x, frame.right.y, frame.scale)
+            : withTilt(formatWorldTransform(frame.right.x, frame.right.y, frame.scale), frame.tilt);
+        if (left.current && (written.leftNode !== left.current || written.left !== leftTransform)) {
+            left.current.style.transform = leftTransform;
+            written.leftNode = left.current;
+            written.left = leftTransform;
+        }
+        if (right.current && (written.rightNode !== right.current || written.right !== rightTransform)) {
+            right.current.style.transform = rightTransform;
+            written.rightNode = right.current;
+            written.right = rightTransform;
+        }
         const seamElement = seam.current;
         if (seamElement) {
             // 另一个方向上的尺寸交还给样式表（竖的缝满高、横的满宽；样式按缝上的 data-bravais-seam-axis，见 BravaisSeam）。
@@ -113,7 +140,6 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
             // 缝与两半墙同一层：倾斜时一起转（轨道与缝的 transform-origin 都对准屏幕原点，见 bravais.css）。平移写在轨道上，
             // 旋转落定后写在缝上（seamTransforms）；只在变了时写，拖动中缝的那段不变就不重画。
             const transforms = seamTransforms(frame, { tiltSettled: state.tiltSettled, devicePixelRatio: window.devicePixelRatio });
-            const written = writtenRef.current;
             const track = seamTrack.current;
             if (track && (written.trackNode !== track || written.track !== transforms.track)) {
                 track.style.transform = transforms.track;
@@ -149,7 +175,6 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
                 ? seamTiltInsets({ width: state.contentWidth, height: state.view.height, deg: frame.tilt.deg })
                 : { top: 0, bottom: 0 };
             const insetsKey = `${Math.round(insets.top)}px ${Math.round(insets.bottom)}px`;
-            const written = writtenRef.current;
             if (written.insetsNode !== contentElement || written.insets !== insetsKey) {
                 contentElement.style.setProperty('--bravais-seam-tilt-top', `${Math.round(insets.top)}px`);
                 contentElement.style.setProperty('--bravais-seam-tilt-bottom', `${Math.round(insets.bottom)}px`);

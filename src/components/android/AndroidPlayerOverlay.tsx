@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
+import { List, useListRef, type RowComponentProps } from 'react-window';
 import {
     ChevronLeft,
     Columns2,
@@ -93,6 +94,53 @@ const formatClock = (seconds: number): string => {
     return `${min}:${String(sec).padStart(2, '0')}`;
 };
 
+const LARGE_ARTWORK_PX = 600;
+const SMALL_ARTWORK_PX = 96;
+const BACKDROP_ARTWORK_PX = 96;
+const QUEUE_ROW_HEIGHT = 62;
+
+interface QueueDrawerRowProps {
+    playQueue: SongResult[];
+    currentSongKey: string | null;
+    unknownArtistLabel: string;
+    onSelectSong: (song: SongResult) => void;
+}
+
+const QueueDrawerRow = ({
+    index,
+    style,
+    playQueue,
+    currentSongKey,
+    unknownArtistLabel,
+    onSelectSong,
+}: RowComponentProps<QueueDrawerRowProps>): React.ReactElement | null => {
+    const song = playQueue.at(index);
+    if (!song) return null;
+    const songKey = getPlaybackSongKey(song);
+    const isActive = currentSongKey !== null && songKey === currentSongKey;
+    return (
+        <div style={style} className="pb-1.5">
+            <button
+                type="button"
+                onClick={() => onSelectSong(song)}
+                className={`android-list-row flex h-[56px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left ${
+                    isActive ? 'bg-white/14 font-semibold text-white' : 'active:bg-white/10'
+                }`}
+            >
+                <span className="w-7 shrink-0 text-center text-xs tabular-nums text-white/65">
+                    {index + 1}
+                </span>
+                <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium sm:text-[15px]">{song.name}</div>
+                    <div className="truncate text-xs text-white/70">
+                        {getSongArtistLabel(song) || unknownArtistLabel}
+                    </div>
+                </div>
+            </button>
+        </div>
+    );
+};
+
 /** 控件隐去的过渡类：显示时立刻接上，隐藏时淡出并停止接指针。 */
 const hudFade = (visible: boolean) => (visible
     ? 'pointer-events-auto opacity-100'
@@ -145,12 +193,14 @@ const AndroidScrubber = React.memo(function AndroidScrubber({
                 style={{ '--android-scrubber-progress': `${progressPercent / 100}` } as React.CSSProperties}
             >
                 <div className="h-1 w-full overflow-hidden rounded-full bg-white/25">
-                    <div className="android-scrubber-fill h-full rounded-full bg-white" />
+                    <div className="android-scrubber-fill h-full w-full rounded-full bg-white" />
                 </div>
-                <span
+                <div
                     aria-hidden="true"
-                    className="android-scrubber-thumb pointer-events-none absolute top-1/2 h-3.5 w-3.5 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.45)]"
-                />
+                    className="android-scrubber-thumb-track pointer-events-none absolute inset-y-0 left-2 right-2"
+                >
+                    <span className="android-scrubber-thumb absolute right-0 top-1/2 h-3.5 w-3.5 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.45)]" />
+                </div>
                 <input
                     type="range"
                     min={0}
@@ -179,7 +229,7 @@ const AndroidScrubber = React.memo(function AndroidScrubber({
     );
 });
 
-export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
+const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
     currentSong,
     coverUrl,
     playerState,
@@ -250,8 +300,9 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
     const hudVisible = !hudIdle;
 
     const rawArtwork = coverUrl || (currentSong ? getSongCoverUrl(currentSong) : '') || '';
-    const largeArtwork = rawArtwork ? getSizedCoverUrl(rawArtwork, 1000) : '';
-    const smallArtwork = rawArtwork ? getSizedCoverUrl(rawArtwork, 160) : '';
+    const largeArtwork = rawArtwork ? getSizedCoverUrl(rawArtwork, LARGE_ARTWORK_PX) : '';
+    const smallArtwork = rawArtwork ? getSizedCoverUrl(rawArtwork, SMALL_ARTWORK_PX) : '';
+    const backdropArtwork = canSplitLandscape && rawArtwork ? getSizedCoverUrl(rawArtwork, BACKDROP_ARTWORK_PX) : '';
     const artistLabel = currentSong ? (getSongArtistLabel(currentSong) || t('player.unknownArtist')) : '';
     const albumLabel = currentSong ? getSongAlbumLabel(currentSong) : '';
     const safeDuration = Number.isFinite(duration) && duration > 0
@@ -259,6 +310,36 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
         : Math.max(0, (currentSong?.durationMs ?? 0) / 1000);
 
     const currentSongKey = currentSong ? getPlaybackSongKey(currentSong) : null;
+    const queueListRef = useListRef(null);
+    const playQueueRef = useRef(playQueue);
+    playQueueRef.current = playQueue;
+
+    const handleQueueSelectSong = useCallback((song: SongResult) => {
+        onPlaySong(song, playQueueRef.current);
+        setQueueSheetOpen(false);
+    }, [onPlaySong, setQueueSheetOpen]);
+
+    useEffect(() => {
+        if (!isQueueSheetOpen || !currentSongKey || playQueue.length === 0) return undefined;
+        const activeIndex = playQueue.findIndex(song => getPlaybackSongKey(song) === currentSongKey);
+        if (activeIndex < 0) return undefined;
+        const frame = window.requestAnimationFrame(() => {
+            queueListRef.current?.scrollToRow({ index: activeIndex, align: 'center', behavior: 'auto' });
+        });
+        return () => window.cancelAnimationFrame(frame);
+    }, [currentSongKey, isQueueSheetOpen, playQueue, queueListRef]);
+
+    const unknownArtistLabel = t('player.unknownArtist');
+    const queueRowProps = useMemo<QueueDrawerRowProps>(() => ({
+        playQueue,
+        currentSongKey,
+        unknownArtistLabel,
+        onSelectSong: handleQueueSelectSong,
+    }), [currentSongKey, handleQueueSelectSong, playQueue, unknownArtistLabel]);
+    const queueListHeight = Math.min(
+        playQueue.length * QUEUE_ROW_HEIGHT,
+        Math.max(240, Math.round(viewport.height * 0.56)),
+    );
     const { lightweightStyles, visualEngineStyles } = useMemo(() => {
         const all = VISUALIZER_REGISTRY.map(entry => ({
             mode: entry.mode,
@@ -478,7 +559,7 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
                         <div className="pointer-events-auto relative z-10 flex min-w-0 max-w-[62%] items-center gap-2.5 rounded-full bg-black/35 py-1 pl-1 pr-3.5">
                             <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full bg-white/10">
                                 {smallArtwork ? (
-                                    <img src={smallArtwork} alt="" className="h-full w-full object-cover" />
+                                    <img src={smallArtwork} alt="" decoding="async" className="h-full w-full object-cover" />
                                 ) : (
                                     <div className="flex h-full w-full items-center justify-center opacity-60">
                                         <Disc3 size={18} />
@@ -535,12 +616,13 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
                     paddingLeft: 'calc(var(--folia-safe-left) + 24px)',
                 }}
             >
-                {largeArtwork && (
+                {backdropArtwork && (
                     <img
                         aria-hidden="true"
-                        src={largeArtwork}
+                        src={backdropArtwork}
                         alt=""
-                        className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-2xl saturate-150"
+                        decoding="async"
+                        className="android-split-backdrop pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-md saturate-125"
                     />
                 )}
                 <div
@@ -577,6 +659,7 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
                                 <img
                                     src={largeArtwork}
                                     alt={currentSong?.name ?? ''}
+                                    decoding="async"
                                     className="h-full w-full object-cover"
                                 />
                             ) : (
@@ -708,38 +791,23 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
                                 <X size={20} />
                             </button>
                         </div>
-                        <div className="android-scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto">
+                        <div className="min-h-0 flex-1 overflow-hidden">
                             {playQueue.length === 0 ? (
                                 <div className="py-12 text-center text-sm text-white/60">
                                     {t('android.meta.queueEmpty')}
                                 </div>
-                            ) : playQueue.map((song, idx) => {
-                                const songKey = getPlaybackSongKey(song);
-                                const isActive = currentSongKey !== null && songKey === currentSongKey;
-                                return (
-                                    <button
-                                        key={`${songKey}:${idx}`}
-                                        type="button"
-                                        onClick={() => {
-                                            onPlaySong(song, playQueue);
-                                            setQueueSheetOpen(false);
-                                        }}
-                                        className={`flex min-h-[56px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left ${
-                                            isActive ? 'bg-white/14 text-white font-semibold' : 'active:bg-white/10'
-                                        }`}
-                                    >
-                                        <span className="w-7 shrink-0 text-center text-xs tabular-nums text-white/65">
-                                            {idx + 1}
-                                        </span>
-                                        <div className="min-w-0 flex-1">
-                                            <div className="truncate text-sm font-medium sm:text-[15px]">{song.name}</div>
-                                            <div className="truncate text-xs text-white/70">
-                                                {getSongArtistLabel(song) || t('player.unknownArtist')}
-                                            </div>
-                                        </div>
-                                    </button>
-                                );
-                            })}
+                            ) : (
+                                <List
+                                    listRef={queueListRef}
+                                    className="android-scroll"
+                                    rowCount={playQueue.length}
+                                    rowHeight={QUEUE_ROW_HEIGHT}
+                                    rowComponent={QueueDrawerRow}
+                                    rowProps={queueRowProps}
+                                    overscanCount={5}
+                                    style={{ height: queueListHeight, width: '100%' }}
+                                />
+                            )}
                         </div>
                     </div>
                 </div>
@@ -747,5 +815,7 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
         </div>
     );
 };
+
+export const AndroidPlayerOverlay = React.memo(AndroidPlayerOverlayInner);
 
 export default AndroidPlayerOverlay;

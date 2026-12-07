@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
     classifyAndroidViewport,
+    computeAndroidCollectionRowHeight,
     isCapacitorNativeAndroid,
     resolveAndroidGridColumns,
     resolveAndroidNativeSourceApiBase,
@@ -45,6 +46,17 @@ describe('androidRuntime', () => {
         expect(resolveAndroidGridColumns(924, 1480, false)).toBe(4);
         expect(resolveAndroidGridColumns(390, 844, false)).toBe(2);
         expect(resolveAndroidGridColumns(844, 390, false)).toBe(4);
+    });
+
+    it('computes consistent virtualized collection row heights across split-pane and phone widths', () => {
+        // Tab S8 Ultra landscape: 1480 - 132 left rail = 1348 (6 cols); with 436px split pane = 912 (4 cols).
+        const fullHeight = computeAndroidCollectionRowHeight(1348, 6, true);
+        const splitHeight = computeAndroidCollectionRowHeight(912, 4, true);
+        const phoneHeight = computeAndroidCollectionRowHeight(390, 2, false);
+
+        expect(fullHeight).toBeGreaterThanOrEqual(290);
+        expect(Math.abs(fullHeight - splitHeight)).toBeLessThanOrEqual(4);
+        expect(phoneHeight).toBeGreaterThanOrEqual(250);
     });
 
     it('resolves same-origin source API path only when native Android Capacitor runtime is present', () => {

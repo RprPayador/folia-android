@@ -148,6 +148,28 @@ export const resolveAndroidGridColumns = (width: number, height: number, hasDeta
     return width >= 460 ? 3 : 2;
 };
 
+/**
+ * Computes the fixed row height (including vertical row gap) for a virtualized Android collection
+ * grid row so square artwork, 2-line title, and 1-line subtitle never clip or overlap across
+ * column changes (e.g. 6 <-> 4 when opening/closing the tablet landscape split detail pane).
+ */
+export const computeAndroidCollectionRowHeight = (
+    containerWidth: number,
+    columns: number,
+    isWideViewport: boolean,
+): number => {
+    const safeColumns = Math.max(1, Math.round(columns));
+    const horizontalPadding = isWideViewport ? 28 : 16;
+    const gap = isWideViewport ? 20 : 16;
+    const innerWidth = Math.max(160, containerWidth - horizontalPadding * 2);
+    const cardWidth = Math.max(88, (innerWidth - gap * (safeColumns - 1)) / safeColumns);
+    // Card has p-2.5 (10px * 2) + 1px border each side = 22px around the square cover box.
+    const coverHeight = Math.max(64, cardWidth - 22);
+    // Title (mt-2.5 + 2 lines) + subtitle (mt-1 + 1 line) + card vertical padding/border (22px).
+    const metaHeight = isWideViewport ? 102 : 94;
+    return Math.ceil(coverHeight + metaHeight + gap);
+};
+
 /** Caps canvas/WebGL devicePixelRatio on Android to sustain 60fps and limit thermal load. */
 export const resolveAndroidDevicePixelRatioCap = (): number => {
     if (typeof window === 'undefined') return 1;

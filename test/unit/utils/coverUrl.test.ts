@@ -1,6 +1,19 @@
 // @builtin-sources
 import { describe, expect, it } from 'vitest';
-import { COVER_MAX_SIZE, COVER_SIZE_STEPS, describeCoverUrl, getCoverIdentity, getOriginalCoverUrl, getSizedCoverUrl, resolveCoverSizeStep } from '@/utils/coverUrl';
+import {
+    ANDROID_WALL_COVER_MAX_SIZE,
+    ANDROID_WALL_COVER_SIZE_STEPS,
+    COVER_MAX_SIZE,
+    COVER_SIZE_STEPS,
+    describeCoverUrl,
+    getCoverIdentity,
+    getOriginalCoverUrl,
+    getSizedCoverUrl,
+    resolveCoverSizeStep,
+    resolveWallCoverMaxSize,
+    resolveWallCoverSizeStep,
+    resolveWallCoverSizeSteps,
+} from '@/utils/coverUrl';
 
 // test/unit/utils/coverUrl.test.ts
 
@@ -104,6 +117,24 @@ describe('coverUrl utilities', () => {
             .toBe('https://p1.music.126.net/abc/109951.jpg?param=1200y1200');
         expect(getSizedCoverUrl('https://y.gtimg.cn/music/photo_new/T002M000album-mid.jpg', COVER_MAX_SIZE))
             .toBe('https://y.gtimg.cn/music/photo_new/T002R1200x1200M000album-mid.jpg');
+    });
+
+    it('uses a compact wall cover size ladder and lower cap on Android without altering desktop defaults', () => {
+        expect(resolveWallCoverSizeSteps(false)).toBe(COVER_SIZE_STEPS);
+        expect(resolveWallCoverMaxSize(false)).toBe(COVER_MAX_SIZE);
+        expect(resolveWallCoverSizeStep(608, false)).toBe(1024);
+        expect(resolveWallCoverSizeStep(1025, false)).toBe(Number.POSITIVE_INFINITY);
+
+        expect(resolveWallCoverSizeSteps(true)).toBe(ANDROID_WALL_COVER_SIZE_STEPS);
+        expect(resolveWallCoverMaxSize(true)).toBe(ANDROID_WALL_COVER_MAX_SIZE);
+        expect(resolveWallCoverSizeStep(200, true)).toBe(256);
+        expect(resolveWallCoverSizeStep(320, true)).toBe(384);
+        expect(resolveWallCoverSizeStep(440, true)).toBe(384);
+        expect(resolveWallCoverSizeStep(608, true)).toBe(512);
+        expect(resolveWallCoverSizeStep(815, true)).toBe(512);
+        expect(resolveWallCoverSizeStep(901, true)).toBe(Number.POSITIVE_INFINITY);
+        expect(getSizedCoverUrl('https://p1.music.126.net/abc/109951.jpg', resolveWallCoverMaxSize(true)))
+            .toBe('https://p1.music.126.net/abc/109951.jpg?param=768y768');
     });
 
     it('keeps every step on a variant the providers actually serve', () => {
