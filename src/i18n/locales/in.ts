@@ -503,6 +503,7 @@ export default {
     "tools": "Alat dinding",
     "toolsLattice": "Buka Lattice",
     "toolsAppearance": "Tampilan dinding",
+    "toolsTilt": "Kolase miring",
     "helpMove": "Pindahkan fokus (dinding atau strip info)",
     "helpOpen": "Buka kartu lagu atau koleksi",
     "helpPlay": "Putar lagu di kartu yang terbuka",

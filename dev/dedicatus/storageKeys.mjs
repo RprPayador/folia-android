@@ -214,6 +214,7 @@ export const STORAGE_KEYS = [
     'web:lattice_wall_form',
     'web:library_suite',
     'web:library_suite_prompt_seen',
+    'web:library_wall_tilt_enabled',
     'web:local_library_auto_scan',
     'web:local_lyric_format_order',
     'web:local_lyrics_priority',

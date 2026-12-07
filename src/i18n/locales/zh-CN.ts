@@ -503,6 +503,7 @@ export default {
     "tools": "墙面工具",
     "toolsLattice": "前往 Lattice",
     "toolsAppearance": "墙面外观",
+    "toolsTilt": "倾斜拼贴",
     "helpMove": "移动焦点（墙上 / 信息条里）",
     "helpOpen": "展开歌曲 / 打开集合",
     "helpPlay": "播放已展开的歌曲",

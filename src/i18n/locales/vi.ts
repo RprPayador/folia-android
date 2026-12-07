@@ -503,6 +503,7 @@ export default {
     "tools": "Công cụ thư viện",
     "toolsLattice": "Đến Lattice",
     "toolsAppearance": "Giao diện thư viện",
+    "toolsTilt": "Ảnh ghép nghiêng",
     "helpMove": "Di chuyển tiêu điểm (thư viện hoặc thanh thông tin)",
     "helpOpen": "Mở thẻ bài hát hoặc bộ sưu tập",
     "helpPlay": "Phát bài hát trong thẻ đang mở",

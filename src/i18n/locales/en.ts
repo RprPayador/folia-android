@@ -503,6 +503,7 @@ export default {
     "tools": "Wall tools",
     "toolsLattice": "Go to Lattice",
     "toolsAppearance": "Wall appearance",
+    "toolsTilt": "Tilted collage",
     "helpMove": "Move the focus (wall or info strip)",
     "helpOpen": "Open a song card or a collection",
     "helpPlay": "Play the song in the open card",
