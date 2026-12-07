@@ -1,5 +1,6 @@
-import React, { type MutableRefObject, type RefObject } from 'react';
+import React, { useRef, type MutableRefObject, type RefObject } from 'react';
 import type { WallSlot } from '../../../components/wall/wallSlots';
+import { resolveWorldBackingRect, type WorldBackingRect } from '../../../components/wall/wallView';
 import { EMPTY_PLATE_BLOCKS, type PlateBlockSet } from './bravaisBlockPlate';
 import BravaisBlockPlates from './BravaisBlockPlates';
 import { resolveSlotFace, type BravaisDisplay } from './bravaisDisplay';
@@ -54,17 +55,22 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
 }) => {
     const left: React.ReactNode[] = [];
     const right: React.ReactNode[] = [];
+    const leftRects: BravaisTileRect[] = [];
+    const rightRects: BravaisTileRect[] = [];
+    const leftBackingRef = useRef<WorldBackingRect | null>(null);
+    const rightBackingRef = useRef<WorldBackingRect | null>(null);
     const nowPlayingKey = display?.layer.nowPlayingKey ?? null;
     // 形状换了，同一个 slot key 可能是另一块矩形：磁贴按块的矩形套重新挂载（落回），不在原地跳；矩形套没变的块原样留着。
     const shape = display?.shape ?? BRAVAIS_BLOCK_SHAPE;
     for (const slot of slots) {
         const { item, kind } = resolveSlotFace(display, slot);
         const expanded = slot.key === expandedSlotKey;
+        const tileRect = reflow.get(slot.key) ?? slot;
         const tile = (
             <BravaisTile
                 key={`${shape.blockKey(slot.column, slot.row)}:${slot.key}`}
                 slotKey={slot.key}
-                rect={reflow.get(slot.key) ?? slot}
+                rect={tileRect}
                 item={item}
                 kind={kind}
                 seeThrough={isSeeThroughFace(display?.look ?? 'solid', kind, expanded)}
@@ -82,15 +88,49 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
             />
         );
         const before = anchorY !== null ? slot.y < anchorY : anchorX !== null && slot.x < anchorX;
-        (before ? left : right).push(tile);
+        if (before) {
+            left.push(tile);
+            leftRects.push(tileRect);
+        } else {
+            right.push(tile);
+            rightRects.push(tileRect);
+        }
     }
+    const leftBacking = resolveWorldBackingRect(leftRects, leftBackingRef.current);
+    leftBackingRef.current = leftBacking;
+    const rightBacking = resolveWorldBackingRect(rightRects, rightBackingRef.current);
+    rightBackingRef.current = rightBacking;
     return (
         <>
             <div ref={leftRef} className="lattice-world" data-bravais-half="left">
+                {leftBacking && (
+                    <div
+                        className="lattice-world-backing"
+                        aria-hidden="true"
+                        style={{
+                            left: `${leftBacking.left}px`,
+                            top: `${leftBacking.top}px`,
+                            width: `${leftBacking.width}px`,
+                            height: `${leftBacking.height}px`,
+                        }}
+                    />
+                )}
                 <BravaisBlockPlates blocks={plates.left} />
                 {left}
             </div>
             <div ref={rightRef} className="lattice-world" data-bravais-half="right">
+                {rightBacking && (
+                    <div
+                        className="lattice-world-backing"
+                        aria-hidden="true"
+                        style={{
+                            left: `${rightBacking.left}px`,
+                            top: `${rightBacking.top}px`,
+                            width: `${rightBacking.width}px`,
+                            height: `${rightBacking.height}px`,
+                        }}
+                    />
+                )}
                 <BravaisBlockPlates blocks={plates.right} />
                 {right}
             </div>

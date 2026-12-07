@@ -22,7 +22,7 @@ import { isAndroidApp } from '../../utils/androidRuntime';
  * recorded, so this stays far smaller than the number of posters on screen.
  */
 const MAX_TRACKED_VARIANTS = 600;
-const ANDROID_MAX_TRACKED_VARIANTS = 160;
+const ANDROID_MAX_TRACKED_VARIANTS = 96;
 const ANDROID_MAX_CONCURRENT_DECODES = 4;
 const decodedVariants = new Map<string, true>();
 /** Resting variants already bound by a mounted Android poster so sibling tiles share one texture URL. */
@@ -128,6 +128,8 @@ const decodeVariant = (url: string): Promise<boolean> => {
             .finally(() => {
                 image.onload = null;
                 image.onerror = null;
+                // Drop the detached Image element's decoded bitmap handle once decode completes.
+                image.src = '';
             });
     };
 
@@ -151,9 +153,9 @@ const pickDisplay = (cover: string, targetStep: number, keepOriginal: boolean, a
     if (decodedVariants.has(targetUrl)) return { cover, step: targetStep, url: targetUrl };
 
     const steps = resolveWallCoverSizeSteps(android);
-    // On Android, resting tiles stay within compact [256, 384, 512] buckets (<= 1 MB RGBA). If a
-    // sibling tile of the same song already decoded or bound a sharper resting bucket (e.g. 512
-    // when a 384 tile mounts), reuse that URL directly so Chromium shares one single GPU texture.
+    // On Android, resting tiles stay within compact [256, 384] buckets (<= 0.56 MB RGBA). If a
+    // sibling tile of the same song already decoded or bound a sharper resting bucket (e.g. 384
+    // when a 256 tile mounts), reuse that URL directly so Chromium shares one single GPU texture.
     if (android && !keepOriginal && Number.isFinite(targetStep)) {
         for (const step of steps) {
             if (step <= targetStep) continue;

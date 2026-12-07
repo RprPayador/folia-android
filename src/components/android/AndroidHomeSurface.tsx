@@ -88,7 +88,8 @@ const FoliaBrandMark: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) => (
 
 const COLLECTION_GRID_BOTTOM_SPACER = 144;
 const MINI_COVER_PX = 96;
-const LEFT_RAIL_WIDTH_PX = 148;
+const LEFT_RAIL_WIDTH_PX = 164;
+const MINI_PLAYER_RAIL_GAP_PX = 28;
 
 interface AndroidCollectionCardProps {
     collection: ProviderCollection;
@@ -342,9 +343,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     // Tablets (both landscape and portrait) and landscape phones use a left rail; portrait phones use bottom nav.
     const useLeftRail = viewport.isTablet || viewport.isLandscape;
     const columns = resolveAndroidGridColumns(viewport.width, viewport.height, isSplitOpen);
-    // Align Home card sizes with Android wall ladder steps (384 / 256) so switching to Bravais or
-    // Detail reuses the exact same decoded cover bitmap without allocating duplicate GPU textures.
-    const cardCoverSize = viewport.isTablet ? 384 : 256;
+    // Align Home card sizes with Detail Hero and 2×2 wall tiles (256px) so Home, Detail, and
+    // Poster Wall share one compact decoded bitmap per artwork instead of duplicating 384/512 textures.
+    const cardCoverSize = 256;
     const isWideViewport = viewport.width >= 640;
     const estimatedGridWidth = Math.max(
         240,
@@ -515,7 +516,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                 rowHeight={getCollectionRowHeight}
                 rowComponent={AndroidCollectionGridRow}
                 rowProps={collectionRowProps}
-                overscanCount={2}
+                overscanCount={1}
                 defaultHeight={Math.max(400, viewport.height - 120)}
                 onResize={handleGridResize}
                 style={{ height: '100%', width: '100%' }}
@@ -535,7 +536,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         : 'border-white/12 bg-[#14141a]/96 text-white'
                 }`}
                 style={{
-                    left: useLeftRail ? `calc(var(--folia-safe-left) + ${LEFT_RAIL_WIDTH_PX + 16}px)` : 'calc(var(--folia-safe-left) + 12px)',
+                    left: useLeftRail ? `calc(var(--folia-safe-left) + ${LEFT_RAIL_WIDTH_PX + MINI_PLAYER_RAIL_GAP_PX}px)` : 'calc(var(--folia-safe-left) + 12px)',
                     right: `calc(var(--folia-safe-right) + ${splitRightOffset}px)`,
                     bottom: useLeftRail
                         ? 'calc(var(--folia-safe-bottom) + 16px)'
@@ -599,11 +600,11 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             {useLeftRail && (
                 <aside
                     data-testid="android-left-rail"
-                    className={`android-rail-scroll flex shrink-0 flex-col items-stretch justify-between overflow-y-auto border-r py-4 ${railTheme}`}
+                    className={`android-rail-scroll relative z-50 flex shrink-0 flex-col items-stretch justify-between overflow-y-auto border-r ${railTheme}`}
                     style={{
                         width: `calc(${LEFT_RAIL_WIDTH_PX}px + var(--folia-safe-left))`,
                         paddingTop: 'calc(var(--folia-safe-top) + 16px)',
-                        paddingBottom: 'calc(var(--folia-safe-bottom) + 16px)',
+                        paddingBottom: 'var(--folia-safe-bottom)',
                         paddingLeft: 'var(--folia-safe-left)',
                     }}
                 >
@@ -732,7 +733,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={() => openSettings('options', 'ai')}
                                     title={t('options.settingsPageAi')}
                                     aria-label={t('options.settingsPageAi')}
-                                    className={`android-rail-item android-touch-target flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
+                                    className={`android-rail-item android-touch-target android-rail-ai-btn flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
                                 >
                                     <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Sparkles size={18} /></span>
                                     <span className="min-w-0 flex-1 truncate">{t('options.settingsPageAi')}</span>
@@ -743,7 +744,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={() => onOpenSettings('options')}
                                     title={t('android.actions.settings')}
                                     aria-label={t('android.actions.settings')}
-                                    className={`android-rail-item android-touch-target flex min-h-[52px] w-full flex-row items-center gap-3 py-3 pl-4 pr-3 text-left text-[13px] font-medium leading-5 transition-colors ${
+                                    className={`android-rail-item android-touch-target android-rail-settings-btn flex w-full flex-row items-center gap-3 py-3.5 pl-4 pr-3 text-left text-[13px] font-medium leading-5 transition-colors ${
                                         isDaylight ? 'text-zinc-900' : 'text-white'
                                     }`}
                                 >

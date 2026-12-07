@@ -242,16 +242,19 @@ export const resolveCoverSizeStep = (size: number): number => (
 
 /**
  * Compact poster-wall cover buckets for Android tablets and phones. Keeping resting wall tiles on
- * `[256, 384, 512]` (sharing `384`/`256` with Touch Library cards and Detail Hero) and capping
- * expanded posters at `600px` (sharing the exact Player / Monet / playedTrackCache bucket) cuts
- * WebView decoded-bitmap Graphics PSS and eliminates duplicate multi-size texture uploads.
+ * `[256, 384]` (sharing `256` across Touch Library cards, Detail Hero, and 2×2 wall tiles, and
+ * capping resting 3×3 / 4×4 / wide strips at `384px`) while expanded posters upgrade to `600px`
+ * (the exact Player / Monet / playedTrackCache bucket) cuts WebView decoded-bitmap Graphics PSS
+ * substantially and eliminates duplicate multi-size texture uploads.
  */
-export const ANDROID_WALL_COVER_SIZE_STEPS = [256, 384, 512] as const;
+export const ANDROID_WALL_COVER_SIZE_STEPS = [256, 384] as const;
 export const ANDROID_WALL_COVER_MAX_SIZE = 600;
 export const ANDROID_MOSAIC_COVER_MAX_SIZE = 1024;
-const ANDROID_WALL_384_THRESHOLD = 440;
-const ANDROID_WALL_512_THRESHOLD = 900;
-const ANDROID_WALL_RESTING_COVER_CAP = 512;
+const ANDROID_WALL_256_THRESHOLD = 440;
+const ANDROID_WALL_384_THRESHOLD = 900;
+// Clamp resting Android poster sizes to the 384-bucket ceiling (not 384 itself, which would fall
+// below ANDROID_WALL_256_THRESHOLD and downgrade 3×3 / 4×4 tiles to 256px).
+const ANDROID_WALL_RESTING_COVER_CAP = ANDROID_WALL_384_THRESHOLD;
 
 export const resolveWallCoverSizeSteps = (isAndroid: boolean): readonly number[] => (
     isAndroid ? ANDROID_WALL_COVER_SIZE_STEPS : COVER_SIZE_STEPS
@@ -263,8 +266,8 @@ export const resolveWallCoverMaxSize = (isAndroid: boolean): number => (
 
 /**
  * Computes the physical pixel target for a poster tile's artwork. Desktop uses the full longest
- * edge (`max(width, height) * pixelScale`); Android caps unexpanded resting tiles (including wide
- * 6×2 / 6×3 / 6×4 strips) at 512px so only expanded posters request the 600px tier.
+ * edge (`max(width, height) * pixelScale`); Android caps unexpanded resting tiles (including 3×3,
+ * 4×4, and wide 6×2 / 6×3 / 6×4 strips) at 384px so only expanded posters request the 600px tier.
  */
 export const resolveWallPosterCoverSizePx = (
     width: number,
@@ -280,14 +283,13 @@ export const resolveWallPosterCoverSizePx = (
 
 /**
  * Maps a poster box's physical pixel span to its cover ladder step. Desktop keeps the exact
- * `[256, 512, 1024]` doubling ladder; Android routes resting 2x2 tiles to 384px and 3x3/4x4 tiles
- * to 512px so neighbours share one decoded bitmap rather than allocating 4 MB 1024px textures.
+ * `[256, 512, 1024]` doubling ladder; Android routes resting 2×2 tiles (<= 440px) to 256px and
+ * larger resting tiles (<= 900px) to 384px, reserving 600px (`Infinity`) for expanded cards.
  */
 export const resolveWallCoverSizeStep = (size: number, isAndroid: boolean): number => {
     if (!isAndroid) return resolveCoverSizeStep(size);
-    if (size <= 256) return 256;
+    if (size <= ANDROID_WALL_256_THRESHOLD) return 256;
     if (size <= ANDROID_WALL_384_THRESHOLD) return 384;
-    if (size <= ANDROID_WALL_512_THRESHOLD) return 512;
     return Number.POSITIVE_INFINITY;
 };
 

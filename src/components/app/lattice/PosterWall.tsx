@@ -18,7 +18,7 @@ import {
     mergeWallReservedBounds,
     useWallPointerPan,
 } from '../../wall/useWallPointerPan';
-import { formatFlatWorldTransform } from '../../wall/wallView';
+import { formatWorldTransform, resolveWorldBackingRect, type WorldBackingRect } from '../../wall/wallView';
 import type { LatticeTile } from './latticeModel';
 import LatticePoster from './LatticePoster';
 import { prewarmLatticeLyrics } from './lyrics/prewarmLatticeLyrics';
@@ -226,7 +226,7 @@ export default function PosterWall({
         cancelSettleBounds();
         const world = worldRef.current;
         if (world) {
-            const transform = formatFlatWorldTransform(next.x, next.y, next.scale);
+            const transform = formatWorldTransform(next.x, next.y, next.scale);
             if (lastTransformRef.current !== transform) {
                 lastTransformRef.current = transform;
                 world.style.transform = transform;
@@ -472,6 +472,15 @@ export default function PosterWall({
 
     const latestPosterRectsRef = useRef<Map<string, WallRect>>(new Map());
     latestPosterRectsRef.current = new Map(instances.map(instance => [instance.instanceId, layout.get(instance.instanceId) ?? instance]));
+    const worldBackingRef = useRef<WorldBackingRect | null>(null);
+    const worldBacking = useMemo(() => {
+        const rects: WallRect[] = [];
+        for (const heading of drawn.headings) rects.push(heading);
+        for (const instance of instances) rects.push(layout.get(instance.instanceId) ?? instance);
+        const resolved = resolveWorldBackingRect(rects, worldBackingRef.current);
+        worldBackingRef.current = resolved;
+        return resolved;
+    }, [drawn.headings, instances, layout]);
 
     // A new list may seat the grown card elsewhere: the grid of blocks follows the list's length,
     // and a tile's seats its place in the list; on the explore wall the lots, and the places they
@@ -679,6 +688,18 @@ export default function PosterWall({
             onClickCapture={onClickCapture}
         >
             <div ref={worldRef} className="lattice-world">
+                {worldBacking && (
+                    <div
+                        className="lattice-world-backing"
+                        aria-hidden="true"
+                        style={{
+                            left: `${worldBacking.left}px`,
+                            top: `${worldBacking.top}px`,
+                            width: `${worldBacking.width}px`,
+                            height: `${worldBacking.height}px`,
+                        }}
+                    />
+                )}
                 {/* The explore wall's headings: tiles of the wall that are no posters. */}
                 {drawn.headings.map(heading => {
                     const section = wallLayout.sections[heading.section];

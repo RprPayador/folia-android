@@ -171,6 +171,8 @@ export interface FoliaAndroidNativePlugin {
     getStorageInfo?: () => Promise<AndroidStorageInfo>;
     /** Clears the native Android cacheDir safely. */
     clearNativeCache?: () => Promise<AndroidStorageInfo>;
+    /** Purges unreferenced in-memory Blink/Skia bitmaps without deleting HTTP disk cache. */
+    trimWebViewMemory?: () => Promise<void>;
     addListener(
         eventName: 'mediaAction',
         listenerFunc: (event: AndroidMediaActionEvent) => void,
@@ -220,6 +222,24 @@ export const resolveAndroidNativeSourceApiBase = (sourceId: string): string => {
 export const getAndroidNativePlugin = (): FoliaAndroidNativePlugin | null => {
     if (!isCapacitorNativeAndroid()) return null;
     return getCapacitorGlobal()?.Plugins?.FoliaAndroid ?? null;
+};
+
+let pendingWebViewTrimTimer: number | null = null;
+
+/**
+ * Schedules a debounced native WebView RAM cache trim (`WebView.clearCache(false)`) after heavy
+ * artwork surfaces unmount so detached cover bitmaps release Graphics PSS promptly while keeping
+ * the HTTP disk cache intact. Safe no-op outside native Android.
+ */
+export const scheduleAndroidWebViewMemoryTrim = (delayMs = 180): void => {
+    if (typeof window === 'undefined' || !isCapacitorNativeAndroid()) return;
+    if (pendingWebViewTrimTimer !== null) {
+        window.clearTimeout(pendingWebViewTrimTimer);
+    }
+    pendingWebViewTrimTimer = window.setTimeout(() => {
+        pendingWebViewTrimTimer = null;
+        void getAndroidNativePlugin()?.trimWebViewMemory?.().catch(() => undefined);
+    }, Math.max(0, delayMs));
 };
 
 /**

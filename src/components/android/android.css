@@ -35,6 +35,16 @@
     background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
+/* Unlayered taller hit targets for the bottom rail AI & Settings entries so `.android-touch-target`
+   (48px) cannot override Tailwind utilities and shrink the lower edge toward the mini-player. */
+.android-rail-ai-btn {
+    min-height: 52px;
+}
+
+.android-rail-settings-btn {
+    min-height: 64px;
+}
+
 .android-rail-scroll {
     scrollbar-width: none;
     -ms-overflow-style: none;

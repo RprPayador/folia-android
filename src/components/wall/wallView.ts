@@ -21,29 +21,93 @@ export type WallViewCamera = { x: number; y: number; scale: number };
 
 export const getViewLineX = (view: WallView) => view.lineX ?? view.width / 2;
 
+export type WorldBackingRect = {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+};
+
+const WORLD_BACKING_STEP = 2048;
+const WORLD_BACKING_MARGIN = 1024;
+const WORLD_BACKING_HYSTERESIS = 256;
+
 /**
- * The world layer's CSS transform for a camera, with the translation snapped to whole device pixels.
- * The world is deliberately not `will-change: transform` (see wall.css), and without that hint Chromium
- * aligns the layer's raster to the pixel grid: every change in the fractional part of the translation
- * throws the tiles away and rasterizes the whole visible wall again, i.e. on every frame of a wheel glide,
- * a drag or a camera tween. Moving in whole device pixels keeps that fraction fixed, so panning only moves
- * tiles, the same way the browser snaps its own scroll offsets.
+ * Snaps a world translation coordinate to keep Chromium's tiled compositor raster grid aligned.
+ * On integer DPR displays (1x, 2x Tab S8U, 3x phones), whole CSS pixels keep both CSS-space and
+ * device-space fractional offsets fixed at 0; snapping to 0.5 CSS px at DPR 2 alternated Chromium
+ * PictureLayerImpl's raster translation every frame and caused full-wall re-rasterization (~1,900
+ * RasterTasks per swipe). Fractional DPR displays keep device-pixel snapping.
  */
-export const formatWorldTransform = (x: number, y: number, scale: number, devicePixelRatio = window.devicePixelRatio || 1) => {
-    const snap = (value: number) => Math.round(value * devicePixelRatio) / devicePixelRatio;
-    return `translate3d(${snap(x)}px, ${snap(y)}px, 0) scale(${scale})`;
+export const snapWorldTranslation = (value: number, devicePixelRatio = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1): number => {
+    if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 1 || Number.isInteger(devicePixelRatio)) {
+        return Math.round(value);
+    }
+    return Math.round(value * devicePixelRatio) / devicePixelRatio;
 };
 
 /**
- * 2D device-pixel-snapped world transform for flat zoomable poster walls (Lattice).
- * Avoids promoting `.lattice-world` as an empty `Trivial3DTransform` composited root: under a 3D
- * empty root, Blink's `PaintArtifactCompositor` splits 60-105 sparse `.lattice-poster` siblings
- * into separate GPU-backed layers (~140-400 MB VRAM and ~1,800 RasterTasks on every zoom), whereas
- * a 2D transform composites all resting posters into the viewport-clipped layer (~13-29 MB VRAM).
+ * The world layer's CSS transform for a camera, snapped so Chromium's tiled layer moves without
+ * re-rasterizing on every frame. The world deliberately omits `will-change: transform` (wall.css)
+ * to avoid 1x native raster-scale bloat on zoomed-out walls, pairing `translate3d` with a backing
+ * plane (`.lattice-world-backing`) so all posters merge into one tiled GPU layer.
  */
-export const formatFlatWorldTransform = (x: number, y: number, scale: number, devicePixelRatio = window.devicePixelRatio || 1) => {
-    const snap = (value: number) => Math.round(value * devicePixelRatio) / devicePixelRatio;
-    return `translate(${snap(x)}px, ${snap(y)}px) scale(${scale})`;
+export const formatWorldTransform = (x: number, y: number, scale: number, devicePixelRatio = window.devicePixelRatio || 1) => (
+    `translate3d(${snapWorldTranslation(x, devicePixelRatio)}px, ${snapWorldTranslation(y, devicePixelRatio)}px, 0) scale(${scale})`
+);
+
+/**
+ * 2D snapped world transform retained for non-composited flat callers.
+ */
+export const formatFlatWorldTransform = (x: number, y: number, scale: number, devicePixelRatio = window.devicePixelRatio || 1) => (
+    `translate(${snapWorldTranslation(x, devicePixelRatio)}px, ${snapWorldTranslation(y, devicePixelRatio)}px) scale(${scale})`
+);
+
+/**
+ * Computes a coarsely quantized world-space bounding rect covering `rects`, preserving `previous`
+ * while every rect stays safely inside its padded interior. Keeping the backing plane stable across
+ * ~2,000px of panning lets Blink's `PaintArtifactCompositor` merge sparse posters into one tiled
+ * `.lattice-world` layer without invalidating tiles on routine reculls.
+ */
+export const resolveWorldBackingRect = (
+    rects: readonly { x: number; y: number; width: number; height: number }[],
+    previous: WorldBackingRect | null = null,
+): WorldBackingRect | null => {
+    if (rects.length === 0) return null;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const rect of rects) {
+        if (rect.x < minX) minX = rect.x;
+        if (rect.y < minY) minY = rect.y;
+        const right = rect.x + rect.width;
+        const bottom = rect.y + rect.height;
+        if (right > maxX) maxX = right;
+        if (bottom > maxY) maxY = bottom;
+    }
+    if (previous) {
+        const prevRight = previous.left + previous.width;
+        const prevBottom = previous.top + previous.height;
+        const covered = minX >= previous.left + WORLD_BACKING_HYSTERESIS
+            && maxX <= prevRight - WORLD_BACKING_HYSTERESIS
+            && minY >= previous.top + WORLD_BACKING_HYSTERESIS
+            && maxY <= prevBottom - WORLD_BACKING_HYSTERESIS;
+        const spanW = Math.max(WORLD_BACKING_STEP, maxX - minX + WORLD_BACKING_MARGIN * 2);
+        const spanH = Math.max(WORLD_BACKING_STEP, maxY - minY + WORLD_BACKING_MARGIN * 2);
+        const notOversized = previous.width <= spanW * 2 && previous.height <= spanH * 2;
+        if (covered && notOversized) return previous;
+    }
+    const left = Math.floor((minX - WORLD_BACKING_MARGIN) / WORLD_BACKING_STEP) * WORLD_BACKING_STEP;
+    const top = Math.floor((minY - WORLD_BACKING_MARGIN) / WORLD_BACKING_STEP) * WORLD_BACKING_STEP;
+    const right = Math.ceil((maxX + WORLD_BACKING_MARGIN) / WORLD_BACKING_STEP) * WORLD_BACKING_STEP;
+    const bottom = Math.ceil((maxY + WORLD_BACKING_MARGIN) / WORLD_BACKING_STEP) * WORLD_BACKING_STEP;
+    return {
+        left,
+        top,
+        width: Math.max(WORLD_BACKING_STEP, right - left),
+        height: Math.max(WORLD_BACKING_STEP, bottom - top),
+    };
 };
 
 export const viewCenterFromCamera = (camera: WallViewCamera, view: WallView): WallViewCenter => ({

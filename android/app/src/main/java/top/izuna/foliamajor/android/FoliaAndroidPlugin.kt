@@ -478,4 +478,21 @@ class FoliaAndroidPlugin : Plugin() {
             }
         }
     }
+
+    /**
+     * Trims WebView's in-memory Blink/Skia resource cache (includeDiskFiles = false) after closing
+     * heavy artwork walls so unreferenced decoded cover bitmaps release Graphics PSS promptly while
+     * keeping the HTTP disk cache intact for instant re-entry.
+     */
+    @PluginMethod
+    fun trimWebViewMemory(call: PluginCall) {
+        activity?.runOnUiThread {
+            try {
+                bridge?.webView?.clearCache(false)
+            } catch (_: Exception) {
+                // Best-effort RAM cache trim.
+            }
+        }
+        call.resolve()
+    }
 }

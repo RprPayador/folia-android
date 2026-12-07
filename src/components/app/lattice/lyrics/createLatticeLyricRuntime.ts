@@ -49,8 +49,13 @@ const typographySignature = (input: LatticeLyricInput): string => {
 };
 
 // Passing boolean `true` makes Pixi release module-global pools shared with the Player renderer.
+// Also zero the canvas dimensions after destroy so Chromium releases the WebGL DrawingBuffer
+// synchronously instead of holding EGL/GL surface memory until a later GC pass.
 const destroyApplication = (app: import('pixi.js').Application) => {
+    const canvas = app.canvas;
     app.destroy({ removeView: true }, { children: true });
+    canvas.width = 0;
+    canvas.height = 0;
 };
 
 /** Serializes creation so a canceled async mount cannot temporarily allocate a second WebGL context. */

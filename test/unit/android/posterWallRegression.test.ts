@@ -2,7 +2,7 @@
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildLatticeEntranceKeyframes } from '../../../src/components/app/lattice/useLatticeReflowDriver';
 import {
     isLatticeLyricHostMounted,
@@ -15,6 +15,11 @@ import {
     useWallPosterArtwork,
 } from '../../../src/components/wall/useWallPosterArtwork';
 import {
+    formatWorldTransform,
+    resolveWorldBackingRect,
+    snapWorldTranslation,
+} from '../../../src/components/wall/wallView';
+import {
     ANDROID_BRAVAIS_CULL_EDGE_MARGIN,
     ANDROID_BRAVAIS_OVERSCAN,
     BRAVAIS_CULL_EDGE_MARGIN,
@@ -23,7 +28,9 @@ import {
     resolveBravaisOverscan,
 } from '../../../src/library/suites/bravais/bravaisConstants';
 import { useLibrarySuiteStore } from '../../../src/library/core/suite/useLibrarySuiteStore';
+import { useLibraryWallLookStore } from '../../../src/stores/useLibraryWallLookStore';
 import { useWallHandoffStore } from '../../../src/stores/useWallHandoffStore';
+import { scheduleAndroidWebViewMemoryTrim } from '../../../src/utils/androidRuntime';
 
 // Unit tests covering Android v0.0.6 poster wall regressions: wall handoff guard on Touch Home,
 // consistent Bravais culling hysteresis, combined WAAPI entrance track, lyric host lifecycle,
@@ -50,6 +57,8 @@ describe('poster wall regression fixes', () => {
 
     afterEach(() => {
         (window as unknown as { Capacitor?: unknown }).Capacitor = originalCapacitor;
+        localStorage.removeItem('library_wall_seam_clear');
+        useLibraryWallLookStore.getState().hydrate();
         useWallHandoffStore.getState().abort();
         useWallHandoffStore.setState({ homePeer: null, latticePeer: null });
         useAndroidUiStore.setState({ useClassicGrid: false });
@@ -129,33 +138,90 @@ describe('poster wall regression fixes', () => {
         const root: Root = createRoot(container);
 
         try {
-            // First resting tile requests the 512px bucket; a smaller sibling tile (384px target)
-            // immediately reuses the 512px URL instead of creating a second GPU texture for the same song.
+            // First resting tile requests the 384px bucket; a smaller sibling tile (256px target)
+            // immediately reuses the 384px URL instead of creating a second GPU texture for the same song.
             act(() => {
                 root.render(
                     React.createElement(
                         React.Fragment,
                         null,
-                        React.createElement(Probe, { sizePx: 500 }),
+                        React.createElement(Probe, { sizePx: 600 }),
                         React.createElement(Probe, { sizePx: 350 }),
                     ),
                 );
             });
-            expect(results[0]).toContain('size=512');
+            expect(results[0]).toContain('size=384');
             expect(results[1]).toBe(results[0]);
 
-            // After trimming cache on wall close, a freshly mounted 350px tile requests its own 384px bucket.
+            // After trimming cache on wall close, a freshly mounted 350px tile requests its own 256px bucket.
             trimWallPosterArtworkCache();
             results.length = 0;
             act(() => {
                 root.render(React.createElement(Probe, { key: 'fresh', sizePx: 350 }));
             });
-            expect(results[0]).toContain('size=384');
+            expect(results[0]).toContain('size=256');
         } finally {
             act(() => {
                 root.unmount();
             });
             container.remove();
+        }
+    });
+
+    it('snaps world translations to whole CSS pixels on integer DPR displays and keeps backing rects quantized', () => {
+        expect(snapWorldTranslation(100.4, 2)).toBe(100);
+        expect(snapWorldTranslation(100.6, 2)).toBe(101);
+        expect(snapWorldTranslation(100.4, 3)).toBe(100);
+        expect(formatWorldTransform(100.4, -50.6, 0.76, 2)).toBe('translate3d(100px, -51px, 0) scale(0.76)');
+        // Fractional DPR keeps device-pixel snapping.
+        expect(snapWorldTranslation(100.4, 1.5)).toBeCloseTo(100.6667, 3);
+
+        const initial = resolveWorldBackingRect([{ x: 0, y: 0, width: 400, height: 400 }]);
+        expect(initial).toEqual({ left: -2048, top: -2048, width: 4096, height: 4096 });
+        // Moving within the padded interior preserves the exact backing object reference (no layer churn).
+        const shifted = resolveWorldBackingRect([{ x: 600, y: 500, width: 400, height: 400 }], initial);
+        expect(shifted).toBe(initial);
+        // Panning past the hysteresis boundary cleanly re-quantizes forward.
+        const far = resolveWorldBackingRect([{ x: 5200, y: 0, width: 400, height: 400 }], initial);
+        expect(far).not.toBe(initial);
+        expect(far!.left).toBeLessThanOrEqual(5200 - 1024);
+        expect(far!.left + far!.width).toBeGreaterThanOrEqual(5600 + 1024);
+    });
+
+    it('defaults Bravais seamClear to false on Android when unset while respecting explicit opt-in', () => {
+        localStorage.removeItem('library_wall_seam_clear');
+        useLibraryWallLookStore.getState().hydrate();
+        expect(useLibraryWallLookStore.getState().seamClear).toBe(true);
+
+        enableAndroidRuntime();
+        useLibraryWallLookStore.getState().hydrate();
+        expect(useLibraryWallLookStore.getState().seamClear).toBe(false);
+
+        localStorage.setItem('library_wall_seam_clear', 'true');
+        useLibraryWallLookStore.getState().hydrate();
+        expect(useLibraryWallLookStore.getState().seamClear).toBe(true);
+        localStorage.removeItem('library_wall_seam_clear');
+    });
+
+    it('invokes native Android WebView RAM cache trim when scheduled on Capacitor Android', () => {
+        vi.useFakeTimers();
+        try {
+            const trimWebViewMemory = vi.fn(() => Promise.resolve());
+            (window as unknown as { Capacitor?: unknown }).Capacitor = {
+                isNativePlatform: () => true,
+                getPlatform: () => 'android',
+                Plugins: {
+                    FoliaAndroid: {
+                        trimWebViewMemory,
+                    },
+                },
+            };
+            scheduleAndroidWebViewMemoryTrim(120);
+            expect(trimWebViewMemory).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(120);
+            expect(trimWebViewMemory).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
         }
     });
 });

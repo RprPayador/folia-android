@@ -10,7 +10,7 @@ import { useLatticeSettingsStore } from '../../../stores/useLatticeSettingsStore
 import { useLibraryWallLookStore } from '../../../stores/useLibraryWallLookStore';
 import type { LibrarySuiteStageProps } from '../../core/suite/suite.contract';
 import { BRAVAIS_METRICS, BRAVAIS_SEAM_ACRYLIC_BLUR, resolveBravaisOverscan } from './bravaisConstants';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidApp, scheduleAndroidWebViewMemoryTrim } from '../../../utils/androidRuntime';
 import { trimWallPosterArtworkCache } from '../../../components/wall/useWallPosterArtwork';
 import { WALL_REFLOW_CONTROLS_REVEAL } from '../../../components/wall/wallReflowMotion';
 import { resolveSlotItem, type BravaisDisplay } from './bravaisDisplay';
@@ -454,7 +454,10 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     }, [navigation.depth, seamLevel]);
     useEffect(() => () => {
         setBravaisSearchOpen(false);
-        if (isAndroidApp()) trimWallPosterArtworkCache();
+        if (isAndroidApp()) {
+            trimWallPosterArtworkCache();
+            scheduleAndroidWebViewMemoryTrim();
+        }
     }, []);
     // 过滤输入位里按 ↓ / Enter（或命令面板浮层过滤框里按 ↓）：结束输入（过滤词保留，缝缩回原等级），键盘焦点交给墙上的
     // 第 1 项（有限拼贴的 rank 0）。

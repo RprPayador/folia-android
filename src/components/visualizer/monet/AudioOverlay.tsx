@@ -343,6 +343,8 @@ const AudioOverlay: React.FC<AudioOverlayProps> = ({
             redrawStaticRef.current = null;
             window.cancelAnimationFrame(frameId);
             window.removeEventListener('resize', handleResize);
+            canvas.width = 0;
+            canvas.height = 0;
         };
     }, [audioBands, audioPower, isPreviewMode, mode, renderScale, staticMode]);
 

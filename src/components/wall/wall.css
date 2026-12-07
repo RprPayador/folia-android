@@ -102,6 +102,19 @@
     transform-origin: 0 0;
 }
 
+/* Faint painted backing inside `.lattice-world` covering the quantized bounds of mounted tiles.
+   Near-zero alpha (1/255) is visually imperceptible so root radial glows, daylight backgrounds,
+   and Bravais see-through windows remain untouched, while giving Blink's PaintArtifactCompositor
+   a contiguous backing plane that merges all sparse poster siblings into one single tiled GPU
+   layer (0 per-poster layers) instead of promoting 24-54 separate poster layers or re-painting
+   the full viewport on every pan frame. */
+.lattice-world-backing {
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    background: rgb(0 0 0 / 0.004);
+}
+
 .lattice-poster {
     position: absolute;
     overflow: hidden;

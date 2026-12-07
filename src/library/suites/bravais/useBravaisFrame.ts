@@ -1,5 +1,5 @@
 import { useCallback, useRef, type RefObject } from 'react';
-import { formatFlatWorldTransform, formatWorldTransform, type WallView, type WallViewCenter } from '../../../components/wall/wallView';
+import { formatWorldTransform, type WallView, type WallViewCenter } from '../../../components/wall/wallView';
 import { computeBravaisFrame, posterSafeArea, seamTiltInsets, seamTransforms, wallHintRowSpan, wallHintSpan, withTilt } from './bravaisFrame';
 
 // src/library/suites/bravais/useBravaisFrame.ts
@@ -68,7 +68,7 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         tiltSettled: true,
         tiltLiftY: 0,
     });
-    /** 上一次写给两半墙、轨道与缝的 transform（连同写给的节点）：只在变了时写（读回的 style.transform 会被浏览器规范化，不能拿来比）。 */
+    /** 上一次写给两半墙、轨道与缝的 transform 及高频样式（连同写给的节点）：只在变了时写，避免拖动期间逐帧重复触发整层重绘。 */
     const writtenRef = useRef<{
         leftNode: HTMLElement | null;
         left: string;
@@ -78,10 +78,29 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         track: string;
         seamNode: HTMLElement | null;
         seam: string;
+        seamSizeNode: HTMLElement | null;
+        seamSizeKey: string;
+        contentNode: HTMLElement | null;
+        contentOpacity: string;
+        posterSafeKey: string;
         insetsNode: HTMLElement | null;
         insets: string;
     }>({
-        leftNode: null, left: '', rightNode: null, right: '', trackNode: null, track: '', seamNode: null, seam: '', insetsNode: null, insets: '',
+        leftNode: null,
+        left: '',
+        rightNode: null,
+        right: '',
+        trackNode: null,
+        track: '',
+        seamNode: null,
+        seam: '',
+        seamSizeNode: null,
+        seamSizeKey: '',
+        contentNode: null,
+        contentOpacity: '',
+        posterSafeKey: '',
+        insetsNode: null,
+        insets: '',
     });
 
     const renderFrame = useCallback(() => {
@@ -103,10 +122,10 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         const written = writtenRef.current;
         const isFlat = Math.abs(frame.tilt.deg) < 0.001;
         const leftTransform = isFlat
-            ? formatFlatWorldTransform(frame.left.x, frame.left.y, frame.scale)
+            ? formatWorldTransform(frame.left.x, frame.left.y, frame.scale)
             : withTilt(formatWorldTransform(frame.left.x, frame.left.y, frame.scale), frame.tilt);
         const rightTransform = isFlat
-            ? formatFlatWorldTransform(frame.right.x, frame.right.y, frame.scale)
+            ? formatWorldTransform(frame.right.x, frame.right.y, frame.scale)
             : withTilt(formatWorldTransform(frame.right.x, frame.right.y, frame.scale), frame.tilt);
         if (left.current && (written.leftNode !== left.current || written.left !== leftTransform)) {
             left.current.style.transform = leftTransform;
@@ -121,9 +140,15 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         const seamElement = seam.current;
         if (seamElement) {
             // 另一个方向上的尺寸交还给样式表（竖的缝满高、横的满宽；样式按缝上的 data-bravais-seam-axis，见 BravaisSeam）。
+            const seamSizePx = `${frame.seam.width}px`;
+            const seamSizeKey = `${frame.seam.axis}:${seamSizePx}`;
             if (frame.seam.axis === 'y') {
-                seamElement.style.height = `${frame.seam.width}px`;
-                if (seamElement.style.width) seamElement.style.width = '';
+                if (written.seamSizeNode !== seamElement || written.seamSizeKey !== seamSizeKey) {
+                    seamElement.style.height = seamSizePx;
+                    if (seamElement.style.width) seamElement.style.width = '';
+                    written.seamSizeNode = seamElement;
+                    written.seamSizeKey = seamSizeKey;
+                }
                 // 横条张开到排版高度（不在开合途中、没被视口边挤窄）时不裁内容，菜单可以伸出横条；菜单往视口宽的那边弹。
                 const settled = frame.seam.visible && frame.seam.width >= state.contentWidth - 0.5;
                 if (settled !== (seamElement.dataset.bravaisSeamSettled !== undefined)) {
@@ -134,8 +159,12 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
                 if (seamElement.dataset.bravaisSeamHalf !== half) seamElement.dataset.bravaisSeamHalf = half;
             } else {
                 if (seamElement.dataset.bravaisSeamSettled !== undefined) delete seamElement.dataset.bravaisSeamSettled;
-                if (seamElement.style.height) seamElement.style.height = '';
-                seamElement.style.width = `${frame.seam.width}px`;
+                if (written.seamSizeNode !== seamElement || written.seamSizeKey !== seamSizeKey) {
+                    if (seamElement.style.height) seamElement.style.height = '';
+                    seamElement.style.width = seamSizePx;
+                    written.seamSizeNode = seamElement;
+                    written.seamSizeKey = seamSizeKey;
+                }
             }
             // 缝与两半墙同一层：倾斜时一起转（轨道与缝的 transform-origin 都对准屏幕原点，见 bravais.css）。平移写在轨道上，
             // 旋转落定后写在缝上（seamTransforms）；只在变了时写，拖动中缝的那段不变就不重画。
@@ -162,13 +191,24 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         }
         const contentElement = seamContent.current;
         if (contentElement) {
-            contentElement.style.opacity = String(frame.contentOpacity);
+            const contentOpacity = String(frame.contentOpacity);
+            if (written.contentNode !== contentElement || written.contentOpacity !== contentOpacity) {
+                contentElement.style.opacity = contentOpacity;
+                written.contentOpacity = contentOpacity;
+            }
             // 海报跟着倾斜时四个角会转出屏幕：内容缩进安全区（posterSafeArea，按落定的海报宽度算，拖动时不变）。
             const safe = state.poster
                 ? posterSafeArea({ width: state.targetOpenWidth, height: state.view.height, deg: frame.tilt.deg })
                 : { scale: 1, offsetY: 0 };
-            contentElement.style.setProperty('--bravais-poster-safe-scale', safe.scale.toFixed(4));
-            contentElement.style.setProperty('--bravais-poster-safe-y', `${safe.offsetY.toFixed(1)}px`);
+            const safeScale = safe.scale.toFixed(4);
+            const safeY = `${safe.offsetY.toFixed(1)}px`;
+            const posterSafeKey = `${safeScale}|${safeY}`;
+            if (written.contentNode !== contentElement || written.posterSafeKey !== posterSafeKey) {
+                contentElement.style.setProperty('--bravais-poster-safe-scale', safeScale);
+                contentElement.style.setProperty('--bravais-poster-safe-y', safeY);
+                written.posterSafeKey = posterSafeKey;
+            }
+            written.contentNode = contentElement;
             // 倾斜的信息条 / 书脊 / 首页窄缝：内容上下缩进（按这套内容的排版宽度与此刻的角度算，取整到像素；拖动时不变，
             // 只在变了时写——倾斜补间中每变一个像素写一次）。
             const insets = state.seamFollowsTilt && frame.seam.axis === 'x'
