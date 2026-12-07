@@ -1,13 +1,23 @@
 // src/components/wall/useWallCameraPan.ts
 
-import { animate } from 'framer-motion';
-import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
+import {
+    stepWallCameraSpring,
+    type WallCameraSpringState,
+    type WallCameraVelocity,
+} from './wallPanMotion';
 
 // Centres the viewport on a world rect without routing per-frame movement through React state.
+// Uses an analytical critically damped spring in world-centre + scale space so flights are
+// frame-rate independent and inherit live camera velocity smoothly across interruptions.
 
 export type LatticeCamera = { x: number; y: number; scale: number };
 
 export type WallRect = { x: number; y: number; width: number; height: number };
+
+export type WallCameraVelocityRef = RefObject<WallCameraVelocity & { updatedAt: number }>;
+
+const VELOCITY_INHERIT_WINDOW_MS = 80;
 
 /** Computes the camera transform that centres `rect` in `viewport` at `scale`. */
 export const computeWallPanTarget = (
@@ -54,8 +64,8 @@ export const interpolateWallCamera = (
 };
 
 type WallCameraPanOptions = {
-    cameraRef: MutableRefObject<LatticeCamera>;
-    viewportRef: MutableRefObject<{ width: number; height: number }>;
+    cameraRef: RefObject<LatticeCamera>;
+    viewportRef: RefObject<{ width: number; height: number }>;
     /** Default resting scale restored by `panTo` unless an explicit `targetScale` is passed. */
     defaultScaleRef?: RefObject<number>;
     reducedMotion: boolean | null;
@@ -66,7 +76,13 @@ type WallCameraPanOptions = {
      * to settle before re-culling loses the race against held arrow keys.
      */
     reserveBounds: (camera: LatticeCamera) => void;
+    /** Optional deferred post-landing cull trim so the arrival frame does not hitch on unmounts. */
+    settleBounds?: (camera: LatticeCamera) => void;
+    /** Optional shared live velocity ref so interrupted flights/flings curve continuously into `panTo`. */
+    velocityRef?: WallCameraVelocityRef;
 };
+
+const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 export const useWallCameraPan = ({
     cameraRef,
@@ -75,43 +91,136 @@ export const useWallCameraPan = ({
     reducedMotion,
     applyCamera,
     reserveBounds,
+    settleBounds,
+    velocityRef,
 }: WallCameraPanOptions) => {
     const animationRef = useRef<{ stop: () => void } | null>(null);
+
+    const clearVelocity = useCallback(() => {
+        if (velocityRef) {
+            velocityRef.current = { vx: 0, vy: 0, vScale: 0, updatedAt: 0 };
+        }
+    }, [velocityRef]);
 
     const stopPan = useCallback(() => {
         animationRef.current?.stop();
         animationRef.current = null;
-    }, []);
+        clearVelocity();
+    }, [clearVelocity]);
 
     // `instant` skips the flight: entering the wall centres on the playing song before the first
-    // paint, where a 0.4s pan from the default camera would only look like a stray drift.
+    // paint, where a spring pan from the default camera would only look like a stray drift.
     const panTo = useCallback((rect: WallRect, instant = false, targetScale?: number) => {
+        const now = nowMs();
+        const inherited = velocityRef && (now - velocityRef.current.updatedAt) <= VELOCITY_INHERIT_WINDOW_MS
+            ? { ...velocityRef.current }
+            : { vx: 0, vy: 0, vScale: 0 };
+
         animationRef.current?.stop();
+        animationRef.current = null;
+
         const from = cameraRef.current;
         const viewport = viewportRef.current;
         const resolvedScale = targetScale ?? defaultScaleRef?.current ?? from.scale;
         const target = computeWallPanTarget(rect, viewport, resolvedScale);
         reserveBounds(target);
+
         const alreadyThere = Math.abs(target.x - from.x) < 0.25
             && Math.abs(target.y - from.y) < 0.25
             && Math.abs(target.scale - from.scale) < 1e-4;
         if (reducedMotion || instant || alreadyThere) {
-            animationRef.current = null;
-            applyCamera(target, true);
+            clearVelocity();
+            if (settleBounds && !instant) {
+                applyCamera(target, false);
+                settleBounds(target);
+            } else {
+                applyCamera(target, true);
+            }
             return;
         }
-        animationRef.current = animate(0, 1, {
-            duration: 0.42,
-            ease: [0.22, 1, 0.36, 1],
-            onUpdate: progress => applyCamera(interpolateWallCamera(from, target, viewport, progress)),
-            onComplete: () => {
-                animationRef.current = null;
-                applyCamera(target, true);
-            },
-        });
-    }, [applyCamera, cameraRef, defaultScaleRef, reducedMotion, reserveBounds, viewportRef]);
 
-    useEffect(() => () => animationRef.current?.stop(), []);
+        const safeFromScale = from.scale > 0 ? from.scale : 1;
+        const safeTargetScale = target.scale > 0 ? target.scale : 1;
+        const fromCx = (viewport.width / 2 - from.x) / safeFromScale;
+        const fromCy = (viewport.height / 2 - from.y) / safeFromScale;
+        const targetCx = (viewport.width / 2 - target.x) / safeTargetScale;
+        const targetCy = (viewport.height / 2 - target.y) / safeTargetScale;
+
+        // Convert live screen velocity (vx, vy, vScale) to world-centre velocity via x = W/2 - cx * scale.
+        let state: WallCameraSpringState = {
+            cx: fromCx,
+            cy: fromCy,
+            scale: safeFromScale,
+            vcx: (-inherited.vx - fromCx * inherited.vScale) / safeFromScale,
+            vcy: (-inherited.vy - fromCy * inherited.vScale) / safeFromScale,
+            vScale: inherited.vScale,
+        };
+        const targetState = { cx: targetCx, cy: targetCy, scale: safeTargetScale };
+
+        let frameId: number | null = null;
+        let lastTime: number | null = null;
+        let stopped = false;
+
+        const handle = {
+            stop: () => {
+                if (stopped) return;
+                stopped = true;
+                if (frameId !== null) {
+                    cancelAnimationFrame(frameId);
+                    frameId = null;
+                }
+            },
+        };
+        animationRef.current = handle;
+
+        const tick = (frameNow: number) => {
+            if (stopped || animationRef.current !== handle) return;
+            frameId = null;
+            // First frame steps by one nominal vsync (16.67ms) rather than wall-clock time since click,
+            // so a synchronous mount commit never teleports the spring past its smooth acceleration.
+            const dtMs = lastTime === null ? 1000 / 60 : frameNow - lastTime;
+            lastTime = frameNow;
+            const currentViewport = viewportRef.current;
+            const stepResult = stepWallCameraSpring(state, targetState, dtMs);
+            state = stepResult.state;
+
+            if (stepResult.done) {
+                animationRef.current = null;
+                stopped = true;
+                clearVelocity();
+                const finalTarget = computeWallPanTarget(rect, currentViewport, safeTargetScale);
+                if (settleBounds) {
+                    applyCamera(finalTarget, false);
+                    settleBounds(finalTarget);
+                } else {
+                    applyCamera(finalTarget, true);
+                }
+                return;
+            }
+
+            if (velocityRef) {
+                velocityRef.current = {
+                    vx: -state.vcx * state.scale - state.cx * state.vScale,
+                    vy: -state.vcy * state.scale - state.cy * state.vScale,
+                    vScale: state.vScale,
+                    updatedAt: frameNow,
+                };
+            }
+            applyCamera({
+                x: currentViewport.width / 2 - state.cx * state.scale,
+                y: currentViewport.height / 2 - state.cy * state.scale,
+                scale: state.scale,
+            });
+            frameId = requestAnimationFrame(tick);
+        };
+
+        frameId = requestAnimationFrame(tick);
+    }, [applyCamera, cameraRef, clearVelocity, defaultScaleRef, reducedMotion, reserveBounds, settleBounds, velocityRef, viewportRef]);
+
+    useEffect(() => () => {
+        animationRef.current?.stop();
+        animationRef.current = null;
+    }, []);
 
     return { panTo, stopPan, animationRef };
 };
