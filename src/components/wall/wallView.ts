@@ -34,6 +34,18 @@ export const formatWorldTransform = (x: number, y: number, scale: number, device
     return `translate3d(${snap(x)}px, ${snap(y)}px, 0) scale(${scale})`;
 };
 
+/**
+ * 2D device-pixel-snapped world transform for flat zoomable poster walls (Lattice).
+ * Avoids promoting `.lattice-world` as an empty `Trivial3DTransform` composited root: under a 3D
+ * empty root, Blink's `PaintArtifactCompositor` splits 60-105 sparse `.lattice-poster` siblings
+ * into separate GPU-backed layers (~140-400 MB VRAM and ~1,800 RasterTasks on every zoom), whereas
+ * a 2D transform composites all resting posters into the viewport-clipped layer (~13-29 MB VRAM).
+ */
+export const formatFlatWorldTransform = (x: number, y: number, scale: number, devicePixelRatio = window.devicePixelRatio || 1) => {
+    const snap = (value: number) => Math.round(value * devicePixelRatio) / devicePixelRatio;
+    return `translate(${snap(x)}px, ${snap(y)}px) scale(${scale})`;
+};
+
 export const viewCenterFromCamera = (camera: WallViewCamera, view: WallView): WallViewCenter => ({
     x: (getViewLineX(view) - camera.x) / camera.scale,
     y: (view.height / 2 - camera.y) / camera.scale,

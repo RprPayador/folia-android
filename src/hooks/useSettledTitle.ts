@@ -33,6 +33,12 @@ type Options = {
      * commit from forcing a style recalc per card.
      */
     readMetrics?: (node: HTMLElement, epoch: string) => TitleMetrics | null;
+    /**
+     * Pure-memory metrics lookup without touching the DOM. When typography for this shape and epoch
+     * is already cached, `useSettledTitle` resolves cached fits synchronously during render so newly
+     * mounted posters settle in a single pass without a follow-up `useLayoutEffect` state commit.
+     */
+    readCachedMetrics?: (epoch: string) => TitleMetrics | null;
 };
 
 type Fit = {
@@ -56,39 +62,69 @@ type Fit = {
  * it just no longer has to be asked once per candidate.
  */
 export function useSettledTitle(text: string, expanded: boolean, options?: Options) {
-    const { measureWidth, readMetrics } = options ?? {};
+    const { measureWidth, readMetrics, readCachedMetrics } = options ?? {};
     const fitter = useContext(TitleFitterContext);
     const cache = useContext(TitleFitCacheContext);
     const ref = useRef<HTMLElement>(null);
     const [fit, setFit] = useState<Fit | null>(null);
     const fontsEpoch = useFontsEpoch();
     const viewport = useViewportSettle();
+    const epoch = `${fontsEpoch}|${viewport.epoch}`;
+
+    // Fast path for remounted / panned-in posters whose shape typography and fitted text are
+    // already cached: settle synchronously on the first render instead of committing a second pass.
+    let syncFit: Fit | null = null;
+    if (fitter && readCachedMetrics) {
+        const cachedMetrics = readCachedMetrics(epoch);
+        if (cachedMetrics) {
+            const key = titleFitCacheKey(text, cachedMetrics);
+            const cached = cache.get(key);
+            if (cached !== undefined) {
+                syncFit = {
+                    source: text,
+                    key,
+                    value: cached,
+                    metrics: cachedMetrics,
+                    predictable: true,
+                    checked: true,
+                };
+            }
+        }
+    }
+    const activeFit = syncFit ?? fit;
+    const syncFitKey = syncFit?.key ?? null;
 
     // Before paint, so the untruncated title is never the thing on screen. `expanded` is a
     // dependency because it changes the type size this is measured against, and the two epochs
     // because a loaded face or a settled window resize move the metrics under an unchanged box.
     useLayoutEffect(() => {
+        if (syncFitKey !== null) return;
         const node = ref.current;
         if (!node || !fitter) return;
         const metrics = readMetrics
-            ? readMetrics(node, `${fontsEpoch}|${viewport.epoch}`)
+            ? readMetrics(node, epoch)
             : readTitleMetrics(node, measureWidth?.(node) ?? null);
         if (!metrics) {
-            setFit(null);
+            setFit(previous => (previous === null ? previous : null));
             return;
         }
         const key = titleFitCacheKey(text, metrics);
         const cached = cache.get(key);
         const value = cached ?? fitter(node, text, metrics);
         if (cached === undefined) cache.set(key, value);
+        const checked = cached !== undefined;
         // A cached answer was already confirmed when it was first measured, by whichever poster
         // asked for it; only a fresh one owes a read.
-        setFit({
-            source: text, key, value, metrics,
-            predictable: titleFitIsPredictable(text, metrics),
-            checked: cached !== undefined,
-        });
-    }, [text, expanded, fitter, cache, measureWidth, readMetrics, fontsEpoch, viewport.epoch]);
+        setFit(previous => (
+            previous && previous.source === text && previous.key === key && previous.value === value && previous.checked === checked
+                ? previous
+                : {
+                    source: text, key, value, metrics,
+                    predictable: titleFitIsPredictable(text, metrics),
+                    checked,
+                }
+        ));
+    }, [text, expanded, fitter, cache, measureWidth, readMetrics, epoch, syncFitKey]);
 
     // One read back, against the settled rule that drops the CSS clamp: a prediction that came out
     // a line long would bleed through the padding, and one that came out short cut the title
@@ -105,20 +141,20 @@ export function useSettledTitle(text: string, expanded: boolean, options?: Optio
     const confirmed = useRef<Fit | null>(null);
     useEffect(() => {
         const node = ref.current;
-        if (!node || !fitter || !fit || fit.checked || confirmed.current === fit || fit.source !== text || viewport.resizing) return;
-        confirmed.current = fit;
-        if (fit.predictable && !titleFitNeedsCorrection(node, text, fit.value, fit.metrics.maxLines)) return;
-        const corrected = fitTitle(node, text, { width: `${fit.metrics.width}px`, maxLines: fit.metrics.maxLines });
-        cache.set(fit.key, corrected);
-        if (corrected === fit.value) return;
-        setFit(current => (current === fit ? { ...current, value: corrected, checked: true } : current));
-    }, [cache, fit, fitter, text, viewport.resizing]);
+        if (!node || !fitter || !activeFit || activeFit.checked || confirmed.current === activeFit || activeFit.source !== text || viewport.resizing) return;
+        confirmed.current = activeFit;
+        if (activeFit.predictable && !titleFitNeedsCorrection(node, text, activeFit.value, activeFit.metrics.maxLines)) return;
+        const corrected = fitTitle(node, text, { width: `${activeFit.metrics.width}px`, maxLines: activeFit.metrics.maxLines });
+        cache.set(activeFit.key, corrected);
+        if (corrected === activeFit.value) return;
+        setFit(current => (current === activeFit ? { ...current, value: corrected, checked: true } : current));
+    }, [activeFit, cache, fitter, text, viewport.resizing]);
 
     return {
         ref,
-        value: fit?.source === text ? fit.value : text,
+        value: activeFit?.source === text ? activeFit.value : text,
         // A drag-resize is deliberately not settled: the clamp goes back on while the previous
         // preview is still showing, so a fit measured against the old type size cannot overflow.
-        settled: fit?.source === text && !viewport.resizing,
+        settled: activeFit?.source === text && !viewport.resizing,
     };
 }

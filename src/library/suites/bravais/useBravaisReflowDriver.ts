@@ -136,7 +136,32 @@ export const useBravaisReflowDriver = ({
     const tracksRef = useRef<Map<string, ReflowTrack>>(new Map());
     /** 上一帧逐帧重画过的块（这一帧没有动的了就写回落定路径）。 */
     const liveBlocksRef = useRef<Set<string>>(new Set());
+    const tileNodeCacheRef = useRef<Map<string, HTMLElement>>(new Map());
+    const plateNodeCacheRef = useRef<Map<string, { svg: SVGSVGElement; path: SVGPathElement }>>(new Map());
     const rafRef = useRef(0);
+
+    const resolveTileNode = (field: HTMLElement, key: string): HTMLElement | null => {
+        const cached = tileNodeCacheRef.current.get(key);
+        if (cached && cached.isConnected) return cached;
+        const found = field.querySelector<HTMLElement>(`[data-bravais-slot="${key}"]`);
+        if (found) tileNodeCacheRef.current.set(key, found);
+        else tileNodeCacheRef.current.delete(key);
+        return found;
+    };
+
+    const resolvePlateNode = (field: HTMLElement, blockKey: string): { svg: SVGSVGElement; path: SVGPathElement } | null => {
+        const cached = plateNodeCacheRef.current.get(blockKey);
+        if (cached && cached.svg.isConnected && cached.path.isConnected) return cached;
+        const svg = field.querySelector<SVGSVGElement>(`[data-bravais-plate-block="${blockKey}"]`);
+        const path = svg?.querySelector('path');
+        if (svg && path) {
+            const entry = { svg, path };
+            plateNodeCacheRef.current.set(blockKey, entry);
+            return entry;
+        }
+        plateNodeCacheRef.current.delete(blockKey);
+        return null;
+    };
 
     /** 墙换了形状：旧形状上的轨迹作废，还在的磁贴写回 React 此刻渲染的矩形、摘掉标记（底板由 draw 写回落定路径）。 */
     const dropStaleTracks = (field: HTMLElement) => {
@@ -144,8 +169,10 @@ export const useBravaisReflowDriver = ({
         const { live, settled } = splitStaleTracks(tracksRef.current, previousRef.current, getShape());
         if (settled.size === 0) return;
         tracksRef.current = live;
+        tileNodeCacheRef.current.clear();
+        plateNodeCacheRef.current.clear();
         for (const [key, rect] of settled) {
-            const tile = field.querySelector<HTMLElement>(`[data-bravais-slot="${key}"]`);
+            const tile = resolveTileNode(field, key);
             if (!tile) continue;
             if (rect) writeTileRect(tile, rect);
             tile.removeAttribute(BRAVAIS_REFLOWING_ATTRIBUTE);
@@ -162,7 +189,7 @@ export const useBravaisReflowDriver = ({
         for (const [key, track] of [...tracks]) {
             const done = isTrackDone(track, now);
             const rect = sampleReflowTrack(track, now);
-            const tile = field.querySelector<HTMLElement>(`[data-bravais-slot="${key}"]`);
+            const tile = resolveTileNode(field, key);
             if (tile) {
                 writeTileRect(tile, rect);
                 if (done) tile.removeAttribute(BRAVAIS_REFLOWING_ATTRIBUTE);
@@ -172,6 +199,7 @@ export const useBravaisReflowDriver = ({
             touched.add(blockKey);
             if (done) {
                 tracks.delete(key);
+                tileNodeCacheRef.current.delete(key);
             } else {
                 const rects = live.get(blockKey) ?? new Map<string, PlateRect>();
                 rects.set(key, rect);
@@ -182,14 +210,17 @@ export const useBravaisReflowDriver = ({
         const plates = platesRef.current;
         for (const blockKey of touched) {
             const plate = findPlate(plates, blockKey);
-            const svg = field.querySelector<SVGSVGElement>(`[data-bravais-plate-block="${blockKey}"]`);
-            const path = svg?.querySelector('path');
-            if (!plate || !svg || !path) continue;
+            const entry = resolvePlateNode(field, blockKey);
+            if (!plate || !entry) continue;
+            const { svg, path } = entry;
             const rects = live.get(blockKey);
             const d = rects ? buildPlatePath(plate, plate.holes.map(hole => rects.get(hole.key) ?? hole.rect)) : plate.d;
             if (path.getAttribute('d') !== d) path.setAttribute('d', d);
             if (rects) svg.setAttribute(PLATE_LIVE_ATTRIBUTE, '');
-            else svg.removeAttribute(PLATE_LIVE_ATTRIBUTE);
+            else {
+                svg.removeAttribute(PLATE_LIVE_ATTRIBUTE);
+                plateNodeCacheRef.current.delete(blockKey);
+            }
         }
         liveBlocksRef.current = new Set(live.keys());
     };

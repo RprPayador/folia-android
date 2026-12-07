@@ -79,6 +79,12 @@
 
 .lattice-field:active { cursor: grabbing; }
 
+/* Disable pointer hit-testing inside the moving world while actively dragging or pinching so
+   pointermove events do not force style/layout or :hover churn over sliding posters. */
+.lattice-field.is-interacting .lattice-world {
+    pointer-events: none;
+}
+
 /* No `will-change: transform` here, and do NOT reintroduce it as an optimization (LatticePoster.tsx
    carries the same warning for posters). The camera always writes translate3d(...) scale(...), which
    already gives the world its own compositor layer, and the scale only moves on a resize. What the hint
@@ -107,13 +113,15 @@
     background-position: center;
     background-size: cover;
     box-shadow:
-        0 0 0 1px transparent,
-        0 0 0 4px transparent,
-        0 0 0 5px transparent,
-        var(--lattice-poster-elevation, 0 12px 32px transparent);
+        0 0 0 0 transparent,
+        0 0 0 0 transparent,
+        0 0 0 0 transparent,
+        var(--lattice-poster-elevation, 0 0 0 transparent);
     transition: box-shadow 600ms ease, filter 600ms ease;
     cursor: pointer;
-    contain: layout style paint;
+    /* Omit `paint` containment: `overflow: hidden` already clips artwork and copy, while `contain: paint`
+       forced a separate PaintLayer and stacking context per poster (~60-110 layers on screen). */
+    contain: layout style;
 }
 
 /* An overlay border stays visible above artwork without changing layout or the focus ring. The
@@ -255,10 +263,15 @@
 
 /* On the expanded playing card, keep invisible tint/lights-out overlays and the edge-only accent
    border at or below the lyric WebGL canvas stacking order (`z-index: 1`, inset by 128px 24px 110px)
-   so Chromium does not promote extra full-card GPU layers (~60 MB at 1.6x zoom) above the canvas. */
-.lattice-poster.is-expanded .lattice-poster-tint,
-.lattice-poster.is-expanded.is-current .lattice-poster-lights-out {
+   and omit permanently opacity-0 overlays from layout/paint so Chromium does not promote extra
+   full-card [Overlap] GPU layers (~60 MB at 1.6x zoom) above the canvas. */
+.lattice-poster.is-expanded .lattice-poster-tint {
     z-index: 0;
+}
+
+.lattice-poster.is-expanded.is-current .lattice-poster-tint,
+.lattice-poster.is-expanded.is-current .lattice-poster-lights-out {
+    display: none;
 }
 
 .lattice-poster.is-expanded.is-current::before {

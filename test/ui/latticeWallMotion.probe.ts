@@ -244,7 +244,7 @@ async function setupWallProbePage(page: Page) {
         localStorage.setItem(guideKey, version);
 
         const parseTransform = (raw: string): { x: number; y: number; scale: number } | null => {
-            const t3d = raw.match(/translate3d\(([-\d.]+)px,\s*([-\d.]+)px,\s*[^)]+\)\s*scale\(([-\d.]+)\)/);
+            const t3d = raw.match(/translate(?:3d)?\(([-\d.]+)px,\s*([-\d.]+)px(?:,\s*[^)]+)?\)\s*scale\(([-\d.]+)\)/);
             if (t3d) return { x: Number(t3d[1]), y: Number(t3d[2]), scale: Number(t3d[3]) };
             const mat = raw.match(/matrix\(([-\d.]+),\s*[-\d.]+,\s*[-\d.]+,\s*[-\d.]+,\s*([-\d.]+),\s*([-\d.]+)\)/);
             if (mat) return { scale: Number(mat[1]), x: Number(mat[2]), y: Number(mat[3]) };

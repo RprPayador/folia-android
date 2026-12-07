@@ -45,8 +45,22 @@ function readTypography(node: HTMLElement, key: string): TitleTypography | null 
  * the explore wall (LatticeHeading) takes two, in a type size of its own: its typography is read
  * and kept apart from the posters'.
  */
+const typographyShapeKey = (epoch: string, expanded: boolean, variant: string, maxLines: number | undefined) => (
+    `${epoch}|${expanded ? 'expanded' : 'compact'}${variant ? `|${variant}` : ''}${maxLines === undefined ? '' : `|${maxLines}`}`
+);
+
 export function WallTitle({ title, expanded, targetPosterWidth, variant = '', maxLines }:
     { title: string; expanded: boolean; targetPosterWidth?: number; variant?: string; maxLines?: number }) {
+    const readCachedMetrics = useCallback((epoch: string): TitleMetrics | null => {
+        if (targetPosterWidth === undefined) return null;
+        const typography = typographyByShape.get(typographyShapeKey(epoch, expanded, variant, maxLines));
+        if (!typography) return null;
+        const width = titleColumnWidth(typography.column, targetPosterWidth);
+        if (width === null) return null;
+        const { column: _column, ...metrics } = typography;
+        return maxLines === undefined ? { ...metrics, width } : { ...metrics, width, maxLines };
+    }, [expanded, maxLines, targetPosterWidth, variant]);
+
     // The poster's target rect is known before the spring runs, so the fit never waits for it.
     const readMetrics = useCallback((node: HTMLElement, epoch: string): TitleMetrics | null => {
         const limit = maxLines === undefined ? {} : { maxLines };
@@ -54,13 +68,13 @@ export function WallTitle({ title, expanded, targetPosterWidth, variant = '', ma
             const measured = readTitleMetrics(node, null);
             return measured && { ...measured, ...limit };
         }
-        const typography = readTypography(node, `${epoch}|${expanded ? 'expanded' : 'compact'}${variant ? `|${variant}` : ''}${maxLines === undefined ? '' : `|${maxLines}`}`);
+        const typography = readTypography(node, typographyShapeKey(epoch, expanded, variant, maxLines));
         if (!typography) return null;
         const width = titleColumnWidth(typography.column, targetPosterWidth);
         if (width === null) return null;
         const { column: _column, ...metrics } = typography;
         return { ...metrics, width, ...limit };
     }, [expanded, maxLines, targetPosterWidth, variant]);
-    const { ref, value, settled } = useSettledTitle(title, expanded, { readMetrics });
+    const { ref, value, settled } = useSettledTitle(title, expanded, { readMetrics, readCachedMetrics });
     return <strong ref={ref} aria-label={title} title={title} data-title-settled={settled || undefined}>{value}</strong>;
 }

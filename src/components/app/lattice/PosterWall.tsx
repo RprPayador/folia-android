@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { usePresence } from 'framer-motion';
 import type { SongResult } from '../../../types';
 import {
     overlaps,
@@ -6,6 +7,7 @@ import {
     type Bounds,
     type ReflowTile,
     type WallMetrics,
+    type WallRect,
 } from '../../wall/layout';
 import { createQueueLayout, type WallSection } from './wallLayout';
 import { createExploreLayout } from './exploreLayout';
@@ -16,13 +18,15 @@ import {
     mergeWallReservedBounds,
     useWallPointerPan,
 } from '../../wall/useWallPointerPan';
-import { formatWorldTransform } from '../../wall/wallView';
+import { formatFlatWorldTransform } from '../../wall/wallView';
 import type { LatticeTile } from './latticeModel';
 import LatticePoster from './LatticePoster';
 import { prewarmLatticeLyrics } from './lyrics/prewarmLatticeLyrics';
 import LatticeHeading from './LatticeHeading';
 import LatticeSectionFinder from './LatticeSectionFinder';
 import { useWallSections } from './useWallSections';
+import { useLatticeReflowDriver } from './useLatticeReflowDriver';
+import { ENTRANCE_LIFT } from './tileMotion';
 import { countRender } from '../../../dev/renderCount';
 import {
     useLatticePlaybackFocus,
@@ -113,8 +117,10 @@ export default function PosterWall({
     const frameRef = useRef<number | null>(null);
     const boundsDirtyRef = useRef(false);
     const lastTransformRef = useRef('');
+    const lastAppliedScaleRef = useRef(cameraRef.current.scale);
     const settleTimerRef = useRef<number | null>(null);
     const cameraVelocityRef = useRef({ vx: 0, vy: 0, vScale: 0, updatedAt: 0 });
+    const [isPresent, safeToRemove] = usePresence();
     const trackedCurrentPosterRef = useRef<{
         enabled: boolean;
         rect: Omit<ReflowTile, 'instanceId'> | null;
@@ -188,11 +194,12 @@ export default function PosterWall({
     }, []);
 
     const applyCamera = useCallback((next: LatticeCamera, updateBounds = false) => {
+        const prevScale = lastAppliedScaleRef.current;
         cameraRef.current = next;
         cancelSettleBounds();
         const world = worldRef.current;
         if (world) {
-            const transform = formatWorldTransform(next.x, next.y, next.scale);
+            const transform = formatFlatWorldTransform(next.x, next.y, next.scale);
             if (lastTransformRef.current !== transform) {
                 lastTransformRef.current = transform;
                 world.style.transform = transform;
@@ -203,11 +210,33 @@ export default function PosterWall({
         frameRef.current = requestAnimationFrame(() => {
             frameRef.current = null;
             const current = cameraRef.current;
+            const zoomingOut = current.scale < prevScale - 0.002;
+            lastAppliedScaleRef.current = current.scale;
             publishCurrentPosterVisibility(current);
             cameraWatchRef.current(current);
             if (!boundsDirtyRef.current) return;
             boundsDirtyRef.current = false;
-            const nextBounds = getWorldBounds(current, viewportRef.current);
+            const visible = getWorldBounds(current, viewportRef.current);
+            const vw = Math.max(1, visible.right - visible.left);
+            const vh = Math.max(1, visible.bottom - visible.top);
+            let nextBounds = visible;
+            if (!zoomingOut) {
+                const vel = cameraVelocityRef.current;
+                const ageMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - vel.updatedAt;
+                if (ageMs >= 0 && ageMs <= 120 && Math.hypot(vel.vx, vel.vy) > 400) {
+                    // Lead the cull window along the fling direction so high-speed inertia coasts
+                    // across fewer React recull commits without bloating the mounted poster count.
+                    const safeScale = current.scale > 0 ? current.scale : 1;
+                    const leadX = Math.max(-vw * 0.45, Math.min(vw * 0.45, (-vel.vx * 0.24) / safeScale));
+                    const leadY = Math.max(-vh * 0.45, Math.min(vh * 0.45, (-vel.vy * 0.24) / safeScale));
+                    nextBounds = {
+                        left: Math.min(visible.left, visible.left + leadX),
+                        right: Math.max(visible.right, visible.right + leadX),
+                        top: Math.min(visible.top, visible.top + leadY),
+                        bottom: Math.max(visible.bottom, visible.bottom + leadY),
+                    };
+                }
+            }
             setBounds(previous => (
                 Math.abs(previous.left - nextBounds.left) < 1
                 && Math.abs(previous.right - nextBounds.right) < 1
@@ -363,6 +392,10 @@ export default function PosterWall({
         };
     }, []);
 
+    const handleInteractionChange = useCallback((interacting: boolean) => {
+        containerRef.current?.classList.toggle('is-interacting', interacting);
+    }, []);
+
     const { didDragRef, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onClickCapture } = useWallPointerPan({
         applyCamera,
         animationRef,
@@ -379,6 +412,7 @@ export default function PosterWall({
         velocityRef: cameraVelocityRef,
         reserveBounds,
         onSettleBounds: settleBounds,
+        onInteractionChange: handleInteractionChange,
     });
 
     // Only the block holding the open card is re-geared; every other poster keeps its base rect.
@@ -388,6 +422,22 @@ export default function PosterWall({
             ? wallLayout.grown(activePoster.instance)
             : new Map<string, { x: number; y: number; width: number; height: number }>()
     ), [activePoster, wallLayout]);
+
+    const activePosterId = activePoster?.instance.instanceId ?? null;
+    const {
+        nodesRef: posterNodesRef,
+        registerPosterNode,
+        getLiveRect,
+        settledExpandedId,
+    } = useLatticeReflowDriver({
+        instances,
+        layout,
+        activePosterId,
+        reducedMotion,
+    });
+
+    const latestPosterRectsRef = useRef<Map<string, WallRect>>(new Map());
+    latestPosterRectsRef.current = new Map(instances.map(instance => [instance.instanceId, layout.get(instance.instanceId) ?? instance]));
 
     // A new list may seat the grown card elsewhere: the grid of blocks follows the list's length,
     // and a tile's seats its place in the list; on the explore wall the lots, and the places they
@@ -497,6 +547,60 @@ export default function PosterWall({
         if (measured) setOpened(true);
     }, [measured]);
 
+    // Reverse-corner leaving wave coordinated once per wall via Framer's `usePresence` rather than
+    // mounting 60-150 individual `<motion.article>` PresenceContext subscribers.
+    const handoffRoleRef = useRef(handoff.role);
+    handoffRoleRef.current = handoff.role;
+    useLayoutEffect(() => {
+        if (isPresent) return;
+        const finish = () => { safeToRemove(); };
+        const nodes = posterNodesRef.current;
+        if (reducedMotion || handoffRoleRef.current !== null || nodes.size === 0) {
+            finish();
+            return;
+        }
+        const rects = latestPosterRectsRef.current;
+        const animations: Animation[] = [];
+        let maxEndMs = 0;
+        for (const [id, node] of nodes) {
+            const rect = rects.get(id);
+            if (!rect || typeof node.animate !== 'function') continue;
+            const delay = getExitDelay(rect);
+            if (delay === null) {
+                finish();
+                return;
+            }
+            if (typeof node.getAnimations === 'function') {
+                for (const running of node.getAnimations()) running.cancel();
+            }
+            const delayMs = delay * 1000;
+            maxEndMs = Math.max(maxEndMs, delayMs + 280);
+            animations.push(node.animate(
+                [
+                    { transform: `translateX(${rect.x}px) translateY(${rect.y}px) scale(1)`, opacity: 1 },
+                    { transform: `translateX(${rect.x}px) translateY(${rect.y - ENTRANCE_LIFT}px) scale(0.88)`, opacity: 0 },
+                ],
+                { duration: 280, delay: delayMs, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' },
+            ));
+        }
+        if (animations.length === 0) {
+            finish();
+            return;
+        }
+        let done = false;
+        const complete = () => {
+            if (done) return;
+            done = true;
+            finish();
+        };
+        const timer = window.setTimeout(complete, maxEndMs + 32);
+        void Promise.allSettled(animations.map(anim => anim.finished)).then(complete);
+        return () => {
+            window.clearTimeout(timer);
+            for (const anim of animations) anim.cancel();
+        };
+    }, [getExitDelay, isPresent, posterNodesRef, reducedMotion, safeToRemove]);
+
     // A flight to a section leaves the focused poster far outside the window, where it is taken
     // down: with the focus still on it the field would hear no key after. The field takes the
     // focus, and the next arrow starts from what is on screen (as after Escape).
@@ -577,11 +681,13 @@ export default function PosterWall({
                             expandedSize={EXPANDED_SIZE}
                             entranceDelay={getEntranceDelay(rect)}
                             mountsInPlace={!hasDrawnRef.current}
-                            getExitDelay={getExitDelay}
                             handoff={handoff.getPosterHandoff(instance.instanceId, rect)}
                             expanded={expanded}
+                            expansionSettled={expanded && settledExpandedId === instance.instanceId}
                             reducedMotion={reducedMotion}
                             didDragRef={didDragRef}
+                            registerNode={registerPosterNode}
+                            getLiveRect={getLiveRect}
                             onExpand={expandPoster}
                             onPlay={onPlay}
                             onPlayFromWall={onPlayFromWall}
