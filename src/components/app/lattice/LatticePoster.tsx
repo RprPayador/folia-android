@@ -286,9 +286,9 @@ function LatticePoster({
                 : handoff?.kind === 'hold' || handoff?.kind === 'in'
                     ? { ...rect, opacity: 1, scale: 1, rotateY: -90 }
                 : landing === null
-                    // Outside the opening wave a poster still fades up in place, so posters
-                    // revealed by a pan or a queue change never pop in fully drawn.
-                    ? { ...rect, opacity: 0, scale: 0.94 }
+                    // Virtualized posters mounted after the opening wave (e.g. during zoom-out or
+                    // fast pan) mount directly at full opacity so revealed areas never flash black.
+                    ? false
                     : { ...rect, y: rect.y - ENTRANCE_LIFT, opacity: 0, scale: 0.88 }}
             animate={{
                 x: rect.x,

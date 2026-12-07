@@ -253,6 +253,18 @@
     filter: none;
 }
 
+/* On the expanded playing card, keep invisible tint/lights-out overlays and the edge-only accent
+   border at or below the lyric WebGL canvas stacking order (`z-index: 1`, inset by 128px 24px 110px)
+   so Chromium does not promote extra full-card GPU layers (~60 MB at 1.6x zoom) above the canvas. */
+.lattice-poster.is-expanded .lattice-poster-tint,
+.lattice-poster.is-expanded.is-current .lattice-poster-lights-out {
+    z-index: 0;
+}
+
+.lattice-poster.is-expanded.is-current::before {
+    z-index: 1;
+}
+
 .lattice-poster.is-expanded .lattice-poster-shade {
     /* The bottom band is what keeps the background-less playback chrome readable. */
     background:
