@@ -578,6 +578,108 @@ html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam
     }
 }
 
+/* ---------- Android Settings & Studio Touch Redesign ----------
+   Scoped exclusively to html[data-android-app='true'] so desktop density stays untouched.
+   Upgrades hit targets to >=40-44px, prevents horizontal overflow on 360px/390px phones,
+   and keeps popovers / select lists finger-friendly without sticky touch hover states. */
+html[data-android-app='true'] .st-window {
+    -webkit-tap-highlight-color: transparent;
+}
+
+html[data-android-app='true'] .st-window .st-row {
+    min-height: 56px;
+    gap: 10px 18px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+}
+
+html[data-android-app='true'] .st-window .st-row button:not([role='switch']):not(.st-swatch):not([aria-label='Details']):not(.st-focus-inside),
+html[data-android-app='true'] .st-window .st-row [role='combobox'] {
+    min-height: 40px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-row input[type='text'],
+html[data-android-app='true'] .st-window .st-row input[type='password'],
+html[data-android-app='true'] .st-window .st-row input[type='number'],
+html[data-android-app='true'] .st-window .st-row input[type='url'] {
+    min-height: 40px;
+    font-size: 14px;
+    max-width: 100%;
+}
+
+html[data-android-app='true'] .st-window [role='tablist'] button,
+html[data-android-app='true'] .st-window header nav button,
+html[data-android-app='true'] .st-window header [aria-current] {
+    min-height: 42px;
+    font-size: 14px;
+}
+
+html[data-android-app='true'] .st-window .st-slider {
+    height: 28px;
+    touch-action: pan-x;
+}
+
+html[data-android-app='true'] .st-window .st-slider::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+}
+
+html[data-android-app='true'] .st-pop {
+    max-width: calc(100vw - 24px);
+}
+
+html[data-android-app='true'] [role='listbox'] [role='option'] {
+    min-height: 44px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    font-size: 14px;
+}
+
+@media (max-width: 640px) {
+    html[data-android-app='true'] .st-window .st-row {
+        padding-left: 14px;
+        padding-right: 14px;
+        row-gap: 10px;
+    }
+
+    html[data-android-app='true'] .st-window .st-row[data-sub] {
+        padding-left: 26px;
+    }
+
+    html[data-android-app='true'] .st-window .st-row > div.ml-auto {
+        max-width: 100%;
+        justify-content: flex-start;
+    }
+
+    html[data-android-app='true'] .st-window .st-row > div.ml-auto:has(input[type='password'], input[type='text'], input[type='url']) {
+        width: 100%;
+        margin-left: 0;
+    }
+
+    html[data-android-app='true'] .st-window .st-row > div.ml-auto:has(input[type='password']) > span {
+        width: 100%;
+    }
+
+    html[data-android-app='true'] .st-window .st-row input[type='text'],
+    html[data-android-app='true'] .st-window .st-row input[type='password'],
+    html[data-android-app='true'] .st-window .st-row input[type='url'] {
+        flex: 1 1 auto;
+        width: 100%;
+        min-width: 0;
+    }
+
+    html[data-android-app='true'] .st-window .st-row [role='combobox'] {
+        min-height: 44px;
+    }
+}
+
+@media (hover: none) {
+    html[data-android-app='true'] .st-window button:hover {
+        filter: none;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     html[data-android-stage] [data-testid='player-visual-surface'],
     .android-split-panel,

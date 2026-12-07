@@ -7729,6 +7729,72 @@ export default {
       "cloudUnsupported": "This source does not support Cloud Heart",
       "signedOutShort": "Signed out",
       "nonOnlineShort": "Online only"
+    },
+    "ai": {
+      "keystoreBackedNotice": "API keys are encrypted on-device with Android Keystore (AES-256-GCM) and sent via the native OkHttp proxy without logging or exporting secrets.",
+      "webPreviewStorageNotice": "Web Preview mode: API keys stay only in this tab's sessionStorage (never localStorage). Installed Android APKs automatically use Android Keystore encryption.",
+      "generateCurrentTheme": "Generate theme for current song",
+      "generateAction": "Generate",
+      "generateReadyHint": "Create a tailored AI color theme from the current song and lyrics, ready to fine-tune and save in Theme Park.",
+      "generateFallbackHint": "No AI API key configured yet; Folia will fall back to cover color extraction, or configure a key under AI Services.",
+      "generateNoSongHint": "Start playing a song to generate a tailored theme for it here.",
+      "playerThemeTitle": "Theme & Palette"
+    },
+    "system": {
+      "groupTitle": "Android System Integration",
+      "notificationsLabel": "Background Playback & Notifications",
+      "notificationsDesc": "Allow Folia's foreground media service to display lock-screen and notification playback controls.",
+      "batteryLabel": "Battery Optimization",
+      "batteryDesc": "Open Android battery settings so playback and networking stay uninterrupted in the background.",
+      "appDetailsLabel": "App Permissions & Info",
+      "appDetailsDesc": "Open Android App Info to manage notifications, storage, and system permissions.",
+      "shareAppLabel": "Share Folia Android",
+      "shareAppDesc": "Share the Folia Android Releases link through Android's native Share Sheet.",
+      "shareAppText": "Listening on Folia Android v{{version}}: {{url}}",
+      "openAction": "Open Settings",
+      "shareAction": "Share",
+      "nativeOnlyHint": "This action opens native Android system screens on an installed APK.",
+      "webPreviewFoot": "Android system settings pages require an installed APK; Share falls back to Web Share or clipboard copy in preview.",
+      "shareCopiedFallback": "Copied to clipboard",
+      "shareFailed": "Unable to share or copy right now"
+    },
+    "playback": {
+      "keepScreenOnDesc": "Keep the Android display awake while playing (shared with the Player's Keep Awake toggle)."
+    },
+    "sources": {
+      "bundledFoot": "Android bundles supported online sources with native transport bridging; inspect account status and sign in here.",
+      "signedInAs": "Signed in as {{name}}",
+      "signedOutHint": "Signed out — sign in to access personal playlists, cloud likes, and full quality",
+      "statusSignedIn": "Signed in",
+      "statusSignedOut": "Signed out",
+      "statusReady": "Ready",
+      "signIn": "Sign in",
+      "manageAccount": "Manage",
+      "localLibraryLabel": "Local Music Library",
+      "localLibraryHint": "Import and play device audio files alongside your local favorites",
+      "desktopModsNote": "Desktop .zip source mods and the desktop mod market are desktop-only and not available on Android."
+    },
+    "storage": {
+      "nativeGroupTitle": "Android App Storage",
+      "nativeCacheLabel": "Native Cache Directory",
+      "nativeCacheDesc": "App-scoped Android cache for temporary artwork, network, and playback buffers",
+      "nativeFilesLabel": "App Private Data",
+      "webPreviewValue": "APK only",
+      "nativeCacheCleared": "Android native cache cleared",
+      "nativeCacheClearFailed": "Failed to clear native cache",
+      "nativeCachePreviewHint": "Native cache directory metrics are available in installed Android APKs.",
+      "scopedStorageFoot": "Follows Android Scoped Storage inside app-private directories without manual path setup."
+    },
+    "developer": {
+      "shareLogsLabel": "Share Runtime Logs",
+      "shareLogsDesc": "Export recent diagnostic logs with API keys, tokens, and cookies automatically redacted.",
+      "shareLogsAction": "Share Logs",
+      "shareLogsEmpty": "No runtime logs captured yet",
+      "shareLogsCopied": "Redacted logs copied to clipboard",
+      "desktopDiagnosticsNote": "Writing log files to disk and desktop process memory sampling are desktop-only; use the viewer and redacted Share action above on Android."
+    },
+    "integration": {
+      "desktopOnlyNote": "Discord Rich Presence, local OBS Browser Source server, and local Lyric HTTP API require desktop background servers and are desktop-only. Navidrome, Sync Server, Scrobble, and Web Stage Mode all work on Android."
     }
   }
 } as const;

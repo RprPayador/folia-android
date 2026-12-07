@@ -41,6 +41,14 @@ import { buildSettingsSearchEntries, searchSettings, type SettingsSearchEntry } 
 import { isSettingsSectionSubview, resolveInitialSettingsSection, sectionForSettingsSubview, writeLastSettingsSection } from './settings/navigation/settingsLastSection';
 import { useSettingsLanding, type SettingsLandingTarget } from './settings/navigation/useSettingsLanding';
 import { runsOnWindows } from '../../utils/platform';
+import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
+import {
+    clearAndroidAiApiKey,
+    getAndroidAiCredentialStatus,
+    readAndroidAiSettings,
+    saveAndroidAiApiKey,
+    writeAndroidAiSettings,
+} from '../../services/androidAiClient';
 import { openOutsideLink } from '../../utils/system/outsideLink';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useSettingsScrollSpy } from '../../hooks/useSettingsScrollSpy';
@@ -76,7 +84,12 @@ interface SettingsModalProps {
     theme?: Theme;
     bgMode: ThemeMode;
     onApplyDefaultTheme: () => void;
+    onApplyAiTheme?: () => void;
+    hasAiTheme?: boolean;
     hasCustomTheme: boolean;
+    isGeneratingTheme?: boolean;
+    hasCurrentSong?: boolean;
+    onGenerateSongTheme?: () => Promise<unknown> | void;
     themeParkInitialTheme: DualTheme;
     isCustomThemePreferred: boolean;
     songThemeAutoSwitchEnabled: boolean;
@@ -128,6 +141,7 @@ const DEFAULT_UPDATE_CHANNEL: 'realeco' | 'limo' | 'cielo' | 'internal' = __APP_
 
 // Synchronous on purpose: the first render has to know which sections exist before the isElectron state below settles.
 const hasElectronBridge = () => typeof window !== 'undefined' && Boolean((window as any).electron);
+const hasAndroidRuntime = () => !hasElectronBridge() && isAndroidApp();
 
 const SettingsModal: React.FC<SettingsModalProps> = ({
     onClose,
@@ -139,7 +153,12 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     theme,
     bgMode,
     onApplyDefaultTheme,
+    onApplyAiTheme,
+    hasAiTheme = false,
     hasCustomTheme,
+    isGeneratingTheme = false,
+    hasCurrentSong = false,
+    onGenerateSongTheme,
     themeParkInitialTheme,
     isCustomThemePreferred,
     songThemeAutoSwitchEnabled,
@@ -293,6 +312,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         initialSubview,
         hasInitialAnchor: initialAnchor !== null,
         isElectron: hasElectronBridge(),
+        isAndroid: hasAndroidRuntime(),
     }));
     const [searchQuery, setSearchQuery] = useState('');
     const isSearching = searchQuery.trim() !== '';
@@ -308,7 +328,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         setSearchQuery('');
         setLandingTarget(null);
         setActiveSettingsSection(section);
-        writeLastSettingsSection(section, { isElectron: hasElectronBridge() });
+        writeLastSettingsSection(section, { isElectron: hasElectronBridge(), isAndroid: hasAndroidRuntime() });
     };
     const handleSelectHelp = () => {
         setActiveTab('help');
@@ -359,7 +379,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             setActiveSettingsSection(targetSection);
             // 只有真正进入某个分区页才记忆；二级面板和调参台不算「进入」分区。
             if (isSettingsSectionSubview(initialSubview)) {
-                writeLastSettingsSection(targetSection, { isElectron: hasElectronBridge() });
+                writeLastSettingsSection(targetSection, { isElectron: hasElectronBridge(), isAndroid: hasAndroidRuntime() });
             }
         } else {
             setActiveSettingsSection(prev => prev || 'appearance');
@@ -433,10 +453,12 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const [cacheDirectoryIsDefault, setCacheDirectoryIsDefault] = useState(true);
     const [cacheDirectoryStatus, setCacheDirectoryStatus] = useState<'idle' | 'choosing'>('idle');
     const isElectronRuntime = typeof window !== 'undefined' && Boolean(window.electron);
+    const isAndroid = !isElectron && isAndroidApp();
     const savedAiApiKey = savedElectronAiCredentials.AI_PROVIDER === 'openai'
         ? savedElectronAiCredentials.OPENAI_API_KEY
         : savedElectronAiCredentials.GEMINI_API_KEY;
-    const aiApiKeyStatus: 'loading' | 'configured' | 'missing' = !isElectronRuntime
+    const usesManagedAiCredentials = isElectronRuntime || isAndroid;
+    const aiApiKeyStatus: 'loading' | 'configured' | 'missing' = !usesManagedAiCredentials
         ? 'configured'
         : !electronSettingsLoaded
             ? 'loading'
@@ -456,7 +478,42 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     useEffect(() => {
         const electron = (window as any).electron;
         if (!electron) {
-            return;
+            if (!isAndroidApp()) {
+                return;
+            }
+            let cancelled = false;
+            const stored = readAndroidAiSettings();
+            void getAndroidAiCredentialStatus()
+                .then((credentials) => {
+                    if (cancelled) return;
+                    startTransition(() => {
+                        setElectronSettings(prev => ({
+                            ...prev,
+                            ...stored,
+                            GEMINI_API_KEY: '',
+                            OPENAI_API_KEY: '',
+                            OPENAI_API_TEMPERATURE: String(stored.OPENAI_API_TEMPERATURE ?? '').trim() || DEFAULT_OPENAI_TEMPERATURE,
+                        }));
+                        setSavedElectronAiCredentials({
+                            AI_PROVIDER: stored.AI_PROVIDER === 'openai' ? 'openai' : 'gemini',
+                            GEMINI_API_KEY: credentials.GEMINI_API_KEY === true,
+                            OPENAI_API_KEY: credentials.OPENAI_API_KEY === true,
+                            OPENAI_API_KEY_ENDPOINT: typeof credentials.OPENAI_API_KEY_ENDPOINT === 'string'
+                                ? credentials.OPENAI_API_KEY_ENDPOINT
+                                : null,
+                        });
+                        setElectronSettingsLoaded(true);
+                    });
+                })
+                .catch((error: unknown) => {
+                    console.warn('[Settings] Failed to read Android AI credentials', error);
+                    if (!cancelled) {
+                        setElectronSettingsLoaded(true);
+                    }
+                });
+            return () => {
+                cancelled = true;
+            };
         }
         setIsElectron(true);
         void Promise.allSettled([
@@ -593,20 +650,79 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             }));
             setElectronSaveStatus('saved');
             setTimeout(() => setElectronSaveStatus('idle'), 2000);
+            return;
+        }
+
+        if (isAndroid) {
+            const configuredTemperature = parseNumberText(electronSettings.OPENAI_API_TEMPERATURE);
+            const temperature = configuredTemperature !== null && configuredTemperature >= 0 && configuredTemperature <= 2
+                ? String(configuredTemperature)
+                : DEFAULT_OPENAI_TEMPERATURE;
+            setElectronSaveStatus('saving');
+            setElectronSettings(prev => ({ ...prev, OPENAI_API_TEMPERATURE: temperature }));
+            const geminiKeyDraft = electronSettings.GEMINI_API_KEY.trim();
+            const openaiKeyDraft = electronSettings.OPENAI_API_KEY.trim();
+            try {
+                writeAndroidAiSettings({
+                    AI_PROVIDER: electronSettings.AI_PROVIDER === 'openai' ? 'openai' : 'gemini',
+                    AI_PROVIDER_PRESET: electronSettings.AI_PROVIDER_PRESET,
+                    GEMINI_API_MODEL: electronSettings.GEMINI_API_MODEL,
+                    OPENAI_API_URL: electronSettings.OPENAI_API_URL,
+                    OPENAI_API_MODEL: electronSettings.OPENAI_API_MODEL,
+                    OPENAI_API_TEMPERATURE: temperature,
+                    OPENAI_API_STREAM: electronSettings.OPENAI_API_STREAM === true,
+                });
+                let credentials = await getAndroidAiCredentialStatus();
+                if (geminiKeyDraft) {
+                    credentials = await saveAndroidAiApiKey('GEMINI_API_KEY', geminiKeyDraft);
+                }
+                if (openaiKeyDraft) {
+                    credentials = await saveAndroidAiApiKey('OPENAI_API_KEY', openaiKeyDraft, electronSettings.OPENAI_API_URL);
+                }
+                setSavedElectronAiCredentials({
+                    AI_PROVIDER: electronSettings.AI_PROVIDER === 'openai' ? 'openai' : 'gemini',
+                    GEMINI_API_KEY: credentials.GEMINI_API_KEY === true,
+                    OPENAI_API_KEY: credentials.OPENAI_API_KEY === true,
+                    OPENAI_API_KEY_ENDPOINT: typeof credentials.OPENAI_API_KEY_ENDPOINT === 'string'
+                        ? credentials.OPENAI_API_KEY_ENDPOINT
+                        : null,
+                });
+                setElectronSettings(prev => ({
+                    ...prev,
+                    GEMINI_API_KEY: prev.GEMINI_API_KEY.trim() === geminiKeyDraft ? '' : prev.GEMINI_API_KEY,
+                    OPENAI_API_KEY: prev.OPENAI_API_KEY.trim() === openaiKeyDraft ? '' : prev.OPENAI_API_KEY,
+                }));
+                setElectronSaveStatus('saved');
+                setTimeout(() => setElectronSaveStatus('idle'), 2000);
+            } catch (error) {
+                console.warn('[Settings] Failed to save Android AI settings', error);
+                setElectronSaveStatus('idle');
+            }
         }
     };
 
     const handleClearAiApiKey = async (key: 'GEMINI_API_KEY' | 'OPENAI_API_KEY') => {
-        if (!window.electron?.saveSettings) {
+        if (window.electron?.saveSettings) {
+            const settings = await window.electron.saveSettings(key, '');
+            setSavedElectronAiCredentials(prev => ({
+                ...prev,
+                [key]: settings?.AI_API_KEYS_CONFIGURED?.[key] === true,
+                OPENAI_API_KEY_ENDPOINT: typeof settings?.OPENAI_API_KEY_ENDPOINT === 'string' ? settings.OPENAI_API_KEY_ENDPOINT : null,
+            }));
+            setElectronSettings(prev => ({ ...prev, [key]: '' }));
             return;
         }
-        const settings = await window.electron.saveSettings(key, '');
-        setSavedElectronAiCredentials(prev => ({
-            ...prev,
-            [key]: settings?.AI_API_KEYS_CONFIGURED?.[key] === true,
-            OPENAI_API_KEY_ENDPOINT: typeof settings?.OPENAI_API_KEY_ENDPOINT === 'string' ? settings.OPENAI_API_KEY_ENDPOINT : null,
-        }));
-        setElectronSettings(prev => ({ ...prev, [key]: '' }));
+        if (isAndroid) {
+            const credentials = await clearAndroidAiApiKey(key);
+            setSavedElectronAiCredentials(prev => ({
+                ...prev,
+                [key]: credentials[key] === true,
+                OPENAI_API_KEY_ENDPOINT: typeof credentials.OPENAI_API_KEY_ENDPOINT === 'string'
+                    ? credentials.OPENAI_API_KEY_ENDPOINT
+                    : null,
+            }));
+            setElectronSettings(prev => ({ ...prev, [key]: '' }));
+        }
     };
 
     const handleToggleDiscordPresence = async (enabled: boolean) => {
@@ -957,6 +1073,42 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [isWorkWindowOpen, shouldCloseModalOnSubviewBack, onClose]);
 
+    // Android hardware/gesture Back cascades through nested Settings subviews before closing Settings itself.
+    useEffect(() => {
+        if (!isAndroid || !isAnySubviewOpen) {
+            return undefined;
+        }
+        return registerAndroidBackHandler(() => {
+            if (showReleaseNotes) {
+                setShowReleaseNotes(false);
+                return true;
+            }
+            if (showAiHelpPrompt) {
+                setShowAiHelpPrompt(false);
+                return true;
+            }
+            if (showLyricFilterSettings) {
+                closeSubviewOrModal(() => setShowLyricFilterSettings(false));
+                return true;
+            }
+            if (showGlobalLyricOffset) {
+                closeSubviewOrModal(() => setShowGlobalLyricOffset(false));
+                return true;
+            }
+            closeWorkWindows();
+            return true;
+        });
+    }, [
+        isAndroid,
+        isAnySubviewOpen,
+        showReleaseNotes,
+        showAiHelpPrompt,
+        showLyricFilterSettings,
+        showGlobalLyricOffset,
+        shouldCloseModalOnSubviewBack,
+        onClose,
+    ]);
+
     useEffect(() => {
         setIsSubSettingsViewOpen(isAnySubviewOpen);
 
@@ -1010,15 +1162,15 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const canEnableAutoUpdate = Boolean(electronSettings.ENABLE_UPDATE_CHECK && updateStatus?.autoUpdateSupported);
 
     const settingsNavGroups = useMemo(
-        () => buildSettingsNavGroups(t, { isElectron }),
-        [t, isElectron],
+        () => buildSettingsNavGroups(t, { isElectron, isAndroid }),
+        [t, isElectron, isAndroid],
     );
     const activeSettingsNavItem = findSettingsNavItem(settingsNavGroups, activeSettingsSection);
     // A category this build does not list (a desktop-only one on web) has no page to show.
     const ActivePage = activeSettingsNavItem ? SETTINGS_PAGES[activeSettingsSection] : null;
     const searchEntries = useMemo(
-        () => buildSettingsSearchEntries(settingsNavGroups, SETTINGS_PAGE_OPTIONS, t, { isElectron }),
-        [settingsNavGroups, t, isElectron],
+        () => buildSettingsSearchEntries(settingsNavGroups, SETTINGS_PAGE_OPTIONS, t, { isElectron, isAndroid }),
+        [settingsNavGroups, t, isElectron, isAndroid],
     );
     const searchHits = useMemo(
         () => searchSettings(searchEntries, searchQuery, i18n.language),
@@ -1048,16 +1200,22 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 
     const pageContext: SettingsPageContextValue = {
         isElectron,
+        isAndroid,
         themeControls: {
             bgMode,
+            hasAiTheme,
             hasCustomTheme,
+            isGeneratingTheme,
+            hasCurrentSong,
             isCustomThemePreferred,
             songThemeAutoSwitchEnabled,
             songThemeAutoGenerateEnabled,
             themeGenerationSource,
             aiApiKeyStatus,
             onApplyDefaultTheme,
+            onApplyAiTheme,
             onApplyCustomTheme,
+            onGenerateSongTheme,
             onToggleCustomThemePreferred,
             onToggleSongThemeAutoSwitch,
             onToggleSongThemeAutoGenerate,
@@ -1192,7 +1350,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             transition={shellTransition}
             data-folia-keyboard-window="true"
             data-ponder-page-scope={activeTab === 'help' ? 'help-page' : 'settings-page'}
-            className="fixed inset-0 z-[100] flex items-center justify-center px-4 py-8 sm:px-5 sm:py-12"
+            className={isAndroid
+                ? `fixed inset-0 z-[100] flex items-center justify-center ${isWideSettingsLayout ? 'p-3 sm:p-4' : 'p-0'}`
+                : 'fixed inset-0 z-[100] flex items-center justify-center px-4 py-8 sm:px-5 sm:py-12'}
             style={{ backgroundColor: overlayBackground }}
             onMouseDown={handleOverlayMouseDown}
             onClick={(event) => handleBackdropClose(event, onClose)}
@@ -1203,7 +1363,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 role="dialog"
                 aria-modal="true"
                 aria-label={t('options.settingsWindowName')}
-                className="st-window relative flex h-[90vh] w-full flex-col overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)] md:grid md:h-[86vh] md:w-[960px] md:grid-cols-[212px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]"
+                data-android-settings={isAndroid ? 'true' : undefined}
+                className={isAndroid
+                    ? 'st-window st-window-android relative flex h-[100dvh] w-full flex-col overflow-hidden rounded-none bg-[var(--st-win)] text-[color:var(--st-t1)] md:grid md:h-[calc(100dvh-24px)] md:max-h-[860px] md:w-[min(1040px,calc(100vw-32px))] md:grid-cols-[232px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:rounded-2xl md:shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'
+                    : 'st-window relative flex h-[90vh] w-full flex-col overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)] md:grid md:h-[86vh] md:w-[960px] md:grid-cols-[212px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]'}
                 style={{ ...settingsTokens(isDaylight, theme), ...kitMotionTokens(reducedKitMotion) }}
                 onClick={(event) => event.stopPropagation()}
             >
@@ -1255,7 +1418,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                         <div
                             ref={contentScrollRef}
-                            className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-12 md:px-8 md:pb-16 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:border-4 [&::-webkit-scrollbar-thumb]:border-solid [&::-webkit-scrollbar-thumb]:border-transparent [&::-webkit-scrollbar-thumb]:bg-[var(--st-fill2)] [&::-webkit-scrollbar-thumb]:bg-clip-content [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar]:w-3"
+                            className={`relative min-h-0 flex-1 overflow-y-auto px-4 md:px-8 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:border-4 [&::-webkit-scrollbar-thumb]:border-solid [&::-webkit-scrollbar-thumb]:border-transparent [&::-webkit-scrollbar-thumb]:bg-[var(--st-fill2)] [&::-webkit-scrollbar-thumb]:bg-clip-content [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar]:w-3 ${isAndroid ? 'android-scroll pb-[calc(var(--folia-safe-bottom,0px)+32px)] md:pb-12' : 'pb-12 md:pb-16'}`}
                         >
                             {isSearching ? (
                                 <SettingsSearchResults hits={searchHits} onSelect={handleSelectSearchHit} />

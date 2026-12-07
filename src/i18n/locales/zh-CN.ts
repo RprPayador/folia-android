@@ -7727,6 +7727,72 @@ export default {
       "cloudUnsupported": "当前音源暂不支持云端红心",
       "signedOutShort": "未登录",
       "nonOnlineShort": "仅在线"
+    },
+    "ai": {
+      "keystoreBackedNotice": "API Key 使用 Android Keystore（AES-256-GCM）加密存储于本机，请求经原生安全通道发送，不会写入日志或导出配置。",
+      "webPreviewStorageNotice": "当前为网页预览环境，API Key 仅暂存于当前标签页会话（sessionStorage），不会写入 localStorage；安装正式 Android APK 后将自动使用 Android Keystore 加密存储。",
+      "generateCurrentTheme": "为当前曲目生成主题",
+      "generateAction": "生成主题",
+      "generateReadyHint": "基于当前歌词与曲目气质生成专属 AI 主题配色，可在主题乐园中微调并保存。",
+      "generateFallbackHint": "尚未配置 AI API Key；将自动按封面提取色彩生成主题，或先前往「AI 服务」配置密钥。",
+      "generateNoSongHint": "开始播放任意歌曲后，即可在此为其生成专属主题。",
+      "playerThemeTitle": "主题与配色"
+    },
+    "system": {
+      "groupTitle": "Android 系统集成",
+      "notificationsLabel": "后台播放与通知栏控制",
+      "notificationsDesc": "允许 Folia 前台媒体服务显示锁屏与通知栏播放控制，确保切到后台持续播放。",
+      "batteryLabel": "电池优化与后台保活",
+      "batteryDesc": "前往系统电池设置，避免锁屏或后台播放时系统过早限制网络与音频服务。",
+      "appDetailsLabel": "应用权限与系统信息",
+      "appDetailsDesc": "打开 Android 系统应用详情页管理存储、通知与其他权限。",
+      "shareAppLabel": "分享 Folia Android",
+      "shareAppDesc": "通过系统分享面板将 Folia Android 发布地址分享给其他应用。",
+      "shareAppText": "我正在使用 Folia Android v{{version}}：{{url}}",
+      "openAction": "前往系统设置",
+      "shareAction": "分享",
+      "nativeOnlyHint": "该操作需要在 Android 真机 APK 中调起系统页面。",
+      "webPreviewFoot": "网页预览环境下无法直接唤起 Android 系统设置页；分享按钮会自动回退为浏览器分享或剪贴板复制。",
+      "shareCopiedFallback": "已复制到剪贴板",
+      "shareFailed": "分享或复制失败，请稍后重试"
+    },
+    "playback": {
+      "keepScreenOnDesc": "播放期间保持屏幕常亮（与播放页「歌词常亮」共用 Android 窗口常亮能力）。"
+    },
+    "sources": {
+      "bundledFoot": "Android 端已内置受支持的在线音乐平台与原生桥接；你可以在此查看账号状态并快速登录。",
+      "signedInAs": "已登录：{{name}}",
+      "signedOutHint": "未登录，部分完整音质、歌单与收藏功能需登录后使用",
+      "statusSignedIn": "已登录",
+      "statusSignedOut": "未登录",
+      "statusReady": "已就绪",
+      "signIn": "登录",
+      "manageAccount": "管理账号",
+      "localLibraryLabel": "本地音乐库",
+      "localLibraryHint": "导入并播放设备中的音频文件与本地喜欢列表",
+      "desktopModsNote": "桌面端第三方 .zip 音源模组与桌面模组市场暂不适用于 Android 端。"
+    },
+    "storage": {
+      "nativeGroupTitle": "Android 应用存储",
+      "nativeCacheLabel": "原生缓存目录",
+      "nativeCacheDesc": "Android 应用私有缓存（网络响应、临时封面与解码缓存）",
+      "nativeFilesLabel": "应用私有数据",
+      "webPreviewValue": "仅 APK 可读",
+      "nativeCacheCleared": "已清理 Android 原生缓存",
+      "nativeCacheClearFailed": "清理原生缓存失败，请重试",
+      "nativeCachePreviewHint": "当前为网页预览模式，原生缓存目录仅在 Android APK 中可用。",
+      "scopedStorageFoot": "遵循 Android 分区存储规范，所有缓存均位于应用私有目录中，无需自定义路径。"
+    },
+    "developer": {
+      "shareLogsLabel": "分享运行日志",
+      "shareLogsDesc": "导出最近运行日志用于排查问题（自动脱敏 API Key、Token 与 Cookie）。",
+      "shareLogsAction": "分享日志",
+      "shareLogsEmpty": "当前暂无已记录的运行日志",
+      "shareLogsCopied": "脱敏日志已复制到剪贴板",
+      "desktopDiagnosticsNote": "本地日志文件写入与桌面进程内存采样仅适用于桌面端；移动端可直接使用上方日志查看与一键脱敏分享。"
+    },
+    "integration": {
+      "desktopOnlyNote": "Discord Rich Presence、本地 OBS 浏览器源服务与本地歌词 HTTP 服务依赖桌面常驻进程，仅适用于桌面端；Navidrome、同步服务、听歌报告与网页舞台模式均已在 Android 端完整支持。"
     }
   }
 } as const;

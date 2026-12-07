@@ -9,6 +9,7 @@ import { selectPonderSettingsSnapshot, usePonderStore } from '../../../../stores
 import { useSettingsModalStore } from '../../../../stores/useSettingsModalStore';
 import { Button, Group, Reveal, Row, Segmented, Select, Toggle, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
 import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { AndroidSystemSettingsGroup } from '../../../android/AndroidSystemSettingsGroup';
 import { AndroidUpdateSection } from '../../../android/AndroidUpdateSection';
 import { FoundUpdateRow } from './FoundUpdateRow';
 import { ChinaDrivesRow } from './ChinaDrivesRow';
@@ -28,8 +29,8 @@ const PONDER: SettingsGroupDef = { id: 'ponderHints', titleKey: 'options.ponderH
 const O = {
     language: option(LANGUAGE, 'appLanguage', 'options.appLanguage'),
     autoPlay: option(LAUNCH, 'autoPlayOnLaunch', 'options.autoPlayOnLaunch'),
-    openPlayer: option(LAUNCH, 'openPlayerOnLaunch', 'options.openPlayerOnLaunch', { electronOnly: true }),
-    titlebarButtons: option(LAUNCH, 'alwaysShowMainWindowTitlebar', 'options.alwaysShowMainWindowTitlebar'),
+    openPlayer: option(LAUNCH, 'openPlayerOnLaunch', 'options.openPlayerOnLaunch', { electronOnly: true, androidSupported: true }),
+    titlebarButtons: option(LAUNCH, 'alwaysShowMainWindowTitlebar', 'options.alwaysShowMainWindowTitlebar', { available: () => !isAndroidApp() }),
     updateCheck: option(UPDATE, 'enableUpdateCheck', 'options.enableUpdateCheck'),
     autoUpdate: option(UPDATE, 'enableAutoUpdate', 'options.enableAutoUpdate'),
     updateChannel: option(UPDATE, 'updateChannel', 'options.updateChannel'),
@@ -41,7 +42,7 @@ export const OPTIONS: SettingsOptionDef[] = Object.values(O);
 
 const GeneralPage: React.FC = () => {
     const { t, i18n } = useTranslation();
-    const { isElectron, viewProps } = useSettingsPage();
+    const { isElectron, isAndroid, viewProps } = useSettingsPage();
     const { openPlayerOnLaunch, onToggleOpenPlayerOnLaunch } = viewProps.desktop.preferences;
     const update = viewProps.desktop.model;
     const { electronSettings, updateStatus } = update;
@@ -93,14 +94,16 @@ const GeneralPage: React.FC = () => {
                 <Row option={O.autoPlay} hint={t('options.autoPlayOnLaunchDesc')} note={t('options.autoPlayOnLaunchDescSub')}>
                     <Toggle checked={autoPlay} onChange={setAutoPlay} />
                 </Row>
-                {isElectron && (
+                {(isElectron || isAndroid) && (
                     <Row option={O.openPlayer} note={t('options.openPlayerOnLaunchDesc')}>
                         <Toggle checked={openPlayerOnLaunch} onChange={onToggleOpenPlayerOnLaunch} />
                     </Row>
                 )}
-                <Row option={O.titlebarButtons} hint={t('options.alwaysShowMainWindowTitlebarDesc')}>
-                    <Toggle checked={titlebarButtons} onChange={setTitlebarButtons} />
-                </Row>
+                {!isAndroid && (
+                    <Row option={O.titlebarButtons} hint={t('options.alwaysShowMainWindowTitlebarDesc')}>
+                        <Toggle checked={titlebarButtons} onChange={setTitlebarButtons} />
+                    </Row>
+                )}
             </Group>
 
             {isElectron && (
@@ -157,10 +160,13 @@ const GeneralPage: React.FC = () => {
                 </Group>
             )}
 
-            {!isElectron && isAndroidApp() && (
-                <Group def={ANDROID_UPDATE} foot={t('android.updates.manualDownloadNote')}>
-                    <AndroidUpdateSection />
-                </Group>
+            {!isElectron && isAndroid && (
+                <>
+                    <AndroidSystemSettingsGroup />
+                    <Group def={ANDROID_UPDATE} foot={t('android.updates.manualDownloadNote')}>
+                        <AndroidUpdateSection />
+                    </Group>
+                </>
             )}
 
             <Group def={PONDER}>

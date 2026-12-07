@@ -177,7 +177,7 @@ import { selectDesktopSettingsSnapshot, useDesktopSettingsStore } from './stores
 import { selectSleepTimerSnapshot, useSleepTimerStore } from './stores/useSleepTimerStore';
 import { selectStageSettingsSnapshot, useStageSettingsStore } from './stores/useStageSettingsStore';
 import { selectAudioSettingsSnapshot, useAudioSettingsStore } from './stores/useAudioSettingsStore';
-import { useSettingsModalStore } from './stores/useSettingsModalStore';
+import { openSettings, useSettingsModalStore } from './stores/useSettingsModalStore';
 import { audioBands, audioPower, bass, currentTime, lowMid, lyricCurrentTime, mid, spectrum, treble, vocal } from './stores/motionSignals';
 import { useAppChromeStore } from './stores/useAppChromeStore';
 import { useAppViewStore } from './stores/useAppViewStore';
@@ -2993,6 +2993,14 @@ export default function App() {
                         onPlaySong={playerPanelModel.panelProps.queue.onPlaySong}
                         onOpenLattice={() => navigateToLattice()}
                         onOpenSettings={playerPanelModel.panelProps.playback.onOpenSettings}
+                        bgMode={bgMode}
+                        hasAiTheme={Boolean(aiTheme)}
+                        hasCustomTheme={hasCustomTheme}
+                        isGeneratingTheme={isGeneratingTheme}
+                        onSelectThemeMode={handleBgModeChange}
+                        onGenerateTheme={generateCurrentSongTheme}
+                        onOpenThemePark={() => openSettings('options', 'themePark')}
+                        onOpenAiSettings={() => openSettings('options', 'ai', null, 'electronSettings')}
                     />
                 </Suspense>
             )}

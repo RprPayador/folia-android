@@ -9,12 +9,14 @@ import {
     ANDROID_INSETS_CHANGED_EVENT,
     getAndroidNativePlugin,
     isAndroidApp,
+    runAndroidBackHandlers,
     type AndroidPluginListenerHandle,
     type AndroidSystemBarsState,
 } from '../utils/androidRuntime';
 import { useAndroidUiStore } from '../components/android/androidUiStore';
 import { useAndroidVersionStore } from '../components/android/androidVersionStore';
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
+import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 
 // Bridges Folia playback, safe areas, background lifecycle, and hardware back presses with native Android.
@@ -114,6 +116,8 @@ export const useAndroidNativeBridge = ({
     const isStylePickerOpen = useAndroidUiStore(state => state.isStylePickerOpen);
     const isQualityPickerOpen = useAndroidUiStore(state => state.isQualityPickerOpen);
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
+    const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
+    const preventDisplaySleepDuringPlayback = useDesktopSettingsStore(state => state.preventDisplaySleepDuringPlayback);
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
     const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCookieDialogOpen
@@ -315,10 +319,30 @@ export const useAndroidNativeBridge = ({
         void plugin.setSystemBarAppearance({ light: isLightPage }).catch(() => undefined);
     }, [currentView, isDaylight]);
 
+    // Keep screen awake whenever the Player toggle is on OR "Prevent display sleep during playback" is enabled while playing.
+    const shouldKeepScreenOn = (currentView === 'player' && keepScreenOn)
+        || (preventDisplaySleepDuringPlayback && playerState === PlayerState.PLAYING);
+    useEffect(() => {
+        if (!isAndroidApp()) return undefined;
+        const plugin = getAndroidNativePlugin();
+        if (!plugin) return undefined;
+        void plugin.setKeepScreenOn({ enabled: shouldKeepScreenOn }).catch(() => undefined);
+        return () => {
+            void plugin.setKeepScreenOn({ enabled: false }).catch(() => undefined);
+        };
+    }, [shouldKeepScreenOn]);
+
     // Route Android hardware/gesture Back press cleanly: overlay -> lattice back -> player to home -> moveTaskToBack.
     useEffect(() => {
         if (!isAndroidApp()) return undefined;
         const onBack = (event: Event) => {
+            if (event.defaultPrevented) {
+                return;
+            }
+            if (runAndroidBackHandlers()) {
+                event.preventDefault();
+                return;
+            }
             const live = callbacksRef.current;
             if (live.onCloseOverlay()) {
                 event.preventDefault();

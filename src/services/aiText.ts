@@ -1,4 +1,11 @@
 import { DualTheme } from "../types";
+import { isAndroidApp } from "../utils/androidRuntime";
+import {
+  generateAndroidAiTheme,
+  listAndroidAiModels,
+  segmentAndroidAiLyrics,
+  testAndroidAiConnection,
+} from "./androidAiClient";
 import { applyStoredAnimationIntensityToDualTheme } from "./themePreferences";
 import { sanitizeDualTheme } from "./themeSanitizer";
 import { getWebAiProvider, type WebAiProvider } from "./runtimeConfig";
@@ -74,6 +81,10 @@ export const generateThemeFromLyrics = async (
     if ((window as any).electron && typeof (window as any).electron.generateTheme === 'function') {
       const dualTheme = await (window as any).electron.generateTheme(lyricsText, options);
       return sanitizeDualTheme(dualTheme);
+    }
+
+    if (isAndroidApp()) {
+      return await generateAndroidAiTheme(lyricsText, options);
     }
 
     const response = await fetch(themeRoute(getWebAiProvider()), {
@@ -157,6 +168,10 @@ export const requestLyricSegmentation = async (lines: string[], signal?: AbortSi
     return bridge.segmentLyrics(lines);
   }
 
+  if (isAndroidApp()) {
+    return segmentAndroidAiLyrics(lines);
+  }
+
   const response = await fetch(SEGMENTATION_ROUTE, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -172,23 +187,27 @@ export const requestLyricSegmentation = async (lines: string[], signal?: AbortSi
   return (payload as { lines?: unknown }).lines;
 };
 
-/** Whether model discovery can run here; saved credentials stay in the desktop main process. */
-export const canListAiModels = (): boolean => Boolean(window.electron?.listAiModels);
+/** Whether model discovery can run here; saved credentials stay in desktop main process or Android Keystore. */
+export const canListAiModels = (): boolean => Boolean(window.electron?.listAiModels) || isAndroidApp();
 
 /** Loads the current connection's models without exposing its saved key to the renderer. */
 export const fetchAiModels = (payload: AiConnectionTestPayload): Promise<AiModelListResult> => (
   window.electron?.listAiModels
     ? window.electron.listAiModels(payload)
-    : Promise.resolve({ ok: false, errorKind: 'config' })
+    : isAndroidApp()
+      ? listAndroidAiModels(payload)
+      : Promise.resolve({ ok: false, errorKind: 'config' })
 );
 
-/** Whether the connection test can run here. It is desktop only: there is no web route for it. */
-export const canRunAiConnectionTest = (): boolean => Boolean(window.electron?.testAiConnection);
+/** Whether the connection test can run here (desktop main process or Android AI proxy). */
+export const canRunAiConnectionTest = (): boolean => Boolean(window.electron?.testAiConnection) || isAndroidApp();
 
 /**
- * Hands the unsaved values of the settings form to the main process, which sends one "hello" with
- * them and answers with what came back. Only where canRunAiConnectionTest() says yes.
+ * Hands the unsaved values of the settings form to the main process (or Android native proxy),
+ * which sends one "hello" with them and answers with what came back.
  */
 export const runAiConnectionTest = (payload: AiConnectionTestPayload): Promise<AiConnectionTestResult> => (
-  window.electron!.testAiConnection(payload)
+  window.electron?.testAiConnection
+    ? window.electron.testAiConnection(payload)
+    : testAndroidAiConnection(payload)
 );

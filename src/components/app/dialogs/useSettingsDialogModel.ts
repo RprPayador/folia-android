@@ -13,7 +13,8 @@ import { buildSettingsDialogModel, type SettingsDialogDeps } from './buildSettin
  */
 export const useSettingsDialogModel = (deps: SettingsDialogDeps) => {
     const state = useSettingsModalStore(modal => modal.settingsModalState);
-    const currentSongTitle = usePlaybackStore(playback => playback.currentSong?.name ?? null);
+    const currentSong = usePlaybackStore(playback => playback.currentSong);
+    const currentSongTitle = currentSong?.name ?? null;
     const currentLyrics = usePlaybackStore(playback => playback.lyrics);
     const activePlaybackContext = usePlaybackStore(playback => playback.activePlaybackContext);
     const replayGainMode = usePlaybackStore(playback => playback.replayGainMode);
@@ -21,6 +22,7 @@ export const useSettingsDialogModel = (deps: SettingsDialogDeps) => {
     return useMemo(() => buildSettingsDialogModel({
         ...deps,
         state,
+        currentSong,
         currentSongTitle,
         currentLyrics,
         lyricCurrentTime,
@@ -29,5 +31,5 @@ export const useSettingsDialogModel = (deps: SettingsDialogDeps) => {
         // Spread rather than `deps`: the caller passes an object literal, so depending on the object
         // would rebuild this every render. The key set is fixed by the call site.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }), [...Object.values(deps), state, currentSongTitle, currentLyrics, activePlaybackContext, replayGainMode]);
+    }), [...Object.values(deps), state, currentSong, currentSongTitle, currentLyrics, activePlaybackContext, replayGainMode]);
 };

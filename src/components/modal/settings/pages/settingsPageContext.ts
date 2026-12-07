@@ -42,18 +42,25 @@ export type ElectronSettingsState = {
 export type SettingsPageContextValue = {
     /** Running in the desktop app. */
     isElectron: boolean;
+    /** Running in the Android app build (Capacitor APK or Android Web preview). */
+    isAndroid?: boolean;
     /** Theme state and actions that the app shell owns. */
     themeControls: {
         bgMode: ThemeMode;
+        hasAiTheme?: boolean;
         hasCustomTheme: boolean;
         isCustomThemePreferred: boolean;
+        isGeneratingTheme?: boolean;
+        hasCurrentSong?: boolean;
         songThemeAutoSwitchEnabled: boolean;
         songThemeAutoGenerateEnabled: boolean;
         themeGenerationSource: ThemeGenerationSource;
         /** Whether the AI provider has a saved key; without one the AI source cannot be chosen. */
         aiApiKeyStatus: 'loading' | 'configured' | 'missing';
         onApplyDefaultTheme: () => void;
+        onApplyAiTheme?: () => void;
         onApplyCustomTheme: () => void;
+        onGenerateSongTheme?: () => Promise<unknown> | void;
         onToggleCustomThemePreferred: (enabled: boolean) => void;
         onToggleSongThemeAutoSwitch: (enabled: boolean) => void;
         onToggleSongThemeAutoGenerate: (enabled: boolean) => void;

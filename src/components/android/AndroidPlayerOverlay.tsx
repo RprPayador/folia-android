@@ -10,6 +10,7 @@ import {
     LayoutGrid,
     ListMusic,
     Maximize2,
+    Palette,
     Pause,
     Play,
     Repeat,
@@ -22,13 +23,12 @@ import {
     Sun,
     X,
 } from 'lucide-react';
-import { PlayerState, type SongResult, type VisualizerMode } from '../../types';
+import { PlayerState, type SongResult, type ThemeMode, type VisualizerMode } from '../../types';
 import type { AudioQualityPreference } from '../../types/onlineMusic';
 import { VISUALIZER_REGISTRY, getVisualizerModeLabel } from '../visualizer/registry';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
-import { getAndroidNativePlugin } from '../../utils/androidRuntime';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
 import { useWallChromeIdle } from '../wall/useWallChromeIdle';
 import { resolveAndroidDualLikeState } from './androidLikeState';
@@ -68,6 +68,14 @@ export interface AndroidPlayerOverlayProps {
     onPlaySong: (song: SongResult, queue: SongResult[]) => void;
     onOpenLattice?: () => void;
     onOpenSettings?: () => void;
+    bgMode?: ThemeMode;
+    hasAiTheme?: boolean;
+    hasCustomTheme?: boolean;
+    isGeneratingTheme?: boolean;
+    onSelectThemeMode?: (mode: ThemeMode) => void;
+    onGenerateTheme?: () => Promise<unknown> | void;
+    onOpenThemePark?: () => void;
+    onOpenAiSettings?: () => void;
 }
 
 // 音质档位的文案用 account.quality*（语言文件里现成的一组，AccountTab 用的也是它，四种语言齐全）。
@@ -213,6 +221,14 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
     onPlaySong,
     onOpenLattice,
     onOpenSettings,
+    bgMode = 'default',
+    hasAiTheme = false,
+    hasCustomTheme = false,
+    isGeneratingTheme = false,
+    onSelectThemeMode,
+    onGenerateTheme,
+    onOpenThemePark,
+    onOpenAiSettings,
 }) => {
     const { t } = useTranslation();
     const viewport = useAndroidViewport();
@@ -245,15 +261,7 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
         };
     }, [isSplitLandscape]);
 
-    // Sync optional Keep-Screen-On wake flag to native Android window.
-    useEffect(() => {
-        const plugin = getAndroidNativePlugin();
-        if (!plugin) return undefined;
-        void plugin.setKeepScreenOn({ enabled: keepScreenOn }).catch(() => undefined);
-        return () => {
-            void plugin.setKeepScreenOn({ enabled: false }).catch(() => undefined);
-        };
-    }, [keepScreenOn]);
+    // Keep-Screen-On is synced centrally in useAndroidNativeBridge (combining this toggle with Playback settings).
 
     // Auto-hide every control after 3.5s without any pointer/key/wheel activity while playing; paused or with a sheet
     // open they stay. Any press, move or key wakes them (the hook listens on window), so a tap on the stage is enough.
@@ -945,7 +953,86 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
                                 <X size={20} />
                             </button>
                         </div>
-                        <div className="android-scroll max-h-[58vh] space-y-5 overflow-y-auto pr-1">
+                        <div className="android-scroll max-h-[62vh] space-y-5 overflow-y-auto pr-1">
+                            {(onGenerateTheme || onOpenThemePark || onSelectThemeMode) && (
+                                <div
+                                    data-testid="android-player-theme-section"
+                                    className="space-y-2.5 rounded-2xl border border-white/12 bg-white/[0.04] p-3.5"
+                                >
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-white/75">
+                                            <Palette size={14} />
+                                            {t('android.ai.playerThemeTitle')}
+                                        </span>
+                                        {onOpenAiSettings && (
+                                            <button
+                                                type="button"
+                                                data-testid="android-player-ai-settings-btn"
+                                                onClick={() => {
+                                                    setStylePickerOpen(false);
+                                                    onOpenAiSettings();
+                                                }}
+                                                className="min-h-[36px] rounded-lg px-2 text-xs font-medium text-white/70 active:bg-white/10"
+                                            >
+                                                {t('options.settingsPageAi')}
+                                            </button>
+                                        )}
+                                    </div>
+                                    {onSelectThemeMode && (
+                                        <div className="grid grid-cols-3 gap-1.5">
+                                            {([
+                                                { id: 'default', label: t('options.themePresetsDefault'), disabled: false },
+                                                { id: 'ai', label: t('player.aiTheme'), disabled: !hasAiTheme },
+                                                { id: 'custom', label: t('options.customTheme'), disabled: !hasCustomTheme },
+                                            ] as const).map(item => (
+                                                <button
+                                                    key={item.id}
+                                                    type="button"
+                                                    disabled={item.disabled}
+                                                    onClick={() => onSelectThemeMode(item.id)}
+                                                    className={`min-h-[42px] rounded-xl border px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                                                        bgMode === item.id
+                                                            ? 'border-white bg-white font-semibold text-zinc-950'
+                                                            : 'border-white/12 bg-white/[0.06] text-white/85'
+                                                    }`}
+                                                >
+                                                    {item.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                    <div className="grid grid-cols-2 gap-2">
+                                        {onGenerateTheme && (
+                                            <button
+                                                type="button"
+                                                data-testid="android-player-generate-theme-btn"
+                                                disabled={!currentSong || isGeneratingTheme}
+                                                onClick={() => void onGenerateTheme()}
+                                                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-zinc-950 transition-transform active:scale-95 disabled:opacity-50"
+                                            >
+                                                <Sparkles size={14} className={isGeneratingTheme ? 'animate-spin' : undefined} />
+                                                <span className="truncate">
+                                                    {isGeneratingTheme ? t('status.generatingTheme') : t('android.ai.generateAction')}
+                                                </span>
+                                            </button>
+                                        )}
+                                        {onOpenThemePark && (
+                                            <button
+                                                type="button"
+                                                data-testid="android-player-theme-park-btn"
+                                                onClick={() => {
+                                                    setStylePickerOpen(false);
+                                                    onOpenThemePark();
+                                                }}
+                                                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.08] px-3 text-xs font-medium text-white active:scale-95"
+                                            >
+                                                <Palette size={14} />
+                                                <span className="truncate">{t('options.openThemePark')}</span>
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
                             {renderStyleGroup(t('android.meta.styleLightweight'), lightweightStyles)}
                             {renderStyleGroup(t('android.meta.styleVisualEngine'), visualEngineStyles)}
                         </div>

@@ -1,13 +1,15 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eraser, FileArchive } from 'lucide-react';
+import { Eraser, FileArchive, HardDrive, LogIn, Server } from 'lucide-react';
 import { providerDisplayName } from '../../../../i18n/providerName';
 import { omni } from '../../../../services/onlineMusic/omni';
-import { openSettings } from '../../../../stores/useSettingsModalStore';
+import { useOnlineProviderAccountStore } from '../../../../stores/useOnlineProviderAccountStore';
+import { closeSettings, openSettings } from '../../../../stores/useSettingsModalStore';
 import { settingsAnchorSubview } from '../../../../utils/settingsAnchorModel';
 import { formatByteSize } from '../../../../utils/formatByteSize';
+import { openLoginWindow } from '../../../login/loginWindowStore';
 import { PlatformMark } from '../../../login/PlatformMark';
-import { Button, Group, Row, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
+import { Button, Group, Row, Status, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
 import { manifestSourceName, shownSourceUsage, type SourceNotice, type SourceRowModel } from './sources/sourcesModel';
 import { SourceStateDots } from './sources/SourceStateDots';
 import { useSourcesSettings } from './sources/useSourcesSettings';
@@ -20,12 +22,12 @@ import type { ModSourceUsageResult } from '../../../../mods/types';
 // overrides (plan §5.1), and the way to install a source mod. The platforms the host still registers itself (not
 // moved to source mods yet) say what switching them cannot do. Nothing here needs the mod system's master switch.
 
-const LIST: SettingsGroupDef = { id: 'sourceList', titleKey: 'sourcesSettings.groupList', electronOnly: true };
+const LIST: SettingsGroupDef = { id: 'sourceList', titleKey: 'sourcesSettings.groupList', electronOnly: true, androidSupported: true };
 const NOTICES: SettingsGroupDef = { id: 'sourceNotices', titleKey: 'sourcesSettings.groupNotices', electronOnly: true };
 const INSTALL: SettingsGroupDef = { id: 'sourceInstall', titleKey: 'sourcesSettings.groupInstall', electronOnly: true };
 // Navidrome: the listener's own server, not a source mod (the maintainer, 2026-11-21: not moved to Folium yet). Said
 // here so it is not looked for in the list; it is connected under Settings → Connections.
-const OTHER: SettingsGroupDef = { id: 'sourceOther', titleKey: 'sourcesSettings.groupOther', electronOnly: true };
+const OTHER: SettingsGroupDef = { id: 'sourceOther', titleKey: 'sourcesSettings.groupOther', electronOnly: true, androidSupported: true };
 
 const O = {
     // The rows of the list are the sources themselves: a search hit lands on the group.
@@ -70,7 +72,83 @@ const SourcesPage: React.FC = () => {
     const { t, i18n } = useTranslation();
     const { ready, rows, notices, usage, pending, switchTo, clearData, runNoticeAction, installZip } = useSourcesSettings();
     // The 「打开模组」 button opens the mods window straight away, over this page (closing it comes back here).
-    const { onOpenModsWindow } = useSettingsPage();
+    const { isElectron, isAndroid, onOpenModsWindow } = useSettingsPage();
+    const accounts = useOnlineProviderAccountStore(state => state.accounts);
+
+    if (!isElectron && isAndroid) {
+        const summaries = omni.getProviderSummaries();
+        return (
+            <div data-testid="android-sources-page">
+                <Group def={LIST} foot={t('android.sources.bundledFoot')}>
+                    {summaries.length === 0 ? (
+                        <Row label={t('sourcesSettings.empty')} />
+                    ) : summaries.map((summary) => {
+                        const naming = omni.getProviderNaming(summary.providerId);
+                        const label = naming ? providerDisplayName(t, naming, summary.providerId) : summary.displayName;
+                        const account = accounts[summary.providerId];
+                        const signedIn = (account?.status ?? summary.status) === 'authenticated';
+                        const nickname = account?.user?.nickname ?? summary.user?.nickname;
+                        return (
+                            <Row
+                                key={summary.providerId}
+                                testId={`android-source-row-${summary.providerId}`}
+                                label={(
+                                    <span className="inline-flex min-w-0 items-center gap-2" data-source-row={summary.providerId}>
+                                        <PlatformMark providerId={summary.providerId} label={label} size={18} />
+                                        <span className="truncate">{label}</span>
+                                    </span>
+                                )}
+                                hint={signedIn
+                                    ? t('android.sources.signedInAs', { name: nickname || label })
+                                    : t('android.sources.signedOutHint')}
+                            >
+                                <Status tone={signedIn ? 'ok' : undefined}>
+                                    {t(signedIn ? 'android.sources.statusSignedIn' : 'android.sources.statusSignedOut')}
+                                </Status>
+                                {summary.requiresAccount && (
+                                    <Button
+                                        testId={`android-source-auth-btn-${summary.providerId}`}
+                                        icon={LogIn}
+                                        onClick={() => {
+                                            closeSettings();
+                                            openLoginWindow(summary.providerId);
+                                        }}
+                                    >
+                                        {t(signedIn ? 'android.sources.manageAccount' : 'android.sources.signIn')}
+                                    </Button>
+                                )}
+                            </Row>
+                        );
+                    })}
+                </Group>
+
+                <Group def={OTHER}>
+                    <Row
+                        testId="android-source-local-row"
+                        label={(
+                            <span className="inline-flex min-w-0 items-center gap-2">
+                                <HardDrive size={16} className="shrink-0 opacity-80" />
+                                <span className="truncate">{t('android.sources.localLibraryLabel')}</span>
+                            </span>
+                        )}
+                        hint={t('android.sources.localLibraryHint')}
+                    >
+                        <Status tone="ok">{t('android.sources.statusReady')}</Status>
+                    </Row>
+                    <Row option={O.navidrome} hint={t('sourcesSettings.navidromeHint')}>
+                        <Button
+                            testId="android-source-navidrome-btn"
+                            icon={Server}
+                            onClick={() => openSettings('options', settingsAnchorSubview('navidrome'), null, 'navidrome')}
+                        >
+                            {t('sourcesSettings.navidromeButton')}
+                        </Button>
+                    </Row>
+                    <Row notice={t('android.sources.desktopModsNote')} />
+                </Group>
+            </div>
+        );
+    }
 
     // A source mod by its manifest's name whether it is switched on or off (one name in every state, as the start
     // prompt and the command palette give it); a source the host registers by the name the switcher uses.

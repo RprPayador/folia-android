@@ -12,6 +12,8 @@ export type SettingsGroupDef = {
     titleKey: string;
     /** A group only the desktop app has; the search leaves it and its options out on web. */
     electronOnly?: boolean;
+    /** Allows an electronOnly group to also appear in Android builds with a native/Android backend. */
+    androidSupported?: boolean;
     /** Asked by the search: false where the page does not draw the group on this machine (a browser that cannot watch a folder). */
     available?: () => boolean;
 };
@@ -24,17 +26,27 @@ export type SettingsOptionDef = {
     group: SettingsGroupDef;
     /** A row only the desktop app draws, in a group the web has too; the search leaves it out on web. */
     electronOnly?: boolean;
+    /** Allows an electronOnly row to also appear in Android builds with an Android equivalent. */
+    androidSupported?: boolean;
     /** Asked by the search: false where the page does not draw the row on this machine (a row for one system). */
     available?: () => boolean;
 };
 
 /** Whether the page draws a group or a row here: what the search asks before it lists one. */
 export const isDrawnHere = (
-    def: Pick<SettingsGroupDef, 'electronOnly' | 'available'>,
-    machine: { isElectron: boolean },
-): boolean => (machine.isElectron || !def.electronOnly) && def.available?.() !== false;
+    def: Pick<SettingsGroupDef, 'electronOnly' | 'androidSupported' | 'available'>,
+    machine: { isElectron: boolean; isAndroid?: boolean },
+): boolean => (
+    (machine.isElectron || (Boolean(machine.isAndroid) && Boolean(def.androidSupported)) || !def.electronOnly)
+    && def.available?.() !== false
+);
 
-export const option = (group: SettingsGroupDef, id: string, labelKey: string, marks?: Pick<SettingsOptionDef, 'electronOnly' | 'available'>): SettingsOptionDef => ({
+export const option = (
+    group: SettingsGroupDef,
+    id: string,
+    labelKey: string,
+    marks?: Pick<SettingsOptionDef, 'electronOnly' | 'androidSupported' | 'available'>,
+): SettingsOptionDef => ({
     id,
     labelKey,
     group,

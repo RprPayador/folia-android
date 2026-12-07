@@ -1,5 +1,5 @@
 import React, { useSyncExternalStore } from 'react';
-import { FolderOpen } from 'lucide-react';
+import { FolderOpen, Share2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import ConsoleLogPanel from '../../../shared/ConsoleLogPanel';
 import {
@@ -9,8 +9,12 @@ import {
     subscribeToDebugModule,
     type DebugLogMode,
 } from '../../../../services/debug/debugModule';
-import { isConsoleCaptureEnabled, setConsoleCaptureEnabled, subscribeToConsoleLog } from '../../../../utils/consoleLogBuffer';
+import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { redactSensitiveLogText, shareAndroidText } from '../../../../utils/androidShare';
+import { formatConsoleLog, getConsoleLogEntries, isConsoleCaptureEnabled, setConsoleCaptureEnabled, subscribeToConsoleLog } from '../../../../utils/consoleLogBuffer';
 import { Button, Group, Keys, Reveal, Row, Segmented, Toggle, option, useSettingsKitTheme, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
+import { useSettingsPage } from './settingsPageContext';
 
 // src/components/modal/settings/pages/DeveloperPage.tsx
 // The 开发者 page: the debug module's switches. Two recordings, each with a switch for whether
@@ -23,9 +27,9 @@ const TOOLS: SettingsGroupDef = { id: 'developerTools', titleKey: 'options.devel
 
 const O = {
     sessionLog: option(TOOLS, 'consoleLogCapture', 'options.consoleLogCapture'),
-    logToFile: option(TOOLS, 'debugLogsToFile', 'options.debugLogsToFile'),
-    memoryMonitor: option(TOOLS, 'memoryMonitor', 'options.memoryMonitor'),
-    memoryInterval: option(TOOLS, 'memoryMonitorInterval', 'options.memoryMonitorInterval'),
+    logToFile: option(TOOLS, 'debugLogsToFile', 'options.debugLogsToFile', { available: () => !isAndroidApp() }),
+    memoryMonitor: option(TOOLS, 'memoryMonitor', 'options.memoryMonitor', { available: () => !isAndroidApp() }),
+    memoryInterval: option(TOOLS, 'memoryMonitorInterval', 'options.memoryMonitorInterval', { available: () => !isAndroidApp() }),
 };
 
 export const OPTIONS: SettingsOptionDef[] = Object.values(O);
@@ -38,6 +42,7 @@ const filePath = (path: string | null) => path && <span className="break-all">{p
 
 const DeveloperPage: React.FC = () => {
     const { t } = useTranslation();
+    const { isElectron, isAndroid } = useSettingsPage();
     const { isDaylight } = useSettingsKitTheme();
     // Each is its own subscription: the switch has to answer for itself, also when the log's lines
     // did not change with it.
@@ -48,53 +53,87 @@ const DeveloperPage: React.FC = () => {
         { value: 'overwrite', label: t('options.debugLogModeOverwrite') },
     ];
 
+    const handleShareAndroidLogs = async () => {
+        const recent = getConsoleLogEntries().slice(-250);
+        const formatted = redactSensitiveLogText(formatConsoleLog(recent));
+        if (!formatted.trim()) {
+            setStatusMessage({ type: 'info', text: t('android.developer.shareLogsEmpty') });
+            return;
+        }
+        const outcome = await shareAndroidText(formatted, 'Folia Android Logs');
+        if (outcome === 'clipboard') {
+            setStatusMessage({ type: 'success', text: t('android.developer.shareLogsCopied') });
+        } else if (outcome === 'failed') {
+            setStatusMessage({ type: 'error', text: t('android.system.shareFailed') });
+        }
+    };
+
     return (
         <Group def={TOOLS} bare foot={t('options.consoleLogConvention')}>
             <Row option={O.sessionLog} hint={t('options.consoleLogCaptureDesc')}>
-                <Keys keys={['Alt', 'Shift', 'D']} />
+                {!isAndroid && <Keys keys={['Alt', 'Shift', 'D']} />}
                 <Toggle checked={capturing} onChange={setConsoleCaptureEnabled} />
             </Row>
             {/* With the session log off nothing is kept, so there is nothing to write or to read. */}
             <Reveal when={capturing}>
-                <Row sub desktopOnly option={O.logToFile} hint={filePath(debug.runtimeFile ?? debug.logsRoot)}>
-                    <Button icon={FolderOpen} tip={t('options.debugLogsOpenFolder')} onClick={() => void openDebugLogsFolder('runtime')} />
-                    <Segmented
-                        value={debug.runtimeLogMode}
-                        options={modeChoices}
-                        onChange={mode => void setDebugModuleState({ runtimeLogMode: mode })}
-                        disabled={!debug.available || !debug.runtimeLogEnabled}
-                    />
-                    <Toggle checked={debug.runtimeLogEnabled} onChange={enabled => void setDebugModuleState({ runtimeLogEnabled: enabled })} />
-                </Row>
+                {isAndroid && !isElectron ? (
+                    <Row
+                        sub
+                        testId="android-share-logs-row"
+                        label={t('android.developer.shareLogsLabel')}
+                        hint={t('android.developer.shareLogsDesc')}
+                    >
+                        <Button testId="android-share-logs-btn" icon={Share2} onClick={() => void handleShareAndroidLogs()}>
+                            {t('android.developer.shareLogsAction')}
+                        </Button>
+                    </Row>
+                ) : (
+                    <Row sub desktopOnly option={O.logToFile} hint={filePath(debug.runtimeFile ?? debug.logsRoot)}>
+                        <Button icon={FolderOpen} tip={t('options.debugLogsOpenFolder')} onClick={() => void openDebugLogsFolder('runtime')} />
+                        <Segmented
+                            value={debug.runtimeLogMode}
+                            options={modeChoices}
+                            onChange={mode => void setDebugModuleState({ runtimeLogMode: mode })}
+                            disabled={!debug.available || !debug.runtimeLogEnabled}
+                        />
+                        <Toggle checked={debug.runtimeLogEnabled} onChange={enabled => void setDebugModuleState({ runtimeLogEnabled: enabled })} />
+                    </Row>
+                )}
                 <Row below={<ConsoleLogPanel isDaylight={isDaylight} className="rounded-lg bg-[var(--st-pv)]" listMaxHeightClass="max-h-[22rem]" />} />
             </Reveal>
 
-            <Row desktopOnly option={O.memoryMonitor} hint={t('options.memoryMonitorDesc')}>
-                <Keys keys={['Alt', 'Shift', 'M']} />
-                <Toggle checked={debug.memoryMonitorEnabled} onChange={enabled => void setDebugModuleState({ memoryMonitorEnabled: enabled })} />
-            </Row>
-            {/* No samples are taken with the monitor off, so no file is written and no interval runs. */}
-            <Reveal when={debug.memoryMonitorEnabled}>
-                {/* Named by `label`, not an option: the search already lists 写入本地文件 once, for the row above. */}
-                <Row sub desktopOnly label={t('options.debugLogsToFile')} hint={filePath(debug.memoryFile ?? debug.logsRoot)}>
-                    <Button icon={FolderOpen} tip={t('options.debugLogsOpenFolder')} onClick={() => void openDebugLogsFolder('memory')} />
-                    <Segmented
-                        value={debug.memoryLogMode}
-                        options={modeChoices}
-                        onChange={mode => void setDebugModuleState({ memoryLogMode: mode })}
-                        disabled={!debug.available || !debug.memoryLogEnabled}
-                    />
-                    <Toggle checked={debug.memoryLogEnabled} onChange={enabled => void setDebugModuleState({ memoryLogEnabled: enabled })} />
-                </Row>
-                <Row sub desktopOnly option={O.memoryInterval}>
-                    <Segmented
-                        value={String(debug.memoryIntervalMs)}
-                        options={MEMORY_INTERVAL_CHOICES}
-                        onChange={interval => void setDebugModuleState({ memoryIntervalMs: Number(interval) })}
-                        disabled={!debug.available}
-                    />
-                </Row>
-            </Reveal>
+            {isAndroid && !isElectron ? (
+                <Row notice={t('android.developer.desktopDiagnosticsNote')} />
+            ) : (
+                <>
+                    <Row desktopOnly option={O.memoryMonitor} hint={t('options.memoryMonitorDesc')}>
+                        <Keys keys={['Alt', 'Shift', 'M']} />
+                        <Toggle checked={debug.memoryMonitorEnabled} onChange={enabled => void setDebugModuleState({ memoryMonitorEnabled: enabled })} />
+                    </Row>
+                    {/* No samples are taken with the monitor off, so no file is written and no interval runs. */}
+                    <Reveal when={debug.memoryMonitorEnabled}>
+                        {/* Named by `label`, not an option: the search already lists 写入本地文件 once, for the row above. */}
+                        <Row sub desktopOnly label={t('options.debugLogsToFile')} hint={filePath(debug.memoryFile ?? debug.logsRoot)}>
+                            <Button icon={FolderOpen} tip={t('options.debugLogsOpenFolder')} onClick={() => void openDebugLogsFolder('memory')} />
+                            <Segmented
+                                value={debug.memoryLogMode}
+                                options={modeChoices}
+                                onChange={mode => void setDebugModuleState({ memoryLogMode: mode })}
+                                disabled={!debug.available || !debug.memoryLogEnabled}
+                            />
+                            <Toggle checked={debug.memoryLogEnabled} onChange={enabled => void setDebugModuleState({ memoryLogEnabled: enabled })} />
+                        </Row>
+                        <Row sub desktopOnly option={O.memoryInterval}>
+                            <Segmented
+                                value={String(debug.memoryIntervalMs)}
+                                options={MEMORY_INTERVAL_CHOICES}
+                                onChange={interval => void setDebugModuleState({ memoryIntervalMs: Number(interval) })}
+                                disabled={!debug.available}
+                            />
+                        </Row>
+                    </Reveal>
+                </>
+            )}
         </Group>
     );
 };

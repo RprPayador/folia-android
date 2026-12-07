@@ -1,4 +1,5 @@
 import React from 'react';
+import { Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { ChosenSceneName } from '../../../scenes/settings/SceneWindow';
@@ -91,15 +92,43 @@ const AppearancePage: React.FC = () => {
                         value={themeControls.bgMode}
                         options={[
                             { value: 'default', label: t('options.themePresetsDefault') },
+                            ...(themeControls.hasAiTheme ? [{ value: 'ai', label: t('player.aiTheme') }] : []),
                             { value: 'custom', label: t('options.customTheme'), disabled: !themeControls.hasCustomTheme },
                         ]}
-                        onChange={mode => (mode === 'custom' ? themeControls.onApplyCustomTheme() : themeControls.onApplyDefaultTheme())}
+                        onChange={mode => {
+                            if (mode === 'custom') themeControls.onApplyCustomTheme();
+                            else if (mode === 'ai') themeControls.onApplyAiTheme?.();
+                            else themeControls.onApplyDefaultTheme();
+                        }}
                     />
                 </Row>
-                <Row option={O.themePark} onClick={onOpenThemePark} />
+                <Row option={O.themePark} testId="appearance-theme-park-row" onClick={onOpenThemePark} />
             </Group>
 
             <Group def={SONG_THEME}>
+                {themeControls.onGenerateSongTheme && (
+                    <Row
+                        testId="appearance-generate-theme-row"
+                        label={t('android.ai.generateCurrentTheme')}
+                        hint={!themeControls.hasCurrentSong
+                            ? t('android.ai.generateNoSongHint')
+                            : themeControls.aiApiKeyStatus === 'missing'
+                                ? t('android.ai.generateFallbackHint')
+                                : t('android.ai.generateReadyHint')}
+                    >
+                        <Button
+                            variant="primary"
+                            icon={Sparkles}
+                            testId="appearance-generate-theme-btn"
+                            disabled={!themeControls.hasCurrentSong || Boolean(themeControls.isGeneratingTheme)}
+                            onClick={() => void themeControls.onGenerateSongTheme?.()}
+                        >
+                            {themeControls.isGeneratingTheme
+                                ? t('status.generatingTheme')
+                                : t('android.ai.generateAction')}
+                        </Button>
+                    </Row>
+                )}
                 <Row option={O.autoSwitch} note={t('options.autoSwitchSongThemeDesc')}>
                     <Toggle checked={themeControls.songThemeAutoSwitchEnabled} onChange={themeControls.onToggleSongThemeAutoSwitch} />
                 </Row>

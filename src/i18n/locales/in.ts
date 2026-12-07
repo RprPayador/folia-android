@@ -7727,6 +7727,72 @@ export default {
       "cloudUnsupported": "Sumber ini belum mendukung Suka Cloud",
       "signedOutShort": "Belum masuk",
       "nonOnlineShort": "Khusus daring"
+    },
+    "ai": {
+      "keystoreBackedNotice": "Kunci API dienkripsi di perangkat menggunakan Android Keystore (AES-256-GCM) dan dikirim lewat proxy OkHttp asli tanpa dicatat ke log.",
+      "webPreviewStorageNotice": "Mode Pratinjau Web: kunci API hanya disimpan sementara di sessionStorage tab ini (bukan localStorage). APK Android resmi otomatis memakai enkripsi Android Keystore.",
+      "generateCurrentTheme": "Buat tema untuk lagu saat ini",
+      "generateAction": "Buat Tema",
+      "generateReadyHint": "Buat palet tema AI dari lagu dan lirik saat ini, lalu sesuaikan atau simpan di Taman Tema.",
+      "generateFallbackHint": "Kunci API AI belum diatur; Folia akan mengekstrak warna sampul atau Anda dapat mengaturnya di Layanan AI.",
+      "generateNoSongHint": "Putar sebuah lagu terlebih dahulu untuk membuat tema khusus di sini.",
+      "playerThemeTitle": "Tema & Palet"
+    },
+    "system": {
+      "groupTitle": "Integrasi Sistem Android",
+      "notificationsLabel": "Pemutaran Latar & Notifikasi",
+      "notificationsDesc": "Izinkan layanan media latar depan Folia menampilkan kontrol pemutaran di layar kunci dan bilah notifikasi.",
+      "batteryLabel": "Optimasi Baterai",
+      "batteryDesc": "Buka pengaturan baterai Android agar pemutaran latar belakang tidak dihentikan sistem.",
+      "appDetailsLabel": "Izin & Info Aplikasi",
+      "appDetailsDesc": "Buka halaman Info Aplikasi Android untuk mengelola notifikasi dan izin sistem.",
+      "shareAppLabel": "Bagikan Folia Android",
+      "shareAppDesc": "Bagikan tautan rilis Folia Android melalui lembar berbagi Android.",
+      "shareAppText": "Mendengarkan di Folia Android v{{version}}: {{url}}",
+      "openAction": "Buka Pengaturan",
+      "shareAction": "Bagikan",
+      "nativeOnlyHint": "Tindakan ini membuka layar pengaturan sistem Android di APK yang terpasang.",
+      "webPreviewFoot": "Halaman pengaturan sistem Android memerlukan APK terpasang; tombol Bagikan memakai Web Share atau salin ke papan klip.",
+      "shareCopiedFallback": "Disalin ke papan klip",
+      "shareFailed": "Gagal membagikan atau menyalin saat ini"
+    },
+    "playback": {
+      "keepScreenOnDesc": "Jaga layar Android tetap menyala selama pemutaran (terhubung dengan tombol Layar Tetap Aktif di pemutar)."
+    },
+    "sources": {
+      "bundledFoot": "Android menyertakan sumber musik daring bawaan dengan jembatan asli; periksa status akun dan masuk di sini.",
+      "signedInAs": "Masuk sebagai {{name}}",
+      "signedOutHint": "Belum masuk — masuk untuk mengakses daftar putar, suka cloud, dan kualitas penuh",
+      "statusSignedIn": "Masuk",
+      "statusSignedOut": "Belum masuk",
+      "statusReady": "Siap",
+      "signIn": "Masuk",
+      "manageAccount": "Kelola",
+      "localLibraryLabel": "Pustaka Musik Lokal",
+      "localLibraryHint": "Impor dan putar berkas audio perangkat bersama daftar favorit lokal",
+      "desktopModsNote": "Mod sumber .zip desktop dan pasar mod desktop hanya tersedia di aplikasi desktop."
+    },
+    "storage": {
+      "nativeGroupTitle": "Penyimpanan Aplikasi Android",
+      "nativeCacheLabel": "Direktori Cache Asli",
+      "nativeCacheDesc": "Cache privat aplikasi Android untuk sampul sementara, jaringan, dan buffer audio",
+      "nativeFilesLabel": "Data Privat Aplikasi",
+      "webPreviewValue": "Khusus APK",
+      "nativeCacheCleared": "Cache asli Android telah dibersihkan",
+      "nativeCacheClearFailed": "Gagal membersihkan cache asli",
+      "nativeCachePreviewHint": "Ukuran direktori cache asli hanya tersedia pada APK Android terpasang.",
+      "scopedStorageFoot": "Mengikuti Scoped Storage Android di dalam direktori privat aplikasi tanpa perlu memilih jalur manual."
+    },
+    "developer": {
+      "shareLogsLabel": "Bagikan Log Runtime",
+      "shareLogsDesc": "Ekspor log diagnostik terbaru dengan kunci API, token, dan cookie yang otomatis disensor.",
+      "shareLogsAction": "Bagikan Log",
+      "shareLogsEmpty": "Belum ada log runtime yang tercatat",
+      "shareLogsCopied": "Log tersensor disalin ke papan klip",
+      "desktopDiagnosticsNote": "Menulis file log lokal dan pemantauan memori proses hanya tersedia di desktop; gunakan penampil dan tombol Bagikan di atas pada Android."
+    },
+    "integration": {
+      "desktopOnlyNote": "Discord Rich Presence, server OBS Browser Source lokal, dan Lyric HTTP API lokal hanya tersedia di desktop. Navidrome, Sync Server, Scrobble, dan Web Stage Mode berfungsi penuh di Android."
     }
   }
 } as const;

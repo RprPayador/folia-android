@@ -6,6 +6,7 @@ import type {
     LyricData,
     NowPlayingConnectionStatus,
     ReplayGainMode,
+    SongResult,
     StageSource,
     StageStatus,
 } from '../../../types';
@@ -24,6 +25,7 @@ type ThemeController = ReturnType<typeof useThemeController>;
 // What this file can read for itself, so the caller never names it. See useSettingsDialogModel.
 type SettingsDialogAmbient = {
     state: SettingsModalState;
+    currentSong?: SongResult | null;
     currentSongTitle?: string | null;
     currentLyrics: LyricData | null;
     lyricCurrentTime: MotionValue<number>;
@@ -64,6 +66,7 @@ export const buildSettingsDialogModel = ({
     themeController,
     themeParkInitialTheme,
     onToggleNavidrome,
+    currentSong,
     currentSongTitle,
     loadLyricFilterPreview,
     onSaveLyricFilterPattern,
@@ -97,7 +100,12 @@ export const buildSettingsDialogModel = ({
         theme: themeController.theme,
         bgMode: themeController.bgMode,
         onApplyDefaultTheme: themeController.applyDefaultTheme,
+        onApplyAiTheme: () => themeController.handleBgModeChange('ai'),
+        hasAiTheme: Boolean(themeController.aiTheme),
         hasCustomTheme: themeController.hasCustomTheme,
+        isGeneratingTheme: themeController.isGeneratingTheme,
+        hasCurrentSong: Boolean(currentSong),
+        onGenerateSongTheme: () => themeController.generateAITheme(currentLyrics, currentSong ?? null, { source: 'manual' }),
         themeParkInitialTheme,
         isCustomThemePreferred: themeController.isCustomThemePreferred,
         songThemeAutoSwitchEnabled: themeController.songThemeAutoSwitchEnabled,
