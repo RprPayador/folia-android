@@ -71,11 +71,9 @@ function LatticeHeading({
         <motion.article
             className={`lattice-heading ${section.heading ? '' : 'is-untitled'}`}
             // The landing, the fade-up outside the wave and the leaving are a poster's (LatticePoster).
-            initial={reducedMotion || mountsInPlace
+            initial={reducedMotion || mountsInPlace || landing === null
                 ? false
-                : landing === null
-                    ? { ...box, opacity: 0, scale: 0.94 }
-                    : { ...box, y: box.y - ENTRANCE_LIFT, opacity: 0, scale: 0.88 }}
+                : { ...box, y: box.y - ENTRANCE_LIFT, opacity: 0, scale: 0.88 }}
             animate={{ ...box, opacity: 1, scale: 1 }}
             variants={LEAVING}
             custom={() => ({ y: rect.y - ENTRANCE_LIFT, delay: getExitDelay(rect) })}

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { clampWallScale, computeAnchoredZoomCamera, type WallZoomBounds } from '@/components/wall/useWallPointerPan';
+import {
+    clampWallScale,
+    computeAnchoredZoomCamera,
+    computeZoomOutReserveCamera,
+    mergeWallReservedBounds,
+    type WallZoomBounds,
+} from '@/components/wall/useWallPointerPan';
 import { computeWallPanTarget, interpolateWallCamera } from '@/components/wall/useWallCameraPan';
 
 // test/unit/wall/wallPinchZoom.test.ts
@@ -75,5 +81,46 @@ describe('wall camera pan with scale reset', () => {
         const midCenterX = (viewport.width / 2 - mid.x) / mid.scale;
         expect(mid.scale).toBeCloseTo((from.scale + defaultScale) / 2, 6);
         expect(midCenterX).toBeCloseTo((fromCenterX + targetCenterX) / 2, 6);
+    });
+});
+
+describe('wall zoom culling reservation', () => {
+    const viewport = { width: 1480, height: 924 };
+
+    it('projects zoom-out reserve camera outward around the viewport centre and clamps at minScale', () => {
+        const current = { x: -320, y: 140, scale: 1.0 };
+        const centerBefore = {
+            x: (viewport.width / 2 - current.x) / current.scale,
+            y: (viewport.height / 2 - current.y) / current.scale,
+        };
+
+        const reserved = computeZoomOutReserveCamera(current, viewport, ZOOM_BOUNDS);
+        expect(reserved.scale).toBeCloseTo(0.52, 6);
+        expect((viewport.width / 2 - reserved.x) / reserved.scale).toBeCloseTo(centerBefore.x, 6);
+        expect((viewport.height / 2 - reserved.y) / reserved.scale).toBeCloseTo(centerBefore.y, 6);
+
+        const nearMin = { x: 100, y: -60, scale: 0.44 };
+        const clamped = computeZoomOutReserveCamera(nearMin, viewport, ZOOM_BOUNDS);
+        expect(clamped.scale).toBe(ZOOM_BOUNDS.minScale);
+
+        const atMin = { x: 100, y: -60, scale: ZOOM_BOUNDS.minScale };
+        expect(computeZoomOutReserveCamera(atMin, viewport, ZOOM_BOUNDS)).toBe(atMin);
+    });
+
+    it('keeps visible wide-view bounds during zoom-in flights while capping distant pans', () => {
+        // Simulates Locate flying from minScale (0.38) back to defaultScale (0.76) with overlapping centre:
+        // currentArea is 4x destinationArea, so merging keeps all currently visible edge posters mounted.
+        const wideCurrent = { left: -1000, top: -600, right: 2900, bottom: 1830 };
+        const narrowDest = { left: 200, top: 100, right: 2150, bottom: 1315 };
+        expect(mergeWallReservedBounds(wideCurrent, narrowDest, 390, 3)).toBe(wideCurrent);
+
+        // Partially shifted narrow destination (slightly outside wideCurrent right edge) still merges instead of shrinking.
+        const shiftedNarrowDest = { left: 1600, top: 200, right: 3550, bottom: 1415 };
+        const merged = mergeWallReservedBounds(wideCurrent, shiftedNarrowDest, 390, 3);
+        expect(merged).toEqual({ left: -1000, top: -600, right: 3550, bottom: 1830 });
+
+        // Very distant pan (> 3x max(currentArea, destinationArea)) drops the far origin to stay under render cap.
+        const farDest = { left: 12000, top: 8000, right: 13950, bottom: 9215 };
+        expect(mergeWallReservedBounds(wideCurrent, farDest, 390, 3)).toBe(farDest);
     });
 });

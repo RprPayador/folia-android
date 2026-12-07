@@ -28,6 +28,10 @@ const LATCH_MOVE_PX = 4;
 const MIN_PINCH_DISTANCE_PX = 12;
 const PINCH_INERTIA_COOLDOWN_MS = 140;
 const WHEEL_ZOOM_SENSITIVITY = 0.0025;
+// When zooming out continuously, project reserved cull bounds ahead of the live scale so incoming
+// posters mount and rasterize offscreen well before fast pinch-out or wheel-out reveals them.
+const ZOOM_OUT_RESERVE_FACTOR = 0.52;
+const DEFAULT_MAX_RESERVED_VIEWPORTS = 3;
 const INTERACTIVE_CONTROL_SELECTOR = 'button, input, select, textarea, a, [contenteditable="true"], [role="slider"]';
 
 export type WallZoomBounds = {
@@ -39,6 +43,61 @@ export type WallZoomBounds = {
 export const clampWallScale = (scale: number, bounds: WallZoomBounds): number => (
     Math.min(bounds.maxScale, Math.max(bounds.minScale, scale))
 );
+
+/**
+ * Projects a zoom-out camera slightly ahead of `camera.scale` (clamped to `bounds.minScale`) while
+ * keeping the viewport centre fixed, so culling reserves the incoming outer ring before it enters view.
+ */
+export const computeZoomOutReserveCamera = (
+    camera: LatticeCamera,
+    viewport: { width: number; height: number },
+    bounds: WallZoomBounds,
+    lookaheadFactor: number = ZOOM_OUT_RESERVE_FACTOR,
+): LatticeCamera => {
+    const safeScale = camera.scale > 0 ? camera.scale : 1;
+    const reserveScale = clampWallScale(safeScale * lookaheadFactor, bounds);
+    if (reserveScale >= safeScale) return camera;
+    const cx = (viewport.width / 2 - camera.x) / safeScale;
+    const cy = (viewport.height / 2 - camera.y) / safeScale;
+    return {
+        x: viewport.width / 2 - cx * reserveScale,
+        y: viewport.height / 2 - cy * reserveScale,
+        scale: reserveScale,
+    };
+};
+
+/**
+ * Expands `current` cull bounds to cover `destination` unless `destination` already sits within
+ * `safeOverscan`. Caps the union against the larger of `current` and `destination` so zooming in
+ * from a wide view (e.g. Locate from minScale) keeps visible edge posters mounted on frame 0 while
+ * long-distance flights still drop the far origin.
+ */
+export const mergeWallReservedBounds = (
+    current: Bounds,
+    destination: Bounds,
+    safeOverscan: number,
+    maxReservedViewports: number = DEFAULT_MAX_RESERVED_VIEWPORTS,
+): Bounds => {
+    const covered = destination.left >= current.left - safeOverscan
+        && destination.right <= current.right + safeOverscan
+        && destination.top >= current.top - safeOverscan
+        && destination.bottom <= current.bottom + safeOverscan;
+    if (covered) return current;
+
+    const merged: Bounds = {
+        left: Math.min(current.left, destination.left),
+        right: Math.max(current.right, destination.right),
+        top: Math.min(current.top, destination.top),
+        bottom: Math.max(current.bottom, destination.bottom),
+    };
+    const mergedArea = (merged.right - merged.left) * (merged.bottom - merged.top);
+    const currentArea = (current.right - current.left) * (current.bottom - current.top);
+    const destinationArea = (destination.right - destination.left)
+        * (destination.bottom - destination.top);
+    return mergedArea > Math.max(currentArea, destinationArea) * maxReservedViewports
+        ? destination
+        : merged;
+};
 
 /**
  * Computes a camera that zooms from `startCamera` to `targetScale` while keeping the world point
@@ -79,6 +138,8 @@ type WallPointerPanOptions = {
     zoom?: WallZoomBounds | null;
     /** Optional shared live velocity ref so `panTo` can inherit inertia/wheel/drag velocity smoothly. */
     velocityRef?: WallCameraVelocityRef;
+    /** Optional synchronous bounds reservation called ahead of zoom-out so incoming posters mount before entering view. */
+    reserveBounds?: (camera: LatticeCamera) => void;
     /** Optional deferred settle-cull callback invoked after zoom gestures rest. */
     onSettleBounds?: (camera: LatticeCamera) => void;
 };
@@ -117,6 +178,7 @@ export const useWallPointerPan = ({
     viewportRef,
     zoom = null,
     velocityRef,
+    reserveBounds,
     onSettleBounds,
 }: WallPointerPanOptions) => {
     const boundsRef = useRef(bounds);
@@ -165,18 +227,52 @@ export const useWallPointerPan = ({
         if (animationRef.current === inertia.handle) animationRef.current = null;
     }, [animationRef]);
 
+    const reserveZoomOut = useCallback((camera: LatticeCamera) => {
+        const zoomBounds = zoomRef.current;
+        if (!reserveBounds || !zoomBounds) return;
+        const viewport = viewportRef.current;
+        const projected = computeZoomOutReserveCamera(camera, viewport, zoomBounds);
+        reserveBounds(projected);
+        // Optimistically mirror the reserved bounds before React commits so back-to-back events in
+        // the same frame do not re-trigger `applyCamera(..., true)` and narrow the cull window.
+        boundsRef.current = mergeWallReservedBounds(
+            boundsRef.current,
+            getWorldBounds(projected, viewport),
+            Math.max(0, overscan - cullEdgeMargin),
+        );
+    }, [cullEdgeMargin, getWorldBounds, overscan, reserveBounds, viewportRef]);
+
     // Republishing bounds is what triggers a re-cull, so only do it near the edge of what is culled.
     const publishCamera = useCallback((next: LatticeCamera, forceBounds = false) => {
-        const visible = getWorldBounds(next, viewportRef.current);
+        const prevScale = cameraRef.current.scale;
+        const zoomBounds = zoomRef.current;
+        const zoomingOut = Boolean(zoomBounds) && next.scale < prevScale - 1e-5;
+        const viewport = viewportRef.current;
         const culled = boundsRef.current;
         const padding = Math.max(0, overscan - cullEdgeMargin);
+        if (zoomingOut && reserveBounds && zoomBounds) {
+            // During zoom-out all four edges expand simultaneously: test the lookahead footprint
+            // against the current cull box so incoming posters mount & rasterize offscreen early.
+            const projected = getWorldBounds(computeZoomOutReserveCamera(next, viewport, zoomBounds), viewport);
+            const needsReserve = forceBounds
+                || projected.left < culled.left - padding
+                || projected.right > culled.right + padding
+                || projected.top < culled.top - padding
+                || projected.bottom > culled.bottom + padding;
+            if (needsReserve) {
+                reserveZoomOut(next);
+            }
+            applyCamera(next, false);
+            return;
+        }
+        const visible = getWorldBounds(next, viewport);
         const nearCullEdge = forceBounds
             || visible.left < culled.left - padding
             || visible.right > culled.right + padding
             || visible.top < culled.top - padding
             || visible.bottom > culled.bottom + padding;
         applyCamera(next, nearCullEdge);
-    }, [applyCamera, cullEdgeMargin, getWorldBounds, overscan, viewportRef]);
+    }, [applyCamera, cameraRef, cullEdgeMargin, getWorldBounds, overscan, reserveBounds, reserveZoomOut, viewportRef]);
 
     const updateCamera = useCallback((x: number, y: number) => {
         publishCamera({ ...cameraRef.current, x, y });
@@ -627,13 +723,21 @@ export const useWallPointerPan = ({
                     stopWheel();
                     stopWheelZoom(false);
                     const targetScale = clampWallScale(safeFromScale * factor, zoomBounds);
+                    const worldPoint = {
+                        x: (anchor.x - from.x) / safeFromScale,
+                        y: (anchor.y - from.y) / safeFromScale,
+                    };
+                    if (targetScale < safeFromScale - 1e-5) {
+                        reserveZoomOut({
+                            x: anchor.x - worldPoint.x * targetScale,
+                            y: anchor.y - worldPoint.y * targetScale,
+                            scale: targetScale,
+                        });
+                    }
                     const next = {
                         targetLogScale: Math.log(targetScale),
                         anchor,
-                        worldPoint: {
-                            x: (anchor.x - from.x) / safeFromScale,
-                            y: (anchor.y - from.y) / safeFromScale,
-                        },
+                        worldPoint,
                         frame: null as number | null,
                         lastTime: null as number | null,
                         handle: {
@@ -671,6 +775,13 @@ export const useWallPointerPan = ({
                         x: (anchor.x - from.x) / safeFromScale,
                         y: (anchor.y - from.y) / safeFromScale,
                     };
+                }
+                if (nextTargetScale < safeFromScale - 1e-5) {
+                    reserveZoomOut({
+                        x: wz.anchor.x - wz.worldPoint.x * nextTargetScale,
+                        y: wz.anchor.y - wz.worldPoint.y * nextTargetScale,
+                        scale: nextTargetScale,
+                    });
                 }
                 if (wz.frame === null) {
                     wz.lastTime = null;
@@ -760,7 +871,7 @@ export const useWallPointerPan = ({
             stopWheel();
             stopWheelZoom(true);
         };
-    }, [animationRef, applyCamera, cameraRef, containerRef, interrupt, onSettleBounds, publishCamera, reducedMotion, stopInertia, stopPan, updateCamera, viewportRef, writeVelocity]);
+    }, [animationRef, applyCamera, cameraRef, containerRef, interrupt, onSettleBounds, publishCamera, reducedMotion, reserveZoomOut, stopInertia, stopPan, updateCamera, viewportRef, writeVelocity]);
 
     return { didDragRef, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onClickCapture };
 };

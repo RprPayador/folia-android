@@ -12,7 +12,10 @@ import { createExploreLayout } from './exploreLayout';
 import { useWallCameraPan, type LatticeCamera } from '../../wall/useWallCameraPan';
 import { useLatticePosterSelection } from './useLatticePosterSelection';
 import { useWallKeyboardFocus } from './useWallKeyboardFocus';
-import { useWallPointerPan } from '../../wall/useWallPointerPan';
+import {
+    mergeWallReservedBounds,
+    useWallPointerPan,
+} from '../../wall/useWallPointerPan';
 import { formatWorldTransform } from '../../wall/wallView';
 import type { LatticeTile } from './latticeModel';
 import LatticePoster from './LatticePoster';
@@ -274,32 +277,14 @@ export default function PosterWall({
         };
     }, [applyCamera, cancelSettleBounds]);
 
-    // Widens the culled region to cover a pan's destination the moment it starts. Held arrow
-    // keys interrupt each pan before it settles, so bounds cannot wait for the animation to end.
+    // Widens the culled region to cover a pan or zoom-out destination the moment it starts. Held
+    // arrow keys interrupt each pan before it settles, so bounds cannot wait for the animation to end.
     const reserveBounds = useCallback((camera: LatticeCamera) => {
         cancelSettleBounds();
+        boundsDirtyRef.current = false;
         const destination = getWorldBounds(camera, viewportRef.current);
         const safeOverscan = OVERSCAN - CULL_EDGE_MARGIN;
-        setBounds(current => {
-            const covered = destination.left >= current.left - safeOverscan
-                && destination.right <= current.right + safeOverscan
-                && destination.top >= current.top - safeOverscan
-                && destination.bottom <= current.bottom + safeOverscan;
-            if (covered) return current;
-
-            const merged = {
-                left: Math.min(current.left, destination.left),
-                right: Math.max(current.right, destination.right),
-                top: Math.min(current.top, destination.top),
-                bottom: Math.max(current.bottom, destination.bottom),
-            };
-            // A long flight would otherwise reserve more than the render cap can fill, which
-            // empties the far end; past that point only the destination is worth keeping.
-            const mergedArea = (merged.right - merged.left) * (merged.bottom - merged.top);
-            const destinationArea = (destination.right - destination.left)
-                * (destination.bottom - destination.top);
-            return mergedArea > destinationArea * MAX_RESERVED_VIEWPORTS ? destination : merged;
-        });
+        setBounds(current => mergeWallReservedBounds(current, destination, safeOverscan, MAX_RESERVED_VIEWPORTS));
     }, [cancelSettleBounds]);
 
     const { panTo, stopPan, animationRef } = useWallCameraPan({
@@ -392,6 +377,7 @@ export default function PosterWall({
         viewportRef,
         zoom: WALL_ZOOM_BOUNDS,
         velocityRef: cameraVelocityRef,
+        reserveBounds,
         onSettleBounds: settleBounds,
     });
 
