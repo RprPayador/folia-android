@@ -52,13 +52,22 @@ const hashAssetKey = async (key: string): Promise<string> => {
   return (hash >>> 0).toString(16).padStart(8, '0');
 };
 
+// Cache the OPFS cover directory lookup so repeated cover-cache misses during song switches skip
+// asynchronous storage directory traversal and SHA-256 hashing. Invalidated on write and clear.
+let opfsCoverDirCache: 'unknown' | 'missing' | FileSystemDirectoryHandle = 'unknown';
+
 const getOpfsCoverDirectory = async (create: boolean): Promise<FileSystemDirectoryHandle | null> => {
   if (!hasOpfs()) return null;
+  if (!create && opfsCoverDirCache === 'missing') return null;
+  if (opfsCoverDirCache !== 'unknown' && opfsCoverDirCache !== 'missing') return opfsCoverDirCache;
   try {
     const root = await navigator.storage.getDirectory();
     const cacheRoot = await root.getDirectoryHandle(OPFS_ROOT_DIRECTORY, { create });
-    return await cacheRoot.getDirectoryHandle(OPFS_COVER_DIRECTORY, { create });
+    const dir = await cacheRoot.getDirectoryHandle(OPFS_COVER_DIRECTORY, { create });
+    opfsCoverDirCache = dir;
+    return dir;
   } catch {
+    if (!create) opfsCoverDirCache = 'missing';
     return null;
   }
 };
@@ -158,6 +167,7 @@ export const getCoverAssetUsage = async (): Promise<number> => {
 };
 
 export const clearCoverAssets = async (): Promise<void> => {
+  opfsCoverDirCache = 'missing';
   if (hasElectronCoverBridge() && typeof window.electron?.clearCoverCache === 'function') {
     await window.electron.clearCoverCache();
     return;

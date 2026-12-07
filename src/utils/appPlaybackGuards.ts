@@ -106,12 +106,15 @@ export const replacePlaybackSongInQueue = (
 ): SongResult[] => {
     const replacementKey = getPlaybackSongKey(replacement);
     let replaced = false;
-    const nextQueue = queue.map(song => {
-        if (getPlaybackSongKey(song) !== replacementKey) return song;
+    let changed = false;
+    for (let i = 0; i < queue.length; i += 1) {
+        if (getPlaybackSongKey(queue[i]) !== replacementKey) continue;
         replaced = true;
-        return replacement;
-    });
-    return replaced ? nextQueue : [replacement, ...nextQueue];
+        if (queue[i] !== replacement) changed = true;
+    }
+    if (replaced && !changed) return queue;
+    if (!replaced) return [replacement, ...queue];
+    return queue.map(song => (getPlaybackSongKey(song) === replacementKey ? replacement : song));
 };
 
 // Like replacePlaybackSongInQueue, but a song the queue does not hold is not put in front of it: null then.
@@ -123,12 +126,15 @@ export const replacePlaybackSongWhereQueued = (
 ): SongResult[] | null => {
     const replacementKey = getPlaybackSongKey(replacement);
     let replaced = false;
-    const nextQueue = queue.map(song => {
-        if (getPlaybackSongKey(song) !== replacementKey) return song;
+    let changed = false;
+    for (let i = 0; i < queue.length; i += 1) {
+        if (getPlaybackSongKey(queue[i]) !== replacementKey) continue;
         replaced = true;
-        return replacement;
-    });
-    return replaced ? nextQueue : null;
+        if (queue[i] !== replacement) changed = true;
+    }
+    if (!replaced) return null;
+    if (!changed) return queue;
+    return queue.map(song => (getPlaybackSongKey(song) === replacementKey ? replacement : song));
 };
 
 // The same songs in the same order, by playback key (equal copies of the entries count as the same).

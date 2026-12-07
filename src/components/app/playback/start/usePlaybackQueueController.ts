@@ -421,8 +421,9 @@ export function usePlaybackQueueController({
     }, [pendingUnavailableSkipIntervalRef, pendingUnavailableSkipTimerRef]);
 
     // Keeps unavailable provider entries in the queue so they can be retried after configuration changes.
+    // Returns the array directly without cloning so unchanged queue references stay stable for memoized views.
     const getPlayableOnlineQueue = useCallback((queue: SongResult[]) => {
-        return [...queue];
+        return queue;
     }, []);
 
     const getNextPlayableQueueSong = useCallback((queue: SongResult[], song: SongResult, isFm: boolean) => {
@@ -950,8 +951,10 @@ export function usePlaybackQueueController({
                 await beginExternalPlayback(song, options.startAtSec ?? 0);
             } else {
                 // Where the platform could not be reached the load asks again by itself while this play is
-                // wanted, and says so.
+                // wanted, and says so. When `hasCachedSongAudio` already confirmed no cached blob exists,
+                // skip repeating the media-cache IndexedDB lookups inside `loadOnlineSongAudio`.
                 preloadedOnlineAudioResult = await loadOnlineSongAudio(song, audioQuality, prefetched, {
+                    ...(hasCachedAudioBlob === false ? { bypassMediaCache: true } : null),
                     retry: {
                         isCurrent: isLatestPlaybackRequest,
                         onRetrying: shown => {
@@ -1095,20 +1098,48 @@ export function usePlaybackQueueController({
             setAudioSrc(audioResult.audioSrc);
         }
 
+        // Start prefetching adjacent songs as soon as initial lyrics report done instead of waiting
+        // behind background auto-matching, with a fallback call after theme restore if `onDone` was
+        // skipped by an error or stub.
+        let didSchedulePrefetch = false;
+        const schedulePrefetch = () => {
+            if (didSchedulePrefetch || askedSongKeyRef.current !== songKey || startOfAskedSong() !== askedStart) return;
+            didSchedulePrefetch = true;
+            // Asked again after the waits above: after a whole-queue write during them, the songs fetched ahead
+            // are those around this one in the new queue.
+            if (queueRewritten()) {
+                const live = usePlaybackStore.getState().playQueue;
+                if (live.length > 0) {
+                    prefetchNearbySongs(resolvedSong, live, audioQuality, userId);
+                }
+            } else if (newQueue.length > 0) {
+                // The queue was reordered in place during the waits (a finished shuffle round reshuffled the
+                // moment this song became current, a drag): the same songs, so fetch ahead in the order they
+                // are now in, or this would undo the prefetch that reorder started.
+                const landed = ownQueue();
+                const live = usePlaybackStore.getState().playQueue;
+                prefetchNearbySongs(resolvedSong, isSameSongsReordered(live, landed) ? live : landed, audioQuality, userId);
+            }
+        };
+
         try {
             await loadOnlineSongLyrics(song, prefetched, userId, {
+                initialOnlineLyricsState: onlineLyricsState,
                 isCurrent: () => askedSongKeyRef.current === songKey,
                 onLyrics: resolvedLyrics => setLyrics(resolvedLyrics),
                 onPureMusicChange: isPureMusic => {
                     setCurrentSong(prev => {
                         if (!prev || !isSamePlaybackSong(prev, song)) return prev;
+                        if (Boolean(prev.isPureMusic) === Boolean(isPureMusic)) return prev;
                         return { ...prev, isPureMusic };
                     });
                 },
                 onStateChange: state => {
                     setCurrentSong(prev => {
                         if (!prev || !isSamePlaybackSong(prev, song)) return prev;
-                        return { ...prev, onlineLyricsState: state ?? undefined };
+                        const nextState = state ?? undefined;
+                        if (prev.onlineLyricsState === nextState) return prev;
+                        return { ...prev, onlineLyricsState: nextState };
                     });
                 },
                 onAutoMatchError: () => failStatusLoading(loadingMessage, t('status.bestLyricsMatchFailed')),
@@ -1120,6 +1151,7 @@ export function usePlaybackQueueController({
                 onDone: () => {
                     setIsLyricsLoading(false);
                     completeStatusLoading(loadingMessage, t('status.loadingComplete'));
+                    schedulePrefetch();
                 },
             });
             if (askedSongKeyRef.current !== songKey || startOfAskedSong() !== askedStart) cancelStatusLoading(loadingMessage);
@@ -1141,21 +1173,7 @@ export function usePlaybackQueueController({
             console.warn('Theme load error', error);
         }
 
-        // Asked again after the waits above: after a whole-queue write during them, the songs fetched ahead
-        // are those around this one in the new queue.
-        if (queueRewritten()) {
-            const live = usePlaybackStore.getState().playQueue;
-            if (live.length > 0) {
-                prefetchNearbySongs(resolvedSong, live, audioQuality, userId);
-            }
-        } else if (newQueue.length > 0) {
-            // The queue was reordered in place during the waits (a finished shuffle round reshuffled the
-            // moment this song became current, a drag): the same songs, so fetch ahead in the order they
-            // are now in, or this would undo the prefetch that reorder started.
-            const landed = ownQueue();
-            const live = usePlaybackStore.getState().playQueue;
-            prefetchNearbySongs(resolvedSong, isSameSongsReordered(live, landed) ? live : landed, audioQuality, userId);
-        }
+        schedulePrefetch();
     }, [
         audioQuality,
         audioRef,

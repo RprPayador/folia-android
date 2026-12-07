@@ -119,9 +119,9 @@ export async function loadOnlineSongAudioSource(
         return played;
     };
 
-    const fromCopy = await playCopy(await readCopy(level));
-    if (fromCopy) return fromCopy;
-
+    // A valid prefetched URL already proved no media-cache copy existed at this level (and
+    // `onAudioCached` in prefetchService upgrades the entry to 'CACHED_IN_DB' as soon as bytes are
+    // saved), so returning it immediately skips three serial IndexedDB lookups on every prefetched skip.
     if (prefetched?.audioUrl && prefetched.audioUrl !== 'CACHED_IN_DB' && isUrlValid(prefetched.audioUrlFetchedAt)) {
         return {
             kind: 'ok',
@@ -130,6 +130,9 @@ export async function loadOnlineSongAudioSource(
             preview: omni.isPreviewAudioSource(prefetched.audioUrl),
         };
     }
+
+    const fromCopy = await playCopy(await readCopy(level));
+    if (fromCopy) return fromCopy;
 
     // No address: what went wrong is logged, also where a copy of another level then plays.
     const unavailable = async (failure: OnlineFailure, error?: unknown) => {
@@ -184,9 +187,20 @@ export async function loadOnlineSongAudioSource(
 export const applyOnlineAudioSourceMetadata = (
     song: SongResult,
     replayGain?: ReplayGainInfo,
-): SongResult => replayGain
-    ? { ...song, replayGain: { ...song.replayGain, ...replayGain } }
-    : song;
+): SongResult => {
+    if (!replayGain) return song;
+    const existing = song.replayGain;
+    if (
+        existing
+        && (replayGain.trackGain === undefined || existing.trackGain === replayGain.trackGain)
+        && (replayGain.trackPeak === undefined || existing.trackPeak === replayGain.trackPeak)
+        && (replayGain.albumGain === undefined || existing.albumGain === replayGain.albumGain)
+        && (replayGain.albumPeak === undefined || existing.albumPeak === replayGain.albumPeak)
+    ) {
+        return song;
+    }
+    return { ...song, replayGain: { ...existing, ...replayGain } };
+};
 
 export async function loadOnlineSongLyrics(
     song: SongResult,
@@ -200,9 +214,11 @@ export async function loadOnlineSongLyrics(
         onAutoMatchStart?: () => void;
         onAutoMatchError?: () => void;
         onDone: () => void;
+        /** Already-loaded lyrics state from the caller, avoiding a duplicate IndexedDB round-trip. */
+        initialOnlineLyricsState?: OnlineLyricsState | null;
     }
 ): Promise<void> {
-    const { isCurrent, onLyrics, onPureMusicChange, onStateChange, onAutoMatchStart, onAutoMatchError, onDone } = callbacks;
+    const { isCurrent, onLyrics, onPureMusicChange, onStateChange, onAutoMatchStart, onAutoMatchError, onDone, initialOnlineLyricsState } = callbacks;
     // An item of a kind with no lyrics (a video, say: plan §4.4) is never asked for any, nor matched.
     const itemLyrics = itemTraits(song).lyrics;
     if (itemLyrics === 'none') {
@@ -214,20 +230,28 @@ export async function loadOnlineSongLyrics(
     // `own`: only its source's own lyrics; another source's are never matched in for it.
     const mayMatchOthers = itemLyrics === 'match';
     const lyricCacheKey = getSongResourceCacheKey('lyric', song);
-    const onlineLyricsState = await loadOnlineLyricsState(song);
-  const initialSettingsLyricSettings = useLyricSettingsStore.getState();
+    const hasPreloadedState = initialOnlineLyricsState !== undefined;
+    const onlineLyricsState = hasPreloadedState ? initialOnlineLyricsState : await loadOnlineLyricsState(song);
+    const initialSettingsLyricSettings = useLyricSettingsStore.getState();
 
     if (!isCurrent()) return;
-    onStateChange?.(onlineLyricsState);
+    if (!hasPreloadedState) {
+        onStateChange?.(onlineLyricsState);
+    }
 
-    // With the best-lyric search on, the cached entry is not what plays (only an imported or chosen lyric is, and the
-    // reader leaves the entry alone under those): the lyrics are fetched below and written over it, so an entry saved
-    // before chorus origins is not fetched a second time here, ahead of the audio.
-    const cachedLyrics = await readCachedPlaybackLyrics(song, { refresh: !initialSettingsLyricSettings.autoUseBestLyric });
-    if (!isCurrent()) return;
-    const preferredCachedLyrics = resolveOnlineLyrics(onlineLyricsState, cachedLyrics);
     const hasAuthoritativeLyricsSelection = onlineLyricsState?.lyricsSource === 'imported'
         || Boolean(onlineLyricsState?.hasOnlineOverride);
+    // Only read the cached playback lyric row when its value can actually win: authoritative
+    // selections resolve directly from `onlineLyricsState`, and with best-lyric search enabled on a
+    // non-authoritative track the cached row is never used.
+    let preferredCachedLyrics = hasAuthoritativeLyricsSelection
+        ? resolveOnlineLyrics(onlineLyricsState, null)
+        : null;
+    if (!preferredCachedLyrics && (hasAuthoritativeLyricsSelection || !initialSettingsLyricSettings.autoUseBestLyric)) {
+        const cachedLyrics = await readCachedPlaybackLyrics(song, { refresh: !initialSettingsLyricSettings.autoUseBestLyric });
+        if (!isCurrent()) return;
+        preferredCachedLyrics = resolveOnlineLyrics(onlineLyricsState, cachedLyrics);
+    }
     // A platform whose own word timing is kept as it is (`prefersOwnWordByWord`) is not searched
     // for another source when it is also the preferred one: the automatic pick would replace the
     // timing the song actually has. Any other preferred source is still asked (issue #1127).

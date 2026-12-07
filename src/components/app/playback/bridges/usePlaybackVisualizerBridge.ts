@@ -31,6 +31,7 @@ import { getExternalPosition, isExternalPlaybackSounding } from '../../../../ser
  * where frames stop.
  */
 const HELD_TICK_MS = 250;
+const EMPTY_SPECTRUM = new Uint8Array(0);
 
 type UsePlaybackVisualizerBridgeParams = {
 
@@ -226,7 +227,55 @@ export function usePlaybackVisualizerBridge({
         };
     }, [audioRef, getDisplayElement, lyricClipStartSec]);
 
+    const spectrumBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+    const loopStateRef = useRef({
+        activePlaybackContext,
+        duration,
+        effectiveLoopMode,
+        incomingLyrics,
+        isExternalActive,
+        isExternalRouteActive,
+        isHifiActive,
+        isNowPlayingStageActive,
+        isPlayerCapStageActive,
+        lyrics,
+        playerState,
+        stageActiveEntryKind,
+        stageLyricsSession,
+    });
+    loopStateRef.current = {
+        activePlaybackContext,
+        duration,
+        effectiveLoopMode,
+        incomingLyrics,
+        isExternalActive,
+        isExternalRouteActive,
+        isHifiActive,
+        isNowPlayingStageActive,
+        isPlayerCapStageActive,
+        lyrics,
+        playerState,
+        stageActiveEntryKind,
+        stageLyricsSession,
+    };
+
     const updateLoop = useCallback(() => {
+        const {
+            activePlaybackContext: currentPlaybackContext,
+            duration: currentDuration,
+            effectiveLoopMode: currentLoopMode,
+            incomingLyrics: currentIncomingLyrics,
+            isExternalActive: currentExternalActive,
+            isExternalRouteActive: currentExternalRouteActive,
+            isHifiActive: currentHifiActive,
+            isNowPlayingStageActive: currentNowPlayingStageActive,
+            isPlayerCapStageActive: currentPlayerCapStageActive,
+            lyrics: currentLyrics,
+            playerState: currentPlayerState,
+            stageActiveEntryKind: currentStageActiveEntryKind,
+            stageLyricsSession: currentStageLyricsSession,
+        } = loopStateRef.current;
+
         // 后台节流 holds the lyric animation while the window is minimised or hidden: the clocks below
         // keep running, while the lyric read-head, the line and the audio bands stay where they are
         // until the window is back on screen (the pass that lets go catches them up).
@@ -246,7 +295,7 @@ export function usePlaybackVisualizerBridge({
         // the track it is finishing, so that clock and picture never describe different songs.
         const audioElement = getDisplayElement?.() ?? audioRef.current;
         // Never on the HiFi route, so the spectrum keeps the idle breath there: there is no analyser on mpv's output.
-        const isActuallyPlaying = !isHifiActive && !isExternalActive && Boolean(audioElement && !audioElement.paused && !audioElement.ended);
+        const isActuallyPlaying = !currentHifiActive && !currentExternalActive && Boolean(audioElement && !audioElement.paused && !audioElement.ended);
         // Mid-handover a deck can be loading while the other one is still sounding. The analyser
         // is downstream of both, so it has real signal: dropping to the idle breath here would put
         // a visible stutter at exactly the moment meant to be seamless.
@@ -256,7 +305,10 @@ export function usePlaybackVisualizerBridge({
             // The bands keep their last values: nothing draws from them while held.
         } else if (hasAudibleSignal && analyserRef.current) {
             const bufferLength = analyserRef.current.frequencyBinCount;
-            const dataArray = new Uint8Array(bufferLength);
+            if (!spectrumBufferRef.current || spectrumBufferRef.current.length !== bufferLength) {
+                spectrumBufferRef.current = new Uint8Array(bufferLength);
+            }
+            const dataArray = spectrumBufferRef.current;
             analyserRef.current.getByteFrequencyData(dataArray);
             audioBands.spectrum?.set(dataArray);
 
@@ -297,13 +349,15 @@ export function usePlaybackVisualizerBridge({
             audioBands.mid.set(breath);
             audioBands.vocal.set(breath);
             audioBands.treble.set(breath);
-            audioBands.spectrum?.set(new Uint8Array(0));
+            if (audioBands.spectrum && audioBands.spectrum.get().length !== 0) {
+                audioBands.spectrum.set(EMPTY_SPECTRUM);
+            }
         }
 
-        if (isExternalRouteActive) {
+        if (currentExternalRouteActive) {
             // A frame can retain the outgoing render while the companion already owns a new clock.
             // Freeze until announcement and the lyrics render agree, rather than rewinding the old song.
-            if (!isExternalPlaybackSounding() || lyrics !== selectDisplayLyrics(usePlaybackStore.getState())) return;
+            if (!isExternalPlaybackSounding() || currentLyrics !== selectDisplayLyrics(usePlaybackStore.getState())) return;
             // As with mpv: every frame, paused or not (the player's clock stands still while it is
             // paused, and a seek moves it). The end is the player's own report, not this clock.
             const time = getExternalPosition();
@@ -312,10 +366,10 @@ export function usePlaybackVisualizerBridge({
             const effectiveLyricTime = time - displayOffsetMsRef.current / 1000;
             showLyricTime(effectiveLyricTime);
 
-            if (lyrics) {
-                showLine(findLatestActiveLineIndex(lyrics.lines, effectiveLyricTime));
+            if (currentLyrics) {
+                showLine(findLatestActiveLineIndex(currentLyrics.lines, effectiveLyricTime));
             }
-        } else if (isHifiActive) {
+        } else if (currentHifiActive) {
             // Every frame, paused or not: the clock stands still while mpv is paused, and a seek while
             // paused moves it. No end handling here - mpv reports the end itself.
             const time = getHifiPosition();
@@ -324,8 +378,8 @@ export function usePlaybackVisualizerBridge({
             const effectiveLyricTime = time - displayOffsetMsRef.current / 1000;
             showLyricTime(effectiveLyricTime);
 
-            if (lyrics) {
-                showLine(findLatestActiveLineIndex(lyrics.lines, effectiveLyricTime));
+            if (currentLyrics) {
+                showLine(findLatestActiveLineIndex(currentLyrics.lines, effectiveLyricTime));
             }
         } else if (isActuallyPlaying && audioElement) {
             const time = audioElement.currentTime;
@@ -334,59 +388,59 @@ export function usePlaybackVisualizerBridge({
             const effectiveLyricTime = time + lyricClipStartSec(audioElement) - displayOffsetMsRef.current / 1000;
             showLyricTime(effectiveLyricTime);
 
-            if (lyrics) {
-                showLine(findLatestActiveLineIndex(lyrics.lines, effectiveLyricTime));
+            if (currentLyrics) {
+                showLine(findLatestActiveLineIndex(currentLyrics.lines, effectiveLyricTime));
             }
-        } else if (isNowPlayingStageActive) {
+        } else if (currentNowPlayingStageActive) {
             const nextTime = getNowPlayingDisplayTime();
-            const hasReachedEnd = playerState === PlayerState.PLAYING && duration > 0 && nextTime >= duration;
+            const hasReachedEnd = currentPlayerState === PlayerState.PLAYING && currentDuration > 0 && nextTime >= currentDuration;
 
             currentTime.set(nextTime);
 
             const effectiveLyricTime = nextTime - displayOffsetMsRef.current / 1000;
             showLyricTime(effectiveLyricTime);
-            showLine(lyrics ? findLatestActiveLineIndex(lyrics.lines, effectiveLyricTime) : -1);
+            showLine(currentLyrics ? findLatestActiveLineIndex(currentLyrics.lines, effectiveLyricTime) : -1);
 
             if (hasReachedEnd) {
-                if (effectiveLoopMode === 'one' || effectiveLoopMode === 'all') {
-                    syncNowPlayingClock(0, duration, false);
+                if (currentLoopMode === 'one' || currentLoopMode === 'all') {
+                    syncNowPlayingClock(0, currentDuration, false);
                     currentTime.set(0);
-                    if (lyrics) {
-                        showLine(findLatestActiveLineIndex(lyrics.lines, 0));
+                    if (currentLyrics) {
+                        showLine(findLatestActiveLineIndex(currentLyrics.lines, 0));
                     }
                 } else {
-                    syncNowPlayingClock(duration, duration, true);
+                    syncNowPlayingClock(currentDuration, currentDuration, true);
                     setPlayerState(PlayerState.PAUSED);
                 }
             }
-        } else if (isPlayerCapStageActive) {
+        } else if (currentPlayerCapStageActive) {
             // PlayerCap: clock extrapolated from progress×duration; a passive source, looping/ending is driven by the external player, so no end/loop handling here.
             const nextTime = getPlayerCapDisplayTime();
             currentTime.set(nextTime);
 
             const effectiveLyricTime = nextTime - displayOffsetMsRef.current / 1000;
             showLyricTime(effectiveLyricTime);
-            showLine(lyrics ? findLatestActiveLineIndex(lyrics.lines, effectiveLyricTime) : -1);
-        } else if (activePlaybackContext === 'stage' && stageActiveEntryKind === 'lyrics' && stageLyricsSession) {
+            showLine(currentLyrics ? findLatestActiveLineIndex(currentLyrics.lines, effectiveLyricTime) : -1);
+        } else if (currentPlaybackContext === 'stage' && currentStageActiveEntryKind === 'lyrics' && currentStageLyricsSession) {
             // A session without lyrics (an external player's track whose lyrics are not found) still keeps time.
             const nextTime = getSyntheticStageLyricsTime();
             const clock = stageLyricsClockRef.current;
-            const hasReachedEnd = playerState === PlayerState.PLAYING && nextTime >= clock.endTimeSec;
+            const hasReachedEnd = currentPlayerState === PlayerState.PLAYING && nextTime >= clock.endTimeSec;
 
             currentTime.set(nextTime);
 
             // The pushed session's lyrics are timed on its own clock: no song offset is taken off, as the line
             // below takes none. Without this the visualizers' read-head stood at the start while the line moved (#1325).
             showLyricTime(nextTime);
-            showLine(lyrics ? findLatestActiveLineIndex(lyrics.lines, nextTime) : -1);
+            showLine(currentLyrics ? findLatestActiveLineIndex(currentLyrics.lines, nextTime) : -1);
 
             if (hasReachedEnd) {
                 // An external player's clock is its own to restart: the loop mode does not replay it here.
-                if (!stageLyricsSession.clock && (effectiveLoopMode === 'one' || effectiveLoopMode === 'all')) {
+                if (!currentStageLyricsSession.clock && (currentLoopMode === 'one' || currentLoopMode === 'all')) {
                     syncStageLyricsClock(clock.startTimeSec, clock.endTimeSec, PlayerState.PLAYING, clock.startTimeSec);
                     currentTime.set(clock.startTimeSec);
                     showLyricTime(clock.startTimeSec);
-                    showLine(lyrics ? findLatestActiveLineIndex(lyrics.lines, clock.startTimeSec) : -1);
+                    showLine(currentLyrics ? findLatestActiveLineIndex(currentLyrics.lines, clock.startTimeSec) : -1);
                 } else {
                     syncStageLyricsClock(clock.endTimeSec, clock.endTimeSec, PlayerState.PAUSED, clock.startTimeSec);
                     setPlayerState(PlayerState.PAUSED);
@@ -407,7 +461,7 @@ export function usePlaybackVisualizerBridge({
             const incomingClock = readIncomingLyricClock(
                 incomingElement.currentTime + lyricClipStartSec(incomingElement),
                 incomingOffsetMsRef.current,
-                incomingLyrics?.lines,
+                currentIncomingLyrics?.lines,
             );
             handoffLyricCurrentTime.set(incomingClock.lyricTimeSec);
             if (incomingClock.lineIndex !== handoffLineIndexRef.current) {
@@ -416,36 +470,17 @@ export function usePlaybackVisualizerBridge({
             }
         }
     }, [
-        activePlaybackContext,
         analyserRef,
-        audioBands,
-        audioPower,
         audioRef,
-        currentTime,
-        duration,
-        effectiveLoopMode,
+        getDisplayElement,
         getNowPlayingDisplayTime,
         getPlayerCapDisplayTime,
         getSyntheticStageLyricsTime,
-        isNowPlayingStageActive,
-        isPlayerCapStageActive,
-        lyrics,
-        incomingLyrics,
-        playerState,
-        setCurrentLineIndex,
-        setPlayerState,
-        stageActiveEntryKind,
+        isTransitionAudible,
+        lyricClipStartSec,
         stageLyricsClockRef,
-        stageLyricsSession,
         syncNowPlayingClock,
         syncStageLyricsClock,
-        lyricCurrentTime,
-        lyricClipStartSec,
-        isTransitionAudible,
-        getDisplayElement,
-        isHifiActive,
-        isExternalActive,
-        isExternalRouteActive,
     ]);
 
     // Every frame normally; while 后台节流 holds the lyrics, a slow timer that keeps only the clocks. The

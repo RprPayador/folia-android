@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SongResult } from '@/types';
 import { OnlineProviderError } from '@/types/onlineMusic';
+import { notifyAudioCached } from '@/services/audioCache';
+import { getSongResourceCacheKey } from '@/services/onlineMusic/resourceKeys';
 import { clearPrefetchRuntime, getPrefetchWindowKey, getPrefetchedData, resolvePrefetchAudioUrl, shouldRefreshPrefetchAfterQueueEdit, updatePrefetchedAudioUrl } from '@/services/prefetchService';
 
 // test/unit/prefetchService.test.ts
@@ -71,6 +73,16 @@ describe('prefetched online ReplayGain metadata', () => {
         expect(getPrefetchedData(song, 'lossless')).toMatchObject({
             audioUrl: null,
             replayGain: undefined,
+        });
+    });
+
+    it('promotes a prefetched URL entry to CACHED_IN_DB once bytes land in the media cache', () => {
+        updatePrefetchedAudioUrl(song, 'https://audio.test/song.flac', 'high', { trackGain: -7.1 });
+        notifyAudioCached(getSongResourceCacheKey('audio', song));
+
+        expect(getPrefetchedData(song, 'high')).toMatchObject({
+            audioUrl: 'CACHED_IN_DB',
+            audioUrlQuality: null,
         });
     });
 });
