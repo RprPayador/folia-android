@@ -30,6 +30,14 @@ interface UseVisualizerRuntimeOptions {
     getLineEndTime?: (line: Line) => number;
 }
 
+interface VisualizerRuntimeState {
+    currentTimeValue: number;
+    activeLine: Line | null;
+    recentCompletedLine: Line | null;
+    upcomingLine: Line | null;
+    nextLines: Line[];
+}
+
 // This only matters when there is no active line.
 // It is mainly here so subtitle overlays can keep showing the last translation during small gaps.
 export const getRecentCompletedLine = ({
@@ -139,9 +147,9 @@ export const useVisualizerRuntime = ({
     currentLineIndex,
     lines,
     getLineEndTime,
-}: UseVisualizerRuntimeOptions) => {
+}: UseVisualizerRuntimeOptions): VisualizerRuntimeState => {
     const currentTimeValue = currentTime.get();
-    const activeLine = lines[currentLineIndex] ?? null;
+    const activeLine: Line | null = lines[currentLineIndex] ?? null;
 
     const recentCompletedLine = useMemo(() => getRecentCompletedLine({
         lines,

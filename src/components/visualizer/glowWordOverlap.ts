@@ -7,8 +7,7 @@ import { GLOW_WORD_ACTIVE_SCALE } from './glowWordVariants';
 /** The line box of a GlowWord, in em. GlowWord.tsx sets it; the overlap math needs the same value. */
 export const GLOW_WORD_LINE_HEIGHT = 1.22;
 
-/** Glyphs fill about one em of the line box: what a word draws, rather than the box it sits in. */
-const GLYPH_HEIGHT_EM = 1;
+/** Glyphs fill about one em of the line box, but the transform scales the whole 1.22em box. */
 
 /** Angles sampled along the passed state's slow turn, whose widest point can lie between its ends. */
 const PASSED_TURN_SAMPLES = 8;
@@ -64,7 +63,8 @@ const reachAt = (width: number, glyphHeight: number, scale: number, rotateDeg: n
  * and font size in any one unit; the result is in that unit too.
  */
 export const getGlowWordReach = (width: number, fontSize: number, pose: GlowWordPose) => {
-    const glyphHeight = fontSize * GLYPH_HEIGHT_EM;
+    // Transforms scale the word's line box (1.22em), not only the glyph inside it.
+    const glyphHeight = fontSize * GLOW_WORD_LINE_HEIGHT;
     const active = reachAt(width, glyphHeight, pose.scale * GLOW_WORD_ACTIVE_SCALE, pose.rotate);
     let halfWidth = active.halfWidth;
     let halfHeight = active.halfHeight;

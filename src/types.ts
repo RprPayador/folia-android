@@ -537,7 +537,9 @@ export const DEFAULT_PARTITA_TUNING: PartitaTuning = {
   useSemanticLayout: true,
   staggerMin: 20,
   staggerMax: 100,
-  avoidOverlap: false,
+  // On by default: the words are drawn up to 2.4× their box, so without the spacing a line at rest
+  // already overlaps and reads as a smear (issue #4). Users who want the old look can turn it off.
+  avoidOverlap: true,
 };
 
 export interface FumeTuning {

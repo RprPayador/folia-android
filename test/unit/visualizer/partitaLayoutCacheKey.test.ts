@@ -17,7 +17,7 @@ const line = (fullText: string, wordSegments?: string[]): Line => ({
 
 const theme = { animationIntensity: 'calm', fontWeight: 600 } as unknown as Theme;
 
-const key = (source: Line) => buildPartitaLayoutCacheKey(source, theme, 900, DEFAULT_PARTITA_TUNING);
+const key = (source: Line, windowWidth = 1280) => buildPartitaLayoutCacheKey(source, theme, windowWidth, 900, DEFAULT_PARTITA_TUNING);
 
 describe('buildPartitaLayoutCacheKey', () => {
     it('separates a saved word segmentation from the default split', () => {
@@ -37,5 +37,9 @@ describe('buildPartitaLayoutCacheKey', () => {
 
     it('stays stable for the same line and segmentation', () => {
         expect(key(line('把回忆', ['把', '回忆']))).toBe(key(line('把回忆', ['把', '回忆'])));
+    });
+
+    it('separates a phone from a wide screen, so the columns are rebuilt at the new width', () => {
+        expect(key(line('把回忆拼好给你'), 390)).not.toBe(key(line('把回忆拼好给你'), 1280));
     });
 });
