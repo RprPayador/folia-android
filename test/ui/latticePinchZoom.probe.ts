@@ -10,7 +10,7 @@ const parseWorldTransform = (transform: string): { x: number; y: number; scale: 
     if (match) {
         return { scale: Number(match[1]), x: Number(match[2]), y: Number(match[3]) };
     }
-    const t3d = transform.match(/translate3d\(([-\d.]+)px,\s*([-\d.]+)px,\s*[^)]+\)\s*scale\(([-\d.]+)\)/);
+    const t3d = transform.match(/translate(?:3d)?\(([-\d.]+)px,\s*([-\d.]+)px(?:,\s*[^)]+)?\)\s*scale\(([-\d.]+)\)/);
     if (t3d) {
         return { x: Number(t3d[1]), y: Number(t3d[2]), scale: Number(t3d[3]) };
     }

@@ -1,0 +1,1358 @@
+{
+  "label": "baseline",
+  "timestamp": "2026-12-07T14:27:18.723Z",
+  "viewport": {
+    "width": 1480,
+    "height": 924,
+    "deviceScaleFactor": 2
+  },
+  "counts": {
+    "songSwitch": 12,
+    "zoomRoundtrip": 20,
+    "fastSwipe": 20,
+    "bravaisSwipe": 10
+  },
+  "modes": {
+    "gpu": {
+      "mode": "gpu",
+      "gpuInfo": {
+        "renderer": "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x0000A7A0) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "dpr": 2
+      },
+      "song_switch": {
+        "runs": 12,
+        "longTaskCount": 17,
+        "longTaskTotalMs": 1214,
+        "longTaskMaxMs": 111,
+        "frames": {
+          "sampleCount": 621,
+          "p50": 16.7,
+          "p90": 49.9,
+          "p95": 50,
+          "p99": 116.6,
+          "max": 233.3,
+          "mean": 23.8,
+          "slowFrame20msCount": 128,
+          "slowFrame20msPct": 20.61,
+          "severeFrame33msCount": 88,
+          "severeFrame33msPct": 14.17,
+          "over50msCount": 31
+        },
+        "cdp": {
+          "scriptDurationMs": 3273.12,
+          "taskDurationMs": 10075.28,
+          "layoutDurationMs": 471.76,
+          "recalcStyleDurationMs": 749.56,
+          "layoutCount": 399,
+          "recalcStyleCount": 797,
+          "endJsHeapUsedMB": 67.44,
+          "endNodes": 4041
+        },
+        "dom": {
+          "recullFrames": 4,
+          "postersAdded": 51,
+          "postersRemoved": 62,
+          "droppedOnRecullFrames": 1
+        },
+        "gpuCounters": {
+          "canvas2dCreations": 54,
+          "createTextureCalls": 57,
+          "deleteTextureCalls": 0,
+          "texImage2DCalls": 57,
+          "texImage2DPixels": 3485820,
+          "drawCalls": 10955
+        },
+        "switchedCount": 11,
+        "lyricReadyCount": 11,
+        "songChangedLatencyMs": {
+          "p50": 330,
+          "p95": 542,
+          "max": 542
+        },
+        "lyricReadyLatencyMs": {
+          "p50": 789,
+          "p95": 1029,
+          "max": 1029
+        },
+        "trace3x": {
+          "events": {
+            "PrePaint": {
+              "count": 299,
+              "totalMs": 108.72,
+              "maxMs": 4.02
+            },
+            "HitTest": {
+              "count": 99,
+              "totalMs": 22.2,
+              "maxMs": 0.92
+            },
+            "EventDispatch": {
+              "count": 369,
+              "totalMs": 216.59,
+              "maxMs": 47.66
+            },
+            "FunctionCall": {
+              "count": 2929,
+              "totalMs": 1199.15,
+              "maxMs": 101.85
+            },
+            "FireAnimationFrame": {
+              "count": 952,
+              "totalMs": 587.58,
+              "maxMs": 62.18
+            },
+            "UpdateLayoutTree": {
+              "count": 173,
+              "totalMs": 178.28,
+              "maxMs": 9.65
+            },
+            "Paint": {
+              "count": 244,
+              "totalMs": 887.05,
+              "maxMs": 27
+            },
+            "Layerize": {
+              "count": 181,
+              "totalMs": 500.4,
+              "maxMs": 10.63
+            },
+            "RasterTask": {
+              "count": 998,
+              "totalMs": 214.56,
+              "maxMs": 4.86
+            },
+            "Layout": {
+              "count": 70,
+              "totalMs": 129.25,
+              "maxMs": 7.54
+            },
+            "MinorGC": {
+              "count": 2,
+              "totalMs": 55.64,
+              "maxMs": 42.09
+            }
+          },
+          "gpuSnapshots": 220,
+          "maxGpuMB": 70.42,
+          "avgGpuMB": 48.35,
+          "maxPosterLayers": 59
+        },
+        "animationTrajectorySample": [
+          {
+            "t": 6.6,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 28.6,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 55.1,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 63.8,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 75.1,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 92.2,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 108.3,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 136,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 146.8,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 159,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 174.8,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 192.9,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 211.5,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 224.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 241.6,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 257.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 275.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 294.4,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 308.4,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 324.9,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 344.1,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 358.5,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 375.1,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 392.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 408.8,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 424.4,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 442.2,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 458.2,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 478.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 492.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 508.5,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 528.5,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 542.3,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 557.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 575.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 591.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 609.5,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 628.4,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 641.8,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 658.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 674.9,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 691.2,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 711,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 724.5,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 741.8,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 761.6,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          }
+        ]
+      },
+      "zoom_roundtrip": {
+        "runs": 20,
+        "longTaskCount": 9,
+        "longTaskTotalMs": 574,
+        "longTaskMaxMs": 83,
+        "frames": {
+          "sampleCount": 655,
+          "p50": 33.3,
+          "p90": 66.7,
+          "p95": 83.4,
+          "p99": 149.9,
+          "max": 250,
+          "mean": 36.36,
+          "slowFrame20msCount": 353,
+          "slowFrame20msPct": 53.89,
+          "severeFrame33msCount": 251,
+          "severeFrame33msPct": 38.32,
+          "over50msCount": 116
+        },
+        "cdp": {
+          "scriptDurationMs": 2269.03,
+          "taskDurationMs": 11197.29,
+          "layoutDurationMs": 215.96,
+          "recalcStyleDurationMs": 475.17,
+          "layoutCount": 159,
+          "recalcStyleCount": 1213,
+          "endJsHeapUsedMB": 49.77,
+          "endNodes": 3735
+        },
+        "dom": {
+          "recullFrames": 20,
+          "postersAdded": 502,
+          "postersRemoved": 155,
+          "droppedOnRecullFrames": 12
+        },
+        "gpuCounters": {
+          "canvas2dCreations": 8,
+          "createTextureCalls": 8,
+          "deleteTextureCalls": 0,
+          "texImage2DCalls": 8,
+          "texImage2DPixels": 746592,
+          "drawCalls": 17506
+        },
+        "pinchCount": 10,
+        "wheelCount": 10,
+        "anchorDriftMaxPx": 0.79,
+        "trace2x": {
+          "events": {
+            "FireAnimationFrame": {
+              "count": 408,
+              "totalMs": 260.03,
+              "maxMs": 21.4
+            },
+            "FunctionCall": {
+              "count": 1463,
+              "totalMs": 482.53,
+              "maxMs": 71.19
+            },
+            "UpdateLayoutTree": {
+              "count": 130,
+              "totalMs": 88.76,
+              "maxMs": 13.06
+            },
+            "PrePaint": {
+              "count": 90,
+              "totalMs": 43.97,
+              "maxMs": 7.7
+            },
+            "Paint": {
+              "count": 151,
+              "totalMs": 1487.69,
+              "maxMs": 37.52
+            },
+            "Layerize": {
+              "count": 68,
+              "totalMs": 375.99,
+              "maxMs": 15.41
+            },
+            "HitTest": {
+              "count": 30,
+              "totalMs": 7.83,
+              "maxMs": 0.71
+            },
+            "RasterTask": {
+              "count": 2109,
+              "totalMs": 717.58,
+              "maxMs": 8.89
+            },
+            "EventDispatch": {
+              "count": 156,
+              "totalMs": 132.01,
+              "maxMs": 20.82
+            },
+            "Layout": {
+              "count": 23,
+              "totalMs": 50.81,
+              "maxMs": 13.92
+            },
+            "MinorGC": {
+              "count": 1,
+              "totalMs": 9.91,
+              "maxMs": 9.91
+            },
+            "MajorGC": {
+              "count": 1,
+              "totalMs": 2.45,
+              "maxMs": 2.45
+            }
+          },
+          "gpuSnapshots": 74,
+          "maxGpuMB": 133.06,
+          "avgGpuMB": 85.1,
+          "maxPosterLayers": 64
+        }
+      },
+      "fast_swipe_fling": {
+        "runs": 20,
+        "longTaskCount": 11,
+        "longTaskTotalMs": 631,
+        "longTaskMaxMs": 73,
+        "frames": {
+          "sampleCount": 535,
+          "p50": 16.7,
+          "p90": 33.4,
+          "p95": 50,
+          "p99": 83.3,
+          "max": 166.7,
+          "mean": 23.71,
+          "slowFrame20msCount": 158,
+          "slowFrame20msPct": 29.53,
+          "severeFrame33msCount": 76,
+          "severeFrame33msPct": 14.21,
+          "over50msCount": 16
+        },
+        "cdp": {
+          "scriptDurationMs": 2698.43,
+          "taskDurationMs": 9361.38,
+          "layoutDurationMs": 430.6,
+          "recalcStyleDurationMs": 816.35,
+          "layoutCount": 135,
+          "recalcStyleCount": 722,
+          "endJsHeapUsedMB": 50.96,
+          "endNodes": 9684
+        },
+        "dom": {
+          "recullFrames": 114,
+          "postersAdded": 1267,
+          "postersRemoved": 1329,
+          "droppedOnRecullFrames": 40
+        },
+        "gpuCounters": {
+          "canvas2dCreations": 2,
+          "createTextureCalls": 2,
+          "deleteTextureCalls": 0,
+          "texImage2DCalls": 2,
+          "texImage2DPixels": 203840,
+          "drawCalls": 1558
+        },
+        "trace3x": {
+          "events": {
+            "EventDispatch": {
+              "count": 56,
+              "totalMs": 77.64,
+              "maxMs": 22.67
+            },
+            "FireAnimationFrame": {
+              "count": 448,
+              "totalMs": 204.62,
+              "maxMs": 35.84
+            },
+            "FunctionCall": {
+              "count": 901,
+              "totalMs": 484.87,
+              "maxMs": 56.33
+            },
+            "UpdateLayoutTree": {
+              "count": 117,
+              "totalMs": 150.2,
+              "maxMs": 13.31
+            },
+            "PrePaint": {
+              "count": 104,
+              "totalMs": 58.73,
+              "maxMs": 6.16
+            },
+            "Paint": {
+              "count": 98,
+              "totalMs": 814.01,
+              "maxMs": 48.87
+            },
+            "Layerize": {
+              "count": 84,
+              "totalMs": 398.78,
+              "maxMs": 9.05
+            },
+            "HitTest": {
+              "count": 26,
+              "totalMs": 3.75,
+              "maxMs": 0.63
+            },
+            "RasterTask": {
+              "count": 1743,
+              "totalMs": 209,
+              "maxMs": 1.11
+            },
+            "Layout": {
+              "count": 21,
+              "totalMs": 72.57,
+              "maxMs": 11.51
+            }
+          },
+          "gpuSnapshots": 84,
+          "maxGpuMB": 112.92,
+          "avgGpuMB": 53.77,
+          "maxPosterLayers": 58
+        }
+      },
+      "bravais_fast_swipe": null
+    },
+    "swiftshader": {
+      "mode": "swiftshader",
+      "gpuInfo": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "dpr": 2
+      },
+      "song_switch": {
+        "runs": 12,
+        "longTaskCount": 147,
+        "longTaskTotalMs": 8858,
+        "longTaskMaxMs": 93,
+        "frames": {
+          "sampleCount": 358,
+          "p50": 50,
+          "p90": 66.7,
+          "p95": 83.4,
+          "p99": 116.7,
+          "max": 133.3,
+          "mean": 47.44,
+          "slowFrame20msCount": 278,
+          "slowFrame20msPct": 77.65,
+          "severeFrame33msCount": 240,
+          "severeFrame33msPct": 67.04,
+          "over50msCount": 128
+        },
+        "cdp": {
+          "scriptDurationMs": 2679.84,
+          "taskDurationMs": 17183.36,
+          "layoutDurationMs": 358.97,
+          "recalcStyleDurationMs": 617.2,
+          "layoutCount": 329,
+          "recalcStyleCount": 616,
+          "endJsHeapUsedMB": 62.15,
+          "endNodes": 3586
+        },
+        "dom": {
+          "recullFrames": 3,
+          "postersAdded": 51,
+          "postersRemoved": 0,
+          "droppedOnRecullFrames": 3
+        },
+        "gpuCounters": {
+          "canvas2dCreations": 36,
+          "createTextureCalls": 37,
+          "deleteTextureCalls": 0,
+          "texImage2DCalls": 37,
+          "texImage2DPixels": 2639388,
+          "drawCalls": 4096
+        },
+        "switchedCount": 11,
+        "lyricReadyCount": 9,
+        "songChangedLatencyMs": {
+          "p50": 769,
+          "p95": 1206,
+          "max": 1206
+        },
+        "lyricReadyLatencyMs": {
+          "p50": 1286,
+          "p95": 1374,
+          "max": 1374
+        },
+        "trace3x": {
+          "events": {
+            "RasterTask": {
+              "count": 2547,
+              "totalMs": 3984.52,
+              "maxMs": 25.07
+            },
+            "EventDispatch": {
+              "count": 385,
+              "totalMs": 177.65,
+              "maxMs": 27.02
+            },
+            "FireAnimationFrame": {
+              "count": 700,
+              "totalMs": 423.27,
+              "maxMs": 31.56
+            },
+            "FunctionCall": {
+              "count": 2713,
+              "totalMs": 919.01,
+              "maxMs": 73.15
+            },
+            "UpdateLayoutTree": {
+              "count": 198,
+              "totalMs": 168.87,
+              "maxMs": 7.07
+            },
+            "PrePaint": {
+              "count": 270,
+              "totalMs": 89.12,
+              "maxMs": 3.39
+            },
+            "Paint": {
+              "count": 356,
+              "totalMs": 870.38,
+              "maxMs": 24.01
+            },
+            "Layerize": {
+              "count": 146,
+              "totalMs": 553.74,
+              "maxMs": 13.99
+            },
+            "HitTest": {
+              "count": 114,
+              "totalMs": 25.34,
+              "maxMs": 1.36
+            },
+            "Layout": {
+              "count": 76,
+              "totalMs": 88.9,
+              "maxMs": 5.95
+            },
+            "MinorGC": {
+              "count": 2,
+              "totalMs": 9.86,
+              "maxMs": 5.35
+            }
+          },
+          "gpuSnapshots": 186,
+          "maxGpuMB": 56.52,
+          "avgGpuMB": 42.44,
+          "maxPosterLayers": 59
+        },
+        "animationTrajectorySample": [
+          {
+            "t": 2,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 56.8,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 116.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 172.5,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 226.6,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 285.3,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 342,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 408.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 484.6,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 563.9,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 639.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 699.6,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          },
+          {
+            "t": 755.7,
+            "worldTransform": "translate3d(-187px, 155px, 0px) scale(0.76)",
+            "expandedLabel": "Perf Song 3 · 月光奏鸣曲 · Perf Artist 3",
+            "rect": {
+              "x": 433.2,
+              "y": 155,
+              "w": 614.1,
+              "h": 614.1
+            }
+          }
+        ]
+      },
+      "zoom_roundtrip": {
+        "runs": 20,
+        "longTaskCount": 305,
+        "longTaskTotalMs": 21333,
+        "longTaskMaxMs": 130,
+        "frames": {
+          "sampleCount": 825,
+          "p50": 33.4,
+          "p90": 83.3,
+          "p95": 99.9,
+          "p99": 116.7,
+          "max": 166.6,
+          "mean": 44.14,
+          "slowFrame20msCount": 532,
+          "slowFrame20msPct": 64.48,
+          "severeFrame33msCount": 424,
+          "severeFrame33msPct": 51.39,
+          "over50msCount": 281
+        },
+        "cdp": {
+          "scriptDurationMs": 2018.65,
+          "taskDurationMs": 30920.31,
+          "layoutDurationMs": 281.48,
+          "recalcStyleDurationMs": 536.85,
+          "layoutCount": 197,
+          "recalcStyleCount": 1410,
+          "endJsHeapUsedMB": 50.05,
+          "endNodes": 5543
+        },
+        "dom": {
+          "recullFrames": 23,
+          "postersAdded": 613,
+          "postersRemoved": 333,
+          "droppedOnRecullFrames": 20
+        },
+        "gpuCounters": {
+          "canvas2dCreations": 4,
+          "createTextureCalls": 4,
+          "deleteTextureCalls": 0,
+          "texImage2DCalls": 4,
+          "texImage2DPixels": 404152,
+          "drawCalls": 8089
+        },
+        "pinchCount": 10,
+        "wheelCount": 10,
+        "anchorDriftMaxPx": 0.78,
+        "trace2x": {
+          "events": {
+            "RasterTask": {
+              "count": 4272,
+              "totalMs": 11420.39,
+              "maxMs": 66.44
+            },
+            "FireAnimationFrame": {
+              "count": 522,
+              "totalMs": 272.7,
+              "maxMs": 23.02
+            },
+            "FunctionCall": {
+              "count": 1856,
+              "totalMs": 460.62,
+              "maxMs": 58.03
+            },
+            "UpdateLayoutTree": {
+              "count": 163,
+              "totalMs": 87.95,
+              "maxMs": 11.77
+            },
+            "PrePaint": {
+              "count": 116,
+              "totalMs": 48.28,
+              "maxMs": 3.24
+            },
+            "Paint": {
+              "count": 190,
+              "totalMs": 1676.71,
+              "maxMs": 30.2
+            },
+            "Layerize": {
+              "count": 91,
+              "totalMs": 437.63,
+              "maxMs": 12.2
+            },
+            "Layout": {
+              "count": 27,
+              "totalMs": 59.43,
+              "maxMs": 10.06
+            },
+            "EventDispatch": {
+              "count": 197,
+              "totalMs": 134.99,
+              "maxMs": 19.44
+            },
+            "HitTest": {
+              "count": 39,
+              "totalMs": 9.29,
+              "maxMs": 0.81
+            },
+            "MinorGC": {
+              "count": 1,
+              "totalMs": 11.17,
+              "maxMs": 11.17
+            }
+          },
+          "gpuSnapshots": 117,
+          "maxGpuMB": 90.73,
+          "avgGpuMB": 54.68,
+          "maxPosterLayers": 64
+        }
+      },
+      "fast_swipe_fling": {
+        "runs": 20,
+        "longTaskCount": 1,
+        "longTaskTotalMs": 68,
+        "longTaskMaxMs": 68,
+        "frames": {
+          "sampleCount": 482,
+          "p50": 16.7,
+          "p90": 33.4,
+          "p95": 50,
+          "p99": 66.6,
+          "max": 66.7,
+          "mean": 24.96,
+          "slowFrame20msCount": 196,
+          "slowFrame20msPct": 40.66,
+          "severeFrame33msCount": 101,
+          "severeFrame33msPct": 20.95,
+          "over50msCount": 8
+        },
+        "cdp": {
+          "scriptDurationMs": 1300.07,
+          "taskDurationMs": 9026.64,
+          "layoutDurationMs": 254.81,
+          "recalcStyleDurationMs": 453.9,
+          "layoutCount": 129,
+          "recalcStyleCount": 666,
+          "endJsHeapUsedMB": 65.46,
+          "endNodes": 14009
+        },
+        "dom": {
+          "recullFrames": 107,
+          "postersAdded": 1226,
+          "postersRemoved": 1229,
+          "droppedOnRecullFrames": 56
+        },
+        "gpuCounters": {
+          "canvas2dCreations": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "texImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "drawCalls": 1284
+        },
+        "trace3x": {
+          "events": {
+            "EventDispatch": {
+              "count": 49,
+              "totalMs": 38.64,
+              "maxMs": 15.11
+            },
+            "FireAnimationFrame": {
+              "count": 417,
+              "totalMs": 85.02,
+              "maxMs": 15.17
+            },
+            "FunctionCall": {
+              "count": 858,
+              "totalMs": 231.33,
+              "maxMs": 25.38
+            },
+            "UpdateLayoutTree": {
+              "count": 105,
+              "totalMs": 69.3,
+              "maxMs": 7.85
+            },
+            "PrePaint": {
+              "count": 98,
+              "totalMs": 29.04,
+              "maxMs": 2.37
+            },
+            "Layerize": {
+              "count": 78,
+              "totalMs": 211.87,
+              "maxMs": 5.8
+            },
+            "RasterTask": {
+              "count": 3144,
+              "totalMs": 4541.96,
+              "maxMs": 9.87
+            },
+            "Paint": {
+              "count": 89,
+              "totalMs": 558.76,
+              "maxMs": 15.7
+            },
+            "Layout": {
+              "count": 21,
+              "totalMs": 40.16,
+              "maxMs": 6.81
+            },
+            "HitTest": {
+              "count": 22,
+              "totalMs": 2.72,
+              "maxMs": 0.48
+            },
+            "MinorGC": {
+              "count": 1,
+              "totalMs": 5.85,
+              "maxMs": 5.85
+            }
+          },
+          "gpuSnapshots": 76,
+          "maxGpuMB": 54,
+          "avgGpuMB": 37.43,
+          "maxPosterLayers": 35
+        }
+      },
+      "bravais_fast_swipe": null
+    }
+  }
+}

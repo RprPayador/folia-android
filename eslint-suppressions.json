@@ -2442,19 +2442,10 @@
     }
   },
   "src/components/app/lattice/LatticePoster.tsx": {
-    "@stylistic/indent": {
-      "count": 3
-    },
-    "@typescript-eslint/no-base-to-string": {
-      "count": 2
-    },
     "@typescript-eslint/no-deprecated": {
       "count": 1
     },
     "@typescript-eslint/no-misused-spread": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-conversion": {
       "count": 1
     }
   },

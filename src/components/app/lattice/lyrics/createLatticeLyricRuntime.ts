@@ -68,8 +68,27 @@ async function initialize(host: HTMLElement | null, initial: LatticeLyricInput, 
     const app = new pixi.Application();
     // Glyphs are pre-antialiased by Canvas2D at 2x resolution onto axis-aligned quads; disabling WebGL
     // MSAA removes an unnecessary 4x MSAA resolve pass on every frame without softening text edges.
-    try { await app.init({ preference: 'webgl', backgroundAlpha: 0, antialias: false,
-        width: 1, height: 1, resolution: latticeLyricResolution(window.devicePixelRatio), autoDensity: true, autoStart: false, sharedTicker: false }); }
+    // The lyric overlay is non-interactive (`pointer-events: none`): disable Pixi's EventSystem and
+    // detach its target element so global document `pointermove` listeners never call
+    // `getBoundingClientRect()` (forced layout) during wall drags/pinches or keep EventsTicker ticking.
+    try {
+        await app.init({
+            preference: 'webgl',
+            backgroundAlpha: 0,
+            antialias: false,
+            eventMode: 'none',
+            eventFeatures: { move: false, globalMove: false, click: false, wheel: false },
+            width: 1,
+            height: 1,
+            resolution: latticeLyricResolution(window.devicePixelRatio),
+            autoDensity: true,
+            autoStart: false,
+            sharedTicker: false,
+        });
+        // PixiJS v8 accepts `null` to detach all DOM/window listeners and stop EventsTicker, though its
+        // `.d.ts` omits `| null` on `setTargetElement`.
+        (app.renderer.events as { setTargetElement?: (element: HTMLElement | null) => void } | undefined)?.setTargetElement?.(null);
+    }
     catch (error) {
         if (app.renderer) destroyApplication(app);
         else { app.ticker?.destroy(); app.stage.destroy({ children: true }); }

@@ -142,6 +142,8 @@ type WallPointerPanOptions = {
     reserveBounds?: (camera: LatticeCamera) => void;
     /** Optional deferred settle-cull callback invoked after zoom gestures rest. */
     onSettleBounds?: (camera: LatticeCamera) => void;
+    /** Optional callback fired when active dragging or pinch-zooming starts or stops. */
+    onInteractionChange?: (interacting: boolean) => void;
 };
 
 const safeSetPointerCapture = (target: Element, pointerId: number) => {
@@ -180,11 +182,20 @@ export const useWallPointerPan = ({
     velocityRef,
     reserveBounds,
     onSettleBounds,
+    onInteractionChange,
 }: WallPointerPanOptions) => {
     const boundsRef = useRef(bounds);
     boundsRef.current = bounds;
     const zoomRef = useRef(zoom);
     zoomRef.current = zoom;
+    const onInteractionChangeRef = useRef(onInteractionChange);
+    onInteractionChangeRef.current = onInteractionChange;
+    const interactingRef = useRef(false);
+    const setInteracting = useCallback((next: boolean) => {
+        if (interactingRef.current === next) return;
+        interactingRef.current = next;
+        onInteractionChangeRef.current?.(next);
+    }, []);
     const velocityTrackerRef = useRef(createWallVelocityTracker());
 
     const writeVelocity = useCallback((vx: number, vy: number, vScale = 0, updatedAt = nowMs()) => {
@@ -308,6 +319,9 @@ export const useWallPointerPan = ({
         const active = activePointersRef.current;
         // Ignore a third finger while a two-finger pinch is already tracked.
         if (active.size >= 2 && !active.has(event.pointerId)) return;
+        // Clear any leftover drag suppression from a prior gesture that ended without a synthetic
+        // click (e.g. touch swipe) before handing control presses through to buttons/sliders.
+        if (active.size === 0) didDragRef.current = false;
         if (active.size === 0 && event.target instanceof Element && event.target.closest(INTERACTIVE_CONTROL_SELECTOR)) return;
 
         interrupt();
@@ -335,6 +349,7 @@ export const useWallPointerPan = ({
         velocityTrackerRef.current.reset();
         writeVelocity(0, 0, 0, 0);
         didDragRef.current = true;
+        setInteracting(true);
         safeSetPointerCapture(event.currentTarget, firstId);
         safeSetPointerCapture(event.currentTarget, secondId);
         const rect = containerRef.current?.getBoundingClientRect();
@@ -349,7 +364,7 @@ export const useWallPointerPan = ({
             startCamera: { ...cameraRef.current },
             origin,
         };
-    }, [cameraRef, containerRef, interrupt, writeVelocity]);
+    }, [cameraRef, containerRef, interrupt, setInteracting, writeVelocity]);
 
     const onPointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
         const active = activePointersRef.current;
@@ -390,6 +405,7 @@ export const useWallPointerPan = ({
             if (dist <= DRAG_THRESHOLD_PX) return;
             pointer.dragged = true;
             didDragRef.current = true;
+            setInteracting(true);
             safeSetPointerCapture(event.currentTarget, event.pointerId);
             // Absorb the deadzone along the initial move direction so dragging glides from 0px instead of snapping.
             const offsetRatio = DRAG_THRESHOLD_PX / dist;
@@ -401,7 +417,7 @@ export const useWallPointerPan = ({
             dy = event.clientY - pointer.start.y;
         }
         updateCamera(pointer.camera.x + dx, pointer.camera.y + dy);
-    }, [publishCamera, updateCamera]);
+    }, [publishCamera, setInteracting, updateCamera]);
 
     // Continue along the filtered release velocity using exact frame-rate-independent exponential decay.
     const onPointerUp = useCallback((event: PointerEvent<HTMLDivElement>) => {
@@ -428,9 +444,11 @@ export const useWallPointerPan = ({
                 };
                 publishCamera(cameraRef.current);
             } else if (onSettleBounds) {
+                setInteracting(false);
                 publishCamera(cameraRef.current);
                 onSettleBounds(cameraRef.current);
             } else {
+                setInteracting(false);
                 applyCamera(cameraRef.current, true);
             }
             return;
@@ -439,6 +457,7 @@ export const useWallPointerPan = ({
         const pointer = pointerRef.current;
         if (!pointer || pointer.id !== event.pointerId) return;
         pointerRef.current = null;
+        setInteracting(false);
         const releaseVelocity = velocityTrackerRef.current.estimate(event.timeStamp, WALL_PAN_INERTIA.staleReleaseMs);
         velocityTrackerRef.current.reset();
 
@@ -497,7 +516,7 @@ export const useWallPointerPan = ({
             next.frame = requestAnimationFrame(tickInertia);
         };
         next.frame = requestAnimationFrame(tickInertia);
-    }, [animationRef, applyCamera, cameraRef, onSettleBounds, publishCamera, reducedMotion, stopInertia, updateCamera, writeVelocity]);
+    }, [animationRef, applyCamera, cameraRef, onSettleBounds, publishCamera, reducedMotion, setInteracting, stopInertia, updateCamera, writeVelocity]);
 
     const onPointerCancel = useCallback((event: PointerEvent<HTMLDivElement>) => {
         const active = activePointersRef.current;
@@ -514,9 +533,10 @@ export const useWallPointerPan = ({
             pointerRef.current = null;
             velocityTrackerRef.current.reset();
         }
+        setInteracting(false);
         writeVelocity(0, 0, 0, 0);
         interrupt();
-    }, [applyCamera, cameraRef, interrupt, onSettleBounds, writeVelocity]);
+    }, [applyCamera, cameraRef, interrupt, onSettleBounds, setInteracting, writeVelocity]);
 
     const onClickCapture = useCallback((event: MouseEvent<HTMLDivElement>) => {
         if (!didDragRef.current || event.detail === 0) return;
@@ -829,6 +849,7 @@ export const useWallPointerPan = ({
             activePointersRef.current.clear();
             pointerRef.current = null;
             pinchRef.current = null;
+            setInteracting(false);
             velocityTrackerRef.current.reset();
             stopWheelZoom(true);
             writeVelocity(0, 0, 0, 0);
@@ -844,6 +865,7 @@ export const useWallPointerPan = ({
             const hadActive = active.delete(event.pointerId);
             if (pinchRef.current?.ids.includes(event.pointerId)) {
                 pinchRef.current = null;
+                if (active.size === 0) setInteracting(false);
                 if (onSettleBounds) onSettleBounds(cameraRef.current);
                 else applyCamera(cameraRef.current, true);
                 if (active.size === 0) pointerRef.current = null;
@@ -853,6 +875,7 @@ export const useWallPointerPan = ({
                 cancel();
             } else if (hadActive && active.size === 0) {
                 pointerRef.current = null;
+                setInteracting(false);
             }
         };
         window.addEventListener('pointerup', endOutside);
@@ -871,7 +894,7 @@ export const useWallPointerPan = ({
             stopWheel();
             stopWheelZoom(true);
         };
-    }, [animationRef, applyCamera, cameraRef, containerRef, interrupt, onSettleBounds, publishCamera, reducedMotion, reserveZoomOut, stopInertia, stopPan, updateCamera, viewportRef, writeVelocity]);
+    }, [animationRef, applyCamera, cameraRef, containerRef, interrupt, onSettleBounds, publishCamera, reducedMotion, reserveZoomOut, setInteracting, stopInertia, stopPan, updateCamera, viewportRef, writeVelocity]);
 
     return { didDragRef, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onClickCapture };
 };

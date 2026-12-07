@@ -178,6 +178,16 @@
     left: 32px;
     z-index: 2;
     contain: layout style;
+    animation: lattice-controls-reveal 240ms ease 140ms backwards;
+}
+
+@keyframes lattice-controls-reveal {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+:root[data-reduce-motion~='lattice'] .lattice-poster-controls {
+    animation: none;
 }
 
 /* .lattice-back（左上角返回）在 components/wall/WallBackButton.css（实测反馈 1：bravais 也用同一个按钮）。 */
@@ -263,7 +273,16 @@
 }
 
 @media (hover: hover) {
-    .lattice-poster:hover .lattice-quick { opacity: 1; pointer-events: auto; }
+    .lattice-poster:hover .lattice-quick {
+        opacity: 1;
+        pointer-events: auto;
+        animation: lattice-quick-reveal 0.15s ease;
+    }
+}
+
+@keyframes lattice-quick-reveal {
+    from { opacity: 0; }
+    to { opacity: 1; }
 }
 
 .lattice-quick:focus-within { opacity: 1; pointer-events: auto; }
@@ -297,4 +316,4 @@
 .lattice-poster.is-expanded .lattice-quick-button { width: 40px; height: 40px; }
 .lattice-poster.is-expanded .lattice-quick-button svg { width: 18px; height: 18px; }
 
-:root[data-reduce-motion~='lattice'] .lattice-quick { transition: none; }
+:root[data-reduce-motion~='lattice'] .lattice-quick { transition: none; animation: none; }

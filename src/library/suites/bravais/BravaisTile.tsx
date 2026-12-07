@@ -103,6 +103,12 @@ const FADED: Keyframe = { opacity: 0 };
 const SHOWN: Keyframe = { opacity: 1 };
 const FADE_HALF_MS = BRAVAIS_REDUCED_FADE_MS / 2;
 
+const canHoverPointer = () => (
+    typeof window === 'undefined' || typeof window.matchMedia !== 'function'
+        ? true
+        : window.matchMedia('(hover: hover)').matches
+);
+
 /** 窗上按下鼠标：不让浏览器把焦点挪到这张窗上（拖动走 pointer 事件，不受影响）。 */
 const preventFocus = (event: MouseEvent<HTMLElement>) => event.preventDefault();
 
@@ -432,7 +438,7 @@ function BravaisTile({
                             />
                         ) : (
                             <>
-                            {rect.width >= BRAVAIS_QUICK_ACTIONS_MIN_WIDTH && (
+                            {rect.width >= BRAVAIS_QUICK_ACTIONS_MIN_WIDTH && (keyboardFocused || canHoverPointer()) && (
                                 <BravaisTileQuickActions slotKey={slotKey} item={display} actions={handlers} />
                             )}
                             <span className="lattice-poster-copy">
