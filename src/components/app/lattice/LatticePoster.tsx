@@ -1,7 +1,6 @@
 import { WallTitle } from '../../wall/WallTitle';
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
 import type { KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent } from 'react';
 import type { ReflowTile, WallRect } from '../../wall/layout';
 import { latticeBadgeIsIndex, type LatticeTile } from './latticeModel';
@@ -67,6 +66,10 @@ type LatticePosterProps = {
     /** True once this expanded poster's reflow spring has settled and heavy lyrics can mount cleanly. */
     expansionSettled: boolean;
     reducedMotion: boolean | null;
+    /** Localized label for the playing poster badge, hoisted from PosterWall to avoid per-poster useTranslation hooks. */
+    badgeNowLabel: string;
+    /** Localized label for opening an expanded collection card. */
+    openCollectionLabel: string;
     didDragRef: MutableRefObject<boolean>;
     /** Registers this poster's DOM node with PosterWall's batched reflow and exit driver. */
     registerNode: (instanceId: string, node: HTMLElement | null) => void;
@@ -111,14 +114,20 @@ const arePosterPropsEqual = (previous: LatticePosterProps, next: LatticePosterPr
     return sameTile(previous.tile, next.tile) && sameRect(previous.rect, next.rect);
 };
 
-const formatPosterTransform = (x: number, y: number, scaleX = 1, scaleY = 1) => (
-    scaleX === 1 && scaleY === 1
-        ? `translateX(${x}px) translateY(${y}px)`
-        : `translateX(${x}px) translateY(${y}px) scaleX(${scaleX}) scaleY(${scaleY})`
-);
+// Resting posters sit at `left/top` with no CSS `transform` so Blink creates zero per-poster
+// TransformPaintPropertyNodes during wall pan/Layerize; only hover pop, handoff flip, or active
+// reflow offset apply a transient transform.
+const formatPosterOffsetTransform = (dx: number, dy: number, scaleX = 1, scaleY = 1): string | undefined => {
+    const hasOffset = Math.abs(dx) >= 0.01 || Math.abs(dy) >= 0.01;
+    const hasScale = scaleX !== 1 || scaleY !== 1;
+    if (!hasOffset && !hasScale) return undefined;
+    if (hasOffset && hasScale) return `translate(${dx}px, ${dy}px) scaleX(${scaleX}) scaleY(${scaleY})`;
+    if (hasOffset) return `translate(${dx}px, ${dy}px)`;
+    return `scaleX(${scaleX}) scaleY(${scaleY})`;
+};
 
-const formatHandoffTransform = (x: number, y: number, rotateDeg: number) => (
-    `translateX(${x}px) translateY(${y}px) perspective(${WALL_HANDOFF_PERSPECTIVE_PX}px) rotateY(${rotateDeg}deg)`
+const formatHandoffTransform = (rotateDeg: number) => (
+    `perspective(${WALL_HANDOFF_PERSPECTIVE_PX}px) rotateY(${rotateDeg}deg)`
 );
 
 const fallbackBackground = (id: string) => {
@@ -140,6 +149,8 @@ function LatticePoster({
     expanded,
     expansionSettled,
     reducedMotion,
+    badgeNowLabel,
+    openCollectionLabel,
     didDragRef,
     registerNode,
     getLiveRect,
@@ -151,7 +162,6 @@ function LatticePoster({
     onOpenPlayer,
 }: LatticePosterProps) {
     countRender('LatticePoster');
-    const { t } = useTranslation();
     const chrome = useLatticeChromeDisclosure(expanded);
     // 展开卡里播放条的空闲时钟：空闲后挂 is-idle，Android 壳下由样式隐去（歌名留着），点一下墙面就回来。
     const chromeIdle = useWallChromeIdle(expanded);
@@ -218,7 +228,7 @@ function LatticePoster({
         if (reducedMotion || mountsInPlace || landing === null || handoff?.kind === 'static' || handoff?.kind === 'hold' || handoff?.kind === 'in') {
             return;
         }
-        const { keyframes, durationMs } = buildLatticeEntranceKeyframes(rect.x, rect.y);
+        const { keyframes, durationMs } = buildLatticeEntranceKeyframes();
         const delayMs = landing * 1000;
         const drop = node.animate(keyframes, { duration: durationMs, delay: delayMs, fill: 'backwards' });
         mountAnimRef.current = drop;
@@ -243,15 +253,15 @@ function LatticePoster({
         if (!node || typeof node.animate !== 'function' || reducedMotion) return;
         if (handoff && handoff.kind !== 'static') return;
         if (getLiveRect(instanceId)) return;
-        const fromTransform = formatPosterTransform(rect.x, rect.y, prev.sx, prev.sy);
-        const toTransform = formatPosterTransform(rect.x, rect.y, popScaleX, popScaleY);
+        const fromTransform = formatPosterOffsetTransform(0, 0, prev.sx, prev.sy) ?? 'none';
+        const toTransform = formatPosterOffsetTransform(0, 0, popScaleX, popScaleY) ?? 'none';
         const anim = node.animate([{ transform: fromTransform }, { transform: toTransform }], {
             duration: 300,
             easing: 'ease-out',
         });
         popAnimRef.current = anim;
         anim.onfinish = () => { if (popAnimRef.current === anim) popAnimRef.current = null; };
-    }, [getLiveRect, handoff, instanceId, popScaleX, popScaleY, popped, rect.x, rect.y, reducedMotion]);
+    }, [getLiveRect, handoff, instanceId, popScaleX, popScaleY, popped, reducedMotion]);
 
     // 翻牌交接：绕 Y 轴半圈（与资料库墙磁贴的翻牌同一种），只在交接期间带透视。
     useLayoutEffect(() => {
@@ -264,8 +274,8 @@ function LatticePoster({
         if (handoff.kind === 'in') {
             const anim = node.animate(
                 [
-                    { transform: formatHandoffTransform(rect.x, rect.y, -90 * handoff.direction) },
-                    { transform: formatHandoffTransform(rect.x, rect.y, 0) },
+                    { transform: formatHandoffTransform(-90 * handoff.direction) },
+                    { transform: formatHandoffTransform(0) },
                 ],
                 {
                     duration: WALL_HANDOFF_FLIP_IN_MS,
@@ -279,8 +289,8 @@ function LatticePoster({
         } else {
             const anim = node.animate(
                 [
-                    { transform: formatHandoffTransform(rect.x, rect.y, 0) },
-                    { transform: formatHandoffTransform(rect.x, rect.y, 90 * handoff.direction) },
+                    { transform: formatHandoffTransform(0) },
+                    { transform: formatHandoffTransform(90 * handoff.direction) },
                 ],
                 {
                     duration: WALL_HANDOFF_FLIP_OUT_MS,
@@ -295,7 +305,7 @@ function LatticePoster({
             handoffAnimRef.current?.cancel();
             handoffAnimRef.current = null;
         };
-    }, [handoff, rect.x, rect.y, reducedMotion]);
+    }, [handoff, reducedMotion]);
 
     // Re-sync live in-flight reflow geometry if this poster re-rendered on its own (e.g. hover/focus)
     // while `useLatticeReflowDriver` is animating it.
@@ -303,7 +313,7 @@ function LatticePoster({
         const live = getLiveRect(instanceId);
         const node = nodeRef.current;
         if (!live || !node) return;
-        node.style.transform = formatPosterTransform(live.x, live.y);
+        node.style.transform = formatPosterOffsetTransform(live.x - rect.x, live.y - rect.y) ?? '';
         node.style.width = `${live.width}px`;
         node.style.height = `${live.height}px`;
     });
@@ -354,8 +364,13 @@ function LatticePoster({
     const liveRect = getLiveRect(instanceId);
     const drawRect = liveRect ?? rect;
     const inlineTransform = handoff?.kind === 'hold'
-        ? formatHandoffTransform(drawRect.x, drawRect.y, -90)
-        : formatPosterTransform(drawRect.x, drawRect.y, liveRect ? 1 : popScaleX, liveRect ? 1 : popScaleY);
+        ? formatHandoffTransform(-90)
+        : formatPosterOffsetTransform(
+            liveRect ? liveRect.x - rect.x : 0,
+            liveRect ? liveRect.y - rect.y : 0,
+            liveRect ? 1 : popScaleX,
+            liveRect ? 1 : popScaleY,
+        );
 
     return (
         <article
@@ -376,6 +391,8 @@ function LatticePoster({
             {...(isFlightEnd ? { [LATTICE_TILE_ATTR]: tile.id } : {})}
             style={{
                 backgroundImage,
+                left: `${rect.x}px`,
+                top: `${rect.y}px`,
                 transform: inlineTransform,
                 width: `${drawRect.width}px`,
                 height: `${drawRect.height}px`,
@@ -395,12 +412,10 @@ function LatticePoster({
                 <img className="lattice-poster-cover" src={coverUrl} alt="" draggable={false} decoding="sync" />
             )}
             <span className="lattice-poster-shade" {...(isFlightEnd ? { [MORPH_SHADE_ATTR]: '' } : {})} />
-            <span className="lattice-poster-lights-out" />
-            <span className="lattice-poster-tint" />
             {/* A queue tile's number is is-index: the wall root's has-badge-current-only hides it
                 on all but the playing poster (#930, wall.css). */}
             <span className={`lattice-poster-badge ${latticeBadgeIsIndex(tile) ? 'is-index' : ''} ${isCurrent ? 'is-current' : ''}`}>
-                {isCurrent && <>{t('home.latticeBadgeNow')} · </>}
+                {isCurrent && <>{badgeNowLabel} · </>}
                 {/* An entry of the explore page says what it is where a queue tile has its number;
                     a collection, grown, also the heading it stands under on the page. */}
                 {tile.label === undefined
@@ -421,6 +436,9 @@ function LatticePoster({
                 <WallTitle title={tile.title} expanded={expanded} targetPosterWidth={rect.width} />
                 <small>{tile.artist}</small>
             </span>}
+            {/* Natural DOM paint order above copy/badge avoids extra z-index stacking contexts per poster. */}
+            <span className="lattice-poster-tint" />
+            <span className="lattice-poster-lights-out" />
             {expanded && (
                 <div className={`lattice-poster-controls${chromeIdle ? ' is-idle' : ''}`}>
                     {tile.kind === 'collection' ? (
@@ -429,7 +447,7 @@ function LatticePoster({
                             <div className="lattice-chrome-transport">
                                 <button type="button" className="lattice-open-collection" onClick={() => onPlay(tile)}>
                                     <ArrowUpRight />
-                                    <span>{t('home.latticeOpenCollection')}</span>
+                                    <span>{openCollectionLabel}</span>
                                 </button>
                             </div>
                         </div>

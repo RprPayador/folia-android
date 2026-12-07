@@ -11,15 +11,20 @@ const BravaisWallHint: React.FC<{
     /** 此刻要画的说明；淡出途中是上一条。 */
     hint: BravaisWallHintModel | null;
     shown: boolean;
-}> = ({ ref, hint, shown }) => (
-    <div ref={ref} className="bravais-wall-hint" data-bravais-wall-hint={shown ? 'shown' : 'hidden'} aria-hidden={!shown || undefined}>
-        {hint && (
-            <div key={`${hint.title}\u0000${hint.body ?? ''}`} className="bravais-wall-hint-text">
-                <p className="bravais-wall-hint-title">{hint.title}</p>
-                {hint.body && <p className="bravais-wall-hint-body">{hint.body}</p>}
-            </div>
-        )}
-    </div>
-);
+}> = ({ ref, hint, shown }) => {
+    // Do not mount a permanent full-viewport overlay div when no empty-wall hint exists,
+    // avoiding a 5.88 MB full-screen [Overlaps other composited content] GPU layer during wall scroll.
+    if (!hint && !shown) return null;
+    return (
+        <div ref={ref} className="bravais-wall-hint" data-bravais-wall-hint={shown ? 'shown' : 'hidden'} aria-hidden={!shown || undefined}>
+            {hint && (
+                <div key={`${hint.title}\u0000${hint.body ?? ''}`} className="bravais-wall-hint-text">
+                    <p className="bravais-wall-hint-title">{hint.title}</p>
+                    {hint.body && <p className="bravais-wall-hint-body">{hint.body}</p>}
+                </div>
+            )}
+        </div>
+    );
+};
 
 export default BravaisWallHint;

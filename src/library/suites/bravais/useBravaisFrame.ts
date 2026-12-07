@@ -1,5 +1,6 @@
 import { useCallback, useRef, type RefObject } from 'react';
 import { formatWorldTransform, type WallView, type WallViewCenter } from '../../../components/wall/wallView';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 import { computeBravaisFrame, posterSafeArea, seamTiltInsets, seamTransforms, wallHintRowSpan, wallHintSpan, withTilt } from './bravaisFrame';
 
 // src/library/suites/bravais/useBravaisFrame.ts
@@ -80,6 +81,8 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         seam: string;
         seamSizeNode: HTMLElement | null;
         seamSizeKey: string;
+        seamClipNode: HTMLElement | null;
+        seamClip: string;
         contentNode: HTMLElement | null;
         contentOpacity: string;
         posterSafeKey: string;
@@ -96,6 +99,8 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         seam: '',
         seamSizeNode: null,
         seamSizeKey: '',
+        seamClipNode: null,
+        seamClip: '',
         contentNode: null,
         contentOpacity: '',
         posterSafeKey: '',
@@ -139,8 +144,20 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         }
         const seamElement = seam.current;
         if (seamElement) {
+            // On Android, when a flat vertical seam is opening/closing narrower than its fixed
+            // contentWidth, keep the seam's layout width fixed at contentWidth and reveal it via
+            // symmetric `clip-path: inset(0 clipPx)` + matching track offset so the 360ms seam
+            // entrance performs zero per-frame Layout passes inside `.bravais-seam`.
+            const useClipReveal = isAndroidApp()
+                && isFlat
+                && frame.seam.axis === 'x'
+                && state.contentWidth > 0
+                && frame.seam.visible
+                && frame.seam.width < state.contentWidth - 0.5;
+            const clipInsetPx = useClipReveal ? Math.max(0, (state.contentWidth - frame.seam.width) / 2) : 0;
+            const layoutSeamWidth = useClipReveal ? state.contentWidth : frame.seam.width;
             // 另一个方向上的尺寸交还给样式表（竖的缝满高、横的满宽；样式按缝上的 data-bravais-seam-axis，见 BravaisSeam）。
-            const seamSizePx = `${frame.seam.width}px`;
+            const seamSizePx = `${layoutSeamWidth}px`;
             const seamSizeKey = `${frame.seam.axis}:${seamSizePx}`;
             if (frame.seam.axis === 'y') {
                 if (written.seamSizeNode !== seamElement || written.seamSizeKey !== seamSizeKey) {
@@ -166,9 +183,17 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
                     written.seamSizeKey = seamSizeKey;
                 }
             }
+            const nextClip = useClipReveal ? `inset(0 ${clipInsetPx.toFixed(1)}px)` : '';
+            if (written.seamClipNode !== seamElement || written.seamClip !== nextClip) {
+                seamElement.style.clipPath = nextClip;
+                written.seamClipNode = seamElement;
+                written.seamClip = nextClip;
+            }
             // 缝与两半墙同一层：倾斜时一起转（轨道与缝的 transform-origin 都对准屏幕原点，见 bravais.css）。平移写在轨道上，
             // 旋转落定后写在缝上（seamTransforms）；只在变了时写，拖动中缝的那段不变就不重画。
-            const transforms = seamTransforms(frame, { tiltSettled: state.tiltSettled, devicePixelRatio: window.devicePixelRatio });
+            const transforms = useClipReveal
+                ? { track: `translate3d(${Math.round(frame.seam.x - state.contentWidth / 2)}px, 0, 0)`, seam: '' }
+                : seamTransforms(frame, { tiltSettled: state.tiltSettled, devicePixelRatio: window.devicePixelRatio });
             const track = seamTrack.current;
             if (track && (written.trackNode !== track || written.track !== transforms.track)) {
                 track.style.transform = transforms.track;
@@ -230,9 +255,26 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         }
         const hintElement = hint.current;
         if (hintElement && hintElement.dataset.bravaisWallHint === 'shown') {
+            // While the seam is opening/closing, position the empty-wall hint directly in its
+            // settled target span so Blink does not re-run multi-pass `text-wrap: balance/pretty`
+            // layout on every frame of the 360ms seam tween.
+            const hintFrame = Math.abs(state.openWidth - state.targetOpenWidth) > 0.5
+                ? computeBravaisFrame({
+                    center: state.center,
+                    view: state.view,
+                    anchorX: state.anchorX,
+                    anchorY: state.anchorY,
+                    openWidth: state.targetOpenWidth,
+                    contentWidth: state.contentWidth,
+                    hidden: state.hidden,
+                    poster: state.poster,
+                    tiltDeg: state.tiltDeg,
+                    liftY: state.tiltLiftY,
+                })
+                : frame;
             // 取整到像素：拖动时文字只在区间真的变宽 / 变窄一像素时重排。
-            const span = wallHintSpan(frame, state.view.width);
-            const row = wallHintRowSpan(frame, state.view.height);
+            const span = wallHintSpan(hintFrame, state.view.width);
+            const row = wallHintRowSpan(hintFrame, state.view.height);
             const hintLeft = `${Math.round(span.left)}px`;
             const hintWidth = `${Math.round(span.width)}px`;
             const hintTop = `${Math.round(row.top)}px`;

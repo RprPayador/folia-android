@@ -151,6 +151,47 @@ html[data-android-app='true'] .lattice-root::after {
     display: none;
 }
 
+/* Flatten resting poster PaintPropertyTree nodes on Android: omit inert overlays (`lights-out` when
+   lights are on, `tint` when tint is off, focus sheen `::after` when unfocused), drop per-poster
+   `z-index` stacking contexts (DOM order already paints tint above copy/badge), and bake tint
+   alpha into the background gradient so Blink creates zero per-poster EffectPaintPropertyNodes
+   during panning (`Layerize` -55% to -60% per frame with identical appearance). */
+html[data-android-app='true'] .lattice-root:not(.is-lights-out) .lattice-poster-lights-out,
+html[data-android-app='true'] .lattice-root:not(.has-poster-tint) .lattice-poster-tint,
+html[data-android-app='true'] .lattice-poster:not(.is-focused)::after {
+    display: none;
+}
+
+html[data-android-app='true'] .lattice-poster:not(.is-expanded) {
+    overflow: clip;
+}
+
+html[data-android-app='true'] .lattice-poster-copy strong[data-title-settled] {
+    overflow: visible;
+}
+
+html[data-android-app='true'] .lattice-poster-tint {
+    z-index: auto;
+}
+
+html[data-android-app='true'] .lattice-root.has-poster-tint:not(.is-lights-out) .lattice-poster:not(.is-current):not(.is-focused):not(.is-expanded):not(.is-linked):not(.is-selected) .lattice-poster-tint {
+    opacity: 1;
+    background: linear-gradient(
+        145deg,
+        color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 78%, var(--text-accent, #fd5c47)) calc(var(--lattice-poster-tint-effective-opacity) * 100%), transparent),
+        color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 84%, var(--text-secondary, #6a48ff)) calc(var(--lattice-poster-tint-effective-opacity) * 100%), transparent)
+    );
+}
+
+html[data-android-app='true'] .lattice-root.has-poster-tint.uses-custom-poster-tint:not(.is-lights-out) .lattice-poster:not(.is-current):not(.is-focused):not(.is-expanded):not(.is-linked):not(.is-selected) .lattice-poster-tint {
+    opacity: 1;
+    background: color-mix(in srgb, var(--lattice-poster-tint-color) calc(var(--lattice-poster-tint-effective-opacity) * 100%), transparent);
+}
+
+html[data-android-app='true'] .lattice-root.has-poster-tint .lattice-poster:is(.is-current, .is-focused, .is-expanded, .is-linked, .is-selected) .lattice-poster-tint {
+    display: none;
+}
+
 html[data-android-app='true'] .lattice-back {
     top: calc(var(--folia-safe-top) + 14px);
     left: calc(var(--folia-safe-left) + 16px);

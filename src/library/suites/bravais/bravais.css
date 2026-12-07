@@ -211,6 +211,7 @@
     z-index: 5;
     width: 0;
     overflow: hidden;
+    contain: layout style;
     visibility: hidden;
     pointer-events: auto;
     color: var(--text-primary, #f7f4ee);

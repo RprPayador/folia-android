@@ -96,8 +96,32 @@ const stepTrack = (track: PosterTrack, now: number): boolean => {
     return done;
 };
 
-const writePosterNodeStyle = (node: HTMLElement, x: number, y: number, width: number, height: number, writeSize: boolean) => {
-    node.style.transform = `translateX(${x}px) translateY(${y}px)`;
+// Resting posters sit at `left/top` with `transform: none` so Blink creates zero per-poster
+// TransformPaintPropertyNodes during wall pan/Layerize. While a reflow track is active, position
+// animates via relative `translate(dx, dy)` offset from the target `left/top` (zero layout) and
+// clears `transform` back to '' the frame it settles.
+const writePosterNodeStyle = (
+    node: HTMLElement,
+    x: number,
+    y: number,
+    targetX: number,
+    targetY: number,
+    width: number,
+    height: number,
+    writeSize: boolean,
+    settled: boolean,
+) => {
+    if (settled) {
+        node.style.left = `${targetX}px`;
+        node.style.top = `${targetY}px`;
+        if (node.style.transform) node.style.transform = '';
+    } else {
+        const dx = x - targetX;
+        const dy = y - targetY;
+        node.style.transform = Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01
+            ? ''
+            : `translate(${dx}px, ${dy}px)`;
+    }
     if (writeSize) {
         node.style.width = `${width}px`;
         node.style.height = `${height}px`;
@@ -125,14 +149,17 @@ const getEntranceSpringCurve = () => {
     return cachedEntranceCurve;
 };
 
-/** Builds single-track WAAPI keyframes matching the opening-wave spring landing (y - 90 -> y, scale 0.88 -> 1, 240ms ease-out fade). */
-export const buildLatticeEntranceKeyframes = (x: number, y: number): { keyframes: Keyframe[]; durationMs: number } => {
+/** Builds single-track relative WAAPI keyframes matching the opening-wave spring landing (y - 90 -> 0, scale 0.88 -> 1, 240ms ease-out fade). */
+export const buildLatticeEntranceKeyframes = (): { keyframes: Keyframe[]; durationMs: number } => {
     const { durationMs, samples } = getEntranceSpringCurve();
-    const keyframes: Keyframe[] = samples.map(({ progress, opacity }) => {
-        const currentY = y - ENTRANCE_LIFT * (1 - progress);
+    const keyframes: Keyframe[] = samples.map(({ progress, opacity }, index) => {
+        if (index === samples.length - 1) {
+            return { transform: 'translateY(0px) scale(1)', opacity: 1 };
+        }
+        const offsetY = -ENTRANCE_LIFT * (1 - progress);
         const currentScale = 0.88 + 0.12 * progress;
         return {
-            transform: `translateX(${x}px) translateY(${currentY}px) scale(${currentScale})`,
+            transform: `translateY(${offsetY}px) scale(${currentScale})`,
             opacity,
         };
     });
@@ -195,13 +222,13 @@ export function useLatticeReflowDriver({
             const done = stepTrack(track, now);
             const node = nodes.get(instanceId);
             if (done) {
-                if (node) writePosterNodeStyle(node, track.tx, track.ty, track.tw, track.th, track.sizeChanging);
+                if (node) writePosterNodeStyle(node, track.tx, track.ty, track.tx, track.ty, track.tw, track.th, track.sizeChanging, true);
                 tracks.delete(instanceId);
                 if (instanceId === activePosterIdRef.current) {
                     expandedJustSettled = instanceId;
                 }
             } else if (node) {
-                writePosterNodeStyle(node, track.x, track.y, track.width, track.height, track.sizeChanging);
+                writePosterNodeStyle(node, track.x, track.y, track.tx, track.ty, track.width, track.height, track.sizeChanging, false);
             }
         }
 
@@ -242,7 +269,7 @@ export function useLatticeReflowDriver({
                 if (existing) {
                     tracks.delete(id);
                     const node = nodes.get(id);
-                    if (node) writePosterNodeStyle(node, nextRect.x, nextRect.y, nextRect.width, nextRect.height, true);
+                    if (node) writePosterNodeStyle(node, nextRect.x, nextRect.y, nextRect.x, nextRect.y, nextRect.width, nextRect.height, true, true);
                 }
                 committed.set(id, { x: nextRect.x, y: nextRect.y, width: nextRect.width, height: nextRect.height });
                 continue;
@@ -298,14 +325,14 @@ export function useLatticeReflowDriver({
                     if (typeof node.getAnimations === 'function') {
                         for (const anim of node.getAnimations()) anim.cancel();
                     }
-                    writePosterNodeStyle(node, startX, startY, startW, startH, sizeChanging);
+                    writePosterNodeStyle(node, startX, startY, nextRect.x, nextRect.y, startW, startH, sizeChanging, false);
                 }
                 committed.set(id, { x: nextRect.x, y: nextRect.y, width: nextRect.width, height: nextRect.height });
             } else if (existing) {
                 // Re-apply in-flight rect after an unrelated PosterWall render so React's target
                 // inline style never flashes the destination for a frame.
                 const node = nodes.get(id);
-                if (node) writePosterNodeStyle(node, existing.x, existing.y, existing.width, existing.height, existing.sizeChanging);
+                if (node) writePosterNodeStyle(node, existing.x, existing.y, existing.tx, existing.ty, existing.width, existing.height, existing.sizeChanging, false);
             }
         }
 

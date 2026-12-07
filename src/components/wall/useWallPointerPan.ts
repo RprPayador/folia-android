@@ -144,6 +144,8 @@ type WallPointerPanOptions = {
     onSettleBounds?: (camera: LatticeCamera) => void;
     /** Optional callback fired when active dragging or pinch-zooming starts or stops. */
     onInteractionChange?: (interacting: boolean) => void;
+    /** Optional callback fired when any pointer drag, pinch, inertia coast, or wheel motion starts or stops. */
+    onMotionChange?: (moving: boolean) => void;
 };
 
 const safeSetPointerCapture = (target: Element, pointerId: number) => {
@@ -183,6 +185,7 @@ export const useWallPointerPan = ({
     reserveBounds,
     onSettleBounds,
     onInteractionChange,
+    onMotionChange,
 }: WallPointerPanOptions) => {
     const boundsRef = useRef(bounds);
     boundsRef.current = bounds;
@@ -190,12 +193,24 @@ export const useWallPointerPan = ({
     zoomRef.current = zoom;
     const onInteractionChangeRef = useRef(onInteractionChange);
     onInteractionChangeRef.current = onInteractionChange;
+    const onMotionChangeRef = useRef(onMotionChange);
+    onMotionChangeRef.current = onMotionChange;
     const interactingRef = useRef(false);
+    const movingRef = useRef(false);
+    const inertiaActiveRef = useRef(false);
+    const wheelActiveRef = useRef(false);
+    const syncMotion = useCallback(() => {
+        const nextMoving = interactingRef.current || inertiaActiveRef.current || wheelActiveRef.current;
+        if (movingRef.current === nextMoving) return;
+        movingRef.current = nextMoving;
+        onMotionChangeRef.current?.(nextMoving);
+    }, []);
     const setInteracting = useCallback((next: boolean) => {
         if (interactingRef.current === next) return;
         interactingRef.current = next;
         onInteractionChangeRef.current?.(next);
-    }, []);
+        syncMotion();
+    }, [syncMotion]);
     const velocityTrackerRef = useRef(createWallVelocityTracker());
 
     const writeVelocity = useCallback((vx: number, vy: number, vScale = 0, updatedAt = nowMs()) => {
@@ -235,8 +250,10 @@ export const useWallPointerPan = ({
         if (!inertia) return;
         if (inertia.frame !== null) cancelAnimationFrame(inertia.frame);
         inertiaRef.current = null;
+        inertiaActiveRef.current = false;
         if (animationRef.current === inertia.handle) animationRef.current = null;
-    }, [animationRef]);
+        syncMotion();
+    }, [animationRef, syncMotion]);
 
     const reserveZoomOut = useCallback((camera: LatticeCamera) => {
         const zoomBounds = zoomRef.current;
@@ -490,7 +507,9 @@ export const useWallPointerPan = ({
             },
         };
         inertiaRef.current = next;
+        inertiaActiveRef.current = true;
         animationRef.current = next.handle;
+        syncMotion();
         writeVelocity(next.vx, next.vy, 0, nowMs());
 
         const tickInertia = (frameNow: number) => {
@@ -516,7 +535,7 @@ export const useWallPointerPan = ({
             next.frame = requestAnimationFrame(tickInertia);
         };
         next.frame = requestAnimationFrame(tickInertia);
-    }, [animationRef, applyCamera, cameraRef, onSettleBounds, publishCamera, reducedMotion, setInteracting, stopInertia, updateCamera, writeVelocity]);
+    }, [animationRef, applyCamera, cameraRef, onSettleBounds, publishCamera, reducedMotion, setInteracting, stopInertia, syncMotion, updateCamera, writeVelocity]);
 
     const onPointerCancel = useCallback((event: PointerEvent<HTMLDivElement>) => {
         const active = activePointersRef.current;
@@ -606,7 +625,9 @@ export const useWallPointerPan = ({
             if (!wheel) return;
             if (wheel.frame !== null) cancelAnimationFrame(wheel.frame);
             wheelRef.current = null;
+            wheelActiveRef.current = false;
             if (animationRef.current === wheel.handle) animationRef.current = null;
+            syncMotion();
         };
 
         const tick = (now: number) => {
@@ -840,7 +861,9 @@ export const useWallPointerPan = ({
                 };
                 wheel = next;
                 wheelRef.current = next;
+                wheelActiveRef.current = true;
                 animationRef.current = next.handle;
+                syncMotion();
             }
             wheel.pending = { x: wheel.pending.x - dx, y: wheel.pending.y - dy };
             if (wheel.frame === null) wheel.frame = requestAnimationFrame(tick);
@@ -894,7 +917,7 @@ export const useWallPointerPan = ({
             stopWheel();
             stopWheelZoom(true);
         };
-    }, [animationRef, applyCamera, cameraRef, containerRef, interrupt, onSettleBounds, publishCamera, reducedMotion, reserveZoomOut, setInteracting, stopInertia, stopPan, updateCamera, viewportRef, writeVelocity]);
+    }, [animationRef, applyCamera, cameraRef, containerRef, interrupt, onSettleBounds, publishCamera, reducedMotion, reserveZoomOut, setInteracting, stopInertia, stopPan, syncMotion, updateCamera, viewportRef, writeVelocity]);
 
     return { didDragRef, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onClickCapture };
 };

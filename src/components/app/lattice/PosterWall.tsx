@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { usePresence } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import type { SongResult } from '../../../types';
 import {
     overlaps,
@@ -31,7 +32,10 @@ import { countRender } from '../../../dev/renderCount';
 import {
     useLatticePlaybackFocus,
 } from './useLatticePlaybackFocus';
-import { setLatticeCurrentSongPosterVisible } from '../../../stores/useLatticeControlsStore';
+import {
+    setLatticeCurrentSongPosterVisible,
+    setLatticeWallScrolling,
+} from '../../../stores/useLatticeControlsStore';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
 import { isAndroidApp } from '../../../utils/androidRuntime';
 import { useDevicePixelRatio } from '../../../hooks/useMediaQuery';
@@ -70,7 +74,7 @@ type PosterWallProps = {
 const CELL_SIZE = 128;
 const GAP = 8;
 const OVERSCAN = 500;
-const ANDROID_OVERSCAN = 340;
+const ANDROID_OVERSCAN = 240;
 const CULL_EDGE_MARGIN = 110;
 const ANDROID_CULL_EDGE_MARGIN = 48;
 const CULL_SETTLE_DELAY_MS = 180;
@@ -113,6 +117,9 @@ export default function PosterWall({
     onBack,
 }: PosterWallProps) {
     countRender('PosterWall');
+    const { t } = useTranslation();
+    const badgeNowLabel = t('home.latticeBadgeNow');
+    const openCollectionLabel = t('home.latticeOpenCollection');
     const containerRef = useRef<HTMLDivElement>(null);
     const worldRef = useRef<HTMLDivElement>(null);
     const cameraRef = useRef<LatticeCamera>({ ...CAMERA_HOME, scale: 0.76 });
@@ -430,6 +437,14 @@ export default function PosterWall({
         containerRef.current?.classList.toggle('is-interacting', interacting);
     }, []);
 
+    const handleMotionChange = useCallback((moving: boolean) => {
+        if (androidWall) setLatticeWallScrolling(moving);
+    }, [androidWall]);
+
+    useEffect(() => () => {
+        if (androidWall) setLatticeWallScrolling(false);
+    }, [androidWall]);
+
     const { didDragRef, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onClickCapture } = useWallPointerPan({
         applyCamera,
         animationRef,
@@ -447,6 +462,7 @@ export default function PosterWall({
         reserveBounds,
         onSettleBounds: settleBounds,
         onInteractionChange: handleInteractionChange,
+        onMotionChange: handleMotionChange,
     });
 
     // Only the block holding the open card is re-geared; every other poster keeps its base rect.
@@ -621,8 +637,8 @@ export default function PosterWall({
             maxEndMs = Math.max(maxEndMs, delayMs + 280);
             animations.push(node.animate(
                 [
-                    { transform: `translateX(${rect.x}px) translateY(${rect.y}px) scale(1)`, opacity: 1 },
-                    { transform: `translateX(${rect.x}px) translateY(${rect.y - ENTRANCE_LIFT}px) scale(0.88)`, opacity: 0 },
+                    { transform: 'translateY(0px) scale(1)', opacity: 1 },
+                    { transform: `translateY(${-ENTRANCE_LIFT}px) scale(0.88)`, opacity: 0 },
                 ],
                 { duration: 280, delay: delayMs, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' },
             ));
@@ -741,6 +757,8 @@ export default function PosterWall({
                             expanded={expanded}
                             expansionSettled={expanded && entranceLyricsReady && settledExpandedId === instance.instanceId}
                             reducedMotion={reducedMotion}
+                            badgeNowLabel={badgeNowLabel}
+                            openCollectionLabel={openCollectionLabel}
                             didDragRef={didDragRef}
                             registerNode={registerPosterNode}
                             getLiveRect={getLiveRect}

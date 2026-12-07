@@ -100,6 +100,7 @@
     position: absolute;
     inset: 0;
     transform-origin: 0 0;
+    contain: layout style;
 }
 
 /* Faint painted backing inside `.lattice-world` covering the quantized bounds of mounted tiles.
@@ -107,10 +108,10 @@
    and Bravais see-through windows remain untouched, while giving Blink's PaintArtifactCompositor
    a contiguous backing plane that merges all sparse poster siblings into one single tiled GPU
    layer (0 per-poster layers) instead of promoting 24-54 separate poster layers or re-painting
-   the full viewport on every pan frame. */
+   the full viewport on every pan frame. Placed first in DOM order so it paints beneath every
+   plate and poster without creating an extra z-index stacking context. */
 .lattice-world-backing {
     position: absolute;
-    z-index: -1;
     pointer-events: none;
     background: rgb(0 0 0 / 0.004);
 }
@@ -367,7 +368,8 @@
     overflow: hidden;
     font-size: 13px;
     font-weight: 650;
-    opacity: 0.78;
+    /* Alpha color instead of `opacity: 0.78` avoids creating 60+ EffectPaintPropertyNodes inside `.lattice-world`. */
+    color: color-mix(in srgb, var(--lattice-poster-ink) 78%, transparent);
     text-overflow: ellipsis;
     white-space: nowrap;
 }

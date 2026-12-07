@@ -28,6 +28,15 @@ import {
     resolveBravaisOverscan,
 } from '../../../src/library/suites/bravais/bravaisConstants';
 import { useLibrarySuiteStore } from '../../../src/library/core/suite/useLibrarySuiteStore';
+import {
+    acquireAudioAnalysisDemand,
+    hasAudioAnalysisDemand,
+} from '../../../src/stores/motionSignals';
+import {
+    isLatticeWallScrolling,
+    setLatticeWallScrolling,
+    subscribeLatticeWallScrolling,
+} from '../../../src/stores/useLatticeControlsStore';
 import { useLibraryWallLookStore } from '../../../src/stores/useLibraryWallLookStore';
 import { useWallHandoffStore } from '../../../src/stores/useWallHandoffStore';
 import { scheduleAndroidWebViewMemoryTrim } from '../../../src/utils/androidRuntime';
@@ -95,16 +104,16 @@ describe('poster wall regression fixes', () => {
         expect(resolveBravaisOverscan(true) - resolveBravaisCullEdgeMargin(true)).toBeGreaterThanOrEqual(200);
     });
 
-    it('combines opening-wave drop spring and 240ms fade into one single WAAPI keyframe track', () => {
-        const { keyframes, durationMs } = buildLatticeEntranceKeyframes(120, 340);
+    it('combines opening-wave drop spring and 240ms fade into one single relative WAAPI keyframe track', () => {
+        const { keyframes, durationMs } = buildLatticeEntranceKeyframes();
         expect(durationMs).toBeGreaterThanOrEqual(240);
         expect(keyframes.length).toBeGreaterThanOrEqual(20);
         expect(keyframes[0]).toMatchObject({
-            transform: 'translateX(120px) translateY(250px) scale(0.88)',
+            transform: 'translateY(-90px) scale(0.88)',
             opacity: 0,
         });
         expect(keyframes.at(-1)).toMatchObject({
-            transform: 'translateX(120px) translateY(340px) scale(1)',
+            transform: 'translateY(0px) scale(1)',
             opacity: 1,
         });
         const settledFadeFrame = keyframes.find((_frame, index) => (durationMs * index) / (keyframes.length - 1) >= 240);
@@ -222,6 +231,35 @@ describe('poster wall regression fixes', () => {
             expect(trimWebViewMemory).toHaveBeenCalledTimes(1);
         } finally {
             vi.useRealTimers();
+        }
+    });
+
+    it('tracks ref-counted audio analysis demand cleanly across mount and unmount', () => {
+        expect(hasAudioAnalysisDemand()).toBe(false);
+        const releaseA = acquireAudioAnalysisDemand();
+        const releaseB = acquireAudioAnalysisDemand();
+        expect(hasAudioAnalysisDemand()).toBe(true);
+        releaseA();
+        releaseA(); // idempotent release
+        expect(hasAudioAnalysisDemand()).toBe(true);
+        releaseB();
+        expect(hasAudioAnalysisDemand()).toBe(false);
+    });
+
+    it('notifies Lattice scroll-motion subscribers only on state transitions', () => {
+        const seen: boolean[] = [];
+        const unsubscribe = subscribeLatticeWallScrolling(next => seen.push(next));
+        try {
+            expect(isLatticeWallScrolling()).toBe(false);
+            setLatticeWallScrolling(false);
+            setLatticeWallScrolling(true);
+            setLatticeWallScrolling(true);
+            setLatticeWallScrolling(false);
+            expect(seen).toEqual([true, false]);
+            expect(isLatticeWallScrolling()).toBe(false);
+        } finally {
+            setLatticeWallScrolling(false);
+            unsubscribe();
         }
     });
 });

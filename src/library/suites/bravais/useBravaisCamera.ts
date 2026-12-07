@@ -126,6 +126,10 @@ export const useBravaisCamera = ({
     // useWallPointerPan 读写的是 Lattice 形状的平移相机：每次移动都同步它。
     const cameraRef = useRef<LatticeCamera>({ x: 0, y: 0, scale: 1 });
     const viewportRef = useRef({ width: 1, height: 1 });
+    const velocityRef = useRef({ vx: 0, vy: 0, vScale: 0, updatedAt: 0 });
+    const androidWall = isAndroidApp();
+    const overscan = resolveBravaisOverscan(androidWall);
+    const cullEdgeMargin = resolveBravaisCullEdgeMargin(androidWall);
 
     const syncPointerCamera = useCallback(() => {
         const { view, center } = frameRef.current;
@@ -134,19 +138,42 @@ export const useBravaisCamera = ({
         viewportRef.current = { width: view.width, height: view.height };
     }, [frameRef]);
 
-    /** 把裁剪范围换成此刻的可见范围（合并到下一帧，一帧最多一次 setState）。 */
+    /** 把裁剪范围换成此刻的可见范围（合并到下一帧，一帧最多一次 setState；高速甩动时沿速度方向预留缓冲以减少中段重裁剪次数）。 */
     const scheduleRecull = useCallback(() => {
         if (cullFrameRef.current !== null) return;
         cullFrameRef.current = requestAnimationFrame(() => {
             cullFrameRef.current = null;
             const visible = getVisibleWorldBounds(frameRef.current);
-            if (visible) setBounds(visible);
+            if (!visible) return;
+            let nextBounds = visible;
+            const vel = velocityRef.current;
+            const ageMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - vel.updatedAt;
+            const scale = frameRef.current.view?.scale ?? 1;
+            if (ageMs >= 0 && ageMs <= 120 && Math.hypot(vel.vx, vel.vy) > 400 && scale > 0) {
+                const vw = Math.max(1, visible.right - visible.left);
+                const vh = Math.max(1, visible.bottom - visible.top);
+                const maxLeadRatio = androidWall ? 0.3 : 0.45;
+                const leadX = Math.max(-vw * maxLeadRatio, Math.min(vw * maxLeadRatio, (-vel.vx * 0.24) / scale));
+                const leadY = Math.max(-vh * maxLeadRatio, Math.min(vh * maxLeadRatio, (-vel.vy * 0.24) / scale));
+                nextBounds = {
+                    left: Math.min(visible.left, visible.left + leadX),
+                    right: Math.max(visible.right, visible.right + leadX),
+                    top: Math.min(visible.top, visible.top + leadY),
+                    bottom: Math.max(visible.bottom, visible.bottom + leadY),
+                };
+            }
+            boundsRef.current = nextBounds;
+            setBounds(previous => (
+                previous
+                && Math.abs(previous.left - nextBounds.left) < 1
+                && Math.abs(previous.right - nextBounds.right) < 1
+                && Math.abs(previous.top - nextBounds.top) < 1
+                && Math.abs(previous.bottom - nextBounds.bottom) < 1
+                    ? previous
+                    : nextBounds
+            ));
         });
-    }, [frameRef]);
-
-    const androidWall = isAndroidApp();
-    const overscan = resolveBravaisOverscan(androidWall);
-    const cullEdgeMargin = resolveBravaisCullEdgeMargin(androidWall);
+    }, [androidWall, frameRef]);
 
     /** 移到一个视图中心：写 DOM；快到裁剪边缘时（或调用方要求时）重新裁剪。 */
     const moveTo = useCallback((center: WallViewCenter, forceRecull = false) => {
@@ -244,10 +271,12 @@ export const useBravaisCamera = ({
     }, [settle]);
 
     // 拖动与滚轮：wall 的 hook 交回平移相机，换算成视图中心再走同一条 moveTo。
-    const applyCamera = useCallback((next: LatticeCamera, updateBounds?: boolean) => {
+    // `moveTo` checks `needsRecull` against the optimistically-updated `boundsRef`, so pointer/inertia
+    // callbacks do not need `forceRecull` (which would otherwise double-recull on stale React `bounds`).
+    const applyCamera = useCallback((next: LatticeCamera) => {
         const view = frameRef.current.view;
         if (!view) return;
-        moveTo(constrain(viewCenterFromCamera(next, view)), Boolean(updateBounds));
+        moveTo(constrain(viewCenterFromCamera(next, view)), false);
     }, [constrain, frameRef, moveTo]);
     const getWorldBounds = useCallback((camera: LatticeCamera) => {
         const view = frameRef.current.view;
@@ -266,6 +295,7 @@ export const useBravaisCamera = ({
         cameraRef,
         getWorldBounds,
         viewportRef,
+        velocityRef,
     });
 
     useEffect(() => () => {

@@ -7,6 +7,8 @@ import { resolveThemeFontStack, resolveThemeTranslationFontStack, resolveThemeFo
 import { useDevicePixelRatio } from '../../../../hooks/useMediaQuery';
 import { DEFAULT_THEME } from '../../../../services/baseThemes';
 import { isLatticeLyricHostMounted } from './prewarmLatticeLyrics';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isLatticeWallScrolling, subscribeLatticeWallScrolling } from '../../../../stores/useLatticeControlsStore';
 
 // src/components/app/lattice/lyrics/useLatticeLyricCanvas.ts
 // How long the content box must hold still before the renderer is rebuilt at the new size.
@@ -158,8 +160,16 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
             && initialRect.left < window.innerWidth;
         box.current = { width: Math.round(host.clientWidth), height: Math.round(host.clientHeight) };
         let pendingResize: ReturnType<typeof setTimeout> | null = null;
-        const visible = () => intersecting && !document.hidden;
+        const pauseDuringWallScroll = isAndroidApp();
+        let wallScrolling = pauseDuringWallScroll && isLatticeWallScrolling();
+        const visible = () => intersecting && !document.hidden && !wallScrolling;
         const onVisibility = () => runtimeRef.current?.setVisible(visible());
+        const unsubscribeWallScroll = pauseDuringWallScroll
+            ? subscribeLatticeWallScrolling(nextScrolling => {
+                wallScrolling = nextScrolling;
+                onVisibility();
+            })
+            : null;
         const onFailure = (error: unknown) => {
             if (!active) return;
             console.warn('[Lattice lyrics] Falling back to the song title', error);
@@ -210,6 +220,7 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
             active = false;
             activeRuntimeCount = Math.max(0, activeRuntimeCount - 1);
             resize.disconnect(); intersection.disconnect();
+            unsubscribeWallScroll?.();
             if (pendingResize !== null) clearTimeout(pendingResize);
             document.removeEventListener('visibilitychange', onVisibility);
             host.removeEventListener('webglcontextlost', onContextLost, true);

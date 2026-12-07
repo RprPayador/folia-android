@@ -26,6 +26,8 @@ type BravaisWallProps = {
     focusedSlotKey: string | null;
     /** B7：列表面板里悬停的那一项。 */
     linkedKey?: string | null;
+    /** 首页处于「管理隐藏」视图时才挂载磁贴右上角的眼睛按钮。 */
+    managingHidden?: boolean;
     pixelScale: number;
     reducedMotion: boolean;
     didDragRef: MutableRefObject<boolean>;
@@ -45,6 +47,7 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
     expandedSlotKey,
     focusedSlotKey,
     linkedKey = null,
+    managingHidden = false,
     pixelScale,
     reducedMotion,
     didDragRef,
@@ -80,6 +83,7 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
                 keyboardFocused={slot.key === focusedSlotKey}
                 queued={expanded && Boolean(item && display?.layer.queuedKeys.has(item.key))}
                 linked={Boolean(item && linkedKey !== null && item.key === linkedKey)}
+                managingHidden={managingHidden}
                 pixelScale={pixelScale}
                 reducedMotion={reducedMotion}
                 entrance={display?.entrance ?? null}
