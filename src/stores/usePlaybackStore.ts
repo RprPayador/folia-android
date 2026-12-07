@@ -144,28 +144,125 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     transitionEnd: null,
     playbackRoute: 'web',
 
-    setCurrentSong: (next) => set({ currentSong: resolve(next, get().currentSong) }),
-    setAudioSrc: (next) => set({ audioSrc: resolve(next, get().audioSrc) }),
+    setCurrentSong: (next) => {
+        const prev = get().currentSong;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ currentSong: resolved });
+    },
+    setAudioSrc: (next) => {
+        const prev = get().audioSrc;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ audioSrc: resolved });
+    },
     // Plain setter: the extension transform (Folium `lyrics.transform`) runs in the lyrics
     // pipeline (createLyricsSetter), so functional updates here never re-transform.
-    setLyricsState: (next) => set({ lyrics: resolve(next, get().lyrics) }),
-    setActiveLocalLyricsSource: (next) => set({ activeLocalLyricsSource: resolve(next, get().activeLocalLyricsSource) }),
-    setCachedCoverUrl: (next) => set({ cachedCoverUrl: resolve(next, get().cachedCoverUrl) }),
-    setDuration: (next) => set({ duration: resolve(next, get().duration) }),
-    setPlayerState: (next) => set({ playerState: resolve(next, get().playerState), isLoadingToPlay: false }),
-    startLoadingToPlay: () => set({ playerState: PlayerState.IDLE, isLoadingToPlay: true }),
-    endLoadingToPlay: () => set({ isLoadingToPlay: false }),
-    setCurrentLineIndex: (next) => set({ currentLineIndex: resolve(next, get().currentLineIndex) }),
-    setHandoffLineIndex: (next) => set({ handoffLineIndex: resolve(next, get().handoffLineIndex) }),
-    setPlayQueue: (next) => set({ playQueue: resolve(next, get().playQueue) }),
-    setActivePlaybackContext: (next) => set({ activePlaybackContext: resolve(next, get().activePlaybackContext) }),
-    setIsFmMode: (next) => set({ isFmMode: resolve(next, get().isFmMode) }),
-    setReplayGainMode: (next) => set({ replayGainMode: resolve(next, get().replayGainMode) }),
-    setReplayGainAppliedDb: (next) => set({ replayGainAppliedDb: resolve(next, get().replayGainAppliedDb) }),
-    setReplayGainEstimated: (next) => set({ replayGainEstimated: resolve(next, get().replayGainEstimated) }),
-    setLyricTimelineOffsetMs: (next) => set({ lyricTimelineOffsetMs: resolve(next, get().lyricTimelineOffsetMs) }),
-    setTransitionDisplay: (next) => set({ transitionDisplay: resolve(next, get().transitionDisplay) }),
-    setPlaybackRoute: (next) => set({ playbackRoute: resolve(next, get().playbackRoute) }),
+    setLyricsState: (next) => {
+        const prev = get().lyrics;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ lyrics: resolved });
+    },
+    setActiveLocalLyricsSource: (next) => {
+        const prev = get().activeLocalLyricsSource;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ activeLocalLyricsSource: resolved });
+    },
+    setCachedCoverUrl: (next) => {
+        const prev = get().cachedCoverUrl;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ cachedCoverUrl: resolved });
+    },
+    setDuration: (next) => {
+        const prev = get().duration;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ duration: resolved });
+    },
+    setPlayerState: (next) => {
+        const state = get();
+        const resolved = resolve(next, state.playerState);
+        if (Object.is(resolved, state.playerState) && !state.isLoadingToPlay) return;
+        set({ playerState: resolved, isLoadingToPlay: false });
+    },
+    startLoadingToPlay: () => {
+        const state = get();
+        if (state.playerState === PlayerState.IDLE && state.isLoadingToPlay) return;
+        set({ playerState: PlayerState.IDLE, isLoadingToPlay: true });
+    },
+    endLoadingToPlay: () => {
+        if (!get().isLoadingToPlay) return;
+        set({ isLoadingToPlay: false });
+    },
+    setCurrentLineIndex: (next) => {
+        const prev = get().currentLineIndex;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ currentLineIndex: resolved });
+    },
+    setHandoffLineIndex: (next) => {
+        const prev = get().handoffLineIndex;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ handoffLineIndex: resolved });
+    },
+    setPlayQueue: (next) => {
+        const prev = get().playQueue;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ playQueue: resolved });
+    },
+    setActivePlaybackContext: (next) => {
+        const prev = get().activePlaybackContext;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ activePlaybackContext: resolved });
+    },
+    setIsFmMode: (next) => {
+        const prev = get().isFmMode;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ isFmMode: resolved });
+    },
+    setReplayGainMode: (next) => {
+        const prev = get().replayGainMode;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ replayGainMode: resolved });
+    },
+    setReplayGainAppliedDb: (next) => {
+        const prev = get().replayGainAppliedDb;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ replayGainAppliedDb: resolved });
+    },
+    setReplayGainEstimated: (next) => {
+        const prev = get().replayGainEstimated;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ replayGainEstimated: resolved });
+    },
+    setLyricTimelineOffsetMs: (next) => {
+        const prev = get().lyricTimelineOffsetMs;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ lyricTimelineOffsetMs: resolved });
+    },
+    setTransitionDisplay: (next) => {
+        const prev = get().transitionDisplay;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ transitionDisplay: resolved });
+    },
+    setPlaybackRoute: (next) => {
+        const prev = get().playbackRoute;
+        const resolved = resolve(next, prev);
+        if (Object.is(resolved, prev)) return;
+        set({ playbackRoute: resolved });
+    },
     releaseTransitionDisplay: (end) => set({ transitionDisplay: null, transitionEnd: end }),
     replacePlayQueue: (queue, isFmMode) => set({ playQueue: queue, isFmMode }),
 }));

@@ -19,6 +19,7 @@ import { omni } from './onlineMusic/omni';
 import { itemTraits, soundsInHost } from './onlineMusic/itemTraits';
 import { getSongResourceCacheKey } from './onlineMusic/resourceKeys';
 import { hasCachedSongAudio } from './onlineMusic/resourceCache';
+import { onAudioCached } from './audioCache';
 import { toPlayableAudioUrl, toSafePlaybackUrl } from '../utils/appPlaybackHelpers';
 import { getProviderSongMetadata } from './onlineMusic/songMetadata';
 import { ensureTrackProfile, setAnalysisScope } from './automix/profileService';
@@ -163,8 +164,50 @@ usePlaybackStore.subscribe((state, previous) => {
 
 const touchPrefetchCacheEntry = (songKey: string, data: PrefetchedSongData): PrefetchedSongData => {
     prefetchCache.delete(songKey);
+    while (prefetchCache.size >= MAX_PREFETCH_CACHE_SIZE) {
+        const oldestKey = prefetchCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            prefetchCache.delete(oldestKey);
+        } else {
+            break;
+        }
+    }
     prefetchCache.set(songKey, data);
     return data;
+};
+
+// Upgrade any in-memory prefetch entry as soon as bytes land in the media cache so playback reads
+// the local copy instead of reusing a transient network URL.
+onAudioCached((cacheKey, keptUrl) => {
+    if (keptUrl) return;
+    const entry = prefetchCache.get(cacheKey);
+    if (!entry) return;
+    entry.audioUrl = 'CACHED_IN_DB';
+    entry.audioUrlFetchedAt = 0;
+    entry.audioUrlQuality = null;
+});
+
+const mergeAndCommitPrefetchEntry = (songKey: string, data: PrefetchedSongData): PrefetchedSongData => {
+    const live = prefetchCache.get(songKey);
+    if (live && live !== data) {
+        // Preserve a media-cache promotion or a fresher URL written while this prefetch was in flight.
+        if (live.audioUrl === 'CACHED_IN_DB') {
+            data.audioUrl = 'CACHED_IN_DB';
+            data.audioUrlFetchedAt = 0;
+            data.audioUrlQuality = null;
+        } else if (!data.audioUrl && live.audioUrl) {
+            data.audioUrl = live.audioUrl;
+            data.audioUrlFetchedAt = live.audioUrlFetchedAt;
+            data.audioUrlQuality = live.audioUrlQuality;
+            data.replayGain = live.replayGain ?? data.replayGain;
+        }
+        if (!data.lyrics && live.lyrics) {
+            data.lyrics = live.lyrics;
+            data.lyricRaw = live.lyricRaw ?? data.lyricRaw;
+            data.lyricPreferenceSource = live.lyricPreferenceSource ?? data.lyricPreferenceSource;
+        }
+    }
+    return touchPrefetchCacheEntry(songKey, data);
 };
 
 // Track current prefetch operation to cancel on queue change
@@ -342,6 +385,11 @@ const prefetchSong = async (
 
     console.log(`[Prefetch] Starting prefetch for: ${song.name} (quality: ${audioQuality})`);
 
+    const providerCoverUrl = getProviderSongMetadata(song).coverUrl;
+    const normalizedCoverUrl = providerCoverUrl
+        ? (providerCoverUrl.startsWith('http:') ? providerCoverUrl.replace('http:', 'https:') : providerCoverUrl)
+        : null;
+
     const data: PrefetchedSongData = {
         songKey,
         songId,
@@ -352,13 +400,15 @@ const prefetchSong = async (
         lyrics: existing?.lyrics || null,
         lyricRaw: existing?.lyricRaw || null,
         lyricPreferenceSource: existing?.lyricPreferenceSource || null,
-        coverUrl: existing?.coverUrl || null,
+        coverUrl: existing?.coverUrl || normalizedCoverUrl,
     };
 
-    // Prefetch audio URL (if not cached or expired)
-    if (!data.audioUrl) {
+    // Prefetch audio URL and lyrics in parallel, committing each as soon as it resolves so an abort
+    // during optional auto-matching never discards an already-fetched URL or provider lyric payload.
+    const prefetchAudioTask = async () => {
+        if (data.audioUrl) return;
         const resolved = await resolvePrefetchAudioUrl(song, audioQuality, signal);
-        if (resolved) {
+        if (resolved && !signal.aborted) {
             data.audioUrl = resolved.audioUrl;
             data.audioUrlFetchedAt = Date.now();
             if (resolved.audioUrl !== 'CACHED_IN_DB') {
@@ -367,11 +417,12 @@ const prefetchSong = async (
                     ? { ...data.replayGain, ...resolved.replayGain }
                     : data.replayGain;
             }
+            mergeAndCommitPrefetchEntry(songKey, data);
         }
-    }
+    };
 
-    // Prefetch lyrics (if not cached), for an item that has any (itemTraits, plan §4.4)
-    if (!data.lyrics && itemTraits(song).lyrics !== 'none') {
+    const prefetchLyricsTask = async () => {
+        if (data.lyrics || itemTraits(song).lyrics === 'none') return;
         try {
             // Check IndexedDB cache first
             const cachedLyrics = await readCachedPlaybackLyrics(song);
@@ -384,8 +435,10 @@ const prefetchSong = async (
                 data.lyricPreferenceSource = currentSettingsLyricSettings.autoUseBestLyric
                     ? currentSettingsLyricSettings.preferredAlternativeLyricSource
                     : null;
+                if (!signal.aborted) mergeAndCommitPrefetchEntry(songKey, data);
             } else if (!signal.aborted) {
                 const lyricResult = await omni.getLyrics(song, { userId });
+                if (signal.aborted) return;
                 const processed = {
                     mainLrc: lyricResult.mainText ?? null,
                     yrcLrc: lyricResult.wordByWordText ?? null,
@@ -401,15 +454,14 @@ const prefetchSong = async (
                     isPureMusic: processed.isPureMusic
                 };
 
-                let parsedLyrics = processed.lyrics;
+                const parsedLyrics = processed.lyrics;
                 let finalLyrics = parsedLyrics;
 
                 const onlineLyricsState = await loadOnlineLyricsState(song);
+                if (signal.aborted) return;
                 const resolvedLyrics = resolveOnlineLyrics(onlineLyricsState, parsedLyrics);
 
-  const settingsAudioSettings = useAudioSettingsStore.getState();
-  const settingsAutomixSettings = useAutomixSettingsStore.getState();
-  const settingsLyricSettings = useLyricSettingsStore.getState();
+                const settingsLyricSettings = useLyricSettingsStore.getState();
                 const autoUseBest = settingsLyricSettings.autoUseBestLyric;
                 const preferredSource = settingsLyricSettings.preferredAlternativeLyricSource;
                 // A provider's own word-level timing is not searched for another source while it
@@ -424,6 +476,12 @@ const prefetchSong = async (
                 const shouldAutoMatch = autoUseBest && itemTraits(song).lyrics === 'match' && !onlineLyricsState?.hasOnlineOverride && !keepsOwnWordTiming;
 
                 if (shouldAutoMatch) {
+                    // Expose the provider's own lyrics before searching external sources so skipping
+                    // onto this song mid-match still renders immediately without re-fetching.
+                    if (resolvedLyrics ?? parsedLyrics) {
+                        data.lyrics = resolvedLyrics ?? parsedLyrics;
+                        mergeAndCommitPrefetchEntry(songKey, data);
+                    }
                     try {
                         const metadata = getProviderSongMetadata(song);
                         const artistName = metadata.artists.map(a => a.name).join(', ');
@@ -449,6 +507,7 @@ const prefetchSong = async (
                                 } }
                                 : {})
                         });
+                        if (signal.aborted) return;
                         if (bestMatch && 'lyrics' in bestMatch && bestMatch.source !== sourceRef.providerId) {
                             const overrideState: OnlineLyricsState = {
                                 lyricsSource: 'online',
@@ -484,6 +543,7 @@ const prefetchSong = async (
 
                 data.lyrics = finalLyrics;
                 data.lyricPreferenceSource = autoUseBest ? preferredSource : null;
+                mergeAndCommitPrefetchEntry(songKey, data);
 
                 if (data.lyrics) {
                     console.log(`[Prefetch] Parsed and processed lyrics for: ${song.name}`);
@@ -492,29 +552,12 @@ const prefetchSong = async (
         } catch (e) {
             console.warn(`[Prefetch] Failed to get lyrics for ${song.name}:`, e);
         }
-    }
+    };
 
-    // Prefetch cover URL (just store the URL, don't download)
-    if (!data.coverUrl) {
-        const coverUrl = getProviderSongMetadata(song).coverUrl;
-        if (coverUrl) {
-            data.coverUrl = coverUrl.startsWith('http:') ? coverUrl.replace('http:', 'https:') : coverUrl;
-        }
-    }
+    await Promise.all([prefetchAudioTask(), prefetchLyricsTask()]);
+    if (signal.aborted) return;
 
-    prefetchCache.delete(songKey);
-
-    // Evict least recently used entries if cache exceeds limit
-    while (prefetchCache.size >= MAX_PREFETCH_CACHE_SIZE) {
-        const oldestKey = prefetchCache.keys().next().value;
-        if (oldestKey !== undefined) {
-            prefetchCache.delete(oldestKey);
-        } else {
-            break;
-        }
-    }
-
-    prefetchCache.set(songKey, data);
+    mergeAndCommitPrefetchEntry(songKey, data);
 
     // Measured here because this is where the bytes are cheapest: the track is about to be cached
     // anyway, so with song caching on it is one download feeding both the cache and the analysis,
@@ -637,28 +680,42 @@ export const prefetchNearbySongs = async (
     // listen. Its own prefetch entry usually still holds the URL it was resolved from.
     analyseForAutomix(currentSong, prefetchCache.get(currentSongKey)?.audioUrl ?? libraryAudioUrl(currentSong));
 
-    // Prefetch using requestIdleCallback for non-blocking execution
+    // Prefetch using requestIdleCallback with a bounded ceiling so active visualizers do not starve
+    // prefetching of the immediate next song; cancel any pending handle immediately on abort.
+    let cancelScheduled: (() => void) | null = null;
+    signal.addEventListener('abort', () => {
+        cancelScheduled?.();
+        cancelScheduled = null;
+    }, { once: true });
+
     const prefetchWithIdle = (songs: SongResult[], index: number) => {
         if (signal.aborted || index >= songs.length) return;
 
         const song = songs[index];
+        const idleTimeoutMs = index === 0 ? 350 : 1200;
 
-        if ('requestIdleCallback' in window) {
-            requestIdleCallback(
+        if ('requestIdleCallback' in window && typeof window.requestIdleCallback === 'function') {
+            const idleId = window.requestIdleCallback(
                 async () => {
+                    cancelScheduled = null;
                     if (signal.aborted) return;
                     await prefetchSong(song, audioQuality, signal, userId);
                     prefetchWithIdle(songs, index + 1);
                 },
-                { timeout: 5000 }
+                { timeout: idleTimeoutMs }
             );
+            cancelScheduled = () => {
+                if (typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
+            };
         } else {
             // Fallback for browsers without requestIdleCallback
-            setTimeout(async () => {
+            const timerId = setTimeout(async () => {
+                cancelScheduled = null;
                 if (signal.aborted) return;
                 await prefetchSong(song, audioQuality, signal, userId);
                 prefetchWithIdle(songs, index + 1);
-            }, 100);
+            }, index === 0 ? 150 : 250);
+            cancelScheduled = () => clearTimeout(timerId);
         }
     };
 

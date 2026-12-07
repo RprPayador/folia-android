@@ -5,50 +5,99 @@ import { oklabDistance, oklabToSrgb, srgbToOklab, type Oklab } from './oklab';
 // Reads a cover's pixels and turns them into colours: identity colours for theme building
 // (extractColors) and population-weighted ones for backgrounds (extractRepresentativeColors).
 
+const SAMPLE_SIZE = 50;
+const COLOR_CACHE_LIMIT = 64;
+
+let scratchCanvas: HTMLCanvasElement | null = null;
+let scratchCtx: CanvasRenderingContext2D | null = null;
+const pendingPixelReads = new Map<string, Promise<Uint8ClampedArray | null>>();
+const themeColorCache = new Map<string, string[]>();
+const representativeColorCache = new Map<string, string[]>();
+
+const acquireSampleContext = (): CanvasRenderingContext2D | null => {
+    if (scratchCtx) return scratchCtx;
+    const canvas = document.createElement('canvas');
+    canvas.width = SAMPLE_SIZE;
+    canvas.height = SAMPLE_SIZE;
+    // Software-backed 2D surface avoids repeated GPU-to-CPU readback stalls on cover switches.
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    scratchCanvas = canvas;
+    scratchCtx = ctx;
+    return ctx;
+};
+
+const resetSampleContext = () => {
+    scratchCanvas = null;
+    scratchCtx = null;
+};
+
+const getCachedPalette = (cache: Map<string, string[]>, key: string): string[] | null => {
+    const cached = cache.get(key);
+    if (!cached) return null;
+    cache.delete(key);
+    cache.set(key, cached);
+    return cached.slice();
+};
+
+const setCachedPalette = (cache: Map<string, string[]>, key: string, colors: string[]): void => {
+    if (colors.length === 0) return;
+    cache.delete(key);
+    if (cache.size >= COLOR_CACHE_LIMIT) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(key, colors.slice());
+};
+
 /**
  * 把图片缩到 50×50 读出像素（crossOrigin 匿名请求）。图片加载失败、没有 CORS 头、画布被污染（读像素抛
  * SecurityError）时都返回 null。silent：失败时不打 warn（墙上一批头像取色时用，失败只是回退）。
  */
-export const loadImagePixels = (imageUrl: string, { silent = false }: { silent?: boolean } = {}): Promise<Uint8ClampedArray | null> => (
-    new Promise(resolve => {
+export const loadImagePixels = (imageUrl: string, { silent = false }: { silent?: boolean } = {}): Promise<Uint8ClampedArray | null> => {
+    const inFlight = pendingPixelReads.get(imageUrl);
+    if (inFlight) return inFlight;
+
+    const task = new Promise<Uint8ClampedArray | null>(resolve => {
         const img = new Image();
-        img.crossOrigin = "Anonymous";
+        img.crossOrigin = 'Anonymous';
 
         img.onload = () => {
-            const canvas = document.createElement('canvas');
-            const ctx = canvas.getContext('2d');
-            if (!ctx) {
+            const ctx = acquireSampleContext();
+            if (!ctx || !scratchCanvas) {
                 resolve(null);
                 return;
             }
 
-            // Resize for performance
-            const width = 50;
-            const height = 50;
-            canvas.width = width;
-            canvas.height = height;
-
             try {
                 // A 1000 px cover shrunk to 50 px with the default (low) filter is close to point
                 // sampling: single JPEG-noise pixels survive as outlier colours.
+                ctx.clearRect(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
                 ctx.imageSmoothingEnabled = true;
                 ctx.imageSmoothingQuality = 'high';
-                ctx.drawImage(img, 0, 0, width, height);
-                resolve(ctx.getImageData(0, 0, width, height).data);
+                ctx.drawImage(img, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+                resolve(ctx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data);
             } catch (error) {
+                // Drop a tainted shared canvas so subsequent CORS-clean covers can still be read.
+                resetSampleContext();
                 // 画布被跨源图片污染时 getImageData 抛错；不吞掉的话这个 Promise 永远不 resolve。
-                if (!silent) console.warn("Failed to read image pixels for color extraction", error);
+                if (!silent) console.warn('Failed to read image pixels for color extraction', error);
                 resolve(null);
             }
         };
 
         img.onerror = (e) => {
-            if (!silent) console.warn("Failed to load image for color extraction", e);
+            if (!silent) console.warn('Failed to load image for color extraction', e);
             resolve(null);
         };
         img.src = imageUrl;
-    })
-);
+    }).finally(() => {
+        pendingPixelReads.delete(imageUrl);
+    });
+
+    pendingPixelReads.set(imageUrl, task);
+    return task;
+};
 
 type Cluster = Oklab & { weight: number; };
 
@@ -175,14 +224,24 @@ export const extractThemeColorsFromPixels = (imageData: Uint8ClampedArray, count
 };
 
 export const extractColors = async (imageUrl: string, count: number = 5): Promise<string[]> => {
+    const cacheKey = `${count}:${imageUrl}`;
+    const cached = getCachedPalette(themeColorCache, cacheKey);
+    if (cached) return cached;
     const pixels = await loadImagePixels(imageUrl);
-    return pixels ? extractThemeColorsFromPixels(pixels, count) : [];
+    const colors = pixels ? extractThemeColorsFromPixels(pixels, count) : [];
+    setCachedPalette(themeColorCache, cacheKey, colors);
+    return colors;
 };
 
 export const extractRepresentativeColors = async (
     imageUrl: string,
     count: number = 5,
 ): Promise<string[]> => {
+    const cacheKey = `${count}:${imageUrl}`;
+    const cached = getCachedPalette(representativeColorCache, cacheKey);
+    if (cached) return cached;
     const pixels = await loadImagePixels(imageUrl);
-    return pixels ? extractRepresentativeColorsFromPixels(pixels, count) : [];
+    const colors = pixels ? extractRepresentativeColorsFromPixels(pixels, count) : [];
+    setCachedPalette(representativeColorCache, cacheKey, colors);
+    return colors;
 };

@@ -6,6 +6,11 @@ import type { PaperShaderElement } from '@paper-design/shaders';
 export type PaperShaderMount = NonNullable<PaperShaderElement['paperShaderMount']>;
 export type PaperShaderUniforms = Parameters<PaperShaderMount['setUniforms']>[0];
 
+interface InternalPaperShaderMount {
+    setUniformValues?: (values: PaperShaderUniforms) => void;
+    providedUniforms?: PaperShaderUniforms;
+}
+
 /**
  * Pushes uniforms to a shader without drawing it. `setUniforms` renders the whole shader on the
  * spot and re-arms the shader's own frame loop, which then draws it again on the next frame - two
@@ -19,9 +24,12 @@ export const updatePaperShaderUniforms = (
     uniforms: PaperShaderUniforms,
     animating: boolean,
 ) => {
-    const writer = (mount as unknown as { setUniformValues?: (values: PaperShaderUniforms) => void }).setUniformValues;
-    if (animating && typeof writer === 'function') {
-        writer(uniforms);
+    const internal = mount as unknown as InternalPaperShaderMount;
+    if (animating && typeof internal.setUniformValues === 'function') {
+        internal.setUniformValues(uniforms);
+        if (internal.providedUniforms) {
+            Object.assign(internal.providedUniforms, uniforms);
+        }
         return;
     }
     mount.setUniforms(uniforms);

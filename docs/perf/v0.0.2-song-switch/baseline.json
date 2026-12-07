@@ -1,0 +1,2972 @@
+{
+  "label": "v0.0.2-baseline",
+  "gitHead": "e025b0638f256cbc99bfeffeca5f4c26b41c5602",
+  "capturedAt": "2026-12-07T06:09:10.201Z",
+  "viewport": {
+    "width": 1480,
+    "height": 924,
+    "deviceScaleFactor": 2
+  },
+  "switchWindowMs": 1500,
+  "delayedPauseMs": 2300,
+  "splitStage": {
+    "summaryAll": {
+      "switches": 12,
+      "switchedCount": 12,
+      "longTaskCount": 177,
+      "longTaskTotalMs": 19981,
+      "longTaskMaxMs": 252,
+      "scriptDurationTotalMs": 1502.51,
+      "scriptDurationPerSwitchMs": 125.21,
+      "taskDurationTotalMs": 20306.2,
+      "layoutDurationTotalMs": 79.47,
+      "recalcStyleDurationTotalMs": 174.33,
+      "layoutCountTotal": 235,
+      "recalcStyleCountTotal": 341,
+      "frameStats": {
+        "sampleCount": 161,
+        "p50": 100.1,
+        "p90": 200,
+        "p95": 216.6,
+        "p99": 250,
+        "max": 266.6,
+        "mean": 125.05,
+        "dropped60fpsCount": 161,
+        "dropped60fpsPct": 100,
+        "severeDrop30fpsCount": 161,
+        "severeDrop30fpsPct": 100,
+        "over50msCount": 161
+      },
+      "songChangedLatencyMs": {
+        "resolvedCount": 12,
+        "p50": 1063,
+        "p95": 1857,
+        "max": 1857
+      },
+      "lyricReadyLatencyMs": {
+        "resolvedCount": 1,
+        "p50": 1442,
+        "p95": 1442,
+        "max": 1442
+      },
+      "gpuTotal": {
+        "webglCreations": 1,
+        "canvas2dCreations": 30,
+        "texImage2DCalls": 0,
+        "texSubImage2DCalls": 0,
+        "texImage2DPixels": 0,
+        "bufferDataCalls": 0,
+        "linkProgramCalls": 0,
+        "createTextureCalls": 0,
+        "deleteTextureCalls": 0,
+        "drawCalls": 448
+      }
+    },
+    "summaryContinuous10": {
+      "switches": 10,
+      "switchedCount": 10,
+      "longTaskCount": 145,
+      "longTaskTotalMs": 16712,
+      "longTaskMaxMs": 252,
+      "scriptDurationTotalMs": 1247.08,
+      "scriptDurationPerSwitchMs": 124.71,
+      "taskDurationTotalMs": 16944.24,
+      "layoutDurationTotalMs": 64.42,
+      "recalcStyleDurationTotalMs": 146.53,
+      "layoutCountTotal": 186,
+      "recalcStyleCountTotal": 281,
+      "frameStats": {
+        "sampleCount": 133,
+        "p50": 116.6,
+        "p90": 200,
+        "p95": 216.7,
+        "p99": 250,
+        "max": 266.6,
+        "mean": 127.32,
+        "dropped60fpsCount": 133,
+        "dropped60fpsPct": 100,
+        "severeDrop30fpsCount": 133,
+        "severeDrop30fpsPct": 100,
+        "over50msCount": 133
+      },
+      "songChangedLatencyMs": {
+        "resolvedCount": 10,
+        "p50": 722,
+        "p95": 1857,
+        "max": 1857
+      },
+      "lyricReadyLatencyMs": {
+        "resolvedCount": 1,
+        "p50": 1442,
+        "p95": 1442,
+        "max": 1442
+      },
+      "gpuTotal": {
+        "webglCreations": 1,
+        "canvas2dCreations": 24,
+        "texImage2DCalls": 0,
+        "texSubImage2DCalls": 0,
+        "texImage2DPixels": 0,
+        "bufferDataCalls": 0,
+        "linkProgramCalls": 0,
+        "createTextureCalls": 0,
+        "deleteTextureCalls": 0,
+        "drawCalls": 378
+      }
+    },
+    "summaryDelayed2": {
+      "switches": 2,
+      "switchedCount": 2,
+      "longTaskCount": 32,
+      "longTaskTotalMs": 3269,
+      "longTaskMaxMs": 174,
+      "scriptDurationTotalMs": 255.43,
+      "scriptDurationPerSwitchMs": 127.72,
+      "taskDurationTotalMs": 3361.96,
+      "layoutDurationTotalMs": 15.05,
+      "recalcStyleDurationTotalMs": 27.8,
+      "layoutCountTotal": 49,
+      "recalcStyleCountTotal": 60,
+      "frameStats": {
+        "sampleCount": 28,
+        "p50": 100,
+        "p90": 200,
+        "p95": 200,
+        "p99": 216.7,
+        "max": 216.7,
+        "mean": 114.28,
+        "dropped60fpsCount": 28,
+        "dropped60fpsPct": 100,
+        "severeDrop30fpsCount": 28,
+        "severeDrop30fpsPct": 100,
+        "over50msCount": 28
+      },
+      "songChangedLatencyMs": {
+        "resolvedCount": 2,
+        "p50": 1063,
+        "p95": 1380,
+        "max": 1380
+      },
+      "lyricReadyLatencyMs": {
+        "resolvedCount": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": null
+      },
+      "gpuTotal": {
+        "webglCreations": 0,
+        "canvas2dCreations": 6,
+        "texImage2DCalls": 0,
+        "texSubImage2DCalls": 0,
+        "texImage2DPixels": 0,
+        "bufferDataCalls": 0,
+        "linkProgramCalls": 0,
+        "createTextureCalls": 0,
+        "deleteTextureCalls": 0,
+        "drawCalls": 70
+      }
+    },
+    "switches": [
+      {
+        "index": 1,
+        "scenario": "split-stage",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 01",
+        "toSongId": "Probe Song 02",
+        "switched": true,
+        "songChangedLatencyMs": 1439,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 18,
+        "longTaskTotalMs": 1618,
+        "longTaskMaxMs": 157,
+        "longTasks": [
+          {
+            "startTime": 3800.6,
+            "duration": 94
+          },
+          {
+            "startTime": 3902.2,
+            "duration": 105
+          },
+          {
+            "startTime": 4017.6,
+            "duration": 86
+          },
+          {
+            "startTime": 4106.8,
+            "duration": 92
+          },
+          {
+            "startTime": 4237.2,
+            "duration": 84
+          },
+          {
+            "startTime": 4326,
+            "duration": 83
+          },
+          {
+            "startTime": 4410.4,
+            "duration": 84
+          },
+          {
+            "startTime": 4495.6,
+            "duration": 86
+          },
+          {
+            "startTime": 4582.1,
+            "duration": 81
+          },
+          {
+            "startTime": 4667,
+            "duration": 89
+          },
+          {
+            "startTime": 4756.8,
+            "duration": 79
+          },
+          {
+            "startTime": 4836.5,
+            "duration": 84
+          },
+          {
+            "startTime": 4923.3,
+            "duration": 84
+          },
+          {
+            "startTime": 5007.9,
+            "duration": 84
+          },
+          {
+            "startTime": 5093.4,
+            "duration": 77
+          },
+          {
+            "startTime": 5208.6,
+            "duration": 157
+          },
+          {
+            "startTime": 5377.9,
+            "duration": 85
+          },
+          {
+            "startTime": 5469.8,
+            "duration": 84
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 17,
+          "p50": 83.4,
+          "p90": 133.4,
+          "p95": 183.3,
+          "p99": 183.3,
+          "max": 183.3,
+          "mean": 98.04,
+          "dropped60fpsCount": 17,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 17,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 17
+        },
+        "cdp": {
+          "scriptDurationMs": 105.71,
+          "taskDurationMs": 1584.87,
+          "layoutDurationMs": 8.24,
+          "recalcStyleDurationMs": 12.34,
+          "layoutCount": 27,
+          "recalcStyleCount": 30,
+          "jsHeapUsedMB": 30.08,
+          "nodes": 1347
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 2,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 36
+        }
+      },
+      {
+        "index": 2,
+        "scenario": "split-stage",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 02",
+        "toSongId": "Probe Song 03",
+        "switched": true,
+        "songChangedLatencyMs": 722,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 13,
+        "longTaskTotalMs": 1620,
+        "longTaskMaxMs": 239,
+        "longTasks": [
+          {
+            "startTime": 6462.3,
+            "duration": 155
+          },
+          {
+            "startTime": 6625.2,
+            "duration": 92
+          },
+          {
+            "startTime": 6766.7,
+            "duration": 94
+          },
+          {
+            "startTime": 6865.5,
+            "duration": 86
+          },
+          {
+            "startTime": 6957,
+            "duration": 92
+          },
+          {
+            "startTime": 7070.9,
+            "duration": 88
+          },
+          {
+            "startTime": 7181.1,
+            "duration": 159
+          },
+          {
+            "startTime": 7387,
+            "duration": 152
+          },
+          {
+            "startTime": 7542.4,
+            "duration": 89
+          },
+          {
+            "startTime": 7647.2,
+            "duration": 239
+          },
+          {
+            "startTime": 7894.4,
+            "duration": 160
+          },
+          {
+            "startTime": 8055.9,
+            "duration": 53
+          },
+          {
+            "startTime": 8110.2,
+            "duration": 161
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 11,
+          "p50": 133.3,
+          "p90": 200.1,
+          "p95": 249.9,
+          "p99": 249.9,
+          "max": 249.9,
+          "mean": 146.96,
+          "dropped60fpsCount": 11,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 11,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 11
+        },
+        "cdp": {
+          "scriptDurationMs": 136,
+          "taskDurationMs": 1607.65,
+          "layoutDurationMs": 4.02,
+          "recalcStyleDurationMs": 11.27,
+          "layoutCount": 14,
+          "recalcStyleCount": 30,
+          "jsHeapUsedMB": 30.67,
+          "nodes": 1637
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 3,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 38
+        }
+      },
+      {
+        "index": 3,
+        "scenario": "split-stage",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 03",
+        "toSongId": "Probe Song 04",
+        "switched": true,
+        "songChangedLatencyMs": 300,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 13,
+        "longTaskTotalMs": 1793,
+        "longTaskMaxMs": 247,
+        "longTasks": [
+          {
+            "startTime": 8705.7,
+            "duration": 100
+          },
+          {
+            "startTime": 8808.1,
+            "duration": 97
+          },
+          {
+            "startTime": 8957.6,
+            "duration": 182
+          },
+          {
+            "startTime": 9156.9,
+            "duration": 98
+          },
+          {
+            "startTime": 9257.4,
+            "duration": 104
+          },
+          {
+            "startTime": 9385.9,
+            "duration": 177
+          },
+          {
+            "startTime": 9565.5,
+            "duration": 175
+          },
+          {
+            "startTime": 9783.6,
+            "duration": 172
+          },
+          {
+            "startTime": 9961,
+            "duration": 100
+          },
+          {
+            "startTime": 10077.7,
+            "duration": 247
+          },
+          {
+            "startTime": 10332.6,
+            "duration": 90
+          },
+          {
+            "startTime": 10426.2,
+            "duration": 160
+          },
+          {
+            "startTime": 10588.5,
+            "duration": 91
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 12,
+          "p50": 116.7,
+          "p90": 216.7,
+          "p95": 249.9,
+          "p99": 249.9,
+          "max": 249.9,
+          "mean": 156.94,
+          "dropped60fpsCount": 12,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 12,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 12
+        },
+        "cdp": {
+          "scriptDurationMs": 134.58,
+          "taskDurationMs": 1722.92,
+          "layoutDurationMs": 4.81,
+          "recalcStyleDurationMs": 18.51,
+          "layoutCount": 10,
+          "recalcStyleCount": 23,
+          "jsHeapUsedMB": 34.03,
+          "nodes": 1895
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 2,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 38
+        }
+      },
+      {
+        "index": 4,
+        "scenario": "split-stage",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 04",
+        "toSongId": "Probe Song 05",
+        "switched": true,
+        "songChangedLatencyMs": 1857,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 22,
+        "longTaskTotalMs": 2123,
+        "longTaskMaxMs": 164,
+        "longTasks": [
+          {
+            "startTime": 11048.5,
+            "duration": 98
+          },
+          {
+            "startTime": 11147.4,
+            "duration": 93
+          },
+          {
+            "startTime": 11242.8,
+            "duration": 90
+          },
+          {
+            "startTime": 11336.1,
+            "duration": 100
+          },
+          {
+            "startTime": 11436.9,
+            "duration": 89
+          },
+          {
+            "startTime": 11528.7,
+            "duration": 85
+          },
+          {
+            "startTime": 11615.1,
+            "duration": 87
+          },
+          {
+            "startTime": 11707.8,
+            "duration": 91
+          },
+          {
+            "startTime": 11800.9,
+            "duration": 85
+          },
+          {
+            "startTime": 11887,
+            "duration": 93
+          },
+          {
+            "startTime": 11981.6,
+            "duration": 99
+          },
+          {
+            "startTime": 12083.2,
+            "duration": 97
+          },
+          {
+            "startTime": 12202.8,
+            "duration": 103
+          },
+          {
+            "startTime": 12306.3,
+            "duration": 92
+          },
+          {
+            "startTime": 12400.2,
+            "duration": 87
+          },
+          {
+            "startTime": 12488.3,
+            "duration": 82
+          },
+          {
+            "startTime": 12572.1,
+            "duration": 82
+          },
+          {
+            "startTime": 12656.9,
+            "duration": 126
+          },
+          {
+            "startTime": 12783.6,
+            "duration": 86
+          },
+          {
+            "startTime": 12871.4,
+            "duration": 96
+          },
+          {
+            "startTime": 13001.4,
+            "duration": 164
+          },
+          {
+            "startTime": 13179.1,
+            "duration": 98
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 21,
+          "p50": 100,
+          "p90": 116.7,
+          "p95": 133.3,
+          "p99": 166.6,
+          "max": 166.6,
+          "mean": 101.59,
+          "dropped60fpsCount": 21,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 21,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 21
+        },
+        "cdp": {
+          "scriptDurationMs": 106.1,
+          "taskDurationMs": 2119.38,
+          "layoutDurationMs": 9.1,
+          "recalcStyleDurationMs": 16.38,
+          "layoutCount": 28,
+          "recalcStyleCount": 35,
+          "jsHeapUsedMB": 36.95,
+          "nodes": 2213
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 3,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 46
+        }
+      },
+      {
+        "index": 5,
+        "scenario": "split-stage",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 05",
+        "toSongId": "Probe Song 06",
+        "switched": true,
+        "songChangedLatencyMs": 1137,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 16,
+        "longTaskTotalMs": 1883,
+        "longTaskMaxMs": 185,
+        "longTasks": [
+          {
+            "startTime": 14035.8,
+            "duration": 159
+          },
+          {
+            "startTime": 14199.4,
+            "duration": 152
+          },
+          {
+            "startTime": 14353.6,
+            "duration": 96
+          },
+          {
+            "startTime": 14487.8,
+            "duration": 99
+          },
+          {
+            "startTime": 14589.6,
+            "duration": 100
+          },
+          {
+            "startTime": 14692.3,
+            "duration": 55
+          },
+          {
+            "startTime": 14762.6,
+            "duration": 123
+          },
+          {
+            "startTime": 14889.6,
+            "duration": 99
+          },
+          {
+            "startTime": 14993.6,
+            "duration": 102
+          },
+          {
+            "startTime": 15097.4,
+            "duration": 81
+          },
+          {
+            "startTime": 15197.3,
+            "duration": 92
+          },
+          {
+            "startTime": 15329,
+            "duration": 177
+          },
+          {
+            "startTime": 15517.5,
+            "duration": 103
+          },
+          {
+            "startTime": 15687.9,
+            "duration": 185
+          },
+          {
+            "startTime": 15875.4,
+            "duration": 92
+          },
+          {
+            "startTime": 15970.4,
+            "duration": 168
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 13,
+          "p50": 116.7,
+          "p90": 200,
+          "p95": 216.6,
+          "p99": 216.6,
+          "max": 216.6,
+          "mean": 137.18,
+          "dropped60fpsCount": 13,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 13,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 13
+        },
+        "cdp": {
+          "scriptDurationMs": 211.84,
+          "taskDurationMs": 1920.11,
+          "layoutDurationMs": 10.67,
+          "recalcStyleDurationMs": 22.2,
+          "layoutCount": 27,
+          "recalcStyleCount": 36,
+          "jsHeapUsedMB": 41.41,
+          "nodes": 2513
+        },
+        "gpu": {
+          "webglCreations": 1,
+          "canvas2dCreations": 3,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 40
+        }
+      },
+      {
+        "index": 6,
+        "scenario": "split-stage",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 06",
+        "toSongId": "Probe Song 07",
+        "switched": true,
+        "songChangedLatencyMs": 262,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 12,
+        "longTaskTotalMs": 1664,
+        "longTaskMaxMs": 252,
+        "longTasks": [
+          {
+            "startTime": 16946.1,
+            "duration": 86
+          },
+          {
+            "startTime": 17062.5,
+            "duration": 93
+          },
+          {
+            "startTime": 17159.1,
+            "duration": 92
+          },
+          {
+            "startTime": 17298.8,
+            "duration": 166
+          },
+          {
+            "startTime": 17473.9,
+            "duration": 96
+          },
+          {
+            "startTime": 17584.1,
+            "duration": 170
+          },
+          {
+            "startTime": 17792.6,
+            "duration": 180
+          },
+          {
+            "startTime": 17976,
+            "duration": 102
+          },
+          {
+            "startTime": 18093.1,
+            "duration": 252
+          },
+          {
+            "startTime": 18357.2,
+            "duration": 171
+          },
+          {
+            "startTime": 18530.5,
+            "duration": 88
+          },
+          {
+            "startTime": 18681,
+            "duration": 168
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 10,
+          "p50": 116.7,
+          "p90": 216.6,
+          "p95": 266.6,
+          "p99": 266.6,
+          "max": 266.6,
+          "mean": 158.34,
+          "dropped60fpsCount": 10,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 10,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 10
+        },
+        "cdp": {
+          "scriptDurationMs": 113.96,
+          "taskDurationMs": 1666.84,
+          "layoutDurationMs": 3.37,
+          "recalcStyleDurationMs": 13.76,
+          "layoutCount": 11,
+          "recalcStyleCount": 23,
+          "jsHeapUsedMB": 36.16,
+          "nodes": 2775
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 2,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 40
+        }
+      },
+      {
+        "index": 7,
+        "scenario": "split-stage",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 07",
+        "toSongId": "Probe Song 08",
+        "switched": true,
+        "songChangedLatencyMs": 1438,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 17,
+        "longTaskTotalMs": 1760,
+        "longTaskMaxMs": 190,
+        "longTasks": [
+          {
+            "startTime": 19041.7,
+            "duration": 91
+          },
+          {
+            "startTime": 19134.2,
+            "duration": 89
+          },
+          {
+            "startTime": 19223.5,
+            "duration": 91
+          },
+          {
+            "startTime": 19330.3,
+            "duration": 87
+          },
+          {
+            "startTime": 19421.6,
+            "duration": 87
+          },
+          {
+            "startTime": 19510,
+            "duration": 90
+          },
+          {
+            "startTime": 19602.3,
+            "duration": 88
+          },
+          {
+            "startTime": 19692.4,
+            "duration": 98
+          },
+          {
+            "startTime": 19792.1,
+            "duration": 92
+          },
+          {
+            "startTime": 19885.9,
+            "duration": 102
+          },
+          {
+            "startTime": 19995.2,
+            "duration": 99
+          },
+          {
+            "startTime": 20096.2,
+            "duration": 93
+          },
+          {
+            "startTime": 20193.4,
+            "duration": 99
+          },
+          {
+            "startTime": 20294.6,
+            "duration": 92
+          },
+          {
+            "startTime": 20420.1,
+            "duration": 174
+          },
+          {
+            "startTime": 20610.8,
+            "duration": 98
+          },
+          {
+            "startTime": 20722.3,
+            "duration": 190
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 16,
+          "p50": 100,
+          "p90": 116.7,
+          "p95": 199.9,
+          "p99": 199.9,
+          "max": 199.9,
+          "mean": 104.16,
+          "dropped60fpsCount": 16,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 16,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 16
+        },
+        "cdp": {
+          "scriptDurationMs": 75.53,
+          "taskDurationMs": 1567.84,
+          "layoutDurationMs": 9.35,
+          "recalcStyleDurationMs": 13.85,
+          "layoutCount": 26,
+          "recalcStyleCount": 27,
+          "jsHeapUsedMB": 49,
+          "nodes": 3034
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 2,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 36
+        }
+      },
+      {
+        "index": 8,
+        "scenario": "split-stage",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 08",
+        "toSongId": "Probe Song 09",
+        "switched": true,
+        "songChangedLatencyMs": 1255,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 13,
+        "longTaskTotalMs": 1427,
+        "longTaskMaxMs": 176,
+        "longTasks": [
+          {
+            "startTime": 21680.3,
+            "duration": 165
+          },
+          {
+            "startTime": 21848.8,
+            "duration": 84
+          },
+          {
+            "startTime": 21982.1,
+            "duration": 86
+          },
+          {
+            "startTime": 22072.1,
+            "duration": 91
+          },
+          {
+            "startTime": 22172.8,
+            "duration": 90
+          },
+          {
+            "startTime": 22281.1,
+            "duration": 87
+          },
+          {
+            "startTime": 22376.7,
+            "duration": 94
+          },
+          {
+            "startTime": 22471,
+            "duration": 86
+          },
+          {
+            "startTime": 22559.4,
+            "duration": 98
+          },
+          {
+            "startTime": 22692,
+            "duration": 99
+          },
+          {
+            "startTime": 22793,
+            "duration": 98
+          },
+          {
+            "startTime": 22929.5,
+            "duration": 173
+          },
+          {
+            "startTime": 23126.5,
+            "duration": 176
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 13,
+          "p50": 116.6,
+          "p90": 200,
+          "p95": 216.7,
+          "p99": 216.7,
+          "max": 216.7,
+          "mean": 126.92,
+          "dropped60fpsCount": 13,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 13,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 13
+        },
+        "cdp": {
+          "scriptDurationMs": 166.39,
+          "taskDurationMs": 1649.09,
+          "layoutDurationMs": 8.87,
+          "recalcStyleDurationMs": 18.3,
+          "layoutCount": 21,
+          "recalcStyleCount": 30,
+          "jsHeapUsedMB": 45.51,
+          "nodes": 3327
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 3,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 34
+        }
+      },
+      {
+        "index": 9,
+        "scenario": "split-stage",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 09",
+        "toSongId": "Probe Song 10",
+        "switched": true,
+        "songChangedLatencyMs": 375,
+        "lyricReadyLatencyMs": 1442,
+        "longTaskCount": 10,
+        "longTaskTotalMs": 1386,
+        "longTaskMaxMs": 182,
+        "longTasks": [
+          {
+            "startTime": 24181,
+            "duration": 94
+          },
+          {
+            "startTime": 24283.1,
+            "duration": 95
+          },
+          {
+            "startTime": 24382.5,
+            "duration": 104
+          },
+          {
+            "startTime": 24541.2,
+            "duration": 167
+          },
+          {
+            "startTime": 24716.1,
+            "duration": 90
+          },
+          {
+            "startTime": 24810.9,
+            "duration": 182
+          },
+          {
+            "startTime": 25045.4,
+            "duration": 174
+          },
+          {
+            "startTime": 25222.5,
+            "duration": 161
+          },
+          {
+            "startTime": 25406.8,
+            "duration": 161
+          },
+          {
+            "startTime": 25611.7,
+            "duration": 158
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 9,
+          "p50": 183.3,
+          "p90": 216.7,
+          "p95": 216.7,
+          "p99": 216.7,
+          "max": 216.7,
+          "mean": 157.41,
+          "dropped60fpsCount": 9,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 9,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 9
+        },
+        "cdp": {
+          "scriptDurationMs": 144.11,
+          "taskDurationMs": 1585.25,
+          "layoutDurationMs": 4.13,
+          "recalcStyleDurationMs": 13.54,
+          "layoutCount": 13,
+          "recalcStyleCount": 27,
+          "jsHeapUsedMB": 49.63,
+          "nodes": 3728
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 2,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 34
+        }
+      },
+      {
+        "index": 10,
+        "scenario": "split-stage",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 10",
+        "toSongId": "Probe Song 11",
+        "switched": true,
+        "songChangedLatencyMs": 131,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 11,
+        "longTaskTotalMs": 1438,
+        "longTaskMaxMs": 227,
+        "longTasks": [
+          {
+            "startTime": 26074.8,
+            "duration": 84
+          },
+          {
+            "startTime": 26183.5,
+            "duration": 158
+          },
+          {
+            "startTime": 26348.3,
+            "duration": 85
+          },
+          {
+            "startTime": 26437.3,
+            "duration": 88
+          },
+          {
+            "startTime": 26533.9,
+            "duration": 156
+          },
+          {
+            "startTime": 26693.2,
+            "duration": 86
+          },
+          {
+            "startTime": 26782.6,
+            "duration": 155
+          },
+          {
+            "startTime": 26940.3,
+            "duration": 155
+          },
+          {
+            "startTime": 27110.5,
+            "duration": 161
+          },
+          {
+            "startTime": 27275.8,
+            "duration": 83
+          },
+          {
+            "startTime": 27361.7,
+            "duration": 227
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 11,
+          "p50": 166.6,
+          "p90": 166.7,
+          "p95": 250,
+          "p99": 250,
+          "max": 250,
+          "mean": 139.39,
+          "dropped60fpsCount": 11,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 11,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 11
+        },
+        "cdp": {
+          "scriptDurationMs": 52.86,
+          "taskDurationMs": 1520.29,
+          "layoutDurationMs": 1.86,
+          "recalcStyleDurationMs": 6.38,
+          "layoutCount": 9,
+          "recalcStyleCount": 20,
+          "jsHeapUsedMB": 58.91,
+          "nodes": 3848
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 2,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 36
+        }
+      },
+      {
+        "index": 11,
+        "scenario": "split-stage",
+        "mode": "delayed-after-pause",
+        "fromSongId": "Probe Song 11",
+        "toSongId": "Probe Song 12",
+        "switched": true,
+        "songChangedLatencyMs": 1380,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 17,
+        "longTaskTotalMs": 1694,
+        "longTaskMaxMs": 165,
+        "longTasks": [
+          {
+            "startTime": 30387,
+            "duration": 89
+          },
+          {
+            "startTime": 30476.9,
+            "duration": 88
+          },
+          {
+            "startTime": 30611.9,
+            "duration": 89
+          },
+          {
+            "startTime": 30703.5,
+            "duration": 83
+          },
+          {
+            "startTime": 30802.3,
+            "duration": 83
+          },
+          {
+            "startTime": 30892.2,
+            "duration": 91
+          },
+          {
+            "startTime": 30984.4,
+            "duration": 83
+          },
+          {
+            "startTime": 31076.7,
+            "duration": 90
+          },
+          {
+            "startTime": 31173.8,
+            "duration": 89
+          },
+          {
+            "startTime": 31288.3,
+            "duration": 85
+          },
+          {
+            "startTime": 31383.6,
+            "duration": 133
+          },
+          {
+            "startTime": 31524.7,
+            "duration": 97
+          },
+          {
+            "startTime": 31622.7,
+            "duration": 89
+          },
+          {
+            "startTime": 31719.6,
+            "duration": 90
+          },
+          {
+            "startTime": 31853.4,
+            "duration": 161
+          },
+          {
+            "startTime": 32034.8,
+            "duration": 89
+          },
+          {
+            "startTime": 32142,
+            "duration": 165
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 15,
+          "p50": 100,
+          "p90": 150,
+          "p95": 200,
+          "p99": 200,
+          "max": 200,
+          "mean": 109.99,
+          "dropped60fpsCount": 15,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 15,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 15
+        },
+        "cdp": {
+          "scriptDurationMs": 123.69,
+          "taskDurationMs": 1629.19,
+          "layoutDurationMs": 6.45,
+          "recalcStyleDurationMs": 13.18,
+          "layoutCount": 21,
+          "recalcStyleCount": 28,
+          "jsHeapUsedMB": 32.35,
+          "nodes": 1528
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 3,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 34
+        }
+      },
+      {
+        "index": 12,
+        "scenario": "split-stage",
+        "mode": "delayed-after-pause",
+        "fromSongId": "Probe Song 12",
+        "toSongId": "Probe Song 13",
+        "switched": true,
+        "songChangedLatencyMs": 1063,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 15,
+        "longTaskTotalMs": 1575,
+        "longTaskMaxMs": 174,
+        "longTasks": [
+          {
+            "startTime": 34890.3,
+            "duration": 89
+          },
+          {
+            "startTime": 34992.2,
+            "duration": 94
+          },
+          {
+            "startTime": 35089.6,
+            "duration": 94
+          },
+          {
+            "startTime": 35192.8,
+            "duration": 89
+          },
+          {
+            "startTime": 35282.9,
+            "duration": 86
+          },
+          {
+            "startTime": 35373.9,
+            "duration": 93
+          },
+          {
+            "startTime": 35469.5,
+            "duration": 101
+          },
+          {
+            "startTime": 35572.3,
+            "duration": 94
+          },
+          {
+            "startTime": 35691,
+            "duration": 115
+          },
+          {
+            "startTime": 35808,
+            "duration": 91
+          },
+          {
+            "startTime": 35900.7,
+            "duration": 90
+          },
+          {
+            "startTime": 36041.9,
+            "duration": 172
+          },
+          {
+            "startTime": 36244.8,
+            "duration": 94
+          },
+          {
+            "startTime": 36365.3,
+            "duration": 174
+          },
+          {
+            "startTime": 36541,
+            "duration": 99
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 13,
+          "p50": 100,
+          "p90": 200,
+          "p95": 216.7,
+          "p99": 216.7,
+          "max": 216.7,
+          "mean": 119.23,
+          "dropped60fpsCount": 13,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 13,
+          "severeDrop30fpsPct": 100,
+          "over50msCount": 13
+        },
+        "cdp": {
+          "scriptDurationMs": 131.74,
+          "taskDurationMs": 1732.77,
+          "layoutDurationMs": 8.6,
+          "recalcStyleDurationMs": 14.62,
+          "layoutCount": 28,
+          "recalcStyleCount": 32,
+          "jsHeapUsedMB": 33.78,
+          "nodes": 1030
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 3,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 36
+        }
+      }
+    ]
+  },
+  "lattice": {
+    "summaryAll": {
+      "switches": 12,
+      "switchedCount": 12,
+      "longTaskCount": 177,
+      "longTaskTotalMs": 11827,
+      "longTaskMaxMs": 134,
+      "scriptDurationTotalMs": 4088.12,
+      "scriptDurationPerSwitchMs": 340.68,
+      "taskDurationTotalMs": 22140.74,
+      "layoutDurationTotalMs": 343.75,
+      "recalcStyleDurationTotalMs": 640.06,
+      "layoutCountTotal": 425,
+      "recalcStyleCountTotal": 724,
+      "frameStats": {
+        "sampleCount": 365,
+        "p50": 50,
+        "p90": 83.4,
+        "p95": 100,
+        "p99": 133.3,
+        "max": 133.4,
+        "mean": 52.24,
+        "dropped60fpsCount": 283,
+        "dropped60fpsPct": 77.53,
+        "severeDrop30fpsCount": 243,
+        "severeDrop30fpsPct": 66.58,
+        "over50msCount": 175
+      },
+      "songChangedLatencyMs": {
+        "resolvedCount": 12,
+        "p50": 823,
+        "p95": 1719,
+        "max": 1719
+      },
+      "lyricReadyLatencyMs": {
+        "resolvedCount": 7,
+        "p50": 811,
+        "p95": 1498,
+        "max": 1498
+      },
+      "gpuTotal": {
+        "webglCreations": 0,
+        "canvas2dCreations": 173,
+        "texImage2DCalls": 176,
+        "texSubImage2DCalls": 0,
+        "texImage2DPixels": 18888492,
+        "bufferDataCalls": 2,
+        "linkProgramCalls": 0,
+        "createTextureCalls": 176,
+        "deleteTextureCalls": 157,
+        "drawCalls": 8471
+      }
+    },
+    "summaryContinuous10": {
+      "switches": 10,
+      "switchedCount": 10,
+      "longTaskCount": 139,
+      "longTaskTotalMs": 9425,
+      "longTaskMaxMs": 134,
+      "scriptDurationTotalMs": 3486.64,
+      "scriptDurationPerSwitchMs": 348.66,
+      "taskDurationTotalMs": 19064.56,
+      "layoutDurationTotalMs": 313.9,
+      "recalcStyleDurationTotalMs": 572.28,
+      "layoutCountTotal": 392,
+      "recalcStyleCountTotal": 643,
+      "frameStats": {
+        "sampleCount": 309,
+        "p50": 50,
+        "p90": 83.4,
+        "p95": 100,
+        "p99": 116.7,
+        "max": 133.4,
+        "mean": 51.4,
+        "dropped60fpsCount": 234,
+        "dropped60fpsPct": 75.73,
+        "severeDrop30fpsCount": 197,
+        "severeDrop30fpsPct": 63.75,
+        "over50msCount": 143
+      },
+      "songChangedLatencyMs": {
+        "resolvedCount": 10,
+        "p50": 851,
+        "p95": 1719,
+        "max": 1719
+      },
+      "lyricReadyLatencyMs": {
+        "resolvedCount": 5,
+        "p50": 1410,
+        "p95": 1498,
+        "max": 1498
+      },
+      "gpuTotal": {
+        "webglCreations": 0,
+        "canvas2dCreations": 141,
+        "texImage2DCalls": 144,
+        "texSubImage2DCalls": 0,
+        "texImage2DPixels": 15444804,
+        "bufferDataCalls": 2,
+        "linkProgramCalls": 0,
+        "createTextureCalls": 144,
+        "deleteTextureCalls": 118,
+        "drawCalls": 7261
+      }
+    },
+    "summaryDelayed2": {
+      "switches": 2,
+      "switchedCount": 2,
+      "longTaskCount": 38,
+      "longTaskTotalMs": 2402,
+      "longTaskMaxMs": 106,
+      "scriptDurationTotalMs": 601.48,
+      "scriptDurationPerSwitchMs": 300.74,
+      "taskDurationTotalMs": 3076.18,
+      "layoutDurationTotalMs": 29.85,
+      "recalcStyleDurationTotalMs": 67.78,
+      "layoutCountTotal": 33,
+      "recalcStyleCountTotal": 81,
+      "frameStats": {
+        "sampleCount": 56,
+        "p50": 66.6,
+        "p90": 83.3,
+        "p95": 83.3,
+        "p99": 133.4,
+        "max": 133.4,
+        "mean": 56.84,
+        "dropped60fpsCount": 49,
+        "dropped60fpsPct": 87.5,
+        "severeDrop30fpsCount": 46,
+        "severeDrop30fpsPct": 82.14,
+        "over50msCount": 32
+      },
+      "songChangedLatencyMs": {
+        "resolvedCount": 2,
+        "p50": 129,
+        "p95": 129,
+        "max": 129
+      },
+      "lyricReadyLatencyMs": {
+        "resolvedCount": 2,
+        "p50": 255,
+        "p95": 260,
+        "max": 260
+      },
+      "gpuTotal": {
+        "webglCreations": 0,
+        "canvas2dCreations": 32,
+        "texImage2DCalls": 32,
+        "texSubImage2DCalls": 0,
+        "texImage2DPixels": 3443688,
+        "bufferDataCalls": 0,
+        "linkProgramCalls": 0,
+        "createTextureCalls": 32,
+        "deleteTextureCalls": 39,
+        "drawCalls": 1210
+      }
+    },
+    "switches": [
+      {
+        "index": 1,
+        "scenario": "lattice",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 13 · Probe Artist 13",
+        "toSongId": "Probe Song 14 · Probe Artist 14",
+        "switched": true,
+        "songChangedLatencyMs": 1120,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 13,
+        "longTaskTotalMs": 1043,
+        "longTaskMaxMs": 106,
+        "longTasks": [
+          {
+            "startTime": 41232.9,
+            "duration": 93
+          },
+          {
+            "startTime": 41327.2,
+            "duration": 87
+          },
+          {
+            "startTime": 41415.9,
+            "duration": 75
+          },
+          {
+            "startTime": 41491.6,
+            "duration": 90
+          },
+          {
+            "startTime": 41583.4,
+            "duration": 80
+          },
+          {
+            "startTime": 41682.2,
+            "duration": 75
+          },
+          {
+            "startTime": 41759.3,
+            "duration": 68
+          },
+          {
+            "startTime": 41828.8,
+            "duration": 70
+          },
+          {
+            "startTime": 41900.5,
+            "duration": 71
+          },
+          {
+            "startTime": 41972.6,
+            "duration": 106
+          },
+          {
+            "startTime": 42100.9,
+            "duration": 74
+          },
+          {
+            "startTime": 42175.8,
+            "duration": 74
+          },
+          {
+            "startTime": 42250.4,
+            "duration": 80
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 19,
+          "p50": 83.4,
+          "p90": 100.1,
+          "p95": 116.6,
+          "p99": 116.6,
+          "max": 116.6,
+          "mean": 79.83,
+          "dropped60fpsCount": 19,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 18,
+          "severeDrop30fpsPct": 94.74,
+          "over50msCount": 16
+        },
+        "cdp": {
+          "scriptDurationMs": 399.01,
+          "taskDurationMs": 2164.16,
+          "layoutDurationMs": 18.65,
+          "recalcStyleDurationMs": 49.18,
+          "layoutCount": 24,
+          "recalcStyleCount": 48,
+          "jsHeapUsedMB": 37.59,
+          "nodes": 2878
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 9,
+          "texImage2DCalls": 12,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 1004600,
+          "bufferDataCalls": 2,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 12,
+          "deleteTextureCalls": 9,
+          "drawCalls": 1058
+        }
+      },
+      {
+        "index": 2,
+        "scenario": "lattice",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 14 · Probe Artist 14",
+        "toSongId": "Probe Song 15 · Probe Artist 15",
+        "switched": true,
+        "songChangedLatencyMs": 160,
+        "lyricReadyLatencyMs": 776,
+        "longTaskCount": 11,
+        "longTaskTotalMs": 639,
+        "longTaskMaxMs": 81,
+        "longTasks": [
+          {
+            "startTime": 43223.6,
+            "duration": 51
+          },
+          {
+            "startTime": 43672.2,
+            "duration": 81
+          },
+          {
+            "startTime": 43892.6,
+            "duration": 51
+          },
+          {
+            "startTime": 43944.4,
+            "duration": 56
+          },
+          {
+            "startTime": 44002.5,
+            "duration": 60
+          },
+          {
+            "startTime": 44109,
+            "duration": 60
+          },
+          {
+            "startTime": 44169.5,
+            "duration": 57
+          },
+          {
+            "startTime": 44228,
+            "duration": 57
+          },
+          {
+            "startTime": 44286.1,
+            "duration": 52
+          },
+          {
+            "startTime": 44339,
+            "duration": 53
+          },
+          {
+            "startTime": 44392.2,
+            "duration": 61
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 36,
+          "p50": 33.4,
+          "p90": 66.7,
+          "p95": 83.3,
+          "p99": 116.7,
+          "max": 116.7,
+          "mean": 43.98,
+          "dropped60fpsCount": 30,
+          "dropped60fpsPct": 83.33,
+          "severeDrop30fpsCount": 20,
+          "severeDrop30fpsPct": 55.56,
+          "over50msCount": 10
+        },
+        "cdp": {
+          "scriptDurationMs": 325.68,
+          "taskDurationMs": 1458.1,
+          "layoutDurationMs": 38.7,
+          "recalcStyleDurationMs": 53.95,
+          "layoutCount": 47,
+          "recalcStyleCount": 68,
+          "jsHeapUsedMB": 37.14,
+          "nodes": 2607
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 16,
+          "texImage2DCalls": 16,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 1738200,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 16,
+          "deleteTextureCalls": 23,
+          "drawCalls": 440
+        }
+      },
+      {
+        "index": 3,
+        "scenario": "lattice",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 15 · Probe Artist 15",
+        "toSongId": "Probe Song 16 · Probe Artist 16",
+        "switched": true,
+        "songChangedLatencyMs": 823,
+        "lyricReadyLatencyMs": 1458,
+        "longTaskCount": 13,
+        "longTaskTotalMs": 813,
+        "longTaskMaxMs": 86,
+        "longTasks": [
+          {
+            "startTime": 45383.7,
+            "duration": 58
+          },
+          {
+            "startTime": 45443.9,
+            "duration": 58
+          },
+          {
+            "startTime": 45502.8,
+            "duration": 55
+          },
+          {
+            "startTime": 45558.9,
+            "duration": 64
+          },
+          {
+            "startTime": 45623.9,
+            "duration": 51
+          },
+          {
+            "startTime": 45676.2,
+            "duration": 66
+          },
+          {
+            "startTime": 45756.6,
+            "duration": 61
+          },
+          {
+            "startTime": 45819,
+            "duration": 59
+          },
+          {
+            "startTime": 45879.8,
+            "duration": 63
+          },
+          {
+            "startTime": 45944,
+            "duration": 65
+          },
+          {
+            "startTime": 46010.1,
+            "duration": 69
+          },
+          {
+            "startTime": 46081.9,
+            "duration": 58
+          },
+          {
+            "startTime": 46861.1,
+            "duration": 86
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 33,
+          "p50": 50,
+          "p90": 66.7,
+          "p95": 83.3,
+          "p99": 100,
+          "max": 100,
+          "mean": 44.95,
+          "dropped60fpsCount": 23,
+          "dropped60fpsPct": 69.7,
+          "severeDrop30fpsCount": 19,
+          "severeDrop30fpsPct": 57.58,
+          "over50msCount": 14
+        },
+        "cdp": {
+          "scriptDurationMs": 355.77,
+          "taskDurationMs": 1961.97,
+          "layoutDurationMs": 32.72,
+          "recalcStyleDurationMs": 49.41,
+          "layoutCount": 40,
+          "recalcStyleCount": 71,
+          "jsHeapUsedMB": 41.25,
+          "nodes": 2977
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 25,
+          "texImage2DCalls": 25,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 2731084,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 25,
+          "deleteTextureCalls": 25,
+          "drawCalls": 964
+        }
+      },
+      {
+        "index": 4,
+        "scenario": "lattice",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 16 · Probe Artist 16",
+        "toSongId": "Probe Song 17 · Probe Artist 17",
+        "switched": true,
+        "songChangedLatencyMs": 774,
+        "lyricReadyLatencyMs": 1410,
+        "longTaskCount": 15,
+        "longTaskTotalMs": 869,
+        "longTaskMaxMs": 73,
+        "longTasks": [
+          {
+            "startTime": 47522.5,
+            "duration": 57
+          },
+          {
+            "startTime": 47581.4,
+            "duration": 51
+          },
+          {
+            "startTime": 47633.7,
+            "duration": 53
+          },
+          {
+            "startTime": 47688,
+            "duration": 69
+          },
+          {
+            "startTime": 47758,
+            "duration": 64
+          },
+          {
+            "startTime": 47823.9,
+            "duration": 60
+          },
+          {
+            "startTime": 47895.4,
+            "duration": 63
+          },
+          {
+            "startTime": 47960.1,
+            "duration": 51
+          },
+          {
+            "startTime": 48013,
+            "duration": 56
+          },
+          {
+            "startTime": 48070.9,
+            "duration": 55
+          },
+          {
+            "startTime": 48127.2,
+            "duration": 52
+          },
+          {
+            "startTime": 48179.8,
+            "duration": 60
+          },
+          {
+            "startTime": 48240,
+            "duration": 54
+          },
+          {
+            "startTime": 48945.7,
+            "duration": 73
+          },
+          {
+            "startTime": 49058.7,
+            "duration": 51
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 35,
+          "p50": 50,
+          "p90": 66.7,
+          "p95": 83.4,
+          "p99": 116.6,
+          "max": 116.6,
+          "mean": 45.23,
+          "dropped60fpsCount": 25,
+          "dropped60fpsPct": 71.43,
+          "severeDrop30fpsCount": 20,
+          "severeDrop30fpsPct": 57.14,
+          "over50msCount": 13
+        },
+        "cdp": {
+          "scriptDurationMs": 316.33,
+          "taskDurationMs": 1888.62,
+          "layoutDurationMs": 30.64,
+          "recalcStyleDurationMs": 74.55,
+          "layoutCount": 43,
+          "recalcStyleCount": 72,
+          "jsHeapUsedMB": 42.82,
+          "nodes": 3713
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 16,
+          "texImage2DCalls": 16,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 1734768,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 16,
+          "deleteTextureCalls": 16,
+          "drawCalls": 710
+        }
+      },
+      {
+        "index": 5,
+        "scenario": "lattice",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 17 · Probe Artist 17",
+        "toSongId": "Probe Song 18 · Probe Artist 18",
+        "switched": true,
+        "songChangedLatencyMs": 851,
+        "lyricReadyLatencyMs": 1498,
+        "longTaskCount": 12,
+        "longTaskTotalMs": 761,
+        "longTaskMaxMs": 88,
+        "longTasks": [
+          {
+            "startTime": 49771.2,
+            "duration": 64
+          },
+          {
+            "startTime": 49837.5,
+            "duration": 57
+          },
+          {
+            "startTime": 49895.9,
+            "duration": 63
+          },
+          {
+            "startTime": 49959.9,
+            "duration": 61
+          },
+          {
+            "startTime": 50021.5,
+            "duration": 57
+          },
+          {
+            "startTime": 50079.2,
+            "duration": 57
+          },
+          {
+            "startTime": 50150.2,
+            "duration": 58
+          },
+          {
+            "startTime": 50211.6,
+            "duration": 55
+          },
+          {
+            "startTime": 50269,
+            "duration": 63
+          },
+          {
+            "startTime": 50333.3,
+            "duration": 76
+          },
+          {
+            "startTime": 50411.1,
+            "duration": 88
+          },
+          {
+            "startTime": 50499.5,
+            "duration": 62
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 32,
+          "p50": 49.9,
+          "p90": 83.3,
+          "p95": 83.4,
+          "p99": 100.1,
+          "max": 100.1,
+          "mean": 46.87,
+          "dropped60fpsCount": 22,
+          "dropped60fpsPct": 68.75,
+          "severeDrop30fpsCount": 19,
+          "severeDrop30fpsPct": 59.38,
+          "over50msCount": 14
+        },
+        "cdp": {
+          "scriptDurationMs": 304.38,
+          "taskDurationMs": 1820.21,
+          "layoutDurationMs": 38.33,
+          "recalcStyleDurationMs": 63.99,
+          "layoutCount": 38,
+          "recalcStyleCount": 70,
+          "jsHeapUsedMB": 44.98,
+          "nodes": 4284
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 9,
+          "texImage2DCalls": 9,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 990024,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 9,
+          "deleteTextureCalls": 25,
+          "drawCalls": 680
+        }
+      },
+      {
+        "index": 6,
+        "scenario": "lattice",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 18 · Probe Artist 18",
+        "toSongId": "Probe Song 19 · Probe Artist 19",
+        "switched": true,
+        "songChangedLatencyMs": 935,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 14,
+        "longTaskTotalMs": 941,
+        "longTaskMaxMs": 79,
+        "longTasks": [
+          {
+            "startTime": 51839.3,
+            "duration": 58
+          },
+          {
+            "startTime": 51898.4,
+            "duration": 68
+          },
+          {
+            "startTime": 51968.7,
+            "duration": 69
+          },
+          {
+            "startTime": 52039.1,
+            "duration": 60
+          },
+          {
+            "startTime": 52100.5,
+            "duration": 69
+          },
+          {
+            "startTime": 52172.5,
+            "duration": 78
+          },
+          {
+            "startTime": 52252.1,
+            "duration": 79
+          },
+          {
+            "startTime": 52348.3,
+            "duration": 68
+          },
+          {
+            "startTime": 52418.2,
+            "duration": 61
+          },
+          {
+            "startTime": 52480.5,
+            "duration": 65
+          },
+          {
+            "startTime": 52546.8,
+            "duration": 78
+          },
+          {
+            "startTime": 52626.5,
+            "duration": 67
+          },
+          {
+            "startTime": 52694.7,
+            "duration": 69
+          },
+          {
+            "startTime": 52778.5,
+            "duration": 52
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 34,
+          "p50": 33.4,
+          "p90": 83.3,
+          "p95": 83.4,
+          "p99": 83.4,
+          "max": 83.4,
+          "mean": 44.61,
+          "dropped60fpsCount": 22,
+          "dropped60fpsPct": 64.71,
+          "severeDrop30fpsCount": 20,
+          "severeDrop30fpsPct": 58.82,
+          "over50msCount": 13
+        },
+        "cdp": {
+          "scriptDurationMs": 279.28,
+          "taskDurationMs": 1778.8,
+          "layoutDurationMs": 27.75,
+          "recalcStyleDurationMs": 53.04,
+          "layoutCount": 47,
+          "recalcStyleCount": 72,
+          "jsHeapUsedMB": 43.54,
+          "nodes": 4522
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 0,
+          "texImage2DCalls": 0,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 0,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 0,
+          "deleteTextureCalls": 0,
+          "drawCalls": 608
+        }
+      },
+      {
+        "index": 7,
+        "scenario": "lattice",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 19 · Probe Artist 19",
+        "toSongId": "Probe Song 20 · Probe Artist 20",
+        "switched": true,
+        "songChangedLatencyMs": 138,
+        "lyricReadyLatencyMs": 811,
+        "longTaskCount": 11,
+        "longTaskTotalMs": 816,
+        "longTaskMaxMs": 117,
+        "longTasks": [
+          {
+            "startTime": 53543.2,
+            "duration": 57
+          },
+          {
+            "startTime": 54298.7,
+            "duration": 95
+          },
+          {
+            "startTime": 54394.5,
+            "duration": 53
+          },
+          {
+            "startTime": 54498.1,
+            "duration": 62
+          },
+          {
+            "startTime": 54561,
+            "duration": 66
+          },
+          {
+            "startTime": 54629.6,
+            "duration": 68
+          },
+          {
+            "startTime": 54698.1,
+            "duration": 56
+          },
+          {
+            "startTime": 54754.7,
+            "duration": 74
+          },
+          {
+            "startTime": 54829.6,
+            "duration": 80
+          },
+          {
+            "startTime": 54912,
+            "duration": 88
+          },
+          {
+            "startTime": 55001,
+            "duration": 117
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 44,
+          "p50": 16.8,
+          "p90": 66.7,
+          "p95": 83.4,
+          "p99": 116.7,
+          "max": 116.7,
+          "mean": 37.5,
+          "dropped60fpsCount": 22,
+          "dropped60fpsPct": 50,
+          "severeDrop30fpsCount": 18,
+          "severeDrop30fpsPct": 40.91,
+          "over50msCount": 10
+        },
+        "cdp": {
+          "scriptDurationMs": 303.71,
+          "taskDurationMs": 1344.08,
+          "layoutDurationMs": 39.82,
+          "recalcStyleDurationMs": 70.54,
+          "layoutCount": 54,
+          "recalcStyleCount": 78,
+          "jsHeapUsedMB": 66.27,
+          "nodes": 4777
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 16,
+          "texImage2DCalls": 16,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 1755360,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 16,
+          "deleteTextureCalls": 16,
+          "drawCalls": 350
+        }
+      },
+      {
+        "index": 8,
+        "scenario": "lattice",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 20 · Probe Artist 20",
+        "toSongId": "Probe Song 21 · Probe Artist 21",
+        "switched": true,
+        "songChangedLatencyMs": 958,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 15,
+        "longTaskTotalMs": 1013,
+        "longTaskMaxMs": 90,
+        "longTasks": [
+          {
+            "startTime": 56564.4,
+            "duration": 60
+          },
+          {
+            "startTime": 56627.4,
+            "duration": 63
+          },
+          {
+            "startTime": 56691.7,
+            "duration": 64
+          },
+          {
+            "startTime": 56756.7,
+            "duration": 62
+          },
+          {
+            "startTime": 56819.6,
+            "duration": 57
+          },
+          {
+            "startTime": 56877.6,
+            "duration": 61
+          },
+          {
+            "startTime": 56956.5,
+            "duration": 78
+          },
+          {
+            "startTime": 57038.8,
+            "duration": 74
+          },
+          {
+            "startTime": 57115.1,
+            "duration": 73
+          },
+          {
+            "startTime": 57190.4,
+            "duration": 77
+          },
+          {
+            "startTime": 57268.9,
+            "duration": 67
+          },
+          {
+            "startTime": 57354.8,
+            "duration": 73
+          },
+          {
+            "startTime": 57428.5,
+            "duration": 90
+          },
+          {
+            "startTime": 57713.3,
+            "duration": 63
+          },
+          {
+            "startTime": 57776.9,
+            "duration": 51
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 25,
+          "p50": 66.7,
+          "p90": 100,
+          "p95": 116.6,
+          "p99": 133.4,
+          "max": 133.4,
+          "mean": 62.67,
+          "dropped60fpsCount": 23,
+          "dropped60fpsPct": 92,
+          "severeDrop30fpsCount": 20,
+          "severeDrop30fpsPct": 80,
+          "over50msCount": 15
+        },
+        "cdp": {
+          "scriptDurationMs": 389.37,
+          "taskDurationMs": 2393.73,
+          "layoutDurationMs": 35.53,
+          "recalcStyleDurationMs": 62.27,
+          "layoutCount": 29,
+          "recalcStyleCount": 57,
+          "jsHeapUsedMB": 64.82,
+          "nodes": 5229
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 9,
+          "texImage2DCalls": 9,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 1000320,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 9,
+          "deleteTextureCalls": 2,
+          "drawCalls": 953
+        }
+      },
+      {
+        "index": 9,
+        "scenario": "lattice",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 21 · Probe Artist 21",
+        "toSongId": "Probe Song 22 · Probe Artist 22",
+        "switched": true,
+        "songChangedLatencyMs": 936,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 13,
+        "longTaskTotalMs": 888,
+        "longTaskMaxMs": 80,
+        "longTasks": [
+          {
+            "startTime": 58588.2,
+            "duration": 57
+          },
+          {
+            "startTime": 58650.1,
+            "duration": 63
+          },
+          {
+            "startTime": 58721.9,
+            "duration": 61
+          },
+          {
+            "startTime": 58789.1,
+            "duration": 66
+          },
+          {
+            "startTime": 58857.4,
+            "duration": 68
+          },
+          {
+            "startTime": 58932.2,
+            "duration": 63
+          },
+          {
+            "startTime": 59064.3,
+            "duration": 72
+          },
+          {
+            "startTime": 59143.1,
+            "duration": 80
+          },
+          {
+            "startTime": 59233.4,
+            "duration": 75
+          },
+          {
+            "startTime": 59314.9,
+            "duration": 74
+          },
+          {
+            "startTime": 59390.1,
+            "duration": 80
+          },
+          {
+            "startTime": 59511.7,
+            "duration": 72
+          },
+          {
+            "startTime": 59794.3,
+            "duration": 57
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 26,
+          "p50": 50.1,
+          "p90": 83.4,
+          "p95": 100.1,
+          "p99": 133.2,
+          "max": 133.2,
+          "mean": 58.97,
+          "dropped60fpsCount": 23,
+          "dropped60fpsPct": 88.46,
+          "severeDrop30fpsCount": 19,
+          "severeDrop30fpsPct": 73.08,
+          "over50msCount": 14
+        },
+        "cdp": {
+          "scriptDurationMs": 463.54,
+          "taskDurationMs": 1911.72,
+          "layoutDurationMs": 32.84,
+          "recalcStyleDurationMs": 57.99,
+          "layoutCount": 39,
+          "recalcStyleCount": 61,
+          "jsHeapUsedMB": 60.75,
+          "nodes": 2942
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 16,
+          "texImage2DCalls": 16,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 1738200,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 16,
+          "deleteTextureCalls": 0,
+          "drawCalls": 530
+        }
+      },
+      {
+        "index": 10,
+        "scenario": "lattice",
+        "mode": "continuous",
+        "fromSongId": "Probe Song 22 · Probe Artist 22",
+        "toSongId": "Probe Song 23 · Probe Artist 23",
+        "switched": true,
+        "songChangedLatencyMs": 1719,
+        "lyricReadyLatencyMs": null,
+        "longTaskCount": 22,
+        "longTaskTotalMs": 1642,
+        "longTaskMaxMs": 134,
+        "longTasks": [
+          {
+            "startTime": 60681.8,
+            "duration": 69
+          },
+          {
+            "startTime": 60754.6,
+            "duration": 58
+          },
+          {
+            "startTime": 60814.8,
+            "duration": 67
+          },
+          {
+            "startTime": 60884.2,
+            "duration": 74
+          },
+          {
+            "startTime": 60960.5,
+            "duration": 71
+          },
+          {
+            "startTime": 61033.9,
+            "duration": 62
+          },
+          {
+            "startTime": 61109.4,
+            "duration": 72
+          },
+          {
+            "startTime": 61183.1,
+            "duration": 71
+          },
+          {
+            "startTime": 61259,
+            "duration": 66
+          },
+          {
+            "startTime": 61326.4,
+            "duration": 67
+          },
+          {
+            "startTime": 61395.8,
+            "duration": 65
+          },
+          {
+            "startTime": 61461.7,
+            "duration": 68
+          },
+          {
+            "startTime": 61546.2,
+            "duration": 77
+          },
+          {
+            "startTime": 61625.2,
+            "duration": 81
+          },
+          {
+            "startTime": 61708.3,
+            "duration": 90
+          },
+          {
+            "startTime": 61801,
+            "duration": 134
+          },
+          {
+            "startTime": 61936.6,
+            "duration": 88
+          },
+          {
+            "startTime": 62026.8,
+            "duration": 75
+          },
+          {
+            "startTime": 62103.8,
+            "duration": 76
+          },
+          {
+            "startTime": 62181.3,
+            "duration": 65
+          },
+          {
+            "startTime": 62247.5,
+            "duration": 73
+          },
+          {
+            "startTime": 62321.2,
+            "duration": 73
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 25,
+          "p50": 83.3,
+          "p90": 100,
+          "p95": 100,
+          "p99": 133.3,
+          "max": 133.3,
+          "mean": 78,
+          "dropped60fpsCount": 25,
+          "dropped60fpsPct": 100,
+          "severeDrop30fpsCount": 24,
+          "severeDrop30fpsPct": 96,
+          "over50msCount": 24
+        },
+        "cdp": {
+          "scriptDurationMs": 349.57,
+          "taskDurationMs": 2343.17,
+          "layoutDurationMs": 18.92,
+          "recalcStyleDurationMs": 37.36,
+          "layoutCount": 31,
+          "recalcStyleCount": 46,
+          "jsHeapUsedMB": 53.13,
+          "nodes": 3175
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 25,
+          "texImage2DCalls": 25,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 2752248,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 25,
+          "deleteTextureCalls": 2,
+          "drawCalls": 968
+        }
+      },
+      {
+        "index": 11,
+        "scenario": "lattice",
+        "mode": "delayed-after-pause",
+        "fromSongId": "Probe Song 23 · Probe Artist 23",
+        "toSongId": "Probe Song 18 · Probe Artist 18",
+        "switched": true,
+        "songChangedLatencyMs": 129,
+        "lyricReadyLatencyMs": 255,
+        "longTaskCount": 18,
+        "longTaskTotalMs": 1176,
+        "longTaskMaxMs": 106,
+        "longTasks": [
+          {
+            "startTime": 65537.1,
+            "duration": 106
+          },
+          {
+            "startTime": 65645.2,
+            "duration": 52
+          },
+          {
+            "startTime": 65731.2,
+            "duration": 69
+          },
+          {
+            "startTime": 65809.2,
+            "duration": 69
+          },
+          {
+            "startTime": 65883.9,
+            "duration": 63
+          },
+          {
+            "startTime": 65947.5,
+            "duration": 53
+          },
+          {
+            "startTime": 66097.1,
+            "duration": 56
+          },
+          {
+            "startTime": 66205.8,
+            "duration": 55
+          },
+          {
+            "startTime": 66261.5,
+            "duration": 57
+          },
+          {
+            "startTime": 66318.7,
+            "duration": 53
+          },
+          {
+            "startTime": 66372.3,
+            "duration": 62
+          },
+          {
+            "startTime": 66435.7,
+            "duration": 63
+          },
+          {
+            "startTime": 66500,
+            "duration": 67
+          },
+          {
+            "startTime": 66567.6,
+            "duration": 69
+          },
+          {
+            "startTime": 66637.5,
+            "duration": 75
+          },
+          {
+            "startTime": 66713.8,
+            "duration": 67
+          },
+          {
+            "startTime": 66782.6,
+            "duration": 64
+          },
+          {
+            "startTime": 66847.4,
+            "duration": 76
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 28,
+          "p50": 66.6,
+          "p90": 83.3,
+          "p95": 83.3,
+          "p99": 133.4,
+          "max": 133.4,
+          "mean": 57.14,
+          "dropped60fpsCount": 24,
+          "dropped60fpsPct": 85.71,
+          "severeDrop30fpsCount": 23,
+          "severeDrop30fpsPct": 82.14,
+          "over50msCount": 16
+        },
+        "cdp": {
+          "scriptDurationMs": 310.93,
+          "taskDurationMs": 1550.32,
+          "layoutDurationMs": 11.84,
+          "recalcStyleDurationMs": 32.43,
+          "layoutCount": 15,
+          "recalcStyleCount": 40,
+          "jsHeapUsedMB": 43.6,
+          "nodes": 3525
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 16,
+          "texImage2DCalls": 16,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 1739344,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 16,
+          "deleteTextureCalls": 23,
+          "drawCalls": 590
+        }
+      },
+      {
+        "index": 12,
+        "scenario": "lattice",
+        "mode": "delayed-after-pause",
+        "fromSongId": "Probe Song 18 · Probe Artist 18",
+        "toSongId": "Probe Song 03 · Probe Artist 3",
+        "switched": true,
+        "songChangedLatencyMs": 129,
+        "lyricReadyLatencyMs": 260,
+        "longTaskCount": 20,
+        "longTaskTotalMs": 1226,
+        "longTaskMaxMs": 92,
+        "longTasks": [
+          {
+            "startTime": 69614.4,
+            "duration": 52
+          },
+          {
+            "startTime": 69909.1,
+            "duration": 92
+          },
+          {
+            "startTime": 70006.3,
+            "duration": 55
+          },
+          {
+            "startTime": 70068.8,
+            "duration": 61
+          },
+          {
+            "startTime": 70137.1,
+            "duration": 57
+          },
+          {
+            "startTime": 70195,
+            "duration": 56
+          },
+          {
+            "startTime": 70298.9,
+            "duration": 51
+          },
+          {
+            "startTime": 70350.3,
+            "duration": 53
+          },
+          {
+            "startTime": 70404.6,
+            "duration": 74
+          },
+          {
+            "startTime": 70478.9,
+            "duration": 58
+          },
+          {
+            "startTime": 70540.2,
+            "duration": 55
+          },
+          {
+            "startTime": 70595.8,
+            "duration": 62
+          },
+          {
+            "startTime": 70658.8,
+            "duration": 53
+          },
+          {
+            "startTime": 70712.7,
+            "duration": 63
+          },
+          {
+            "startTime": 70776.1,
+            "duration": 63
+          },
+          {
+            "startTime": 70839.9,
+            "duration": 67
+          },
+          {
+            "startTime": 70908.3,
+            "duration": 54
+          },
+          {
+            "startTime": 70963,
+            "duration": 65
+          },
+          {
+            "startTime": 71028.9,
+            "duration": 67
+          },
+          {
+            "startTime": 71097.1,
+            "duration": 68
+          }
+        ],
+        "frameStats": {
+          "sampleCount": 28,
+          "p50": 50.1,
+          "p90": 83.2,
+          "p95": 83.3,
+          "p99": 133.3,
+          "max": 133.3,
+          "mean": 56.54,
+          "dropped60fpsCount": 25,
+          "dropped60fpsPct": 89.29,
+          "severeDrop30fpsCount": 23,
+          "severeDrop30fpsPct": 82.14,
+          "over50msCount": 16
+        },
+        "cdp": {
+          "scriptDurationMs": 290.55,
+          "taskDurationMs": 1525.86,
+          "layoutDurationMs": 18.01,
+          "recalcStyleDurationMs": 35.35,
+          "layoutCount": 18,
+          "recalcStyleCount": 41,
+          "jsHeapUsedMB": 45.32,
+          "nodes": 4106
+        },
+        "gpu": {
+          "webglCreations": 0,
+          "canvas2dCreations": 16,
+          "texImage2DCalls": 16,
+          "texSubImage2DCalls": 0,
+          "texImage2DPixels": 1704344,
+          "bufferDataCalls": 0,
+          "linkProgramCalls": 0,
+          "createTextureCalls": 16,
+          "deleteTextureCalls": 16,
+          "drawCalls": 620
+        }
+      }
+    ]
+  }
+}
