@@ -6001,7 +6001,7 @@
   },
   "src/components/visualizer/monet/VisualizerMonet.tsx": {
     "@stylistic/indent": {
-      "count": 85
+      "count": 76
     },
     "@stylistic/quotes": {
       "count": 1

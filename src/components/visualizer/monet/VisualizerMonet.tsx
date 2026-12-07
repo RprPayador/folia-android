@@ -6,7 +6,9 @@ import { Tooltip } from '../../modal/settings/kit/Tooltip';
 import { SettingsKitThemeContext } from '../../modal/settings/kit/kitTheme';
 import { useElementWidth } from '../../../hooks/useElementWidth';
 import { DEFAULT_MONET_TUNING } from '../../../types';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 import { colorWithAlpha } from '../../../utils/colorMix';
+import { getSizedCoverUrl } from '../../../utils/coverUrl';
 import { type VisualizerSharedProps } from '../definition';
 import { useVisualizerRuntime } from '../runtime';
 import { useLyricRenderQuality } from '../renderQuality/useLyricRenderQuality';
@@ -36,16 +38,24 @@ export { buildMonetDisplayTokens, resolveMonetLyricContext } from './monetLyrics
 
 type VisualizerMonetProps = VisualizerSharedProps;
 
+type MonetIntroPose = {
+    opacity?: number;
+    x?: number;
+    y?: number;
+    scale?: number;
+    scaleY?: number;
+};
+
 interface MonetIntroRevealProps {
     introKey: number;
-    from: { opacity?: number; y?: number };
-    to: { opacity?: number; y?: number };
+    from: MonetIntroPose;
+    to: MonetIntroPose;
     duration: number;
     delay?: number;
     ease: [number, number, number, number] | 'easeOut';
     className?: string;
     style?: React.CSSProperties;
-    children: React.ReactNode;
+    children?: React.ReactNode;
 }
 
 /**
@@ -274,9 +284,12 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
     const portraitCoverUrl = songHandoff
         ? songHandoff.coverUrl ?? (handoffCrossed ? null : coverUrl)
         : coverUrl;
+    const sizedPortraitCoverUrl = portraitCoverUrl && isAndroidApp()
+        ? (getSizedCoverUrl(portraitCoverUrl, 600) || portraitCoverUrl)
+        : portraitCoverUrl;
     const portraitUrl = monetTuning.portraitSource === 'custom'
-        ? monetPortraitImage?.url ?? portraitCoverUrl
-        : portraitCoverUrl ?? monetPortraitImage?.url;
+        ? monetPortraitImage?.url ?? sizedPortraitCoverUrl
+        : sizedPortraitCoverUrl ?? monetPortraitImage?.url;
 
     return (
         <VisualizerShell
@@ -309,11 +322,13 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                             data-monet-mirrored={mirrored ? '' : undefined}
                         >
                             <div className={`mb-3 space-y-1.5 ${mirrored ? 'flex w-full flex-col items-end' : ''}`} style={{ maxWidth: headerMaxWidth }}>
-                                <motion.div
-                                    key={`artist-${introKey}`}
-                                    initial={{ opacity: 0, x: -30 * side, y: -10 }}
-                                    animate={{ opacity: 1, x: 0, y: 0 }}
-                                    transition={{ duration: 1.2, ease: [0.25, 1, 0.5, 1], delay: 0.15 }}
+                                <MonetIntroReveal
+                                    introKey={introKey}
+                                    from={{ opacity: 0, x: -30 * side, y: -10 }}
+                                    to={{ opacity: 1, x: 0, y: 0 }}
+                                    duration={1.2}
+                                    delay={0.15}
+                                    ease={MONET_INTRO_EASE}
                                     className={`truncate italic ${mirrored ? 'max-w-full' : ''}`}
                                     style={{
                                         color: colorWithAlpha(theme.primaryColor, 0.96),
@@ -326,25 +341,29 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                                     }}
                                 >
                                     {primaryMetaLabel}
-                                </motion.div>
-                                <motion.div
-                                    key={`line-${introKey}`}
-                                    initial={{ scaleY: 0 }}
-                                    animate={{ scaleY: 1 }}
-                                    transition={{ duration: 1.5, ease: [0.25, 1, 0.5, 1], delay: 0.5 }}
+                                </MonetIntroReveal>
+                                <MonetIntroReveal
+                                    introKey={introKey}
+                                    from={{ scaleY: 0 }}
+                                    to={{ scaleY: 1 }}
+                                    duration={1.5}
+                                    delay={0.5}
+                                    ease={MONET_INTRO_EASE}
                                     className="h-14 w-px rounded-full"
-                                    style={{ 
-                                        originY: 0,
-                                        background: `linear-gradient(180deg, ${colorWithAlpha(theme.primaryColor, 0.72)}, transparent)` 
+                                    style={{
+                                        transformOrigin: '50% 0%',
+                                        background: `linear-gradient(180deg, ${colorWithAlpha(theme.primaryColor, 0.72)}, transparent)`,
                                     }}
                                 />
                             </div>
 
-                            <motion.div
-                                key={`title-${introKey}`}
-                                initial={{ opacity: 0, x: -40 * side }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ duration: 1.3, ease: [0.25, 1, 0.5, 1], delay: 0.3 }}
+                            <MonetIntroReveal
+                                introKey={introKey}
+                                from={{ opacity: 0, x: -40 * side }}
+                                to={{ opacity: 1, x: 0 }}
+                                duration={1.3}
+                                delay={0.3}
+                                ease={MONET_INTRO_EASE}
                                 style={{ maxWidth: headerMaxWidth }}
                             >
                                 {/* Flex column so the title's negative top margin below stays local instead of
@@ -383,7 +402,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                                         {secondaryMetaLabel}
                                     </div>
                                 </div>
-                            </motion.div>
+                            </MonetIntroReveal>
 
                             <MonetIntroReveal
                                 introKey={introKey}
@@ -419,27 +438,30 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                             </MonetIntroReveal>
 
                             {descriptionVisibility !== 'hidden' && (
-                                <motion.div
-                                    key={`desc-${introKey}`}
-                                    initial={{ opacity: 0, scale: 0.9, y: 10 }}
-                                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                                    transition={{ duration: 1.0, ease: [0.25, 1, 0.5, 1], delay: 0.95 }}
+                                <MonetIntroReveal
+                                    introKey={introKey}
+                                    from={{ opacity: 0, scale: 0.9, y: 10 }}
+                                    to={{ opacity: 1, scale: 1, y: 0 }}
+                                    duration={1.0}
+                                    delay={0.95}
+                                    ease={MONET_INTRO_EASE}
                                     className="group/monet-description relative mt-auto w-fit pt-4 before:absolute before:-inset-x-6 before:top-0 before:-bottom-6 before:content-['']"
                                 >
-                                        <div
-                                            className={`inline-flex items-center gap-3 rounded-full border px-4 py-2 backdrop-blur-md transition-opacity duration-200 motion-reduce:transition-none ${descriptionVisibility === 'always'
-                                                ? 'opacity-100'
-                                                : 'opacity-0 group-hover/monet-description:opacity-100 [@media(hover:none)]:opacity-100'}`}
-                                            style={{
-                                                borderColor: colorWithAlpha(theme.primaryColor, 0.16),
-                                                backgroundColor: colorWithAlpha(theme.backgroundColor, 0.18),
-                                                color: colorWithAlpha(theme.primaryColor, 0.9),
-                                            }}
-                                        >
-                                            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: theme.accentColor }} />
-                                            <span className="text-xs uppercase" style={{ letterSpacing: 0 }}>{capsuleLabel}</span>
-                                        </div>
-                                </motion.div>
+                                    <div
+                                        data-monet-glass=""
+                                        className={`inline-flex items-center gap-3 rounded-full border px-4 py-2 backdrop-blur-md transition-opacity duration-200 motion-reduce:transition-none ${descriptionVisibility === 'always'
+                                            ? 'opacity-100'
+                                            : 'opacity-0 group-hover/monet-description:opacity-100 [@media(hover:none)]:opacity-100'}`}
+                                        style={{
+                                            borderColor: colorWithAlpha(theme.primaryColor, 0.16),
+                                            backgroundColor: colorWithAlpha(theme.backgroundColor, 0.18),
+                                            color: colorWithAlpha(theme.primaryColor, 0.9),
+                                        }}
+                                    >
+                                        <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: theme.accentColor }} />
+                                        <span className="text-xs uppercase" style={{ letterSpacing: 0 }}>{capsuleLabel}</span>
+                                    </div>
+                                </MonetIntroReveal>
                             )}
                         </div>
                     )}
@@ -640,6 +662,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                                             </div>
                                         ) : (
                                             <div
+                                                data-monet-glass=""
                                                 className="relative w-full aspect-[0.74] p-1.5 rounded-[2.15rem] border backdrop-blur-sm transition-[box-shadow,background-color,border-color] duration-1000"
                                                 style={{
                                                     borderColor: colorWithAlpha(theme.primaryColor, 0.1),

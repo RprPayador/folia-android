@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
+import { List, type RowComponentProps } from 'react-window';
 import {
     Disc3,
     Grid3x3,
@@ -26,7 +27,10 @@ import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { openLoginWindow } from '../login/loginWindowStore';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
-import { resolveAndroidGridColumns } from '../../utils/androidRuntime';
+import {
+    computeAndroidCollectionRowHeight,
+    resolveAndroidGridColumns,
+} from '../../utils/androidRuntime';
 import { AndroidCollectionDetail } from './AndroidCollectionDetail';
 import { AndroidCookieLoginDialog } from './AndroidCookieLoginDialog';
 import { type AndroidLibraryTab, useAndroidUiStore } from './androidUiStore';
@@ -78,6 +82,141 @@ const FoliaBrandMark: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) => (
         />
     </svg>
 );
+
+const COLLECTION_GRID_BOTTOM_SPACER = 144;
+const MINI_COVER_PX = 96;
+
+interface AndroidCollectionCardProps {
+    collection: ProviderCollection;
+    isSelected: boolean;
+    coverSize: number;
+    cardTheme: string;
+    activeCardTheme: string;
+    subtleText: string;
+    tracksCountLabel: string | null;
+    onSelect: (collection: ProviderCollection) => void;
+}
+
+const AndroidCollectionCard = React.memo(function AndroidCollectionCard({
+    collection,
+    isSelected,
+    coverSize,
+    cardTheme,
+    activeCardTheme,
+    subtleText,
+    tracksCountLabel,
+    onSelect,
+}: AndroidCollectionCardProps) {
+    const coverSrc = collection.coverUrl ? getSizedCoverUrl(collection.coverUrl, coverSize) : '';
+    const creatorLabel = collection.artists?.map(artist => artist.name).filter(Boolean).join(', ')
+        || collection.creator?.nickname
+        || collection.description
+        || '';
+
+    return (
+        <button
+            type="button"
+            onClick={() => onSelect(collection)}
+            data-testid="android-collection-card"
+            className={`android-card-item group flex h-full flex-col overflow-hidden rounded-2xl border p-2.5 text-left transition-transform duration-120 active:scale-[0.97] ${
+                isSelected ? activeCardTheme : cardTheme
+            }`}
+        >
+            <div className="relative aspect-square w-full shrink-0 overflow-hidden rounded-xl bg-white/5">
+                {coverSrc ? (
+                    <img
+                        src={coverSrc}
+                        alt={collection.name}
+                        loading="lazy"
+                        decoding="async"
+                        className="android-card-cover h-full w-full object-cover"
+                    />
+                ) : (
+                    <div className="flex h-full w-full items-center justify-center opacity-30">
+                        <Disc3 size={34} />
+                    </div>
+                )}
+                {tracksCountLabel && (
+                    <span className="absolute bottom-2 right-2 rounded-full bg-black/75 px-2.5 py-0.5 text-xs font-medium text-white">
+                        {tracksCountLabel}
+                    </span>
+                )}
+            </div>
+            <div className="mt-2.5 line-clamp-2 text-sm font-semibold leading-snug sm:text-[15px]">
+                {collection.name}
+            </div>
+            {creatorLabel && (
+                <div className={`mt-1 truncate text-xs sm:text-[13px] ${subtleText}`}>
+                    {creatorLabel}
+                </div>
+            )}
+        </button>
+    );
+});
+
+interface CollectionGridRowData {
+    items: ProviderCollection[];
+    columns: number;
+    totalRows: number;
+    selectedCollection: ProviderCollection | null;
+    cardCoverSize: number;
+    cardTheme: string;
+    activeCardTheme: string;
+    subtleText: string;
+    formatTrackCount: (count: number) => string;
+    onSelectCollection: (collection: ProviderCollection) => void;
+}
+
+const AndroidCollectionGridRow = ({
+    index,
+    style,
+    items,
+    columns,
+    totalRows,
+    selectedCollection,
+    cardCoverSize,
+    cardTheme,
+    activeCardTheme,
+    subtleText,
+    formatTrackCount,
+    onSelectCollection,
+}: RowComponentProps<CollectionGridRowData>): React.ReactElement | null => {
+    if (index >= totalRows) {
+        return <div style={style} aria-hidden="true" />;
+    }
+    const startIndex = index * columns;
+    const rowItems = items.slice(startIndex, startIndex + columns);
+    return (
+        <div style={style} className="px-4 pb-4 sm:px-7 sm:pb-5">
+            <div
+                className="grid h-full gap-4 sm:gap-5"
+                style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+            >
+                {rowItems.map((collection, offset) => {
+                    const isSelected = selectedCollection !== null
+                        && selectedCollection.id === collection.id
+                        && selectedCollection.type === collection.type;
+                    const tracksCountLabel = collection.trackCount !== undefined && collection.trackCount > 0
+                        ? formatTrackCount(collection.trackCount)
+                        : null;
+                    return (
+                        <AndroidCollectionCard
+                            key={`${collection.type}:${collection.id}:${startIndex + offset}`}
+                            collection={collection}
+                            isSelected={isSelected}
+                            coverSize={cardCoverSize}
+                            cardTheme={cardTheme}
+                            activeCardTheme={activeCardTheme}
+                            subtleText={subtleText}
+                            tracksCountLabel={tracksCountLabel}
+                            onSelect={onSelectCollection}
+                        />
+                    );
+                })}
+            </div>
+        </div>
+    );
+};
 
 export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     account,
@@ -179,10 +318,50 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
 
     const needsSignInForTab = !effectiveUser;
     const useSplitPane = viewport.profile === 'tablet-landscape';
+    const isSplitOpen = useSplitPane && selectedCollection !== null;
     // Tablets (both landscape and portrait) and landscape phones use a left rail; portrait phones use bottom nav.
     const useLeftRail = viewport.isTablet || viewport.isLandscape;
-    const columns = resolveAndroidGridColumns(viewport.width, viewport.height, useSplitPane && selectedCollection !== null);
-    const cardCoverSize = viewport.isTablet ? 512 : 400;
+    const columns = resolveAndroidGridColumns(viewport.width, viewport.height, isSplitOpen);
+    const cardCoverSize = viewport.isTablet ? 360 : 288;
+    const isWideViewport = viewport.width >= 640;
+    const estimatedGridWidth = Math.max(
+        240,
+        viewport.width - (useLeftRail ? 132 : 0) - (isSplitOpen ? 436 : 0),
+    );
+    const [measuredGrid, setMeasuredGrid] = useState<{ splitOpen: boolean; width: number } | null>(null);
+    const gridWidth = measuredGrid && measuredGrid.splitOpen === isSplitOpen
+        ? measuredGrid.width
+        : estimatedGridWidth;
+    const totalRows = Math.ceil(items.length / columns);
+    const collectionRowHeight = computeAndroidCollectionRowHeight(gridWidth, columns, isWideViewport);
+
+    const handleSelectCollection = useCallback((collection: ProviderCollection) => {
+        setSelectedCollection(collection);
+    }, [setSelectedCollection]);
+
+    const handleCloseDetail = useCallback(() => {
+        setSelectedCollection(null);
+    }, [setSelectedCollection]);
+
+    const handleGridResize = useCallback((size: { width: number; height: number }) => {
+        const rounded = Math.round(size.width);
+        if (rounded > 0) {
+            setMeasuredGrid(prev => (
+                prev && prev.splitOpen === isSplitOpen && prev.width === rounded
+                    ? prev
+                    : { splitOpen: isSplitOpen, width: rounded }
+            ));
+        }
+    }, [isSplitOpen]);
+
+    const formatTrackCount = useCallback(
+        (count: number) => t('android.meta.tracksCount', { count }),
+        [t],
+    );
+
+    const getCollectionRowHeight = useCallback((index: number) => (
+        index < totalRows ? collectionRowHeight : COLLECTION_GRID_BOTTOM_SPACER
+    ), [collectionRowHeight, totalRows]);
 
     const navItems: Array<{ id: AndroidLibraryTab; label: string; icon: React.ReactNode }> = [
         { id: 'playlists', label: t('android.tabs.playlists'), icon: <ListMusic size={20} /> },
@@ -215,8 +394,34 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const subtleText = isDaylight ? 'text-zinc-600' : 'text-zinc-400';
 
     const currentCover = currentTrack ? getSongCoverUrl(currentTrack) : null;
-    const sizedMiniCover = currentCover ? getSizedCoverUrl(currentCover, 128) : '';
+    const sizedMiniCover = currentCover ? getSizedCoverUrl(currentCover, MINI_COVER_PX) : '';
     const isPlaying = playerState === PlayerState.PLAYING;
+
+    const collectionRowProps = useMemo<CollectionGridRowData>(() => ({
+        items,
+        columns,
+        totalRows,
+        selectedCollection,
+        cardCoverSize,
+        cardTheme,
+        activeCardTheme,
+        subtleText,
+        formatTrackCount,
+        onSelectCollection: handleSelectCollection,
+    }), [
+        activeCardTheme,
+        cardCoverSize,
+        cardTheme,
+        columns,
+        formatTrackCount,
+        handleSelectCollection,
+        items,
+        selectedCollection,
+        subtleText,
+        totalRows,
+    ]);
+
+    const showVirtualizedGrid = !needsSignInForTab && !(isLoading && items.length === 0) && items.length > 0;
 
     const renderCollectionGrid = () => {
         if (needsSignInForTab) {
@@ -281,62 +486,18 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         }
 
         return (
-            <div
-                className="grid gap-4 pb-36 sm:gap-5"
-                style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+            <List
+                className="android-scroll"
                 data-testid="android-collection-grid"
-            >
-                {items.map((collection, index) => {
-                    const isSelected = selectedCollection !== null
-                        && selectedCollection.id === collection.id
-                        && selectedCollection.type === collection.type;
-                    const coverSrc = collection.coverUrl ? getSizedCoverUrl(collection.coverUrl, cardCoverSize) : '';
-                    const creatorLabel = collection.artists?.map(artist => artist.name).filter(Boolean).join(', ')
-                        || collection.creator?.nickname
-                        || collection.description
-                        || '';
-                    return (
-                        <button
-                            key={`${collection.type}:${collection.id}:${index}`}
-                            type="button"
-                            onClick={() => setSelectedCollection(collection)}
-                            data-testid="android-collection-card"
-                            className={`group flex flex-col overflow-hidden rounded-2xl border p-2.5 text-left transition-transform duration-120 active:scale-[0.97] ${
-                                isSelected ? activeCardTheme : cardTheme
-                            }`}
-                        >
-                            <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-white/5">
-                                {coverSrc ? (
-                                    <img
-                                        src={coverSrc}
-                                        alt={collection.name}
-                                        loading="lazy"
-                                        decoding="async"
-                                        className="android-card-cover h-full w-full object-cover"
-                                    />
-                                ) : (
-                                    <div className="flex h-full w-full items-center justify-center opacity-30">
-                                        <Disc3 size={34} />
-                                    </div>
-                                )}
-                                {collection.trackCount !== undefined && collection.trackCount > 0 && (
-                                    <span className="absolute bottom-2 right-2 rounded-full bg-black/75 px-2.5 py-0.5 text-xs font-medium text-white">
-                                        {t('android.meta.tracksCount', { count: collection.trackCount })}
-                                    </span>
-                                )}
-                            </div>
-                            <div className="mt-2.5 line-clamp-2 text-sm font-semibold leading-snug sm:text-[15px]">
-                                {collection.name}
-                            </div>
-                            {creatorLabel && (
-                                <div className={`mt-1 truncate text-xs sm:text-[13px] ${subtleText}`}>
-                                    {creatorLabel}
-                                </div>
-                            )}
-                        </button>
-                    );
-                })}
-            </div>
+                rowCount={totalRows + 1}
+                rowHeight={getCollectionRowHeight}
+                rowComponent={AndroidCollectionGridRow}
+                rowProps={collectionRowProps}
+                overscanCount={2}
+                defaultHeight={Math.max(400, viewport.height - 120)}
+                onResize={handleGridResize}
+                style={{ height: '100%', width: '100%' }}
+            />
         );
     };
 
@@ -366,7 +527,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                 >
                     <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full bg-white/10">
                         {sizedMiniCover ? (
-                            <img src={sizedMiniCover} alt="" className="h-full w-full object-cover" />
+                            <img src={sizedMiniCover} alt="" decoding="async" className="h-full w-full object-cover" />
                         ) : (
                             <div className="flex h-full w-full items-center justify-center opacity-50">
                                 <Disc3 size={20} />
@@ -498,6 +659,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 <img
                                     src={getSizedCoverUrl(effectiveUser.avatarUrl, 96)}
                                     alt={effectiveUser.nickname}
+                                    decoding="async"
                                     className="h-9 w-9 rounded-full object-cover"
                                 />
                             ) : (
@@ -602,6 +764,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                             <img
                                                 src={getSizedCoverUrl(effectiveUser.avatarUrl, 96)}
                                                 alt={effectiveUser.nickname}
+                                                decoding="async"
                                                 className="h-9 w-9 rounded-full object-cover"
                                             />
                                         ) : (
@@ -624,9 +787,15 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     </header>
 
                     {/* Scrollable collection grid */}
-                    <div className="android-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-4 sm:px-7">
-                        {renderCollectionGrid()}
-                    </div>
+                    {showVirtualizedGrid ? (
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                            {renderCollectionGrid()}
+                        </div>
+                    ) : (
+                        <div className="android-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-4 sm:px-7">
+                            {renderCollectionGrid()}
+                        </div>
+                    )}
                 </main>
 
                 {/* Tab S8 Ultra Landscape Split Detail Pane */}
@@ -642,7 +811,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             isDaylight={isDaylight}
                             isSplitPane
                             onPlaySong={onPlaySong}
-                            onClose={() => setSelectedCollection(null)}
+                            onClose={handleCloseDetail}
                         />
                     </div>
                 )}
@@ -658,7 +827,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         isDaylight={isDaylight}
                         isSplitPane={false}
                         onPlaySong={onPlaySong}
-                        onClose={() => setSelectedCollection(null)}
+                        onClose={handleCloseDetail}
                     />
                 </div>
             )}

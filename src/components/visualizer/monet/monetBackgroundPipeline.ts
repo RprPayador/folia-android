@@ -1,4 +1,5 @@
 import type { MonetBackgroundImage, MonetBackgroundTuning, Theme } from '../../../types';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 import type { MonetBackgroundPaintReply, MonetBackgroundPaintRequest } from './monetBackground.worker';
 
 // src/components/visualizer/monet/monetBackgroundPipeline.ts
@@ -218,6 +219,7 @@ const buildMonetBackgroundUrl = async ({
         return null;
     }
 
+    const android = isAndroidApp();
     const image = await createImageBitmap(await loadImage(sourceUrl));
     const picture = await paintOffThread({
         image,
@@ -228,6 +230,7 @@ const buildMonetBackgroundUrl = async ({
         },
         tuning,
         blurPx: checkCanvasFilterSupport() ? clamp(tuning.backgroundBlurPx, 0, 60) : null,
+        ...(android ? { width: 960, height: 540 } : {}),
     }, wanted);
     if (!picture) {
         return picture;

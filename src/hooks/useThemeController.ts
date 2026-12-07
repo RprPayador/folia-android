@@ -25,6 +25,7 @@ import {
 } from '../services/themePreferences';
 import { FALLBACK_AI_DUAL_THEME, sanitizeDualTheme, sanitizeTheme } from '../services/themeSanitizer';
 import { extractColors } from '../utils/colorExtractor';
+import { getSizedCoverUrl } from '../utils/coverUrl';
 import { isPureMusicLyricText } from '../utils/lyrics/pureMusic';
 import {
     buildThemeSourceModel,
@@ -645,7 +646,8 @@ export function useThemeController({
         origin: 'chosen' | 'fallback',
         manual: boolean,
     ): Promise<GenerateAIThemeResult> => {
-        const coverColors = coverUrl ? await extractColors(coverUrl, 5) : [];
+        const coverSampleUrl = coverUrl ? (getSizedCoverUrl(coverUrl, 128) || coverUrl) : '';
+        const coverColors = coverSampleUrl ? await extractColors(coverSampleUrl, 5) : [];
         const coverTheme = applyStoredAnimationIntensityToDualTheme(buildBuiltinDualTheme({ coverColors }));
 
         if (currentSong) {

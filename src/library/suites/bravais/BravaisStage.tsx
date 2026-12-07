@@ -10,6 +10,7 @@ import { useLatticeSettingsStore } from '../../../stores/useLatticeSettingsStore
 import { useLibraryWallLookStore } from '../../../stores/useLibraryWallLookStore';
 import type { LibrarySuiteStageProps } from '../../core/suite/suite.contract';
 import { BRAVAIS_METRICS, BRAVAIS_OVERSCAN, BRAVAIS_SEAM_ACRYLIC_BLUR } from './bravaisConstants';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 import { WALL_REFLOW_CONTROLS_REVEAL } from '../../../components/wall/wallReflowMotion';
 import { resolveSlotItem, type BravaisDisplay } from './bravaisDisplay';
 import type { BravaisLayer } from './bravaisLayer';
@@ -88,6 +89,8 @@ import './bravaisSeamLooks.css';
 // 信息条方向（useLibraryWallLookStore 的 seamDirection；两种自动都按视口是不是竖着的，转屏时缝合上再换方向张开）：横向时
 // 首页窄缝 / 书脊、信息条 / 书脊与搜索框从块的横向缝隙裂开
 // （resolveSeamAxis），墙上下分开；面板、表单与海报仍是竖的。根节点与缝挂 data-bravais-seam-axis（此刻画着的内容的方向）。
+
+const ANDROID_BRAVAIS_OVERSCAN = 280;
 
 const expandBounds = (bounds: { left: number; right: number; top: number; bottom: number }, by: number) => ({
     left: bounds.left - by,
@@ -340,9 +343,10 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     });
     refreshFiniteRangeRef.current = refreshFiniteRange;
     const shape = display?.shape ?? BRAVAIS_BLOCK_SHAPE;
+    const bravaisOverscan = isAndroidApp() ? ANDROID_BRAVAIS_OVERSCAN : BRAVAIS_OVERSCAN;
     const slots = useMemo<readonly WallSlot[]>(() => (
-        camera.bounds ? collectShapeSlots(shape, expandBounds(camera.bounds, BRAVAIS_OVERSCAN), FLIP_MAX_TILES) : []
-    ), [camera.bounds, shape]);
+        camera.bounds ? collectShapeSlots(shape, expandBounds(camera.bounds, bravaisOverscan), FLIP_MAX_TILES) : []
+    ), [bravaisOverscan, camera.bounds, shape]);
     slotsRef.current = slots;
     // B11 transitions.beforePush：宿主压栈之前，没经过墙上磁贴的打开用键盘焦点所在的 slot 当起点磁贴。
     const getFocusedSlotKey = useCallback(() => focus.focusedRef.current, [focus.focusedRef]);

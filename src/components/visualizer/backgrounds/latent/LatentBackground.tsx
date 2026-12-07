@@ -10,6 +10,7 @@ import {
     type Theme,
 } from '../../../../types';
 import { extractRepresentativeColors } from '../../../../utils/colorExtractor';
+import { getSizedCoverUrl } from '../../../../utils/coverUrl';
 import { updatePaperShaderUniforms } from '../../../../utils/paperShaderUniforms';
 import { createPaperShaderReleaseRef, PAPER_SHADER_CONTEXT_ATTRIBUTES } from '../../../../utils/paperShaderContext';
 import { useFirstFrameDrawn } from '../../styleTransition/firstFrame';
@@ -176,7 +177,8 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
             };
         }
 
-        void extractRepresentativeColors(coverUrl, 6).then(colors => {
+        const sampleUrl = getSizedCoverUrl(coverUrl, 128) || coverUrl;
+        void extractRepresentativeColors(sampleUrl, 6).then(colors => {
             if (active) {
                 setCoverColors(colors);
                 colorsDrawn();

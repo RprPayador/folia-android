@@ -33,6 +33,7 @@ import {
 } from './useLatticePlaybackFocus';
 import { setLatticeCurrentSongPosterVisible } from '../../../stores/useLatticeControlsStore';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 import { useDevicePixelRatio } from '../../../hooks/useMediaQuery';
 import { useReducedMotionFor } from '../../../hooks/useReducedMotionFor';
 import { EXPANSION_SPAN } from '../../wall/blockTemplates';
@@ -69,7 +70,9 @@ type PosterWallProps = {
 const CELL_SIZE = 128;
 const GAP = 8;
 const OVERSCAN = 500;
+const ANDROID_OVERSCAN = 340;
 const CULL_EDGE_MARGIN = 110;
+const ANDROID_CULL_EDGE_MARGIN = 96;
 const CULL_SETTLE_DELAY_MS = 180;
 // How much of the flight path may stay rendered while the camera travels, in viewports.
 const MAX_RESERVED_VIEWPORTS = 3;
@@ -152,6 +155,9 @@ export default function PosterWall({
     const autoFocusOnSongChange = useLatticeSettingsStore(state => state.autoFocusOnSongChange);
     const devicePixelRatio = useDevicePixelRatio();
     const pixelScale = cameraScale * devicePixelRatio;
+    const androidWall = isAndroidApp();
+    const wallOverscan = androidWall ? ANDROID_OVERSCAN : OVERSCAN;
+    const wallCullEdgeMargin = androidWall ? ANDROID_CULL_EDGE_MARGIN : CULL_EDGE_MARGIN;
 
     const wallLayout = useMemo(
         () => (sections ? createExploreLayout(sections, METRICS) : createQueueLayout(tiles.length, METRICS)),
@@ -255,7 +261,7 @@ export default function PosterWall({
         settleTimerRef.current = window.setTimeout(() => {
             settleTimerRef.current = null;
             const visible = getWorldBounds(camera, viewportRef.current);
-            const safeOverscan = OVERSCAN - CULL_EDGE_MARGIN;
+            const safeOverscan = wallOverscan - wallCullEdgeMargin;
             setBounds(previous => {
                 const prevArea = Math.max(1, (previous.right - previous.left) * (previous.bottom - previous.top));
                 const nextArea = Math.max(1, (visible.right - visible.left) * (visible.bottom - visible.top));
@@ -267,7 +273,7 @@ export default function PosterWall({
                 return needsCoverage || excessArea ? visible : previous;
             });
         }, CULL_SETTLE_DELAY_MS);
-    }, [cancelSettleBounds]);
+    }, [cancelSettleBounds, wallCullEdgeMargin, wallOverscan]);
 
     useEffect(() => {
         const container = containerRef.current;
@@ -312,9 +318,9 @@ export default function PosterWall({
         cancelSettleBounds();
         boundsDirtyRef.current = false;
         const destination = getWorldBounds(camera, viewportRef.current);
-        const safeOverscan = OVERSCAN - CULL_EDGE_MARGIN;
+        const safeOverscan = wallOverscan - wallCullEdgeMargin;
         setBounds(current => mergeWallReservedBounds(current, destination, safeOverscan, MAX_RESERVED_VIEWPORTS));
-    }, [cancelSettleBounds]);
+    }, [cancelSettleBounds, wallCullEdgeMargin, wallOverscan]);
 
     const { panTo, stopPan, animationRef } = useWallCameraPan({
         cameraRef,
@@ -374,12 +380,12 @@ export default function PosterWall({
     // The posters, and on the explore wall the headings, that are drawn.
     const drawn = useMemo(() => {
         if (!measured || !opened) return { posters: [], headings: [] };
-        const visible = wallLayout.near(bounds, OVERSCAN);
+        const visible = wallLayout.near(bounds, wallOverscan);
         if (!activePoster || visible.posters.some(instance => instance.instanceId === activePoster.instance.instanceId)) {
             return visible;
         }
         return { posters: [...visible.posters, activePoster.instance], headings: visible.headings };
-    }, [activePoster, bounds, wallLayout, measured, opened]);
+    }, [activePoster, bounds, wallLayout, measured, opened, wallOverscan]);
     const instances = drawn.posters;
 
     // World point the viewport is centred on; both the keyboard seed and playback follow need it.
@@ -402,8 +408,8 @@ export default function PosterWall({
         stopPan,
         containerRef,
         reducedMotion,
-        overscan: OVERSCAN,
-        cullEdgeMargin: CULL_EDGE_MARGIN,
+        overscan: wallOverscan,
+        cullEdgeMargin: wallCullEdgeMargin,
         bounds,
         cameraRef,
         getWorldBounds,

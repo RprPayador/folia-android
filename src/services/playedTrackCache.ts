@@ -8,6 +8,8 @@ import { getSongResourceCacheKey } from './onlineMusic/resourceKeys';
 import { getProviderSongMetadata } from './onlineMusic/songMetadata';
 import { clearCachedSongAudioDistrust, isCachedSongAudioDistrusted, isCacheableAudioResponse } from './playbackRecovery/mediaCacheGuard';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../utils/appPlaybackGuards';
+import { isAndroidApp } from '../utils/androidRuntime';
+import { getSizedCoverUrl } from '../utils/coverUrl';
 import { mayStoreSongAudio, whyPreviewClip } from './wholeSongCheck';
 
 // src/services/playedTrackCache.ts
@@ -133,7 +135,8 @@ export const cachePlayedTrackAssets = async (
     const isLocal = getPlaybackSourceRef(song).kind === 'local';
     if (!isLocal && cover?.startsWith('https:') && !await hasCachedSongCover(song)) {
         try {
-            const response = await fetch(cover, { mode: 'cors' });
+            const coverFetchUrl = isAndroidApp() ? (getSizedCoverUrl(cover, 600) || cover) : cover;
+            const response = await fetch(coverFetchUrl, { mode: 'cors' });
             const blob = await response.blob();
             await saveToCache(getSongResourceCacheKey('cover', song), blob);
             result.cover = true;

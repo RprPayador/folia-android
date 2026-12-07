@@ -240,6 +240,39 @@ export const resolveCoverSizeStep = (size: number): number => (
     COVER_SIZE_STEPS.find(step => step >= size) ?? Number.POSITIVE_INFINITY
 );
 
+/**
+ * Compact poster-wall cover buckets for Android tablets and phones. Keeping 3x3 / 4x4 resting wall
+ * tiles on the 512px bucket (instead of jumping to 1024px) and capping expanded posters at 768px
+ * cuts WebView decoded-bitmap Graphics PSS and texture upload work by ~60-75% while preserving
+ * crisp artwork on 2x tablet OLED displays.
+ */
+export const ANDROID_WALL_COVER_SIZE_STEPS = [256, 384, 512] as const;
+export const ANDROID_WALL_COVER_MAX_SIZE = 768;
+export const ANDROID_MOSAIC_COVER_MAX_SIZE = 1024;
+const ANDROID_WALL_384_THRESHOLD = 440;
+const ANDROID_WALL_512_THRESHOLD = 900;
+
+export const resolveWallCoverSizeSteps = (isAndroid: boolean): readonly number[] => (
+    isAndroid ? ANDROID_WALL_COVER_SIZE_STEPS : COVER_SIZE_STEPS
+);
+
+export const resolveWallCoverMaxSize = (isAndroid: boolean): number => (
+    isAndroid ? ANDROID_WALL_COVER_MAX_SIZE : COVER_MAX_SIZE
+);
+
+/**
+ * Maps a poster box's physical pixel span to its cover ladder step. Desktop keeps the exact
+ * `[256, 512, 1024]` doubling ladder; Android routes resting 2x2 tiles to 384px and 3x3/4x4 tiles
+ * to 512px so neighbours share one decoded bitmap rather than allocating 4 MB 1024px textures.
+ */
+export const resolveWallCoverSizeStep = (size: number, isAndroid: boolean): number => {
+    if (!isAndroid) return resolveCoverSizeStep(size);
+    if (size <= 256) return 256;
+    if (size <= ANDROID_WALL_384_THRESHOLD) return 384;
+    if (size <= ANDROID_WALL_512_THRESHOLD) return 512;
+    return Number.POSITIVE_INFINITY;
+};
+
 export type CoverProvider = 'netease' | 'kugou' | 'qq' | 'apple' | 'google' | 'navidrome' | 'local' | 'other' | (string & {});
 
 export interface CoverUrlDescription {

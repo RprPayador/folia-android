@@ -11,6 +11,8 @@ import {
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useHifiTrackStore } from '../services/hifi/hifiPlayback';
 import { getObservedMedia } from '../services/hifi/hifiMediaShim';
+import { isAndroidApp } from '../utils/androidRuntime';
+import { getSizedCoverUrl } from '../utils/coverUrl';
 
 // Bridges Folia playback state to the browser Media Session API.
 export type UseMediaSessionBridgeOptions = {
@@ -140,7 +142,10 @@ export const useMediaSessionBridge = ({
         }
 
         let disposed = false;
-        const sourceArtworkUrl = cachedCoverUrl || getSongCoverUrl(currentSong) || '';
+        const rawArtworkUrl = cachedCoverUrl || getSongCoverUrl(currentSong) || '';
+        const sourceArtworkUrl = rawArtworkUrl && isAndroidApp()
+            ? (getSizedCoverUrl(rawArtworkUrl, 256) || rawArtworkUrl)
+            : rawArtworkUrl;
         let artworkUrl = getSupportedMediaSessionArtworkUrl(sourceArtworkUrl, document.baseURI);
         let disposableArtworkUrl: string | null = null;
         const publish = () => {

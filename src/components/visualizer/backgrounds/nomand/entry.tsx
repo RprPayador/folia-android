@@ -5,7 +5,8 @@ import NomandBackgroundLayer, { resolveNomandSourceUrl } from './NomandBackgroun
 import NomandBackgroundSettingsCard from './NomandBackgroundSettingsCard';
 import { EFFECT_LABEL_KEYS, EFFECTS } from './NomandBackgroundEffectSettings';
 import { defineVisualizerBackground } from '../definition';
-import { getOriginalCoverUrl } from '../../../../utils/coverUrl';
+import { getOriginalCoverUrl, getSizedCoverUrl } from '../../../../utils/coverUrl';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
 import { cycleValue, QuickControlChip, QuickControlToggle } from '../../../shared/QuickControlChip';
 
 // src/components/visualizer/backgrounds/nomand/entry.tsx
@@ -19,7 +20,10 @@ const SOURCE_LABEL_KEYS: Record<NomandBackgroundSource, string> = {
 // The picture fills the screen, so where the cover URL carries a size it is read back to the provider's
 // original rather than kept at the backdrop's 1024 step, which some serve smaller than the screen. No
 // cover stays no cover, so the uploaded image still stands in for it.
-const fullCover = (coverUrl: string | null | undefined) => (coverUrl ? getOriginalCoverUrl(coverUrl) : coverUrl);
+const fullCover = (coverUrl: string | null | undefined) => {
+    if (!coverUrl) return coverUrl;
+    return isAndroidApp() ? (getSizedCoverUrl(coverUrl, 600) || coverUrl) : getOriginalCoverUrl(coverUrl);
+};
 
 export default defineVisualizerBackground({
     mode: 'nomand',

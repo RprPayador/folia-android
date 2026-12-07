@@ -292,14 +292,14 @@ export function useLatticeReflowDriver({
                     if (typeof node.getAnimations === 'function') {
                         for (const anim of node.getAnimations()) anim.cancel();
                     }
-                    writePosterNodeStyle(node, startX, startY, startW, startH, true);
+                    writePosterNodeStyle(node, startX, startY, startW, startH, sizeChanging);
                 }
                 committed.set(id, { x: nextRect.x, y: nextRect.y, width: nextRect.width, height: nextRect.height });
             } else if (existing) {
                 // Re-apply in-flight rect after an unrelated PosterWall render so React's target
                 // inline style never flashes the destination for a frame.
                 const node = nodes.get(id);
-                if (node) writePosterNodeStyle(node, existing.x, existing.y, existing.width, existing.height, true);
+                if (node) writePosterNodeStyle(node, existing.x, existing.y, existing.width, existing.height, existing.sizeChanging);
             }
         }
 

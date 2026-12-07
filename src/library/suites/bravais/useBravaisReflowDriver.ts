@@ -105,10 +105,12 @@ export const splitStaleTracks = (
     return { live, settled };
 };
 
-const writeTileRect = (tile: HTMLElement, rect: PlateRect) => {
-    tile.style.transform = `translate3d(${rect.x}px, ${rect.y}px, 0)`;
-    tile.style.width = `${rect.width}px`;
-    tile.style.height = `${rect.height}px`;
+const writeTileRect = (tile: HTMLElement, rect: PlateRect, writeSize = true) => {
+    tile.style.transform = `translate(${rect.x}px, ${rect.y}px)`;
+    if (writeSize) {
+        tile.style.width = `${rect.width}px`;
+        tile.style.height = `${rect.height}px`;
+    }
 };
 
 const findPlate = (plates: PlateBlockSet, blockKey: string): PlateBlock | undefined => (
@@ -191,7 +193,9 @@ export const useBravaisReflowDriver = ({
             const rect = sampleReflowTrack(track, now);
             const tile = resolveTileNode(field, key);
             if (tile) {
-                writeTileRect(tile, rect);
+                const sizeChanging = Math.abs(track.from.width - track.to.width) > 0.01
+                    || Math.abs(track.from.height - track.to.height) > 0.01;
+                writeTileRect(tile, rect, sizeChanging || done);
                 if (done) tile.removeAttribute(BRAVAIS_REFLOWING_ATTRIBUTE);
                 else tile.setAttribute(BRAVAIS_REFLOWING_ATTRIBUTE, '');
             }
