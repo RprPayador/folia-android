@@ -1,9 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import type { MotionValue } from 'framer-motion';
 import * as twgl from 'twgl.js';
 import { Theme } from '../../../../types';
 import { parseColorChannels } from '../../../../utils/colorMix';
-import { useBlendedColors } from '../useBlendedColors';
+import { useImperativeBlendedColors } from '../useBlendedColors';
 
 // src/components/visualizer/backgrounds/sora/SoraBackground.tsx
 // SoraBackground component is a shader-based space starfield background.
@@ -92,41 +92,51 @@ void main() {
 }
 `;
 
+const resolveSoraParticleColors = (primaryColor: string, accentColor: string, isDaylight: boolean) => {
+  const primaryColorChannels = parseColorChannels(primaryColor)
+    || (isDaylight ? { r: 0, g: 0, b: 0 } : { r: 255, g: 255, b: 255 });
+  const accentColorChannels = parseColorChannels(accentColor) || primaryColorChannels;
+  return {
+    particleColor: [
+      primaryColorChannels.r / 255,
+      primaryColorChannels.g / 255,
+      primaryColorChannels.b / 255,
+    ],
+    particleAccentColor: [
+      accentColorChannels.r / 255,
+      accentColorChannels.g / 255,
+      accentColorChannels.b / 255,
+    ],
+  };
+};
+
 const SoraBackground: React.FC<SoraBackgroundProps> = ({ theme, isDaylight, paused = false, blendMs = 0, blendProgress }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const animationRef = useRef<number | null>(null);
   const timeRef = useRef<number>(0);
   const invalidateRef = useRef<(() => void) | null>(null);
-  // A new song's colours blend in where the host plays transitions: a second copy of the canvas for the
-  // soft focus would compile its program again on every song change.
-  const [primaryColor, accentColor] = useBlendedColors([theme.primaryColor, theme.accentColor], blendMs, blendProgress);
+  const isDaylightRef = useRef(isDaylight);
+  isDaylightRef.current = isDaylight;
 
-  const primaryColorChannels = parseColorChannels(primaryColor) || 
-    (isDaylight ? { r: 0, g: 0, b: 0 } : { r: 255, g: 255, b: 255 });
-  const particleColor = [
-    primaryColorChannels.r / 255,
-    primaryColorChannels.g / 255,
-    primaryColorChannels.b / 255,
-  ];
-  
-  const accentColorChannels = parseColorChannels(accentColor) || primaryColorChannels;
-  const particleAccentColor = [
-    accentColorChannels.r / 255,
-    accentColorChannels.g / 255,
-    accentColorChannels.b / 255,
-  ];
-
+  const initialColors = resolveSoraParticleColors(theme.primaryColor, theme.accentColor, isDaylight);
   const bgColor = isDaylight ? [1.0, 1.0, 1.0] : [0.0, 0.0, 0.0];
 
   const pausedRef = useRef(paused);
-  const particleColorRef = useRef(particleColor);
-  const particleAccentColorRef = useRef(particleAccentColor);
+  const particleColorRef = useRef(initialColors.particleColor);
+  const particleAccentColorRef = useRef(initialColors.particleAccentColor);
   const bgColorRef = useRef(bgColor);
 
   pausedRef.current = paused;
-  particleColorRef.current = particleColor;
-  particleAccentColorRef.current = particleAccentColor;
   bgColorRef.current = bgColor;
+
+  // Drive theme color blends imperatively into WebGL uniform refs so song changes avoid 60fps React renders.
+  const applyBlendedColors = useCallback((colors: readonly string[]) => {
+    const resolved = resolveSoraParticleColors(colors[0] ?? '', colors[1] ?? '', isDaylightRef.current);
+    particleColorRef.current = resolved.particleColor;
+    particleAccentColorRef.current = resolved.particleAccentColor;
+    invalidateRef.current?.();
+  }, []);
+  const blenderRef = useImperativeBlendedColors([theme.primaryColor, theme.accentColor], blendMs, applyBlendedColors, blendProgress);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -216,8 +226,14 @@ const SoraBackground: React.FC<SoraBackgroundProps> = ({ theme, isDaylight, paus
   }, []);
 
   useEffect(() => {
+    const drawn = blenderRef.current?.getDrawn();
+    if (drawn) {
+      const resolved = resolveSoraParticleColors(drawn[0] ?? '', drawn[1] ?? '', isDaylight);
+      particleColorRef.current = resolved.particleColor;
+      particleAccentColorRef.current = resolved.particleAccentColor;
+    }
     invalidateRef.current?.();
-  }, [paused, isDaylight, primaryColor, accentColor]);
+  }, [blenderRef, paused, isDaylight]);
 
   return (
     <canvas

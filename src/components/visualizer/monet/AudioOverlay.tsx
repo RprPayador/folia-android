@@ -18,27 +18,26 @@ interface AudioOverlayProps {
 
 const BAR_COUNT = 72;
 const MIN_RAW_SPECTRUM_BIN = 6;
+const EMPTY_SPECTRUM = new Uint8Array(0);
 
-const buildSpectrumAnchors = (bands: number[]) => {
+const buildSpectrumAnchors = (bands: number[], out: number[]) => {
     const [bass, lowMid, mid, vocal, treble] = bands;
-    return [
-        bass * 1.08,
-        bass * 0.96,
-        bass * 0.74 + lowMid * 0.26,
-        lowMid,
-        lowMid * 0.58 + mid * 0.42,
-        mid,
-        mid * 0.42 + vocal * 0.58,
-        vocal,
-        vocal * 0.48 + treble * 0.52,
-        treble,
-        treble * 0.82,
-    ].map(value => Math.max(0, Math.min(1, value)));
+    out[0] = Math.max(0, Math.min(1, bass * 1.08));
+    out[1] = Math.max(0, Math.min(1, bass * 0.96));
+    out[2] = Math.max(0, Math.min(1, bass * 0.74 + lowMid * 0.26));
+    out[3] = Math.max(0, Math.min(1, lowMid));
+    out[4] = Math.max(0, Math.min(1, lowMid * 0.58 + mid * 0.42));
+    out[5] = Math.max(0, Math.min(1, mid));
+    out[6] = Math.max(0, Math.min(1, mid * 0.42 + vocal * 0.58));
+    out[7] = Math.max(0, Math.min(1, vocal));
+    out[8] = Math.max(0, Math.min(1, vocal * 0.48 + treble * 0.52));
+    out[9] = Math.max(0, Math.min(1, treble));
+    out[10] = Math.max(0, Math.min(1, treble * 0.82));
+    return out;
 };
 
-const sampleSpectrumProfile = (bands: number[], normalizedIndex: number) => {
+const sampleSpectrumProfile = (anchors: number[], normalizedIndex: number) => {
     const clampedIndex = Math.max(0, Math.min(1, normalizedIndex));
-    const anchors = buildSpectrumAnchors(bands);
     const logIndex = Math.log10(1 + clampedIndex * 9);
     const scaledIndex = logIndex * (anchors.length - 1);
     const lowerIndex = Math.floor(scaledIndex);
@@ -165,6 +164,9 @@ const AudioOverlay: React.FC<AudioOverlayProps> = ({
     renderScale = 1,
 }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const themeRef = useRef(theme);
+    themeRef.current = theme;
+    const redrawStaticRef = useRef<(() => void) | null>(null);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -195,27 +197,32 @@ const AudioOverlay: React.FC<AudioOverlayProps> = ({
             context.setTransform(dpr, 0, 0, dpr, 0, 0);
         };
 
-        // Both gradients depend only on the canvas size and the theme colour (fixed for this effect
-        // run), so they are rebuilt when the size changes rather than on every frame.
-        let gradientSize = '';
+        // Both gradients depend only on the canvas size and primary color, so they are rebuilt
+        // lazily on change without tearing down the canvas loop or forcing synchronous layout.
+        let gradientKey = '';
         let inkGradient: CanvasGradient | null = null;
         let areaGradient: CanvasGradient | null = null;
-        const resolveGradients = (width: number, height: number) => {
-            const size = `${width}x${height}`;
-            if (size !== gradientSize || !inkGradient || !areaGradient) {
-                gradientSize = size;
-                const primaryInk = colorWithAlpha(theme.primaryColor, 0.94);
-                const softInk = colorWithAlpha(theme.primaryColor, 0.72);
+        const resolveGradients = (width: number, height: number, primaryColor: string) => {
+            const nextKey = `${width}x${height}|${primaryColor}`;
+            if (nextKey !== gradientKey || !inkGradient || !areaGradient) {
+                gradientKey = nextKey;
+                const primaryInk = colorWithAlpha(primaryColor, 0.94);
+                const softInk = colorWithAlpha(primaryColor, 0.72);
                 inkGradient = context.createLinearGradient(0, 0, width, 0);
                 inkGradient.addColorStop(0, softInk);
                 inkGradient.addColorStop(0.5, primaryInk);
                 inkGradient.addColorStop(1, softInk);
                 areaGradient = context.createLinearGradient(0, 0, 0, height);
-                areaGradient.addColorStop(0, colorWithAlpha(theme.primaryColor, 0.24));
-                areaGradient.addColorStop(1, colorWithAlpha(theme.primaryColor, 0.0));
+                areaGradient.addColorStop(0, colorWithAlpha(primaryColor, 0.24));
+                areaGradient.addColorStop(1, colorWithAlpha(primaryColor, 0.0));
             }
             return { gradient: inkGradient, fillGradient: areaGradient };
         };
+
+        const bands = [0, 0, 0, 0, 0];
+        const anchors = new Array<number>(11).fill(0);
+        const pointX = new Float32Array(BAR_COUNT);
+        const pointY = new Float32Array(BAR_COUNT);
 
         const draw = () => {
             const width = canvasWidth;
@@ -225,49 +232,49 @@ const AudioOverlay: React.FC<AudioOverlayProps> = ({
             }
 
             context.clearRect(0, 0, width, height);
-            const bands = [
-                audioBands.bass.get() / 255,
-                audioBands.lowMid.get() / 255,
-                audioBands.mid.get() / 255,
-                audioBands.vocal.get() / 255,
-                audioBands.treble.get() / 255,
-            ];
-            const rawSpectrum = audioBands.spectrum?.get() ?? new Uint8Array(0);
+            bands[0] = audioBands.bass.get() / 255;
+            bands[1] = audioBands.lowMid.get() / 255;
+            bands[2] = audioBands.mid.get() / 255;
+            bands[3] = audioBands.vocal.get() / 255;
+            bands[4] = audioBands.treble.get() / 255;
+            const rawSpectrum = audioBands.spectrum?.get() ?? EMPTY_SPECTRUM;
             const hasRawSpectrum = rawSpectrum.length > MIN_RAW_SPECTRUM_BIN;
+            if (!hasRawSpectrum) {
+                buildSpectrumAnchors(bands, anchors);
+            }
             const energy = Math.min(1, Math.max(0.08, audioPower.get() / 255));
-            const { gradient, fillGradient } = resolveGradients(width, height);
+            const { gradient, fillGradient } = resolveGradients(width, height, themeRef.current.primaryColor);
+            const now = performance.now();
             context.fillStyle = gradient;
             context.strokeStyle = gradient;
             context.lineWidth = 1.5;
             context.lineCap = 'round';
 
             if (mode === 'line') {
-                const points: { x: number; y: number }[] = [];
                 for (let index = 0; index < BAR_COUNT; index += 1) {
-                    const x = (index / (BAR_COUNT - 1)) * width;
                     const spectrumIndex = index / (BAR_COUNT - 1);
+                    const x = spectrumIndex * width;
                     const band = hasRawSpectrum
                         ? sampleRawSpectrumProfile(rawSpectrum, spectrumIndex)
-                        : sampleSpectrumProfile(bands, spectrumIndex);
+                        : sampleSpectrumProfile(anchors, spectrumIndex);
                     const wave =
-                        Math.sin(index * 0.24 + performance.now() * 0.004) * 0.08 +
-                        Math.sin(index * 0.68 + performance.now() * 0.0028) * 0.05;
-                    
+                        Math.sin(index * 0.24 + now * 0.004) * 0.08 +
+                        Math.sin(index * 0.68 + now * 0.0028) * 0.05;
+
                     const envelope = Math.sin(spectrumIndex * Math.PI);
                     const amplitude = energy * 0.04 + band * 0.8 + wave * 0.04;
-                    const y = height - Math.max(0, height * amplitude * envelope);
-                    points.push({ x, y });
+                    pointX[index] = x;
+                    pointY[index] = height - Math.max(0, height * amplitude * envelope);
                 }
 
                 const drawCurve = (ctx: CanvasRenderingContext2D) => {
-                    if (points.length === 0) return;
-                    ctx.moveTo(points[0].x, points[0].y);
-                    for (let i = 0; i < points.length - 1; i++) {
-                        const xc = (points[i].x + points[i + 1].x) / 2;
-                        const yc = (points[i].y + points[i + 1].y) / 2;
-                        ctx.quadraticCurveTo(points[i].x, points[i].y, xc, yc);
+                    ctx.moveTo(pointX[0], pointY[0]);
+                    for (let i = 0; i < BAR_COUNT - 1; i++) {
+                        const xc = (pointX[i] + pointX[i + 1]) * 0.5;
+                        const yc = (pointY[i] + pointY[i + 1]) * 0.5;
+                        ctx.quadraticCurveTo(pointX[i], pointY[i], xc, yc);
                     }
-                    ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
+                    ctx.lineTo(pointX[BAR_COUNT - 1], pointY[BAR_COUNT - 1]);
                 };
 
                 // Fill area under the curve
@@ -287,36 +294,43 @@ const AudioOverlay: React.FC<AudioOverlayProps> = ({
                 context.stroke();
             } else {
                 const gap = width / BAR_COUNT;
+                const barWidth = Math.max(1.35, gap * 0.34);
+                const xOffset = gap * 0.14;
                 for (let index = 0; index < BAR_COUNT; index += 1) {
                     const spectrumIndex = index / (BAR_COUNT - 1);
                     const band = hasRawSpectrum
                         ? sampleRawSpectrumProfile(rawSpectrum, spectrumIndex)
-                        : sampleSpectrumProfile(bands, spectrumIndex);
-                    const pulse = Math.sin(index * 0.45 + performance.now() * 0.006) * 0.5 + 0.5;
-                    
+                        : sampleSpectrumProfile(anchors, spectrumIndex);
+                    const pulse = Math.sin(index * 0.45 + now * 0.006) * 0.5 + 0.5;
+
                     const envelope = Math.sin(spectrumIndex * Math.PI);
                     const barHeight = height * (0.02 + (energy * 0.04 + band * 0.82 + pulse * 0.02) * envelope);
-                    const x = index * gap + gap * 0.14;
-                    context.fillRect(x, height - barHeight, Math.max(1.35, gap * 0.34), barHeight);
+                    context.fillRect(index * gap + xOffset, height - barHeight, barWidth, barHeight);
                 }
             }
         };
 
+        const redrawStatic = () => {
+            if ((staticMode || isPreviewMode) && canvasWidth > 0 && canvasHeight > 0) {
+                drawStaticBars(context, canvasWidth, canvasHeight, themeRef.current, mode);
+            }
+        };
+        redrawStaticRef.current = redrawStatic;
+
         const handleResize = () => {
             resizeCanvas();
-            if ((staticMode || isPreviewMode) && canvasWidth > 0 && canvasHeight > 0) {
-                drawStaticBars(context, canvasWidth, canvasHeight, theme, mode);
-            }
+            redrawStatic();
         };
 
         resizeCanvas();
         window.addEventListener('resize', handleResize);
 
         if (staticMode || isPreviewMode) {
-            if (canvasWidth > 0 && canvasHeight > 0) {
-                drawStaticBars(context, canvasWidth, canvasHeight, theme, mode);
-            }
-            return () => window.removeEventListener('resize', handleResize);
+            redrawStatic();
+            return () => {
+                redrawStaticRef.current = null;
+                window.removeEventListener('resize', handleResize);
+            };
         }
 
         const loop = () => {
@@ -326,12 +340,19 @@ const AudioOverlay: React.FC<AudioOverlayProps> = ({
 
         loop();
         return () => {
+            redrawStaticRef.current = null;
             window.cancelAnimationFrame(frameId);
             window.removeEventListener('resize', handleResize);
         };
-    }, [audioBands, audioPower, isPreviewMode, mode, renderScale, staticMode, theme]);
+    }, [audioBands, audioPower, isPreviewMode, mode, renderScale, staticMode]);
+
+    useEffect(() => {
+        if (staticMode || isPreviewMode) {
+            redrawStaticRef.current?.();
+        }
+    }, [isPreviewMode, staticMode, theme.primaryColor]);
 
     return <canvas ref={canvasRef} className="h-full w-full" />;
 };
 
-export default AudioOverlay;
+export default React.memo(AudioOverlay);

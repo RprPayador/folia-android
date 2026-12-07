@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { PaperShaderElement } from '@paper-design/shaders';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getShaderColorFromString, type PaperShaderElement } from '@paper-design/shaders';
 import { Dithering, MeshGradient } from '@paper-design/shaders-react';
 import type { MotionValue } from 'framer-motion';
 import {
@@ -13,7 +13,7 @@ import { extractRepresentativeColors } from '../../../../utils/colorExtractor';
 import { updatePaperShaderUniforms } from '../../../../utils/paperShaderUniforms';
 import { createPaperShaderReleaseRef, PAPER_SHADER_CONTEXT_ATTRIBUTES } from '../../../../utils/paperShaderContext';
 import { useFirstFrameDrawn } from '../../styleTransition/firstFrame';
-import { useBlendedColors } from '../useBlendedColors';
+import { createColorBlender, type ColorBlender } from '../useBlendedColors';
 import { beatImpact, downbeatImpact } from '../../../../stores/motionSignals';
 import { getBeatEffectStrength, isBeatFxReady } from '../../../../services/beatFx/beatFxLive';
 import { BEAT_EFFECT_IDS } from '../../../../services/beatFx/beatEffects';
@@ -42,6 +42,7 @@ interface LatentBackgroundProps {
 }
 
 const MAX_SHADER_PIXELS = 1280 * 720;
+const FILL_SHADER_STYLE: React.CSSProperties = { width: '100%', height: '100%' };
 const PAUSED_SPEED_SCALE = 0.12;
 // How fast the speed goes from playing to paused or back, as a time constant: settled in about a second.
 const PAUSE_EASE_MS = 300;
@@ -138,6 +139,8 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
     blendMs = 0,
     blendProgress,
 }) => {
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const overlayRef = useRef<HTMLDivElement | null>(null);
     const ditheringRef = useRef<PaperShaderElement | null>(null);
     const meshRef = useRef<PaperShaderElement | null>(null);
     // Stable callback refs: they also lose each shader's WebGL context when it unmounts.
@@ -146,6 +149,10 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
     const ditheringLayerRef = useRef<HTMLDivElement | null>(null);
     const meshLayerRef = useRef<HTMLDivElement | null>(null);
     const pausedRef = useRef(paused);
+    const staticModeRef = useRef(staticMode);
+    const lastBgCssRef = useRef('');
+    const meshAnimatingRef = useRef(!staticMode && tuningOverride?.meshSpeed !== 0);
+    const ditheringAnimatingRef = useRef(!staticMode && tuningOverride?.ditheringSpeed !== 0);
     // How far the loop below has eased between paused (0) and playing (1). Outside the loop's effect,
     // so a re-run of it (a setting changed mid-ease) goes on from there.
     const playingRef = useRef(paused ? 0 : 1);
@@ -154,6 +161,7 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
     const showDithering = tuning.displayMode !== 'mesh';
     const showMesh = tuning.displayMode !== 'dithering';
     pausedRef.current = paused;
+    staticModeRef.current = staticMode;
     // A copy mounted for a change of type is ready once the cover's colours are read.
     const colorsDrawn = useFirstFrameDrawn();
 
@@ -180,30 +188,119 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
         };
     }, [coverUrl, colorsDrawn]);
 
-    // A new song's colours blend in where the host plays transitions: a second copy for the soft focus
-    // would mount and compile both shaders again on every song change.
+    // A new song's colours blend in imperatively via shader uniforms + direct DOM styles: driving
+    // them through React state caused 60fps re-renders of both Paper ShaderMounts, and ShaderMount's
+    // setUniforms() synchronously ran an extra full-screen WebGL render pass on top of each shader's
+    // own rAF loop during every song switch.
     const resolvedColors = useMemo(
         () => resolveLatentShaderColors(coverColors, theme, tuning.colorSource),
         [coverColors, theme, tuning.colorSource],
     );
-    const blendedColors = useBlendedColors(
-        [theme.backgroundColor, resolvedColors.ditheringBack, resolvedColors.ditheringFront, ...resolvedColors.mesh],
-        blendMs,
-        blendProgress,
+    const targetColorKey = [
+        theme.backgroundColor,
+        resolvedColors.ditheringBack,
+        resolvedColors.ditheringFront,
+        ...resolvedColors.mesh,
+    ].join('|');
+    const targetColors = useMemo(() => targetColorKey.split('|'), [targetColorKey]);
+    const blenderRef = useRef<ColorBlender | null>(null);
+    if (!blenderRef.current) {
+        blenderRef.current = createColorBlender(targetColors);
+    }
+
+    const applyBlendedColors = useCallback((
+        colors: readonly string[],
+        meshAnimating: boolean,
+        ditheringAnimating: boolean,
+    ) => {
+        const bg = colors[0] ?? '';
+        if (bg !== lastBgCssRef.current) {
+            lastBgCssRef.current = bg;
+            if (rootRef.current) rootRef.current.style.backgroundColor = bg;
+            if (overlayRef.current) overlayRef.current.style.backgroundColor = bg;
+        }
+        const currentMeshMount = meshRef.current?.paperShaderMount;
+        if (currentMeshMount && colors.length > 3) {
+            updatePaperShaderUniforms(currentMeshMount, {
+                u_colors: colors.slice(3).map(getShaderColorFromString),
+                u_colorsCount: colors.length - 3,
+            }, meshAnimating);
+        }
+        const currentDitheringMount = ditheringRef.current?.paperShaderMount;
+        if (currentDitheringMount && colors.length >= 3) {
+            updatePaperShaderUniforms(currentDitheringMount, {
+                u_colorBack: getShaderColorFromString(colors[1]),
+                u_colorFront: getShaderColorFromString(colors[2]),
+            }, ditheringAnimating);
+        }
+    }, []);
+
+    // Keep React props on <MeshGradient> and <Dithering> stable across song/theme palette changes so
+    // ShaderMount does not re-invoke setUniforms(); refresh only when the layer mounts or tuning changes.
+    const meshInitialColors = useMemo(
+        () => blenderRef.current!.getDrawn().slice(3),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [showMesh, tuning],
     );
-    const [backgroundColor, ditheringBack, ditheringFront] = blendedColors;
-    const shaderColors = useMemo(
-        () => ({ ditheringBack, ditheringFront, mesh: blendedColors.slice(3) }),
-        [blendedColors, ditheringBack, ditheringFront],
+    const ditheringInitialColors = useMemo(
+        () => blenderRef.current!.getDrawn().slice(1, 3),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [showDithering, tuning],
     );
+    const initialBgColor = useMemo(
+        () => blenderRef.current!.getDrawn()[0],
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [tuning.overlayEnabled, tuning.overlayOpacity > 0],
+    );
+
+    useEffect(() => {
+        const blender = blenderRef.current!;
+        const start = blendProgress?.get() ?? 1;
+        if (blendProgress && start < 1 && blendMs > 0 && blender.getDrawn().length === targetColors.length) {
+            blender.setTarget(targetColors, blendMs, performance.now());
+            const follow = (value: number) => {
+                const step = blender.sampleProgress(value, start);
+                applyBlendedColors(
+                    step.colors,
+                    !staticModeRef.current && meshAnimatingRef.current,
+                    !staticModeRef.current && ditheringAnimatingRef.current,
+                );
+            };
+            return blendProgress.on('change', follow);
+        }
+
+        const res = blender.setTarget(targetColors, blendMs, performance.now());
+        if (res.changed) {
+            applyBlendedColors(
+                res.colors,
+                !staticModeRef.current && meshAnimatingRef.current,
+                !staticModeRef.current && ditheringAnimatingRef.current,
+            );
+            return undefined;
+        }
+        // In dynamic mode the audio-response rAF loop below steps the active blend ahead of both
+        // shader mounts' own renders; only static mode needs a temporary blend rAF.
+        if (!res.active || !staticMode) return undefined;
+        let frame = 0;
+        const step = (now: number) => {
+            const next = blender.sample(now);
+            if (next.changed) applyBlendedColors(next.colors, false, false);
+            if (next.active) frame = requestAnimationFrame(step);
+        };
+        frame = requestAnimationFrame(step);
+        return () => cancelAnimationFrame(frame);
+    }, [applyBlendedColors, blendMs, blendProgress, staticMode, targetColors]);
 
     useEffect(() => {
         const ditheringMount = ditheringRef.current?.paperShaderMount;
         const meshMount = meshRef.current?.paperShaderMount;
 
         if (staticMode) {
+            meshAnimatingRef.current = false;
+            ditheringAnimatingRef.current = false;
             ditheringMount?.setSpeed(0);
             meshMount?.setSpeed(0);
+            applyBlendedColors(blenderRef.current!.getDrawn(), false, false);
             return;
         }
 
@@ -238,7 +335,7 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
             playingRef.current,
         );
 
-        // Keep audio-rate changes inside the shader/DOM layer so React only rerenders on palette changes.
+        // Keep both audio-rate and palette-blend updates inside the shader/DOM layer with zero React rerenders.
         const updateAudioResponse = (frameAt: number) => {
             // Asked for first, so that in the next frame this runs ahead of the shader mounts' own
             // frame callbacks: the uniforms written below (updatePaperShaderUniforms, which leaves the
@@ -304,20 +401,48 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
             const currentDitheringMount = ditheringRef.current?.paperShaderMount;
             const currentMeshMount = meshRef.current?.paperShaderMount;
 
+            const blendStep = blenderRef.current!.isActive()
+                ? blenderRef.current!.sample(frameAt)
+                : null;
+            if (blendStep?.changed) {
+                const bg = blendStep.colors[0] ?? '';
+                if (bg !== lastBgCssRef.current) {
+                    lastBgCssRef.current = bg;
+                    if (rootRef.current) rootRef.current.style.backgroundColor = bg;
+                    if (overlayRef.current) overlayRef.current.style.backgroundColor = bg;
+                }
+            }
+
             if (currentDitheringMount) {
                 const ditheringSpeed = speedOf(tuning.ditheringSpeed, tuning.ditheringAudioSpeed);
+                const ditheringAnimating = ditheringSpeed !== 0;
+                ditheringAnimatingRef.current = ditheringAnimating;
                 currentDitheringMount.setSpeed(ditheringSpeed);
                 updatePaperShaderUniforms(currentDitheringMount, {
                     u_pxSize: Math.max(0.5, tuning.ditheringSize - smoothedBass * tuning.ditheringSize * 0.34),
-                }, ditheringSpeed !== 0);
+                    ...(blendStep?.changed && blendStep.colors.length >= 3
+                        ? {
+                            u_colorBack: getShaderColorFromString(blendStep.colors[1]),
+                            u_colorFront: getShaderColorFromString(blendStep.colors[2]),
+                        }
+                        : null),
+                }, ditheringAnimating);
             }
             if (currentMeshMount) {
                 const meshSpeed = speedOf(tuning.meshSpeed, tuning.meshAudioSpeed);
+                const meshAnimating = meshSpeed !== 0;
+                meshAnimatingRef.current = meshAnimating;
                 currentMeshMount.setSpeed(meshSpeed);
                 updatePaperShaderUniforms(currentMeshMount, {
                     u_distortion: tuning.meshDistortion + smoothedPower * 0.62,
                     u_swirl: tuning.meshSwirl + smoothedMid * 0.38,
-                }, meshSpeed !== 0);
+                    ...(blendStep?.changed && blendStep.colors.length > 3
+                        ? {
+                            u_colors: blendStep.colors.slice(3).map(getShaderColorFromString),
+                            u_colorsCount: blendStep.colors.length - 3,
+                        }
+                        : null),
+                }, meshAnimating);
             }
 
             if (ditheringLayerRef.current) {
@@ -334,14 +459,15 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
 
         animationFrame = requestAnimationFrame(updateAudioResponse);
         return () => cancelAnimationFrame(animationFrame);
-    }, [audioBands, audioPower, showMesh, staticMode, tuning]);
+    }, [applyBlendedColors, audioBands, audioPower, showMesh, staticMode, tuning]);
 
     // The shaders' `speed` prop is only where they start, and 0 where static: the frame loop sets the
     // speed from there and eases a pause in. A prop that followed `paused` would set it at once.
     return (
         <div
+            ref={rootRef}
             className="absolute inset-0 z-0 overflow-hidden"
-            style={{ backgroundColor, pointerEvents: 'none' }}
+            style={{ backgroundColor: initialBgColor, pointerEvents: 'none' }}
         >
             {showMesh && (
                 <div
@@ -353,7 +479,7 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
                         ref={meshShaderRef}
                         width="100%"
                         height="100%"
-                        colors={shaderColors.mesh}
+                        colors={meshInitialColors}
                         distortion={tuning.meshDistortion}
                         swirl={tuning.meshSwirl}
                         grainMixer={0}
@@ -362,7 +488,7 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
                         minPixelRatio={1}
                         maxPixelCount={MAX_SHADER_PIXELS}
                         webGlContextAttributes={PAPER_SHADER_CONTEXT_ATTRIBUTES}
-                        style={{ width: '100%', height: '100%' }}
+                        style={FILL_SHADER_STYLE}
                     />
                 </div>
             )}
@@ -381,8 +507,8 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
                         ref={ditheringShaderRef}
                         width="100%"
                         height="100%"
-                        colorBack={shaderColors.ditheringBack}
-                        colorFront={shaderColors.ditheringFront}
+                        colorBack={ditheringInitialColors[0]}
+                        colorFront={ditheringInitialColors[1]}
                         shape="warp"
                         type="4x4"
                         size={tuning.ditheringSize}
@@ -390,15 +516,16 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
                         minPixelRatio={1}
                         maxPixelCount={MAX_SHADER_PIXELS}
                         webGlContextAttributes={PAPER_SHADER_CONTEXT_ATTRIBUTES}
-                        style={{ width: '100%', height: '100%' }}
+                        style={FILL_SHADER_STYLE}
                     />
                 </div>
             )}
             {tuning.overlayEnabled && tuning.overlayOpacity > 0 && (
                 <div
+                    ref={overlayRef}
                     className="absolute inset-0"
                     style={{
-                        backgroundColor,
+                        backgroundColor: initialBgColor,
                         opacity: tuning.overlayOpacity,
                     }}
                 />

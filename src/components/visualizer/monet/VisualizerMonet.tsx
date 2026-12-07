@@ -1,6 +1,6 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { motion, useMotionValueEvent, useDragControls, useMotionValue } from 'framer-motion';
+import { motion, useAnimate, useMotionValueEvent, useDragControls, useMotionValue } from 'framer-motion';
 import { RotateCcw } from 'lucide-react';
 import { Tooltip } from '../../modal/settings/kit/Tooltip';
 import { SettingsKitThemeContext } from '../../modal/settings/kit/kitTheme';
@@ -35,6 +35,57 @@ import { resolveMonetChromeVisibility } from './tuning';
 export { buildMonetDisplayTokens, resolveMonetLyricContext } from './monetLyricsModel';
 
 type VisualizerMonetProps = VisualizerSharedProps;
+
+interface MonetIntroRevealProps {
+    introKey: number;
+    from: { opacity?: number; y?: number };
+    to: { opacity?: number; y?: number };
+    duration: number;
+    delay?: number;
+    ease: [number, number, number, number] | 'easeOut';
+    className?: string;
+    style?: React.CSSProperties;
+    children: React.ReactNode;
+}
+
+/**
+ * Replays Monet's entrance choreography on track changes without unmounting stateful children
+ * (the lyric rail ResizeObserver/layout cache, floating decor, and bottom audio canvas).
+ */
+const MonetIntroReveal: React.FC<MonetIntroRevealProps> = ({
+    introKey,
+    from,
+    to,
+    duration,
+    delay = 0,
+    ease,
+    className,
+    style,
+    children,
+}) => {
+    const [scope, animate] = useAnimate<HTMLDivElement>();
+    const animConfigRef = useRef({ from, to, duration, delay, ease });
+    animConfigRef.current = { from, to, duration, delay, ease };
+
+    useLayoutEffect(() => {
+        const node = scope.current;
+        if (!node) return undefined;
+        const { from: initialPose, to: targetPose, duration: dur, delay: del, ease: curve } = animConfigRef.current;
+        animate(node, initialPose, { duration: 0 });
+        const controls = animate(node, targetPose, { duration: dur, delay: del, ease: curve });
+        return () => {
+            controls.stop();
+        };
+    }, [animate, introKey, scope]);
+
+    return (
+        <div ref={scope} className={className} style={style}>
+            {children}
+        </div>
+    );
+};
+
+const MONET_INTRO_EASE: [number, number, number, number] = [0.25, 1, 0.5, 1];
 
 const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
     const {
@@ -235,14 +286,15 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
             sharedProps={props}
         >
             {showText && (
-                <motion.div
-                    key={`decor-${introKey}`}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ duration: 2.2, ease: 'easeOut' }}
+                <MonetIntroReveal
+                    introKey={introKey}
+                    from={{ opacity: 0 }}
+                    to={{ opacity: 1 }}
+                    duration={2.2}
+                    ease="easeOut"
                 >
                     <MonetFloatingDecor theme={theme} staticMode={staticMode} />
-                </motion.div>
+                </MonetIntroReveal>
             )}
 
             <div ref={shellRef} className="relative z-10 flex h-full w-full items-center justify-center overflow-hidden">
@@ -333,11 +385,13 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                                 </div>
                             </motion.div>
 
-                            <motion.div
-                                key={`rail-${introKey}`}
-                                initial={{ opacity: 0, y: 20 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ duration: 1.2, ease: [0.25, 1, 0.5, 1], delay: 0.65 }}
+                            <MonetIntroReveal
+                                introKey={introKey}
+                                from={{ opacity: 0, y: 20 }}
+                                to={{ opacity: 1, y: 0 }}
+                                duration={1.2}
+                                delay={0.65}
+                                ease={MONET_INTRO_EASE}
                                 className={mirrored ? 'w-full' : undefined}
                             >
                                 <MonetLyricsRail
@@ -362,7 +416,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                                     layoutScale={largeScreenScale}
                                     alignEnd={mirrored}
                                 />
-                            </motion.div>
+                            </MonetIntroReveal>
 
                             {descriptionVisibility !== 'hidden' && (
                                 <motion.div
@@ -612,11 +666,13 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
             </div>
 
             {showText && monetTuning.showAudioVisualization && (
-                <motion.div
-                    key={`audio-${introKey}`}
-                    initial={{ opacity: 0, y: 15 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 1.2, ease: [0.25, 1, 0.5, 1], delay: 0.8 }}
+                <MonetIntroReveal
+                    introKey={introKey}
+                    from={{ opacity: 0, y: 15 }}
+                    to={{ opacity: 1, y: 0 }}
+                    duration={1.2}
+                    delay={0.8}
+                    ease={MONET_INTRO_EASE}
                     className={`absolute bottom-0 ${mirrored ? 'right-0' : 'left-0'} z-20 h-10 overflow-hidden px-5 sm:px-8 lg:px-14`}
                     style={{ width: 'min(450px, 55vw)' }}
                 >
@@ -631,7 +687,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                             renderScale={audioRenderScale}
                         />
                     </div>
-                </motion.div>
+                </MonetIntroReveal>
             )}
         </VisualizerShell>
     );

@@ -269,6 +269,10 @@ const MonetLyricsRail: React.FC<MonetLyricsRailProps> = ({
     }, [canSeek, onLyricLineSeek]);
 
     useEffect(() => {
+        setManualScrollAnchorIndex(null);
+    }, [lines]);
+
+    useEffect(() => {
         return () => {
             if (manualScrollResetRef.current !== null) {
                 window.clearTimeout(manualScrollResetRef.current);

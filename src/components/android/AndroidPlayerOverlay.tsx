@@ -98,6 +98,87 @@ const hudFade = (visible: boolean) => (visible
     ? 'pointer-events-auto opacity-100'
     : 'pointer-events-none opacity-0');
 
+/** Isolates 4Hz progress clock updates so AndroidPlayerOverlay does not re-render its whole HUD during playback. */
+const AndroidScrubber = React.memo(function AndroidScrubber({
+    currentTime,
+    safeDuration,
+    onSeek,
+    seekLabel,
+}: {
+    currentTime: MotionValue<number>;
+    safeDuration: number;
+    onSeek: (timeSec: number) => void;
+    seekLabel: string;
+}) {
+    const [displaySec, setDisplaySec] = useState(() => currentTime.get());
+    const [scrubbingSec, setScrubbingSec] = useState<number | null>(null);
+    const lastClockSyncRef = useRef(0);
+
+    useEffect(() => {
+        setDisplaySec(currentTime.get());
+        return currentTime.on('change', next => {
+            const now = performance.now();
+            if (now - lastClockSyncRef.current >= 250) {
+                lastClockSyncRef.current = now;
+                setDisplaySec(next);
+            }
+        });
+    }, [currentTime]);
+
+    const activeTimeSec = scrubbingSec ?? displaySec;
+    const progressPercent = safeDuration > 0 ? Math.min(100, Math.max(0, (activeTimeSec / safeDuration) * 100)) : 0;
+
+    const commitSeek = (value: number) => {
+        setScrubbingSec(null);
+        if (Number.isFinite(value)) {
+            onSeek(Math.max(0, Math.min(safeDuration || value, value)));
+        }
+    };
+
+    return (
+        <div className="flex w-full items-center gap-2.5">
+            <span className="w-9 shrink-0 text-right text-[11px] font-medium tabular-nums text-white/70">
+                {formatClock(activeTimeSec)}
+            </span>
+            <div
+                className="android-scrubber relative flex h-11 min-w-0 flex-1 items-center"
+                style={{ '--android-scrubber-progress': `${progressPercent / 100}` } as React.CSSProperties}
+            >
+                <div className="h-1 w-full overflow-hidden rounded-full bg-white/25">
+                    <div className="android-scrubber-fill h-full rounded-full bg-white" />
+                </div>
+                <span
+                    aria-hidden="true"
+                    className="android-scrubber-thumb pointer-events-none absolute top-1/2 h-3.5 w-3.5 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.45)]"
+                />
+                <input
+                    type="range"
+                    min={0}
+                    max={Math.max(1, safeDuration)}
+                    step={0.5}
+                    value={Math.min(safeDuration, activeTimeSec)}
+                    aria-label={seekLabel}
+                    onChange={event => {
+                        const val = Number(event.target.value);
+                        setScrubbingSec(val);
+                    }}
+                    onPointerUp={event => commitSeek(Number((event.target as HTMLInputElement).value))}
+                    onPointerCancel={event => commitSeek(Number((event.target as HTMLInputElement).value))}
+                    onKeyUp={event => {
+                        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End') {
+                            commitSeek(Number((event.target as HTMLInputElement).value));
+                        }
+                    }}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+            </div>
+            <span className="w-9 shrink-0 text-[11px] font-medium tabular-nums text-white/70">
+                {formatClock(safeDuration)}
+            </span>
+        </div>
+    );
+});
+
 export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
     currentSong,
     coverUrl,
@@ -136,10 +217,6 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
     const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
     const setKeepScreenOn = useAndroidUiStore(state => state.setKeepScreenOn);
 
-    const [displaySec, setDisplaySec] = useState(() => currentTime.get());
-    const [scrubbingSec, setScrubbingSec] = useState<number | null>(null);
-    const lastClockSyncRef = useRef(0);
-
     const isPlaying = playerState === PlayerState.PLAYING;
     // Split Stage is offered on tablet landscape (default) and optional on wide landscape; phones & portrait default to Fullscreen Lyrics.
     const canSplitLandscape = viewport.isLandscape && viewport.width >= 900;
@@ -166,18 +243,6 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
         };
     }, [keepScreenOn]);
 
-    // Throttle progress bar clock reads to ~4Hz so slider stays smooth without per-frame React churn.
-    useEffect(() => {
-        setDisplaySec(currentTime.get());
-        return currentTime.on('change', next => {
-            const now = performance.now();
-            if (now - lastClockSyncRef.current >= 250) {
-                lastClockSyncRef.current = now;
-                setDisplaySec(next);
-            }
-        });
-    }, [currentTime]);
-
     // Auto-hide every control after 3.5s without any pointer/key/wheel activity while playing; paused or with a sheet
     // open they stay. Any press, move or key wakes them (the hook listens on window), so a tap on the stage is enough.
     const anySheetOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen;
@@ -192,8 +257,6 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
     const safeDuration = Number.isFinite(duration) && duration > 0
         ? duration
         : Math.max(0, (currentSong?.durationMs ?? 0) / 1000);
-    const activeTimeSec = scrubbingSec ?? displaySec;
-    const progressPercent = safeDuration > 0 ? Math.min(100, Math.max(0, (activeTimeSec / safeDuration) * 100)) : 0;
 
     const currentSongKey = currentSong ? getPlaybackSongKey(currentSong) : null;
     const { lightweightStyles, visualEngineStyles } = useMemo(() => {
@@ -207,56 +270,15 @@ export const AndroidPlayerOverlay: React.FC<AndroidPlayerOverlayProps> = ({
         };
     }, [t]);
 
-    const commitSeek = (value: number) => {
-        setScrubbingSec(null);
-        if (Number.isFinite(value)) {
-            onSeek(Math.max(0, Math.min(safeDuration || value, value)));
-        }
-    };
-
     // Elapsed — thin track — remaining on one row; the thumb's own position is drawn at the exact value the
     // invisible range input maps to (see .android-scrubber in android.css), so what is touched is what moves.
     const renderScrubber = () => (
-        <div className="flex w-full items-center gap-2.5">
-            <span className="w-9 shrink-0 text-right text-[11px] font-medium tabular-nums text-white/70">
-                {formatClock(activeTimeSec)}
-            </span>
-            <div
-                className="android-scrubber relative flex h-11 min-w-0 flex-1 items-center"
-                style={{ '--android-scrubber-progress': `${progressPercent / 100}` } as React.CSSProperties}
-            >
-                <div className="h-1 w-full overflow-hidden rounded-full bg-white/25">
-                    <div className="android-scrubber-fill h-full rounded-full bg-white" />
-                </div>
-                <span
-                    aria-hidden="true"
-                    className="android-scrubber-thumb pointer-events-none absolute top-1/2 h-3.5 w-3.5 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.45)]"
-                />
-                <input
-                    type="range"
-                    min={0}
-                    max={Math.max(1, safeDuration)}
-                    step={0.5}
-                    value={Math.min(safeDuration, activeTimeSec)}
-                    aria-label={t('android.actions.seekProgress')}
-                    onChange={event => {
-                        const val = Number(event.target.value);
-                        setScrubbingSec(val);
-                    }}
-                    onPointerUp={event => commitSeek(Number((event.target as HTMLInputElement).value))}
-                    onPointerCancel={event => commitSeek(Number((event.target as HTMLInputElement).value))}
-                    onKeyUp={event => {
-                        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End') {
-                            commitSeek(Number((event.target as HTMLInputElement).value));
-                        }
-                    }}
-                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                />
-            </div>
-            <span className="w-9 shrink-0 text-[11px] font-medium tabular-nums text-white/70">
-                {formatClock(safeDuration)}
-            </span>
-        </div>
+        <AndroidScrubber
+            currentTime={currentTime}
+            safeDuration={safeDuration}
+            onSeek={onSeek}
+            seekLabel={t('android.actions.seekProgress')}
+        />
     );
 
     const renderTransportRow = (largeTablet = false) => (
