@@ -54,11 +54,13 @@ type RowProps = {
     tag?: React.ReactNode;
     /** Spans the row's width under the label line. */
     below?: React.ReactNode;
+    /** Optional test identifier for automated UI verification. */
+    testId?: string;
     /** The control, or controls, at the right end. */
     children?: React.ReactNode;
 };
 
-export const Row: React.FC<RowProps> = ({ option, label, notice, hint, note, sub, onClick, disabled: disabledByPage, desktopOnly, tag, below, children }) => {
+export const Row: React.FC<RowProps> = ({ option, label, notice, hint, note, sub, onClick, disabled: disabledByPage, desktopOnly, tag, below, testId, children }) => {
     const { t } = useTranslation();
     const [noteOpen, setNoteOpen] = useState(false);
     const linkRef = useRef<HTMLButtonElement>(null);
@@ -86,6 +88,7 @@ export const Row: React.FC<RowProps> = ({ option, label, notice, hint, note, sub
         <div
             data-settings-row={option?.id}
             data-sub={sub || undefined}
+            data-testid={testId}
             onClick={isLink && !disabled ? openLink : undefined}
             className={`st-row relative flex min-h-14 flex-wrap items-center gap-x-6 py-2.5 pr-4 ${sub ? 'pl-10' : 'pl-4'}${isLink && !disabled ? ' st-t-fast cursor-pointer transition-colors hover:bg-[var(--st-fill)]' : ''}`}
         >

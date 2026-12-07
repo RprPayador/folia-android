@@ -7601,7 +7601,9 @@ export default {
     }
   },
   "android": {
-    "versionBadge": "Android v{{version}}",
+    "versionBadge": "Folia Android v{{version}}",
+    "versionPreviewBadge": "网页预览 · 基于 v{{version}}",
+    "versionPreviewShort": "预览 · v{{version}}",
     "tabs": {
       "playlists": "收藏歌单",
       "albums": "收藏专辑",
@@ -7664,6 +7666,67 @@ export default {
       "loadFailed": "加载失败，请检查网络后重试",
       "styleLightweight": "轻量推荐（DOM 低功耗）",
       "styleVisualEngine": "视觉引擎（Canvas / WebGL）"
+    },
+    "updates": {
+      "releaseNotesTitle": "Folia Android 版本说明",
+      "releaseNotesDesc": "查看 Folia Android v{{version}} 的更新内容与版本记录",
+      "releaseTag": "Folia Android v{{version}}",
+      "previewLabel": "网页预览（基于 v{{version}}）",
+      "previewSubtitle": "网页预览 · 非已安装 APK（构建基线 v{{version}}）",
+      "previewVersionLine": "Folia Android 网页预览（基线 v{{version}}）",
+      "previewDisclaimer": "当前运行在浏览器预览环境，不代表手机或平板上实际安装的 APK 版本；正式安装包会直接读取系统 PackageInfo 版本号。",
+      "buildCode": "Build {{code}}",
+      "intro": "Folia Android v{{version}} 专注触屏与大屏平板体验，提供原汁原味的曲库海报墙、全屏与双栏歌词舞台以及移动端独立更新检查。",
+      "highlights": {
+        "adaptiveShell": {
+          "title": "手机与平板自适应布局",
+          "description": "手机端采用清晰的图标来源切换与全宽底部操作排，平板端对齐左侧导航并精简选中态。"
+        },
+        "posterWalls": {
+          "title": "无界海报与 3D 曲库沉浸式体验",
+          "description": "统一隐藏系统状态栏与导航栏，支持边缘滑动临时唤出，空闲自动淡出悬浮提示。"
+        },
+        "immersiveLyrics": {
+          "title": "全屏歌词与双栏舞台",
+          "description": "全屏歌词左上角改为方形封面与清晰曲目信息，平板横屏可平滑切换双栏舞台。"
+        },
+        "dualLikes": {
+          "title": "云端红心与本地喜欢分离",
+          "description": "在线账号红心与 Folia 本地喜欢各自独立显示与存储，互不覆盖，未登录或请求失败有明确反馈。"
+        }
+      },
+      "noRemoteNotes": "该正式版本暂未附带更多说明，可前往 GitHub Release 查看完整记录。",
+      "checkTitle": "检查 Folia Android 更新",
+      "checkHint": "对比 RprPayador/folia-android 正式 Release，不会后台自动下载或安装。",
+      "checkHintPreview": "网页预览模式（基线 v{{version}}），可对比 {{repo}} 的最新正式 Release。",
+      "checkNow": "检查更新",
+      "checking": "检查中…",
+      "upToDate": "当前已是最新版本（v{{version}}，最新 {{latest}}）",
+      "updateAvailable": "发现新版本 {{version}}",
+      "viewRelease": "查看正式版",
+      "openReleasesPage": "打开发布页",
+      "manualDownloadNote": "仅检查 GitHub 正式发布信息；需要更新时请手动打开 Release 页面下载安装 APK。",
+      "offline": "当前处于离线状态，无法检查更新",
+      "errorRateLimited": "GitHub 接口访问受限，请稍后再试或直接打开发布页",
+      "errorTimeout": "检查更新超时，请检查网络连接后重试",
+      "errorNoReleases": "尚未找到可比对的正式发布版本",
+      "errorInvalidResponse": "发布数据格式异常，请直接打开发布页查看",
+      "errorHttp": "检查更新失败（HTTP {{status}}）",
+      "errorNetwork": "无法连接到 GitHub Release，请检查网络或代理设置"
+    },
+    "likes": {
+      "cloudLike": "{{provider}}红心",
+      "cloudLikeGeneric": "云端红心",
+      "localFavorite": "本地喜欢",
+      "cloudAdded": "已加入{{provider}}红心",
+      "cloudRemoved": "已取消{{provider}}红心",
+      "localAdded": "已加入本地喜欢",
+      "localRemoved": "已移出本地喜欢",
+      "cloudRequiresSignIn": "请先登录{{provider}}后再操作云端红心",
+      "cloudRequiresOnline": "仅在线歌曲支持云端红心",
+      "cloudUnsupported": "当前音源暂不支持云端红心",
+      "signedOutShort": "未登录",
+      "nonOnlineShort": "仅在线"
     }
   }
 } as const;

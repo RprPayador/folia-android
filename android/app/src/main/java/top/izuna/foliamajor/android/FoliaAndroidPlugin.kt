@@ -1,6 +1,8 @@
 package top.izuna.foliamajor.android
 
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
@@ -196,5 +198,56 @@ class FoliaAndroidPlugin : Plugin() {
             return
         }
         call.resolve()
+    }
+
+    @PluginMethod
+    fun getAppInfo(call: PluginCall) {
+        try {
+            val pm = context.packageManager
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+            val versionName = pkgInfo.versionName?.trim().orEmpty()
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkgInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pkgInfo.versionCode.toLong()
+            }
+            val result = JSObject().apply {
+                put("versionName", versionName)
+                put("versionCode", versionCode)
+                put("packageName", context.packageName)
+            }
+            call.resolve(result)
+        } catch (err: Exception) {
+            call.reject("Failed to read installed package info", err)
+        }
+    }
+
+    @PluginMethod
+    fun openExternalUrl(call: PluginCall) {
+        val rawUrl = call.getString("url")?.trim().orEmpty()
+        val parsed = try {
+            Uri.parse(rawUrl)
+        } catch (_: Exception) {
+            null
+        }
+        if (parsed == null || parsed.scheme?.lowercase() != "https" || parsed.host.isNullOrBlank()) {
+            call.reject("Only valid HTTPS URLs may be opened externally")
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            call.resolve()
+        } catch (err: Exception) {
+            call.reject("Failed to open external URL", err)
+        }
     }
 }

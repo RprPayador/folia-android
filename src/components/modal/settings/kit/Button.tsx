@@ -31,10 +31,11 @@ type ButtonProps = {
     /** Shown in the kit's tooltip on hover and on keyboard focus; the name of a button that is only an icon. */
     tip?: string;
     disabled?: boolean;
+    testId?: string;
     children?: React.ReactNode;
 };
 
-export const Button: React.FC<ButtonProps> = ({ onClick, variant, icon: Icon, tip, disabled, children }) => {
+export const Button: React.FC<ButtonProps> = ({ onClick, variant, icon: Icon, tip, disabled, testId, children }) => {
     const { labelId } = useRowNaming();
 
     return (
@@ -43,6 +44,7 @@ export const Button: React.FC<ButtonProps> = ({ onClick, variant, icon: Icon, ti
                 type="button"
                 onClick={onClick}
                 disabled={disabled}
+                data-testid={testId}
                 aria-label={children ? undefined : tip}
                 // An icon alone says what it does, not to what: the row it sits in says that.
                 aria-describedby={children ? undefined : labelId}

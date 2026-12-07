@@ -932,6 +932,8 @@ export default function App() {
         handleClearOnlineLyricsState,
         handleAutoMatchBestLyricForCurrentSong,
         handleLike,
+        handleToggleLocalFavorite,
+        handleToggleCloudLike,
     } = useLibraryPlaybackController({
         setLyrics,
         setIsLyricsLoading,
@@ -2973,6 +2975,7 @@ export default function App() {
                         duration={displayDuration}
                         loopMode={playerPanelModel.panelProps.playback.loopMode}
                         isLiked={playerPanelModel.panelProps.playback.isLiked}
+                        isLocalLiked={isFoliaSongLiked(playerPanelModel.panelProps.playback.currentSong)}
                         visualizerMode={playerPanelModel.panelProps.playback.visualizerMode}
                         audioQuality={playerPanelModel.panelProps.account.audioQuality}
                         playQueue={playerPanelModel.panelProps.queue.playQueue}
@@ -2983,6 +2986,8 @@ export default function App() {
                         onSeek={seekMainAudio}
                         onToggleLoop={playerPanelModel.panelProps.playback.onToggleLoop}
                         onToggleLike={playerPanelModel.panelProps.playback.onLike}
+                        onToggleLocalLike={handleToggleLocalFavorite}
+                        onToggleCloudLike={handleToggleCloudLike}
                         onVisualizerModeChange={playerPanelModel.panelProps.playback.onVisualizerModeChange}
                         onAudioQualityChange={playerPanelModel.panelProps.account.onAudioQualityChange}
                         onPlaySong={playerPanelModel.panelProps.queue.onPlaySong}

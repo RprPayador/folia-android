@@ -8,6 +8,8 @@ import { usePlayerChromeSettingsStore } from '../../../../stores/usePlayerChrome
 import { selectPonderSettingsSnapshot, usePonderStore } from '../../../../stores/usePonderStore';
 import { useSettingsModalStore } from '../../../../stores/useSettingsModalStore';
 import { Button, Group, Reveal, Row, Segmented, Select, Toggle, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { AndroidUpdateSection } from '../../../android/AndroidUpdateSection';
 import { FoundUpdateRow } from './FoundUpdateRow';
 import { ChinaDrivesRow } from './ChinaDrivesRow';
 import { useSettingsPage } from './settingsPageContext';
@@ -20,6 +22,7 @@ import { useSettingsPage } from './settingsPageContext';
 const LANGUAGE: SettingsGroupDef = { id: 'languageSettings', titleKey: 'options.languageSettings' };
 const LAUNCH: SettingsGroupDef = { id: 'labWindowAndTools', titleKey: 'options.settingsHeadingLaunch' };
 const UPDATE: SettingsGroupDef = { id: 'updateCheck', titleKey: 'options.updateCheck', electronOnly: true };
+const ANDROID_UPDATE: SettingsGroupDef = { id: 'androidUpdateCheck', titleKey: 'options.updateCheck' };
 const PONDER: SettingsGroupDef = { id: 'ponderHints', titleKey: 'options.ponderHints' };
 
 const O = {
@@ -151,6 +154,12 @@ const GeneralPage: React.FC = () => {
                             onChange={channel => void update.onUpdateChannelChange(channel as 'realeco' | 'limo' | 'cielo')}
                         />
                     </Row>
+                </Group>
+            )}
+
+            {!isElectron && isAndroidApp() && (
+                <Group def={ANDROID_UPDATE} foot={t('android.updates.manualDownloadNote')}>
+                    <AndroidUpdateSection />
                 </Group>
             )}
 

@@ -8,6 +8,7 @@ import { webSourcePlugin } from './dev/sources/webSourcePlugin.mjs';
 import { icuFoliaDataPlugin } from './dev/icuFolia/icuFoliaDataPlugin.mjs';
 import { nebbiaStrokesPlugin } from './dev/nebbia/nebbiaStrokesPlugin.mjs';
 import { normalizeBuildCommit, resolveBuildKind, resolveBuildRepo, resolveDevBuildKindOverride } from './dev/build/buildIdentity.mjs';
+import { readAndroidGradleVersion } from './dev/android/androidVersion.mjs';
 import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'child_process';
 import { createHash } from 'crypto';
@@ -208,7 +209,8 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
   const buildKind = resolveDevBuildKindOverride(_config.command, process.env) ?? resolveBuildKind(process.env);
 
   const isAndroidBuild = process.env.VITE_ANDROID_APP === 'true';
-  const appVersionLabel = process.env.APP_VERSION_LABEL?.trim() || (isAndroidBuild ? 'Android v0.0.1' : 'Realeco');
+  const androidVersion = readAndroidGradleVersion(__dirname, process.env);
+  const appVersionLabel = process.env.APP_VERSION_LABEL?.trim() || (isAndroidBuild ? 'Folia Android' : 'Realeco');
   const appReleaseChannel = process.env.APP_RELEASE_CHANNEL?.trim().toLowerCase() || 'realeco';
   const dockerStackVersion = process.env.DOCKER_STACK_VERSION?.trim() || '';
 
@@ -355,6 +357,8 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
       '__BUILD_HOST__': JSON.stringify(buildKind.host ?? ''),
       '__APP_VERSION__': JSON.stringify(JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8')).version),
       '__APP_VERSION_LABEL__': JSON.stringify(appVersionLabel),
+      '__ANDROID_APP_VERSION__': JSON.stringify(androidVersion.versionName),
+      '__ANDROID_VERSION_CODE__': JSON.stringify(androidVersion.versionCode),
       '__APP_RELEASE_CHANNEL__': JSON.stringify(appReleaseChannel),
       '__DOCKER_STACK_VERSION__': JSON.stringify(dockerStackVersion)
     },

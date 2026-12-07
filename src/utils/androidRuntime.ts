@@ -1,6 +1,15 @@
 // Runtime helpers for the Android Capacitor build and adaptive tablet/phone layout.
 
-export const ANDROID_APP_VERSION = '0.0.1';
+/** Build-time Android versionName injected from android/app/build.gradle via Vite define. */
+export const ANDROID_APP_VERSION: string = typeof __ANDROID_APP_VERSION__ === 'string' && __ANDROID_APP_VERSION__.trim()
+    ? __ANDROID_APP_VERSION__.trim()
+    : '0.0.0-dev';
+
+/** Build-time Android versionCode injected from android/app/build.gradle via Vite define. */
+export const ANDROID_BUILD_VERSION_CODE: number = typeof __ANDROID_VERSION_CODE__ === 'number' && Number.isFinite(__ANDROID_VERSION_CODE__)
+    ? __ANDROID_VERSION_CODE__
+    : 0;
+
 export const ANDROID_BACK_EVENT = 'folia-android-back';
 export const ANDROID_BACKGROUND_EVENT = 'folia-android-background';
 /** Browser-side twin of the plugin's `safeAreaInsetsChanged`: the native shell dispatches it on `window`. */
@@ -51,6 +60,21 @@ export interface AndroidBackgroundEvent {
     background: boolean;
 }
 
+export interface AndroidAppInfo {
+    versionName: string;
+    versionCode: number;
+    packageName?: string;
+}
+
+export interface AndroidVersionSnapshot {
+    /** Real installed APK versionName (native) or build target versionName from build.gradle (web preview). */
+    version: string;
+    versionCode: number;
+    /** True when running VITE_ANDROID_APP=true inside a desktop/mobile browser rather than an installed Capacitor APK. */
+    isPreview: boolean;
+    source: 'native-apk' | 'web-preview';
+}
+
 export interface AndroidPluginListenerHandle {
     remove: () => Promise<void> | void;
 }
@@ -65,6 +89,10 @@ export interface FoliaAndroidNativePlugin {
     /** Hides (true) or restores (false) the system status and navigation bars. */
     setImmersiveMode(options: { enabled: boolean }): Promise<AndroidSystemBarsState>;
     getImmersiveMode(): Promise<AndroidImmersiveModeState>;
+    /** Returns the installed Android package's versionName and versionCode. */
+    getAppInfo?: () => Promise<AndroidAppInfo>;
+    /** Opens an HTTPS URL in the Android system browser. */
+    openExternalUrl?: (options: { url: string }) => Promise<void>;
     addListener(
         eventName: 'mediaAction',
         listenerFunc: (event: AndroidMediaActionEvent) => void,
@@ -146,6 +174,34 @@ export const resolveAndroidGridColumns = (width: number, height: number, hasDeta
         return width >= 760 ? 4 : 3;
     }
     return width >= 460 ? 3 : 2;
+};
+
+/** Resolves a single consistent Android version snapshot, clearly distinguishing installed APK from web preview. */
+export const resolveAndroidVersionSnapshot = (
+    nativeInfo: AndroidAppInfo | null | undefined,
+    nativePlatform: boolean = isCapacitorNativeAndroid(),
+    buildVersion: string = ANDROID_APP_VERSION,
+    buildVersionCode: number = ANDROID_BUILD_VERSION_CODE,
+): AndroidVersionSnapshot => {
+    const cleanBuildVersion = buildVersion.trim() || '0.0.0-dev';
+    const cleanNativeVersion = nativeInfo?.versionName?.trim() || '';
+    const cleanNativeCode = typeof nativeInfo?.versionCode === 'number' && Number.isFinite(nativeInfo.versionCode) && nativeInfo.versionCode > 0
+        ? nativeInfo.versionCode
+        : buildVersionCode;
+    if (nativePlatform) {
+        return {
+            version: cleanNativeVersion || cleanBuildVersion,
+            versionCode: cleanNativeCode,
+            isPreview: false,
+            source: 'native-apk',
+        };
+    }
+    return {
+        version: cleanBuildVersion,
+        versionCode: buildVersionCode,
+        isPreview: true,
+        source: 'web-preview',
+    };
 };
 
 /** Caps canvas/WebGL devicePixelRatio on Android to sustain 60fps and limit thermal load. */

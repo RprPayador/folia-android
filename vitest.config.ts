@@ -5,8 +5,10 @@ import { commandPinyinPlugin } from './dev/pinyin/commandPinyinPlugin.mjs';
 import { traditionalLocalePlugin } from './dev/i18n/traditionalLocalePlugin.mjs';
 import { webSourcePlugin } from './dev/sources/webSourcePlugin.mjs';
 import { icuFoliaDataPlugin } from './dev/icuFolia/icuFoliaDataPlugin.mjs';
+import { readAndroidGradleVersion } from './dev/android/androidVersion.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const androidVersion = readAndroidGradleVersion(__dirname, process.env);
 
 export default defineConfig({
   // 命令面板的检索索引在单测里也要读到构建期生成的拼音字典。
@@ -17,6 +19,8 @@ export default defineConfig({
   define: {
     __BUILD_KIND__: JSON.stringify('official'),
     __BUILD_HOST__: JSON.stringify(''),
+    __ANDROID_APP_VERSION__: JSON.stringify(androidVersion.versionName),
+    __ANDROID_VERSION_CODE__: JSON.stringify(androidVersion.versionCode),
   },
   resolve: {
     alias: {

@@ -1,5 +1,4 @@
 import React, { useMemo } from 'react';
-import { useTranslation } from 'react-i18next';
 import GridViewOverlayHost from '../../library/app/GridViewOverlayHost';
 import LibraryAccountHost from '../../library/app/LibraryAccountHost';
 import { resolveLibrarySurface } from '../../library/registry';
@@ -14,6 +13,7 @@ import { FoliumHomePage } from './home/FoliumHomePage';
 import { countRender } from '../../dev/renderCount';
 import { isAndroidApp } from '../../utils/androidRuntime';
 import { useAndroidUiStore } from '../android/androidUiStore';
+import { AndroidTouchLibraryReturnButton } from '../android/AndroidTouchLibraryReturnButton';
 
 const AndroidHomeSurface = React.lazy(() => import('../android/AndroidHomeSurface'));
 
@@ -28,7 +28,6 @@ type AppHomeProps = {
 
 const Home: React.FC<AppHomeProps> = ({ model, isHomeFullyHidden, isInteractive = true }) => {
     countRender('Home');
-    const { t } = useTranslation();
     const isAndroid = isAndroidApp();
     const useClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
     const setUseClassicGrid = useAndroidUiStore(state => state.setUseClassicGrid);
@@ -82,18 +81,7 @@ const Home: React.FC<AppHomeProps> = ({ model, isHomeFullyHidden, isInteractive 
     return (
         <>
             {isAndroid && useClassicGrid && (
-                <button
-                    type="button"
-                    onClick={() => setUseClassicGrid(false)}
-                    data-testid="android-touch-library-return"
-                    className="android-touch-target fixed right-4 z-[95] inline-flex items-center rounded-full border border-white/15 bg-zinc-900/95 px-4 text-sm font-semibold text-white shadow-xl"
-                    style={{
-                        top: 'calc(var(--folia-safe-top, 0px) + 12px)',
-                        right: 'calc(var(--folia-safe-right, 0px) + 16px)',
-                    }}
-                >
-                    {t('android.actions.touchLibrary')}
-                </button>
+                <AndroidTouchLibraryReturnButton onReturn={() => setUseClassicGrid(false)} />
             )}
             {/* 模组页面开着时原生首页整层 inert，并且自成层叠上下文（isolate）：集合层（GridView / GridMap / TUI 的
                 z-[110]）、宿主对话框（z-[120]/[140]）、开发版 suite 切换浮层只在这一层里比高低，整层压在页面（z-[60]）

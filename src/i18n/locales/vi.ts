@@ -7603,7 +7603,9 @@ export default {
     }
   },
   "android": {
-    "versionBadge": "Android v{{version}}",
+    "versionBadge": "Folia Android v{{version}}",
+    "versionPreviewBadge": "Bản xem trước Web · v{{version}}",
+    "versionPreviewShort": "Xem trước · v{{version}}",
     "tabs": {
       "playlists": "Danh sách phát",
       "albums": "Album",
@@ -7666,6 +7668,67 @@ export default {
       "loadFailed": "Tải thất bại. Kiểm tra mạng và thử lại.",
       "styleLightweight": "Nhẹ nhàng (DOM khuyên dùng)",
       "styleVisualEngine": "Đồ họa nâng cao (Canvas / WebGL)"
+    },
+    "updates": {
+      "releaseNotesTitle": "Ghi chú phát hành Folia Android",
+      "releaseNotesDesc": "Xem thay đổi và lịch sử phiên bản của Folia Android v{{version}}",
+      "releaseTag": "Folia Android v{{version}}",
+      "previewLabel": "Bản xem trước Web (nền v{{version}})",
+      "previewSubtitle": "Bản xem trước Web · Không phải APK đã cài (nền v{{version}})",
+      "previewVersionLine": "Bản xem trước Web Folia Android (nền v{{version}})",
+      "previewDisclaimer": "Đang chạy trên trình duyệt xem trước, không phải APK Android đã cài đặt. Bản cài APK sẽ đọc versionName thật từ PackageInfo.",
+      "buildCode": "Build {{code}}",
+      "intro": "Folia Android v{{version}} được tối ưu cho điện thoại và máy tính bảng Android với thư viện cảm ứng, tường áp phích toàn màn hình, lời bài hát thích ứng và kiểm tra cập nhật riêng.",
+      "highlights": {
+        "adaptiveShell": {
+          "title": "Bố cục thích ứng điện thoại & máy tính bảng",
+          "description": "Biểu tượng nguồn rõ ràng và hàng nút rộng đủ trên điện thoại, thanh bên căn đều và tinh gọn trên máy tính bảng."
+        },
+        "posterWalls": {
+          "title": "Toàn màn hình đồng nhất",
+          "description": "Ẩn thanh hệ thống Android đồng nhất trên Trình phát, Lattice và Bravais, hỗ trợ vuốt cạnh để hiện tạm."
+        },
+        "immersiveLyrics": {
+          "title": "Lời toàn màn hình & sân khấu đôi",
+          "description": "Ảnh bìa vuông cùng tên bài và nghệ sĩ rõ nét ở góc trên bên trái khi xem lời toàn màn hình."
+        },
+        "dualLikes": {
+          "title": "Tách biệt Thích Đám mây & Yêu thích Cục bộ",
+          "description": "Tim tài khoản trực tuyến và yêu thích cục bộ của Folia có biểu tượng, nhãn, trạng thái và lưu trữ riêng biệt."
+        }
+      },
+      "noRemoteNotes": "Phiên bản này chưa có ghi chú bổ sung. Mở trang GitHub Release để xem đầy đủ.",
+      "checkTitle": "Kiểm tra cập nhật Folia Android",
+      "checkHint": "Kiểm tra bản phát hành chính thức từ RprPayador/folia-android, không tự động tải hay cài ngầm.",
+      "checkHintPreview": "Chế độ xem trước web (nền v{{version}}); đối chiếu với bản phát hành mới nhất từ {{repo}}.",
+      "checkNow": "Kiểm tra cập nhật",
+      "checking": "Đang kiểm tra…",
+      "upToDate": "Bạn đang dùng bản mới nhất (v{{version}}, mới nhất {{latest}})",
+      "updateAvailable": "Có phiên bản mới: {{version}}",
+      "viewRelease": "Xem bản phát hành",
+      "openReleasesPage": "Mở trang phát hành",
+      "manualDownloadNote": "Chỉ kiểm tra thông tin GitHub Releases. Mở trang phát hành chính thức để tải và cài APK thủ công.",
+      "offline": "Hiện đang ngoại tuyến, không thể kiểm tra cập nhật",
+      "errorRateLimited": "Đã chạm giới hạn API GitHub. Vui lòng thử lại sau hoặc mở trang phát hành.",
+      "errorTimeout": "Kiểm tra cập nhật quá thời gian. Vui lòng kiểm tra mạng và thử lại.",
+      "errorNoReleases": "Chưa có bản phát hành chính thức nào để so sánh.",
+      "errorInvalidResponse": "Dữ liệu phát hành không hợp lệ. Vui lòng mở trang phát hành để kiểm tra.",
+      "errorHttp": "Kiểm tra cập nhật thất bại (HTTP {{status}})",
+      "errorNetwork": "Không thể kết nối tới GitHub Releases. Vui lòng kiểm tra mạng."
+    },
+    "likes": {
+      "cloudLike": "Tim {{provider}}",
+      "cloudLikeGeneric": "Tim Đám mây",
+      "localFavorite": "Yêu thích cục bộ",
+      "cloudAdded": "Đã thêm vào Tim {{provider}}",
+      "cloudRemoved": "Đã bỏ khỏi Tim {{provider}}",
+      "localAdded": "Đã lưu vào Yêu thích cục bộ",
+      "localRemoved": "Đã bỏ khỏi Yêu thích cục bộ",
+      "cloudRequiresSignIn": "Đăng nhập {{provider}} để dùng Tim Đám mây",
+      "cloudRequiresOnline": "Tim Đám mây chỉ dùng cho bài hát trực tuyến",
+      "cloudUnsupported": "Nguồn này chưa hỗ trợ Tim Đám mây",
+      "signedOutShort": "Chưa đăng nhập",
+      "nonOnlineShort": "Chỉ trực tuyến"
     }
   }
 } as const;

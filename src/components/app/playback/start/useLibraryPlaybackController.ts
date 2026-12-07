@@ -67,6 +67,7 @@ import { useTranslation } from 'react-i18next';
 import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
 import { useFoliaPlaylistsStore } from '../../../../stores/useFoliaPlaylistsStore';
+import { useOnlineProviderAccountStore } from '../../../../stores/useOnlineProviderAccountStore';
 import { foliaLocalSongKey } from '../../../../utils/foliaPlaylistEntries';
 import { useLibraryStore } from '../../../../stores/useLibraryStore';
 import { setIsPanelOpen } from '../../../../stores/useAppViewStore';
@@ -1768,6 +1769,94 @@ export function useLibraryPlaybackController({
         t,
     ]);
 
+    // Explicitly toggles Folia's local favorite playlist without mutating any cloud provider account.
+    const handleToggleLocalFavorite = useCallback(async () => {
+        if (!currentSong) return;
+
+        if (isStagePlaybackSong(currentSong)) {
+            setStatusMsg({ type: 'info', text: t('status.stageLikeUnavailable') || '' });
+            return;
+        }
+
+        try {
+            if (isLocalPlaybackSong(currentSong)) {
+                const localSong = resolveLocalSongRecord(currentSong) ?? await resolveLatestLocalSongRecord(currentSong);
+                if (!localSong) {
+                    setStatusMsg({ type: 'error', text: t('status.likeFailed') });
+                    return;
+                }
+                const nextLiked = await toggleLocalSongFavorite(localSong);
+                setStatusMsg({
+                    type: 'success',
+                    text: nextLiked ? t('android.likes.localAdded') : t('android.likes.localRemoved'),
+                });
+                return;
+            }
+
+            const nextLiked = await toggleFoliaSongFavorite(currentSong);
+            setStatusMsg({
+                type: 'success',
+                text: nextLiked ? t('android.likes.localAdded') : t('android.likes.localRemoved'),
+            });
+        } catch (error) {
+            console.error('[Like] Failed to update local favorite playlist', error);
+            setStatusMsg({ type: 'error', text: t('status.likeFailed') });
+        }
+    }, [currentSong, resolveLatestLocalSongRecord, resolveLocalSongRecord, setStatusMsg, t]);
+
+    // Explicitly toggles the online provider cloud heart without touching Folia's local favorites.
+    const handleToggleCloudLike = useCallback(() => {
+        if (!currentSong) return;
+
+        if (isStagePlaybackSong(currentSong)) {
+            setStatusMsg({ type: 'info', text: t('status.stageLikeUnavailable') || '' });
+            return;
+        }
+
+        const sourceRef = getPlaybackSourceRef(currentSong);
+        if (sourceRef.kind !== 'online') {
+            setStatusMsg({ type: 'info', text: t('android.likes.cloudRequiresOnline') });
+            return;
+        }
+
+        const providerLabel = omni.getProviderLabel(sourceRef.providerId);
+        if (!omni.canLikeSong(currentSong)) {
+            setStatusMsg({
+                type: 'info',
+                text: t('status.providerLikeUnavailable').replace('{{provider}}', providerLabel),
+            });
+            return;
+        }
+
+        const account = useOnlineProviderAccountStore.getState().accounts[sourceRef.providerId];
+        if (account?.status !== 'authenticated' || !account.user) {
+            setStatusMsg({
+                type: 'info',
+                text: t('android.likes.cloudRequiresSignIn', { provider: providerLabel }),
+            });
+            return;
+        }
+
+        try {
+            const press = omni.pressSongLike(currentSong);
+            setStatusMsg({
+                type: 'success',
+                text: press.wanted
+                    ? t('android.likes.cloudAdded', { provider: providerLabel })
+                    : t('android.likes.cloudRemoved', { provider: providerLabel }),
+            });
+            void press.settled.then(outcome => {
+                if (outcome.ok || failedLikeRunsSaid.has(press.settled)) return;
+                failedLikeRunsSaid.add(press.settled);
+                console.error('[Like] Cloud like request failed', outcome.error);
+                setStatusMsg({ type: 'error', text: onlineMutationFailureText(outcome.error, t('status.likeFailed'), t) });
+            });
+        } catch (error) {
+            console.error('[Like] Cloud like request failed', error);
+            setStatusMsg({ type: 'error', text: onlineMutationFailureText(error, t('status.likeFailed'), t) });
+        }
+    }, [currentSong, setStatusMsg, t]);
+
     // Wrapped so the callbacks this hook hands back keep one identity for the app's lifetime. They
     // are all invoked from events or effects, and their churn was what kept every build*Model memo
     // in App.tsx from ever holding - see useStableCallbacks.ts.
@@ -1806,5 +1895,7 @@ export function useLibraryPlaybackController({
         handleHomeMatchSong,
         handleAutoMatchBestLyricForCurrentSong,
         handleLike,
+        handleToggleLocalFavorite,
+        handleToggleCloudLike,
     });
 }

@@ -7603,7 +7603,9 @@ export default {
     }
   },
   "android": {
-    "versionBadge": "Android v{{version}}",
+    "versionBadge": "Folia Android v{{version}}",
+    "versionPreviewBadge": "Web Preview · v{{version}}",
+    "versionPreviewShort": "Preview · v{{version}}",
     "tabs": {
       "playlists": "Playlists",
       "albums": "Albums",
@@ -7666,6 +7668,67 @@ export default {
       "loadFailed": "Failed to load. Check your connection and retry.",
       "styleLightweight": "Lightweight (DOM Recommended)",
       "styleVisualEngine": "Visual Engine (Canvas / WebGL)"
+    },
+    "updates": {
+      "releaseNotesTitle": "Folia Android Release Notes",
+      "releaseNotesDesc": "View release highlights and version history for Folia Android v{{version}}",
+      "releaseTag": "Folia Android v{{version}}",
+      "previewLabel": "Web Preview (v{{version}} baseline)",
+      "previewSubtitle": "Web Preview · Not an installed APK (baseline v{{version}})",
+      "previewVersionLine": "Folia Android Web Preview (baseline v{{version}})",
+      "previewDisclaimer": "Running in a browser preview rather than an installed Android APK. Installed builds report their real PackageInfo versionName.",
+      "buildCode": "Build {{code}}",
+      "intro": "Folia Android v{{version}} is tailored for Android phones and tablets, bringing touch-first library browsing, immersive poster walls, fullscreen/split lyrics, and native release checks.",
+      "highlights": {
+        "adaptiveShell": {
+          "title": "Adaptive Phone & Tablet Layout",
+          "description": "Recognizable icon source tabs and full-width bottom actions on phones, with aligned side navigation and clean active indicators on tablets."
+        },
+        "posterWalls": {
+          "title": "Unified Immersive Poster Walls",
+          "description": "Hides Android system bars consistently across Player, Lattice, and Bravais views with edge-swipe reveal and auto-hiding overlays."
+        },
+        "immersiveLyrics": {
+          "title": "Fullscreen Lyrics & Split Stage",
+          "description": "Clean top-left square artwork with legible track info in fullscreen lyrics, and smooth transitions to tablet Split Stage."
+        },
+        "dualLikes": {
+          "title": "Separate Cloud Heart & Local Favorites",
+          "description": "Cloud provider hearts and Folia local favorites keep separate icons, labels, state, and storage without overwriting each other."
+        }
+      },
+      "noRemoteNotes": "No additional release notes were attached to this tag. Open the GitHub Release page for full details.",
+      "checkTitle": "Check for Folia Android Updates",
+      "checkHint": "Checks official Releases from RprPayador/folia-android without background downloads or installs.",
+      "checkHintPreview": "Web preview mode (baseline v{{version}}); compares against latest Releases from {{repo}}.",
+      "checkNow": "Check for Updates",
+      "checking": "Checking…",
+      "upToDate": "You're up to date (v{{version}}, latest {{latest}})",
+      "updateAvailable": "Update available: {{version}}",
+      "viewRelease": "View Release",
+      "openReleasesPage": "Open Releases",
+      "manualDownloadNote": "Checks GitHub Releases only. Open the official Release page to download and install APK updates manually.",
+      "offline": "You are offline and cannot check for updates right now",
+      "errorRateLimited": "GitHub API rate limit reached. Try again later or open the Releases page directly.",
+      "errorTimeout": "Update check timed out. Check your connection and try again.",
+      "errorNoReleases": "No published Releases found to compare against.",
+      "errorInvalidResponse": "Received unexpected Release data. Open the Releases page to verify.",
+      "errorHttp": "Update check failed (HTTP {{status}})",
+      "errorNetwork": "Unable to reach GitHub Releases. Check your network connection."
+    },
+    "likes": {
+      "cloudLike": "{{provider}} Heart",
+      "cloudLikeGeneric": "Cloud Heart",
+      "localFavorite": "Local Favorite",
+      "cloudAdded": "Added to {{provider}} Heart",
+      "cloudRemoved": "Removed from {{provider}} Heart",
+      "localAdded": "Saved to Local Favorites",
+      "localRemoved": "Removed from Local Favorites",
+      "cloudRequiresSignIn": "Sign in to {{provider}} to use Cloud Heart",
+      "cloudRequiresOnline": "Cloud Heart is only available for online tracks",
+      "cloudUnsupported": "This source does not support Cloud Heart",
+      "signedOutShort": "Signed out",
+      "nonOnlineShort": "Online only"
     }
   }
 } as const;

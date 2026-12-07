@@ -7601,7 +7601,9 @@ export default {
     }
   },
   "android": {
-    "versionBadge": "Android v{{version}}",
+    "versionBadge": "Folia Android v{{version}}",
+    "versionPreviewBadge": "Pratinjau Web · v{{version}}",
+    "versionPreviewShort": "Pratinjau · v{{version}}",
     "tabs": {
       "playlists": "Daftar Putar",
       "albums": "Album",
@@ -7664,6 +7666,67 @@ export default {
       "loadFailed": "Gagal memuat. Periksa koneksi lalu coba lagi.",
       "styleLightweight": "Ringan (DOM Disarankan)",
       "styleVisualEngine": "Mesin Visual (Canvas / WebGL)"
+    },
+    "updates": {
+      "releaseNotesTitle": "Catatan Rilis Folia Android",
+      "releaseNotesDesc": "Lihat pembaruan dan riwayat versi Folia Android v{{version}}",
+      "releaseTag": "Folia Android v{{version}}",
+      "previewLabel": "Pratinjau Web (dasar v{{version}})",
+      "previewSubtitle": "Pratinjau Web · Bukan APK terpasang (dasar v{{version}})",
+      "previewVersionLine": "Pratinjau Web Folia Android (dasar v{{version}})",
+      "previewDisclaimer": "Berjalan di pratinjau peramban, bukan APK Android yang terpasang. APK resmi membaca versionName PackageInfo asli.",
+      "buildCode": "Build {{code}}",
+      "intro": "Folia Android v{{version}} dirancang untuk ponsel dan tablet Android dengan pustaka sentuh, dinding poster imersif, lirik layar penuh, serta pemeriksaan pembaruan mandiri.",
+      "highlights": {
+        "adaptiveShell": {
+          "title": "Tata Letak Adaptif Ponsel & Tablet",
+          "description": "Ikon sumber yang jelas dan bilah aksi lebar penuh di ponsel, serta bilah samping tablet yang sejajar rapi."
+        },
+        "posterWalls": {
+          "title": "Mode Imersif Terpadu",
+          "description": "Menyembunyikan bilah sistem Android secara konsisten di Pemutar, Lattice, dan Bravais dengan gestur tepi."
+        },
+        "immersiveLyrics": {
+          "title": "Lirik Layar Penuh & Panggung Ganda",
+          "description": "Sampul persegi dengan judul dan artis yang jelas di kiri atas layar lirik penuh."
+        },
+        "dualLikes": {
+          "title": "Pisah Suka Cloud & Favorit Lokal",
+          "description": "Suka akun cloud dan favorit lokal Folia memiliki ikon, label, status, dan penyimpanan terpisah."
+        }
+      },
+      "noRemoteNotes": "Belum ada catatan tambahan untuk rilis ini. Buka halaman GitHub Release untuk detail lengkap.",
+      "checkTitle": "Periksa Pembaruan Folia Android",
+      "checkHint": "Memeriksa rilis resmi RprPayador/folia-android tanpa unduhan otomatis di latar belakang.",
+      "checkHintPreview": "Mode pratinjau web (dasar v{{version}}); membandingkan dengan rilis terbaru dari {{repo}}.",
+      "checkNow": "Periksa Pembaruan",
+      "checking": "Memeriksa…",
+      "upToDate": "Sudah versi terbaru (v{{version}}, terbaru {{latest}})",
+      "updateAvailable": "Pembaruan tersedia: {{version}}",
+      "viewRelease": "Lihat Rilis",
+      "openReleasesPage": "Buka Halaman Rilis",
+      "manualDownloadNote": "Hanya memeriksa GitHub Releases. Buka halaman Release resmi untuk mengunduh APK secara manual.",
+      "offline": "Anda sedang luring dan tidak dapat memeriksa pembaruan",
+      "errorRateLimited": "Batas API GitHub tercapai. Coba lagi nanti atau buka halaman Rilis langsung.",
+      "errorTimeout": "Pemeriksaan pembaruan habis waktu. Periksa jaringan lalu coba lagi.",
+      "errorNoReleases": "Belum ada rilis resmi yang dapat dibandingkan.",
+      "errorInvalidResponse": "Format data rilis tidak valid. Buka halaman Rilis untuk memeriksa.",
+      "errorHttp": "Gagal memeriksa pembaruan (HTTP {{status}})",
+      "errorNetwork": "Tidak dapat menghubungi GitHub Releases. Periksa koneksi jaringan Anda."
+    },
+    "likes": {
+      "cloudLike": "Suka {{provider}}",
+      "cloudLikeGeneric": "Suka Cloud",
+      "localFavorite": "Favorit Lokal",
+      "cloudAdded": "Ditambahkan ke Suka {{provider}}",
+      "cloudRemoved": "Dihapus dari Suka {{provider}}",
+      "localAdded": "Disimpan ke Favorit Lokal",
+      "localRemoved": "Dihapus dari Favorit Lokal",
+      "cloudRequiresSignIn": "Masuk ke {{provider}} terlebih dahulu untuk Suka Cloud",
+      "cloudRequiresOnline": "Suka Cloud hanya tersedia untuk lagu daring",
+      "cloudUnsupported": "Sumber ini belum mendukung Suka Cloud",
+      "signedOutShort": "Belum masuk",
+      "nonOnlineShort": "Khusus daring"
     }
   }
 } as const;

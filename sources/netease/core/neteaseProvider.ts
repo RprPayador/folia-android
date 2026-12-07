@@ -1067,7 +1067,14 @@ export const createNeteaseSource = (): FoliumSourceDef => {
             'explore@1': createNeteaseExplore({ song: normalizeNeteaseSong, collection: normalizeNeteaseCollection }),
             'mutations@1': {
                 async likeSong(song, liked) {
-                    await neteaseApi.likeSong(toNeteaseId(idOf(song)), liked);
+                    const response = await neteaseApi.likeSong(toNeteaseId(idOf(song)), liked);
+                    const code = Number(response?.body?.code ?? response?.code);
+                    if ([301, 401, 403].includes(code)) {
+                        throw neteaseError('auth-required', 'NetEase refused the like change: not signed in', { code });
+                    }
+                    if (code !== 200) {
+                        throw neteaseError('unavailable', `NetEase refused the like change: code ${code}`, { code });
+                    }
                 },
                 async updatePlaylistTracks(operation, playlist, tracks) {
                     const response = await neteaseApi.updatePlaylistTracks(operation, toNeteaseId(idOf(playlist)), tracks.map(track => toNeteaseId(idOf(track))));
