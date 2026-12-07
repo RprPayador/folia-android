@@ -27,7 +27,8 @@ const FIT_SLACK = 0.98;
  * The factor a style multiplies its main font size by so the line with `lineKey` fits the area. 1
  * when `enabled` is off, and again for every new line until it has been measured. Measures in a
  * layout effect, before paint, so a line that needs shrinking is never shown at full size; it only
- * re-measures when the line, the factor or something in `layoutKeys` changes.
+ * re-measures when the line, the factor or something in `layoutKeys` changes. A larger area grows the
+ * factor back toward 1, since the previous measurement may have been taken in a smaller window.
  */
 export const useOverlapFit = (
     enabled: boolean,
@@ -52,14 +53,27 @@ export const useOverlapFit = (
         // transforms and the px offsets, which shrinking the type cannot take back.
         const rows = line.querySelectorAll<HTMLElement>(`[${OVERLAP_FIT_ROW_ATTRIBUTE}]`);
         const widestRow = Array.from(rows).reduce((widest, row) => Math.max(widest, row.offsetWidth), 0);
+        // Partita lays columns side by side in a row that does not wrap, and their em margins are part
+        // of the width; the line's own offsetWidth only reports the flex container, not that overflow.
+        const lineStyle = getComputedStyle(line);
+        const wraps = lineStyle.flexWrap === 'wrap';
+        const columnGap = parseFloat(lineStyle.columnGap) || 0;
+        const columns = Array.from(line.children) as HTMLElement[];
+        const columnsWidth = wraps ? 0 : columns.reduce((total, column) => {
+            const columnStyle = getComputedStyle(column);
+            return total
+                + column.offsetWidth
+                + (parseFloat(columnStyle.marginLeft) || 0)
+                + (parseFloat(columnStyle.marginRight) || 0);
+        }, 0) + columnGap * Math.max(0, columns.length - 1);
+        // The widest row still decides when the columns are narrower than the area.
+        const contentWidth = Math.max(widestRow, columnsWidth);
         const ratio = Math.min(
             availableHeight / line.offsetHeight,
-            widestRow > 0 ? availableWidth / widestRow : Number.POSITIVE_INFINITY,
+            contentWidth > 0 ? availableWidth / contentWidth : Number.POSITIVE_INFINITY,
         );
-        if (!(ratio < 1)) return;
-
-        const next = Math.max(MIN_FIT, scale * ratio * FIT_SLACK);
-        if (next < scale - 0.005) setFit({ key: lineKey, scale: next });
+        const next = Math.min(1, Math.max(MIN_FIT, scale * ratio * FIT_SLACK));
+        if (Math.abs(next - scale) > 0.005) setFit({ key: lineKey, scale: next });
         // eslint-disable-next-line react-hooks/exhaustive-deps -- layoutKeys stands for what changes the line's size
     }, [enabled, lineKey, scale, areaRef, ...layoutKeys]);
 

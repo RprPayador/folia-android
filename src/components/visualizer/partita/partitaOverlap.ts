@@ -1,5 +1,5 @@
 import type React from 'react';
-import { getGlowWordPairGap, getGlowWordReach, GLOW_WORD_LINE_HEIGHT } from '../glowWordOverlap';
+import { getGlowWordOverflow, getGlowWordPairGap, getGlowWordReach, GLOW_WORD_LINE_HEIGHT } from '../glowWordOverlap';
 import type { WordLayoutConfig } from './partitaLayout';
 
 // src/components/visualizer/partita/partitaOverlap.ts
@@ -21,6 +21,9 @@ const WORD_GAP_EM_AT_MOST = 0.8;
 
 /** PartitaChunk's vertical padding (0.2rem a side), which already parts two rows' word boxes. */
 const CHUNK_PADDING_Y = '0.2rem';
+
+/** A small px clearance for the row gap, so canvas-measured widths and DOM rounding cannot touch. */
+const ROW_BREATH_PX = 2;
 
 /** One chunk as the spacing needs it: its display words' widths in em, their configs, the chunk's own. */
 export interface PartitaOverlapRow {
@@ -63,11 +66,56 @@ const rowReach = (row: PartitaOverlapRow) => {
     return { topEm: topEm + turnEm, bottomEm: bottomEm + turnEm, topPx, bottomPx };
 };
 
+/** What a column keeps on its inline sides so its edge words can grow past their boxes. */
+export interface PartitaColumnSpacing {
+    marginInlineStart: string;
+    marginInlineEnd: string;
+}
+
+/** PartitaChunk's horizontal padding (0.5rem a side), which already parts a word from the column edge. */
+const CHUNK_PADDING_X = 8;
+
+/** The guide line reaches 16px past the chunk; two columns' guides need not meet. */
+const GUIDE_OVERHANG = 16;
+
+/** A hair of room past touching, in px. */
+const COLUMN_BREATH_PX = 2;
+
 /**
- * The spacing of every chunk of one column, top to bottom. Two neighbouring words are parted by how
- * far the two reach toward each other (their offsets included), two neighbouring rows by how far the
- * upper reaches down plus how far the lower reaches up; never by less than Partita's own gaps.
+ * The room a column needs on each side from its edge words' active / passed drawings, their own and
+ * the chunk's px offsets, and the guide lines. Em for the part that grows with the type, px for the
+ * offsets that do not, so the fit can shrink the whole thing without losing the px clearance.
  */
+export const getPartitaColumnSpacing = (rows: PartitaOverlapRow[]): PartitaColumnSpacing => {
+    let startEm = 0;
+    let endEm = 0;
+    let startPx = 0;
+    let endPx = 0;
+
+    rows.forEach(row => {
+        const lastIndex = row.wordConfigs.length - 1;
+        // The last word sits on the left for an RTL row, so the edge that faces each side changes.
+        const leftIndex = row.rtl ? lastIndex : 0;
+        const rightIndex = row.rtl ? 0 : lastIndex;
+        const left = row.wordConfigs[leftIndex];
+        const right = row.wordConfigs[rightIndex];
+
+        const leftOverflow = getGlowWordOverflow(row.widthsEm[leftIndex] ?? 0, 1, left);
+        const rightOverflow = getGlowWordOverflow(row.widthsEm[rightIndex] ?? 0, 1, right);
+        startEm = Math.max(startEm, leftOverflow.left);
+        endEm = Math.max(endEm, rightOverflow.right);
+        // The word's and the chunk's own offsets are px. A positive x moves the drawing right, so it
+        // eats into the left clearance and adds to the right one.
+        startPx = Math.max(startPx, -left.x - row.config.x - CHUNK_PADDING_X + GUIDE_OVERHANG + COLUMN_BREATH_PX);
+        endPx = Math.max(endPx, right.x + row.config.x - CHUNK_PADDING_X + GUIDE_OVERHANG + COLUMN_BREATH_PX);
+    });
+
+    return {
+        marginInlineStart: lengthOf(Math.max(0, startEm), Math.max(0, startPx)),
+        marginInlineEnd: lengthOf(Math.max(0, endEm), Math.max(0, endPx)),
+    };
+};
+
 export const getPartitaOverlapSpacing = (rows: PartitaOverlapRow[]): PartitaRowSpacing[] => {
     const reaches = rows.map(rowReach);
 
@@ -90,12 +138,12 @@ export const getPartitaOverlapSpacing = (rows: PartitaOverlapRow[]): PartitaRowS
         const below = reaches[rowIndex + 1];
         // Room the two rows' word boxes need between them, less the chunk padding already there.
         const marginBottom = below
-            ? `max(${row.config.marginBottom}, calc(${lengthOf(reach.bottomEm + below.topEm + BREATH_EM, reach.bottomPx + below.topPx)} - 2 * ${CHUNK_PADDING_Y}))`
-            : `max(${row.config.marginBottom}, calc(${lengthOf(reach.bottomEm, reach.bottomPx)} - ${CHUNK_PADDING_Y}))`;
+            ? `max(${row.config.marginBottom}, calc(${lengthOf(reach.bottomEm + below.topEm + BREATH_EM, reach.bottomPx + below.topPx + ROW_BREATH_PX)} - 2 * ${CHUNK_PADDING_Y}))`
+            : `max(${row.config.marginBottom}, calc(${lengthOf(reach.bottomEm, reach.bottomPx + ROW_BREATH_PX)} - ${CHUNK_PADDING_Y}))`;
 
         return {
             words,
-            marginTop: rowIndex === 0 ? `max(0px, calc(${lengthOf(reach.topEm, reach.topPx)} - ${CHUNK_PADDING_Y}))` : undefined,
+            marginTop: rowIndex === 0 ? `max(0px, calc(${lengthOf(reach.topEm, reach.topPx + ROW_BREATH_PX)} - ${CHUNK_PADDING_Y}))` : undefined,
             marginBottom,
         };
     });

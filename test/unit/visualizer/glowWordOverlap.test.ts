@@ -7,7 +7,7 @@ import {
     type GlowWordPose,
 } from '@/components/visualizer/glowWordOverlap';
 import { GLOW_WORD_ACTIVE_SCALE } from '@/components/visualizer/glowWordVariants';
-import { getPartitaOverlapSpacing } from '@/components/visualizer/partita/partitaOverlap';
+import { getPartitaColumnSpacing, getPartitaOverlapSpacing } from '@/components/visualizer/partita/partitaOverlap';
 import type { WordLayoutConfig } from '@/components/visualizer/partita/partitaLayout';
 
 // test/unit/visualizer/glowWordOverlap.test.ts
@@ -24,7 +24,8 @@ describe('getGlowWordReach', () => {
     it('is the active size for an unturned word', () => {
         const reach = getGlowWordReach(200, 50, still);
         expect(reach.halfWidth).toBeCloseTo(100 * GLOW_WORD_ACTIVE_SCALE);
-        expect(reach.halfHeight).toBeCloseTo(25 * GLOW_WORD_ACTIVE_SCALE);
+        // The transform scales the word's 1.22em line box, not only the glyph.
+        expect(reach.halfHeight).toBeCloseTo((50 * GLOW_WORD_LINE_HEIGHT / 2) * GLOW_WORD_ACTIVE_SCALE);
     });
 
     it('finds the widest point of the passed turn between its ends', () => {
@@ -169,6 +170,33 @@ describe('getGlowWordPairGap', () => {
     });
 });
 
+describe('getPartitaColumnSpacing', () => {
+    const wordConfig = (x: number): WordLayoutConfig => ({
+        id: 'w',
+        x,
+        y: 0,
+        rotate: 0,
+        scale: 1.5,
+        marginBottom: '0',
+        alignSelf: 'auto',
+        passedRotate: 0,
+    });
+    const rowConfig: WordLayoutConfig = { ...wordConfig(0), id: 'row', marginBottom: '0.6rem' };
+    const row = (configs: WordLayoutConfig[], rtl = false) => ({ widthsEm: configs.map(() => 1), wordConfigs: configs, config: rowConfig, rtl });
+
+    it('reserves each side from the word that actually sits there', () => {
+        // The left word moved right and the right word moved left, so an LTR row needs no extra px.
+        const ltr = getPartitaColumnSpacing([row([wordConfig(60), wordConfig(-60)])]);
+        expect(ltr.marginInlineStart).toMatch(/\+ 0\.0px\)$/);
+        expect(ltr.marginInlineEnd).toMatch(/\+ 0\.0px\)$/);
+
+        // RTL puts the second word on the left; both now reach outward by 70px.
+        const rtl = getPartitaColumnSpacing([row([wordConfig(60), wordConfig(-60)], true)]);
+        expect(rtl.marginInlineStart).toMatch(/\+ 70\.0px\)$/);
+        expect(rtl.marginInlineEnd).toMatch(/\+ 70\.0px\)$/);
+    });
+});
+
 describe('getPartitaOverlapSpacing', () => {
     const wordConfig = (x: number, y: number): WordLayoutConfig => ({
         id: 'w',
@@ -202,7 +230,7 @@ describe('getPartitaOverlapSpacing', () => {
         expect(spacing[0].marginTop).toMatch(/^max\(0px, calc\(/);
         expect(spacing[1].marginTop).toBeUndefined();
         // Upper row reaches 3px up and -3px down; lower 5px down and -5px up: between them -3 + -5.
-        expect(spacing[0].marginBottom).toMatch(/^max\(0\.6rem, calc\(calc\([-\d.]+em \+ -8\.0px\) - 2 \* 0\.2rem\)\)$/);
-        expect(spacing[1].marginBottom).toMatch(/^max\(0\.6rem, calc\(calc\([-\d.]+em \+ 5\.0px\) - 0\.2rem\)\)$/);
+        expect(spacing[0].marginBottom).toMatch(/^max\(0\.6rem, calc\(calc\([-\d.]+em \+ -6\.0px\) - 2 \* 0\.2rem\)\)$/);
+        expect(spacing[1].marginBottom).toMatch(/^max\(0\.6rem, calc\(calc\([-\d.]+em \+ 7\.0px\) - 0\.2rem\)\)$/);
     });
 });

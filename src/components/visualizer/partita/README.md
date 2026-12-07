@@ -119,22 +119,30 @@ layoutUnit[]:
 世界。(isSemantic, isSticky, words=[世, 界, 。])
 ```
 
-## Step 4：把 Layout Units 切成 Chunks
+## Step 4：把 Layout Units 切成 Chunks，再分到 Columns
 
-标点粘滞完成后，Partita 决定当前歌词行最多能用多少个可见 row。
+标点粘滞完成后，Partita 先决定这一行用多少条视觉 row（chunk），再看这些 chunk 能分成几列铺满宽度。
 
-row 数量由可用高度决定：
+row 和 column 的上限由窗口决定：
 
 - `availableHeight = windowHeight * 0.65`
-- `targetRowCount = floor(availableHeight / baseRowHeight)`
-- `actualRowCount = min(layoutUnits.length, targetRowCount)`
+- `maxRows = floor(availableHeight / baseRowHeight)`（`baseRowHeight = 100`）
+- `availableWidth = windowWidth - 64`
+- 预计字号 `fontPx` 与 renderer 的 `mainFontSize` 同一组 clamp（`2.5rem` 到 `9rem`，`7vw`；长行乘 `0.8`）
+- `maxColumns = floor(availableWidth / (fontPx * 3))`；`windowWidth < 600` 的窄屏固定一列，保留原来的单列堆叠
+- `chunkCount = min(layoutUnits.length, ceil(totalGraphemes / 3), maxRows * maxColumns)`
 
-然后 Partita 会把连续的 `layoutUnit` 切成不均匀的 chunks。这里故意不做完全平均，因为 Partita 想要的是手写乐谱一样的错落感，而不是机械网格。
+然后按“估算这把 chunk 分到 N 列后占多宽”试算：列宽取该列最宽 chunk 加上左右各 `2em` 的余量，`fits[N] = availableWidth / estimatedWidth(N)`。优先选估算占用在 `0.7` 到 `1.15` 之间、列数最多的 N，让字号在放得下的前提下列数尽量多；一列都装不下的宽行留在单列由 fit 缩小，窄行则铺到它能用的全部列。短窗口还会用 `ceil(chunkCount / maxRows)` 兜底，保证列数足够把 chunk 装进高度上限。
+
+切 chunk 时仍然故意不做完全平均（`1` 到 `1.5` 倍平均长度），因为 Partita 想要的是手写乐谱一样的错落感，而不是机械网格。多列时水平 stagger 收到 `0.35` 倍，避免两列的词互相侵入。
+
+默认的 column 顺序是从左到右；RTL 行（`resolveLyricTextDirection`）才用 `flex-row-reverse` 把第一列放到右边。列本身的 DOM 顺序始终是阅读顺序，所以 `rowIndex` 和 chunk 的 `order` 仍按歌词顺序生成。
 
 此时需要记住：
 
 - 一个 `chunk` 就是一行可见 row。
 - 一个 chunk 包含一个或多个连续的 `layoutUnit`。
+- 一列包含一个或多个连续的 chunk；列内的 `rowIndex` 从 `0` 开始。
 - 标点已经在切 chunk 前粘滞完成，所以 `It’s` 不会再被拆成 `It`、`’`、`s` 三个不同 row。
 
 ## Step 5：生成 Chunk 元数据
@@ -206,7 +214,7 @@ It + ’ + s -> displayWord "It’s"
 
 ```text
 Line
-  Column
+  Column（宽屏下可有多列，DOM 顺序为阅读顺序）
     Chunk / 最终渲染分行
       PartitaWord / display word
         Body layer
@@ -223,6 +231,12 @@ Display words 决定最终可见文本对象。
 PartitaWord 负责 display word 级动画和 glow layer 逐字动画。
 ```
 
+## 防止文字重叠
+
+`avoidOverlap` 默认开启（`DEFAULT_PARTITA_TUNING`）。GlowWord 的放大、旋转、位移都走 transform，不占排版位置；开启后 `partitaOverlap.ts` 会为每个词补 `marginInlineEnd`、为每条 row 补 `marginTop` / `marginBottom`，并为每列补两侧的 `marginInlineStart` / `marginInlineEnd`。间距按“字画出来时伸出 1.22em 行盒多少”计算：active 状态是 `config.scale * GLOW_WORD_ACTIVE_SCALE`，passed 状态按整段慢转采样取最宽值。列余量同时算进 chunk 的水平 stagger 和 guide line 的外伸，所以多列之间也不会互相压到。
+
+放不下的长句由 `useOverlapFit` 按歌词区域实测缩小字号；它会同时量最高 row 和整行（含列 margin）的宽度。字号缩小时 em 间距跟着缩小，px 偏移不变，所以 fit 会按实际测量收敛，而不是只看字面比例。
+
 ## 预热与缓存
 
-当前实现会把当前行的 `PartitaSequentialLayout` 缓存在 renderer 内，并在 `shouldPreheatLine()` 判定下一句进入 `0.18s` 至 `1.2s` 的预热窗口时提前构建下一句布局。缓存 key 包含歌词文本、主题、窗口高度和 Partita tuning；缓存只服务布局产物，不改变 `Line.words` 的原始 timing。
+当前实现会把当前行的 `PartitaSequentialLayout` 缓存在 renderer 内，并在 `shouldPreheatLine()` 判定下一句进入 `0.18s` 至 `1.2s` 的预热窗口时提前构建下一句布局。缓存 key 包含歌词文本、主题、窗口宽度与高度和 Partita tuning（宽高各自按 `24px` 取桶）；缓存只服务布局产物，不改变 `Line.words` 的原始 timing。
