@@ -8,7 +8,7 @@
     overflow: hidden;
     color: var(--lattice-poster-ink);
     background-color: var(--lattice-poster-background);
-    contain: layout paint;
+    contain: layout style paint;
 }
 
 /* Lights out covers a heading as it covers a poster that is not playing (.lattice-poster-lights-out). */

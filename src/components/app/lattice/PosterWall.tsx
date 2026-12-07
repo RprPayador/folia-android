@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { SongResult } from '../../../types';
 import {
     overlaps,
@@ -62,6 +62,8 @@ type PosterWallProps = {
 const CELL_SIZE = 128;
 const GAP = 8;
 const OVERSCAN = 500;
+const CULL_EDGE_MARGIN = 110;
+const CULL_SETTLE_DELAY_MS = 180;
 // How much of the flight path may stay rendered while the camera travels, in viewports.
 const MAX_RESERVED_VIEWPORTS = 3;
 // Metro tile landing: the wave starts at the top-left of the viewport and runs down the diagonal.
@@ -106,6 +108,10 @@ export default function PosterWall({
     const defaultScaleRef = useRef(cameraRef.current.scale);
     const viewportRef = useRef({ width: 1280, height: 720 });
     const frameRef = useRef<number | null>(null);
+    const boundsDirtyRef = useRef(false);
+    const lastTransformRef = useRef('');
+    const settleTimerRef = useRef<number | null>(null);
+    const cameraVelocityRef = useRef({ vx: 0, vy: 0, vScale: 0, updatedAt: 0 });
     const trackedCurrentPosterRef = useRef<{
         enabled: boolean;
         rect: Omit<ReflowTile, 'instanceId'> | null;
@@ -142,10 +148,31 @@ export default function PosterWall({
         () => (sections ? createExploreLayout(sections, METRICS) : createQueueLayout(tiles.length, METRICS)),
         [sections, tiles.length],
     );
-    const [activePoster, setActivePoster] = useLatticePosterSelection(tiles, wallLayout);
+    const [activePoster, setRawActivePoster] = useLatticePosterSelection(tiles, wallLayout);
+    const setActivePoster = useCallback<typeof setRawActivePoster>(next => {
+        setRawActivePoster(previous => {
+            const resolved = typeof next === 'function' ? next(previous) : next;
+            if (
+                previous
+                && resolved
+                && previous.instance.instanceId === resolved.instance.instanceId
+                && previous.tile === resolved.tile
+            ) {
+                return previous;
+            }
+            return resolved;
+        });
+    }, [setRawActivePoster]);
     // What follows the camera besides the posters: which section the explore wall stands in
     // (useWallSections, further down, which needs the pan this camera is applied by).
     const cameraWatchRef = useRef<(camera: LatticeCamera) => void>(() => undefined);
+
+    const cancelSettleBounds = useCallback(() => {
+        if (settleTimerRef.current !== null) {
+            window.clearTimeout(settleTimerRef.current);
+            settleTimerRef.current = null;
+        }
+    }, []);
 
     const publishCurrentPosterVisibility = useCallback((camera: LatticeCamera) => {
         const tracked = trackedCurrentPosterRef.current;
@@ -159,14 +186,25 @@ export default function PosterWall({
 
     const applyCamera = useCallback((next: LatticeCamera, updateBounds = false) => {
         cameraRef.current = next;
-        if (worldRef.current) {
-            worldRef.current.style.transform = formatWorldTransform(next.x, next.y, next.scale);
+        cancelSettleBounds();
+        const world = worldRef.current;
+        if (world) {
+            const transform = formatWorldTransform(next.x, next.y, next.scale);
+            if (lastTransformRef.current !== transform) {
+                lastTransformRef.current = transform;
+                world.style.transform = transform;
+            }
         }
-        publishCurrentPosterVisibility(next);
-        cameraWatchRef.current(next);
-        if (!updateBounds || frameRef.current !== null) return;
+        if (updateBounds) boundsDirtyRef.current = true;
+        if (frameRef.current !== null) return;
         frameRef.current = requestAnimationFrame(() => {
-            const nextBounds = getWorldBounds(cameraRef.current, viewportRef.current);
+            frameRef.current = null;
+            const current = cameraRef.current;
+            publishCurrentPosterVisibility(current);
+            cameraWatchRef.current(current);
+            if (!boundsDirtyRef.current) return;
+            boundsDirtyRef.current = false;
+            const nextBounds = getWorldBounds(current, viewportRef.current);
             setBounds(previous => (
                 Math.abs(previous.left - nextBounds.left) < 1
                 && Math.abs(previous.right - nextBounds.right) < 1
@@ -175,9 +213,29 @@ export default function PosterWall({
                     ? previous
                     : nextBounds
             ));
-            frameRef.current = null;
         });
-    }, [publishCurrentPosterVisibility]);
+    }, [cancelSettleBounds, publishCurrentPosterVisibility]);
+
+    // Defers post-motion offscreen trimming until the camera has rested, only committing when
+    // excess offscreen area accumulated (after zoom-in or long reserved flights) or coverage is needed.
+    const settleBounds = useCallback((camera: LatticeCamera) => {
+        cancelSettleBounds();
+        settleTimerRef.current = window.setTimeout(() => {
+            settleTimerRef.current = null;
+            const visible = getWorldBounds(camera, viewportRef.current);
+            const safeOverscan = OVERSCAN - CULL_EDGE_MARGIN;
+            setBounds(previous => {
+                const prevArea = Math.max(1, (previous.right - previous.left) * (previous.bottom - previous.top));
+                const nextArea = Math.max(1, (visible.right - visible.left) * (visible.bottom - visible.top));
+                const needsCoverage = visible.left < previous.left - safeOverscan
+                    || visible.right > previous.right + safeOverscan
+                    || visible.top < previous.top - safeOverscan
+                    || visible.bottom > previous.bottom + safeOverscan;
+                const excessArea = prevArea > nextArea * 1.45;
+                return needsCoverage || excessArea ? visible : previous;
+            });
+        }, CULL_SETTLE_DELAY_MS);
+    }, [cancelSettleBounds]);
 
     useEffect(() => {
         const container = containerRef.current;
@@ -211,16 +269,22 @@ export default function PosterWall({
             observer.disconnect();
             if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
             frameRef.current = null;
+            boundsDirtyRef.current = false;
+            cancelSettleBounds();
         };
-    }, [applyCamera]);
+    }, [applyCamera, cancelSettleBounds]);
 
     // Widens the culled region to cover a pan's destination the moment it starts. Held arrow
     // keys interrupt each pan before it settles, so bounds cannot wait for the animation to end.
     const reserveBounds = useCallback((camera: LatticeCamera) => {
+        cancelSettleBounds();
         const destination = getWorldBounds(camera, viewportRef.current);
+        const safeOverscan = OVERSCAN - CULL_EDGE_MARGIN;
         setBounds(current => {
-            const covered = destination.left >= current.left && destination.right <= current.right
-                && destination.top >= current.top && destination.bottom <= current.bottom;
+            const covered = destination.left >= current.left - safeOverscan
+                && destination.right <= current.right + safeOverscan
+                && destination.top >= current.top - safeOverscan
+                && destination.bottom <= current.bottom + safeOverscan;
             if (covered) return current;
 
             const merged = {
@@ -236,7 +300,7 @@ export default function PosterWall({
                 * (destination.bottom - destination.top);
             return mergedArea > destinationArea * MAX_RESERVED_VIEWPORTS ? destination : merged;
         });
-    }, []);
+    }, [cancelSettleBounds]);
 
     const { panTo, stopPan, animationRef } = useWallCameraPan({
         cameraRef,
@@ -245,6 +309,8 @@ export default function PosterWall({
         reducedMotion,
         applyCamera,
         reserveBounds,
+        settleBounds,
+        velocityRef: cameraVelocityRef,
     });
     const panToSection = useCallback((rect: { x: number; y: number; width: number; height: number }, instant?: boolean) => {
         panTo(rect, instant, cameraRef.current.scale);
@@ -319,11 +385,14 @@ export default function PosterWall({
         containerRef,
         reducedMotion,
         overscan: OVERSCAN,
+        cullEdgeMargin: CULL_EDGE_MARGIN,
         bounds,
         cameraRef,
         getWorldBounds,
         viewportRef,
         zoom: WALL_ZOOM_BOUNDS,
+        velocityRef: cameraVelocityRef,
+        onSettleBounds: settleBounds,
     });
 
     // Only the block holding the open card is re-geared; every other poster keeps its base rect.
@@ -457,10 +526,16 @@ export default function PosterWall({
 
     // PageDown and PageUp are the explore wall's (the next and the previous section); every
     // other key, and both of these on the queue wall, goes on to the wall's own handler.
-    const handleFieldKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-        if (wallSections.handleKeyDown(event)) leaveForSection();
+    const handleSectionKeyDown = wallSections.handleKeyDown;
+    const handleFieldKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+        if (handleSectionKeyDown(event)) leaveForSection();
         else handleKeyDown(event);
-    };
+    }, [handleKeyDown, handleSectionKeyDown, leaveForSection]);
+
+    const handleLostPointerCapture = useCallback((event: PointerEvent<HTMLDivElement>) => {
+        // Touch transfers implicit capture from the poster to the field when dragging.
+        if (event.target === event.currentTarget) onPointerCancel(event);
+    }, [onPointerCancel]);
 
     return (
         <>
@@ -475,10 +550,7 @@ export default function PosterWall({
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerCancel}
-            onLostPointerCapture={event => {
-                // Touch transfers implicit capture from the poster to the field when dragging.
-                if (event.target === event.currentTarget) onPointerCancel(event);
-            }}
+            onLostPointerCapture={handleLostPointerCapture}
             onClickCapture={onClickCapture}
         >
             <div ref={worldRef} className="lattice-world">

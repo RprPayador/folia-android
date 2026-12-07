@@ -26,7 +26,17 @@
 /* 限定在 Lattice 自己的根（.lattice-queue-root，与 .lattice-root 挂在同一个元素上，特异度不变）：wall.css 让 bravais
    也用 .lattice-root，Lattice 的 chunk 一旦加载，这条 !important 会把 bravais 缝里的圆角按钮压成直角（B4 记下的泄漏）。 */
 /* 电台墙的背景构图（radio/RadioBackdrop）画的是电波同心圆，浏览时的播放记号、台线末端的点是圆的，不在此列。 */
-.lattice-queue-root *:not(.lattice-tools *):not(.lattice-back):not(.lattice-chrome button):not(.lattice-radio-backdrop *):not(.lattice-radio-play-hint):not(.lattice-radio-station-dot) {
+/* 限定在具体方角元素而非通用 `* + 多层 :not()` 祖先匹配，避免挂载/裁剪海报时对数百个内部节点反复做全链样式回溯。 */
+.lattice-queue-root .lattice-poster,
+.lattice-queue-root .lattice-poster-badge,
+.lattice-queue-root .lattice-poster-cover,
+.lattice-queue-root .lattice-quick-button,
+.lattice-queue-root .lattice-progress *,
+.lattice-queue-root .lattice-heading,
+.lattice-queue-root .lattice-sections-list,
+.lattice-queue-root .lattice-sections-list button,
+.lattice-queue-root .lattice-radio-card,
+.lattice-queue-root .lattice-radio-face {
     border-radius: 0 !important;
 }
 
@@ -167,6 +177,7 @@
     bottom: 28px;
     left: 32px;
     z-index: 2;
+    contain: layout style;
 }
 
 /* .lattice-back（左上角返回）在 components/wall/WallBackButton.css（实测反馈 1：bravais 也用同一个按钮）。 */
