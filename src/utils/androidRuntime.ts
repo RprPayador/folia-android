@@ -16,6 +16,8 @@ export const ANDROID_BACKGROUND_EVENT = 'folia-android-background';
 export const ANDROID_MEDIA_ACTION_EVENT = 'folia-android-media-action';
 /** Browser-side twin of the plugin's `safeAreaInsetsChanged`: the native shell dispatches it on `window`. */
 export const ANDROID_INSETS_CHANGED_EVENT = 'folia-android-insets-changed';
+/** Browser-side event emitted when a shared verification link finishes source sign-in natively. */
+export const ANDROID_SOURCE_AUTH_CHANGED_EVENT = 'folia-android-source-auth-changed';
 
 type AndroidBackHandler = () => boolean;
 const androidBackHandlers: AndroidBackHandler[] = [];
@@ -156,6 +158,26 @@ export interface AndroidSourceWebLoginResult extends AndroidSourceAuthStatus {
     status: 'authenticated' | 'cancelled' | 'failed';
 }
 
+export interface AndroidSourceExternalAppInfo {
+    sourceId: string;
+    packageName: string;
+    loginUrl: string;
+    installed: boolean;
+}
+
+export type AndroidSourceExternalAppsMap = Record<string, AndroidSourceExternalAppInfo>;
+
+export interface AndroidOfficialAppLaunchResult {
+    launched: boolean;
+    installed: boolean;
+    packageName: string;
+}
+
+export interface AndroidSourceAuthChangedEvent {
+    sourceId: string;
+    authenticated: boolean;
+}
+
 export interface AndroidStorageInfo {
     cacheBytes: number;
     filesBytes: number;
@@ -207,7 +229,11 @@ export interface FoliaAndroidNativePlugin {
     /** Clears a streaming source cookie from Android Keystore and WebView CookieManager. */
     clearSourceAuth?: (options: { sourceId: string }) => Promise<AndroidSourceAuthStatus>;
     /** Opens an isolated native modal WebView for interactive streaming-source login (captures session cookie natively). */
-    openSourceWebLogin?: (options: { sourceId: string }) => Promise<AndroidSourceWebLoginResult>;
+    openSourceWebLogin?: (options: { sourceId: string; initialUrl?: string }) => Promise<AndroidSourceWebLoginResult>;
+    /** Detects whether official Android companion apps (Bandcamp / SoundCloud) are installed. */
+    getSourceExternalApps?: () => Promise<AndroidSourceExternalAppsMap>;
+    /** Launches an installed official companion app for the given streaming source. */
+    openOfficialSourceApp?: (options: { sourceId: string }) => Promise<AndroidOfficialAppLaunchResult>;
     /** Opens Android App Notification / Battery / Application Details settings. */
     openAppSettings?: (options: { target: 'notifications' | 'battery' | 'app' }) => Promise<void>;
     /** Opens the native Android Share Sheet with plain text content. */
@@ -229,6 +255,10 @@ export interface FoliaAndroidNativePlugin {
     addListener(
         eventName: 'safeAreaInsetsChanged',
         listenerFunc: (event: AndroidSystemBarsState) => void,
+    ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
+    addListener(
+        eventName: 'sourceAuthChanged',
+        listenerFunc: (event: AndroidSourceAuthChangedEvent) => void,
     ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
 }
 

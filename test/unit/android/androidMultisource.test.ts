@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+    ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY,
     ANDROID_STREAMING_SOURCES_STORAGE_KEY,
     resolveEffectiveStreamingSubTab,
     resolveSelectedStreamingSources,
@@ -7,9 +8,20 @@ import {
 } from '../../../src/components/android/androidUiStore';
 import { formatStreamingSectionHeading } from '../../../src/components/android/AndroidHomeSections';
 import {
+    extractSourceVerificationUrl,
+    getExternalSourceLoginUrl,
+    isWhitelistedVerificationUrl,
+    launchOfficialSourceApp,
+    openExternalSourceLogin,
+    queryInstalledOfficialSourceApps,
+    recognizeClipboardAuthText,
+} from '../../../src/components/android/androidSourceAuthHelpers';
+import {
     createAndroidSourceProxyClient,
     resetPreviewSourceProxyAuth,
 } from '../../../src/services/androidSourceProxy';
+import { resolveCorsSafeImageUrl } from '../../../src/utils/colorExtractor';
+import { registerCoverUrlRule } from '../../../src/utils/coverUrl';
 
 // Unit tests for Android multi-source streaming UI store, adaptive sub-tab fallback, and generic source proxy client.
 
@@ -53,6 +65,8 @@ describe('Android multi-source streaming store & helpers', () => {
             activeSection: 'streaming',
             activeTab: 'playlists',
             selectedStreamingSources: null,
+            isStreamingMenuExpanded: false,
+            isMobileStreamingMenuOpen: false,
             selectedCollection: null,
             isCookieDialogOpen: false,
             cookieDialogProviderId: null,
@@ -112,6 +126,28 @@ describe('Android multi-source streaming store & helpers', () => {
         expect(formatStreamingSectionHeading('Bandcamp', 'Bandcamp Discover')).toBe('Bandcamp · Discover');
         expect(formatStreamingSectionHeading('Bandcamp', 'Discover')).toBe('Bandcamp · Discover');
         expect(formatStreamingSectionHeading('SoundCloud', 'Stream 动态流')).toBe('SoundCloud · Stream 动态流');
+    });
+
+    it('persists left-rail collapsible streaming submenu state and closes portrait dropdown via Back overlay', () => {
+        expect(useAndroidUiStore.getState().isStreamingMenuExpanded).toBe(false);
+
+        useAndroidUiStore.getState().toggleStreamingMenuExpanded();
+        expect(useAndroidUiStore.getState().isStreamingMenuExpanded).toBe(true);
+        expect(storage.getItem(ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY)).toBe('true');
+
+        useAndroidUiStore.getState().setStreamingMenuExpanded(false);
+        expect(useAndroidUiStore.getState().isStreamingMenuExpanded).toBe(false);
+        expect(storage.getItem(ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY)).toBe('false');
+
+        // Portrait dropdown opens, closes via Back (closeTopOverlay), and resets on section change.
+        useAndroidUiStore.getState().toggleMobileStreamingMenuOpen();
+        expect(useAndroidUiStore.getState().isMobileStreamingMenuOpen).toBe(true);
+        expect(useAndroidUiStore.getState().closeTopOverlay('home')).toBe(true);
+        expect(useAndroidUiStore.getState().isMobileStreamingMenuOpen).toBe(false);
+
+        useAndroidUiStore.getState().setMobileStreamingMenuOpen(true);
+        useAndroidUiStore.getState().setActiveSection('local');
+        expect(useAndroidUiStore.getState().isMobileStreamingMenuOpen).toBe(false);
     });
 });
 
@@ -198,5 +234,153 @@ describe('createAndroidSourceProxyClient', () => {
 
         const cleared = await client.clearAuth();
         expect(cleared.hasCookie).toBe(false);
+    });
+
+    it('forwards optional initialUrl to native openSourceWebLogin for verification link completion', async () => {
+        const openSourceWebLogin = vi.fn(async () => ({
+            sourceId: 'bandcamp',
+            status: 'authenticated' as const,
+            hasCookie: true,
+            updatedAt: 1730000003000,
+        }));
+        (window as unknown as { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: { FoliaAndroid: { openSourceWebLogin } },
+        };
+
+        const client = createAndroidSourceProxyClient('bandcamp');
+        const verifyUrl = 'https://bandcamp.com/login_verify?token=abc999';
+        const res = await client.openWebLogin(verifyUrl);
+        expect(res.status).toBe('authenticated');
+        expect(openSourceWebLogin).toHaveBeenCalledWith({
+            sourceId: 'bandcamp',
+            initialUrl: verifyUrl,
+        });
+    });
+});
+
+describe('Android external browser login, verification link recognition, and CORS cover proxy', () => {
+    const originalWindow = (globalThis as { window?: unknown }).window;
+
+    afterEach(() => {
+        (globalThis as { window?: unknown }).window = originalWindow;
+        vi.restoreAllMocks();
+    });
+
+    it('recognizes whitelisted Bandcamp/SoundCloud verification URLs and clipboard cookies safely', () => {
+        expect(getExternalSourceLoginUrl('bandcamp')).toBe('https://bandcamp.com/login');
+        expect(getExternalSourceLoginUrl('soundcloud')).toBe('https://soundcloud.com/signin');
+
+        expect(isWhitelistedVerificationUrl('bandcamp', 'https://bandcamp.com/login_verify?token=abc')).toBe(true);
+        expect(isWhitelistedVerificationUrl('bandcamp', 'https://artist.bandcamp.com/login_verify?token=abc')).toBe(true);
+        expect(isWhitelistedVerificationUrl('bandcamp', 'https://evilbandcamp.com/login_verify')).toBe(false);
+        expect(isWhitelistedVerificationUrl('bandcamp', 'http://bandcamp.com/login_verify')).toBe(false);
+        expect(isWhitelistedVerificationUrl('soundcloud', 'https://secure.soundcloud.com/verify?code=123')).toBe(true);
+
+        expect(
+            extractSourceVerificationUrl('Click here: https://bandcamp.com/login_verify?token=xyz123.', 'bandcamp'),
+        ).toBe('https://bandcamp.com/login_verify?token=xyz123');
+
+        expect(
+            recognizeClipboardAuthText('Verify: https://bandcamp.com/login_verify?token=xyz123', 'bandcamp'),
+        ).toEqual({
+            kind: 'verification-url',
+            url: 'https://bandcamp.com/login_verify?token=xyz123',
+        });
+        expect(
+            recognizeClipboardAuthText('identity=7%09secret_token_999', 'bandcamp'),
+        ).toEqual({
+            kind: 'cookie',
+            cookie: 'identity=7%09secret_token_999',
+        });
+        expect(
+            recognizeClipboardAuthText('2-299999-bare_oauth_token_abc', 'soundcloud'),
+        ).toEqual({
+            kind: 'cookie',
+            cookie: '2-299999-bare_oauth_token_abc',
+        });
+        expect(
+            recognizeClipboardAuthText('https://example.com/not-a-source', 'bandcamp'),
+        ).toEqual({ kind: 'none' });
+    });
+
+    it('routes external browser login and official companion app actions through native plugin on Android', async () => {
+        const openExternalUrl = vi.fn(async () => undefined);
+        const getSourceExternalApps = vi.fn(async () => ({
+            bandcamp: {
+                sourceId: 'bandcamp',
+                packageName: 'com.bandcamp.android',
+                loginUrl: 'https://bandcamp.com/login',
+                installed: true,
+            },
+            soundcloud: {
+                sourceId: 'soundcloud',
+                packageName: 'com.soundcloud.android',
+                loginUrl: 'https://soundcloud.com/signin',
+                installed: false,
+            },
+        }));
+        const openOfficialSourceApp = vi.fn(async () => ({
+            launched: true,
+            installed: true,
+            packageName: 'com.bandcamp.android',
+        }));
+
+        (globalThis as unknown as { window?: Record<string, unknown> }).window = {
+            Capacitor: {
+                isNativePlatform: () => true,
+                getPlatform: () => 'android',
+                Plugins: {
+                    FoliaAndroid: {
+                        openExternalUrl,
+                        getSourceExternalApps,
+                        openOfficialSourceApp,
+                    },
+                },
+            },
+        };
+
+        expect(await openExternalSourceLogin('soundcloud')).toBe(true);
+        expect(openExternalUrl).toHaveBeenCalledWith({ url: 'https://soundcloud.com/signin' });
+
+        const apps = await queryInstalledOfficialSourceApps();
+        expect(apps.bandcamp?.installed).toBe(true);
+        expect(apps.soundcloud?.installed).toBe(false);
+
+        const launched = await launchOfficialSourceApp('bandcamp');
+        expect(launched.launched).toBe(true);
+        expect(openOfficialSourceApp).toHaveBeenCalledWith({ sourceId: 'bandcamp' });
+    });
+
+    it('rewrites Bandcamp and SoundCloud cover URLs through /api/lyric-proxy for CORS color extraction', () => {
+        (globalThis as unknown as { window?: Record<string, unknown> }).window = {};
+        const undoBc = registerCoverUrlRule({
+            provider: 'bandcamp',
+            sized: () => null,
+            identity: () => null,
+            original: () => null,
+            requestedSize: () => undefined,
+            proxiedOnWeb: url => url.hostname.endsWith('.bcbits.com'),
+        });
+        const undoSc = registerCoverUrlRule({
+            provider: 'soundcloud',
+            sized: () => null,
+            identity: () => null,
+            original: () => null,
+            requestedSize: () => undefined,
+            proxiedOnWeb: url => url.hostname.endsWith('.sndcdn.com'),
+        });
+        try {
+            const bcCover = 'https://f4.bcbits.com/img/a3988070114_9.jpg';
+            const scCover = 'https://i1.sndcdn.com/artworks-0001-t300x300.jpg';
+            expect(resolveCorsSafeImageUrl(bcCover)).toBe(`/api/lyric-proxy?url=${encodeURIComponent(bcCover)}`);
+            expect(resolveCorsSafeImageUrl(scCover)).toBe(`/api/lyric-proxy?url=${encodeURIComponent(scCover)}`);
+            expect(resolveCorsSafeImageUrl('blob:https://localhost/abc')).toBe('blob:https://localhost/abc');
+            expect(resolveCorsSafeImageUrl('https://cdn.example.com/public.jpg')).toBe('https://cdn.example.com/public.jpg');
+        } finally {
+            undoBc();
+            undoSc();
+        }
     });
 });

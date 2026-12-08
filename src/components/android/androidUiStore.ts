@@ -11,6 +11,16 @@ export type AndroidLibraryTab = AndroidStreamingSubTab;
 export type AndroidStageStyle = 'auto' | 'split' | 'fullscreen';
 
 export const ANDROID_STREAMING_SOURCES_STORAGE_KEY = 'android_streaming_selected_sources';
+export const ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY = 'android_streaming_menu_expanded';
+
+const readInitialStreamingMenuExpanded = (): boolean => {
+    const raw = readStoredString(ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY);
+    return raw === 'true';
+};
+
+const persistStreamingMenuExpanded = (expanded: boolean): void => {
+    setStoredString(ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY, expanded ? 'true' : 'false');
+};
 
 const readInitialSelectedStreamingSources = (): OnlineProviderId[] | null => {
     const raw = readStoredString(ANDROID_STREAMING_SOURCES_STORAGE_KEY);
@@ -60,6 +70,10 @@ interface AndroidUiState {
     activeTab: AndroidStreamingSubTab;
     /** `null` means user has not customized yet -> default to all registered streaming sources. */
     selectedStreamingSources: OnlineProviderId[] | null;
+    /** Persisted expand/collapse state for the Left Rail collapsible Streaming submenu. */
+    isStreamingMenuExpanded: boolean;
+    /** Transient open/close state for the phone portrait collapsible Streaming dropdown panel. */
+    isMobileStreamingMenuOpen: boolean;
     selectedCollection: ProviderCollection | null;
     stageStyle: AndroidStageStyle;
     useClassicGrid: boolean;
@@ -73,6 +87,10 @@ interface AndroidUiState {
     setActiveTab: (tab: AndroidStreamingSubTab) => void;
     setSelectedStreamingSources: (sources: OnlineProviderId[]) => void;
     toggleStreamingSource: (providerId: OnlineProviderId, availableIds: readonly OnlineProviderId[]) => void;
+    setStreamingMenuExpanded: (expanded: boolean) => void;
+    toggleStreamingMenuExpanded: () => void;
+    setMobileStreamingMenuOpen: (open: boolean) => void;
+    toggleMobileStreamingMenuOpen: () => void;
     setSelectedCollection: (collection: ProviderCollection | null) => void;
     setStageStyle: (style: AndroidStageStyle) => void;
     toggleStageStyle: (currentlySplit: boolean) => void;
@@ -89,6 +107,8 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     activeSection: 'streaming',
     activeTab: 'playlists',
     selectedStreamingSources: readInitialSelectedStreamingSources(),
+    isStreamingMenuExpanded: readInitialStreamingMenuExpanded(),
+    isMobileStreamingMenuOpen: false,
     selectedCollection: null,
     stageStyle: 'auto',
     useClassicGrid: false,
@@ -98,7 +118,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     isStylePickerOpen: false,
     isQualityPickerOpen: false,
     keepScreenOn: false,
-    setActiveSection: activeSection => set({ activeSection }),
+    setActiveSection: activeSection => set({ activeSection, isMobileStreamingMenuOpen: false }),
     setActiveTab: activeTab => set({ activeTab }),
     setSelectedStreamingSources: sources => {
         const deduped = Array.from(new Set(sources));
@@ -114,6 +134,17 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         persistSelectedStreamingSources(next);
         set({ selectedStreamingSources: next });
     },
+    setStreamingMenuExpanded: isStreamingMenuExpanded => {
+        persistStreamingMenuExpanded(isStreamingMenuExpanded);
+        set({ isStreamingMenuExpanded });
+    },
+    toggleStreamingMenuExpanded: () => {
+        const next = !get().isStreamingMenuExpanded;
+        persistStreamingMenuExpanded(next);
+        set({ isStreamingMenuExpanded: next });
+    },
+    setMobileStreamingMenuOpen: isMobileStreamingMenuOpen => set({ isMobileStreamingMenuOpen }),
+    toggleMobileStreamingMenuOpen: () => set(state => ({ isMobileStreamingMenuOpen: !state.isMobileStreamingMenuOpen })),
     setSelectedCollection: selectedCollection => set({ selectedCollection }),
     setStageStyle: stageStyle => set({ stageStyle }),
     toggleStageStyle: currentlySplit => set({
@@ -134,6 +165,10 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         const state = get();
         if (state.isCookieDialogOpen) {
             set({ isCookieDialogOpen: false, cookieDialogProviderId: null });
+            return true;
+        }
+        if (state.isMobileStreamingMenuOpen) {
+            set({ isMobileStreamingMenuOpen: false });
             return true;
         }
         if (state.isQualityPickerOpen) {

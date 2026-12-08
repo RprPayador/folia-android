@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -19,6 +20,8 @@ import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.netease.NeteaseBridge
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
+import top.izuna.foliamajor.android.source.DetectedVerificationLink
+import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 
 /**
  * Folia Android MainActivity:
@@ -47,6 +50,7 @@ class MainActivity : BridgeActivity() {
         AndroidSourceHttpProxy(AndroidSourceSecretStore.create(applicationContext))
     }
     private var notificationPermissionRequested = false
+    private var pendingVerificationLink: DetectedVerificationLink? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(FoliaAndroidPlugin::class.java)
@@ -55,6 +59,34 @@ class MainActivity : BridgeActivity() {
         configureEdgeToEdge()
         configureWebView()
         installBackHandler()
+        handleIncomingShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    private fun handleIncomingShareIntent(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_SEND) return
+        val mime = incoming.type?.lowercase().orEmpty()
+        if (!mime.startsWith("text/")) return
+        val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)
+            ?: incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        val detected = SourceWebViewLoginDialog.extractVerificationLink(sharedText) ?: return
+        val plugin = FoliaAndroidPlugin.activeInstance
+        if (plugin != null) {
+            plugin.handleIncomingVerificationLink(detected)
+        } else {
+            pendingVerificationLink = detected
+        }
+    }
+
+    internal fun consumePendingVerificationLink(): DetectedVerificationLink? {
+        val link = pendingVerificationLink
+        pendingVerificationLink = null
+        return link
     }
 
     @Suppress("DEPRECATION")
@@ -263,6 +295,15 @@ class MainActivity : BridgeActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && immersiveRequested) {
             applyImmersiveToWindow(true)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        SourceWebViewLoginDialog.activeDialog?.onHostResumed()
+        val pending = consumePendingVerificationLink()
+        if (pending != null) {
+            FoliaAndroidPlugin.activeInstance?.handleIncomingVerificationLink(pending)
         }
     }
 

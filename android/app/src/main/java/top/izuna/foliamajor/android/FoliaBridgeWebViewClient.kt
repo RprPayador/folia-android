@@ -27,6 +27,30 @@ class FoliaBridgeWebViewClient(
         const val NETEASE_API_PREFIX = "/__folia_source_api/netease"
         const val LYRIC_PROXY_PATH = "/api/lyric-proxy"
         const val SOURCE_MEDIA_PROXY_PATH = "/__folia_source_media"
+        const val SOURCE_API_MEDIA_PROXY_PATH = "/__folia_source_api/media"
+
+        internal fun buildMediaCorsHeaders(
+            ok: Boolean,
+            isPlaylist: Boolean,
+            contentLength: Long?,
+            contentRange: String?,
+            acceptRanges: String?,
+            cacheMaxAgeSeconds: Int = 86400,
+        ): Map<String, String> = LinkedHashMap<String, String>().apply {
+            put("Cache-Control", if (ok && !isPlaylist) "public, max-age=$cacheMaxAgeSeconds" else "no-store")
+            put("Access-Control-Allow-Origin", "https://localhost")
+            put("Access-Control-Allow-Credentials", "true")
+            put("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
+            if (contentLength != null && contentLength >= 0L) {
+                put("Content-Length", contentLength.toString())
+            }
+            if (!contentRange.isNullOrBlank()) {
+                put("Content-Range", contentRange)
+            }
+            if (!acceptRanges.isNullOrBlank()) {
+                put("Accept-Ranges", acceptRanges)
+            }
+        }
     }
 
     override fun onPageFinished(view: WebView, url: String) {
@@ -71,47 +95,71 @@ class FoliaBridgeWebViewClient(
         if (
             sourceHttpProxy != null &&
             (host == "localhost" || host == "127.0.0.1") &&
-            (path == LYRIC_PROXY_PATH || path == SOURCE_MEDIA_PROXY_PATH)
+            (path == LYRIC_PROXY_PATH || path == SOURCE_MEDIA_PROXY_PATH || path == SOURCE_API_MEDIA_PROXY_PATH)
         ) {
             if (request.method.equals("OPTIONS", ignoreCase = true)) {
                 val preflightHeaders = mapOf(
                     "Access-Control-Allow-Origin" to "https://localhost",
-                    "Access-Control-Allow-Methods" to "GET, OPTIONS",
+                    "Access-Control-Allow-Credentials" to "true",
+                    "Access-Control-Allow-Methods" to "GET, HEAD, OPTIONS",
                     "Access-Control-Allow-Headers" to "Range, Accept, Content-Type",
+                    "Access-Control-Expose-Headers" to "Content-Range, Content-Length, Accept-Ranges",
                     "Access-Control-Max-Age" to "3600",
                 )
                 return WebResourceResponse("text/plain", "utf-8", 204, "No Content", preflightHeaders, ByteArrayInputStream(ByteArray(0)))
             }
             val targetUrl = uri.getQueryParameter("url")?.trim().orEmpty()
-            val isMediaEndpoint = path == SOURCE_MEDIA_PROXY_PATH
+            val isMediaEndpoint = path == SOURCE_MEDIA_PROXY_PATH || path == SOURCE_API_MEDIA_PROXY_PATH
             val allowed = targetUrl.isNotEmpty() && if (isMediaEndpoint) {
                 sourceHttpProxy.registry.isMediaUrlAllowed(targetUrl)
             } else {
                 sourceHttpProxy.registry.isCoverUrlAllowed(targetUrl)
             }
             if (allowed) {
-                val rangeHeader = request.requestHeaders["Range"] ?: request.requestHeaders["range"]
-                val media = if (isMediaEndpoint) {
-                    sourceHttpProxy.fetchStreamMedia(targetUrl, rangeHeader)
-                } else {
-                    sourceHttpProxy.fetchCoverMedia(targetUrl)
-                }
-                val isPlaylist = media.contentType.contains("mpegurl", ignoreCase = true) ||
-                    targetUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
-                val headers = LinkedHashMap<String, String>().apply {
-                    put("Cache-Control", if (media.ok && !isPlaylist) "public, max-age=86400" else "no-store")
-                    put("Access-Control-Allow-Origin", "https://localhost")
-                    put("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
-                    if (!media.contentRange.isNullOrBlank()) {
-                        put("Content-Range", media.contentRange)
+                if (isMediaEndpoint) {
+                    val rangeHeader = request.requestHeaders["Range"] ?: request.requestHeaders["range"]
+                    val media = sourceHttpProxy.openStreamMedia(targetUrl, rangeHeader)
+                    val isPlaylist = media.contentType.contains("mpegurl", ignoreCase = true) ||
+                        targetUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+                    val headers = buildMediaCorsHeaders(
+                        ok = media.ok,
+                        isPlaylist = isPlaylist,
+                        contentLength = media.contentLength,
+                        contentRange = media.contentRange,
+                        acceptRanges = media.acceptRanges,
+                        cacheMaxAgeSeconds = 3600,
+                    )
+                    val reasonPhrase = when (media.status) {
+                        200 -> "OK"
+                        206 -> "Partial Content"
+                        403 -> "Forbidden"
+                        404 -> "Not Found"
+                        413 -> "Payload Too Large"
+                        416 -> "Range Not Satisfiable"
+                        502 -> "Bad Gateway"
+                        else -> "Response"
                     }
-                    if (!media.acceptRanges.isNullOrBlank()) {
-                        put("Accept-Ranges", media.acceptRanges)
-                    }
+                    return WebResourceResponse(
+                        media.contentType,
+                        if (isPlaylist) "utf-8" else null,
+                        media.status,
+                        reasonPhrase,
+                        headers,
+                        media.stream,
+                    )
                 }
-                val reasonPhrase = when (media.status) {
+
+                val cover = sourceHttpProxy.fetchCoverMedia(targetUrl)
+                val headers = buildMediaCorsHeaders(
+                    ok = cover.ok,
+                    isPlaylist = false,
+                    contentLength = cover.contentLength,
+                    contentRange = cover.contentRange,
+                    acceptRanges = cover.acceptRanges,
+                    cacheMaxAgeSeconds = 86400,
+                )
+                val reasonPhrase = when (cover.status) {
                     200 -> "OK"
-                    206 -> "Partial Content"
                     403 -> "Forbidden"
                     404 -> "Not Found"
                     413 -> "Payload Too Large"
@@ -119,12 +167,12 @@ class FoliaBridgeWebViewClient(
                     else -> "Response"
                 }
                 return WebResourceResponse(
-                    media.contentType,
-                    if (isPlaylist) "utf-8" else null,
-                    media.status,
+                    cover.contentType,
+                    null,
+                    cover.status,
                     reasonPhrase,
                     headers,
-                    ByteArrayInputStream(media.bytes),
+                    ByteArrayInputStream(cover.bytes),
                 )
             }
         }

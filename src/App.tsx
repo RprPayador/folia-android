@@ -91,7 +91,12 @@ import { createLibraryAccountSwitchCleanupPort } from './library/app/createLibra
 import { useAppWallToolsHost } from './components/app/wall-tools/useAppWallToolsHost';
 import { useRemoteQueueCommands } from './components/app/playback/bridges/useRemoteQueueCommands';
 import { useHlsPlaybackDecks } from './components/app/playback/bridges/useHlsPlaybackDecks';
-import { deckMatchesAudioSrc, getEffectiveDeckSource, isHlsAudioUrl } from './services/hlsAudioPlayback';
+import {
+    deckMatchesAudioSrc,
+    getEffectiveDeckSource,
+    isHlsAudioUrl,
+    resolveAndroidProgressiveAudioSrc,
+} from './services/hlsAudioPlayback';
 import { selectAccountSyncPending, useLibraryAccountProviders, useLibraryAccountSelector } from './library/core/account/useLibraryAccount';
 import { syncAccountData } from './components/login/syncAccountData';
 import { resolveActiveProviderSummary } from './library/core/account/accountRules';
@@ -2599,12 +2604,17 @@ export default function App() {
     // fires an event (its pause on the way out) never drives the HiFi song.
     const renderAudioDeck = (deck: AutomixDeckId, register: (element: HTMLAudioElement | null) => void) => {
         const rawDeckSrc = playbackRoute === 'hifi' ? undefined : automix.deckSrc(deck);
-        const nativeDeckSrc = rawDeckSrc && isHlsAudioUrl(rawDeckSrc) ? undefined : rawDeckSrc;
+        const isHls = Boolean(rawDeckSrc && isHlsAudioUrl(rawDeckSrc));
+        const nativeDeckSrc = !rawDeckSrc || isHls
+            ? undefined
+            : resolveAndroidProgressiveAudioSrc(rawDeckSrc);
+        const logicalProxySrc = !isHls && rawDeckSrc && nativeDeckSrc !== rawDeckSrc ? rawDeckSrc : undefined;
         return (
         <audio
             key={deck}
             ref={register}
             data-playback-deck={deck}
+            data-folia-proxy-src={logicalProxySrc}
             src={nativeDeckSrc}
             preload="auto"
             crossOrigin="anonymous"

@@ -10,7 +10,7 @@ import { clearCachedSongAudioDistrust, isCachedSongAudioDistrusted, isCacheableA
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../utils/appPlaybackGuards';
 import { isAndroidApp } from '../utils/androidRuntime';
 import { getSizedCoverUrl } from '../utils/coverUrl';
-import { isHlsAudioUrl } from './hlsAudioPlayback';
+import { isHlsAudioUrl, resolveAndroidProgressiveAudioSrc } from './hlsAudioPlayback';
 import { mayStoreSongAudio, whyPreviewClip } from './wholeSongCheck';
 
 // src/services/playedTrackCache.ts
@@ -88,7 +88,7 @@ export const cachePlayedTrackAssets = async (
         // download where it passes, though a copy is there.
         console.log('[Cache] Caching fully played song:', song.name);
         try {
-            const response = await fetch(src);
+            const response = await fetch(resolveAndroidProgressiveAudioSrc(src));
             // An error page is a body too: without this check it is stored as the track's audio.
             if (!response.ok) throw new Error(`Audio request failed with status ${response.status}`);
             const blob = await response.blob();

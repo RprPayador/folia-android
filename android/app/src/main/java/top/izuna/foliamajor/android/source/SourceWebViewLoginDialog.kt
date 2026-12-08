@@ -2,52 +2,173 @@ package top.izuna.foliamajor.android.source
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Dialog
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import java.net.URI
+import java.net.URLDecoder
+import java.util.Locale
+
+data class DetectedVerificationLink(
+    val sourceId: String,
+    val url: String,
+)
+
+enum class LoginUrlAction {
+    ALLOW_IN_WEBVIEW,
+    BLOCK_CUSTOM_SCHEME,
+    FALLBACK_HTTPS_URL,
+}
+
+data class LoginNavigationDecision(
+    val action: LoginUrlAction,
+    val fallbackUrl: String? = null,
+    val isOAuthHost: Boolean = false,
+)
+
+data class SourceExternalAppInfo(
+    val sourceId: String,
+    val displayName: String,
+    val packageName: String,
+    val loginUrl: String,
+)
 
 /**
- * Full-screen native Android modal dialog hosting a WebView for user-driven source login (e.g. Bandcamp).
- * The user completes credentials, 2FA, or any verification directly in the WebView.
- * Once the policy's required session cookie appears, it is saved directly to AndroidSourceSecretStore
- * (AES-256-GCM Keystore) and the dialog closes without ever exposing the raw cookie string to JS.
+ * Registry of official Android companion apps and external login URLs for bundled streaming sources.
+ */
+object SourceExternalAppRegistry {
+    private val entries = linkedMapOf(
+        "bandcamp" to SourceExternalAppInfo(
+            sourceId = "bandcamp",
+            displayName = "Bandcamp",
+            packageName = "com.bandcamp.android",
+            loginUrl = "https://bandcamp.com/login",
+        ),
+        "soundcloud" to SourceExternalAppInfo(
+            sourceId = "soundcloud",
+            displayName = "SoundCloud",
+            packageName = "com.soundcloud.android",
+            loginUrl = "https://soundcloud.com/signin",
+        ),
+    )
+
+    fun all(): List<SourceExternalAppInfo> = entries.values.toList()
+
+    fun get(sourceId: String): SourceExternalAppInfo? = entries[sourceId.trim().lowercase(Locale.US)]
+}
+
+/**
+ * Full-screen native Android modal dialog hosting a WebView for user-driven source login
+ * (e.g. Bandcamp email verification, SoundCloud Google/Apple OAuth popup).
+ *
+ * Key guarantees:
+ * - Multi-window OAuth popup support (`onCreateWindow` / `onCloseWindow`) with shared `CookieManager`
+ *   and clean mobile Chrome User-Agent (never sends `; wv)` which Google rejects with 403).
+ * - Custom scheme (`intent://`, `bandcamp://`, `soundcloud://`) interception to prevent blank error pages.
+ * - Inline native error / fallback guidance banner with one-tap external browser open.
+ * - Automatic CookieManager flush + re-check + clipboard verification link detection on Activity resume,
+ *   plus manual Paste Verification Link, Refresh/Check Login, and Android `ACTION_SEND` share delivery.
  */
 class SourceWebViewLoginDialog(
     private val activity: Activity,
     private val policy: SourceProxyPolicy,
     private val secretStore: AndroidSourceSecretStore,
+    private val initialUrl: String? = null,
+    private val clearExistingCookies: Boolean = initialUrl.isNullOrBlank(),
     private val onFinished: (authenticated: Boolean, cancelled: Boolean) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var dialog: Dialog? = null
+    private var webContainer: FrameLayout? = null
     private var webView: WebView? = null
+    private var popupWebView: WebView? = null
+    private var progressBar: ProgressBar? = null
+    private var backBtn: TextView? = null
+    private var hintBanner: LinearLayout? = null
+    private var hintTextView: TextView? = null
+    private var clipboardBanner: LinearLayout? = null
+    private var clipboardBannerText: TextView? = null
+    private var errorBanner: LinearLayout? = null
+    private var errorBannerText: TextView? = null
+
     private var settled = false
     private var pollRunnable: Runnable? = null
+    private var lastDetectedClipboardUrl: String? = null
+    private var lastOfferedClipboardUrl: String? = null
+    private var lastPausedAtMs: Long = 0L
+
+    val sourceId: String
+        get() = policy.sourceId
+
+    private val isZh: Boolean
+        get() = Locale.getDefault().language.lowercase(Locale.US).startsWith("zh")
+
+    private fun localized(zh: String, en: String): String = if (isZh) zh else en
 
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), activity.resources.displayMetrics).toInt()
 
+    private fun pillBackground(fillHex: String, strokeHex: String? = null, radiusDp: Int = 10): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(Color.parseColor(fillHex))
+            if (strokeHex != null) {
+                setStroke(dp(1), Color.parseColor(strokeHex))
+            }
+        }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun show() {
-        val dlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val dlg = object : Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
+            override fun onWindowFocusChanged(hasFocus: Boolean) {
+                super.onWindowFocusChanged(hasFocus)
+                if (hasFocus) {
+                    onHostResumed()
+                } else {
+                    lastPausedAtMs = System.currentTimeMillis()
+                }
+            }
+        }
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dlg.setCancelable(true)
+        dlg.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                handleBackAction()
+                true
+            } else {
+                false
+            }
+        }
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -62,43 +183,207 @@ class SourceWebViewLoginDialog(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.parseColor("#14141a"))
-            setPadding(dp(16), dp(12), dp(12), dp(12))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
         }
 
-        val titleView = TextView(activity).apply {
-            text = "${policy.displayName} Login"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTypeface(typeface, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        val back = TextView(activity).apply {
+            text = "←"
+            setTextColor(Color.parseColor("#e4e4e7"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            contentDescription = localized("返回上一步", "Back")
+            setOnClickListener { handleBackAction() }
         }
 
-        val reloadBtn = TextView(activity).apply {
-            text = "Reload"
-            setTextColor(Color.parseColor("#d4d4d8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            setOnClickListener { webView?.reload() }
+        val titleView = TextView(activity).apply {
+            text = localized("${policy.displayName} 登录", "${policy.displayName} Login")
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(4)
+                marginEnd = dp(6)
+            }
+        }
+
+        val refreshBtn = TextView(activity).apply {
+            text = localized("刷新检查", "Check")
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(typeface, Typeface.BOLD)
+            background = pillBackground("#27272a", "#3f3f46")
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setOnClickListener { handleManualRefreshAndCheck() }
+        }
+
+        val externalBtn = TextView(activity).apply {
+            text = localized("浏览器", "Browser")
+            setTextColor(Color.parseColor("#e4e4e7"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            background = pillBackground("#1f1f26", "#3f3f46")
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(6) }
+            setOnClickListener { openCurrentPageInExternalBrowser() }
         }
 
         val closeBtn = TextView(activity).apply {
-            text = "Close"
+            text = localized("关闭", "Close")
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setPadding(dp(10), dp(7), dp(8), dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(4) }
             setOnClickListener { finish(authenticated = false, cancelled = true) }
         }
 
+        toolbar.addView(back)
         toolbar.addView(titleView)
-        toolbar.addView(reloadBtn)
+        toolbar.addView(refreshBtn)
+        toolbar.addView(externalBtn)
         toolbar.addView(closeBtn)
 
-        val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+        // Compact auxiliary strip: paste verification link + brief Bandcamp/SoundCloud guidance.
+        val auxBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#111116"))
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        val pasteLinkBtn = TextView(activity).apply {
+            text = localized("粘贴验证链接", "Paste Verify Link")
+            setTextColor(Color.parseColor("#93c5fd"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(typeface, Typeface.BOLD)
+            background = pillBackground("#172554", "#1d4ed8")
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { handlePasteVerificationLinkClick() }
+        }
+
+        val hintText = TextView(activity).apply {
+            text = buildGuidanceHint(policy.sourceId)
+            setTextColor(Color.parseColor("#a1a1aa"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(10)
+            }
+        }
+
+        auxBar.addView(pasteLinkBtn)
+        auxBar.addView(hintText)
+
+        // One-tap clipboard detected verification link banner (hidden until detected).
+        val clipBanner = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#0c2b22"))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val clipText = TextView(activity).apply {
+            text = localized("检测到验证链接，点此在软件内打开完成登录", "Verification link detected — tap to open in app")
+            setTextColor(Color.parseColor("#a7f3d0"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTypeface(typeface, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val clipOpenBtn = TextView(activity).apply {
+            text = localized("立即打开", "Open")
+            setTextColor(Color.parseColor("#052e16"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(typeface, Typeface.BOLD)
+            background = pillBackground("#34d399", null, 8)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(8) }
+        }
+        val openDetectedLink = View.OnClickListener {
+            val detected = lastDetectedClipboardUrl
+            clipBanner.visibility = View.GONE
+            if (!detected.isNullOrBlank()) {
+                loadVerificationUrl(detected)
+            }
+        }
+        clipBanner.setOnClickListener(openDetectedLink)
+        clipOpenBtn.setOnClickListener(openDetectedLink)
+        clipBanner.addView(clipText)
+        clipBanner.addView(clipOpenBtn)
+
+        // Inline load/OAuth error guidance banner (never leave a blank white screen).
+        val errBanner = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#3b1d0c"))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val errText = TextView(activity).apply {
+            setTextColor(Color.parseColor("#fde68a"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val errActions = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        val errBrowserBtn = TextView(activity).apply {
+            text = localized("在外部浏览器打开", "Open in External Browser")
+            setTextColor(Color.parseColor("#18181b"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(typeface, Typeface.BOLD)
+            background = pillBackground("#fbbf24", null, 8)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { openCurrentPageInExternalBrowser() }
+        }
+        val errRetryBtn = TextView(activity).apply {
+            text = localized("重试页面", "Reload")
+            setTextColor(Color.parseColor("#fef3c7"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            background = pillBackground("#5c2d13", "#d97706", 8)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(8) }
+            setOnClickListener {
+                errBanner.visibility = View.GONE
+                val active = popupWebView ?: webView
+                active?.reload()
+            }
+        }
+        errActions.addView(errBrowserBtn)
+        errActions.addView(errRetryBtn)
+        errBanner.addView(errText)
+        errBanner.addView(errActions)
+
+        val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
             visibility = View.GONE
@@ -108,60 +393,43 @@ class SourceWebViewLoginDialog(
             )
         }
 
-        val wv = WebView(activity).apply {
+        val container = FrameLayout(activity).apply {
+            setBackgroundColor(Color.parseColor("#09090b"))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
                 1f,
             )
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                javaScriptCanOpenWindowsAutomatically = true
-                setSupportMultipleWindows(false)
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                userAgentString = SourceProxyRegistry.DEFAULT_USER_AGENT
-                useWideViewPort = true
-                loadWithOverviewMode = true
-            }
         }
 
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(wv, true)
-        clearPolicyCookies(policy)
+        val wv = createConfiguredWebView(isPopup = false)
+        container.addView(
+            wv,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
 
-        wv.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                progressBar.progress = newProgress
-                progressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
-            }
-        }
-
-        wv.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val targetUrl = request?.url?.toString().orEmpty()
-                val scheme = request?.url?.scheme?.lowercase().orEmpty()
-                if (scheme != "https" && scheme != "http") {
-                    return true
-                }
-                checkCookiesAndMaybeFinish(targetUrl)
-                return false
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                checkCookiesAndMaybeFinish(url.orEmpty())
-            }
+        if (clearExistingCookies) {
+            clearPolicyCookies(policy)
         }
 
         root.addView(toolbar)
-        root.addView(progressBar)
-        root.addView(wv)
+        root.addView(auxBar)
+        root.addView(clipBanner)
+        root.addView(errBanner)
+        root.addView(progress)
+        root.addView(container)
+
         dlg.setContentView(root)
         dlg.setOnCancelListener { finish(authenticated = false, cancelled = true) }
         dlg.setOnDismissListener {
+            if (activeDialog === this) {
+                activeDialog = null
+            }
             stopPolling()
+            destroyPopupWebView()
             destroyWebView()
             if (!settled) {
                 settled = true
@@ -170,10 +438,364 @@ class SourceWebViewLoginDialog(
         }
 
         dialog = dlg
+        webContainer = container
         webView = wv
+        progressBar = progress
+        backBtn = back
+        hintBanner = auxBar
+        hintTextView = hintText
+        clipboardBanner = clipBanner
+        clipboardBannerText = clipText
+        errorBanner = errBanner
+        errorBannerText = errText
+        activeDialog = this
+
+        val startUrl = initialUrl?.takeIf { isVerificationUrlForSource(policy.sourceId, it) } ?: policy.loginUrl
         dlg.show()
-        wv.loadUrl(policy.loginUrl)
+        wv.loadUrl(startUrl)
         startPolling()
+        inspectClipboardForVerificationLink()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createConfiguredWebView(isPopup: Boolean): WebView {
+        val wv = WebView(activity)
+        wv.setBackgroundColor(Color.WHITE)
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            @Suppress("DEPRECATION")
+            databaseEnabled = true
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = sanitizeLoginUserAgent(userAgentString)
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
+
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(wv, true)
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                progressBar?.progress = newProgress
+                progressBar?.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?,
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                // Replace any stale popup before mounting the new OAuth child WebView.
+                destroyPopupWebView()
+                val child = createConfiguredWebView(isPopup = true)
+                popupWebView = child
+                webContainer?.addView(
+                    child,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+                child.bringToFront()
+                child.requestFocus()
+                transport.webView = child
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                if (window === popupWebView || isPopup) {
+                    destroyPopupWebView()
+                    webView?.requestFocus()
+                    checkCookiesAndMaybeFinish(webView?.url.orEmpty())
+                }
+            }
+        }
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val targetUrl = request?.url?.toString().orEmpty()
+                val decision = classifyLoginNavigationUrl(targetUrl, policy)
+                return when (decision.action) {
+                    LoginUrlAction.ALLOW_IN_WEBVIEW -> {
+                        checkCookiesAndMaybeFinish(targetUrl)
+                        false
+                    }
+                    LoginUrlAction.FALLBACK_HTTPS_URL -> {
+                        val fallback = decision.fallbackUrl
+                        if (!fallback.isNullOrBlank()) {
+                            view?.loadUrl(fallback)
+                        }
+                        true
+                    }
+                    LoginUrlAction.BLOCK_CUSTOM_SCHEME -> {
+                        // Intercept intent:// or custom app schemes so WebView never flashes ERR_UNKNOWN_URL_SCHEME.
+                        true
+                    }
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                val safeUrl = url.orEmpty()
+                if (safeUrl.startsWith("https://")) {
+                    updateContextualGuidance(safeUrl)
+                }
+                checkCookiesAndMaybeFinish(safeUrl)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame != true) return
+                val failingUrl = request.url?.toString().orEmpty()
+                val desc = error?.description?.toString().orEmpty()
+                showInlineErrorBanner(
+                    if (isGoogleOAuthUrl(failingUrl)) {
+                        localized(
+                            "Google 登录页在内置网页中加载受限（$desc）。可改用邮箱密码登录，或点击下方「在外部浏览器打开」。",
+                            "Google sign-in could not load in the embedded WebView ($desc). Use email/password login or open in your external browser.",
+                        )
+                    } else {
+                        localized(
+                            "登录页面加载失败（$desc）。请点「重试页面」，或切换到外部浏览器完成登录。",
+                            "Login page failed to load ($desc). Tap Reload or continue in your external browser.",
+                        )
+                    },
+                )
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?,
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                if (request?.isForMainFrame != true) return
+                val status = errorResponse?.statusCode ?: return
+                val failingUrl = request.url?.toString().orEmpty()
+                if (status == 403 && isGoogleOAuthUrl(failingUrl)) {
+                    showInlineErrorBanner(
+                        localized(
+                            "Google 拒绝了内置 WebView 的 OAuth 登录（403）。请返回改用邮箱密码登录，或点击「在外部浏览器打开」。",
+                            "Google rejected embedded WebView OAuth (HTTP 403). Go back to sign in with email/password, or open in your external browser.",
+                        ),
+                    )
+                }
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                if (view === popupWebView) {
+                    destroyPopupWebView()
+                    showInlineErrorBanner(
+                        localized(
+                            "第三方登录弹窗已异常关闭，请重试或改用邮箱密码 / 外部浏览器登录。",
+                            "The OAuth popup closed unexpectedly. Please retry, use email/password, or open in your external browser.",
+                        ),
+                    )
+                    return true
+                }
+                return false
+            }
+        }
+
+        return wv
+    }
+
+    private fun buildGuidanceHint(sourceId: String): String = when (sourceId.lowercase(Locale.US)) {
+        "bandcamp" -> localized(
+            "收到邮箱验证时，请复制验证链接点左侧「粘贴验证链接」在软件内打开，或把链接分享给 Folia。",
+            "For email verification, copy the email link and tap Paste Verify Link (or share it to Folia).",
+        )
+        "soundcloud" -> localized(
+            "若 Google 登录受限，可改用邮箱密码登录，或点右上角「浏览器」打开外部登录页。",
+            "If Google sign-in is restricted, use email/password or tap Browser above.",
+        )
+        else -> localized(
+            "登录成功后将自动保存凭证；如遇验证邮件可粘贴验证链接直接打开。",
+            "Credentials save automatically once signed in; paste verification links if needed.",
+        )
+    }
+
+    private fun updateContextualGuidance(url: String) {
+        if (isVerificationStepUrl(policy.sourceId, url)) {
+            hintTextView?.text = localized(
+                "请复制邮件里的验证链接点「粘贴验证链接」打开，或在外部点完后点右上角「刷新检查」。",
+                "Copy the email verification link and tap Paste Verify Link, or tap Check after verifying.",
+            )
+            hintTextView?.setTextColor(Color.parseColor("#fde68a"))
+        } else {
+            hintTextView?.text = buildGuidanceHint(policy.sourceId)
+            hintTextView?.setTextColor(Color.parseColor("#a1a1aa"))
+        }
+    }
+
+    private fun showInlineErrorBanner(message: String) {
+        mainHandler.post {
+            if (settled) return@post
+            errorBannerText?.text = message
+            errorBanner?.visibility = View.VISIBLE
+        }
+    }
+
+    /** Called by MainActivity.onResume / dialog focus regain after returning from Mail or external browser. */
+    fun onHostResumed() {
+        mainHandler.post {
+            if (settled) return@post
+            try {
+                CookieManager.getInstance().flush()
+            } catch (_: Exception) {
+                // Best-effort cookie flush.
+            }
+            val currentUrl = popupWebView?.url ?: webView?.url.orEmpty()
+            checkCookiesAndMaybeFinish(currentUrl)
+            if (settled) return@post
+
+            inspectClipboardForVerificationLink()
+
+            val elapsedMs = if (lastPausedAtMs > 0L) System.currentTimeMillis() - lastPausedAtMs else 0L
+            if (shouldReloadOnResume(policy.sourceId, currentUrl, elapsedMs)) {
+                (popupWebView ?: webView)?.reload()
+            }
+        }
+    }
+
+    /** Loads a validated verification URL directly inside the active WebView so cookies land inside Folia. */
+    fun loadVerificationUrl(rawUrl: String): Boolean {
+        val clean = rawUrl.trim()
+        if (!isVerificationUrlForSource(policy.sourceId, clean)) return false
+        mainHandler.post {
+            if (settled) return@post
+            errorBanner?.visibility = View.GONE
+            clipboardBanner?.visibility = View.GONE
+            destroyPopupWebView()
+            webView?.loadUrl(clean)
+        }
+        return true
+    }
+
+    private fun handleBackAction() {
+        val popup = popupWebView
+        if (popup != null) {
+            if (popup.canGoBack()) {
+                popup.goBack()
+            } else {
+                destroyPopupWebView()
+                webView?.requestFocus()
+                checkCookiesAndMaybeFinish(webView?.url.orEmpty())
+            }
+            return
+        }
+        val main = webView
+        if (main != null && main.canGoBack()) {
+            main.goBack()
+        } else {
+            finish(authenticated = false, cancelled = true)
+        }
+    }
+
+    private fun handleManualRefreshAndCheck() {
+        errorBanner?.visibility = View.GONE
+        try {
+            CookieManager.getInstance().flush()
+        } catch (_: Exception) {
+            // Best-effort flush before checking cookies.
+        }
+        val active = popupWebView ?: webView
+        checkCookiesAndMaybeFinish(active?.url.orEmpty())
+        if (!settled) {
+            active?.reload()
+        }
+    }
+
+    private fun openCurrentPageInExternalBrowser() {
+        val candidate = (popupWebView?.url ?: webView?.url)?.takeIf { it.startsWith("https://") }
+            ?: policy.loginUrl
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(candidate)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+        } catch (_: Exception) {
+            showInlineErrorBanner(
+                localized("无法拉起系统浏览器，请检查设备默认浏览器设置。", "Could not open the system browser."),
+            )
+        }
+    }
+
+    private fun inspectClipboardForVerificationLink() {
+        val clipText = readClipboardText() ?: return
+        val detected = extractVerificationLink(clipText, preferredSourceId = policy.sourceId) ?: return
+        if (detected.sourceId != policy.sourceId) return
+        if (detected.url == lastOfferedClipboardUrl) return
+        lastDetectedClipboardUrl = detected.url
+        lastOfferedClipboardUrl = detected.url
+        clipboardBannerText?.text = localized(
+            "检测到 ${policy.displayName} 验证链接，点此在软件内打开完成登录",
+            "${policy.displayName} verification link detected — tap to open in app",
+        )
+        clipboardBanner?.visibility = View.VISIBLE
+    }
+
+    private fun readClipboardText(): String? {
+        return try {
+            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+            if (!cm.hasPrimaryClip()) return null
+            val clip = cm.primaryClip ?: return null
+            if (clip.itemCount <= 0) return null
+            clip.getItemAt(0)?.coerceToText(activity)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun handlePasteVerificationLinkClick() {
+        val clipText = readClipboardText()
+        val detected = extractVerificationLink(clipText, preferredSourceId = policy.sourceId)
+        if (detected != null && detected.sourceId == policy.sourceId) {
+            loadVerificationUrl(detected.url)
+            return
+        }
+
+        // Fallback modal input if clipboard is empty, Android restricted background read, or user wants to paste manually.
+        val input = EditText(activity).apply {
+            hint = "https://${if (policy.sourceId == "bandcamp") "bandcamp.com" else "soundcloud.com"}/..."
+            setSingleLine(true)
+            setText(clipText.orEmpty())
+        }
+        AlertDialog.Builder(activity)
+            .setTitle(localized("粘贴 ${policy.displayName} 验证链接", "Paste ${policy.displayName} Verification Link"))
+            .setMessage(
+                localized(
+                    "粘贴邮件中的 ${policy.displayName} 登录验证链接，Folia 将在内置网页直接打开并自动完成登录。",
+                    "Paste the ${policy.displayName} email verification URL to open it directly inside Folia.",
+                ),
+            )
+            .setView(input)
+            .setNegativeButton(localized("取消", "Cancel"), null)
+            .setPositiveButton(localized("打开验证", "Open Link")) { _, _ ->
+                val pasted = extractVerificationLink(input.text?.toString(), preferredSourceId = policy.sourceId)
+                if (pasted != null && pasted.sourceId == policy.sourceId) {
+                    loadVerificationUrl(pasted.url)
+                } else {
+                    showInlineErrorBanner(
+                        localized(
+                            "未识别到有效的 ${policy.displayName} HTTPS 验证链接，请确认完整复制邮件中的链接。",
+                            "Could not recognize a valid ${policy.displayName} HTTPS verification URL.",
+                        ),
+                    )
+                }
+            }
+            .show()
     }
 
     private fun startPolling() {
@@ -181,7 +803,7 @@ class SourceWebViewLoginDialog(
         val task = object : Runnable {
             override fun run() {
                 if (settled) return
-                checkCookiesAndMaybeFinish(webView?.url.orEmpty())
+                checkCookiesAndMaybeFinish(popupWebView?.url ?: webView?.url.orEmpty())
                 if (!settled) {
                     mainHandler.postDelayed(this, 650L)
                 }
@@ -219,7 +841,11 @@ class SourceWebViewLoginDialog(
     private fun finish(authenticated: Boolean, cancelled: Boolean) {
         if (settled) return
         settled = true
+        if (activeDialog === this) {
+            activeDialog = null
+        }
         stopPolling()
+        destroyPopupWebView()
         destroyWebView()
         try {
             dialog?.dismiss()
@@ -228,6 +854,20 @@ class SourceWebViewLoginDialog(
         }
         dialog = null
         onFinished(authenticated, cancelled)
+    }
+
+    private fun destroyPopupWebView() {
+        val popup = popupWebView ?: return
+        popupWebView = null
+        try {
+            popup.stopLoading()
+            popup.webViewClient = WebViewClient()
+            popup.webChromeClient = null
+            (popup.parent as? ViewGroup)?.removeView(popup)
+            popup.destroy()
+        } catch (_: Exception) {
+            // Ignore popup teardown errors.
+        }
     }
 
     private fun destroyWebView() {
@@ -245,6 +885,237 @@ class SourceWebViewLoginDialog(
     }
 
     companion object {
+        @Volatile
+        var activeDialog: SourceWebViewLoginDialog? = null
+            private set
+
+        private val URL_EXTRACT_REGEX = Regex("https://[^\\s<>\"'\\)\\]]+", RegexOption.IGNORE_CASE)
+        private val GOOGLE_DOMAIN_REGEX = Regex("^(?:[a-z0-9-]+\\.)?google(?:\\.[a-z]{2,3}){1,2}$", RegexOption.IGNORE_CASE)
+        private val OAUTH_EXACT_HOSTS = setOf(
+            "accounts.google.com",
+            "accounts.youtube.com",
+            "appleid.apple.com",
+            "idmsa.apple.com",
+            "challenges.cloudflare.com",
+        )
+        private val OAUTH_HOST_SUFFIXES = setOf(
+            ".google.com",
+            ".gstatic.com",
+            ".googleusercontent.com",
+            ".googleapis.com",
+            ".apple.com",
+            ".icloud.com",
+            ".facebook.com",
+            ".fbcdn.net",
+            ".cloudflare.com",
+            ".hcaptcha.com",
+            ".recaptcha.net",
+            ".arkoselabs.com",
+            ".funcaptcha.com",
+            ".cloudfront.net",
+        )
+
+        /**
+         * Strips Android WebView markers (`; wv`, `Version/x.y`) that Google OAuth rejects with
+         * `403 disallowed_useragent`, falling back to a clean mobile Chrome User-Agent.
+         */
+        fun sanitizeLoginUserAgent(rawUa: String?): String {
+            val trimmed = rawUa?.trim().orEmpty()
+            if (trimmed.isEmpty()) return SourceProxyRegistry.DEFAULT_USER_AGENT
+            val cleaned = trimmed
+                .replace(Regex(";\\s*wv(?=\\))", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\bwv\\b", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s*Version/\\d+(?:\\.\\d+)*", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+            if (cleaned.isEmpty() || !cleaned.contains("Chrome/", ignoreCase = true)) {
+                return SourceProxyRegistry.DEFAULT_USER_AGENT
+            }
+            return cleaned
+        }
+
+        /** True when `host` belongs to a trusted third-party OAuth / CAPTCHA / SSO domain used during sign-in. */
+        fun isAllowedOAuthHost(rawHost: String?): Boolean {
+            val host = rawHost?.trim()?.lowercase(Locale.US).orEmpty()
+            if (host.isEmpty()) return false
+            if (OAUTH_EXACT_HOSTS.contains(host)) return true
+            if (OAUTH_HOST_SUFFIXES.any { suffix -> host.endsWith(suffix) }) return true
+            return GOOGLE_DOMAIN_REGEX.matches(host)
+        }
+
+        /** True when `rawUrl` points to a Google OAuth endpoint. */
+        fun isGoogleOAuthUrl(rawUrl: String?): Boolean {
+            val uri = try {
+                URI(rawUrl?.trim().orEmpty())
+            } catch (_: Exception) {
+                return false
+            }
+            val host = uri.host?.lowercase(Locale.US).orEmpty()
+            return host == "accounts.google.com" || GOOGLE_DOMAIN_REGEX.matches(host)
+        }
+
+        /**
+         * Classifies a WebView navigation request during source login:
+         * - Allows source policy hosts and OAuth/CAPTCHA hosts inside the WebView.
+         * - Extracts HTTPS `browser_fallback_url` from Android `intent://` links when whitelisted.
+         * - Blocks custom app schemes (`intent://`, `bandcamp://`, `soundcloud://`, `market://`, etc.)
+         *   so WebView never renders `ERR_UNKNOWN_URL_SCHEME` white screens.
+         */
+        fun classifyLoginNavigationUrl(rawUrl: String?, policy: SourceProxyPolicy): LoginNavigationDecision {
+            val url = rawUrl?.trim().orEmpty()
+            if (url.isEmpty()) return LoginNavigationDecision(LoginUrlAction.BLOCK_CUSTOM_SCHEME)
+            if (url.equals("about:blank", ignoreCase = true)) {
+                return LoginNavigationDecision(LoginUrlAction.ALLOW_IN_WEBVIEW)
+            }
+            if (url.startsWith("intent://", ignoreCase = true)) {
+                val fallback = extractIntentBrowserFallbackUrl(url)
+                if (fallback != null && isAllowedLoginHttpUrl(fallback, policy)) {
+                    return LoginNavigationDecision(
+                        action = LoginUrlAction.FALLBACK_HTTPS_URL,
+                        fallbackUrl = fallback,
+                        isOAuthHost = isAllowedOAuthHost(tryParseHost(fallback)),
+                    )
+                }
+                return LoginNavigationDecision(LoginUrlAction.BLOCK_CUSTOM_SCHEME)
+            }
+            val uri = try {
+                URI(url)
+            } catch (_: Exception) {
+                return LoginNavigationDecision(LoginUrlAction.BLOCK_CUSTOM_SCHEME)
+            }
+            val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+            if (scheme != "https" && scheme != "http") {
+                return LoginNavigationDecision(LoginUrlAction.BLOCK_CUSTOM_SCHEME)
+            }
+            val host = uri.host?.lowercase(Locale.US).orEmpty()
+            val oauth = isAllowedOAuthHost(host)
+            if (policy.isHostAllowed(host) || oauth) {
+                return LoginNavigationDecision(
+                    action = LoginUrlAction.ALLOW_IN_WEBVIEW,
+                    isOAuthHost = oauth,
+                )
+            }
+            return LoginNavigationDecision(LoginUrlAction.BLOCK_CUSTOM_SCHEME)
+        }
+
+        private fun tryParseHost(rawUrl: String): String? = try {
+            URI(rawUrl).host
+        } catch (_: Exception) {
+            null
+        }
+
+        private fun isAllowedLoginHttpUrl(rawUrl: String, policy: SourceProxyPolicy): Boolean {
+            val uri = try {
+                URI(rawUrl)
+            } catch (_: Exception) {
+                return false
+            }
+            val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+            if (scheme != "https") return false
+            val host = uri.host?.lowercase(Locale.US).orEmpty()
+            return policy.isHostAllowed(host) || isAllowedOAuthHost(host)
+        }
+
+        internal fun extractIntentBrowserFallbackUrl(intentUrl: String): String? {
+            val match = Regex("(?:^|;)S\\.browser_fallback_url=([^;]+)", RegexOption.IGNORE_CASE).find(intentUrl)
+                ?: return null
+            return try {
+                val decoded = URLDecoder.decode(match.groupValues[1], "UTF-8").trim()
+                decoded.takeIf { it.startsWith("https://", ignoreCase = true) }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /**
+         * Validates that `rawUrl` is an HTTPS verification/login link strictly belonging to `sourceId`'s
+         * authenticated domain (e.g. `bandcamp.com` / `*.bandcamp.com`, or `soundcloud.com` / `*.soundcloud.com`).
+         */
+        fun isVerificationUrlForSource(
+            sourceId: String,
+            rawUrl: String?,
+            registry: SourceProxyRegistry = SourceProxyRegistry(),
+        ): Boolean {
+            val policy = registry.get(sourceId) ?: return false
+            val uri = registry.parseHttpsUri(rawUrl.orEmpty()) ?: return false
+            val host = uri.host?.lowercase(Locale.US).orEmpty()
+            return policy.shouldAttachCookie(host)
+        }
+
+        /**
+         * Scans shared text or clipboard text for a whitelisted Bandcamp/SoundCloud HTTPS verification URL.
+         */
+        fun extractVerificationLink(
+            rawText: String?,
+            preferredSourceId: String? = null,
+            registry: SourceProxyRegistry = SourceProxyRegistry(),
+        ): DetectedVerificationLink? {
+            val text = rawText?.trim().orEmpty()
+            if (text.isEmpty()) return null
+            val candidateOrder = buildList {
+                val pref = preferredSourceId?.trim()?.lowercase(Locale.US)
+                if (!pref.isNullOrEmpty()) add(pref)
+                for (known in listOf("bandcamp", "soundcloud")) {
+                    if (known != pref) add(known)
+                }
+            }
+            val matches = URL_EXTRACT_REGEX.findAll(text).map {
+                it.value.trimEnd('.', ',', ';', ')', ']', '>', '"', '\'')
+            }.toList()
+            for (url in matches) {
+                for (sourceId in candidateOrder) {
+                    if (isVerificationUrlForSource(sourceId, url, registry)) {
+                        return DetectedVerificationLink(sourceId = sourceId, url = url)
+                    }
+                }
+            }
+            return null
+        }
+
+        /** True when `url` is an email-verification / 2FA challenge step where returning from Mail should probe. */
+        fun isVerificationStepUrl(sourceId: String, rawUrl: String?): Boolean {
+            val lower = rawUrl?.trim()?.lowercase(Locale.US).orEmpty()
+            if (lower.isEmpty()) return false
+            val keywords = listOf(
+                "verify",
+                "two_factor",
+                "2fa",
+                "email_code",
+                "check_email",
+                "challenge",
+                "confirm",
+                "magic",
+            )
+            if (keywords.any { lower.contains(it) }) return true
+            return sourceId.equals("bandcamp", ignoreCase = true) && lower.contains("/login")
+        }
+
+        /**
+         * Decides whether returning to the dialog from background should trigger a gentle WebView reload
+         * after CookieManager flush/re-check. Avoids wiping an active login form during brief password-manager switches.
+         */
+        fun shouldReloadOnResume(sourceId: String, currentUrl: String?, elapsedBackgroundMs: Long): Boolean {
+            if (elapsedBackgroundMs < 1500L) return false
+            val lower = currentUrl?.trim()?.lowercase(Locale.US).orEmpty()
+            if (lower.isEmpty()) return false
+            val explicitVerifyKeywords = listOf(
+                "verify",
+                "two_factor",
+                "2fa",
+                "email_code",
+                "check_email",
+                "challenge",
+                "confirm",
+                "magic",
+            )
+            if (explicitVerifyKeywords.any { lower.contains(it) }) return true
+            // Bandcamp email verification often keeps the URL at /login?from=... after submitting credentials;
+            // only auto-reload if the user spent >= 4s away (e.g. opened Mail app).
+            return sourceId.equals("bandcamp", ignoreCase = true) &&
+                lower.contains("bandcamp.com/login") &&
+                elapsedBackgroundMs >= 4000L
+        }
+
         /** Validates that a WebView CookieManager header contains a real, non-placeholder required session cookie. */
         fun isCapturedAuthCookieValid(rawCookie: String?, requiredCookieName: String): Boolean {
             val token = AndroidSourceHttpProxy.extractCookieValue(rawCookie, requiredCookieName) ?: return false

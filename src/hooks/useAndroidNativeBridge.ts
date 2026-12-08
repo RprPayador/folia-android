@@ -123,12 +123,13 @@ export const useAndroidNativeBridge = ({
     const isStylePickerOpen = useAndroidUiStore(state => state.isStylePickerOpen);
     const isQualityPickerOpen = useAndroidUiStore(state => state.isQualityPickerOpen);
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
+    const isMobileStreamingMenuOpen = useAndroidUiStore(state => state.isMobileStreamingMenuOpen);
     const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
     const preventDisplaySleepDuringPlayback = useDesktopSettingsStore(state => state.preventDisplaySleepDuringPlayback);
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
     const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCookieDialogOpen
-        || isLoginWindowOpen || isSettingsModalOpen;
+        || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen;
     const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen });
     // The last state asked of the native shell, not the last state it reported: a report can be stale
     // (an event from before a request that is still in flight), and trusting one would drop the next

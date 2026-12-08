@@ -4,6 +4,10 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayInputStream
+import java.io.Closeable
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -93,8 +97,8 @@ class SourceProxyRegistry(
                 cookieHostSuffixes = setOf(".bandcamp.com"),
                 coverHosts = emptySet(),
                 coverHostSuffixes = setOf(".bcbits.com"),
-                mediaHosts = emptySet(),
-                mediaHostSuffixes = setOf(".bcbits.com"),
+                mediaHosts = setOf("bandcamp.com"),
+                mediaHostSuffixes = setOf(".bcbits.com", ".bandcamp.com"),
                 loginUrl = "https://bandcamp.com/login",
                 loginCookieDomain = "https://bandcamp.com",
                 requiredCookieName = "identity",
@@ -191,9 +195,42 @@ data class SourceBinaryResponse(
     val status: Int,
     val contentType: String,
     val bytes: ByteArray,
+    val contentLength: Long? = null,
     val contentRange: String? = null,
     val acceptRanges: String? = null,
 )
+
+data class SourceStreamResponse(
+    val ok: Boolean,
+    val status: Int,
+    val contentType: String,
+    val stream: InputStream,
+    val contentLength: Long? = null,
+    val contentRange: String? = null,
+    val acceptRanges: String? = null,
+)
+
+private class ClosingInputStream(
+    delegate: InputStream,
+    private val resource: Closeable,
+) : FilterInputStream(delegate) {
+    @Volatile
+    private var closed = false
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        try {
+            super.close()
+        } finally {
+            try {
+                resource.close()
+            } catch (_: Exception) {
+                // Best-effort OkHttp response close.
+            }
+        }
+    }
+}
 
 /**
  * Generic OkHttp proxy for Android streaming sources.
@@ -507,8 +544,9 @@ class AndroidSourceHttpProxy(
     }
 
     /**
-     * Fetches whitelisted streaming media (HLS .m3u8 manifests, audio segments, progressive streams, or cover artwork)
-     * without auth cookies for same-origin CORS-safe WebView playback and Web Audio analysis.
+     * Fetches whitelisted streaming media into a bounded byte array (used for small manifests/tests).
+     * For progressive audio playback inside WebView, prefer [openStreamMedia] so audio streams directly
+     * without buffering the entire file in RAM.
      */
     fun fetchStreamMedia(rawUrl: String, rangeHeader: String? = null): SourceBinaryResponse {
         val uri = registry.parseHttpsUri(rawUrl)
@@ -516,16 +554,138 @@ class AndroidSourceHttpProxy(
         if (!registry.isMediaUrlAllowed(rawUrl)) {
             return SourceBinaryResponse(false, 403, "text/plain", ByteArray(0))
         }
+        val defaultType = inferMediaContentType(uri)
+        return fetchBinaryResource(uri, acceptHeader = "*/*", rangeHeader = rangeHeader, defaultContentType = defaultType)
+    }
+
+    /**
+     * Opens a true streaming binary response for whitelisted audio/HLS/cover media without buffering
+     * the full body in memory. Follows allowed HTTPS redirects, forwards Range headers for 206 seeking,
+     * attaches source-appropriate Referer, and normalizes audio MIME types (e.g. Bandcamp mp3-128).
+     */
+    fun openStreamMedia(rawUrl: String, rangeHeader: String? = null): SourceStreamResponse {
+        val initialUri = registry.parseHttpsUri(rawUrl)
+            ?: return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
+        if (!registry.isMediaUrlAllowed(rawUrl)) {
+            return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
+        }
+        val streamClient = baseClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
+        var currentUri = initialUri
+        return try {
+            var hops = 0
+            while (hops <= MAX_REDIRECTS) {
+                val reqBuilder = buildMediaRequestBuilder(currentUri, acceptHeader = "*/*", rangeHeader = rangeHeader)
+                val res = streamClient.newCall(reqBuilder.build()).execute()
+                if (res.code in setOf(301, 302, 303, 307, 308)) {
+                    val location = res.header("Location")?.trim()
+                    res.close()
+                    if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
+                        val resolved = try {
+                            currentUri.resolve(location)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (resolved == null || !registry.isMediaUrlAllowed(resolved.toString())) {
+                            return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
+                        }
+                        currentUri = resolved
+                        hops += 1
+                        continue
+                    }
+                    return SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
+                }
+
+                val defaultType = inferMediaContentType(currentUri)
+                val contentType = resolveMediaContentType(res.header("Content-Type"), defaultType)
+                val headerLength = res.header("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it >= 0L }
+                val body = res.body
+                val contentLength = headerLength ?: body?.contentLength()?.takeIf { it >= 0L }
+                val acceptRanges = res.header("Accept-Ranges")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: if (res.code == 206) "bytes" else null
+                val stream: InputStream = if (body != null) {
+                    ClosingInputStream(body.byteStream(), res)
+                } else {
+                    res.close()
+                    ByteArrayInputStream(ByteArray(0))
+                }
+                return SourceStreamResponse(
+                    ok = res.isSuccessful || res.code == 206,
+                    status = res.code,
+                    contentType = contentType,
+                    stream = stream,
+                    contentLength = contentLength,
+                    contentRange = res.header("Content-Range"),
+                    acceptRanges = acceptRanges,
+                )
+            }
+            SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
+        } catch (_: Exception) {
+            SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
+        }
+    }
+
+    private fun inferMediaContentType(uri: URI): String {
         val lowerPath = uri.path?.lowercase().orEmpty()
-        val defaultType = when {
+        val lowerHost = uri.host?.lowercase().orEmpty()
+        return when {
             lowerPath.endsWith(".m3u8") -> "application/vnd.apple.mpegurl"
-            lowerPath.endsWith(".mp3") -> "audio/mpeg"
+            lowerPath.endsWith(".mp3") || lowerPath.contains("/mp3-") -> "audio/mpeg"
             lowerPath.endsWith(".ogg") || lowerPath.endsWith(".opus") -> "audio/ogg"
-            lowerPath.endsWith(".m4s") || lowerPath.endsWith(".mp4") -> "audio/mp4"
+            lowerPath.endsWith(".m4s") || lowerPath.endsWith(".mp4") || lowerPath.endsWith(".m4a") -> "audio/mp4"
             lowerPath.endsWith(".ts") -> "video/mp2t"
+            lowerPath.endsWith(".jpg") || lowerPath.endsWith(".jpeg") -> "image/jpeg"
+            lowerPath.endsWith(".png") -> "image/png"
+            lowerPath.endsWith(".webp") -> "image/webp"
+            (lowerHost.endsWith(".bcbits.com") || lowerHost.endsWith(".bandcamp.com")) && lowerPath.contains("/stream/") -> "audio/mpeg"
             else -> "application/octet-stream"
         }
-        return fetchBinaryResource(uri, acceptHeader = "*/*", rangeHeader = rangeHeader, defaultContentType = defaultType)
+    }
+
+    private fun resolveMediaContentType(rawHeader: String?, defaultType: String): String {
+        val normalized = rawHeader?.substringBefore(';')?.trim().orEmpty()
+        if (normalized.isEmpty()) return defaultType
+        if (
+            (normalized.equals("application/octet-stream", ignoreCase = true) ||
+                normalized.equals("binary/octet-stream", ignoreCase = true)) &&
+            defaultType != "application/octet-stream"
+        ) {
+            return defaultType
+        }
+        return normalized
+    }
+
+    private fun resolveMediaReferer(host: String): String? {
+        val lower = host.trim().lowercase()
+        return when {
+            lower == "bandcamp.com" || lower.endsWith(".bandcamp.com") || lower.endsWith(".bcbits.com") -> "https://bandcamp.com/"
+            lower == "soundcloud.com" || lower.endsWith(".soundcloud.com") || lower.endsWith(".sndcdn.com") -> "https://soundcloud.com/"
+            else -> null
+        }
+    }
+
+    private fun buildMediaRequestBuilder(uri: URI, acceptHeader: String, rangeHeader: String?): Request.Builder {
+        val reqBuilder = Request.Builder()
+            .url(uri.toString())
+            .header("User-Agent", SourceProxyRegistry.DEFAULT_USER_AGENT)
+            .header("Accept", acceptHeader)
+            .get()
+        resolveMediaReferer(uri.host.orEmpty())?.let { referer ->
+            reqBuilder.header("Referer", referer)
+        }
+        if (!rangeHeader.isNullOrBlank()) {
+            val cleanRange = rangeHeader.replace("\r", "").replace("\n", "").trim()
+            if (cleanRange.startsWith("bytes=", ignoreCase = true)) {
+                reqBuilder.header("Range", cleanRange)
+            }
+        }
+        return reqBuilder
     }
 
     private fun fetchBinaryResource(
@@ -538,17 +698,7 @@ class AndroidSourceHttpProxy(
         return try {
             var hops = 0
             while (hops <= MAX_REDIRECTS) {
-                val reqBuilder = Request.Builder()
-                    .url(currentUri.toString())
-                    .header("User-Agent", SourceProxyRegistry.DEFAULT_USER_AGENT)
-                    .header("Accept", acceptHeader)
-                    .get()
-                if (!rangeHeader.isNullOrBlank()) {
-                    val cleanRange = rangeHeader.replace("\r", "").replace("\n", "").trim()
-                    if (cleanRange.startsWith("bytes=", ignoreCase = true)) {
-                        reqBuilder.header("Range", cleanRange)
-                    }
-                }
+                val reqBuilder = buildMediaRequestBuilder(currentUri, acceptHeader = acceptHeader, rangeHeader = rangeHeader)
                 baseClient.newCall(reqBuilder.build()).execute().use { res ->
                     if (res.code in setOf(301, 302, 303, 307, 308)) {
                         val location = res.header("Location")?.trim()
@@ -570,15 +720,18 @@ class AndroidSourceHttpProxy(
                     if (rawBytes.size > MAX_BINARY_BYTES) {
                         return SourceBinaryResponse(false, 413, "text/plain", ByteArray(0))
                     }
-                    val contentType = res.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
-                        .ifEmpty { defaultContentType }
+                    val contentType = resolveMediaContentType(res.header("Content-Type"), defaultContentType)
+                    val contentLength = res.header("Content-Length")?.trim()?.toLongOrNull() ?: rawBytes.size.toLong()
+                    val acceptRanges = res.header("Accept-Ranges")?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: if (res.code == 206) "bytes" else null
                     return SourceBinaryResponse(
                         ok = res.isSuccessful || res.code == 206,
                         status = res.code,
                         contentType = contentType,
                         bytes = rawBytes,
+                        contentLength = contentLength,
                         contentRange = res.header("Content-Range"),
-                        acceptRanges = res.header("Accept-Ranges"),
+                        acceptRanges = acceptRanges,
                     )
                 }
             }
