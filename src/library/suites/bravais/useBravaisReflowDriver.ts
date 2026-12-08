@@ -105,8 +105,21 @@ export const splitStaleTracks = (
     return { live, settled };
 };
 
-const writeTileRect = (tile: HTMLElement, rect: PlateRect, writeSize = true) => {
-    tile.style.transform = `translate(${rect.x}px, ${rect.y}px)`;
+// Resting tiles use `left/top` with no `transform` (zero per-tile TransformPaintPropertyNodes);
+// active reflow offsets relative to target `left/top` via `translate(dx, dy)` and clears `transform`
+// when settled.
+const writeTileRect = (tile: HTMLElement, rect: PlateRect, target: PlateRect, writeSize = true, settled = false) => {
+    if (settled) {
+        tile.style.left = `${target.x}px`;
+        tile.style.top = `${target.y}px`;
+        if (tile.style.transform) tile.style.transform = '';
+    } else {
+        const dx = rect.x - target.x;
+        const dy = rect.y - target.y;
+        tile.style.transform = Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01
+            ? ''
+            : `translate(${dx}px, ${dy}px)`;
+    }
     if (writeSize) {
         tile.style.width = `${rect.width}px`;
         tile.style.height = `${rect.height}px`;
@@ -176,7 +189,7 @@ export const useBravaisReflowDriver = ({
         for (const [key, rect] of settled) {
             const tile = resolveTileNode(field, key);
             if (!tile) continue;
-            if (rect) writeTileRect(tile, rect);
+            if (rect) writeTileRect(tile, rect, rect, true, true);
             tile.removeAttribute(BRAVAIS_REFLOWING_ATTRIBUTE);
         }
     };
@@ -195,7 +208,7 @@ export const useBravaisReflowDriver = ({
             if (tile) {
                 const sizeChanging = Math.abs(track.from.width - track.to.width) > 0.01
                     || Math.abs(track.from.height - track.to.height) > 0.01;
-                writeTileRect(tile, rect, sizeChanging || done);
+                writeTileRect(tile, rect, track.to, sizeChanging || done, done);
                 if (done) tile.removeAttribute(BRAVAIS_REFLOWING_ATTRIBUTE);
                 else tile.setAttribute(BRAVAIS_REFLOWING_ATTRIBUTE, '');
             }

@@ -32,6 +32,7 @@ import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../../se
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
 import { useWallChromeIdle } from '../wall/useWallChromeIdle';
+import { schedulePrewarmLatticeLyricsChunk } from '../app/lattice/lyrics/prewarmLatticeLyrics';
 import { resolveAndroidDualLikeState } from './androidLikeState';
 import { useAndroidUiStore } from './androidUiStore';
 import { useAndroidViewport } from './useAndroidViewport';
@@ -312,6 +313,9 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
     }, [isSplitLandscape]);
 
     // Keep-Screen-On is synced centrally in useAndroidNativeBridge (combining this toggle with Playback settings).
+    // Warm the Lattice lyric/Pixi JS chunk off the enter path (module parse/eval only, zero WebGL
+    // context or GPU textures) so entering Lattice from the player never stalls on cold module eval.
+    useEffect(() => schedulePrewarmLatticeLyricsChunk(400), []);
 
     // Auto-hide every control after 3.5s without any pointer/key/wheel activity while playing; paused or with a sheet
     // open they stay. Any press, move or key wakes them (the hook listens on window), so a tap on the stage is enough.

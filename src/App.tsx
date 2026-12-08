@@ -1537,10 +1537,14 @@ export default function App() {
         onLike: handleLike,
     });
 
+    const audioAnalysisActiveRef = useRef(true);
+    const isAudioAnalysisActive = useCallback(() => audioAnalysisActiveRef.current, []);
+
     usePlaybackVisualizerBridge({
         audioRef,
         analyserRef,
         isTransitionAudible: automix.isTransitionAudible,
+        isAudioAnalysisActive,
         // The loop below is what actually drives the progress bar and the lyric read-head, sixty
         // times a second off whichever deck it is pointed at. Both have to be the held picture's,
         // or the bar and the lyrics run on the incoming track under the outgoing one's title.
@@ -2491,6 +2495,7 @@ export default function App() {
         hasLibraryOcclusionSettled: hasLibraryOcclusionSettled || androidHomeOccludesPlayer,
         handoffKeepsVisualizer: wallHandoff.keepsVisualizer,
     });
+    audioAnalysisActiveRef.current = !isAndroidApp() || shouldMountVisualizer;
     // 首页墙透出来的 visualizer 加模糊（bravais「墙后的画面」，stage 报告；只在首页墙露着时）。
     const libraryBackdropBlur = useLibraryPlayerOcclusionStore(state => selectLibraryPlayerBackdrop(state).blur);
     const blursVisualizerBackdrop = resolveVisualizerBackdropBlur({ shouldRevealHomeSurface, backdropBlur: libraryBackdropBlur });

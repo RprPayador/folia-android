@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 
 // src/library/suites/bravais/useBravaisSeamTabsFit.ts
 // 首页窄缝的页签放不放得下全名（fb2）：按测量决定，不按固定断点。
@@ -171,8 +172,40 @@ export const useBravaisSeamTabsFit = ({
                     : { level, shortcuts, pageRows, overflowing }
             ));
         };
-        measure();
-        const observer = new ResizeObserver(measure);
+        let measureRaf = 0;
+        let hasInitialMeasure = false;
+        const deferInitialMeasure = isAndroidApp();
+        const lastHeights = new WeakMap<Element, number>();
+        const scheduleMeasure = (entries: ResizeObserverEntry[]) => {
+            // Vertical fit only depends on block heights; skip width-only notifications (e.g. while
+            // the seam clips/widens horizontally) so entrance animations never trigger layout thrash.
+            let heightChanged = false;
+            for (const entry of entries) {
+                const nextHeight = Math.round(entry.contentRect.height);
+                if (lastHeights.get(entry.target) !== nextHeight) {
+                    lastHeights.set(entry.target, nextHeight);
+                    heightChanged = true;
+                }
+            }
+            if (!heightChanged) return;
+            // On Android, ResizeObserver's initial post-layout callback measures cleanly without
+            // forcing a synchronous frame-0 layout inside useLayoutEffect (~15ms on wall enter).
+            if (deferInitialMeasure && !hasInitialMeasure) {
+                hasInitialMeasure = true;
+                measure();
+                return;
+            }
+            if (measureRaf !== 0) return;
+            measureRaf = requestAnimationFrame(() => {
+                measureRaf = 0;
+                measure();
+            });
+        };
+        if (!deferInitialMeasure) {
+            hasInitialMeasure = true;
+            measure();
+        }
+        const observer = new ResizeObserver(scheduleMeasure);
         observer.observe(nav);
         observer.observe(head);
         observer.observe(body);
@@ -181,7 +214,10 @@ export const useBravaisSeamTabsFit = ({
         observer.observe(fullSlot);
         observer.observe(jumps);
         observer.observe(jumpsMeasure);
-        return () => observer.disconnect();
+        return () => {
+            if (measureRaf !== 0) cancelAnimationFrame(measureRaf);
+            observer.disconnect();
+        };
     }, [bareHeadRef, bodyRef, fullSlotRef, headRef, jumpsMeasureRef, jumpsRef, middleRef, navRef, pageCells, pageColumns, slotRef, titledHeadRef]);
 
     return fit;

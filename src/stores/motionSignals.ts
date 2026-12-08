@@ -63,6 +63,24 @@ export const downbeatImpact = motionValue(0);
 /** The band set as one stable object, so it can be passed straight to a visualizer. */
 export const audioBands: AudioBandSignals = { bass, lowMid, mid, vocal, treble, spectrum };
 
+// Ref-counted demand for auxiliary audio-reactive consumers outside SceneHost (e.g. RadioSpectrum)
+// so Android walls that occlude the player visualizer can skip per-frame WebAudio FFT readbacks.
+let audioAnalysisConsumers = 0;
+
+/** Registers a non-player consumer that reads `audioPower` / `audioBands` per frame; returns release fn. */
+export const acquireAudioAnalysisDemand = (): (() => void) => {
+    audioAnalysisConsumers += 1;
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        audioAnalysisConsumers = Math.max(0, audioAnalysisConsumers - 1);
+    };
+};
+
+/** True while at least one auxiliary consumer (e.g. RadioSpectrum) actively needs audio band data. */
+export const hasAudioAnalysisDemand = (): boolean => audioAnalysisConsumers > 0;
+
 /** Global bottom baseline offset in px; positioning writes it at pointer-move frequency. */
 export const playerBottomBarLiveOffset = motionValue(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX);
 

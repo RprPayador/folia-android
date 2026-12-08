@@ -8,6 +8,7 @@ import {
     type TitleMetrics,
 } from '../utils/fitSettledTitle';
 import { sharedTitleFitCache, titleFitCacheKey, type TitleFitCache } from '../utils/settledTitleCache';
+import { isAndroidApp } from '../utils/androidRuntime';
 import { useFontsEpoch } from './useFontsEpoch';
 import { useViewportSettle } from './useViewportSettle';
 
@@ -142,12 +143,29 @@ export function useSettledTitle(text: string, expanded: boolean, options?: Optio
     useEffect(() => {
         const node = ref.current;
         if (!node || !fitter || !activeFit || activeFit.checked || confirmed.current === activeFit || activeFit.source !== text || viewport.resizing) return;
-        confirmed.current = activeFit;
-        if (activeFit.predictable && !titleFitNeedsCorrection(node, text, activeFit.value, activeFit.metrics.maxLines)) return;
-        const corrected = fitTitle(node, text, { width: `${activeFit.metrics.width}px`, maxLines: activeFit.metrics.maxLines });
-        cache.set(activeFit.key, corrected);
-        if (corrected === activeFit.value) return;
-        setFit(current => (current === activeFit ? { ...current, value: corrected, checked: true } : current));
+        const verifyFit = () => {
+            if (ref.current !== node || confirmed.current === activeFit) return;
+            confirmed.current = activeFit;
+            if (activeFit.predictable && !titleFitNeedsCorrection(node, text, activeFit.value, activeFit.metrics.maxLines)) return;
+            const corrected = fitTitle(node, text, { width: `${activeFit.metrics.width}px`, maxLines: activeFit.metrics.maxLines });
+            cache.set(activeFit.key, corrected);
+            if (corrected === activeFit.value) return;
+            setFit(current => (current === activeFit ? { ...current, value: corrected, checked: true } : current));
+        };
+        if (!isAndroidApp()) {
+            verifyFit();
+            return;
+        }
+        // On Android, wait until after the frame paints (clean layout tree) before reading
+        // `clientHeight` / `getComputedStyle` so song-switch reflow commits never force a 35ms layout.
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const frame = requestAnimationFrame(() => {
+            timer = setTimeout(verifyFit, 0);
+        });
+        return () => {
+            cancelAnimationFrame(frame);
+            if (timer !== null) clearTimeout(timer);
+        };
     }, [activeFit, cache, fitter, text, viewport.resizing]);
 
     return {

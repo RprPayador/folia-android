@@ -8,11 +8,42 @@ import type { MonetBackgroundPaintReply, MonetBackgroundPaintRequest } from './m
 // and hands it over.
 interface PictureEntry {
     url: Promise<string | null>;
+    /** Resolved blob URL, kept so Android LRU eviction can revoke unheld object URLs cleanly. */
+    resolvedUrl: string | null;
     /** Layers that still want the picture: one no one wants by its turn in the worker is not made. */
     holders: number;
 }
 
 const monetBackgroundCache = new Map<string, PictureEntry>();
+const ANDROID_MAX_MONET_BACKGROUND_ENTRIES = 3;
+
+const revokeBlobUrl = (url: string | null) => {
+    if (url && url.startsWith('blob:')) {
+        try {
+            URL.revokeObjectURL(url);
+        } catch {
+            // Ignore already-revoked object URLs.
+        }
+    }
+};
+
+/** Evicts oldest unheld Monet background blobs on Android so song switches do not accumulate VRAM. */
+const pruneMonetBackgroundCache = () => {
+    if (!isAndroidApp() || monetBackgroundCache.size <= ANDROID_MAX_MONET_BACKGROUND_ENTRIES) {
+        return;
+    }
+    for (const [key, entry] of monetBackgroundCache) {
+        if (monetBackgroundCache.size <= ANDROID_MAX_MONET_BACKGROUND_ENTRIES) {
+            break;
+        }
+        if (entry.holders > 0) {
+            continue;
+        }
+        monetBackgroundCache.delete(key);
+        revokeBlobUrl(entry.resolvedUrl);
+        entry.resolvedUrl = null;
+    }
+};
 
 interface BuildMonetBackgroundOptions {
     coverUrl?: string | null;
@@ -258,7 +289,7 @@ export const wantMonetBackgroundUrl = (options: BuildMonetBackgroundOptions): { 
     const cacheKey = getMonetBackgroundCacheKey(options);
     let entry = monetBackgroundCache.get(cacheKey);
     if (!entry) {
-        const made: PictureEntry = { url: Promise.resolve(null), holders: 0 };
+        const made: PictureEntry = { url: Promise.resolve(null), resolvedUrl: null, holders: 0 };
         const wanted = () => {
             if (made.holders > 0) {
                 return true;
@@ -277,7 +308,16 @@ export const wantMonetBackgroundUrl = (options: BuildMonetBackgroundOptions): { 
         };
         made.url = buildMonetBackgroundUrl(options, wanted).then(
             (url) => {
-                if (url === null) forget();
+                if (url === null) {
+                    forget();
+                    return null;
+                }
+                if (url && monetBackgroundCache.get(cacheKey) !== made && made.holders <= 0) {
+                    revokeBlobUrl(url);
+                    return null;
+                }
+                made.resolvedUrl = url ?? null;
+                pruneMonetBackgroundCache();
                 return url ?? null;
             },
             (error: unknown) => {
@@ -288,16 +328,24 @@ export const wantMonetBackgroundUrl = (options: BuildMonetBackgroundOptions): { 
         );
         monetBackgroundCache.set(cacheKey, made);
         entry = made;
+    } else {
+        // Refresh insertion order so recently used tracks survive LRU eviction on Android.
+        monetBackgroundCache.delete(cacheKey);
+        monetBackgroundCache.set(cacheKey, entry);
     }
     const held = entry;
     held.holders += 1;
+    pruneMonetBackgroundCache();
     let released = false;
     return {
         url: held.url,
         release: () => {
             if (!released) {
                 released = true;
-                held.holders -= 1;
+                held.holders = Math.max(0, held.holders - 1);
+                if (held.holders === 0) {
+                    pruneMonetBackgroundCache();
+                }
             }
         },
     };

@@ -38,7 +38,7 @@ import SettingsCompactNav from './settings/navigation/SettingsCompactNav';
 import { settingsAnchorSubview } from '../../utils/settingsAnchorModel';
 import { buildSettingsNavGroups, findSettingsNavItem, type SettingsSectionId } from './settings/navigation/settingsNavModel';
 import { buildSettingsSearchEntries, searchSettings, type SettingsSearchEntry } from './settings/navigation/settingsNavSearch';
-import { isSettingsSectionSubview, resolveInitialSettingsSection, sectionForSettingsSubview, writeLastSettingsSection } from './settings/navigation/settingsLastSection';
+import { isSettingsSectionSubview, readLastSettingsSection, resolveInitialSettingsSection, sectionForSettingsSubview, writeLastSettingsSection } from './settings/navigation/settingsLastSection';
 import { useSettingsLanding, type SettingsLandingTarget } from './settings/navigation/useSettingsLanding';
 import { runsOnWindows } from '../../utils/platform';
 import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
@@ -308,12 +308,20 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     // Help is a page of the same window, reached from the foot of the side list.
     const [activeTab, setActiveTab] = useState<'help' | 'options'>(initialTab);
     // A bare open (no subview, no anchor) restores the last section the user entered; any named target wins.
-    const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSectionId>(() => resolveInitialSettingsSection({
-        initialSubview,
-        hasInitialAnchor: initialAnchor !== null,
-        isElectron: hasElectronBridge(),
-        isAndroid: hasAndroidRuntime(),
-    }));
+    // On Android, AI Services has its own dedicated sidebar entry, so a bare Settings open never
+    // lands on a previously remembered 'ai' section instead of general Settings.
+    const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSectionId>(() => {
+        const isAndroid = hasAndroidRuntime();
+        const resolved = resolveInitialSettingsSection({
+            initialSubview,
+            hasInitialAnchor: initialAnchor !== null,
+            isElectron: hasElectronBridge(),
+            isAndroid,
+        });
+        return isAndroid && !initialSubview && initialAnchor === null && resolved === 'ai'
+            ? 'appearance'
+            : resolved;
+    });
     const [searchQuery, setSearchQuery] = useState('');
     const isSearching = searchQuery.trim() !== '';
     // The group or row the dialog is asked to land on, from outside (a command, a link) or a search hit.
@@ -362,7 +370,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const [showReleaseNotes, setShowReleaseNotes] = useState(false);
     const [, setAuthorClickCount] = useState(0);
     const [meowEasterEgg, setMeowEasterEgg] = useState<{ id: number; } | null>(null);
-    const shouldCloseModalOnSubviewBack = initialSubview !== null;
+    const shouldCloseModalOnSubviewBack = initialSubview !== null && !isSettingsSectionSubview(initialSubview);
 
     useEffect(() => {
         setActiveTab(initialTab);
@@ -373,14 +381,20 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         setShowLyricFilterSettings(initialSubview === 'lyricFilter');
         setShowGlobalLyricOffset(initialSubview === 'globalLyricOffset');
 
+        const isAndroid = hasAndroidRuntime();
         const targetSection = sectionForSettingsSubview(initialSubview);
         if (targetSection) {
             // 这两个是播放页歌词区里的二级面板，关掉后应该落回它们的入口所在分区。
             setActiveSettingsSection(targetSection);
             // 只有真正进入某个分区页才记忆；二级面板和调参台不算「进入」分区。
-            if (isSettingsSectionSubview(initialSubview)) {
-                writeLastSettingsSection(targetSection, { isElectron: hasElectronBridge(), isAndroid: hasAndroidRuntime() });
+            // On Android, the dedicated AI Services sidebar button must not hijack the general Settings
+            // button's last-section memory.
+            if (isSettingsSectionSubview(initialSubview) && !(isAndroid && targetSection === 'ai')) {
+                writeLastSettingsSection(targetSection, { isElectron: hasElectronBridge(), isAndroid });
             }
+        } else if (isAndroid) {
+            const remembered = readLastSettingsSection({ isElectron: hasElectronBridge(), isAndroid: true });
+            setActiveSettingsSection(remembered && remembered !== 'ai' ? remembered : 'appearance');
         } else {
             setActiveSettingsSection(prev => prev || 'appearance');
         }
@@ -1436,7 +1450,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                 <SettingsAnchorProvider store={settingsAnchorStore} section={activeSettingsSection}>
                                     <SettingsPageContext.Provider value={pageContext}>
                                         {/* Keyed by the category, so each page comes in with the kit's motion. */}
-                                        <div key={activeSettingsSection} className="st-page-in">
+                                        <div key={activeSettingsSection} data-settings-active-section={activeSettingsSection} className="st-page-in">
                                             <ActivePage />
                                         </div>
                                     </SettingsPageContext.Provider>

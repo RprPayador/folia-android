@@ -18,6 +18,7 @@ import {
     type WallDirection,
 } from '../../wall/wallNavigation';
 import { hasBlockingWindow } from '../../../utils/keyboardTargets';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 import { useLatticePosterSelection } from './useLatticePosterSelection';
 import type { LatticeTile } from './latticeModel';
 import type { ActiveLatticePoster } from './useLatticePlaybackFocus';
@@ -69,6 +70,11 @@ export const useWallKeyboardFocus = ({
     focusedRef.current = focused;
     const pendingFocusRef = useRef(false);
     const focusWithinRef = useRef(false);
+    // On touch Android, skip automatic DOM `.focus()` on mount and playback/touch song switches:
+    // focusing posters inside `.lattice-world` forces synchronous style recalc (~50ms on switch)
+    // and triggers React DOM `restoreSelection` forced layouts whenever scroll reculls unmount tiles.
+    // Hardware keyboard presses still enable full DOM focus management immediately.
+    const keyboardFocusActiveRef = useRef(!isAndroidApp());
     const previousTilesRef = useRef(tiles);
     // Read through a ref: a queue edit must not give this a new identity. It is the root of the
     // per-poster handler chain, and 50+ memoised posters all re-render when that identity moves.
@@ -121,6 +127,7 @@ export const useWallKeyboardFocus = ({
         if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
+            keyboardFocusActiveRef.current = true;
             if (activePoster || focusedRef.current) {
                 setActivePoster(null);
                 setFocused(null);
@@ -137,6 +144,7 @@ export const useWallKeyboardFocus = ({
         if (!direction) return;
         event.preventDefault();
         event.stopPropagation();
+        keyboardFocusActiveRef.current = true;
         moveFocus(direction);
     }, [activePoster, containerRef, moveFocus, onBack, setActivePoster, setFocused]);
 
@@ -159,6 +167,10 @@ export const useWallKeyboardFocus = ({
         // grown card that was re-seated), and that run of this effect no longer sees a new list.
         if (focused && queueChanged && focusWithinRef.current) pendingFocusRef.current = true;
         if (!focused || !pendingFocusRef.current) return;
+        if (!keyboardFocusActiveRef.current) {
+            pendingFocusRef.current = false;
+            return;
+        }
         let timer: ReturnType<typeof setTimeout> | null = null;
         const frame = requestAnimationFrame(() => {
             timer = setTimeout(() => {
@@ -176,8 +188,11 @@ export const useWallKeyboardFocus = ({
         };
     }, [focused, instances, tiles, worldRef]);
 
-    // The field itself has to hold focus, or arrow keys never reach this handler.
+    // The field itself has to hold focus on desktop, or arrow keys never reach this handler.
+    // On touch Android, keep the wall unfocused until a hardware keyboard is used so React DOM's
+    // `restoreSelection` does not force synchronous layout on every scroll recull commit.
     useEffect(() => {
+        if (isAndroidApp()) return;
         containerRef.current?.focus({ preventScroll: true });
     }, [containerRef]);
 

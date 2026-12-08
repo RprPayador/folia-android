@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
     CalendarPlus,
@@ -129,6 +129,15 @@ export const HomeSeamSections: React.FC<{
     orientation?: 'vertical' | 'horizontal';
 }> = ({ sections, label, short, onSelect, measure = false, orientation = 'vertical' }) => {
     const reduced = useBravaisReducedTransitions();
+    // On Android, arm Framer Motion's layout="position" measurement after the 360ms seam entrance
+    // settles so frame-0 mounting avoids synchronous computeBox forced layouts while keeping tab
+    // switching animations intact.
+    const [layoutArmed, setLayoutArmed] = useState(() => !isAndroidApp());
+    useEffect(() => {
+        if (layoutArmed) return undefined;
+        const timer = window.setTimeout(() => setLayoutArmed(true), 420);
+        return () => window.clearTimeout(timer);
+    }, [layoutArmed]);
     const activeKey = sections.find(section => section.active)?.key ?? '';
     const labelText = (section: BravaisHomeSection) => (short ? abbreviateSeamTabLabel(section.label) : section.label);
     const body = (section: BravaisHomeSection) => (
@@ -151,7 +160,7 @@ export const HomeSeamSections: React.FC<{
                 // 翻牌一样转进来；降低动效时不滑、文字淡入。
                 <motion.button
                     key={section.key}
-                    layout={reduced ? false : 'position'}
+                    layout={reduced || !layoutArmed ? false : 'position'}
                     layoutDependency={activeKey}
                     transition={{ duration: BRAVAIS_SEAM_FLIP_IN_MS / 1000, ease: BRAVAIS_SEAM_FLIP_IN_EASING_BEZIER }}
                     type="button"

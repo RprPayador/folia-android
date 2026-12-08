@@ -1,10 +1,12 @@
-import React, { type MutableRefObject, type RefObject } from 'react';
+import React, { useRef, type MutableRefObject, type RefObject } from 'react';
 import type { WallSlot } from '../../../components/wall/wallSlots';
+import { resolveWorldBackingRect, type WorldBackingRect } from '../../../components/wall/wallView';
 import { EMPTY_PLATE_BLOCKS, type PlateBlockSet } from './bravaisBlockPlate';
 import BravaisBlockPlates from './BravaisBlockPlates';
 import { resolveSlotFace, type BravaisDisplay } from './bravaisDisplay';
 import { isSeeThroughFace } from './bravaisLook';
 import BravaisTile, { type BravaisTileHandlers, type BravaisTileRect } from './BravaisTile';
+import { BRAVAIS_METRICS } from './bravaisConstants';
 import { BRAVAIS_BLOCK_SHAPE } from './bravaisWallShape';
 
 // src/library/suites/bravais/BravaisWall.tsx
@@ -25,6 +27,8 @@ type BravaisWallProps = {
     focusedSlotKey: string | null;
     /** B7：列表面板里悬停的那一项。 */
     linkedKey?: string | null;
+    /** 首页处于「管理隐藏」视图时才挂载磁贴右上角的眼睛按钮。 */
+    managingHidden?: boolean;
     pixelScale: number;
     reducedMotion: boolean;
     didDragRef: MutableRefObject<boolean>;
@@ -44,6 +48,7 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
     expandedSlotKey,
     focusedSlotKey,
     linkedKey = null,
+    managingHidden = false,
     pixelScale,
     reducedMotion,
     didDragRef,
@@ -54,17 +59,24 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
 }) => {
     const left: React.ReactNode[] = [];
     const right: React.ReactNode[] = [];
+    const leftRects: BravaisTileRect[] = [];
+    const rightRects: BravaisTileRect[] = [];
+    const leftBackingRef = useRef<WorldBackingRect | null>(null);
+    const rightBackingRef = useRef<WorldBackingRect | null>(null);
     const nowPlayingKey = display?.layer.nowPlayingKey ?? null;
     // 形状换了，同一个 slot key 可能是另一块矩形：磁贴按块的矩形套重新挂载（落回），不在原地跳；矩形套没变的块原样留着。
     const shape = display?.shape ?? BRAVAIS_BLOCK_SHAPE;
+    let hasContentTiles = false;
     for (const slot of slots) {
         const { item, kind } = resolveSlotFace(display, slot);
+        if (item) hasContentTiles = true;
         const expanded = slot.key === expandedSlotKey;
+        const tileRect = reflow.get(slot.key) ?? slot;
         const tile = (
             <BravaisTile
                 key={`${shape.blockKey(slot.column, slot.row)}:${slot.key}`}
                 slotKey={slot.key}
-                rect={reflow.get(slot.key) ?? slot}
+                rect={tileRect}
                 item={item}
                 kind={kind}
                 seeThrough={isSeeThroughFace(display?.look ?? 'solid', kind, expanded)}
@@ -74,6 +86,7 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
                 keyboardFocused={slot.key === focusedSlotKey}
                 queued={expanded && Boolean(item && display?.layer.queuedKeys.has(item.key))}
                 linked={Boolean(item && linkedKey !== null && item.key === linkedKey)}
+                managingHidden={managingHidden}
                 pixelScale={pixelScale}
                 reducedMotion={reducedMotion}
                 entrance={display?.entrance ?? null}
@@ -82,15 +95,69 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
             />
         );
         const before = anchorY !== null ? slot.y < anchorY : anchorX !== null && slot.x < anchorX;
-        (before ? left : right).push(tile);
+        if (before) {
+            left.push(tile);
+            leftRects.push(tileRect);
+        } else {
+            right.push(tile);
+            rightRects.push(tileRect);
+        }
     }
+    // The seam midline sits `gap / 2` before the trailing half's leading edge, while a collection
+    // tile's 7px stack-edge shadow extends 3px past the midline. Shifting the split clamp by
+    // `gap / 2` keeps both halves non-overlapping (`left.right === right.left`) while letting the
+    // leading half's opaque backing fully cover its stack-edge overflow so both halves stay opaque.
+    const seamSplitOffset = BRAVAIS_METRICS.gap / 2;
+    const leftClamp = anchorY !== null
+        ? { maxY: anchorY + seamSplitOffset }
+        : anchorX !== null
+            ? { maxX: anchorX + seamSplitOffset }
+            : undefined;
+    const rightClamp = anchorY !== null
+        ? { minY: anchorY + seamSplitOffset }
+        : anchorX !== null
+            ? { minX: anchorX + seamSplitOffset }
+            : undefined;
+    const leftBacking = resolveWorldBackingRect(leftRects, leftBackingRef.current, leftClamp);
+    leftBackingRef.current = leftBacking;
+    const rightBacking = resolveWorldBackingRect(rightRects, rightBackingRef.current, rightClamp);
+    rightBackingRef.current = rightBacking;
+    // Solid populated walls mark their backing opaque on Android so Viz occlusion-culls behind
+    // `.lattice-world`; empty hairline walls keep translucent backing so subtle corner glows remain visible.
+    const backingClass = display?.look === 'solid' && hasContentTiles
+        ? 'lattice-world-backing is-opaque'
+        : 'lattice-world-backing';
     return (
         <>
             <div ref={leftRef} className="lattice-world" data-bravais-half="left">
+                {leftBacking && (
+                    <div
+                        className={backingClass}
+                        aria-hidden="true"
+                        style={{
+                            left: `${leftBacking.left}px`,
+                            top: `${leftBacking.top}px`,
+                            width: `${leftBacking.width}px`,
+                            height: `${leftBacking.height}px`,
+                        }}
+                    />
+                )}
                 <BravaisBlockPlates blocks={plates.left} />
                 {left}
             </div>
             <div ref={rightRef} className="lattice-world" data-bravais-half="right">
+                {rightBacking && (
+                    <div
+                        className={backingClass}
+                        aria-hidden="true"
+                        style={{
+                            left: `${rightBacking.left}px`,
+                            top: `${rightBacking.top}px`,
+                            width: `${rightBacking.width}px`,
+                            height: `${rightBacking.height}px`,
+                        }}
+                    />
+                )}
                 <BravaisBlockPlates blocks={plates.right} />
                 {right}
             </div>

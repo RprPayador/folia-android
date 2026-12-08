@@ -6,6 +6,7 @@ import {
 } from '../utils/libraryWallLook';
 import { normalizeLibraryWallSeamStyle, type LibraryWallSeamStyle } from '../utils/libraryWallSeamStyle';
 import { normalizeLibraryWallSeamDirection, type LibraryWallSeamDirection } from '../utils/libraryWallSeamDirection';
+import { isAndroidApp } from '../utils/androidRuntime';
 
 // src/stores/useLibraryWallLookStore.ts
 // bravais 资料库界面的墙面偏好：「透光」档位 look（实色 / 部分透明 / 全透明，默认实色）与部分透明时每块的窗数
@@ -70,8 +71,16 @@ const readStoredWindowsPerBlock = (): number => clampLibraryWallWindowsPerBlock(
 const readStoredStackEdges = (): boolean => readStored(LIBRARY_WALL_STACK_EDGES_KEY) !== 'false';
 /** 默认关的开关：只认 'true' 为开。 */
 const readStoredFlag = (key: string): boolean => readStored(key) === 'true';
-/** 信息条始终透明：默认开（用户定，2026-10-09）；只认 'false' 为关。 */
-const readStoredSeamClear = (): boolean => readStored(LIBRARY_WALL_SEAM_CLEAR_KEY) !== 'false';
+/**
+ * 信息条始终透明：桌面默认开（用户定，2026-10-09），只认 'false' 为关；
+ * Android 端未显式设置时默认关（避免实色 3D 网格下常驻双路全屏 WebGL2 背景与每块 SVG 挖洞底板，
+ * 显著降低滚动掉帧与 Graphics 显存占用），用户手动开启（'true'）时仍完全尊重。
+ */
+const readStoredSeamClear = (): boolean => {
+    const stored = readStored(LIBRARY_WALL_SEAM_CLEAR_KEY);
+    if (isAndroidApp()) return stored === 'true';
+    return stored !== 'false';
+};
 const readStoredSeamStyle = (): LibraryWallSeamStyle => normalizeLibraryWallSeamStyle(readStored(LIBRARY_WALL_SEAM_STYLE_KEY));
 
 const readAll = () => ({

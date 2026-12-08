@@ -9,8 +9,9 @@ import { useReducedMotionFor } from '../../../hooks/useReducedMotionFor';
 import { useLatticeSettingsStore } from '../../../stores/useLatticeSettingsStore';
 import { useLibraryWallLookStore } from '../../../stores/useLibraryWallLookStore';
 import type { LibrarySuiteStageProps } from '../../core/suite/suite.contract';
-import { BRAVAIS_METRICS, BRAVAIS_OVERSCAN, BRAVAIS_SEAM_ACRYLIC_BLUR } from './bravaisConstants';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { BRAVAIS_METRICS, BRAVAIS_SEAM_ACRYLIC_BLUR, resolveBravaisOverscan } from './bravaisConstants';
+import { cancelAndroidWebViewMemoryTrim, isAndroidApp, scheduleAndroidWebViewMemoryTrim } from '../../../utils/androidRuntime';
+import { trimWallPosterArtworkCache } from '../../../components/wall/useWallPosterArtwork';
 import { WALL_REFLOW_CONTROLS_REVEAL } from '../../../components/wall/wallReflowMotion';
 import { resolveSlotItem, type BravaisDisplay } from './bravaisDisplay';
 import type { BravaisLayer } from './bravaisLayer';
@@ -89,8 +90,6 @@ import './bravaisSeamLooks.css';
 // 信息条方向（useLibraryWallLookStore 的 seamDirection；两种自动都按视口是不是竖着的，转屏时缝合上再换方向张开）：横向时
 // 首页窄缝 / 书脊、信息条 / 书脊与搜索框从块的横向缝隙裂开
 // （resolveSeamAxis），墙上下分开；面板、表单与海报仍是竖的。根节点与缝挂 data-bravais-seam-axis（此刻画着的内容的方向）。
-
-const ANDROID_BRAVAIS_OVERSCAN = 280;
 
 const expandBounds = (bounds: { left: number; right: number; top: number; bottom: number }, by: number) => ({
     left: bounds.left - by,
@@ -249,7 +248,45 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
         });
     }, [seamInputFor]);
 
-    const camera = useBravaisCamera({ frameRef, renderFrame, fieldRef, reducedMotion });
+    const scrollDecorTimerRef = useRef<number | null>(null);
+    const setScrollDecorActive = useCallback((active: boolean) => {
+        const root = rootRef.current;
+        if (root) {
+            if (active) root.dataset.wallScrolling = 'true';
+            else delete root.dataset.wallScrolling;
+        }
+        if (typeof document !== 'undefined') {
+            // Target only the blurred player backdrop node (null on solid walls) to avoid full-document style invalidation.
+            const backdrop = document.querySelector<HTMLElement>('[data-testid="player-visual-surface"][data-library-backdrop-blur="true"]');
+            if (backdrop) {
+                if (active) backdrop.dataset.androidWallScrolling = 'true';
+                else delete backdrop.dataset.androidWallScrolling;
+            }
+        }
+    }, []);
+    const handleWallMotionChange = useCallback((moving: boolean) => {
+        if (!isAndroidApp()) return;
+        if (scrollDecorTimerRef.current !== null) {
+            window.clearTimeout(scrollDecorTimerRef.current);
+            scrollDecorTimerRef.current = null;
+        }
+        if (moving) {
+            setScrollDecorActive(true);
+        } else {
+            scrollDecorTimerRef.current = window.setTimeout(() => {
+                scrollDecorTimerRef.current = null;
+                setScrollDecorActive(false);
+            }, 140);
+        }
+    }, [setScrollDecorActive]);
+
+    const camera = useBravaisCamera({
+        frameRef,
+        renderFrame,
+        fieldRef,
+        reducedMotion,
+        onMotionChange: handleWallMotionChange,
+    });
     // 墙此刻的显示（useBravaisDisplay 提交时就写进它）：形状从它读，换形状的同一次提交里各处就按新形状找 slot。
     const displayBridgeRef = useRef<BravaisDisplay | null>(null);
     const getShape = useCallback(() => displayBridgeRef.current?.shape ?? BRAVAIS_BLOCK_SHAPE, []);
@@ -343,7 +380,7 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     });
     refreshFiniteRangeRef.current = refreshFiniteRange;
     const shape = display?.shape ?? BRAVAIS_BLOCK_SHAPE;
-    const bravaisOverscan = isAndroidApp() ? ANDROID_BRAVAIS_OVERSCAN : BRAVAIS_OVERSCAN;
+    const bravaisOverscan = resolveBravaisOverscan(isAndroidApp());
     const slots = useMemo<readonly WallSlot[]>(() => (
         camera.bounds ? collectShapeSlots(shape, expandBounds(camera.bounds, bravaisOverscan), FLIP_MAX_TILES) : []
     ), [bravaisOverscan, camera.bounds, shape]);
@@ -453,7 +490,21 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     useEffect(() => {
         if (seamLevel === 'hidden' || navigation.depth > 0) setBravaisSearchOpen(false);
     }, [navigation.depth, seamLevel]);
-    useEffect(() => () => setBravaisSearchOpen(false), []);
+    useEffect(() => {
+        if (isAndroidApp()) cancelAndroidWebViewMemoryTrim();
+        return () => {
+            if (scrollDecorTimerRef.current !== null) {
+                window.clearTimeout(scrollDecorTimerRef.current);
+                scrollDecorTimerRef.current = null;
+            }
+            if (isAndroidApp()) setScrollDecorActive(false);
+            setBravaisSearchOpen(false);
+            if (isAndroidApp()) {
+                trimWallPosterArtworkCache();
+                scheduleAndroidWebViewMemoryTrim();
+            }
+        };
+    }, [setScrollDecorActive]);
     // 过滤输入位里按 ↓ / Enter（或命令面板浮层过滤框里按 ↓）：结束输入（过滤词保留，缝缩回原等级），键盘焦点交给墙上的
     // 第 1 项（有限拼贴的 rank 0）。
     const { handleAction, focusWall } = interactions;
@@ -628,8 +679,10 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
             data-bravais-tilt={tiltEnabled ? 'on' : 'off'}
             aria-label={t('libraryBravais.wallLabel')}
         >
-            {/* 交接时关窗：透光档墙面之下的一层实色（与实色档的墙面同一份底色与光晕），开 / 关各淡 0.2s。 */}
-            {backdropOpen && <div className="bravais-handoff-veil" data-veil={handoff.veilOn ? 'on' : 'off'} aria-hidden="true" />}
+            {/* 交接时关窗：透光档墙面之下的一层实色（与实色档的墙面同一份底色与光晕），开 / 关各淡 0.2s。仅在交接期间挂载，避免静置浏览时常驻全屏合成层。 */}
+            {backdropOpen && (handoff.role !== null || handoff.veilOn) && (
+                <div className="bravais-handoff-veil" data-veil={handoff.veilOn ? 'on' : 'off'} aria-hidden="true" />
+            )}
             <div
                 ref={fieldRef}
                 className="lattice-field bravais-field"
@@ -653,6 +706,7 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
                     expandedSlotKey={focus.expandedSlotKey}
                     focusedSlotKey={focus.focusedSlotKey}
                     linkedKey={panelFor !== null && panelFor === display?.layer.key ? linkedKey : null}
+                    managingHidden={Boolean(display?.layer.seam.home?.manage)}
                     pixelScale={(view?.scale ?? 1) * devicePixelRatio}
                     reducedMotion={reducedTransitions}
                     didDragRef={camera.pointer.didDragRef}

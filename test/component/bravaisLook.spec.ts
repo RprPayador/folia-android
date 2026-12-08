@@ -115,7 +115,9 @@ const watchPlateWrites = (page: Page, blockKey: string) => page.evaluate((key) =
         world.querySelectorAll<HTMLElement>(`.bravais-tile[data-bravais-slot^="${key},"][data-bravais-kind="window"]`).forEach((tile) => {
             const at = translateOf(tile);
             const style = getComputedStyle(tile);
-            const rect = { left: at.x, top: at.y, right: at.x + parseFloat(style.width), bottom: at.y + parseFloat(style.height) };
+            const left = (parseFloat(style.left) || 0) + at.x;
+            const top = (parseFloat(style.top) || 0) + at.y;
+            const rect = { left, top, right: left + parseFloat(style.width), bottom: top + parseFloat(style.height) };
             windows.push({
                 left: Math.max(box.left, rect.left),
                 top: Math.max(box.top, rect.top),

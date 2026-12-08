@@ -74,8 +74,10 @@ type WallCameraPanOptions = {
      * Publishes cull bounds covering where the camera is headed. Called once when a pan starts,
      * never per frame: an interrupted pan never reaches onComplete, so waiting for the animation
      * to settle before re-culling loses the race against held arrow keys.
+     * When `replace` is true (instant camera jumps such as initial focus), replaces bounds directly
+     * rather than merging the old origin with the destination.
      */
-    reserveBounds: (camera: LatticeCamera) => void;
+    reserveBounds: (camera: LatticeCamera, replace?: boolean) => void;
     /** Optional deferred post-landing cull trim so the arrival frame does not hitch on unmounts. */
     settleBounds?: (camera: LatticeCamera) => void;
     /** Optional shared live velocity ref so interrupted flights/flings curve continuously into `panTo`. */
@@ -123,14 +125,16 @@ export const useWallCameraPan = ({
         const viewport = viewportRef.current;
         const resolvedScale = targetScale ?? defaultScaleRef?.current ?? from.scale;
         const target = computeWallPanTarget(rect, viewport, resolvedScale);
-        reserveBounds(target);
+        reserveBounds(target, instant);
 
         const alreadyThere = Math.abs(target.x - from.x) < 0.25
             && Math.abs(target.y - from.y) < 0.25
             && Math.abs(target.scale - from.scale) < 1e-4;
         if (reducedMotion || instant || alreadyThere) {
             clearVelocity();
-            if (settleBounds && !instant) {
+            if (instant) {
+                applyCamera(target, false);
+            } else if (settleBounds) {
                 applyCamera(target, false);
                 settleBounds(target);
             } else {

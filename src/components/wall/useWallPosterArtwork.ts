@@ -22,9 +22,11 @@ import { isAndroidApp } from '../../utils/androidRuntime';
  * recorded, so this stays far smaller than the number of posters on screen.
  */
 const MAX_TRACKED_VARIANTS = 600;
-const ANDROID_MAX_TRACKED_VARIANTS = 240;
+const ANDROID_MAX_TRACKED_VARIANTS = 96;
 const ANDROID_MAX_CONCURRENT_DECODES = 4;
 const decodedVariants = new Map<string, true>();
+/** Resting variants already bound by a mounted Android poster so sibling tiles share one texture URL. */
+const requestedRestingVariants = new Map<string, true>();
 /** In-flight decodes, so one URL is fetched once however many posters want it at the same moment. */
 const decodingVariants = new Map<string, Promise<boolean>>();
 /**
@@ -54,6 +56,16 @@ const releaseAndroidDecodeSlot = (): void => {
     activeAndroidDecodes = Math.max(0, activeAndroidDecodes - 1);
     const next = androidDecodeWaiters.shift();
     if (next) next();
+};
+
+/**
+ * Clears tracked decoded/failed artwork variants when closing a poster wall on Android so stale
+ * multi-size URLs are not retained across browsing sessions.
+ */
+export const trimWallPosterArtworkCache = (): void => {
+    decodedVariants.clear();
+    requestedRestingVariants.clear();
+    failedVariants.clear();
 };
 
 /** Ladder step the URL was cut at; `Infinity` stands for the wall cap, or the provider's own asset where a poster keeps it. */
@@ -112,6 +124,12 @@ const decodeVariant = (url: string): Promise<boolean> => {
             .catch(() => {
                 remember(failedVariants, url);
                 return false;
+            })
+            .finally(() => {
+                image.onload = null;
+                image.onerror = null;
+                // Drop the detached Image element's decoded bitmap handle once decode completes.
+                image.src = '';
             });
     };
 
@@ -135,11 +153,26 @@ const pickDisplay = (cover: string, targetStep: number, keepOriginal: boolean, a
     if (decodedVariants.has(targetUrl)) return { cover, step: targetStep, url: targetUrl };
 
     const steps = resolveWallCoverSizeSteps(android);
+    // On Android, resting tiles stay within compact [256, 384] buckets (<= 0.56 MB RGBA). If a
+    // sibling tile of the same song already decoded or bound a sharper resting bucket (e.g. 384
+    // when a 256 tile mounts), reuse that URL directly so Chromium shares one single GPU texture.
+    if (android && !keepOriginal && Number.isFinite(targetStep)) {
+        for (const step of steps) {
+            if (step <= targetStep) continue;
+            const url = variantUrl(cover, step, false, android);
+            if (decodedVariants.has(url) || requestedRestingVariants.has(url)) return { cover, step, url };
+        }
+    }
+
     for (let index = steps.length - 1; index >= 0; index -= 1) {
         const step = steps[index];
         if (step >= targetStep) continue;
         const url = variantUrl(cover, step, false, android);
         if (decodedVariants.has(url)) return { cover, step, url };
+    }
+
+    if (android && !keepOriginal && Number.isFinite(targetStep) && targetUrl) {
+        remember(requestedRestingVariants, targetUrl);
     }
 
     return { cover, step: targetStep, url: targetUrl };
@@ -183,10 +216,20 @@ export const useWallPosterArtwork = (
     useEffect(() => {
         if (!source || (current.cover === source && current.step >= targetStep)) return;
         const url = variantUrl(source, targetStep, keepOriginal, android);
-        const upgrade = () => setReady({ cover: source, step: targetStep, url });
+        const upgrade = (step = targetStep, nextUrl = url) => setReady({ cover: source, step, url: nextUrl });
         if (decodedVariants.has(url)) {
             upgrade();
             return;
+        }
+        if (android && !keepOriginal && Number.isFinite(targetStep)) {
+            for (const step of resolveWallCoverSizeSteps(true)) {
+                if (step <= targetStep) continue;
+                const reusableUrl = variantUrl(source, step, false, true);
+                if (decodedVariants.has(reusableUrl) || requestedRestingVariants.has(reusableUrl)) {
+                    upgrade(step, reusableUrl);
+                    return;
+                }
+            }
         }
         let cancelled = false;
         void decodeVariant(url).then(decoded => {

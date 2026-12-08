@@ -25,6 +25,11 @@ const config: CapacitorConfig = {
             style: 'DARK',
             backgroundColor: '#09090b',
         },
+        // MainActivity owns edge-to-edge WindowInsets and safe-area CSS sync; disabling Capacitor's
+        // built-in SystemBars inset handler prevents duplicate decorView bottom padding (32-56dp shift).
+        SystemBars: {
+            insetsHandling: 'disable',
+        },
     },
 };
 

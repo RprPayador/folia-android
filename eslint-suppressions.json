@@ -2699,9 +2699,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 3
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
     }
   },
   "src/components/app/playback/bridges/useRemoteQueueCommands.ts": {
@@ -9232,9 +9229,6 @@
     "@typescript-eslint/no-explicit-any": {
       "count": 3
     },
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
@@ -10005,7 +9999,7 @@
   },
   "src/services/onlinePlayback.ts": {
     "@stylistic/indent": {
-      "count": 4
+      "count": 3
     },
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
@@ -10053,7 +10047,7 @@
   },
   "src/services/prefetchService.ts": {
     "@stylistic/indent": {
-      "count": 7
+      "count": 4
     },
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
@@ -10068,10 +10062,7 @@
       "count": 4
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 4
-    },
-    "prefer-const": {
-      "count": 1
+      "count": 2
     }
   },
   "src/services/remoteControlActions.ts": {
@@ -10586,7 +10577,7 @@
       "count": 2
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 6
+      "count": 4
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
@@ -10663,9 +10654,6 @@
     }
   },
   "src/utils/colorExtractor.ts": {
-    "@stylistic/quotes": {
-      "count": 3
-    },
     "dedicatus/log-module-prefix": {
       "count": 2
     }
@@ -11060,9 +11048,6 @@
     },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 5
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 2

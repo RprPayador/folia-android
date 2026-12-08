@@ -5,6 +5,8 @@ import { useLibrarySuiteStore } from '../../../library/core/suite/useLibrarySuit
 import { useAppViewStore, type AppView } from '../../../stores/useAppViewStore';
 import { resolveReducedMotion, useMotionSettingsStore } from '../../../stores/useMotionSettingsStore';
 import { useWallHandoffStore } from '../../../stores/useWallHandoffStore';
+import { isAndroidApp } from '../../../utils/androidRuntime';
+import { useAndroidUiStore } from '../../android/androidUiStore';
 
 // src/components/app/presentation/wallHandoffDirector.ts
 // 翻牌交接的 director：在视图切换的**同一刻**（zustand 的 subscribe 在 setState 里同步回调，早于 React 重渲染）决定
@@ -38,7 +40,10 @@ export const handleWallHandoffViewChange = (from: AppView, to: AppView) => {
         return;
     }
     if (from === 'lattice' && to === 'home') {
-        if (!store.latticePeer || !libraryStageHandsOffWall(useLibrarySuiteStore.getState().suite)) return;
+        // Android Touch Library (AndroidHomeSurface) does not mount BravaisStage; starting a
+        // from-lattice handoff would stall Lattice on screen waiting for a homePeer that never mounts.
+        const returnsToAndroidTouchHome = isAndroidApp() && !useAndroidUiStore.getState().useClassicGrid;
+        if (returnsToAndroidTouchHome || !store.latticePeer || !libraryStageHandsOffWall(useLibrarySuiteStore.getState().suite)) return;
         store.begin({
             direction: 'from-lattice',
             mode: isLatticeReduced() ? 'fade' : 'flip',

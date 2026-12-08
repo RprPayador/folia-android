@@ -222,6 +222,11 @@ const SoraBackground: React.FC<SoraBackgroundProps> = ({ theme, isDaylight, paus
       if (bufferInfo.attribs && bufferInfo.attribs.a_index && bufferInfo.attribs.a_index.buffer) {
           gl.deleteBuffer(bufferInfo.attribs.a_index.buffer);
       }
+      if (!gl.isContextLost()) {
+          gl.getExtension('WEBGL_lose_context')?.loseContext();
+      }
+      canvas.width = 0;
+      canvas.height = 0;
     };
   }, []);
 

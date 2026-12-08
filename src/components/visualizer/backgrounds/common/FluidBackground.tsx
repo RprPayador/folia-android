@@ -325,6 +325,20 @@ const CoverCanvas: React.FC<CoverCanvasProps> = ({ image, primaryColor, secondar
         return () => cancelAnimationFrame(frame);
     }, [box, image, primaryColor, secondaryColor]);
 
+    useEffect(() => () => {
+        const baked = bakedRef.current?.canvas;
+        if (baked) {
+            baked.width = 0;
+            baked.height = 0;
+        }
+        bakedRef.current = null;
+        const canvas = canvasRef.current;
+        if (canvas) {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+    }, []);
+
     return <canvas ref={canvasRef} aria-hidden="true" className="absolute inset-0 w-full h-full" />;
 };
 

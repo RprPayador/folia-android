@@ -12,6 +12,7 @@ import {
     currentTime,
     handoffLyricCurrentTime,
     handoffProgress,
+    hasAudioAnalysisDemand,
     lyricCurrentTime,
 } from '../../../../stores/motionSignals';
 import { getTransitionHandoffProgress } from '../../../../services/automix/transitionCue';
@@ -63,6 +64,8 @@ type UsePlaybackVisualizerBridgeParams = {
     incomingLyricTimelineOffsetMs?: number;
     /** True while an automix handover is in progress and a deck other than the active one sounds. */
     isTransitionAudible: () => boolean;
+    /** Returns false when the player visualizer is occluded (e.g. Android Home / solid walls) and FFT analysis can be skipped. */
+    isAudioAnalysisActive?: () => boolean;
     /**
      * The deck the on-screen track is playing on while a transition holds the picture, else null.
      *
@@ -93,6 +96,7 @@ export function usePlaybackVisualizerBridge({
     lyricTimelineOffsetMs,
     incomingLyricTimelineOffsetMs = lyricTimelineOffsetMs,
     isTransitionAudible,
+    isAudioAnalysisActive,
     getDisplayElement,
 }: UsePlaybackVisualizerBridgeParams) {
     // Read here rather than passed in: store fields and the module-level motion signals.
@@ -301,8 +305,9 @@ export function usePlaybackVisualizerBridge({
         // a visible stutter at exactly the moment meant to be seamless.
         const hasAudibleSignal = isActuallyPlaying || isTransitionAudible();
 
-        if (backgroundHold) {
-            // The bands keep their last values: nothing draws from them while held.
+        const needsAudioAnalysis = (isAudioAnalysisActive ? isAudioAnalysisActive() : true) || hasAudioAnalysisDemand();
+        if (backgroundHold || !needsAudioAnalysis) {
+            // The bands keep their last values: nothing on screen draws from them while held or occluded.
         } else if (hasAudibleSignal && analyserRef.current) {
             const bufferLength = analyserRef.current.frequencyBinCount;
             if (!spectrumBufferRef.current || spectrumBufferRef.current.length !== bufferLength) {
@@ -476,6 +481,7 @@ export function usePlaybackVisualizerBridge({
         getNowPlayingDisplayTime,
         getPlayerCapDisplayTime,
         getSyntheticStageLyricsTime,
+        isAudioAnalysisActive,
         isTransitionAudible,
         lyricClipStartSec,
         stageLyricsClockRef,

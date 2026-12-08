@@ -269,16 +269,32 @@ export const seamTiltInsets = ({ width, height, deg }: { width: number; height: 
  */
 export const getTiltReach = (view: { width: number; height: number }, tilt: BravaisFrame['tilt']) => {
     if (Math.abs(tilt.deg) < 0.001) return { left: 0, right: 0, top: 0, bottom: 0 };
-    const corners = [[0, 0], [view.width, 0], [0, view.height], [view.width, view.height]].map(([x, y]) => (
-        rotateAround(x, y, tilt, -tilt.deg)
-    ));
-    const xs = corners.map(corner => corner.x);
-    const ys = corners.map(corner => corner.y);
+    const radians = (-tilt.deg * Math.PI) / 180;
+    const cos = Math.cos(radians);
+    const sin = Math.sin(radians);
+    const px = tilt.pivotX;
+    const py = tilt.pivotY;
+    const dx0 = -px;
+    const dx1 = view.width - px;
+    const dy0 = -py;
+    const dy1 = view.height - py;
+    const x0 = px + dx0 * cos - dy0 * sin;
+    const y0 = py + dx0 * sin + dy0 * cos;
+    const x1 = px + dx1 * cos - dy0 * sin;
+    const y1 = py + dx1 * sin + dy0 * cos;
+    const x2 = px + dx0 * cos - dy1 * sin;
+    const y2 = py + dx0 * sin + dy1 * cos;
+    const x3 = px + dx1 * cos - dy1 * sin;
+    const y3 = py + dx1 * sin + dy1 * cos;
+    const minX = Math.min(x0, x1, x2, x3);
+    const maxX = Math.max(x0, x1, x2, x3);
+    const minY = Math.min(y0, y1, y2, y3);
+    const maxY = Math.max(y0, y1, y2, y3);
     return {
-        left: -Math.min(...xs),
-        right: Math.max(...xs) - view.width,
-        top: -Math.min(...ys),
-        bottom: Math.max(...ys) - view.height,
+        left: -minX,
+        right: maxX - view.width,
+        top: -minY,
+        bottom: maxY - view.height,
     };
 };
 

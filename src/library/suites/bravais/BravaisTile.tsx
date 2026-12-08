@@ -1,11 +1,11 @@
-import React, { memo, useLayoutEffect, useRef, useState, type MouseEvent, type MutableRefObject } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type MutableRefObject } from 'react';
 import { WallTitle } from '../../../components/wall/WallTitle';
 import { useWallPosterArtwork } from '../../../components/wall/useWallPosterArtwork';
 import { parseWallSlotKey } from '../../../components/wall/wallSlots';
 import { isWallDoubleClickOn, noteWallPress } from '../../../components/wall/wallDoubleClick';
 import { countRender } from '../../../dev/renderCount';
 import { isAndroidApp } from '../../../utils/androidRuntime';
-import { getSizedCoverUrl } from '../../../utils/coverUrl';
+import { getSizedCoverUrl, resolveWallPosterCoverSizePx } from '../../../utils/coverUrl';
 import {
     BRAVAIS_ALBUM_COVER_PX,
     BRAVAIS_METRICS,
@@ -86,6 +86,8 @@ type BravaisTileProps = {
     queued: boolean;
     /** B7：列表面板里悬停的那一项（墙上它的所有可见副本高亮，is-linked）。 */
     linked?: boolean;
+    /** 处于「管理隐藏」视图时才渲染隐藏眼睛按钮，避免常规浏览为每张歌单卡挂载不可见的 SVG 与 useTranslation。 */
+    managingHidden?: boolean;
     pixelScale: number;
     /** 换层转场降级成淡入淡出（bravaisMotion）。 */
     reducedMotion: boolean;
@@ -97,18 +99,29 @@ type BravaisTileProps = {
 
 const rotation = (degrees: number) => `perspective(1400px) rotateY(${degrees}deg)`;
 /** 整墙出场 / 入场（lift wave）里内容层离开时的样子：往上抬、缩小、淡出。 */
-const LIFTED: Keyframe = { transform: `translate3d(0, -${WALL_WAVE_LIFT}px, 0) scale(0.88)`, opacity: 0 };
+const LIFTED: Keyframe = { transform: `translateY(-${WALL_WAVE_LIFT}px) scale(0.88)`, opacity: 0 };
 const SETTLED: Keyframe = { transform: 'none', opacity: 1 };
 /** 降低动态效果的淡出 / 淡入（各占一半时长）。 */
 const FADED: Keyframe = { opacity: 0 };
 const SHOWN: Keyframe = { opacity: 1 };
 const FADE_HALF_MS = BRAVAIS_REDUCED_FADE_MS / 2;
 
-const canHoverPointer = () => (
-    typeof window === 'undefined' || typeof window.matchMedia !== 'function'
-        ? true
-        : window.matchMedia('(hover: hover)').matches
-);
+// Cache hover-pointer capability so scrolling/reculling dozens of tiles never calls
+// `window.matchMedia('(hover: hover)')` synchronously on every tile render.
+let cachedCanHover: boolean | null = null;
+let hoverMediaQuery: MediaQueryList | null = null;
+const canHoverPointer = (): boolean => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+    if (cachedCanHover === null) {
+        hoverMediaQuery = window.matchMedia('(hover: hover)');
+        cachedCanHover = hoverMediaQuery.matches;
+        const onChange = (event: MediaQueryListEvent) => { cachedCanHover = event.matches; };
+        if (typeof hoverMediaQuery.addEventListener === 'function') {
+            hoverMediaQuery.addEventListener('change', onChange);
+        }
+    }
+    return cachedCanHover;
+};
 
 /** 窗上按下鼠标：不让浏览器把焦点挪到这张窗上（拖动走 pointer 事件，不受影响）。 */
 const preventFocus = (event: MouseEvent<HTMLElement>) => event.preventDefault();
@@ -147,6 +160,7 @@ function BravaisTile({
     keyboardFocused,
     queued,
     linked = false,
+    managingHidden = false,
     pixelScale,
     reducedMotion,
     entrance = null,
@@ -229,7 +243,13 @@ function BravaisTile({
         if (!face) return;
         // 整墙入场：落回之前保持抬起、看不见（fill backwards 覆盖等待的那一段）。入场不随内容再换而取消
         // （由下一次出场 / 翻牌或卸载取消）。
+        // On Android, empty hairline wall frames (`kind === 'wall'`) skip 48+ individual WAAPI
+        // scale/translate GPU layer promotions when switching onto an empty wall (e.g. empty Local library).
         inAnimationRef.current?.cancel();
+        if (isAndroidApp() && pending.waveGap !== null && latestFaceRef.current.kind === 'wall' && !latestFaceRef.current.item) {
+            inAnimationRef.current = null;
+            return;
+        }
         const back = pending.fade
             ? face.animate([FADED, SHOWN], { duration: FADE_HALF_MS, easing: 'ease-out' })
             : pending.waveGap !== null
@@ -259,6 +279,9 @@ function BravaisTile({
         if (!entrance || !face) return;
         // 只给这一刻挂载的磁贴（探索页原地重排：留在原地的不动，正在放的入场也不打断）。
         if (entrance.mountsOnly && entrance.token !== mountEntranceTokenRef.current) return;
+        // On Android, empty hairline wall frames have no artwork/copy to wave in; skipping per-tile
+        // WAAPI promotion avoids 50+ transient GPU layers when entering an empty local library wall.
+        if (isAndroidApp() && latestFaceRef.current.kind === 'wall' && !latestFaceRef.current.item) return;
         const now = performance.now();
         if (now >= entrance.until) return;
         const stagger = entrance.reduced ? 0 : getWaveStagger(rect, entrance.corner, BRAVAIS_METRICS);
@@ -277,23 +300,39 @@ function BravaisTile({
     // 只在新的一次入场时跑（rect 取那一刻的）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [entranceToken]);
-    useLayoutEffect(() => () => {
-        inAnimationRef.current?.cancel();
-        outAnimationRef.current?.cancel();
-    }, []);
 
-    // 透着的磁贴不画封面（2026-10-09 起连封面底条也不画），不取图；聚焦卡与普通磁贴按自己的尺寸取图。
-    const coverUrl = useWallPosterArtwork(
-        face.seeThrough ? undefined : display?.coverUrl,
-        Math.max(rect.width, rect.height) * pixelScale,
-    );
     const isTrack = display?.kind === 'track';
     const isWindow = face.kind === 'window';
     // 探索形状的 section 标题：只有字（序号、标题、这一段有几项哪几种），不能点、不进键盘走位（它不是条目）。
     const isHeading = face.kind === 'heading';
-    const cover = display ? (coverUrl ? `url("${coverUrl}")` : fallbackBackground(display.key)) : undefined;
-    const isCurrent = Boolean(display && nowPlayingKey && display.key === nowPlayingKey);
     const isExpanded = expanded && isTrack;
+    // 透着的磁贴不画封面（2026-10-09 起连封面底条也不画），不取图；聚焦卡与普通磁贴按自己的尺寸取图。
+    const coverSizePx = resolveWallPosterCoverSizePx(rect.width, rect.height, pixelScale, isExpanded, isAndroidApp());
+    const coverUrl = useWallPosterArtwork(
+        face.seeThrough ? undefined : display?.coverUrl,
+        coverSizePx,
+    );
+    const cover = display ? (coverUrl ? `url("${coverUrl}")` : fallbackBackground(display.key)) : undefined;
+    const faceBackgroundImage = display && !face.seeThrough && !isHeading ? (cover ?? '') : '';
+    const latestFaceBackgroundRef = useRef(faceBackgroundImage);
+    latestFaceBackgroundRef.current = faceBackgroundImage;
+
+    // Release the face element's CSS background-image ref in passive cleanup (after DOM detach)
+    // so reculls drop bitmap handles without dirtying live DOM styles synchronously before removeChild.
+    useEffect(() => {
+        const faceNode = faceRef.current;
+        if (faceNode && faceNode.style.backgroundImage === 'none') {
+            faceNode.style.backgroundImage = latestFaceBackgroundRef.current;
+        }
+        return () => {
+            inAnimationRef.current?.cancel();
+            outAnimationRef.current?.cancel();
+            if (faceNode) {
+                faceNode.style.backgroundImage = 'none';
+            }
+        };
+    }, []);
+    const isCurrent = Boolean(display && nowPlayingKey && display.key === nowPlayingKey);
     const form = display ? resolveBravaisTileForm(display) : 'poster';
     const isStack = form === 'stack';
     const isPortrait = form === 'portrait';
@@ -341,9 +380,11 @@ function BravaisTile({
     };
 
     const style = {
-        // 2D translate keeps resting tiles in the shared viewport layer instead of promoting
-        // 60-100+ sparse tiles to separate GPU-backed layers via Trivial3DTransform.
-        transform: `translate(${rect.x}px, ${rect.y}px)`,
+        // Place resting tiles via `left/top` with no `transform` so Blink creates zero per-tile
+        // TransformPaintPropertyNodes during wall panning/Layerize; active reflow applies a
+        // relative `translate(dx, dy)` offset and clears it upon settle.
+        left: `${rect.x}px`,
+        top: `${rect.y}px`,
         width: rect.width,
         height: rect.height,
         '--bravais-pop-x': ((rect.width + BRAVAIS_METRICS.gap * 2) / Math.max(rect.width, 1)).toFixed(4),
@@ -420,14 +461,11 @@ function BravaisTile({
                             </span>
                         )}
                         <span className="lattice-poster-shade" />
-                        {/* 实测反馈 1：熄灯层（wall.css；全透明档的窗与聚焦卡等豁免在 bravais.css）。 */}
-                        <span className="lattice-poster-lights-out" />
-                        {!face.seeThrough && <span className="lattice-poster-tint" />}
                         <BravaisTileBadge item={display} current={isCurrent} />
-                        {(display.hideable || display.selected) && (
+                        {((managingHidden && display.hideable) || display.selected) && (
                             <BravaisTileMarks
                                 item={display}
-                                onToggleHidden={handlers.toggleHidden ? () => handlers.toggleHidden?.(slotKey) : undefined}
+                                onToggleHidden={managingHidden && handlers.toggleHidden ? () => handlers.toggleHidden?.(slotKey) : undefined}
                             />
                         )}
                         {isExpanded ? (
@@ -441,7 +479,7 @@ function BravaisTile({
                             />
                         ) : (
                             <>
-                            {rect.width >= BRAVAIS_QUICK_ACTIONS_MIN_WIDTH && (keyboardFocused || canHoverPointer()) && (
+                            {isTrack && !display.unavailable && rect.width >= BRAVAIS_QUICK_ACTIONS_MIN_WIDTH && (keyboardFocused || canHoverPointer()) && (
                                 <BravaisTileQuickActions slotKey={slotKey} item={display} actions={handlers} />
                             )}
                             <span className="lattice-poster-copy">
@@ -455,6 +493,10 @@ function BravaisTile({
                             </span>
                             </>
                         )}
+                        {/* Natural DOM paint order above copy/badge avoids extra z-index stacking contexts per tile. */}
+                        {!face.seeThrough && <span className="lattice-poster-tint" />}
+                        {/* 实测反馈 1：熄灯层（wall.css；全透明档的窗与聚焦卡等豁免在 bravais.css）。 */}
+                        <span className="lattice-poster-lights-out" />
                     </>
                 )}
             </article>

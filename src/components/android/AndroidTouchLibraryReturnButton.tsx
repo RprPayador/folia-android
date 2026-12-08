@@ -44,6 +44,9 @@ export const AndroidTouchLibraryReturnButton: React.FC<AndroidTouchLibraryReturn
             style={{
                 top: 'calc(var(--folia-safe-top, 0px) + 12px)',
                 right: 'calc(var(--folia-safe-right, 0px) + 16px)',
+                // Own tiny compositor layer prevents Blink from squashing this top-right pill with
+                // top-left `.lattice-back` into a full-viewport 1480x924 overlap layer during scroll.
+                transform: 'translateZ(0)',
             }}
         >
             {t('android.actions.touchLibrary')}

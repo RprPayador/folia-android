@@ -103,13 +103,26 @@ const BUILT_IN_COVER_URL_RULES: readonly CoverUrlRule[] = [
 ];
 
 const coverUrlRules: CoverUrlRule[] = [...BUILT_IN_COVER_URL_RULES];
+const MAX_SIZED_COVER_URL_CACHE = 512;
+const sizedCoverUrlCache = new Map<string, string>();
+
+const rememberSizedCoverUrl = (key: string, value: string): string => {
+    if (sizedCoverUrlCache.size >= MAX_SIZED_COVER_URL_CACHE) {
+        const oldest = sizedCoverUrlCache.keys().next().value;
+        if (oldest !== undefined) sizedCoverUrlCache.delete(oldest);
+    }
+    sizedCoverUrlCache.set(key, value);
+    return value;
+};
 
 /** Adds a picture host's rule (Folium 2.0: a source's covers capability); returns the function that takes it out. */
 export const registerCoverUrlRule = (rule: CoverUrlRule): (() => void) => {
     coverUrlRules.push(rule);
+    sizedCoverUrlCache.clear();
     return () => {
         const at = coverUrlRules.indexOf(rule);
         if (at >= 0) coverUrlRules.splice(at, 1);
+        sizedCoverUrlCache.clear();
     };
 };
 
@@ -177,39 +190,42 @@ export const getSizedCoverUrl = (url: string | null | undefined, size: number): 
     if (!trimmedUrl) return '';
 
     const normalizedSize = Math.max(1, Math.round(size));
+    const cacheKey = `${normalizedSize}\0${trimmedUrl}`;
+    const cached = sizedCoverUrlCache.get(cacheKey);
+    if (cached !== undefined) return cached;
 
     try {
         const urlObj = new URL(trimmedUrl);
         if (NON_RESIZABLE_COVER_PROTOCOLS.has(urlObj.protocol)) {
-            return trimmedUrl;
+            return rememberSizedCoverUrl(cacheKey, trimmedUrl);
         }
 
         if (urlObj.protocol === 'folia-cover:') {
-            return withLocalCoverThumbnailSize(urlObj, normalizedSize);
+            return rememberSizedCoverUrl(cacheKey, withLocalCoverThumbnailSize(urlObj, normalizedSize));
         }
 
         const sized = firstRuleAnswer(urlObj, (rule, url) => rule.sized(url, normalizedSize));
-        if (sized) return sized;
+        if (sized) return rememberSizedCoverUrl(cacheKey, sized);
 
         if (urlObj.pathname.includes('getCoverArt')) {
             urlObj.searchParams.set('size', String(normalizedSize));
-            return urlObj.toString();
+            return rememberSizedCoverUrl(cacheKey, urlObj.toString());
         }
 
-        return trimmedUrl;
+        return rememberSizedCoverUrl(cacheKey, trimmedUrl);
     } catch {
         if (trimmedUrl.startsWith('/__folia_cover/')) {
             const localUrl = new URL(trimmedUrl, 'https://folia.local');
             localUrl.searchParams.set('size', String(resolveLocalCoverThumbnailSize(normalizedSize)));
-            return `${localUrl.pathname}${localUrl.search}`;
+            return rememberSizedCoverUrl(cacheKey, `${localUrl.pathname}${localUrl.search}`);
         }
 
         for (const rule of coverUrlRules) {
             const sized = rule.sizedText?.(trimmedUrl, normalizedSize);
-            if (sized) return sized;
+            if (sized) return rememberSizedCoverUrl(cacheKey, sized);
         }
 
-        return trimmedUrl;
+        return rememberSizedCoverUrl(cacheKey, trimmedUrl);
     }
 };
 
@@ -241,16 +257,20 @@ export const resolveCoverSizeStep = (size: number): number => (
 );
 
 /**
- * Compact poster-wall cover buckets for Android tablets and phones. Keeping 3x3 / 4x4 resting wall
- * tiles on the 512px bucket (instead of jumping to 1024px) and capping expanded posters at 768px
- * cuts WebView decoded-bitmap Graphics PSS and texture upload work by ~60-75% while preserving
- * crisp artwork on 2x tablet OLED displays.
+ * Compact poster-wall cover buckets for Android tablets and phones. Keeping resting wall tiles on
+ * `[256, 384]` (sharing `256` across Touch Library cards, Detail Hero, and 2×2 wall tiles, and
+ * capping resting 3×3 / 4×4 / wide strips at `384px`) while expanded posters upgrade to `600px`
+ * (the exact Player / Monet / playedTrackCache bucket) cuts WebView decoded-bitmap Graphics PSS
+ * substantially and eliminates duplicate multi-size texture uploads.
  */
-export const ANDROID_WALL_COVER_SIZE_STEPS = [256, 384, 512] as const;
-export const ANDROID_WALL_COVER_MAX_SIZE = 768;
+export const ANDROID_WALL_COVER_SIZE_STEPS = [256, 384] as const;
+export const ANDROID_WALL_COVER_MAX_SIZE = 600;
 export const ANDROID_MOSAIC_COVER_MAX_SIZE = 1024;
-const ANDROID_WALL_384_THRESHOLD = 440;
-const ANDROID_WALL_512_THRESHOLD = 900;
+const ANDROID_WALL_256_THRESHOLD = 440;
+const ANDROID_WALL_384_THRESHOLD = 900;
+// Clamp resting Android poster sizes to the 384-bucket ceiling (not 384 itself, which would fall
+// below ANDROID_WALL_256_THRESHOLD and downgrade 3×3 / 4×4 tiles to 256px).
+const ANDROID_WALL_RESTING_COVER_CAP = ANDROID_WALL_384_THRESHOLD;
 
 export const resolveWallCoverSizeSteps = (isAndroid: boolean): readonly number[] => (
     isAndroid ? ANDROID_WALL_COVER_SIZE_STEPS : COVER_SIZE_STEPS
@@ -261,15 +281,31 @@ export const resolveWallCoverMaxSize = (isAndroid: boolean): number => (
 );
 
 /**
+ * Computes the physical pixel target for a poster tile's artwork. Desktop uses the full longest
+ * edge (`max(width, height) * pixelScale`); Android caps unexpanded resting tiles (including 3×3,
+ * 4×4, and wide 6×2 / 6×3 / 6×4 strips) at 384px so only expanded posters request the 600px tier.
+ */
+export const resolveWallPosterCoverSizePx = (
+    width: number,
+    height: number,
+    pixelScale: number,
+    expanded: boolean,
+    isAndroid: boolean,
+): number => {
+    const longestPx = Math.max(width, height) * pixelScale;
+    if (!isAndroid || expanded) return longestPx;
+    return Math.min(ANDROID_WALL_RESTING_COVER_CAP, longestPx);
+};
+
+/**
  * Maps a poster box's physical pixel span to its cover ladder step. Desktop keeps the exact
- * `[256, 512, 1024]` doubling ladder; Android routes resting 2x2 tiles to 384px and 3x3/4x4 tiles
- * to 512px so neighbours share one decoded bitmap rather than allocating 4 MB 1024px textures.
+ * `[256, 512, 1024]` doubling ladder; Android routes resting 2×2 tiles (<= 440px) to 256px and
+ * larger resting tiles (<= 900px) to 384px, reserving 600px (`Infinity`) for expanded cards.
  */
 export const resolveWallCoverSizeStep = (size: number, isAndroid: boolean): number => {
     if (!isAndroid) return resolveCoverSizeStep(size);
-    if (size <= 256) return 256;
+    if (size <= ANDROID_WALL_256_THRESHOLD) return 256;
     if (size <= ANDROID_WALL_384_THRESHOLD) return 384;
-    if (size <= ANDROID_WALL_512_THRESHOLD) return 512;
     return Number.POSITIVE_INFINITY;
 };
 

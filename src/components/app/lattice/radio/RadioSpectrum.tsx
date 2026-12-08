@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef } from 'react';
-import { spectrum } from '../../../../stores/motionSignals';
+import { acquireAudioAnalysisDemand, spectrum } from '../../../../stores/motionSignals';
 
 // src/components/app/lattice/radio/RadioSpectrum.tsx
 // 电台墙左上角发射点外面的一圈圆形频谱：一圈径向短条，长短跟着播放器分析器的频谱（motionSignals.spectrum，
@@ -46,6 +46,8 @@ function RadioSpectrum({ playing, reducedMotion }: { playing: boolean; reducedMo
     const canvasRef = useRef<HTMLCanvasElement>(null);
     // 跨过播放 / 暂停的切换留着：暂停时从当时的长度缩回去，而不是一下子归零。
     const levelsRef = useRef<Float32Array>(new Float32Array(BAR_COUNT));
+
+    useEffect(() => acquireAudioAnalysisDemand(), []);
 
     useEffect(() => {
         const canvas = canvasRef.current;

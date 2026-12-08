@@ -11,7 +11,14 @@ import {
     type WallViewCenter,
 } from '../../../components/wall/wallView';
 import type { WallCameraRange } from '../../../components/wall/finiteWall';
-import { BRAVAIS_CAMERA_TWEEN_S, BRAVAIS_CULL_EDGE_MARGIN, BRAVAIS_OVERSCAN } from './bravaisConstants';
+import {
+    BRAVAIS_CAMERA_TWEEN_S,
+    BRAVAIS_CULL_EDGE_MARGIN,
+    BRAVAIS_OVERSCAN,
+    resolveBravaisCullEdgeMargin,
+    resolveBravaisOverscan,
+} from './bravaisConstants';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 import { rubberBand } from './bravaisFiniteWall';
 import { computeBravaisFrame, getTiltReach } from './bravaisFrame';
 import type { BravaisFrameState } from './useBravaisFrame';
@@ -85,9 +92,14 @@ export const filterOnScreenSlots = <Slot extends { x: number; y: number; width: 
 };
 
 /** 可见范围离已裁剪范围的边缘还剩不到一截 overscan 时才需要重新裁剪。 */
-export const needsRecull = (visible: Bounds, culled: Bounds | null) => {
+export const needsRecull = (
+    visible: Bounds,
+    culled: Bounds | null,
+    overscan = BRAVAIS_OVERSCAN,
+    cullEdgeMargin = BRAVAIS_CULL_EDGE_MARGIN,
+) => {
     if (!culled) return true;
-    const padding = BRAVAIS_OVERSCAN - BRAVAIS_CULL_EDGE_MARGIN;
+    const padding = Math.max(0, overscan - cullEdgeMargin);
     return visible.left < culled.left - padding
         || visible.right > culled.right + padding
         || visible.top < culled.top - padding
@@ -99,11 +111,13 @@ export const useBravaisCamera = ({
     renderFrame,
     fieldRef,
     reducedMotion,
+    onMotionChange,
 }: {
     frameRef: MutableRefObject<BravaisFrameState>;
     renderFrame: () => void;
     fieldRef: RefObject<HTMLDivElement | null>;
     reducedMotion: boolean;
+    onMotionChange?: (moving: boolean) => void;
 }) => {
     // 已裁剪（渲染了 slot）的可见范围；墙渲染它外扩 overscan 的 slot。
     const [bounds, setBounds] = useState<Bounds | null>(null);
@@ -114,6 +128,10 @@ export const useBravaisCamera = ({
     // useWallPointerPan 读写的是 Lattice 形状的平移相机：每次移动都同步它。
     const cameraRef = useRef<LatticeCamera>({ x: 0, y: 0, scale: 1 });
     const viewportRef = useRef({ width: 1, height: 1 });
+    const velocityRef = useRef({ vx: 0, vy: 0, vScale: 0, updatedAt: 0 });
+    const androidWall = isAndroidApp();
+    const overscan = resolveBravaisOverscan(androidWall);
+    const cullEdgeMargin = resolveBravaisCullEdgeMargin(androidWall);
 
     const syncPointerCamera = useCallback(() => {
         const { view, center } = frameRef.current;
@@ -122,15 +140,42 @@ export const useBravaisCamera = ({
         viewportRef.current = { width: view.width, height: view.height };
     }, [frameRef]);
 
-    /** 把裁剪范围换成此刻的可见范围（合并到下一帧，一帧最多一次 setState）。 */
+    /** 把裁剪范围换成此刻的可见范围（合并到下一帧，一帧最多一次 setState；高速甩动时沿速度方向预留缓冲以减少中段重裁剪次数）。 */
     const scheduleRecull = useCallback(() => {
         if (cullFrameRef.current !== null) return;
         cullFrameRef.current = requestAnimationFrame(() => {
             cullFrameRef.current = null;
             const visible = getVisibleWorldBounds(frameRef.current);
-            if (visible) setBounds(visible);
+            if (!visible) return;
+            let nextBounds = visible;
+            const vel = velocityRef.current;
+            const ageMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - vel.updatedAt;
+            const scale = frameRef.current.view?.scale ?? 1;
+            if (ageMs >= 0 && ageMs <= 120 && Math.hypot(vel.vx, vel.vy) > 400 && scale > 0) {
+                const vw = Math.max(1, visible.right - visible.left);
+                const vh = Math.max(1, visible.bottom - visible.top);
+                const maxLeadRatio = androidWall ? 0.3 : 0.45;
+                const leadX = Math.max(-vw * maxLeadRatio, Math.min(vw * maxLeadRatio, (-vel.vx * 0.24) / scale));
+                const leadY = Math.max(-vh * maxLeadRatio, Math.min(vh * maxLeadRatio, (-vel.vy * 0.24) / scale));
+                nextBounds = {
+                    left: Math.min(visible.left, visible.left + leadX),
+                    right: Math.max(visible.right, visible.right + leadX),
+                    top: Math.min(visible.top, visible.top + leadY),
+                    bottom: Math.max(visible.bottom, visible.bottom + leadY),
+                };
+            }
+            boundsRef.current = nextBounds;
+            setBounds(previous => (
+                previous
+                && Math.abs(previous.left - nextBounds.left) < 1
+                && Math.abs(previous.right - nextBounds.right) < 1
+                && Math.abs(previous.top - nextBounds.top) < 1
+                && Math.abs(previous.bottom - nextBounds.bottom) < 1
+                    ? previous
+                    : nextBounds
+            ));
         });
-    }, [frameRef]);
+    }, [androidWall, frameRef]);
 
     /** 移到一个视图中心：写 DOM；快到裁剪边缘时（或调用方要求时）重新裁剪。 */
     const moveTo = useCallback((center: WallViewCenter, forceRecull = false) => {
@@ -138,8 +183,8 @@ export const useBravaisCamera = ({
         syncPointerCamera();
         renderFrame();
         const visible = getVisibleWorldBounds(frameRef.current);
-        if (visible && (forceRecull || needsRecull(visible, boundsRef.current))) scheduleRecull();
-    }, [frameRef, renderFrame, scheduleRecull, syncPointerCamera]);
+        if (visible && (forceRecull || needsRecull(visible, boundsRef.current, overscan, cullEdgeMargin))) scheduleRecull();
+    }, [cullEdgeMargin, frameRef, overscan, renderFrame, scheduleRecull, syncPointerCamera]);
 
     /**
      * 相机没动、可见范围变了（缝开口补间：两半各让出半个开口，可见的世界范围随之变宽）时按此刻的可见范围重新裁剪
@@ -148,8 +193,8 @@ export const useBravaisCamera = ({
      */
     const checkCull = useCallback((force = false) => {
         const visible = getVisibleWorldBounds(frameRef.current);
-        if (visible && (force || needsRecull(visible, boundsRef.current))) scheduleRecull();
-    }, [frameRef, scheduleRecull]);
+        if (visible && (force || needsRecull(visible, boundsRef.current, overscan, cullEdgeMargin))) scheduleRecull();
+    }, [cullEdgeMargin, frameRef, overscan, scheduleRecull]);
 
     const stopCamera = useCallback(() => {
         animationRef.current?.stop();
@@ -164,14 +209,19 @@ export const useBravaisCamera = ({
         const destination = getVisibleWorldBounds(frameRef.current, target);
         if (destination) {
             setBounds(current => {
-                if (!current) return destination;
+                if (!current) {
+                    boundsRef.current = destination;
+                    return destination;
+                }
                 const merged = {
                     left: Math.min(current.left, destination.left),
                     right: Math.max(current.right, destination.right),
                     top: Math.min(current.top, destination.top),
                     bottom: Math.max(current.bottom, destination.bottom),
                 };
-                return area(merged) > area(destination) * MAX_RESERVED_VIEWPORTS ? destination : merged;
+                const next = area(merged) > area(destination) * MAX_RESERVED_VIEWPORTS ? destination : merged;
+                boundsRef.current = next;
+                return next;
             });
         }
         if (reducedMotion || duration <= 0) {
@@ -228,10 +278,12 @@ export const useBravaisCamera = ({
     }, [settle]);
 
     // 拖动与滚轮：wall 的 hook 交回平移相机，换算成视图中心再走同一条 moveTo。
-    const applyCamera = useCallback((next: LatticeCamera, updateBounds?: boolean) => {
+    // `moveTo` checks `needsRecull` against the optimistically-updated `boundsRef`, so pointer/inertia
+    // callbacks do not need `forceRecull` (which would otherwise double-recull on stale React `bounds`).
+    const applyCamera = useCallback((next: LatticeCamera) => {
         const view = frameRef.current.view;
         if (!view) return;
-        moveTo(constrain(viewCenterFromCamera(next, view)), Boolean(updateBounds));
+        moveTo(constrain(viewCenterFromCamera(next, view)), false);
     }, [constrain, frameRef, moveTo]);
     const getWorldBounds = useCallback((camera: LatticeCamera) => {
         const view = frameRef.current.view;
@@ -244,11 +296,14 @@ export const useBravaisCamera = ({
         stopPan: stopCamera,
         containerRef: fieldRef,
         reducedMotion,
-        overscan: BRAVAIS_OVERSCAN,
+        overscan,
+        cullEdgeMargin,
         bounds: bounds ?? { left: 0, right: 0, top: 0, bottom: 0 },
         cameraRef,
         getWorldBounds,
         viewportRef,
+        velocityRef,
+        onMotionChange,
     });
 
     useEffect(() => () => {

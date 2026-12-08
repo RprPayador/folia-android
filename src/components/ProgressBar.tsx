@@ -33,6 +33,12 @@ interface ProgressBarProps {
     variant?: 'default' | 'line';
     /** False for a bar that is not the song on screen: the chorus tick belongs to the lyrics shown. */
     chorusMarker?: boolean;
+    /**
+     * Optional minimum ms between non-forced playback-driven fill repaints. Used inside tiled
+     * poster walls on Android so 60-120Hz progress ticks do not invalidate the whole wall layer
+     * during touch scrolling; manual seeks (`bypassDrag`) and forced syncs always paint at once.
+     */
+    minUpdateIntervalMs?: number;
 }
 
 
@@ -57,6 +63,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
     collapsed = false,
     variant = 'default',
     chorusMarker = true,
+    minUpdateIntervalMs = 0,
 }) => {
     const isLine = variant === 'line';
     const progressRef = useRef<HTMLDivElement>(null);
@@ -68,6 +75,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
     const lastInputSecondRef = useRef<number | null>(null);
     const trackDeviceWidthRef = useRef(0);
     const lastFillStepRef = useRef<number | null>(null);
+    const lastFillPaintAtRef = useRef(0);
     const chorusFraction = useChorusMarkerFraction(duration, chorusMarker);
 
     // Keeps continuous progress on the compositor while coarse values update only when needed.
@@ -91,18 +99,32 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
         const step = duration > 0 ? getProgressFillStep(clampedValue / duration, deviceWidth) : null;
         const fillMoved = force || step === null || step !== lastFillStepRef.current;
         if (progressRef.current && duration > 0 && fillMoved) {
-            lastFillStepRef.current = step;
-            const progress = step === null
-                ? Math.min(1, clampedValue / duration)
-                : getProgressFillStepFraction(step, deviceWidth);
-            const hiddenPercent = ((1 - progress) * 100).toFixed(4);
-            progressRef.current.style.clipPath = edgeStyle === 'square'
-                ? `inset(0 ${hiddenPercent}% 0 0)`
-                : `inset(0 ${hiddenPercent}% 0 0 round 999px)`;
-            // The thumb is invisible unless a mod styles it. Its full-width carrier moves by
-            // translateX (percent of its own width = the track), so this stays compositor-only.
-            if (thumbRef.current) {
-                thumbRef.current.style.transform = `translateX(${(progress * 100).toFixed(4)}%)`;
+            const now = minUpdateIntervalMs > 0
+                ? (typeof performance !== 'undefined' ? performance.now() : Date.now())
+                : 0;
+            const suspendedByPan = minUpdateIntervalMs > 0
+                && !force
+                && !bypassDrag
+                && Boolean(progressRef.current.closest('.is-interacting'));
+            const throttled = minUpdateIntervalMs > 0
+                && !force
+                && !bypassDrag
+                && (now - lastFillPaintAtRef.current) < minUpdateIntervalMs;
+            if (!suspendedByPan && !throttled) {
+                lastFillStepRef.current = step;
+                if (minUpdateIntervalMs > 0) lastFillPaintAtRef.current = now;
+                const progress = step === null
+                    ? Math.min(1, clampedValue / duration)
+                    : getProgressFillStepFraction(step, deviceWidth);
+                const hiddenPercent = ((1 - progress) * 100).toFixed(4);
+                progressRef.current.style.clipPath = edgeStyle === 'square'
+                    ? `inset(0 ${hiddenPercent}% 0 0)`
+                    : `inset(0 ${hiddenPercent}% 0 0 round 999px)`;
+                // The thumb is invisible unless a mod styles it. Its full-width carrier moves by
+                // translateX (percent of its own width = the track), so this stays compositor-only.
+                if (thumbRef.current) {
+                    thumbRef.current.style.transform = `translateX(${(progress * 100).toFixed(4)}%)`;
+                }
             }
         }
 
@@ -115,7 +137,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
             inputRef.current.value = clampedValue.toString();
             lastInputSecondRef.current = displayedSecond;
         }
-    }, [duration, edgeStyle]);
+    }, [duration, edgeStyle, minUpdateIntervalMs]);
 
     useLayoutEffect(() => {
         updateUI(currentTime.get(), true);

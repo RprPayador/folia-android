@@ -30,17 +30,20 @@ const startSampling = (page: Page, kind: 'bravais' | 'lattice') => page.evaluate
         document.querySelectorAll<HTMLElement>('.bravais-tile[data-bravais-slot]').forEach((element) => {
             const style = getComputedStyle(element);
             const matrix = new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
-            rects[element.dataset.bravaisSlot!] = [matrix.m41, matrix.m42, parseFloat(style.width), parseFloat(style.height)];
+            const x = (parseFloat(style.left) || 0) + matrix.m41;
+            const y = (parseFloat(style.top) || 0) + matrix.m42;
+            rects[element.dataset.bravaisSlot!] = [x, y, parseFloat(style.width), parseFloat(style.height)];
         });
         return rects;
     };
     const readLattice = () => {
         const rects: Sample['rects'] = {};
         document.querySelectorAll<HTMLElement>('.lattice-poster[data-instance-id]').forEach((element) => {
-            const transform = element.style.transform;
-            const x = Number(/translateX\((-?[\d.]+)px\)/.exec(transform)?.[1] ?? 0);
-            const y = Number(/translateY\((-?[\d.]+)px\)/.exec(transform)?.[1] ?? 0);
-            rects[element.dataset.instanceId!] = [x, y, parseFloat(element.style.width), parseFloat(element.style.height)];
+            const style = getComputedStyle(element);
+            const matrix = new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
+            const x = (parseFloat(style.left) || 0) + matrix.m41;
+            const y = (parseFloat(style.top) || 0) + matrix.m42;
+            rects[element.dataset.instanceId!] = [x, y, parseFloat(style.width), parseFloat(style.height)];
         });
         return rects;
     };
