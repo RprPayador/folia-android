@@ -10,6 +10,7 @@ import { clearCachedSongAudioDistrust, isCachedSongAudioDistrusted, isCacheableA
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../utils/appPlaybackGuards';
 import { isAndroidApp } from '../utils/androidRuntime';
 import { getSizedCoverUrl } from '../utils/coverUrl';
+import { isHlsAudioUrl } from './hlsAudioPlayback';
 import { mayStoreSongAudio, whyPreviewClip } from './wholeSongCheck';
 
 // src/services/playedTrackCache.ts
@@ -73,6 +74,8 @@ export const cachePlayedTrackAssets = async (
     // to bytes that are either already cached or on disk, so there is nothing to fetch and store.
     if (previewClip) {
         console.log(`[Cache] ${getPlaybackSongKey(song)} not stored, the URL it played from is ${previewClip}`);
+    } else if (src && isHlsAudioUrl(src)) {
+        // HLS playlists (.m3u8) are segmented streams rather than single cacheable audio files.
     } else if (src && !src.startsWith('blob:') && keepsOwnSongAudio(song)) {
         // A provider with a cache of its own keeps the file there; nothing of it is read here.
         if (!await hasProviderKeptSongAudio(song, src) && await keepProviderSongAudio(song, src)) {

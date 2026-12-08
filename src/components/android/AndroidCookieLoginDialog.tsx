@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eye, EyeOff, KeyRound, Loader2, X } from 'lucide-react';
+import { Eye, EyeOff, Globe, KeyRound, Loader2, X } from 'lucide-react';
 import type { LibraryAccountController } from '../../library/core/account/account.contract';
 import type { OnlineProviderId } from '../../types/onlineMusic';
 import { omni } from '../../services/onlineMusic/omni';
@@ -13,6 +13,8 @@ interface AndroidCookieLoginDialogProps {
     account: LibraryAccountController;
     isDaylight: boolean;
     onClose: () => void;
+    onTriggerWebLogin?: (providerId: OnlineProviderId) => Promise<void> | void;
+    isWebLoginBusy?: boolean;
 }
 
 export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> = ({
@@ -21,6 +23,8 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     account,
     isDaylight,
     onClose,
+    onTriggerWebLogin,
+    isWebLoginBusy = false,
 }) => {
     const { t } = useTranslation();
     const [cookieInput, setCookieInput] = useState('');
@@ -49,11 +53,23 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
 
     const providerLabel = omni.getProviderLabel(providerId);
     const loginForm = omni.getLoginForm(providerId);
+    const supportsWebLogin = (() => {
+        try {
+            return Boolean(onTriggerWebLogin && omni.confirmsLoginInBrowser(providerId));
+        } catch {
+            return false;
+        }
+    })();
     const cookieField = loginForm?.fields.find(field => field.key === 'cookie') ?? loginForm?.fields[0];
-    const dialogTitle = t('android.cookieDialog.titleWithProvider', {
-        provider: providerLabel,
-        defaultValue: t('android.cookieDialog.title'),
-    });
+    const dialogTitle = supportsWebLogin
+        ? t('android.cookieDialog.webLoginTitle', {
+            provider: providerLabel,
+            defaultValue: providerLabel,
+        })
+        : t('android.cookieDialog.titleWithProvider', {
+            provider: providerLabel,
+            defaultValue: t('android.cookieDialog.title'),
+        });
     const dialogDescription = loginForm?.noteKey
         ? t(loginForm.noteKey, { defaultValue: t('android.cookieDialog.description') })
         : t('android.cookieDialog.description');
@@ -130,6 +146,40 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                         <X size={20} />
                     </button>
                 </div>
+
+                {supportsWebLogin && (
+                    <div
+                        data-testid="android-dialog-weblogin-section"
+                        className={`mt-4 rounded-2xl border p-3.5 ${isDaylight ? 'border-black/10 bg-zinc-50' : 'border-white/10 bg-white/[0.04]'}`}
+                    >
+                        <p className={`text-xs leading-relaxed ${subtleText}`}>
+                            {t('android.cookieDialog.webLoginNote', { provider: providerLabel })}
+                        </p>
+                        <button
+                            type="button"
+                            disabled={isWebLoginBusy || isSubmitting}
+                            data-testid={`android-dialog-weblogin-btn-${providerId}`}
+                            onClick={() => {
+                                onClose();
+                                void onTriggerWebLogin?.(providerId);
+                            }}
+                            className={`android-touch-target mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-4 text-sm font-semibold transition-opacity disabled:opacity-40 ${submitClass}`}
+                        >
+                            {isWebLoginBusy ? <Loader2 size={16} className="animate-spin" /> : <Globe size={16} />}
+                            <span>{t('android.cookieDialog.webLoginAction', { provider: providerLabel })}</span>
+                        </button>
+                    </div>
+                )}
+
+                {supportsWebLogin && (
+                    <div className="mt-4 flex items-center gap-3">
+                        <div className={`h-px flex-1 ${isDaylight ? 'bg-black/10' : 'bg-white/10'}`} />
+                        <span className={`text-xs font-medium ${subtleText}`}>
+                            {t('android.cookieDialog.manualDivider')}
+                        </span>
+                        <div className={`h-px flex-1 ${isDaylight ? 'bg-black/10' : 'bg-white/10'}`} />
+                    </div>
+                )}
 
                 <p className={`mt-3 text-sm leading-relaxed ${subtleText}`}>
                     {dialogDescription}

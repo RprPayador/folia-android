@@ -6,6 +6,7 @@ import {
     isPlaybackNotAllowedError,
     logPlaybackFailure,
 } from '../../../utils/playbackFailure';
+import { deckMatchesAudioSrc, getEffectiveDeckSource } from '../../../services/hlsAudioPlayback';
 
 // src/components/app/playback/playAudioElementSafely.ts
 // Guards seek-triggered `.play()` calls so missing sources, AbortError races, and rejections never
@@ -53,12 +54,11 @@ export const playAudioElementAfterSeek = ({
 
     const generation = (seekPlayGenerations.get(audioElement) ?? 0) + 1;
     seekPlayGenerations.set(audioElement, generation);
-    const expectedSrc = audioSrc || audioElement.currentSrc || audioElement.getAttribute('src') || null;
+    const expectedSrc = audioSrc || getEffectiveDeckSource(audioElement);
     const isCurrent = () => {
         if (seekPlayGenerations.get(audioElement) !== generation) return false;
         if (audioRef.current !== audioElement) return false;
-        const liveSrc = audioElement.getAttribute('src') || audioElement.currentSrc || null;
-        return expectedSrc === null || liveSrc === expectedSrc || audioElement.currentSrc === expectedSrc;
+        return expectedSrc === null || deckMatchesAudioSrc(audioElement, expectedSrc);
     };
 
     return Promise.resolve(audioElement.play())

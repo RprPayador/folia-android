@@ -122,6 +122,13 @@ const BUILTIN_SOURCE_TABLE = Object.freeze({
         userDataDirs: [],
         native: [],
     }),
+    soundcloud: Object.freeze({
+        sources: ['soundcloud'],
+        storeKeys: [],
+        partitions: [],
+        userDataDirs: [],
+        native: [],
+    }),
 });
 
 /** Every short source id the table knows, in the table's order. */

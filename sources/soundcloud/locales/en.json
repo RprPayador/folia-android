@@ -1,0 +1,28 @@
+{
+  "name": "SoundCloud",
+  "shortName": "SoundCloud",
+  "previewTag": "Go+ Preview",
+  "login": {
+    "title": "Sign in to SoundCloud",
+    "note": "Sign in via built-in web login to load your Likes, playlists, albums, and Stream feed, or paste your oauth_token cookie.",
+    "cookieLabel": "SoundCloud oauth_token Cookie",
+    "cookiePlaceholder": "Paste oauth_token=... or full Cookie header",
+    "submit": "Verify & Sign in",
+    "formNote": "Stored securely in device Keystore to access your Likes, playlists, albums, and Stream feed.",
+    "invalidCookie": "Could not verify SoundCloud sign-in. Please check your oauth_token cookie and try again."
+  },
+  "playback": {
+    "previewNotice": "This SoundCloud Go+ track plays as a preview clip"
+  },
+  "library": {
+    "likes": "Liked Tracks",
+    "likesDesc": "Tracks you liked on SoundCloud"
+  },
+  "explore": {
+    "stream": "Stream",
+    "selections": "Recommended Sets",
+    "discover": "Discover",
+    "repost": "Reposted by {{user}}",
+    "posted": "Posted by {{user}}"
+  }
+}

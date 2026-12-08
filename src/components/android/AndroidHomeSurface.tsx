@@ -1055,6 +1055,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                 account={account}
                 isDaylight={isDaylight}
                 onClose={() => setCookieDialogOpen(false)}
+                onTriggerWebLogin={handleTriggerWebLogin}
+                isWebLoginBusy={webLoginBusyProvider === cookieTargetProviderId}
             />
         </div>
     );

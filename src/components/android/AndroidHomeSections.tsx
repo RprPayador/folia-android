@@ -40,11 +40,28 @@ const resolveTypeBadgeLabel = (
 ): string | null => {
     if (groupTag === 'collection') return t('android.badges.purchased');
     if (groupTag === 'wishlist') return t('android.badges.wishlist');
+    if (groupTag === 'likes') return t('android.badges.likes');
     if (groupTag === 'track') return t('android.badges.single');
     if (groupTag === 'playlist') return t('android.badges.playlist');
     if (groupTag === 'daily') return t('android.badges.daily');
     if (groupTag === 'album') return t('android.badges.album');
     return null;
+};
+
+/** Prevents duplicated source prefixes such as "Bandcamp · Bandcamp Discover". */
+export const formatStreamingSectionHeading = (providerLabel: string, title: string): string => {
+    const cleanLabel = providerLabel.trim();
+    const cleanTitle = title.trim();
+    if (!cleanTitle) return cleanLabel;
+    if (!cleanLabel) return cleanTitle;
+    const lowerLabel = cleanLabel.toLowerCase();
+    const lowerTitle = cleanTitle.toLowerCase();
+    if (lowerTitle === lowerLabel) return cleanLabel;
+    if (lowerTitle.startsWith(`${lowerLabel} `)) {
+        const rest = cleanTitle.slice(cleanLabel.length).trim();
+        if (rest) return `${cleanLabel} · ${rest}`;
+    }
+    return `${cleanLabel} · ${cleanTitle}`;
 };
 
 interface StreamingCardProps {
@@ -215,7 +232,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                     </span>
                                     <div className="min-w-0">
                                         <h2 className="truncate text-base font-bold tracking-tight sm:text-lg">
-                                            {section.providerLabel} · {section.title}
+                                            {formatStreamingSectionHeading(section.providerLabel, section.title)}
                                         </h2>
                                     </div>
                                     {section.items.length > 0 && (

@@ -28,6 +28,7 @@ import {
     isPlaybackNotAllowedError,
     logPlaybackFailure,
 } from '../../../../utils/playbackFailure';
+import { deckMatchesAudioSrc, isHlsAudioUrl } from '../../../../services/hlsAudioPlayback';
 
 // src/components/app/playback/bridges/usePlaybackAudioBridge.ts
 
@@ -53,6 +54,8 @@ type UsePlaybackAudioBridgeParams = {
     getCoverUrl: () => string | null;
     /** Whether an automix blend can be heard now; a mod's equalizer change waits until it cannot. */
     isTransitionAudible?: () => boolean;
+    /** Bumped when `hls.js` finishes parsing a manifest on an active HLS deck so autoplay can resume. */
+    hlsReadyRevision?: number;
 };
 
 /** How often a mod's equalizer change held back for a blend checks whether the blend has ended. */
@@ -77,6 +80,7 @@ export function usePlaybackAudioBridge({
     getTargetPlaybackVolume,
     getCoverUrl,
     isTransitionAudible,
+    hlsReadyRevision = 0,
 }: UsePlaybackAudioBridgeParams) {
     // Read here rather than passed in: all store fields or i18n.
     const { t } = useTranslation();
@@ -339,7 +343,7 @@ export function usePlaybackAudioBridge({
 
         if (previousAudioSrcRef.current !== audioSrc) {
             playAttemptIdRef.current += 1;
-            if (audioSrc && previousAudioSrcRef.current) {
+            if (audioSrc && previousAudioSrcRef.current && !isHlsAudioUrl(audioSrc)) {
                 audioElement.pause();
                 audioElement.load();
             }
@@ -358,10 +362,10 @@ export function usePlaybackAudioBridge({
             // on it, so when the real source lands there is nothing left to press play with: the
             // deck sits fully buffered at currentTime 0 in silence.
             //
-            // The deck's own src attribute is written from `audioSrc`, so an exact match is the
-            // whole test. Bail WITHOUT spending the intent - this effect runs again on the commit
-            // that gives the deck its real source, and that run is the one meant to start it.
-            if (audioRef.current.getAttribute('src') !== audioSrc) return;
+            // The deck's own src attribute (or HLS binding attribute) is written from `audioSrc`,
+            // so an exact match is the whole test. Bail WITHOUT spending the intent - this effect
+            // runs again on the commit that gives the deck its real source, and that run is the one meant to start it.
+            if (!deckMatchesAudioSrc(audioRef.current, audioSrc)) return;
 
             // The deck has already failed on this exact source and something else - the transcode
             // fallback - is off resolving it. play() on an element in error state cannot start
@@ -405,7 +409,7 @@ export function usePlaybackAudioBridge({
                 const isCurrentAttempt = () => (
                     playAttemptIdRef.current === attemptId
                     && audioRef.current === targetAudio
-                    && targetAudio.getAttribute('src') === targetSrc
+                    && deckMatchesAudioSrc(targetAudio, targetSrc)
                 );
 
                 if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
@@ -443,7 +447,7 @@ export function usePlaybackAudioBridge({
                                     // and the listener did not pause.
                                     const replacedBeforeNextPlay = playAttemptIdRef.current === attemptId
                                         && audioRef.current === targetAudio
-                                        && targetAudio.getAttribute('src') !== targetSrc
+                                        && !deckMatchesAudioSrc(targetAudio, targetSrc)
                                         && playerStateRef.current !== PlayerState.PAUSED;
                                     if (replacedBeforeNextPlay) {
                                         shouldAutoPlayRef.current = true;
@@ -491,7 +495,7 @@ export function usePlaybackAudioBridge({
                 }
             }
         }
-    }, [audioRef, audioSrc, getTargetPlaybackVolume, isAutoplayHeld, isLyricsLoading, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldAutoPlayRef, suppressAutoplayRef, syncOutputGain, t]);
+    }, [audioRef, audioSrc, getTargetPlaybackVolume, hlsReadyRevision, isAutoplayHeld, isLyricsLoading, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldAutoPlayRef, suppressAutoplayRef, syncOutputGain, t]);
 
     // Tells this bridge that the active deck ALREADY holds `src` and is sounding it, so the next time
     // `audioSrc` settles on that value the reload effect above treats it as a no-op instead of calling

@@ -7625,7 +7625,8 @@ export default {
       "playlist": "Danh sách",
       "daily": "Gợi ý ngày",
       "purchased": "Đã mua",
-      "wishlist": "Yêu thích"
+      "wishlist": "Yêu thích",
+      "likes": "Đã thích"
     },
     "folia": {
       "hint": "Quản lý danh sách phát đa nguồn của Folia để phát liền mạch từ nhiều nguồn nhạc.",
@@ -7663,7 +7664,7 @@ export default {
       "recommendedSectionTitle": "Đề xuất",
       "musicFeedSectionTitle": "Music Feed",
       "discoverSectionTitle": "Discover",
-      "signInForFeed": "Đăng nhập xem Music Feed",
+      "signInForFeed": "Đăng nhập xem Feed",
       "signOut": "Đăng xuất",
       "loadMore": "Tải thêm",
       "noSourceSelected": "Hãy chọn ít nhất một nguồn trực tuyến ở trên",
@@ -7722,6 +7723,10 @@ export default {
     "cookieDialog": {
       "title": "Đăng nhập bằng Cookie",
       "titleWithProvider": "Đăng nhập {{provider}} bằng Cookie",
+      "webLoginTitle": "Đăng nhập {{provider}}",
+      "webLoginNote": "Khuyên dùng đăng nhập qua trang web tích hợp cho {{provider}}. Phiên đăng nhập được mã hóa trong Keystore thiết bị.",
+      "webLoginAction": "Mở đăng nhập Web {{provider}}",
+      "manualDivider": "hoặc dán cookie thủ công",
       "description": "Dán cookie phiên hoặc mã MUSIC_U của bạn. Hệ thống sẽ xác minh trước khi lưu và không bao giờ ghi nhật ký.",
       "placeholder": "Dán MUSIC_U=... hoặc chuỗi cookie đầy đủ",
       "submit": "Xác minh & Đăng nhập",

@@ -1,0 +1,28 @@
+{
+  "name": "SoundCloud",
+  "shortName": "SoundCloud",
+  "previewTag": "Go+ Pratinjau",
+  "login": {
+    "title": "Masuk ke SoundCloud",
+    "note": "Masuk melalui browser bawaan untuk memuat Suka, playlist, album, dan Stream, atau tempel cookie oauth_token.",
+    "cookieLabel": "Cookie oauth_token SoundCloud",
+    "cookiePlaceholder": "Tempel oauth_token=... atau header Cookie lengkap",
+    "submit": "Verifikasi & Masuk",
+    "formNote": "Disimpan terenkripsi di Keystore perangkat untuk mengakses Suka, playlist, album, dan Stream Anda.",
+    "invalidCookie": "Tidak dapat memverifikasi akun SoundCloud. Periksa cookie oauth_token Anda dan coba lagi."
+  },
+  "playback": {
+    "previewNotice": "Lagu SoundCloud Go+ ini diputar sebagai pratinjau"
+  },
+  "library": {
+    "likes": "Lagu Disukai",
+    "likesDesc": "Lagu yang Anda sukai di SoundCloud"
+  },
+  "explore": {
+    "stream": "Stream",
+    "selections": "Pilihan Rekomendasi",
+    "discover": "Jelajahi",
+    "repost": "Diposting ulang oleh {{user}}",
+    "posted": "Diposting oleh {{user}}"
+  }
+}

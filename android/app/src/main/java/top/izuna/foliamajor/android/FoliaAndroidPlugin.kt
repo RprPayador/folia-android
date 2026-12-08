@@ -668,7 +668,7 @@ class FoliaAndroidPlugin : Plugin() {
         try {
             val status = sourceSecretStore.clearCookie(sourceId)
             activity?.runOnUiThread {
-                SourceWebViewLoginDialog.clearDomainCookies(policy.loginCookieDomain)
+                SourceWebViewLoginDialog.clearPolicyCookies(policy)
             }
             call.resolve(buildSourceAuthStatusPayload(status))
         } catch (err: Exception) {

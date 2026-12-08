@@ -48,11 +48,13 @@ export const isSongShownUnplayable = (song: SongResult | null | undefined): bool
     isSongUnavailable(song) || isSongSourceMissing(song)
 );
 
-// The tag a row shows beside a song's name: why it cannot be played, else that its audio is a
-// video's; '' where it shows none.
+// The tag a row shows beside a song's name: why it cannot be played, any source-supplied status label
+// (such as a Go+ preview badge), else that its audio is a video's; '' where it shows none.
 export const getSongTag = (song: SongResult, labels: { unavailable: string; video: string }): string => {
     if (isSongSourceMissing(song)) return i18n.t('status.songSourceMissingTag');
-    if (isSongUnavailable(song)) return getSongUnavailableLabel(song, labels.unavailable);
+    const availability = getSongAvailability(song);
+    if (availability.state === 'unavailable') return availability.label || labels.unavailable;
+    if (availability.label) return availability.label;
     return song.isVideo ? labels.video : '';
 };
 

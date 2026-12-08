@@ -20,10 +20,17 @@ data class SourceProxyPolicy(
     val allowedHostSuffixes: Set<String>,
     val cookieHosts: Set<String>,
     val cookieHostSuffixes: Set<String>,
+    val authHeaderCookieName: String? = null,
+    val authHeaderPrefix: String? = null,
+    val authHeaderHosts: Set<String> = emptySet(),
+    val authHeaderHostSuffixes: Set<String> = emptySet(),
     val coverHosts: Set<String> = emptySet(),
     val coverHostSuffixes: Set<String> = emptySet(),
+    val mediaHosts: Set<String> = emptySet(),
+    val mediaHostSuffixes: Set<String> = emptySet(),
     val loginUrl: String,
     val loginCookieDomain: String,
+    val additionalCookieDomains: List<String> = emptyList(),
     val requiredCookieName: String,
     val defaultHeaders: Map<String, String> = emptyMap(),
 ) {
@@ -39,10 +46,25 @@ data class SourceProxyPolicy(
         return cookieHosts.contains(lower) || cookieHostSuffixes.any { suffix -> lower.endsWith(suffix) }
     }
 
+    fun shouldAttachAuthHeader(host: String): Boolean {
+        if (authHeaderCookieName.isNullOrBlank() || authHeaderPrefix.isNullOrBlank()) return false
+        val lower = host.trim().lowercase()
+        if (lower.isEmpty()) return false
+        return authHeaderHosts.contains(lower) || authHeaderHostSuffixes.any { suffix -> lower.endsWith(suffix) }
+    }
+
     fun isCoverHostAllowed(host: String): Boolean {
         val lower = host.trim().lowercase()
         if (lower.isEmpty()) return false
         return coverHosts.contains(lower) || coverHostSuffixes.any { suffix -> lower.endsWith(suffix) }
+    }
+
+    fun isMediaHostAllowed(host: String): Boolean {
+        val lower = host.trim().lowercase()
+        if (lower.isEmpty()) return false
+        return isCoverHostAllowed(lower) ||
+            mediaHosts.contains(lower) ||
+            mediaHostSuffixes.any { suffix -> lower.endsWith(suffix) }
     }
 }
 
@@ -71,9 +93,38 @@ class SourceProxyRegistry(
                 cookieHostSuffixes = setOf(".bandcamp.com"),
                 coverHosts = emptySet(),
                 coverHostSuffixes = setOf(".bcbits.com"),
+                mediaHosts = emptySet(),
+                mediaHostSuffixes = setOf(".bcbits.com"),
                 loginUrl = "https://bandcamp.com/login",
                 loginCookieDomain = "https://bandcamp.com",
                 requiredCookieName = "identity",
+                defaultHeaders = mapOf(
+                    "User-Agent" to DEFAULT_USER_AGENT,
+                    "Accept-Language" to "en-US,en;q=0.9",
+                ),
+            ),
+            SourceProxyPolicy(
+                sourceId = "soundcloud",
+                displayName = "SoundCloud",
+                allowedHosts = setOf("soundcloud.com"),
+                allowedHostSuffixes = setOf(".soundcloud.com", ".sndcdn.com"),
+                cookieHosts = setOf("soundcloud.com"),
+                cookieHostSuffixes = setOf(".soundcloud.com"),
+                authHeaderCookieName = "oauth_token",
+                authHeaderPrefix = "OAuth ",
+                authHeaderHosts = setOf("soundcloud.com"),
+                authHeaderHostSuffixes = setOf(".soundcloud.com"),
+                coverHosts = emptySet(),
+                coverHostSuffixes = setOf(".sndcdn.com"),
+                mediaHosts = setOf("soundcloud.com"),
+                mediaHostSuffixes = setOf(".soundcloud.com", ".sndcdn.com"),
+                loginUrl = "https://soundcloud.com/signin",
+                loginCookieDomain = "https://soundcloud.com",
+                additionalCookieDomains = listOf(
+                    "https://secure.soundcloud.com",
+                    "https://m.soundcloud.com",
+                ),
+                requiredCookieName = "oauth_token",
                 defaultHeaders = mapOf(
                     "User-Agent" to DEFAULT_USER_AGENT,
                     "Accept-Language" to "en-US,en;q=0.9",
@@ -92,6 +143,12 @@ class SourceProxyRegistry(
         val uri = parseHttpsUri(rawUrl) ?: return false
         val host = uri.host?.lowercase() ?: return false
         return policies.values.any { it.isCoverHostAllowed(host) }
+    }
+
+    fun isMediaUrlAllowed(rawUrl: String): Boolean {
+        val uri = parseHttpsUri(rawUrl) ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        return policies.values.any { it.isMediaHostAllowed(host) }
     }
 
     internal fun parseHttpsUri(rawUrl: String): URI? {
@@ -134,6 +191,8 @@ data class SourceBinaryResponse(
     val status: Int,
     val contentType: String,
     val bytes: ByteArray,
+    val contentRange: String? = null,
+    val acceptRanges: String? = null,
 )
 
 /**
@@ -148,7 +207,7 @@ class AndroidSourceHttpProxy(
 ) {
     companion object {
         private const val MAX_BODY_CHARS = 2_000_000
-        private const val MAX_BINARY_BYTES = 12 * 1024 * 1024
+        private const val MAX_BINARY_BYTES = 16 * 1024 * 1024
         private const val MAX_REDIRECTS = 5
 
         private val SAFE_CALLER_HEADERS = setOf(
@@ -185,6 +244,30 @@ class AndroidSourceHttpProxy(
             return null
         }
 
+        /**
+         * Extracts an auth token from either a standard Cookie header (`oauth_token=...; ...`)
+         * or a manually pasted bare token string without `=` / `;`.
+         */
+        fun extractAuthToken(savedCookie: String?, cookieName: String): String? {
+            if (savedCookie.isNullOrBlank() || cookieName.isBlank()) return null
+            val fromCookie = extractCookieValue(savedCookie, cookieName)
+            if (!fromCookie.isNullOrBlank()) return fromCookie
+            val trimmed = savedCookie.trim()
+            if (!trimmed.contains('=') && !trimmed.contains(';') && trimmed.isNotEmpty()) {
+                return trimmed
+            }
+            return null
+        }
+
+        /** Formats a saved cookie or bare token as a valid Cookie header for authenticated origins. */
+        fun formatCookieHeader(savedCookie: String, requiredCookieName: String): String {
+            val trimmed = savedCookie.trim()
+            if (trimmed.contains('=') || requiredCookieName.isBlank()) {
+                return trimmed
+            }
+            return "$requiredCookieName=$trimmed"
+        }
+
         fun redactSecrets(text: String, savedCookie: String?, requiredCookieName: String? = null): String {
             if (text.isEmpty()) return text
             var redacted = text
@@ -197,6 +280,11 @@ class AndroidSourceHttpProxy(
                         if (value.length >= 6) {
                             redacted = redacted.replace(value, "[REDACTED]")
                         }
+                    } else {
+                        val bare = pair.trim()
+                        if (bare.length >= 6) {
+                            redacted = redacted.replace(bare, "[REDACTED]")
+                        }
                     }
                 }
             }
@@ -204,6 +292,8 @@ class AndroidSourceHttpProxy(
                 val pattern = Regex("(?i)\\b${Regex.escape(requiredCookieName)}=[^;\\s\"'&]+")
                 redacted = pattern.replace(redacted, "$requiredCookieName=[REDACTED]")
             }
+            val oauthPattern = Regex("(?i)\\bOAuth\\s+[^;\\s\"'&]+")
+            redacted = oauthPattern.replace(redacted, "OAuth [REDACTED]")
             return redacted
         }
     }
@@ -299,9 +389,15 @@ class AndroidSourceHttpProxy(
                     builder.header(rawName.trim(), cleanValue)
                 }
 
-                // Inject Keystore-managed cookie strictly for authenticated hosts (never for CDN hosts).
+                // Inject Keystore-managed cookie & optional Authorization header strictly for authenticated hosts (never CDN).
                 if (!savedCookie.isNullOrBlank() && policy.shouldAttachCookie(host)) {
-                    builder.header("Cookie", savedCookie)
+                    builder.header("Cookie", formatCookieHeader(savedCookie, policy.requiredCookieName))
+                }
+                if (!savedCookie.isNullOrBlank() && policy.shouldAttachAuthHeader(host)) {
+                    val token = extractAuthToken(savedCookie, policy.authHeaderCookieName ?: policy.requiredCookieName)
+                    if (!token.isNullOrBlank()) {
+                        builder.header("Authorization", "${policy.authHeaderPrefix}$token")
+                    }
                 }
 
                 if (method == "POST") {
@@ -407,27 +503,86 @@ class AndroidSourceHttpProxy(
         if (!registry.isCoverUrlAllowed(rawUrl)) {
             return SourceBinaryResponse(false, 403, "text/plain", ByteArray(0))
         }
-        val req = Request.Builder()
-            .url(uri.toString())
-            .header("User-Agent", SourceProxyRegistry.DEFAULT_USER_AGENT)
-            .header("Accept", "image/*,*/*;q=0.8")
-            .get()
-            .build()
+        return fetchBinaryResource(uri, acceptHeader = "image/*,*/*;q=0.8", rangeHeader = null, defaultContentType = "image/jpeg")
+    }
+
+    /**
+     * Fetches whitelisted streaming media (HLS .m3u8 manifests, audio segments, progressive streams, or cover artwork)
+     * without auth cookies for same-origin CORS-safe WebView playback and Web Audio analysis.
+     */
+    fun fetchStreamMedia(rawUrl: String, rangeHeader: String? = null): SourceBinaryResponse {
+        val uri = registry.parseHttpsUri(rawUrl)
+            ?: return SourceBinaryResponse(false, 403, "text/plain", ByteArray(0))
+        if (!registry.isMediaUrlAllowed(rawUrl)) {
+            return SourceBinaryResponse(false, 403, "text/plain", ByteArray(0))
+        }
+        val lowerPath = uri.path?.lowercase().orEmpty()
+        val defaultType = when {
+            lowerPath.endsWith(".m3u8") -> "application/vnd.apple.mpegurl"
+            lowerPath.endsWith(".mp3") -> "audio/mpeg"
+            lowerPath.endsWith(".ogg") || lowerPath.endsWith(".opus") -> "audio/ogg"
+            lowerPath.endsWith(".m4s") || lowerPath.endsWith(".mp4") -> "audio/mp4"
+            lowerPath.endsWith(".ts") -> "video/mp2t"
+            else -> "application/octet-stream"
+        }
+        return fetchBinaryResource(uri, acceptHeader = "*/*", rangeHeader = rangeHeader, defaultContentType = defaultType)
+    }
+
+    private fun fetchBinaryResource(
+        initialUri: URI,
+        acceptHeader: String,
+        rangeHeader: String?,
+        defaultContentType: String,
+    ): SourceBinaryResponse {
+        var currentUri = initialUri
         return try {
-            baseClient.newCall(req).execute().use { res ->
-                val rawBytes = res.body?.bytes() ?: ByteArray(0)
-                if (rawBytes.size > MAX_BINARY_BYTES) {
-                    return SourceBinaryResponse(false, 413, "text/plain", ByteArray(0))
+            var hops = 0
+            while (hops <= MAX_REDIRECTS) {
+                val reqBuilder = Request.Builder()
+                    .url(currentUri.toString())
+                    .header("User-Agent", SourceProxyRegistry.DEFAULT_USER_AGENT)
+                    .header("Accept", acceptHeader)
+                    .get()
+                if (!rangeHeader.isNullOrBlank()) {
+                    val cleanRange = rangeHeader.replace("\r", "").replace("\n", "").trim()
+                    if (cleanRange.startsWith("bytes=", ignoreCase = true)) {
+                        reqBuilder.header("Range", cleanRange)
+                    }
                 }
-                val contentType = res.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
-                    .ifEmpty { "image/jpeg" }
-                SourceBinaryResponse(
-                    ok = res.isSuccessful,
-                    status = res.code,
-                    contentType = contentType,
-                    bytes = rawBytes,
-                )
+                baseClient.newCall(reqBuilder.build()).execute().use { res ->
+                    if (res.code in setOf(301, 302, 303, 307, 308)) {
+                        val location = res.header("Location")?.trim()
+                        if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
+                            val resolved = try {
+                                currentUri.resolve(location)
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (resolved == null || !registry.isMediaUrlAllowed(resolved.toString())) {
+                                return SourceBinaryResponse(false, 403, "text/plain", ByteArray(0))
+                            }
+                            currentUri = resolved
+                            hops += 1
+                            return@use
+                        }
+                    }
+                    val rawBytes = res.body?.bytes() ?: ByteArray(0)
+                    if (rawBytes.size > MAX_BINARY_BYTES) {
+                        return SourceBinaryResponse(false, 413, "text/plain", ByteArray(0))
+                    }
+                    val contentType = res.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
+                        .ifEmpty { defaultContentType }
+                    return SourceBinaryResponse(
+                        ok = res.isSuccessful || res.code == 206,
+                        status = res.code,
+                        contentType = contentType,
+                        bytes = rawBytes,
+                        contentRange = res.header("Content-Range"),
+                        acceptRanges = res.header("Accept-Ranges"),
+                    )
+                }
             }
+            SourceBinaryResponse(false, 502, "text/plain", ByteArray(0))
         } catch (_: Exception) {
             SourceBinaryResponse(false, 502, "text/plain", ByteArray(0))
         }

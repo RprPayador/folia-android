@@ -36,12 +36,17 @@ export const getSupportedMediaSessionArtworkUrl = (source: string, baseUrl?: str
 
 // Rejects late events from the previous source and sources whose timeline is not usable yet.
 export const isMediaSessionSourceReady = (
-    audio: Pick<HTMLAudioElement, 'currentSrc' | 'readyState' | 'duration'>,
+    audio: Pick<HTMLAudioElement, 'currentSrc' | 'readyState' | 'duration'> & { getAttribute?: (name: string) => string | null },
     expectedSource: string,
     baseUrl?: string
 ) => {
     if (audio.readyState < 1 || !Number.isFinite(audio.duration) || audio.duration <= 0) {
         return false;
+    }
+
+    const hlsLogicalSrc = typeof audio.getAttribute === 'function' ? audio.getAttribute('data-folia-hls-src') : null;
+    if (hlsLogicalSrc) {
+        return normalizeSourceUrl(hlsLogicalSrc, baseUrl) === normalizeSourceUrl(expectedSource, baseUrl);
     }
 
     if (!audio.currentSrc) {
