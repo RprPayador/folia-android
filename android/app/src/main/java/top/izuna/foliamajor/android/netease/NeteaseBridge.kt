@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android.netease
 
+import android.util.Log
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,6 +27,7 @@ class NeteaseBridge(
     private val bridgeCache: NeteaseBridgeCache = NeteaseBridgeCache(),
 ) {
     companion object {
+        private const val TAG = "NeteaseBridge"
         private const val DOMAIN = "https://music.163.com"
         private const val API_DOMAIN = "https://interface.music.163.com"
         private const val EAPI_DOMAIN = "https://interfacepc.music.163.com"
@@ -191,24 +193,27 @@ class NeteaseBridge(
     private val keyLock = Any()
 
     fun handleRequest(routePath: String, rawQuery: String?, extraCookieHeader: String? = null): BridgeResponse {
-        val route = "/" + routePath.trim().trimStart('/')
-        val query = parseQueryParams(rawQuery)
-        val mergedCookies = LinkedHashMap<String, String>()
-        if (!extraCookieHeader.isNullOrBlank()) {
-            mergedCookies.putAll(parseCookieString(extraCookieHeader))
-        }
-        val queryCookie = query["cookie"]
-        if (!queryCookie.isNullOrBlank()) {
-            // Explicit query cookie is authoritative for session identity (e.g. candidate cookie verification);
-            // strip stale WebView session tokens so they cannot bleed into the request.
-            mergedCookies.remove("MUSIC_U")
-            mergedCookies.remove("MUSIC_A")
-            mergedCookies.putAll(parseCookieString(queryCookie))
-        }
-
+        var route = "/"
         return try {
+            route = "/" + routePath.trim().trimStart('/')
+            val query = parseQueryParams(rawQuery)
+            val mergedCookies = LinkedHashMap<String, String>()
+            if (!extraCookieHeader.isNullOrBlank()) {
+                mergedCookies.putAll(parseCookieString(extraCookieHeader))
+            }
+            val queryCookie = query["cookie"]
+            if (!queryCookie.isNullOrBlank()) {
+                // Explicit query cookie is authoritative for session identity (e.g. candidate cookie verification);
+                // strip stale WebView session tokens so they cannot bleed into the request.
+                mergedCookies.remove("MUSIC_U")
+                mergedCookies.remove("MUSIC_A")
+                mergedCookies.putAll(parseCookieString(queryCookie))
+            }
+
             dispatchRoute(route, query, mergedCookies)
-        } catch (err: Exception) {
+        } catch (err: Throwable) {
+            if (err is VirtualMachineError) throw err
+            Log.w(TAG, "[NeteaseBridge] Unhandled error on route=$route", err)
             val errorJson = JSONObject().apply {
                 put("code", 502)
                 put("msg", err.javaClass.simpleName)
@@ -713,7 +718,9 @@ class NeteaseBridge(
 
             val xeapiResult: UpstreamResult? = try {
                 postXeapi("/api/song/enhance/player/url/v1", params, cookies, allowAnonFallback = true)
-            } catch (_: Exception) {
+            } catch (err: Throwable) {
+                if (err is VirtualMachineError) throw err
+                Log.w(TAG, "[NeteaseBridge] XEAPI /song/url/v1 failed for level=$level; falling back to EAPI", err)
                 null
             }
 
@@ -745,7 +752,9 @@ class NeteaseBridge(
             }
             val eapiResult = try {
                 postEapi("/api/song/enhance/player/url/v1", eapiData, cookies, allowAnonFallback = true)
-            } catch (_: Exception) {
+            } catch (err: Throwable) {
+                if (err is VirtualMachineError) throw err
+                Log.w(TAG, "[NeteaseBridge] EAPI /song/url/v1 failed for level=$level", err)
                 null
             }
             if (eapiResult != null) {

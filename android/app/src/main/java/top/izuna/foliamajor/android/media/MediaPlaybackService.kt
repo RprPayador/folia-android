@@ -355,19 +355,29 @@ class MediaPlaybackService : Service() {
     }
 
     private fun initLocks() {
-        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Folia::PlaybackWakeLock").apply {
-            setReferenceCounted(false)
+        try {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            wakeLock = powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Folia::PlaybackWakeLock")?.apply {
+                setReferenceCounted(false)
+            }
+        } catch (err: Exception) {
+            Log.w(TAG, "[MediaPlaybackService] Failed to initialize WakeLock", err)
+            wakeLock = null
         }
-        val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-        } else {
-            @Suppress("DEPRECATION")
-            WifiManager.WIFI_MODE_FULL_HIGH_PERF
-        }
-        wifiLock = wifiManager.createWifiLock(lockMode, "Folia::PlaybackWifiLock").apply {
-            setReferenceCounted(false)
+        try {
+            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wifiManager?.createWifiLock(lockMode, "Folia::PlaybackWifiLock")?.apply {
+                setReferenceCounted(false)
+            }
+        } catch (err: Exception) {
+            Log.w(TAG, "[MediaPlaybackService] Failed to initialize WifiLock", err)
+            wifiLock = null
         }
     }
 
