@@ -83,6 +83,8 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         seamSizeKey: string;
         seamClipNode: HTMLElement | null;
         seamClip: string;
+        rootNode: HTMLElement | null;
+        wallEntering: boolean;
         contentNode: HTMLElement | null;
         contentOpacity: string;
         posterSafeKey: string;
@@ -101,6 +103,8 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         seamSizeKey: '',
         seamClipNode: null,
         seamClip: '',
+        rootNode: null,
+        wallEntering: false,
         contentNode: null,
         contentOpacity: '',
         posterSafeKey: '',
@@ -188,6 +192,18 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
                 seamElement.style.clipPath = nextClip;
                 written.seamClipNode = seamElement;
                 written.seamClip = nextClip;
+            }
+            if (isAndroidApp()) {
+                const wallEntering = frame.seam.visible && Math.abs(state.openWidth - state.targetOpenWidth) > 0.5;
+                const root = written.rootNode && written.rootNode.isConnected
+                    ? written.rootNode
+                    : seamElement.closest<HTMLElement>('.lattice-root');
+                written.rootNode = root;
+                if (root && written.wallEntering !== wallEntering) {
+                    if (wallEntering) root.dataset.wallEntering = 'true';
+                    else delete root.dataset.wallEntering;
+                    written.wallEntering = wallEntering;
+                }
             }
             // 缝与两半墙同一层：倾斜时一起转（轨道与缝的 transform-origin 都对准屏幕原点，见 bravais.css）。平移写在轨道上，
             // 旋转落定后写在缝上（seamTransforms）；只在变了时写，拖动中缝的那段不变就不重画。

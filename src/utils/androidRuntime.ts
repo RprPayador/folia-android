@@ -224,22 +224,43 @@ export const getAndroidNativePlugin = (): FoliaAndroidNativePlugin | null => {
     return getCapacitorGlobal()?.Plugins?.FoliaAndroid ?? null;
 };
 
-let pendingWebViewTrimTimer: number | null = null;
+let pendingWebViewTrimTimers: number[] = [];
+
+/** Cancels any queued post-close WebView RAM/GPU trim timers (e.g. when a wall immediately re-opens). */
+export const cancelAndroidWebViewMemoryTrim = (): void => {
+    if (typeof window === 'undefined' || pendingWebViewTrimTimers.length === 0) return;
+    for (const timer of pendingWebViewTrimTimers) {
+        window.clearTimeout(timer);
+    }
+    pendingWebViewTrimTimers = [];
+};
 
 /**
- * Schedules a debounced native WebView RAM cache trim (`WebView.clearCache(false)`) after heavy
- * artwork surfaces unmount so detached cover bitmaps release Graphics PSS promptly while keeping
- * the HTTP disk cache intact. Safe no-op outside native Android.
+ * Schedules a two-stage native WebView RAM/GPU cache trim after heavy artwork surfaces unmount:
+ * stage 1 (`delayMs`, default 180ms) clears Blink MemoryCache right after DOM unmount; stage 2
+ * (`followUpDelayMs`, default 850ms) runs after exit/home transitions settle and the compositor
+ * commits clean frames without the detached wall layers so Chromium's TileManager / Skia GPU pool
+ * drops within ~1-2s instead of waiting ~10-12s for idle eviction. Safe no-op outside native Android.
  */
-export const scheduleAndroidWebViewMemoryTrim = (delayMs = 180): void => {
+export const scheduleAndroidWebViewMemoryTrim = (delayMs = 180, followUpDelayMs = 850): void => {
     if (typeof window === 'undefined' || !isCapacitorNativeAndroid()) return;
-    if (pendingWebViewTrimTimer !== null) {
-        window.clearTimeout(pendingWebViewTrimTimer);
-    }
-    pendingWebViewTrimTimer = window.setTimeout(() => {
-        pendingWebViewTrimTimer = null;
+    cancelAndroidWebViewMemoryTrim();
+    const invokeTrim = () => {
         void getAndroidNativePlugin()?.trimWebViewMemory?.().catch(() => undefined);
-    }, Math.max(0, delayMs));
+    };
+    const firstDelay = Math.max(0, delayMs);
+    const firstTimer = window.setTimeout(() => {
+        pendingWebViewTrimTimers = pendingWebViewTrimTimers.filter(id => id !== firstTimer);
+        invokeTrim();
+    }, firstDelay);
+    pendingWebViewTrimTimers.push(firstTimer);
+    if (followUpDelayMs > firstDelay) {
+        const secondTimer = window.setTimeout(() => {
+            pendingWebViewTrimTimers = pendingWebViewTrimTimers.filter(id => id !== secondTimer);
+            invokeTrim();
+        }, followUpDelayMs);
+        pendingWebViewTrimTimers.push(secondTimer);
+    }
 };
 
 /**

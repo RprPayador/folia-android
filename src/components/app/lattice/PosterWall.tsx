@@ -437,13 +437,44 @@ export default function PosterWall({
         containerRef.current?.classList.toggle('is-interacting', interacting);
     }, []);
 
+    const scrollDecorTimerRef = useRef<number | null>(null);
+    const setScrollDecorActive = useCallback((active: boolean) => {
+        const root = containerRef.current?.closest<HTMLElement>('.lattice-root');
+        if (root) {
+            if (active) root.dataset.wallScrolling = 'true';
+            else delete root.dataset.wallScrolling;
+        }
+    }, []);
+
     const handleMotionChange = useCallback((moving: boolean) => {
-        if (androidWall) setLatticeWallScrolling(moving);
-    }, [androidWall]);
+        if (!androidWall) return;
+        setLatticeWallScrolling(moving);
+        if (scrollDecorTimerRef.current !== null) {
+            window.clearTimeout(scrollDecorTimerRef.current);
+            scrollDecorTimerRef.current = null;
+        }
+        if (moving) {
+            setScrollDecorActive(true);
+        } else {
+            // Hold decorative layer suppression briefly after inertia stops so back-to-back flicks
+            // never flicker fullscreen vignette/shadow layers on and off between swipes.
+            scrollDecorTimerRef.current = window.setTimeout(() => {
+                scrollDecorTimerRef.current = null;
+                setScrollDecorActive(false);
+            }, 140);
+        }
+    }, [androidWall, setScrollDecorActive]);
 
     useEffect(() => () => {
-        if (androidWall) setLatticeWallScrolling(false);
-    }, [androidWall]);
+        if (scrollDecorTimerRef.current !== null) {
+            window.clearTimeout(scrollDecorTimerRef.current);
+            scrollDecorTimerRef.current = null;
+        }
+        if (androidWall) {
+            setLatticeWallScrolling(false);
+            setScrollDecorActive(false);
+        }
+    }, [androidWall, setScrollDecorActive]);
 
     const { didDragRef, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onClickCapture } = useWallPointerPan({
         applyCamera,
@@ -706,7 +737,7 @@ export default function PosterWall({
             <div ref={worldRef} className="lattice-world">
                 {worldBacking && (
                     <div
-                        className="lattice-world-backing"
+                        className={tiles.length > 0 ? 'lattice-world-backing is-opaque' : 'lattice-world-backing'}
                         aria-hidden="true"
                         style={{
                             left: `${worldBacking.left}px`,

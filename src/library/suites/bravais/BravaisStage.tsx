@@ -10,7 +10,7 @@ import { useLatticeSettingsStore } from '../../../stores/useLatticeSettingsStore
 import { useLibraryWallLookStore } from '../../../stores/useLibraryWallLookStore';
 import type { LibrarySuiteStageProps } from '../../core/suite/suite.contract';
 import { BRAVAIS_METRICS, BRAVAIS_SEAM_ACRYLIC_BLUR, resolveBravaisOverscan } from './bravaisConstants';
-import { isAndroidApp, scheduleAndroidWebViewMemoryTrim } from '../../../utils/androidRuntime';
+import { cancelAndroidWebViewMemoryTrim, isAndroidApp, scheduleAndroidWebViewMemoryTrim } from '../../../utils/androidRuntime';
 import { trimWallPosterArtworkCache } from '../../../components/wall/useWallPosterArtwork';
 import { WALL_REFLOW_CONTROLS_REVEAL } from '../../../components/wall/wallReflowMotion';
 import { resolveSlotItem, type BravaisDisplay } from './bravaisDisplay';
@@ -248,7 +248,45 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
         });
     }, [seamInputFor]);
 
-    const camera = useBravaisCamera({ frameRef, renderFrame, fieldRef, reducedMotion });
+    const scrollDecorTimerRef = useRef<number | null>(null);
+    const setScrollDecorActive = useCallback((active: boolean) => {
+        const root = rootRef.current;
+        if (root) {
+            if (active) root.dataset.wallScrolling = 'true';
+            else delete root.dataset.wallScrolling;
+        }
+        if (typeof document !== 'undefined') {
+            // Target only the blurred player backdrop node (null on solid walls) to avoid full-document style invalidation.
+            const backdrop = document.querySelector<HTMLElement>('[data-testid="player-visual-surface"][data-library-backdrop-blur="true"]');
+            if (backdrop) {
+                if (active) backdrop.dataset.androidWallScrolling = 'true';
+                else delete backdrop.dataset.androidWallScrolling;
+            }
+        }
+    }, []);
+    const handleWallMotionChange = useCallback((moving: boolean) => {
+        if (!isAndroidApp()) return;
+        if (scrollDecorTimerRef.current !== null) {
+            window.clearTimeout(scrollDecorTimerRef.current);
+            scrollDecorTimerRef.current = null;
+        }
+        if (moving) {
+            setScrollDecorActive(true);
+        } else {
+            scrollDecorTimerRef.current = window.setTimeout(() => {
+                scrollDecorTimerRef.current = null;
+                setScrollDecorActive(false);
+            }, 140);
+        }
+    }, [setScrollDecorActive]);
+
+    const camera = useBravaisCamera({
+        frameRef,
+        renderFrame,
+        fieldRef,
+        reducedMotion,
+        onMotionChange: handleWallMotionChange,
+    });
     // 墙此刻的显示（useBravaisDisplay 提交时就写进它）：形状从它读，换形状的同一次提交里各处就按新形状找 slot。
     const displayBridgeRef = useRef<BravaisDisplay | null>(null);
     const getShape = useCallback(() => displayBridgeRef.current?.shape ?? BRAVAIS_BLOCK_SHAPE, []);
@@ -452,13 +490,21 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     useEffect(() => {
         if (seamLevel === 'hidden' || navigation.depth > 0) setBravaisSearchOpen(false);
     }, [navigation.depth, seamLevel]);
-    useEffect(() => () => {
-        setBravaisSearchOpen(false);
-        if (isAndroidApp()) {
-            trimWallPosterArtworkCache();
-            scheduleAndroidWebViewMemoryTrim();
-        }
-    }, []);
+    useEffect(() => {
+        if (isAndroidApp()) cancelAndroidWebViewMemoryTrim();
+        return () => {
+            if (scrollDecorTimerRef.current !== null) {
+                window.clearTimeout(scrollDecorTimerRef.current);
+                scrollDecorTimerRef.current = null;
+            }
+            if (isAndroidApp()) setScrollDecorActive(false);
+            setBravaisSearchOpen(false);
+            if (isAndroidApp()) {
+                trimWallPosterArtworkCache();
+                scheduleAndroidWebViewMemoryTrim();
+            }
+        };
+    }, [setScrollDecorActive]);
     // 过滤输入位里按 ↓ / Enter（或命令面板浮层过滤框里按 ↓）：结束输入（过滤词保留，缝缩回原等级），键盘焦点交给墙上的
     // 第 1 项（有限拼贴的 rank 0）。
     const { handleAction, focusWall } = interactions;

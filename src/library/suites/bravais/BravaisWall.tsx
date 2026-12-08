@@ -6,6 +6,7 @@ import BravaisBlockPlates from './BravaisBlockPlates';
 import { resolveSlotFace, type BravaisDisplay } from './bravaisDisplay';
 import { isSeeThroughFace } from './bravaisLook';
 import BravaisTile, { type BravaisTileHandlers, type BravaisTileRect } from './BravaisTile';
+import { BRAVAIS_METRICS } from './bravaisConstants';
 import { BRAVAIS_BLOCK_SHAPE } from './bravaisWallShape';
 
 // src/library/suites/bravais/BravaisWall.tsx
@@ -65,8 +66,10 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
     const nowPlayingKey = display?.layer.nowPlayingKey ?? null;
     // 形状换了，同一个 slot key 可能是另一块矩形：磁贴按块的矩形套重新挂载（落回），不在原地跳；矩形套没变的块原样留着。
     const shape = display?.shape ?? BRAVAIS_BLOCK_SHAPE;
+    let hasContentTiles = false;
     for (const slot of slots) {
         const { item, kind } = resolveSlotFace(display, slot);
+        if (item) hasContentTiles = true;
         const expanded = slot.key === expandedSlotKey;
         const tileRect = reflow.get(slot.key) ?? slot;
         const tile = (
@@ -100,16 +103,36 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
             rightRects.push(tileRect);
         }
     }
-    const leftBacking = resolveWorldBackingRect(leftRects, leftBackingRef.current);
+    // The seam midline sits `gap / 2` before the trailing half's leading edge, while a collection
+    // tile's 7px stack-edge shadow extends 3px past the midline. Shifting the split clamp by
+    // `gap / 2` keeps both halves non-overlapping (`left.right === right.left`) while letting the
+    // leading half's opaque backing fully cover its stack-edge overflow so both halves stay opaque.
+    const seamSplitOffset = BRAVAIS_METRICS.gap / 2;
+    const leftClamp = anchorY !== null
+        ? { maxY: anchorY + seamSplitOffset }
+        : anchorX !== null
+            ? { maxX: anchorX + seamSplitOffset }
+            : undefined;
+    const rightClamp = anchorY !== null
+        ? { minY: anchorY + seamSplitOffset }
+        : anchorX !== null
+            ? { minX: anchorX + seamSplitOffset }
+            : undefined;
+    const leftBacking = resolveWorldBackingRect(leftRects, leftBackingRef.current, leftClamp);
     leftBackingRef.current = leftBacking;
-    const rightBacking = resolveWorldBackingRect(rightRects, rightBackingRef.current);
+    const rightBacking = resolveWorldBackingRect(rightRects, rightBackingRef.current, rightClamp);
     rightBackingRef.current = rightBacking;
+    // Solid populated walls mark their backing opaque on Android so Viz occlusion-culls behind
+    // `.lattice-world`; empty hairline walls keep translucent backing so subtle corner glows remain visible.
+    const backingClass = display?.look === 'solid' && hasContentTiles
+        ? 'lattice-world-backing is-opaque'
+        : 'lattice-world-backing';
     return (
         <>
             <div ref={leftRef} className="lattice-world" data-bravais-half="left">
                 {leftBacking && (
                     <div
-                        className="lattice-world-backing"
+                        className={backingClass}
                         aria-hidden="true"
                         style={{
                             left: `${leftBacking.left}px`,
@@ -125,7 +148,7 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
             <div ref={rightRef} className="lattice-world" data-bravais-half="right">
                 {rightBacking && (
                     <div
-                        className="lattice-world-backing"
+                        className={backingClass}
                         aria-hidden="true"
                         style={{
                             left: `${rightBacking.left}px`,

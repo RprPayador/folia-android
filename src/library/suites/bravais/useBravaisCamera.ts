@@ -111,11 +111,13 @@ export const useBravaisCamera = ({
     renderFrame,
     fieldRef,
     reducedMotion,
+    onMotionChange,
 }: {
     frameRef: MutableRefObject<BravaisFrameState>;
     renderFrame: () => void;
     fieldRef: RefObject<HTMLDivElement | null>;
     reducedMotion: boolean;
+    onMotionChange?: (moving: boolean) => void;
 }) => {
     // 已裁剪（渲染了 slot）的可见范围；墙渲染它外扩 overscan 的 slot。
     const [bounds, setBounds] = useState<Bounds | null>(null);
@@ -296,6 +298,7 @@ export const useBravaisCamera = ({
         getWorldBounds,
         viewportRef,
         velocityRef,
+        onMotionChange,
     });
 
     useEffect(() => () => {

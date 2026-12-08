@@ -192,6 +192,58 @@ html[data-android-app='true'] .lattice-root.has-poster-tint .lattice-poster:is(.
     display: none;
 }
 
+/* Android GPU fill-rate & compositing-layer reduction during active scrolling / seam entrance:
+   1. Solid populated walls paint an opaque `.lattice-world-backing` so Viz hardware occlusion
+      culling skips drawing AppShell & rootScroller behind `.lattice-world` and disables alpha
+      blending across the full 2960x1848 viewport.
+   2. The fullscreen vignette `::before` layer (2960x1848 alpha-blended pass above the world)
+      smoothly fades out via compositor-only opacity during active scroll or seam entrance
+      (`visibility: hidden` removes its composited layer) and fades back in smoothly over 260ms
+      once settled. Using direct `::before` selectors avoids subtree style invalidation.
+   3. Optional see-through backdrop blur pauses on the single player-visual-surface node during
+      active scrolling and restores smoothly on rest.
+   4. Corner chrome buttons own compact layers instead of squashing across the full viewport,
+      and non-overflowing Bravais seam nav avoids creating 2 redundant sub-layers inside the seam. */
+html[data-android-app='true'] .lattice-root:not(.is-see-through):not(.is-backdrop-open):not(.is-handoff-surface-off) .lattice-world-backing.is-opaque {
+    background: var(--bg-color, #070707);
+}
+
+/* Drop the invisible 32px-blur transparent shadow placeholder on resting Android stack tiles so
+   their visual overflow stays strictly within the seam-clamped `.lattice-world-backing` rect,
+   letting Blink mark both Bravais world halves `contents_opaque = true` for Viz occlusion culling. */
+html[data-android-app='true'] .bravais-root.has-stack-edges .bravais-tile-face.is-stack:not(.is-focused):not(:focus-visible):not(.is-expanded) {
+    --lattice-poster-elevation:
+        3px 3px 0 0 var(--bravais-stack-near),
+        3px 3px 0 1px var(--bravais-stack-line),
+        6px 6px 0 0 var(--bravais-stack-far),
+        6px 6px 0 1px var(--bravais-stack-line),
+        0 0 0 0 transparent;
+}
+
+html[data-android-app='true'] .lattice-root.has-vignette::before {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 260ms ease-out, visibility 0s linear 0s;
+}
+
+html[data-android-app='true'] .lattice-root.has-vignette:is([data-wall-scrolling='true'], [data-wall-entering='true'])::before {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 120ms ease-out, visibility 0s linear 120ms;
+}
+
+html[data-android-app='true'] [data-testid='player-visual-surface'][data-library-backdrop-blur='true'] {
+    transition: filter 220ms ease-out;
+}
+
+html[data-android-app='true'] [data-testid='player-visual-surface'][data-library-backdrop-blur='true'][data-android-wall-scrolling='true'] {
+    filter: none !important;
+}
+
+html[data-android-app='true'] .bravais-seam-home > .bravais-seam-home-nav:not(.is-overflowing) {
+    overflow-y: hidden;
+}
+
 html[data-android-app='true'] .lattice-back {
     top: calc(var(--folia-safe-top) + 14px);
     left: calc(var(--folia-safe-left) + 16px);
@@ -200,6 +252,11 @@ html[data-android-app='true'] .lattice-back {
     background: rgb(14 14 18 / 86%);
     border: 1px solid rgb(255 255 255 / 14%);
     backdrop-filter: none;
+    transform: translateZ(0);
+}
+
+html[data-android-app='true'] .lattice-back:active {
+    transform: translateZ(0) scale(0.95);
 }
 
 html[data-android-app='true'] .lattice-root.is-daylight .lattice-back {
@@ -215,6 +272,7 @@ html[data-android-app='true'] .lattice-tools {
     --wall-tools-top-reserve: calc(var(--folia-safe-top) + 20px);
     right: calc(var(--folia-safe-right) + 16px);
     bottom: calc(var(--folia-safe-bottom) + 16px);
+    transform: translateZ(0);
 }
 
 html[data-android-app='true'] .lattice-tools-panel,

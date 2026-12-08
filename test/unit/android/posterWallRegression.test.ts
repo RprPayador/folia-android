@@ -39,7 +39,10 @@ import {
 } from '../../../src/stores/useLatticeControlsStore';
 import { useLibraryWallLookStore } from '../../../src/stores/useLibraryWallLookStore';
 import { useWallHandoffStore } from '../../../src/stores/useWallHandoffStore';
-import { scheduleAndroidWebViewMemoryTrim } from '../../../src/utils/androidRuntime';
+import {
+    cancelAndroidWebViewMemoryTrim,
+    scheduleAndroidWebViewMemoryTrim,
+} from '../../../src/utils/androidRuntime';
 
 // Unit tests covering Android v0.0.6 poster wall regressions: wall handoff guard on Touch Home,
 // consistent Bravais culling hysteresis, combined WAAPI entrance track, lyric host lifecycle,
@@ -195,6 +198,16 @@ describe('poster wall regression fixes', () => {
         expect(far).not.toBe(initial);
         expect(far!.left).toBeLessThanOrEqual(5200 - 1024);
         expect(far!.left + far!.width).toBeGreaterThanOrEqual(5600 + 1024);
+
+        // Clamped Bravais halves stay strictly on their own side of the seam with zero cross-half overlap.
+        const leftHalf = resolveWorldBackingRect([{ x: -600, y: 0, width: 400, height: 400 }], null, { maxX: 0 });
+        const rightHalf = resolveWorldBackingRect([{ x: 100, y: 0, width: 400, height: 400 }], null, { minX: 0 });
+        expect(leftHalf).not.toBeNull();
+        expect(rightHalf).not.toBeNull();
+        expect(leftHalf!.left + leftHalf!.width).toBe(0);
+        expect(rightHalf!.left).toBe(0);
+        expect(resolveWorldBackingRect([{ x: -500, y: 120, width: 400, height: 400 }], leftHalf, { maxX: 0 })).toBe(leftHalf);
+        expect(resolveWorldBackingRect([{ x: 200, y: 120, width: 400, height: 400 }], rightHalf, { minX: 0 })).toBe(rightHalf);
     });
 
     it('defaults Bravais seamClear to false on Android when unset while respecting explicit opt-in', () => {
@@ -225,10 +238,19 @@ describe('poster wall regression fixes', () => {
                     },
                 },
             };
-            scheduleAndroidWebViewMemoryTrim(120);
+            scheduleAndroidWebViewMemoryTrim(120, 850);
             expect(trimWebViewMemory).not.toHaveBeenCalled();
             vi.advanceTimersByTime(120);
             expect(trimWebViewMemory).toHaveBeenCalledTimes(1);
+            vi.advanceTimersByTime(730);
+            expect(trimWebViewMemory).toHaveBeenCalledTimes(2);
+
+            // Re-opening a wall before timers fire cancels pending trim passes cleanly.
+            trimWebViewMemory.mockClear();
+            scheduleAndroidWebViewMemoryTrim(120, 850);
+            cancelAndroidWebViewMemoryTrim();
+            vi.advanceTimersByTime(1000);
+            expect(trimWebViewMemory).not.toHaveBeenCalled();
         } finally {
             vi.useRealTimers();
         }

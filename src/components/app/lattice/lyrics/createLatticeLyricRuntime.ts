@@ -49,11 +49,18 @@ const typographySignature = (input: LatticeLyricInput): string => {
 };
 
 // Passing boolean `true` makes Pixi release module-global pools shared with the Player renderer.
-// Also zero the canvas dimensions after destroy so Chromium releases the WebGL DrawingBuffer
-// synchronously instead of holding EGL/GL surface memory until a later GC pass.
+// Also explicitly drop the WebGL context and zero canvas dimensions after destroy so Android
+// Adreno / Chromium GPU process releases EGL/GLES surfaces immediately instead of waiting for GC.
 const destroyApplication = (app: import('pixi.js').Application) => {
     const canvas = app.canvas;
+    const rendererGl = (app.renderer as { gl?: WebGLRenderingContext | WebGL2RenderingContext } | undefined)?.gl ?? null;
     app.destroy({ removeView: true }, { children: true });
+    try {
+        const gl = rendererGl ?? canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+        gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch {
+        // Best-effort explicit GL context release.
+    }
     canvas.width = 0;
     canvas.height = 0;
 };
