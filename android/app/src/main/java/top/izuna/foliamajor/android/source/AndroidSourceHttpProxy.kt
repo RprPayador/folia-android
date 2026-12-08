@@ -111,7 +111,7 @@ class SourceProxyRegistry(
                 sourceId = "soundcloud",
                 displayName = "SoundCloud",
                 allowedHosts = setOf("soundcloud.com"),
-                allowedHostSuffixes = setOf(".soundcloud.com", ".sndcdn.com"),
+                allowedHostSuffixes = setOf(".soundcloud.com", ".sndcdn.com", ".soundcloud.cloud"),
                 cookieHosts = setOf("soundcloud.com"),
                 cookieHostSuffixes = setOf(".soundcloud.com"),
                 authHeaderCookieName = "oauth_token",
@@ -121,7 +121,7 @@ class SourceProxyRegistry(
                 coverHosts = emptySet(),
                 coverHostSuffixes = setOf(".sndcdn.com"),
                 mediaHosts = setOf("soundcloud.com"),
-                mediaHostSuffixes = setOf(".soundcloud.com", ".sndcdn.com"),
+                mediaHostSuffixes = setOf(".soundcloud.com", ".sndcdn.com", ".soundcloud.cloud"),
                 loginUrl = "https://soundcloud.com/signin",
                 loginCookieDomain = "https://soundcloud.com",
                 additionalCookieDomains = listOf(
@@ -665,7 +665,10 @@ class AndroidSourceHttpProxy(
         val lower = host.trim().lowercase()
         return when {
             lower == "bandcamp.com" || lower.endsWith(".bandcamp.com") || lower.endsWith(".bcbits.com") -> "https://bandcamp.com/"
-            lower == "soundcloud.com" || lower.endsWith(".soundcloud.com") || lower.endsWith(".sndcdn.com") -> "https://soundcloud.com/"
+            lower == "soundcloud.com" ||
+                lower.endsWith(".soundcloud.com") ||
+                lower.endsWith(".sndcdn.com") ||
+                lower.endsWith(".soundcloud.cloud") -> "https://soundcloud.com/"
             else -> null
         }
     }

@@ -20,6 +20,7 @@ export {
     extractHtmlDataJson,
     formatBandcampPlainLyrics,
     normalizeBandcampUrl,
+    parseBandcampFuzzySearchJson,
     parseBandcampSearchHtml,
     parseCollectionSummary,
     parseDiscoverResponse,

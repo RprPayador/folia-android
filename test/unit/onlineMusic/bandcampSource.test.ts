@@ -3,6 +3,7 @@ import {
     bandcampArtUrl,
     bandcampCovers,
     createSource,
+    parseBandcampFuzzySearchJson,
     parseBandcampSearchHtml,
     parseCollectionSummary,
     parseDiscoverResponse,
@@ -447,5 +448,98 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
         const authedExplore = await def.capabilities['explore@1']!.getFeed();
         expect(authedExplore.sections[0].id).toBe('bandcamp-music-feed');
         expect(authedExplore.sections[0].items).toHaveLength(2);
+    });
+
+    it('parses camelCase discover_web payloads and falls back to fuzzysearch JSON when HTML search is empty', async () => {
+        const camelDiscover = parseDiscoverResponse(JSON.stringify({
+            resultCount: 120,
+            cursor: 'next-cursor-1',
+            results: [
+                {
+                    itemId: 3039092472,
+                    itemType: 'a',
+                    resultType: 'a',
+                    title: 'Entropy',
+                    itemUrl: 'https://kinggizzard.bandcamp.com/album/entropy?from=discover_page',
+                    primaryImage: { imageId: 743692592, isArt: true },
+                    bandId: 2632533392,
+                    bandName: 'King Gizzard & The Lizard Wizard',
+                    bandLocation: 'Melbourne',
+                },
+            ],
+        }));
+        expect(camelDiscover.hasMore).toBe(true);
+        expect(camelDiscover.nextCursor).toBe('next-cursor-1');
+        expect(camelDiscover.items).toHaveLength(1);
+        expect(camelDiscover.items[0].collection.id).toBe('bc:a:3039092472');
+        expect(camelDiscover.items[0].collection.coverUrl).toBe('https://f4.bcbits.com/img/a743692592_10.jpg');
+        expect(camelDiscover.items[0].collection.data?.itemUrl).toBe('https://kinggizzard.bandcamp.com/album/entropy');
+
+        const fuzzy = parseBandcampFuzzySearchJson(JSON.stringify({
+            results: [
+                {
+                    type: 'a',
+                    id: 4061576051,
+                    art_id: 3954217503,
+                    name: 'Ambient Breakbeat Sample Pack',
+                    band_id: 851846867,
+                    band_name: 'Om Unit',
+                    url: 'https://omunit.bandcamp.comhttps://omunit.bandcamp.com/album/ambient-breakbeat-sample-pack',
+                },
+                {
+                    type: 't',
+                    id: 778899,
+                    art_id: 123456,
+                    name: 'Drift Signal',
+                    band_id: 851846867,
+                    band_name: 'Om Unit',
+                    album_name: 'Ambient Breakbeat Sample Pack',
+                    url: 'https://omunit.bandcamp.com/track/drift-signal',
+                },
+            ],
+        }));
+        expect(fuzzy.albums).toHaveLength(1);
+        expect(fuzzy.albums[0].data?.itemUrl).toBe('https://omunit.bandcamp.com/album/ambient-breakbeat-sample-pack');
+        expect(fuzzy.songs).toHaveLength(1);
+        expect(fuzzy.songs[0].id).toBe('bc:t:778899');
+        expect(fuzzy.songs[0].album?.name).toBe('Ambient Breakbeat Sample Pack');
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/search?')) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: '<html><body>no list</body></html>' };
+                }
+                if (req.url.includes('/api/fuzzysearch/2/app_autocomplete')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            results: [
+                                {
+                                    type: 'a',
+                                    id: 4061576051,
+                                    art_id: 3954217503,
+                                    name: 'Ambient Breakbeat Sample Pack',
+                                    band_id: 851846867,
+                                    band_name: 'Om Unit',
+                                    url: 'https://omunit.bandcamp.com/album/ambient-breakbeat-sample-pack',
+                                },
+                            ],
+                        }),
+                    };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: false, updatedAt: null }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        const def = createSource(createTestEnv(transport));
+        const albums = await def.capabilities['search@1']!.searchAlbums!('ambient', 20, 0);
+        expect(albums.items).toHaveLength(1);
+        expect(albums.items[0].name).toBe('Ambient Breakbeat Sample Pack');
     });
 });

@@ -333,10 +333,13 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             selectedSourceIds.forEach(id => {
                 void omni.readAccount(id, 'sync');
             });
-            onRefreshUser();
+            if (!activeProviderId || !selectedSourceIds.includes(activeProviderId)) {
+                onRefreshUser();
+            }
             streamingFeeds.refresh();
         }
     }, [
+        activeProviderId,
         activeSection,
         homeResources.actions,
         onRefreshLocalPlaylists,
@@ -939,7 +942,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             />
                             <div
                                 data-testid="android-mobile-streaming-panel"
-                                className={`absolute left-3 right-3 top-[58px] z-50 rounded-2xl border p-3 shadow-2xl ${
+                                style={{ top: 'calc(var(--folia-safe-top) + 60px)' }}
+                                className={`absolute left-3 right-3 z-50 rounded-2xl border p-3 shadow-2xl ${
                                     isDaylight
                                         ? 'border-black/10 bg-white/98 text-zinc-900'
                                         : 'border-white/12 bg-[#14141b]/98 text-[#e4e4e7]'

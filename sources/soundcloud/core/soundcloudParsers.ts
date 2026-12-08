@@ -108,9 +108,11 @@ const parseTranscodings = (rawTrack: Record<string, unknown>): SoundCloudTransco
 };
 
 const transcodingRank = (entry: SoundCloudTranscodingSummary): number => {
-    const isMp3 = entry.mimeType.includes('mpeg');
+    // Match audio/mpeg strictly so audio/mpegurl (adaptive abr_sq manifest that often 404s) is not misranked as MP3.
+    const isMp3 = entry.mimeType === 'audio/mpeg' || entry.mimeType.startsWith('audio/mpeg;');
     const isAacOrMp4 = entry.mimeType.includes('mp4') || entry.mimeType.includes('aac');
     const isOpusOrOgg = entry.mimeType.includes('opus') || entry.mimeType.includes('ogg');
+    const isGenericMpegUrl = entry.mimeType.includes('mpegurl');
     const snippetPenalty = entry.snipped ? 100 : 0;
 
     if (entry.protocol === 'progressive') {
@@ -121,32 +123,40 @@ const transcodingRank = (entry: SoundCloudTranscodingSummary): number => {
         if (isMp3) return snippetPenalty + 10;
         if (isAacOrMp4) return snippetPenalty + 11;
         if (isOpusOrOgg) return snippetPenalty + 15;
+        if (isGenericMpegUrl) return snippetPenalty + 25;
         return snippetPenalty + 18;
     }
     return snippetPenalty + 50;
 };
 
 /**
- * Selects the best playable SoundCloud transcoding:
+ * Returns all playable SoundCloud transcodings ordered from best to fallback:
  * 1. Non-snipped progressive (audio/mpeg) for zero-overhead native playback.
- * 2. Non-snipped HLS (preferring audio/mpeg over ogg/opus for MSE compatibility).
+ * 2. Non-snipped HLS (audio/mpeg, then audio/mp4 AAC, then opus, then generic mpegurl).
  * 3. Snipped preview streams as honest fallback (`preview: true`).
  */
+export const rankSoundCloudTranscodings = (
+    transcodings: readonly SoundCloudTranscodingSummary[],
+    policy?: string,
+): SoundCloudSelectedTranscoding[] => {
+    const normalizedPolicy = (policy ?? '').trim().toUpperCase();
+    if (normalizedPolicy === 'BLOCK') return [];
+
+    const playable = transcodings.filter(item => item.protocol === 'progressive' || item.protocol === 'hls');
+    if (playable.length === 0) return [];
+
+    const sorted = [...playable].sort((a, b) => transcodingRank(a) - transcodingRank(b));
+    return sorted.map(chosen => ({
+        transcoding: chosen,
+        preview: normalizedPolicy === 'SNIP' || chosen.snipped || chosen.url.includes('/preview/'),
+    }));
+};
+
+/** Selects the single best playable SoundCloud transcoding, or null when blocked/unavailable. */
 export const selectSoundCloudTranscoding = (
     transcodings: readonly SoundCloudTranscodingSummary[],
     policy?: string,
-): SoundCloudSelectedTranscoding | null => {
-    const normalizedPolicy = (policy ?? '').trim().toUpperCase();
-    if (normalizedPolicy === 'BLOCK') return null;
-
-    const playable = transcodings.filter(item => item.protocol === 'progressive' || item.protocol === 'hls');
-    if (playable.length === 0) return null;
-
-    const sorted = [...playable].sort((a, b) => transcodingRank(a) - transcodingRank(b));
-    const chosen = sorted[0];
-    const preview = normalizedPolicy === 'SNIP' || chosen.snipped || chosen.url.includes('/preview/');
-    return { transcoding: chosen, preview };
-};
+): SoundCloudSelectedTranscoding | null => rankSoundCloudTranscodings(transcodings, policy)[0] ?? null;
 
 /** Extracts compact transcodings stored inside `FoliumSourceSong.data`. */
 export const readStoredTranscodings = (data: Record<string, FoliumJsonValue> | undefined): SoundCloudTranscodingSummary[] => {

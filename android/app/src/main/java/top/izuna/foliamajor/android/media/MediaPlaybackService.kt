@@ -116,7 +116,16 @@ class MediaPlaybackService : Service() {
         @Volatile
         internal var activeInstance: MediaPlaybackService? = null
 
-        private val ALLOWED_ARTWORK_HOSTS = listOf(".music.126.net", ".126.net", ".163.com")
+        private val ALLOWED_ARTWORK_HOSTS = listOf(
+            ".music.126.net",
+            ".126.net",
+            ".163.com",
+            ".bcbits.com",
+            ".sndcdn.com",
+        )
+
+        private const val ARTWORK_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
         fun isAllowedArtworkUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
@@ -128,6 +137,17 @@ class MediaPlaybackService : Service() {
             } catch (_: Exception) {
                 false
             }
+        }
+
+        private fun resolveArtworkReferer(url: String): String? = try {
+            val host = URI(url).host?.lowercase().orEmpty()
+            when {
+                host.endsWith(".bcbits.com") -> "https://bandcamp.com/"
+                host.endsWith(".sndcdn.com") -> "https://soundcloud.com/"
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
         }
 
         fun resolveControlActionFromIntentAction(intentAction: String?): String? = when (intentAction) {
@@ -587,8 +607,14 @@ class MediaPlaybackService : Service() {
     private fun fetchArtworkAsync(url: String) {
         artworkExecutor.execute {
             try {
-                val req = Request.Builder().url(url).build()
-                artworkClient.newCall(req).execute().use { res ->
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", ARTWORK_USER_AGENT)
+                    .header("Accept", "image/*,*/*;q=0.8")
+                resolveArtworkReferer(url)?.let { referer ->
+                    reqBuilder.header("Referer", referer)
+                }
+                artworkClient.newCall(reqBuilder.build()).execute().use { res ->
                     if (!res.isSuccessful) return@execute
                     val body = res.body ?: return@execute
                     val contentLength = body.contentLength()

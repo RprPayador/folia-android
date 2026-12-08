@@ -8,8 +8,12 @@ export const SOUNDCLOUD_API_ORIGIN = 'https://api-v2.soundcloud.com';
 
 const CLIENT_ID_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_BUNDLE_SCAN_COUNT = 10;
+// SoundCloud redirects mobile User-Agents to m.soundcloud.com (Next.js bundles);
+// requesting desktop HTML yields a-v2.sndcdn.com/assets/*.js where client_id lives.
+const DESKTOP_USER_AGENT =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const SCRIPT_SRC_REGEX = /<script\b[^>]*\bsrc=["'](https:\/\/[^"'\s]+\.sndcdn\.com\/assets\/[^"'\s]+\.js(?:\?[^"'\s]*)?)["'][^>]*>/gi;
+const SCRIPT_SRC_REGEX = /<script\b[^>]*\bsrc=["'](https:\/\/[^"'\s]+\.sndcdn\.com\/(?:assets\/|_next\/static\/chunks\/)[^"'\s]+\.js(?:\?[^"'\s]*)?)["'][^>]*>/gi;
 const CLIENT_ID_PATTERNS: readonly RegExp[] = [
     /\bclient_id\s*:\s*["']([a-zA-Z0-9]{20,40})["']/,
     /["']client_id["']\s*:\s*["']([a-zA-Z0-9]{20,40})["']/,
@@ -85,6 +89,7 @@ const fetchFreshClientId = async (transport: SoundCloudTransport): Promise<strin
         url: `${SOUNDCLOUD_ORIGIN}/`,
         headers: {
             Accept: 'text/html,application/xhtml+xml',
+            'User-Agent': DESKTOP_USER_AGENT,
         },
         includeAuth: false,
     });
@@ -107,6 +112,7 @@ const fetchFreshClientId = async (transport: SoundCloudTransport): Promise<strin
             headers: {
                 Accept: 'application/javascript,text/javascript,*/*',
                 Referer: `${SOUNDCLOUD_ORIGIN}/`,
+                'User-Agent': DESKTOP_USER_AGENT,
             },
             includeAuth: false,
         });

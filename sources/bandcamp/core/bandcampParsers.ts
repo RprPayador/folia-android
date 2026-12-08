@@ -112,8 +112,13 @@ export const extractHtmlDataJson = <T = Record<string, unknown>>(html: string, a
 };
 
 export const normalizeBandcampUrl = (rawUrl: string | null | undefined, baseUrl = 'https://bandcamp.com'): string => {
-    const trimmed = String(rawUrl ?? '').trim();
+    let trimmed = String(rawUrl ?? '').trim();
     if (!trimmed) return '';
+    // Bandcamp fuzzysearch occasionally duplicates the origin prefix (`https://a.bandcamp.comhttps://a.bandcamp.com/album/...`).
+    const repeatedSchemeIdx = trimmed.lastIndexOf('https://');
+    if (repeatedSchemeIdx > 0) {
+        trimmed = trimmed.slice(repeatedSchemeIdx);
+    }
     try {
         const resolved = new URL(trimmed, baseUrl);
         if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return '';
@@ -414,6 +419,97 @@ export const parseBandcampSearchHtml = (html: string): BandcampSearchResult => {
     return { songs, albums, artists, hasMore };
 };
 
+/** Parses Bandcamp public JSON autocomplete search (`/api/fuzzysearch/2/app_autocomplete`) as a structured fallback. */
+export const parseBandcampFuzzySearchJson = (jsonText: string): BandcampSearchResult => {
+    let parsed: Record<string, unknown>;
+    try {
+        parsed = safeRecord(JSON.parse(jsonText));
+    } catch {
+        return { songs: [], albums: [], artists: [], hasMore: false };
+    }
+    const rawResults = Array.isArray(parsed.results) ? parsed.results : [];
+    const songs: FoliumSourceSong[] = [];
+    const albums: FoliumSourceCollection[] = [];
+    const artists: FoliumSourceCollection[] = [];
+
+    for (const raw of rawResults) {
+        const entry = safeRecord(raw);
+        const type = safeString(entry.type).toLowerCase();
+        const title = safeString(entry.name);
+        const itemUrl = normalizeBandcampUrl(safeString(entry.url));
+        if (!title || !itemUrl) continue;
+
+        const itemId = safeNumber(entry.id);
+        const bandId = safeNumber(entry.band_id);
+        const bandOrigin = extractBandOrigin(itemUrl);
+        const bandSlug = extractBandSlug(itemUrl);
+        const artistName = safeString(entry.band_name) || bandSlug || 'Bandcamp Artist';
+        const coverUrl = bandcampArtUrl(entry.art_id as string | number | undefined, 10)
+            ?? (normalizeBandcampUrl(safeString(entry.img)) || undefined);
+
+        if (type === 't') {
+            const albumName = safeString(entry.album_name);
+            const albumId = safeNumber(entry.album_id);
+            const songId = buildBandcampSongId(itemId, itemUrl);
+            songs.push({
+                id: songId,
+                title,
+                artists: [makeArtistRef(artistName, bandId !== undefined ? `bc:b:${bandId}` : (bandSlug ? `bc:b:${bandSlug}` : ''))],
+                ...(albumName
+                    ? {
+                        album: {
+                            id: buildBandcampCollectionId('album', albumId, itemUrl),
+                            name: albumName,
+                            ...(coverUrl ? { coverUrl } : {}),
+                            ref: false,
+                        },
+                    }
+                    : {}),
+                ...(coverUrl ? { coverUrl } : {}),
+                data: {
+                    pageUrl: itemUrl,
+                    albumUrl: itemUrl,
+                    bandUrl: bandOrigin,
+                    itemType: 'track',
+                    ...(itemId !== undefined ? { trackId: String(itemId) } : {}),
+                    ...(bandId !== undefined ? { bandId: String(bandId) } : {}),
+                },
+            });
+        } else if (type === 'a') {
+            const collectionId = buildBandcampCollectionId('album', itemId, itemUrl);
+            albums.push({
+                id: collectionId,
+                type: 'album',
+                name: title,
+                ...(coverUrl ? { coverUrl } : {}),
+                artists: [makeArtistRef(artistName, bandId !== undefined ? `bc:b:${bandId}` : (bandSlug ? `bc:b:${bandSlug}` : ''))],
+                data: {
+                    itemUrl,
+                    bandUrl: bandOrigin,
+                    itemType: 'album',
+                    ...(itemId !== undefined ? { itemId: String(itemId) } : {}),
+                    ...(bandId !== undefined ? { bandId: String(bandId) } : {}),
+                },
+            });
+        } else if (type === 'b') {
+            artists.push({
+                id: `bc:b:${itemId !== undefined ? String(itemId) : (bandSlug || encodeURIComponent(itemUrl))}`,
+                type: 'artist',
+                name: title,
+                ...(coverUrl ? { coverUrl } : {}),
+                ...(safeString(entry.location) ? { description: safeString(entry.location) } : {}),
+                data: {
+                    itemUrl,
+                    bandUrl: bandOrigin,
+                    itemType: 'band',
+                },
+            });
+        }
+    }
+
+    return { songs, albums, artists, hasMore: false };
+};
+
 /** Parses `/api/fan/2/collection_summary` JSON response into a logged-in fan profile summary. */
 export const parseCollectionSummary = (jsonText: string): BandcampCollectionSummary | null => {
     let parsed: Record<string, unknown>;
@@ -635,23 +731,27 @@ export const parseDiscoverResponse = (jsonText: string): BandcampDiscoverPage =>
 
     for (const raw of results) {
         const entry = safeRecord(raw);
-        const itemUrl = normalizeBandcampUrl(safeString(entry.item_url || entry.url));
+        const itemUrl = normalizeBandcampUrl(safeString(entry.item_url || entry.itemUrl || entry.url));
         const title = safeString(entry.title);
         if (!itemUrl || !title) continue;
 
-        const rawType = safeString(entry.result_type || entry.item_type).toLowerCase();
+        const rawType = safeString(entry.result_type || entry.resultType || entry.item_type || entry.itemType).toLowerCase();
         const itemType: 'album' | 'track' = rawType === 't' || rawType === 'track' ? 'track' : 'album';
-        const itemId = safeNumber(entry.id);
-        const bandId = safeNumber(entry.band_id);
-        const artistName = safeString(entry.album_artist || entry.band_name) || extractBandSlug(itemUrl) || 'Bandcamp Artist';
-        const primaryImage = safeRecord(entry.primary_image);
-        const coverUrl = bandcampArtUrl((primaryImage.image_id ?? entry.art_id) as string | number | undefined, 10)
-            ?? normalizeBandcampUrl(safeString(entry.art_url))
-            ?? undefined;
-        const genre = safeString(entry.band_genre_name || entry.genre_name);
-        const location = safeString(entry.band_location);
-        const trackCount = safeNumber(entry.track_count);
-        const publishedAt = parseBandcampDateMs(entry.release_date ?? entry.publish_date);
+        const itemId = safeNumber(entry.id ?? entry.itemId);
+        const bandId = safeNumber(entry.band_id ?? entry.bandId);
+        const artistName = safeString(entry.album_artist || entry.albumArtist || entry.band_name || entry.bandName)
+            || extractBandSlug(itemUrl)
+            || 'Bandcamp Artist';
+        const primaryImage = safeRecord(entry.primary_image ?? entry.primaryImage);
+        const coverUrl = bandcampArtUrl(
+            (primaryImage.image_id ?? primaryImage.imageId ?? entry.art_id ?? entry.artId) as string | number | undefined,
+            10,
+        )
+            ?? (normalizeBandcampUrl(safeString(entry.art_url || entry.artUrl)) || undefined);
+        const genre = safeString(entry.band_genre_name || entry.bandGenreName || entry.genre_name || entry.genreName);
+        const location = safeString(entry.band_location || entry.bandLocation);
+        const trackCount = safeNumber(entry.track_count ?? entry.trackCount);
+        const publishedAt = parseBandcampDateMs(entry.release_date ?? entry.releaseDate ?? entry.publish_date ?? entry.publishDate);
         const subtitleParts = [artistName, genre, location].filter(Boolean);
         const subtitle = subtitleParts.join(' · ');
 
@@ -680,7 +780,7 @@ export const parseDiscoverResponse = (jsonText: string): BandcampDiscoverPage =>
     }
 
     const nextCursor = safeString(parsed.cursor) || undefined;
-    const resultCount = safeNumber(parsed.result_count);
+    const resultCount = safeNumber(parsed.result_count ?? parsed.resultCount);
     const hasMore = Boolean(nextCursor && items.length > 0 && (resultCount === undefined || items.length < resultCount));
     return {
         items,

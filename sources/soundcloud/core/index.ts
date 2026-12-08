@@ -46,6 +46,7 @@ export {
     parseSoundCloudTrack,
     parseSoundCloudTrackLikes,
     parseSoundCloudUser,
+    rankSoundCloudTranscodings,
     readStoredTranscodings,
     selectSoundCloudTranscoding,
     wrapSoundCloudTrackAsCollection,

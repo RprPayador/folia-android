@@ -26,9 +26,12 @@ class MediaPlaybackServicePolicyTest {
     }
 
     @Test
-    fun artworkHostAllowlistRemainsStrictHttpsNeteaseOnly() {
+    fun artworkHostAllowlistRemainsStrictHttpsKnownStreamingCdnsOnly() {
         assertTrue(MediaPlaybackService.isAllowedArtworkUrl("https://p1.music.126.net/cover.jpg"))
+        assertTrue(MediaPlaybackService.isAllowedArtworkUrl("https://f4.bcbits.com/img/a101010_10.jpg"))
+        assertTrue(MediaPlaybackService.isAllowedArtworkUrl("https://i1.sndcdn.com/artworks-0001-t500x500.jpg"))
         assertFalse(MediaPlaybackService.isAllowedArtworkUrl("http://p1.music.126.net/cover.jpg"))
+        assertFalse(MediaPlaybackService.isAllowedArtworkUrl("http://f4.bcbits.com/img/a101010_10.jpg"))
         assertFalse(MediaPlaybackService.isAllowedArtworkUrl("https://evil.example.com/cover.jpg"))
     }
 

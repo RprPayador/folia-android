@@ -7,7 +7,7 @@ export const HLS_DECK_SRC_ATTR = 'data-folia-hls-src';
 export const PROXY_DECK_SRC_ATTR = 'data-folia-proxy-src';
 export const ANDROID_SOURCE_MEDIA_PROXY_PATH = '/__folia_source_media';
 
-const HLS_PROXY_HOST_SUFFIXES = ['.sndcdn.com', '.soundcloud.com', '.bcbits.com', '.bandcamp.com'];
+const HLS_PROXY_HOST_SUFFIXES = ['.sndcdn.com', '.soundcloud.com', '.soundcloud.cloud', '.bcbits.com', '.bandcamp.com'];
 const HLS_PROXY_EXACT_HOSTS = new Set(['soundcloud.com', 'bandcamp.com']);
 
 export interface HlsPlaybackCallbacks {

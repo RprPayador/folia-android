@@ -197,6 +197,7 @@ class AndroidSourceProxyTest {
         assertTrue(registry.isCoverUrlAllowed("https://f4.bcbits.com/img/a100_10.jpg"))
         assertTrue(registry.isCoverUrlAllowed("https://i1.sndcdn.com/artworks-0001-t500x500.jpg"))
         assertTrue(registry.isMediaUrlAllowed("https://cf-hls-media.sndcdn.com/playlist/1/playlist.m3u8"))
+        assertTrue(registry.isMediaUrlAllowed("https://playback.media-streaming.soundcloud.cloud/abc/aac_160k/playlist.m3u8"))
         assertFalse(registry.isCoverUrlAllowed("https://evil.example.com/img.jpg"))
         assertFalse(registry.isCoverUrlAllowed("http://f4.bcbits.com/img/a100_10.jpg"))
         assertFalse(registry.isMediaUrlAllowed("https://evil.example.com/stream.m3u8"))
@@ -472,6 +473,9 @@ class AndroidSourceProxyTest {
             LoginUrlAction.ALLOW_IN_WEBVIEW,
             SourceWebViewLoginDialog.classifyLoginNavigationUrl("https://appleid.apple.com/auth/authorize", scPolicy).action,
         )
+        assertTrue(SourceWebViewLoginDialog.isHttpCookieCheckUrl("https://soundcloud.com/signin"))
+        assertFalse(SourceWebViewLoginDialog.isHttpCookieCheckUrl("about:blank"))
+        assertFalse(SourceWebViewLoginDialog.isHttpCookieCheckUrl(""))
 
         // 3. Custom schemes are blocked, while intent:// with whitelisted HTTPS fallback extracts fallback URL.
         assertEquals(

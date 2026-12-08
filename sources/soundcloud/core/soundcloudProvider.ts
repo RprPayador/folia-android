@@ -34,8 +34,8 @@ import {
     parseSoundCloudTrack,
     parseSoundCloudTrackLikes,
     parseSoundCloudUser,
+    rankSoundCloudTranscodings,
     readStoredTranscodings,
-    selectSoundCloudTranscoding,
     SOUNDCLOUD_LIKES_COLLECTION_ID,
     wrapSoundCloudTrackAsCollection,
     type SoundCloudAccountProfile,
@@ -389,7 +389,7 @@ const fetchMixedSelectionSections = async (includeAuth: boolean): Promise<Folium
 
 const fetchChartsDiscoverSection = async (cursorUrl?: string): Promise<{ section: FoliumSourceExploreSection; nextCursor?: string }> => {
     const transport = requireTransport();
-    const target = cursorUrl || '/charts?kind=top&genre=soundcloud%3Agenres%3Aall-music&limit=24&linked_partitioning=1';
+    const target = cursorUrl || '/charts?kind=trending&genre=soundcloud%3Agenres%3Aall-music&limit=24&linked_partitioning=1';
     const res = await requestSoundCloudApi(transport, target, { includeAuth: false });
     if (!res.ok) {
         throw soundcloudError('network', res.errorMessage || `SoundCloud Discover request failed (${res.status})`, {
@@ -571,8 +571,8 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 const effectiveSong = freshSong ?? songCache.get(song.id) ?? song;
                 const policy = typeof effectiveSong.data?.policy === 'string' ? effectiveSong.data.policy : 'ALLOW';
                 const transcodings = readStoredTranscodings(effectiveSong.data);
-                const selected = selectSoundCloudTranscoding(transcodings, policy);
-                if (!selected) {
+                const candidates = rankSoundCloudTranscodings(transcodings, policy);
+                if (candidates.length === 0) {
                     throw soundcloudError(
                         policy.toUpperCase() === 'BLOCK' ? 'region-restricted' : 'not-playable',
                         'No streamable progressive or HLS transcoding was found for this SoundCloud track',
@@ -582,42 +582,60 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 const trackAuth = typeof effectiveSong.data?.trackAuthorization === 'string'
                     ? effectiveSong.data.trackAuthorization
                     : '';
-                const resolveUrl = new URL(selected.transcoding.url);
-                if (trackAuth && !resolveUrl.searchParams.has('track_authorization')) {
-                    resolveUrl.searchParams.set('track_authorization', trackAuth);
+
+                let lastAuthFailureStatus: number | null = null;
+                let lastNetworkStatus: number | undefined;
+                let lastNetworkMessage = '';
+
+                for (const candidate of candidates) {
+                    const resolveUrl = new URL(candidate.transcoding.url);
+                    if (trackAuth && !resolveUrl.searchParams.has('track_authorization')) {
+                        resolveUrl.searchParams.set('track_authorization', trackAuth);
+                    }
+
+                    const mediaRes = await requestSoundCloudApi(transport, resolveUrl.toString(), {
+                        includeAuth: auth.hasCookie && resolveUrl.origin === SOUNDCLOUD_API_ORIGIN,
+                    });
+                    if (!mediaRes.ok) {
+                        if (mediaRes.status === 401 || mediaRes.status === 403) {
+                            lastAuthFailureStatus = mediaRes.status;
+                        } else {
+                            lastNetworkStatus = mediaRes.status || undefined;
+                            lastNetworkMessage = mediaRes.errorMessage || `SoundCloud stream resolve failed (${mediaRes.status})`;
+                        }
+                        continue;
+                    }
+
+                    const rawMediaUrl = parseSoundCloudMediaUrlResponse(mediaRes.bodyText);
+                    if (!rawMediaUrl) {
+                        continue;
+                    }
+
+                    // Append a non-transmitted URL fragment marker if an HLS endpoint omits `.m3u8` in its path
+                    // so CDN query signatures remain intact while the playback layer activates hls.js cleanly.
+                    const playbackUrl = candidate.transcoding.protocol === 'hls' && !/\.m3u8(?:$|[?#])/i.test(rawMediaUrl)
+                        ? `${rawMediaUrl}#folia_hls=1`
+                        : rawMediaUrl;
+
+                    return {
+                        url: playbackUrl,
+                        quality: 'standard',
+                        preview: candidate.preview,
+                        expiresAt: Date.now() + STREAM_TTL_MS,
+                    };
                 }
 
-                const mediaRes = await requestSoundCloudApi(transport, resolveUrl.toString(), {
-                    includeAuth: auth.hasCookie && resolveUrl.origin === SOUNDCLOUD_API_ORIGIN,
-                });
-                if (!mediaRes.ok) {
-                    if (mediaRes.status === 401 || mediaRes.status === 403) {
-                        throw soundcloudError('auth-required', `SoundCloud stream authorization failed (${mediaRes.status})`, {
-                            httpStatus: mediaRes.status,
-                        });
-                    }
-                    throw soundcloudError('network', mediaRes.errorMessage || `SoundCloud stream resolve failed (${mediaRes.status})`, {
-                        httpStatus: mediaRes.status || undefined,
+                if (lastAuthFailureStatus !== null) {
+                    throw soundcloudError('auth-required', `SoundCloud stream authorization failed (${lastAuthFailureStatus})`, {
+                        httpStatus: lastAuthFailureStatus,
                     });
                 }
-
-                const rawMediaUrl = parseSoundCloudMediaUrlResponse(mediaRes.bodyText);
-                if (!rawMediaUrl) {
-                    throw soundcloudError('invalid-response', 'SoundCloud stream resolver returned no playable URL');
+                if (lastNetworkMessage) {
+                    throw soundcloudError('network', lastNetworkMessage, {
+                        httpStatus: lastNetworkStatus,
+                    });
                 }
-
-                // Append a non-transmitted URL fragment marker if an HLS endpoint omits `.m3u8` in its path
-                // so CDN query signatures remain intact while the playback layer activates hls.js cleanly.
-                const playbackUrl = selected.transcoding.protocol === 'hls' && !/\.m3u8(?:$|[?#])/i.test(rawMediaUrl)
-                    ? `${rawMediaUrl}#folia_hls=1`
-                    : rawMediaUrl;
-
-                return {
-                    url: playbackUrl,
-                    quality: 'standard',
-                    preview: selected.preview,
-                    expiresAt: Date.now() + STREAM_TTL_MS,
-                };
+                throw soundcloudError('invalid-response', 'SoundCloud stream resolver returned no playable URL');
             },
         },
 

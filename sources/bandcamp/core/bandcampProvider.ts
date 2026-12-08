@@ -13,6 +13,7 @@ import { bandcampEnv, bandcampError, bandcampTextKey, bandcampTranslate, type Ba
 import {
     formatBandcampPlainLyrics,
     normalizeBandcampUrl,
+    parseBandcampFuzzySearchJson,
     parseBandcampSearchHtml,
     parseCollectionSummary,
     parseDiscoverResponse,
@@ -225,13 +226,12 @@ const fetchDiscoverSection = async (cursor?: string): Promise<{ section: FoliumS
         headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            Referer: `${BANDCAMP_ORIGIN}/discover`,
         },
         body: JSON.stringify({
             category_id: 0,
             tag_norm_names: [],
             geoname_id: 0,
-            slice: 'best',
+            slice: 'top',
             time_facet_id: null,
             cursor: cursor || '*',
             size: 24,
@@ -258,6 +258,22 @@ const fetchDiscoverSection = async (cursor?: string): Promise<{ section: FoliumS
         },
         nextCursor: parsed.hasMore && parsed.nextCursor ? `disc:${parsed.nextCursor}` : undefined,
     };
+};
+
+const fetchBandcampFuzzyFallback = async (query: string) => {
+    const transport = requireTransport();
+    const res = await transport.request({
+        method: 'GET',
+        url: `${BANDCAMP_ORIGIN}/api/fuzzysearch/2/app_autocomplete?q=${encodeURIComponent(query)}&param_with_locations=true`,
+        headers: {
+            Accept: 'application/json',
+        },
+        includeAuth: true,
+    });
+    if (!res.ok || !res.bodyText.trim().startsWith('{')) {
+        return { songs: [], albums: [], artists: [], hasMore: false };
+    }
+    return parseBandcampFuzzySearchJson(res.bodyText);
 };
 
 const fetchMusicFeedSection = async (
@@ -372,12 +388,19 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                         Accept: 'text/html,application/xhtml+xml',
                         Referer: `${BANDCAMP_ORIGIN}/`,
                     },
-                    includeAuth: false,
+                    includeAuth: true,
                 });
-                if (!res.ok) {
+                let parsed = res.ok ? parseBandcampSearchHtml(res.bodyText) : { songs: [], albums: [], artists: [], hasMore: false };
+                if (parsed.songs.length === 0 && pageNo === 1) {
+                    const fallback = await fetchBandcampFuzzyFallback(cleanQuery).catch(() => ({ songs: [], albums: [], artists: [], hasMore: false }));
+                    if (fallback.songs.length > 0) {
+                        parsed = fallback;
+                    } else if (!res.ok) {
+                        throw bandcampError('network', res.errorMessage || `Bandcamp search failed (${res.status})`, { httpStatus: res.status || undefined });
+                    }
+                } else if (!res.ok) {
                     throw bandcampError('network', res.errorMessage || `Bandcamp search failed (${res.status})`, { httpStatus: res.status || undefined });
                 }
-                const parsed = parseBandcampSearchHtml(res.bodyText);
                 for (const song of parsed.songs) {
                     songCache.set(song.id, song);
                 }
@@ -401,12 +424,19 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                         Accept: 'text/html,application/xhtml+xml',
                         Referer: `${BANDCAMP_ORIGIN}/`,
                     },
-                    includeAuth: false,
+                    includeAuth: true,
                 });
-                if (!res.ok) {
+                let parsed = res.ok ? parseBandcampSearchHtml(res.bodyText) : { songs: [], albums: [], artists: [], hasMore: false };
+                if (parsed.albums.length === 0 && pageNo === 1) {
+                    const fallback = await fetchBandcampFuzzyFallback(cleanQuery).catch(() => ({ songs: [], albums: [], artists: [], hasMore: false }));
+                    if (fallback.albums.length > 0) {
+                        parsed = fallback;
+                    } else if (!res.ok) {
+                        throw bandcampError('network', res.errorMessage || `Bandcamp album search failed (${res.status})`, { httpStatus: res.status || undefined });
+                    }
+                } else if (!res.ok) {
                     throw bandcampError('network', res.errorMessage || `Bandcamp album search failed (${res.status})`, { httpStatus: res.status || undefined });
                 }
-                const parsed = parseBandcampSearchHtml(res.bodyText);
                 rememberCollections(parsed.albums);
                 const sliced = parsed.albums.slice(0, limit);
                 return {

@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -491,6 +492,7 @@ class SourceWebViewLoginDialog(
                 resultMsg: Message?,
             ): Boolean {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                Log.d(TAG, "[SourceWebViewLoginDialog] Opening OAuth popup window for ${policy.sourceId}")
                 // Replace any stale popup before mounting the new OAuth child WebView.
                 destroyPopupWebView()
                 val child = createConfiguredWebView(isPopup = true)
@@ -510,6 +512,7 @@ class SourceWebViewLoginDialog(
             }
 
             override fun onCloseWindow(window: WebView?) {
+                Log.d(TAG, "[SourceWebViewLoginDialog] Closing OAuth popup window for ${policy.sourceId}")
                 if (window === popupWebView || isPopup) {
                     destroyPopupWebView()
                     webView?.requestFocus()
@@ -536,6 +539,8 @@ class SourceWebViewLoginDialog(
                     }
                     LoginUrlAction.BLOCK_CUSTOM_SCHEME -> {
                         // Intercept intent:// or custom app schemes so WebView never flashes ERR_UNKNOWN_URL_SCHEME.
+                        val scheme = targetUrl.substringBefore(':', "").lowercase(Locale.US)
+                        Log.d(TAG, "[SourceWebViewLoginDialog] Blocked non-web scheme=$scheme during ${policy.sourceId} login")
                         true
                     }
                 }
@@ -546,6 +551,21 @@ class SourceWebViewLoginDialog(
                 val safeUrl = url.orEmpty()
                 if (safeUrl.startsWith("https://")) {
                     updateContextualGuidance(safeUrl)
+                    // Google sometimes serves disallowed_useragent with HTTP 200; inspect page text to surface guidance.
+                    if (isGoogleOAuthUrl(safeUrl) && view != null) {
+                        view.evaluateJavascript(
+                            "(function(){var t=(document.body&&document.body.innerText)||'';return /disallowed_useragent|couldn.?t sign you in|browser or app may not be secure/i.test(t)?'blocked':'ok';})();",
+                        ) { res ->
+                            if (res != null && res.contains("blocked")) {
+                                showInlineErrorBanner(
+                                    localized(
+                                        "Google 拒绝了内置 WebView 的 OAuth 登录。请点左上角「←」改用邮箱密码登录，或点击下方「在外部浏览器打开」。",
+                                        "Google blocked embedded WebView OAuth. Tap Back to use email/password, or open in your external browser.",
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
                 checkCookiesAndMaybeFinish(safeUrl)
             }
@@ -824,11 +844,15 @@ class SourceWebViewLoginDialog(
         val candidateUrls = buildList {
             add(policy.loginCookieDomain)
             addAll(policy.additionalCookieDomains)
-            if (currentUrl.isNotBlank()) add(currentUrl)
+            if (isHttpCookieCheckUrl(currentUrl)) add(currentUrl)
         }.distinct()
 
         for (candidate in candidateUrls) {
-            val rawCookie = cookieManager.getCookie(candidate)
+            val rawCookie = try {
+                cookieManager.getCookie(candidate)
+            } catch (_: Exception) {
+                null
+            }
             if (isCapturedAuthCookieValid(rawCookie, policy.requiredCookieName) && !rawCookie.isNullOrBlank()) {
                 cookieManager.flush()
                 secretStore.saveCookie(policy.sourceId, rawCookie)
@@ -885,6 +909,8 @@ class SourceWebViewLoginDialog(
     }
 
     companion object {
+        private const val TAG = "FoliaSourceLogin"
+
         @Volatile
         var activeDialog: SourceWebViewLoginDialog? = null
             private set
@@ -913,7 +939,18 @@ class SourceWebViewLoginDialog(
             ".arkoselabs.com",
             ".funcaptcha.com",
             ".cloudfront.net",
+            ".soundcloud.cloud",
+            ".datadome.co",
+            ".auth0.com",
+            ".okta.com",
         )
+
+        /** True only for HTTP(S) URLs safe to pass to Android CookieManager.getCookie() without URISyntaxException. */
+        fun isHttpCookieCheckUrl(rawUrl: String?): Boolean {
+            val trimmed = rawUrl?.trim().orEmpty()
+            return trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("http://", ignoreCase = true)
+        }
 
         /**
          * Strips Android WebView markers (`; wv`, `Version/x.y`) that Google OAuth rejects with
@@ -988,8 +1025,13 @@ class SourceWebViewLoginDialog(
                 return LoginNavigationDecision(LoginUrlAction.BLOCK_CUSTOM_SCHEME)
             }
             val host = uri.host?.lowercase(Locale.US).orEmpty()
+            if (host.isEmpty()) {
+                return LoginNavigationDecision(LoginUrlAction.BLOCK_CUSTOM_SCHEME)
+            }
             val oauth = isAllowedOAuthHost(host)
-            if (policy.isHostAllowed(host) || oauth) {
+            // Allow standard HTTPS navigations in the user-driven login WebView so intermediate OAuth/SSO/bot-check
+            // redirects never hang blank; Keystore capture still strictly reads policy.loginCookieDomain only.
+            if (scheme == "https" || policy.isHostAllowed(host) || oauth) {
                 return LoginNavigationDecision(
                     action = LoginUrlAction.ALLOW_IN_WEBVIEW,
                     isOAuthHost = oauth,

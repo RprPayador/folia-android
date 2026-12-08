@@ -386,17 +386,9 @@ export const useAndroidStreamingFeeds = ({
     }, [selectedProviders]);
 
     const refresh = useCallback(() => {
+        // Bumping refreshEpoch updates ownerKey and lets the activeSubTab effect trigger one clean reload.
         setRefreshEpoch(prev => prev + 1);
-        if (activeSubTab === 'albums') {
-            selectedProviders.forEach(provider => {
-                void loadProviderAlbums(provider, true);
-            });
-        } else if (activeSubTab === 'recommended') {
-            selectedProviders.forEach(provider => {
-                void loadProviderRecommendations(provider, true);
-            });
-        }
-    }, [activeSubTab, loadProviderAlbums, loadProviderRecommendations, selectedProviders]);
+    }, []);
 
     const playlistSections = useMemo<StreamingSectionBlock[]>(() => (
         selectedProviders

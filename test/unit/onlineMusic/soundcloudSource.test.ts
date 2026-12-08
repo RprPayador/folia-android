@@ -7,6 +7,7 @@ import {
     extractSoundCloudBundleUrls,
     extractSoundCloudClientIdFromJs,
     peekCachedSoundCloudClientId,
+    rankSoundCloudTranscodings,
     resetSoundCloudClientIdCache,
     selectSoundCloudTranscoding,
     soundcloudCovers,
@@ -453,5 +454,75 @@ describe('SoundCloud authenticated library (Likes / Playlists / Albums) & Stream
         expect(soundcloudCovers.identity(new URL(raw.href))).toBe(
             soundcloudCovers.identity(new URL('https://i1.sndcdn.com/artworks-000123456-abcdef-t500x500.jpg')),
         );
+    });
+
+    it('ranks audio/mp4 HLS above audio/mpegurl and falls back when a transcoding resolver returns 404', async () => {
+        const ranked = rankSoundCloudTranscodings([
+            { url: 'https://api-v2.soundcloud.com/media/1/abr/stream/hls', protocol: 'hls', mimeType: 'audio/mpegurl', snipped: false },
+            { url: 'https://api-v2.soundcloud.com/media/1/aac/stream/hls', protocol: 'hls', mimeType: 'audio/mp4; codecs="mp4a.40.2"', snipped: false },
+        ], 'ALLOW');
+        expect(ranked.map(item => item.transcoding.mimeType)).toEqual([
+            'audio/mp4; codecs="mp4a.40.2"',
+            'audio/mpegurl',
+        ]);
+
+        const fallbackTrack = makeTrack({
+            id: 2274228401,
+            title: 'Fallback HLS Cut',
+            media: {
+                transcodings: [
+                    {
+                        url: 'https://api-v2.soundcloud.com/media/soundcloud:tracks:2274228401/dead/stream/hls',
+                        format: { protocol: 'hls', mime_type: 'audio/mpeg' },
+                        snipped: false,
+                    },
+                    {
+                        url: 'https://api-v2.soundcloud.com/media/soundcloud:tracks:2274228401/aac/stream/hls',
+                        format: { protocol: 'hls', mime_type: 'audio/mp4; codecs="mp4a.40.2"' },
+                        snipped: false,
+                    },
+                ],
+            },
+        });
+
+        let requestedHomeUa = '';
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                if (input.url === 'https://soundcloud.com/') {
+                    requestedHomeUa = input.headers?.['User-Agent'] ?? '';
+                    return okText('<script src="https://a-v2.sndcdn.com/assets/55-main.js"></script>');
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/55-main.js')) {
+                    return okText('client_id:"DesktopClientId9876543210abcdef12"');
+                }
+                if (input.url.includes('/tracks/2274228401')) return okJson(fallbackTrack);
+                if (input.url.includes('/dead/stream/hls')) {
+                    return { ok: false, status: 404, statusText: 'Not Found', bodyText: '{}' };
+                }
+                if (input.url.includes('/aac/stream/hls')) {
+                    return okJson({ url: 'https://playback.media-streaming.soundcloud.cloud/abc/aac_160k/playlist.m3u8?Policy=ok' });
+                }
+                if (input.url.includes('/charts?kind=trending')) {
+                    return okJson({ collection: [{ track: fallbackTrack }] });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const feed = await source.capabilities['explore@1']!.getFeed();
+        expect(requestedHomeUa).toContain('Windows NT');
+        expect(feed.sections[0].id).toBe('soundcloud-discover');
+        expect(feed.sections[0].items).toHaveLength(1);
+
+        const audio = await source.capabilities['playback.audio@1']!.getAudioSource(
+            { id: 'sc:t:2274228401', title: 'Fallback HLS Cut', artists: [{ id: '1', name: 'DJ', ref: false }] },
+            'standard',
+        );
+        expect(audio?.url).toContain('https://playback.media-streaming.soundcloud.cloud/');
     });
 });
