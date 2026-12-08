@@ -10,7 +10,14 @@ import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.netease.NeteaseBridge
 import top.izuna.foliamajor.android.netease.NeteaseCrypto
 import top.izuna.foliamajor.android.netease.NeteaseQrGenerator
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.zip.GZIPOutputStream
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 class NeteaseNativeTest {
 
@@ -35,6 +42,94 @@ class NeteaseNativeTest {
 
         val actualShared = NeteaseCrypto.x25519(alicePriv, bobPub)
         assertArrayEquals(expectedShared, actualShared)
+    }
+
+    @Test
+    fun xeapiFullEncryptionPathProducesDecryptablePayloadAndValidSignatures() {
+        // 1. Key exchange signature is valid standard Base64 (32-byte HMAC-SHA256 -> 44 chars).
+        val signature = NeteaseCrypto.xeapiSign("1700000000000", "1234567890123456")
+        assertEquals(32, Base64.getDecoder().decode(signature).size)
+
+        // 2. Construct a valid peer X25519 keypair and encrypt XeapiPublicKeyState the same way upstream /api/bsr/sk/get does.
+        val peerPriv = NeteaseCrypto.hexToBytes(
+            "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"
+        )
+        val peerPub = NeteaseCrypto.x25519PublicKey(peerPriv)
+        val peerPubB64 = Base64.getEncoder().encodeToString(peerPub)
+        val keyJson = JSONObject().apply {
+            put("version", "v2026")
+            put("publicKey", peerPubB64)
+            put("sk", "session-key-token-xyz")
+        }.toString()
+        val staticKey = NeteaseCrypto.hexToBytes("ab1d5a430f6bb04a3f01e81ddd72bd916d5ce591248ac128714806d7f8fb1b84")
+        val encKeyCipher = Cipher.getInstance("AES/ECB/PKCS5Padding").apply {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(staticKey, "AES"))
+        }
+        val encryptedKeyB64 = Base64.getEncoder().encodeToString(
+            encKeyCipher.doFinal(keyJson.toByteArray(StandardCharsets.UTF_8))
+        )
+        val keyState = NeteaseCrypto.xeapiDecryptPublicKey(encryptedKeyB64)
+        assertEquals("v2026", keyState.version)
+        assertEquals(peerPubB64, keyState.publicKey)
+        assertEquals("session-key-token-xyz", keyState.sk)
+
+        // 3. Run full NeteaseCrypto.xeapi encryption path (exercises x25519 + AES-GCM + URL-safe & standard Base64).
+        val encrypted = NeteaseCrypto.xeapi(
+            uri = "/api/song/enhance/player/url/v1",
+            formParams = mapOf("ids" to "[12345]", "level" to "exhigh", "encodeType" to "mp3"),
+            publicKeyState = keyState,
+            os = "android",
+        )
+        val cPart = encrypted["C"] ?: ""
+        val sPart = encrypted["S"] ?: ""
+        val rPart = encrypted["R"] ?: ""
+
+        assertTrue(cPart.isNotEmpty())
+        assertFalse("XEAPI C parameter must be unpadded URL-safe Base64", cPart.contains('='))
+        assertTrue(Base64.getUrlDecoder().decode(cPart).isNotEmpty())
+        assertTrue(Base64.getDecoder().decode(rPart).isNotEmpty())
+
+        // 4. Cryptographically decrypt S with peerPriv to verify ephemeral X25519 + HKDF + AES-GCM wire format.
+        val sBytes = Base64.getDecoder().decode(sPart)
+        assertTrue("Expected ephemeralPub(32) + iv(12) + gcmCiphertext+tag", sBytes.size > 32 + 12 + 16)
+        val ephemeralPub = sBytes.copyOfRange(0, 32)
+        val iv = sBytes.copyOfRange(32, 44)
+        val cipherWithTag = sBytes.copyOfRange(44, sBytes.size)
+        val shared = NeteaseCrypto.x25519(peerPriv, ephemeralPub)
+
+        fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray =
+            Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(data)
+
+        val prk = hmacSha256(ByteArray(32), shared)
+        val info = ByteArray(ephemeralPub.size + 1).apply {
+            System.arraycopy(ephemeralPub, 0, this, 0, ephemeralPub.size)
+            this[ephemeralPub.size] = 1
+        }
+        val derivedAesKey = hmacSha256(prk, info).copyOf(16)
+        val gcmDecrypt = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(derivedAesKey, "AES"), GCMParameterSpec(128, iv))
+        }
+        val sPlaintext = String(gcmDecrypt.doFinal(cipherWithTag), StandardCharsets.UTF_8)
+        val parts = sPlaintext.split('|')
+        assertEquals(3, parts.size)
+        assertEquals(16, Base64.getDecoder().decode(parts[0]).size)
+        assertEquals("android", parts[1])
+        assertEquals("session-key-token-xyz", parts[2])
+
+        // 5. Verify xeapiResDecrypt handles both plain and gzipped EAPI-key AES-ECB response bodies.
+        val eapiKey = "e82ckenh8dichen8".toByteArray(StandardCharsets.UTF_8)
+        val eapiEnc = Cipher.getInstance("AES/ECB/PKCS5Padding").apply {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(eapiKey, "AES"))
+        }
+        val sampleJson = """{"code":200,"data":[{"id":12345}]}"""
+        val rawEncryptedRes = eapiEnc.doFinal(sampleJson.toByteArray(StandardCharsets.UTF_8))
+        assertEquals(sampleJson, NeteaseCrypto.xeapiResDecrypt(rawEncryptedRes))
+
+        val gzipped = ByteArrayOutputStream().apply {
+            GZIPOutputStream(this).use { it.write(sampleJson.toByteArray(StandardCharsets.UTF_8)) }
+        }.toByteArray()
+        val gzipEncryptedRes = eapiEnc.doFinal(gzipped)
+        assertEquals(sampleJson, NeteaseCrypto.xeapiResDecrypt(gzipEncryptedRes))
     }
 
     @Test

@@ -4,10 +4,10 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import top.izuna.foliamajor.android.Base64Compat
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.security.SecureRandom
-import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -80,12 +80,12 @@ class AndroidKeystoreAesGcmCipher(
         val combined = ByteArray(iv.size + encrypted.size)
         System.arraycopy(iv, 0, combined, 0, iv.size)
         System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
-        return Base64.getEncoder().encodeToString(combined)
+        return Base64Compat.encodeToString(combined)
     }
 
     override fun decrypt(ciphertext: String): String? {
         return try {
-            val combined = Base64.getDecoder().decode(ciphertext)
+            val combined = Base64Compat.decode(ciphertext)
             if (combined.size <= IV_LENGTH_BYTES) return null
             val iv = combined.copyOfRange(0, IV_LENGTH_BYTES)
             val payload = combined.copyOfRange(IV_LENGTH_BYTES, combined.size)
@@ -221,12 +221,12 @@ class InMemoryAesGcmCipher(
         val combined = ByteArray(iv.size + encrypted.size)
         System.arraycopy(iv, 0, combined, 0, iv.size)
         System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
-        return Base64.getEncoder().encodeToString(combined)
+        return Base64Compat.encodeToString(combined)
     }
 
     override fun decrypt(ciphertext: String): String? {
         return try {
-            val combined = Base64.getDecoder().decode(ciphertext)
+            val combined = Base64Compat.decode(ciphertext)
             if (combined.size <= IV_LENGTH_BYTES) return null
             val iv = combined.copyOfRange(0, IV_LENGTH_BYTES)
             val payload = combined.copyOfRange(IV_LENGTH_BYTES, combined.size)

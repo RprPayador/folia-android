@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android.netease
 
 import org.json.JSONObject
+import top.izuna.foliamajor.android.Base64Compat
 import java.io.ByteArrayInputStream
 import java.math.BigInteger
 import java.net.URLEncoder
@@ -10,7 +11,6 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.X509EncodedKeySpec
-import java.util.Base64
 import java.util.zip.GZIPInputStream
 import javax.crypto.Cipher
 import javax.crypto.Mac
@@ -42,11 +42,13 @@ object NeteaseCrypto {
             "ncaTWz7OBGLbCiK45wIDAQAB"
 
     private val rsaPublicKey: RSAPublicKey by lazy {
-        val der = Base64.getDecoder().decode(RSA_PUBLIC_KEY_DER_B64)
+        val der = Base64Compat.decode(RSA_PUBLIC_KEY_DER_B64)
         KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der)) as RSAPublicKey
     }
 
     // RFC 7748 Curve25519 constants
+    // Use BigInteger.valueOf(2) instead of BigInteger.TWO (Android API 33+) for API 24+ compatibility.
+    private val BIG_INTEGER_TWO = BigInteger.valueOf(2)
     private val P_25519 = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19))
     private val A24_25519 = BigInteger.valueOf(121665)
     private val X25519_BASEPOINT = ByteArray(32).apply { this[0] = 9 }
@@ -83,11 +85,11 @@ object NeteaseCrypto {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(XEAPI_SIGN_KEY_BYTES, "HmacSHA256"))
         val digest = mac.doFinal((timestamp + nonce).toByteArray(StandardCharsets.UTF_8))
-        return Base64.getEncoder().encodeToString(digest)
+        return Base64Compat.encodeToString(digest)
     }
 
     fun xeapiDecryptPublicKey(encryptedDataB64: String): XeapiPublicKeyState {
-        val cipherBytes = Base64.getDecoder().decode(encryptedDataB64)
+        val cipherBytes = Base64Compat.decode(encryptedDataB64)
         val plainBytes = aesEcbDecrypt(XEAPI_STATIC_KEY_BYTES, cipherBytes)
         val json = JSONObject(String(plainBytes, StandardCharsets.UTF_8))
         return XeapiPublicKeyState(
@@ -126,9 +128,9 @@ object NeteaseCrypto {
         )
 
         return mapOf(
-            "C" to Base64.getUrlEncoder().withoutPadding().encodeToString(cBytes),
-            "S" to Base64.getEncoder().encodeToString(sBytes),
-            "R" to Base64.getEncoder().encodeToString(rBytes),
+            "C" to Base64Compat.encodeUrlSafeToString(cBytes, padding = false),
+            "S" to Base64Compat.encodeToString(sBytes),
+            "R" to Base64Compat.encodeToString(rBytes),
         )
     }
 
@@ -148,8 +150,8 @@ object NeteaseCrypto {
             xored[i] = (deviceId[i].code xor ID_XOR_KEY[i % ID_XOR_KEY.length].code).toByte()
         }
         val md5 = MessageDigest.getInstance("MD5").digest(xored)
-        val encodedDigest = Base64.getEncoder().encodeToString(md5)
-        return Base64.getEncoder().encodeToString("$deviceId $encodedDigest".toByteArray(StandardCharsets.UTF_8))
+        val encodedDigest = Base64Compat.encodeToString(md5)
+        return Base64Compat.encodeToString("$deviceId $encodedDigest".toByteArray(StandardCharsets.UTF_8))
     }
 
     fun generateDeviceId(): String {
@@ -218,14 +220,14 @@ object NeteaseCrypto {
             val tz = z2; z2 = z3; z3 = tz
         }
 
-        val result = x2.multiply(z2.modPow(P_25519.subtract(BigInteger.TWO), P_25519)).mod(P_25519)
+        val result = x2.multiply(z2.modPow(P_25519.subtract(BIG_INTEGER_TWO), P_25519)).mod(P_25519)
         return encodeLittleEndian(result)
     }
 
     fun x25519PublicKey(privateKey: ByteArray): ByteArray = x25519(privateKey, X25519_BASEPOINT)
 
     private fun xeapiEncryptS(dynamicKey: ByteArray, publicKeyState: XeapiPublicKeyState, os: String): ByteArray {
-        val peerRaw = Base64.getDecoder().decode(publicKeyState.publicKey)
+        val peerRaw = Base64Compat.decode(publicKeyState.publicKey)
         val ephemeralPriv = ByteArray(32).also { random.nextBytes(it) }
         val ephemeralPub = x25519PublicKey(ephemeralPriv)
         val sharedSecret = x25519(ephemeralPriv, peerRaw)
@@ -235,7 +237,7 @@ object NeteaseCrypto {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey, "AES"), GCMParameterSpec(128, iv))
 
-        val plaintext = "${Base64.getEncoder().encodeToString(dynamicKey)}|$os|${publicKeyState.sk}"
+        val plaintext = "${Base64Compat.encodeToString(dynamicKey)}|$os|${publicKeyState.sk}"
             .toByteArray(StandardCharsets.UTF_8)
         val encryptedWithTag = cipher.doFinal(plaintext)
 
@@ -282,7 +284,7 @@ object NeteaseCrypto {
     private fun aesCbcBase64(data: ByteArray, key: ByteArray, iv: ByteArray): String {
         val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
-        return Base64.getEncoder().encodeToString(cipher.doFinal(data))
+        return Base64Compat.encodeToString(cipher.doFinal(data))
     }
 
     private fun aesEcbEncrypt(key: ByteArray, data: ByteArray): ByteArray {
