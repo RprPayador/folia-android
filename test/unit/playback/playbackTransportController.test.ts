@@ -193,6 +193,72 @@ describe('transport failure reasons', () => {
         await act(async () => { await host.actions().resumePlayback(); });
         expect(useStatusMessageStore.getState().message).toBeNull();
     });
+    it('does not call play() or enter PLAYING when no audio URL is available, shows a toast, and stays retryable', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        usePlaybackStore.setState({
+            audioSrc: null,
+            playerState: PlayerState.PAUSED,
+            currentSong: { id: 25884677, name: '仰望', artists: [], album: { id: 0, name: '' }, durationMs: 214157 },
+        });
+        const host = mount();
+        host.audio.currentSrc = '';
+        host.recover.mockResolvedValueOnce({ recovered: false, failure: failureOf('subscription-required', { code: '-110' }) });
+
+        await act(async () => { await host.actions().resumePlayback(); });
+
+        expect(host.audio.play).not.toHaveBeenCalled();
+        expect(host.recover).toHaveBeenCalledWith(expect.objectContaining({ failedSrc: null, force: true }));
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(useStatusMessageStore.getState().message).toMatchObject({
+            type: 'error',
+            text: 'status.songSubscriptionRequired',
+        });
+        expect(warnSpy).toHaveBeenCalledWith(
+            expect.stringContaining('[PlaybackFailure] stage=resume-no-source songId=25884677'),
+            expect.objectContaining({ stage: 'resume-no-source', songId: '25884677', code: '-110', reason: 'subscription-required' }),
+        );
+        warnSpy.mockRestore();
+    });
+    it('falls back to status.noAudioSourceAvailable when no URL exists and recovery yields no structured failure', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        usePlaybackStore.setState({
+            audioSrc: null,
+            playerState: PlayerState.PAUSED,
+            currentSong: { id: 25884677, name: '仰望', artists: [], album: { id: 0, name: '' }, durationMs: 214157 },
+        });
+        const host = mount();
+        host.audio.currentSrc = '';
+
+        await act(async () => { await host.actions().resumePlayback(); });
+
+        expect(host.audio.play).not.toHaveBeenCalled();
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(useStatusMessageStore.getState().message).toEqual({ type: 'error', text: 'status.noAudioSourceAvailable' });
+        warnSpy.mockRestore();
+    });
+    it('handles browser-requested pause AbortError without rethrowing or refetching the URL', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        usePlaybackStore.setState({
+            currentSong: { id: 25884677, name: '仰望', artists: [], album: { id: 0, name: '' }, durationMs: 214157 },
+        });
+        const abortError = new DOMException(
+            'The play() request was interrupted because a pause was requested by the browser.',
+            'AbortError',
+        );
+        const host = mount({ audioPlay: Promise.reject(abortError) });
+
+        await act(async () => { await expect(host.actions().resumePlayback()).resolves.toBeUndefined(); });
+
+        expect(host.recover).not.toHaveBeenCalled();
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(useStatusMessageStore.getState().message).toEqual({ type: 'info', text: 'status.playbackInterrupted' });
+        expect(warnSpy).toHaveBeenCalledWith(
+            expect.stringContaining('[PlaybackFailure] stage=resume songId=25884677 code=AbortError'),
+            expect.objectContaining({ stage: 'resume', songId: '25884677', code: 'AbortError' }),
+            abortError,
+        );
+        warnSpy.mockRestore();
+    });
 });
 describe('transport on the HiFi route', () => {
     // mpv has the song: the deck has no source, and the AudioContext, the fade and the analyser stay out of it.

@@ -51,10 +51,15 @@ export const describeNeteaseFailure = (_operation: 'audio' | 'collection', error
     if (!isNeteaseError(error)) return null;
     const cause = error.cause as { code?: unknown; message?: unknown; itemCode?: unknown; fee?: unknown; httpStatus?: unknown } | undefined;
     if (error.code === 'not-playable') {
+        const fee = Number(cause?.fee);
         if (Number(cause?.itemCode) === NO_RIGHT_CODE) {
-            return { case: NO_RIGHT_CASES[Number(cause?.fee)] ?? 'entitlement-required', ...codeOf(cause?.itemCode) };
+            return { case: NO_RIGHT_CASES[fee] ?? 'entitlement-required', ...codeOf(cause?.itemCode) };
         }
-        return { case: 'no-audio', ...codeOf(cause?.itemCode) };
+        return {
+            case: 'no-audio',
+            ...codeOf(cause?.itemCode),
+            ...(fee === 1 ? { likelyCause: 'subscription' as const } : {}),
+        };
     }
     // 本地后端自己的一个模块出了错：server.js 把没有 body 的错一律回成这个 404，不是网易云说的话。
     if (cause?.httpStatus === 404 && cause.code === 404 && cause.message === 'Not Found') return { case: 'unknown' };

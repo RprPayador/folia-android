@@ -858,6 +858,8 @@ export default {
     "coverThemeApplied": "已根据封面生成主题：{{themeName}}",
     "aiFallbackThemeUsed": "AI功能未配置，使用内置主题",
     "playbackError": "播放出错",
+    "playbackInterrupted": "播放被系统中断，点击播放可重试",
+    "noAudioSourceAvailable": "该歌曲暂无可用音源，可能需要会员",
     "loadingComplete": "加载完成",
     "loadingSong": "正在获取歌曲链接",
     "preparingExternalPlayback": "正在准备播放",

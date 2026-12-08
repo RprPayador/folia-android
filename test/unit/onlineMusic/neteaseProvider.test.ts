@@ -422,6 +422,7 @@ describe('neteaseProvider', () => {
         [{ code: 200, data: [{ url: null, code: -110, fee: 4 }] }, { case: 'purchase-required', code: '-110' }],
         [{ code: 200, data: [{ url: null, code: -110, fee: 8 }] }, { case: 'entitlement-required', code: '-110' }],
         [{ code: 200, data: [{ url: null, code: 404 }] }, { case: 'no-audio', code: '404' }],
+        [{ code: 200, data: [{ url: null, code: 404, fee: 1 }] }, { case: 'no-audio', code: '404', likelyCause: 'subscription' }],
         [{ code: 200, data: [] }, { case: 'no-audio' }],
         [{ code: 301, msg: '需要登录' }, { code: '301', message: '需要登录' }],
     ])('throws for the song URL answer %j, which reads as %j', async (response, detail) => {

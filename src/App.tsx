@@ -59,6 +59,7 @@ import { createLyricSegmentationActions } from './components/app/playback/create
 import { useLyricWordSegmentation } from './hooks/useLyricWordSegmentation';
 import { useIcuFoliaSegmentation } from './hooks/useIcuFoliaSegmentation';
 import { handleOnlineMediaFailure } from './components/app/playback/handleOnlineMediaFailure';
+import { playAudioElementAfterSeek } from './components/app/playback/playAudioElementSafely';
 import { createOnlineRecoveryController } from './components/app/playback/restore/createOnlineRecoveryController';
 import { notePreviewPlaying } from './components/app/playback/source/previewNotice';
 import { persistPlaybackCache } from './components/app/playback/persistPlaybackCache';
@@ -2095,12 +2096,20 @@ export default function App() {
         if (audioRef.current) {
             audioRef.current.currentTime = time;
             if (audioRef.current.paused) {
-                void audioRef.current.play();
-                setPlayerState(PlayerState.PLAYING);
+                const livePlayback = usePlaybackStore.getState();
+                void playAudioElementAfterSeek({
+                    audioElement: audioRef.current,
+                    audioRef,
+                    audioSrc: livePlayback.audioSrc,
+                    song: livePlayback.currentSong,
+                    setPlayerState,
+                    setStatusMessage: setStatusMsg,
+                    t,
+                });
             }
             void publishStagePlayerPlaybackUpdate();
         }
-    }, [publishStagePlayerPlaybackUpdate]);
+    }, [publishStagePlayerPlaybackUpdate, t]);
 
     const handleMonetLyricLineSeek = useCallback((lyricTimeSec: number) => {
         if (isNowPlayingControlDisabled) {

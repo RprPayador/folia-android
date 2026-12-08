@@ -2,6 +2,7 @@ import type { SongResult } from '../../../types';
 import { distrustCachedSongAudio } from '../../../services/playbackRecovery/mediaCacheGuard';
 import { logOnlineFailure, mediaFailureOf, type OnlineFailure } from '../../../services/onlineMusic/failure/onlineFailureCase';
 import { getOnlineProviderIdForSong, getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
+import { logPlaybackFailure } from '../../../utils/playbackFailure';
 import { startOfAskedSong } from './currentSong';
 import type { OnlineRecovery, OnlineRecoveryOptions } from './restore/createOnlineRecoveryController';
 import type { PlaybackFailureSkipOptions } from './start/usePlaybackQueueController';
@@ -41,6 +42,14 @@ export const handleOnlineMediaFailure = async ({
     const failedStart = startOfAskedSong();
     const mediaFailure = mediaFailureOf(mediaError, getOnlineProviderIdForSong(song) ?? undefined);
     logOnlineFailure(mediaFailure);
+    logPlaybackFailure({
+        stage: 'media-error',
+        song,
+        providerId: mediaFailure.providerId,
+        code: mediaFailure.facts.code ?? 'MEDIA_ERROR',
+        reason: mediaFailure.facts.message ?? mediaFailure.case,
+        mediaElement: audioElement,
+    });
 
     // A copy from the media cache that cannot be decoded is not trusted again in this session: the
     // address is asked of the platform, past the cache.

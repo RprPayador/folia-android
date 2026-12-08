@@ -23,6 +23,11 @@ import { setPlayerState, setReplayGainAppliedDb, setReplayGainEstimated } from '
 import { useTranslation } from 'react-i18next';
 import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
 import { resolveHeardAudioEqualizerSettings } from '../../../../utils/audioEqualizerModCurve';
+import {
+    isPlaybackAbortError,
+    isPlaybackNotAllowedError,
+    logPlaybackFailure,
+} from '../../../../utils/playbackFailure';
 
 // src/components/app/playback/bridges/usePlaybackAudioBridge.ts
 
@@ -77,10 +82,14 @@ export function usePlaybackAudioBridge({
     const { t } = useTranslation();
     const audioSrc = usePlaybackStore(state => state.audioSrc);
     const currentSong = usePlaybackStore(state => state.currentSong);
+    const playerState = usePlaybackStore(state => state.playerState);
     const replayGainMode = usePlaybackStore(state => state.replayGainMode);
     const enableMediaCache = useAudioSettingsStore(state => state.enableMediaCache);
 
     const previousAudioSrcRef = useRef<string | null>(null);
+    const playAttemptIdRef = useRef(0);
+    const latestSongRef = useRef(currentSong);
+    const playerStateRef = useRef(playerState);
     const replayGainLogSignatureRef = useRef<string | null>(null);
     const balancePlayRef = useRef<ReturnType<typeof createBalancePlay> | null>(null);
     balancePlayRef.current ??= createBalancePlay();
@@ -102,6 +111,12 @@ export function usePlaybackAudioBridge({
     useEffect(() => {
         isTransitionAudibleRef.current = isTransitionAudible;
     }, [isTransitionAudible]);
+    useEffect(() => {
+        latestSongRef.current = currentSong;
+    }, [currentSong]);
+    useEffect(() => {
+        playerStateRef.current = playerState;
+    }, [playerState]);
 
     // Recalculates source-specific gain after the audio graph or playback settings become ready.
     const applyReplayGain = useCallback(() => {
@@ -310,6 +325,7 @@ export function usePlaybackAudioBridge({
     }, [audioContextRef, heardEqualizerSettings, equalizerOrigin]);
 
     useEffect(() => () => {
+        playAttemptIdRef.current += 1;
         effectChainRef.current?.dispose();
         effectChainRef.current = null;
     }, []);
@@ -321,9 +337,12 @@ export function usePlaybackAudioBridge({
             return;
         }
 
-        if (audioSrc && previousAudioSrcRef.current && previousAudioSrcRef.current !== audioSrc) {
-            audioElement.pause();
-            audioElement.load();
+        if (previousAudioSrcRef.current !== audioSrc) {
+            playAttemptIdRef.current += 1;
+            if (audioSrc && previousAudioSrcRef.current) {
+                audioElement.pause();
+                audioElement.load();
+            }
         }
 
         previousAudioSrcRef.current = audioSrc;
@@ -380,34 +399,83 @@ export function usePlaybackAudioBridge({
                     return;
                 }
 
+                const targetAudio = audioRef.current;
+                const targetSrc = audioSrc;
+                const attemptId = ++playAttemptIdRef.current;
+                const isCurrentAttempt = () => (
+                    playAttemptIdRef.current === attemptId
+                    && audioRef.current === targetAudio
+                    && targetAudio.getAttribute('src') === targetSrc
+                );
+
                 syncOutputGain(getTargetPlaybackVolume(), 0);
-                const playPromise = audioRef.current.play();
+                const playPromise = targetAudio.play();
                 if (playPromise !== undefined) {
                     playPromise
                         .then(() => {
+                            if (!isCurrentAttempt() || targetAudio.paused) return;
                             setPlayerState(PlayerState.PLAYING);
                             setupAudioAnalyzer();
                         })
-                        .catch(error => {
-                            if (audioRef.current && !audioRef.current.paused && !audioRef.current.ended) {
+                        .catch((error: unknown) => {
+                            if (audioRef.current === targetAudio && !targetAudio.paused && !targetAudio.ended && isCurrentAttempt()) {
                                 setPlayerState(PlayerState.PLAYING);
                                 return;
                             }
 
                             // A load() landing between play() and its promise aborts the play.
-                            // That happens whenever the source changes again while a track is
-                            // still starting - skipping during an automix transition is the
-                            // reliable way to see it - and the autoplay flag was spent before
-                            // play() was ever called, so nothing would press play again and the
-                            // app sits silent. Put the intent back for the next run.
-                            if (error.name === 'AbortError') {
-                                shouldAutoPlayRef.current = true;
+                            // Distinguish a superseded track switch / element swap from a pause
+                            // interrupting the active track so stale promises never clobber state.
+                            if (isPlaybackAbortError(error)) {
+                                if (!isCurrentAttempt()) {
+                                    // Preserve automix reload recovery only when the element's src
+                                    // moved underneath this attempt before any newer play started
+                                    // and the listener did not pause.
+                                    const replacedBeforeNextPlay = playAttemptIdRef.current === attemptId
+                                        && audioRef.current === targetAudio
+                                        && targetAudio.getAttribute('src') !== targetSrc
+                                        && playerStateRef.current !== PlayerState.PAUSED;
+                                    if (replacedBeforeNextPlay) {
+                                        shouldAutoPlayRef.current = true;
+                                    }
+                                    return;
+                                }
+
+                                logPlaybackFailure({
+                                    stage: 'autoplay',
+                                    song: latestSongRef.current,
+                                    code: 'AbortError',
+                                    error,
+                                    mediaElement: targetAudio,
+                                });
+                                setPlayerState(PlayerState.PAUSED);
                                 return;
                             }
 
-                            if (error.name === 'NotAllowedError') {
+                            if (!isCurrentAttempt()) return;
+
+                            if (isPlaybackNotAllowedError(error)) {
+                                logPlaybackFailure({
+                                    stage: 'autoplay',
+                                    song: latestSongRef.current,
+                                    code: 'NotAllowedError',
+                                    error,
+                                    mediaElement: targetAudio,
+                                });
                                 setStatusMsg({ type: 'info', text: t('status.clickToPlay') });
                                 setPlayerState(PlayerState.PAUSED);
+                                return;
+                            }
+
+                            logPlaybackFailure({
+                                stage: 'autoplay',
+                                song: latestSongRef.current,
+                                error,
+                                mediaElement: targetAudio,
+                            });
+                            setPlayerState(PlayerState.PAUSED);
+                            if (!targetAudio.error) {
+                                setStatusMsg(prev => (prev?.persistent ? prev : { type: 'error', text: t('status.playbackError') }));
                             }
                         });
                 }
