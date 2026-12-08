@@ -3,9 +3,9 @@ package top.izuna.foliamajor.android.netease
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import top.izuna.foliamajor.android.Base64Compat
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
-import java.util.Base64
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
@@ -24,7 +24,7 @@ object NeteaseQrGenerator {
         val pngBytes = encodeGrayscalePng(matrix.width, matrix.height) { x, y ->
             if (matrix.get(x, y)) 0x12 else 0xFF
         }
-        return "data:image/png;base64,${Base64.getEncoder().encodeToString(pngBytes)}"
+        return "data:image/png;base64,${Base64Compat.encodeToString(pngBytes)}"
     }
 
     private fun encodeGrayscalePng(width: Int, height: Int, pixelGray: (Int, Int) -> Int): ByteArray {
