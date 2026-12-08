@@ -858,6 +858,8 @@ export default {
     "coverThemeApplied": "Đã áp dụng chủ đề từ ảnh bìa: {{themeName}}",
     "aiFallbackThemeUsed": "Chưa cấu hình AI, dùng chủ đề tích hợp",
     "playbackError": "Lỗi phát nhạc",
+    "playbackInterrupted": "Phát nhạc bị gián đoạn; bấm phát để thử lại",
+    "noAudioSourceAvailable": "Không có nguồn phát khả dụng cho bài hát này; có thể cần hội viên",
     "loadingComplete": "Đã tải xong",
     "loadingSong": "Đang tải URL bài hát",
     "preparingExternalPlayback": "Đang chuẩn bị phát",

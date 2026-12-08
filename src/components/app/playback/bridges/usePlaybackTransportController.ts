@@ -15,6 +15,12 @@ import { onlineFailureToast } from '../source/onlineFailureToast';
 import { hifiTransport, isHifiRoute } from '../../../../services/hifi/hifiPlayback';
 import { resumeHifiPlayback } from '../../../hifi/hifiRouteTransport';
 import { isExternalRoute, pauseExternalPlayback, resumeExternalPlayback } from '../../../../services/onlineMusic/externalPlayback';
+import {
+    hasMediaElementSource,
+    isPlaybackAbortError,
+    isPlaybackNotAllowedError,
+    logPlaybackFailure,
+} from '../../../../utils/playbackFailure';
 
 // src/components/app/playback/bridges/usePlaybackTransportController.ts
 
@@ -169,6 +175,34 @@ export function usePlaybackTransportController({
         if (!isCurrent()) return;
 
         syncOutputGain(getTargetPlaybackVolume(), 0);
+        // If the deck has no source URL (e.g. a restored track whose URL failed to load),
+        // resolve a playable source before calling play() so we never enter PLAYING or
+        // throw NotSupportedError against an empty <audio> element.
+        if (!hasMediaElementSource(audio, source)) {
+            const recovery = await recoverOnlinePlaybackSource({
+                failedSrc: null,
+                resumeAt: audio.currentTime,
+                autoplay: true,
+                shouldAutoplay,
+                force: true,
+            });
+            if (!isCurrent() || recovery.recovered || recovery.stale) {
+                return;
+            }
+            const shown = recovery.failure;
+            logPlaybackFailure({
+                stage: 'resume-no-source',
+                song: shownSong,
+                providerId: shown?.providerId,
+                code: shown?.facts.code ?? shown?.facts.errorCode ?? shown?.case ?? 'NO_SOURCE',
+                reason: shown?.case ?? 'no-audio-source',
+                mediaElement: audio,
+            });
+            const said = shown ? onlineFailureToast(shown, t) : { type: 'error' as const, text: t('status.noAudioSourceAvailable') };
+            setStatusMsg(prev => (prev?.persistent ? prev : said));
+            setPlayerState(PlayerState.PAUSED);
+            return;
+        }
         // A failed refresh of an address that ran out still falls back to the old one below, as before.
         // Its reason is kept so that, should that play fail too, the message names it.
         let refreshFailure: OnlineFailure | undefined;
@@ -200,6 +234,22 @@ export function usePlaybackTransportController({
         } catch (error) {
             playbackFade.abortFadeIn(fadeToken);
             if (!isCurrent()) return;
+            if (isPlaybackAbortError(error)) {
+                if (!audio.paused && !audio.ended) {
+                    setPlayerState(PlayerState.PLAYING);
+                    return;
+                }
+                logPlaybackFailure({
+                    stage: 'resume',
+                    song: shownSong,
+                    code: 'AbortError',
+                    error,
+                    mediaElement: audio,
+                });
+                setStatusMsg(prev => (prev?.persistent ? prev : { type: 'info', text: t('status.playbackInterrupted') }));
+                setPlayerState(PlayerState.PAUSED);
+                return;
+            }
             const recovery = await recoverOnlinePlaybackSource({
                 failedSrc: audio.currentSrc || audioSrc,
                 resumeAt: audio.currentTime,
@@ -216,7 +266,14 @@ export function usePlaybackTransportController({
                 return;
             }
 
-            if (error instanceof DOMException && error.name === 'NotAllowedError') {
+            if (isPlaybackNotAllowedError(error)) {
+                logPlaybackFailure({
+                    stage: 'resume',
+                    song: shownSong,
+                    code: 'NotAllowedError',
+                    error,
+                    mediaElement: audio,
+                });
                 setStatusMsg({ type: 'info', text: t('status.clickToPlay') });
                 setPlayerState(PlayerState.PAUSED);
                 return;
@@ -226,6 +283,15 @@ export function usePlaybackTransportController({
             // address ran out and could not be had again, where the old one failed to play too. A toast
             // that stays (a countdown to the next song) is not covered by this one.
             const shown = recovery.failure ?? refreshFailure;
+            logPlaybackFailure({
+                stage: 'resume',
+                song: shownSong,
+                providerId: shown?.providerId,
+                code: shown?.facts.code ?? shown?.facts.errorCode ?? shown?.case,
+                reason: shown?.case,
+                error,
+                mediaElement: audio,
+            });
             const said = shown ? onlineFailureToast(shown, t) : { type: 'error' as const, text: t('status.playbackError') };
             setStatusMsg(prev => (prev?.persistent ? prev : said));
             setPlayerState(PlayerState.PAUSED);

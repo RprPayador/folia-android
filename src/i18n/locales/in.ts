@@ -858,6 +858,8 @@ export default {
     "coverThemeApplied": "Tema berdasarkan sampul diterapkan: {{themeName}}",
     "aiFallbackThemeUsed": "AI belum dikonfigurasi, menggunakan tema bawaan",
     "playbackError": "Kesalahan Pemutaran",
+    "playbackInterrupted": "Pemutaran terhenti oleh sistem; ketuk putar untuk mencoba lagi",
+    "noAudioSourceAvailable": "Sumber audio tidak tersedia untuk lagu ini; mungkin perlu langganan",
     "loadingComplete": "Selesai dimuat",
     "loadingSong": "Memuat URL lagu",
     "preparingExternalPlayback": "Menyiapkan pemutaran",

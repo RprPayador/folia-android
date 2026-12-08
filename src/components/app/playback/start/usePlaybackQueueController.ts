@@ -84,6 +84,7 @@ import { hasBeforePlayHook, notifyPlaybackFailed, runBeforePlayHook } from '../.
 import { wholeQueueWritesSoFar } from '../../../../services/wholeQueueWrites';
 import { noteQueueStart } from './queueStarts';
 import { errorMessage } from '../../../../utils/errorText';
+import { logPlaybackFailure } from '../../../../utils/playbackFailure';
 import { hifiTransport, isHifiRoute } from '../../../../services/hifi/hifiPlayback';
 
 // src/components/app/playback/start/usePlaybackQueueController.ts
@@ -706,6 +707,14 @@ export function usePlaybackQueueController({
         };
         const readClickTimeQueue = (): SongResult[] | null => (queueFollowsStore ? readLiveQueue() : null);
         const tellFailure = (shown: OnlineFailure | null, willAutoSkip: boolean) => {
+            logPlaybackFailure({
+                stage: 'resolve-url',
+                song,
+                providerId: shown?.providerId ?? providerId,
+                code: shown?.facts.code ?? shown?.facts.errorCode ?? shown?.case ?? 'unknown',
+                reason: shown?.case ?? 'unknown',
+                willAutoSkip,
+            });
             notifyPlaybackFailed({ song, reason: shown?.case ?? null, phase: 'play', willAutoSkip });
         };
 
@@ -1084,7 +1093,14 @@ export function usePlaybackQueueController({
             // The companion plays this song; no address belongs to the decks.
             currentOnlineAudioUrlFetchedAtRef.current = null;
         } else if (!audioResult || audioResult.kind !== 'ok') {
-            setStatusMsg({ type: 'error', text: t('status.playbackError') });
+            logPlaybackFailure({
+                stage: 'resolve-url',
+                song,
+                providerId,
+                code: 'NO_AUDIO_RESULT',
+                reason: 'no-audio-source',
+            });
+            setStatusMsg({ type: 'error', text: t('status.noAudioSourceAvailable') });
             setPlayerState(PlayerState.IDLE);
             setIsLyricsLoading(false);
             return;

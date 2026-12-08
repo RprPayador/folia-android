@@ -858,6 +858,8 @@ export default {
     "coverThemeApplied": "Applied a cover-derived theme: {{themeName}}",
     "aiFallbackThemeUsed": "AI is not configured, using a built-in theme",
     "playbackError": "Playback Error",
+    "playbackInterrupted": "Playback was interrupted; tap play to retry",
+    "noAudioSourceAvailable": "No playable audio source available; a membership may be required",
     "loadingComplete": "Loaded",
     "loadingSong": "Loading song URL",
     "preparingExternalPlayback": "Preparing playback",

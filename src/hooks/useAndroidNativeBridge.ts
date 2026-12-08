@@ -18,6 +18,7 @@ import { useAndroidVersionStore } from '../components/android/androidVersionStor
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
 import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
+import { logPlaybackFailure } from '../utils/playbackFailure';
 
 // Bridges Folia playback, safe areas, background lifecycle, and hardware back presses with native Android.
 
@@ -138,6 +139,7 @@ export const useAndroidNativeBridge = ({
         onPrev,
         onNext,
         onSeek,
+        currentSong,
         currentView,
     });
     callbacksRef.current = {
@@ -149,6 +151,7 @@ export const useAndroidNativeBridge = ({
         onPrev,
         onNext,
         onSeek,
+        currentSong,
         currentView,
     };
 
@@ -202,15 +205,28 @@ export const useAndroidNativeBridge = ({
             try {
                 const mediaHandle = await plugin.addListener('mediaAction', event => {
                     const live = callbacksRef.current;
+                    console.info('[AndroidBridge] Native mediaAction:', event.action);
                     switch (event.action) {
                         case 'play':
-                            void live.onPlay();
+                            void Promise.resolve(live.onPlay()).catch((error: unknown) => {
+                                logPlaybackFailure({
+                                    stage: 'native-action',
+                                    song: live.currentSong,
+                                    error,
+                                });
+                            });
                             break;
                         case 'pause':
                             live.onPause();
                             break;
                         case 'next':
-                            void live.onNext();
+                            void Promise.resolve(live.onNext()).catch((error: unknown) => {
+                                logPlaybackFailure({
+                                    stage: 'native-action',
+                                    song: live.currentSong,
+                                    error,
+                                });
+                            });
                             break;
                         case 'previous':
                             live.onPrev();
