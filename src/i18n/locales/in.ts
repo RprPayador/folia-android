@@ -2297,6 +2297,7 @@ export default {
     "localServiceStopped": "Layanan lokal {{provider}} tidak berjalan",
     "retryLater": "{{provider}}: coba lagi nanti",
     "signInNeeded": "Sesi masuk {{provider}} kedaluwarsa",
+    "signInRequired": "Perlu masuk ke {{provider}}",
     "noAudio": "{{provider}} tidak mengembalikan audio",
     "audioUnplayable": "Audio tidak dapat diputar",
     "refused": "Permintaan ditolak oleh {{provider}}",
@@ -7710,7 +7711,8 @@ export default {
       "loopMode": "Mode Ulang",
       "previous": "Sebelumnya",
       "next": "Berikutnya",
-      "seekProgress": "Progres pemutaran"
+      "seekProgress": "Progres pemutaran",
+      "addToPlaylist": "Tambah ke Playlist"
     },
     "empty": {
       "signInTitle": "Masuk untuk menyinkronkan pustaka musik",

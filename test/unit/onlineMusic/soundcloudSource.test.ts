@@ -525,4 +525,127 @@ describe('SoundCloud authenticated library (Likes / Playlists / Albums) & Stream
         );
         expect(audio?.url).toContain('https://playback.media-streaming.soundcloud.cloud/');
     });
+
+    it('persists discovered client_id in pageStore with 6h TTL across cold starts and clears it on 401/403', async () => {
+        const persisted = new Map<string, string>();
+        let homeFetches = 0;
+        let rejectFirstPersistedId = false;
+
+        const makeEnv = (transport: SoundCloudTransport): SoundCloudSourceEnv => ({
+            ...createMockEnv(transport),
+            pageStore: () => ({
+                get: (key: string) => persisted.get(key) ?? null,
+                set: (key: string, value: string | null) => {
+                    if (value === null) persisted.delete(key);
+                    else persisted.set(key, value);
+                },
+                keys: () => Array.from(persisted.keys()),
+            }),
+        });
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                if (input.url === 'https://soundcloud.com/') {
+                    homeFetches += 1;
+                    return okText('<script src="https://a-v2.sndcdn.com/assets/99-main.js"></script>');
+                }
+                if (input.url.includes('99-main.js')) {
+                    const id = homeFetches === 1
+                        ? 'PersistedClientIdValue1111111111'
+                        : 'RefreshedClientIdValue2222222222';
+                    return okText(`client_id:"${id}"`);
+                }
+                if (input.url.includes('/search/tracks')) {
+                    const cid = new URL(input.url).searchParams.get('client_id');
+                    if (rejectFirstPersistedId && cid === 'PersistedClientIdValue1111111111') {
+                        return { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
+                    }
+                    return okJson({ collection: [makeTrack()], total_results: 1, next_href: null });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        // First cold start discovers and persists client_id.
+        const firstSource = createSource(makeEnv(transport));
+        await firstSource.capabilities['search@1']!.searchSongs('ambient', 10, 0);
+        expect(homeFetches).toBe(1);
+        expect(persisted.get('client_id_cache')).toContain('PersistedClientIdValue1111111111');
+
+        // Simulated cold start (dispose + createSource) reuses persisted client_id without fetching homepage HTML.
+        disposeSource();
+        const secondSource = createSource(makeEnv(transport));
+        await secondSource.capabilities['search@1']!.searchSongs('ambient', 10, 0);
+        expect(homeFetches).toBe(1);
+
+        // When SoundCloud returns 401, persisted cache is invalidated and replaced with the fresh client_id.
+        rejectFirstPersistedId = true;
+        await secondSource.capabilities['search@1']!.searchSongs('ambient', 10, 0);
+        expect(homeFetches).toBe(2);
+        expect(persisted.get('client_id_cache')).toContain('RefreshedClientIdValue2222222222');
+    });
+
+    it('declares standard + high audio quality levels and ranks AAC/HQ streams first when high quality is requested', () => {
+        const transcodings = [
+            { url: 'https://api-v2.soundcloud.com/media/1/mp3/progressive', protocol: 'progressive' as const, mimeType: 'audio/mpeg', snipped: false },
+            { url: 'https://api-v2.soundcloud.com/media/1/aac_160k/hls', protocol: 'hls' as const, mimeType: 'audio/mp4; codecs="mp4a.40.2"', snipped: false },
+        ];
+        expect(rankSoundCloudTranscodings(transcodings, 'ALLOW', 'standard')[0].transcoding.protocol).toBe('progressive');
+        expect(rankSoundCloudTranscodings(transcodings, 'ALLOW', 'high')[0].transcoding.mimeType).toContain('mp4');
+
+        const dummyTransport: SoundCloudTransport = {
+            request: vi.fn(async () => ({ ok: false, status: 404, statusText: 'Not Found', bodyText: '' })),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+        const source = createSource(createMockEnv(dummyTransport));
+        expect(source.capabilities['playback.audio@1']?.audioQualityLevels).toEqual(['standard', 'high']);
+    });
+
+    it('falls back to anonymous client_id playback when a saved oauth_token is expired (HTTP 401)', async () => {
+        const track = makeTrack({ id: 555777, title: 'Public Track With Expired Auth' });
+        const request = vi.fn(async (input: SoundCloudProxyRequest): Promise<SoundCloudProxyResponse> => {
+            if (input.url === 'https://soundcloud.com/') {
+                return okText('<script src="https://a-v2.sndcdn.com/assets/app.js"></script>');
+            }
+            if (input.url.includes('a-v2.sndcdn.com/assets/app.js')) {
+                return okText('client_id:"HealthyAnonClientId1234567890abc"');
+            }
+            // Simulate an expired oauth_token: any request with includeAuth=true fails with 401,
+            // while anonymous requests with the same healthy client_id succeed.
+            if (input.includeAuth) {
+                return { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
+            }
+            if (input.url.includes('/tracks/555777')) {
+                return okJson(track);
+            }
+            if (input.url.includes('/prog/progressive')) {
+                return okJson({ url: 'https://cf-media.sndcdn.com/public-stream.mp3?Policy=ok' });
+            }
+            return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+        });
+
+        const transport: SoundCloudTransport = {
+            request,
+            getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() - 86_400_000 })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const audio = await source.capabilities['playback.audio@1']!.getAudioSource(
+            { id: 'sc:t:555777', title: 'Public Track With Expired Auth', artists: [{ id: '1', name: 'DJ', ref: false }] },
+            'standard',
+        );
+        expect(audio?.url).toBe('https://cf-media.sndcdn.com/public-stream.mp3?Policy=ok');
+        // Should not have discarded the healthy client_id just because oauth_token expired.
+        expect(request.mock.calls.filter(([arg]) => arg.url === 'https://soundcloud.com/')).toHaveLength(1);
+    });
 });

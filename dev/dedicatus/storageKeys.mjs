@@ -84,6 +84,7 @@ export const STORAGE_KEYS = [
     'provider:netease:anonymous_cookie',
     'provider:netease:cookie',
     'provider:qq:cookie',
+    'provider:soundcloud:client_id_cache',
     'web:active_online_provider_id',
     'web:add_to_playlist_last_folia_playlist',
     'web:add_to_playlist_last_pane',

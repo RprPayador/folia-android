@@ -76,15 +76,15 @@ let exploreCursorCounter = 0;
 const loginSessions = new Map<string, LoginSessionRecord>();
 let loginSessionCounter = 0;
 
-/** Resets all SoundCloud runtime caches including client_id and user library snapshots. */
-export const resetSoundCloudRuntimeCache = (): void => {
+/** Resets all SoundCloud runtime caches (optionally preserving the persisted client_id TTL cache). */
+export const resetSoundCloudRuntimeCache = (options: { keepPersistedClientId?: boolean } = {}): void => {
     cachedProfile = null;
     cachedLibrary = null;
     cachedLikes = null;
     songCache.clear();
     exploreCursorUrls.clear();
     loginSessions.clear();
-    resetSoundCloudClientIdCache();
+    resetSoundCloudClientIdCache({ keepPersisted: options.keepPersistedClientId });
 };
 
 const requireTransport = (): SoundCloudTransport => {
@@ -151,7 +151,7 @@ const fetchTracksBatch = async (numericIds: readonly string[], includeAuth: bool
         const res = await requestSoundCloudApi(
             transport,
             `/tracks?ids=${encodeURIComponent(chunk.join(','))}`,
-            { includeAuth },
+            { includeAuth, fallbackAnonymousOnAuthFailure: includeAuth },
         );
         if (!res.ok) continue;
         try {
@@ -174,7 +174,10 @@ const fetchTracksBatch = async (numericIds: readonly string[], includeAuth: bool
 
 const fetchSingleTrack = async (numericId: string, includeAuth: boolean): Promise<FoliumSourceSong | null> => {
     const transport = requireTransport();
-    const res = await requestSoundCloudApi(transport, `/tracks/${encodeURIComponent(numericId)}`, { includeAuth });
+    const res = await requestSoundCloudApi(transport, `/tracks/${encodeURIComponent(numericId)}`, {
+        includeAuth,
+        fallbackAnonymousOnAuthFailure: includeAuth,
+    });
     if (!res.ok) {
         if (res.status === 401 || res.status === 403) {
             throw soundcloudError('auth-required', `SoundCloud track request rejected (${res.status})`, { httpStatus: res.status });
@@ -308,7 +311,7 @@ const fetchPlaylistWithHydratedTracks = async (
     const res = await requestSoundCloudApi(
         transport,
         `/playlists/${encodeURIComponent(numericId)}?representation=full`,
-        { includeAuth },
+        { includeAuth, fallbackAnonymousOnAuthFailure: includeAuth },
     );
     if (!res.ok) {
         if (res.status === 401 || res.status === 403) {
@@ -381,7 +384,10 @@ const fetchStreamSection = async (cursorUrl?: string): Promise<{ section: Folium
 
 const fetchMixedSelectionSections = async (includeAuth: boolean): Promise<FoliumSourceExploreSection[]> => {
     const transport = requireTransport();
-    const res = await requestSoundCloudApi(transport, '/mixed-selections?limit=6', { includeAuth });
+    const res = await requestSoundCloudApi(transport, '/mixed-selections?limit=6', {
+        includeAuth,
+        fallbackAnonymousOnAuthFailure: includeAuth,
+    });
     if (!res.ok) return [];
     const sections = parseSoundCloudMixedSelections(res.bodyText);
     return sections.slice(0, 2);
@@ -554,14 +560,15 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
         },
 
         'playback.audio@1': {
-            audioQualityLevels: ['standard'],
+            audioQualityLevels: ['standard', 'high'],
             previewNotice: soundcloudTextKey('playback.previewNotice'),
 
-            async getAudioSource(song) {
+            async getAudioSource(song, requestedQuality) {
                 const transport = requireTransport();
                 const numericId = (typeof song.data?.trackId === 'string' ? song.data.trackId : '')
                     || extractSoundCloudNumericId(song.id);
                 const auth = await transport.getAuthStatus().catch(() => ({ hasCookie: false, updatedAt: null }));
+                const preferredTier: 'standard' | 'high' = requestedQuality === 'high' ? 'high' : 'standard';
 
                 // Always fetch fresh track metadata before resolving a signed CDN stream URL to avoid stale authorizations.
                 let freshSong: FoliumSourceSong | null = null;
@@ -571,7 +578,7 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 const effectiveSong = freshSong ?? songCache.get(song.id) ?? song;
                 const policy = typeof effectiveSong.data?.policy === 'string' ? effectiveSong.data.policy : 'ALLOW';
                 const transcodings = readStoredTranscodings(effectiveSong.data);
-                const candidates = rankSoundCloudTranscodings(transcodings, policy);
+                const candidates = rankSoundCloudTranscodings(transcodings, policy, preferredTier);
                 if (candidates.length === 0) {
                     throw soundcloudError(
                         policy.toUpperCase() === 'BLOCK' ? 'region-restricted' : 'not-playable',
@@ -593,8 +600,10 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                         resolveUrl.searchParams.set('track_authorization', trackAuth);
                     }
 
+                    const useAuth = auth.hasCookie && resolveUrl.origin === SOUNDCLOUD_API_ORIGIN;
                     const mediaRes = await requestSoundCloudApi(transport, resolveUrl.toString(), {
-                        includeAuth: auth.hasCookie && resolveUrl.origin === SOUNDCLOUD_API_ORIGIN,
+                        includeAuth: useAuth,
+                        fallbackAnonymousOnAuthFailure: useAuth,
                     });
                     if (!mediaRes.ok) {
                         if (mediaRes.status === 401 || mediaRes.status === 403) {
@@ -617,9 +626,15 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                         ? `${rawMediaUrl}#folia_hls=1`
                         : rawMediaUrl;
 
+                    const isHighTierStream = preferredTier === 'high' && (
+                        candidate.transcoding.mimeType.includes('mp4')
+                        || candidate.transcoding.mimeType.includes('aac')
+                        || /\/hq(?:\/|$)|aac_160k|aac_256k/i.test(candidate.transcoding.url)
+                    );
+
                     return {
                         url: playbackUrl,
-                        quality: 'standard',
+                        quality: isHighTierStream ? 'high' : 'standard',
                         preview: candidate.preview,
                         expiresAt: Date.now() + STREAM_TTL_MS,
                     };

@@ -19,7 +19,11 @@ import {
     parseAndroidReleasePayload,
     resolveSafeReleaseUrl,
 } from '../../../src/services/androidUpdateService';
-import { resolveAndroidDualLikeState } from '../../../src/components/android/androidLikeState';
+import {
+    resolveAndroidDualLikeState,
+    resolveAndroidQualityPickerState,
+    shouldReplaceCloudLikeWithAddToPlaylist,
+} from '../../../src/components/android/androidLikeState';
 import { resolveAndroidShouldImmerse } from '../../../src/hooks/useAndroidNativeBridge';
 import { resolveAndroidVersionSnapshot } from '../../../src/utils/androidRuntime';
 import type { OnlineProviderAccountState } from '../../../src/stores/useOnlineProviderAccountStore';
@@ -314,6 +318,57 @@ describe('Item 6: separate Cloud Heart and Local Favorite state resolution', () 
         const stageState = resolveAndroidDualLikeState(stageTrack(), false, {}, deps);
         expect(stageState.cloud).toMatchObject({ disabled: true, disabledReason: 'stage' });
         expect(stageState.local).toMatchObject({ disabled: true, disabledReason: 'stage' });
+
+        // Non-NetEase sources without cloud likes and local tracks swap the dead heart for active "Add to Playlist".
+        const unsupportedState = resolveAndroidDualLikeState(
+            song,
+            false,
+            {},
+            { canLikeSong: () => false, getProviderLabel: () => 'SoundCloud' },
+        );
+        expect(unsupportedState.cloud.disabledReason).toBe('unsupported');
+        expect(shouldReplaceCloudLikeWithAddToPlaylist(unsupportedState.cloud)).toBe(true);
+        expect(shouldReplaceCloudLikeWithAddToPlaylist(localState.cloud)).toBe(true);
+        expect(shouldReplaceCloudLikeWithAddToPlaylist(signedOut.cloud)).toBe(false);
+        expect(shouldReplaceCloudLikeWithAddToPlaylist(stageState.cloud)).toBe(false);
+    });
+
+    it('filters Android Player audio quality options dynamically per provider and resolves the active tier', () => {
+        const qualityDeps = {
+            getAudioQualityLevels: (providerId: string) => {
+                if (providerId === 'bc-src') return ['standard'] as const;
+                if (providerId === 'sc-src') return ['standard', 'high'] as const;
+                return ['standard', 'high', 'lossless', 'hires'] as const;
+            },
+            resolveAudioQuality: (providerId: string, preferred: 'standard' | 'high' | 'ultra' | 'lossless' | 'hires') => {
+                if (providerId === 'bc-src') return 'standard' as const;
+                if (providerId === 'sc-src') return preferred === 'standard' ? 'standard' as const : 'high' as const;
+                return preferred;
+            },
+            getProviderLabel: (providerId: string) => (providerId === 'bc-src' ? 'Bandcamp' : providerId === 'sc-src' ? 'SoundCloud' : 'NetEase'),
+            getActiveProviderId: () => 'ne-src',
+        };
+
+        const bcTrack: SongResult = {
+            ...onlineTrack('bc-1'),
+            sourceRef: { kind: 'online', providerId: 'bc-src', mediaId: 'bc-1' },
+        };
+        const scTrack: SongResult = {
+            ...onlineTrack('sc-1'),
+            sourceRef: { kind: 'online', providerId: 'sc-src', mediaId: 'sc-1' },
+        };
+        const bcPicker = resolveAndroidQualityPickerState(bcTrack, 'lossless', qualityDeps);
+        expect(bcPicker.options.map(o => o.id)).toEqual(['standard']);
+        expect(bcPicker.activeQuality).toBe('standard');
+        expect(bcPicker.providerLabel).toBe('Bandcamp');
+
+        const scPicker = resolveAndroidQualityPickerState(scTrack, 'lossless', qualityDeps);
+        expect(scPicker.options.map(o => o.id)).toEqual(['standard', 'high']);
+        expect(scPicker.activeQuality).toBe('high');
+
+        const localPicker = resolveAndroidQualityPickerState(localTrack('loc-1'), 'lossless', qualityDeps);
+        expect(localPicker.options).toEqual([]);
+        expect(localPicker.isOnlineTrack).toBe(false);
     });
 });
 

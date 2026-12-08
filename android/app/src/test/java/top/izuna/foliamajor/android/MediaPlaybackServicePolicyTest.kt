@@ -104,6 +104,10 @@ class MediaPlaybackServicePolicyTest {
     @Test
     fun holdsTransitionLockGracePeriodLongEnoughForBackgroundTrackSwitch() {
         assertTrue(MediaPlaybackService.LOCK_RELEASE_GRACE_MS >= 10_000L)
+        assertTrue(MediaPlaybackService.TRANSITION_ONGOING_GRACE_MS >= 5_000L)
+        assertTrue(MediaPlaybackService.resolveEffectiveOngoing(isPlaying = true, nowElapsedMs = 10_000L, transitionGraceUntilMs = 0L))
+        assertTrue(MediaPlaybackService.resolveEffectiveOngoing(isPlaying = false, nowElapsedMs = 10_000L, transitionGraceUntilMs = 14_000L))
+        assertFalse(MediaPlaybackService.resolveEffectiveOngoing(isPlaying = false, nowElapsedMs = 14_000L, transitionGraceUntilMs = 14_000L))
         // Safe no-op when service is not running.
         MediaPlaybackService.activeInstance = null
         MediaPlaybackService.ensureForegroundForBackground()

@@ -19,6 +19,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -94,6 +95,12 @@ class MediaPlaybackService : Service() {
          * background auto-advance, URL refresh, and buffering never lose CPU/Wi-Fi mid-switch.
          */
         const val LOCK_RELEASE_GRACE_MS = 15_000L
+
+        /**
+         * Keep the foreground notification marked ongoing briefly across next/previous track
+         * handoffs so Android / OneUI never demotes the media service before the next track starts.
+         */
+        const val TRANSITION_ONGOING_GRACE_MS = 6_000L
 
         const val SUPPORTED_PLAYBACK_ACTIONS: Long =
             PlaybackStateCompat.ACTION_PLAY or
@@ -182,6 +189,12 @@ class MediaPlaybackService : Service() {
             force: Boolean = false,
         ): Boolean = force || !isForeground || previousKey != nextKey
 
+        fun resolveEffectiveOngoing(
+            isPlaying: Boolean,
+            nowElapsedMs: Long,
+            transitionGraceUntilMs: Long,
+        ): Boolean = isPlaying || nowElapsedMs < transitionGraceUntilMs
+
         /**
          * Applies a media state update directly to the running in-process service when alive
          * (avoiding Android 12+ BackgroundServiceStartNotAllowedException on background pause/track
@@ -263,6 +276,8 @@ class MediaPlaybackService : Service() {
     private var positionMs: Long = 0L
     @Volatile
     private var isForeground: Boolean = false
+    @Volatile
+    private var transitionGraceUntilMs: Long = 0L
     private var noisyReceiverRegistered: Boolean = false
     private var controlReceiverRegistered: Boolean = false
     private var lastPublishedVisualKey: MediaNotificationVisualKey? = null
@@ -450,6 +465,7 @@ class MediaPlaybackService : Service() {
             "toggle" -> handleControlAction(if (isPlaying) "pause" else "play")
             "play" -> {
                 if (!mediaSession.isActive) mediaSession.isActive = true
+                transitionGraceUntilMs = 0L
                 isPlaying = true
                 syncPlaybackLocks(playing = true)
                 updateMediaSessionState()
@@ -457,6 +473,7 @@ class MediaPlaybackService : Service() {
                 actionListener?.invoke("play", null)
             }
             "pause", "stop" -> {
+                transitionGraceUntilMs = 0L
                 isPlaying = false
                 syncPlaybackLocks(playing = false)
                 updateMediaSessionState()
@@ -465,6 +482,7 @@ class MediaPlaybackService : Service() {
             }
             "next", "previous" -> {
                 if (!mediaSession.isActive) mediaSession.isActive = true
+                transitionGraceUntilMs = SystemClock.elapsedRealtime() + TRANSITION_ONGOING_GRACE_MS
                 holdLocksForTransition()
                 actionListener?.invoke(rawAction, null)
             }
@@ -744,7 +762,7 @@ class MediaPlaybackService : Service() {
             .setDeleteIntent(clearIntent)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
-            .setOngoing(isPlaying)
+            .setOngoing(resolveEffectiveOngoing(isPlaying, SystemClock.elapsedRealtime(), transitionGraceUntilMs))
             .addAction(android.R.drawable.ic_media_previous, "Previous", prevIntent)
             .addAction(playPauseIcon, playPauseLabel, playPauseIntent)
             .addAction(android.R.drawable.ic_media_next, "Next", nextIntent)
@@ -789,6 +807,7 @@ class MediaPlaybackService : Service() {
     }
 
     private fun stopForegroundAndRelease() {
+        transitionGraceUntilMs = 0L
         isPlaying = false
         lastPublishedVisualKey = null
         lastMetadataSignature = null

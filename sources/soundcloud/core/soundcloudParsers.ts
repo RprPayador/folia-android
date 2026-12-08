@@ -107,13 +107,39 @@ const parseTranscodings = (rawTrack: Record<string, unknown>): SoundCloudTransco
     return results;
 };
 
-const transcodingRank = (entry: SoundCloudTranscodingSummary): number => {
+const isHighQualitySoundCloudStream = (entry: SoundCloudTranscodingSummary): boolean => (
+    entry.mimeType.includes('mp4')
+    || entry.mimeType.includes('aac')
+    || /\/hq(?:\/|$)/i.test(entry.url)
+    || /aac_160k|aac_256k/i.test(entry.url)
+);
+
+const transcodingRank = (
+    entry: SoundCloudTranscodingSummary,
+    quality: 'standard' | 'high' = 'standard',
+): number => {
     // Match audio/mpeg strictly so audio/mpegurl (adaptive abr_sq manifest that often 404s) is not misranked as MP3.
     const isMp3 = entry.mimeType === 'audio/mpeg' || entry.mimeType.startsWith('audio/mpeg;');
     const isAacOrMp4 = entry.mimeType.includes('mp4') || entry.mimeType.includes('aac');
     const isOpusOrOgg = entry.mimeType.includes('opus') || entry.mimeType.includes('ogg');
     const isGenericMpegUrl = entry.mimeType.includes('mpegurl');
     const snippetPenalty = entry.snipped ? 100 : 0;
+
+    if (quality === 'high') {
+        if (isHighQualitySoundCloudStream(entry)) {
+            return snippetPenalty + (entry.protocol === 'hls' ? 1 : 2);
+        }
+        if (entry.protocol === 'progressive') {
+            return snippetPenalty + (isMp3 ? 5 : 6);
+        }
+        if (entry.protocol === 'hls') {
+            if (isMp3) return snippetPenalty + 10;
+            if (isOpusOrOgg) return snippetPenalty + 15;
+            if (isGenericMpegUrl) return snippetPenalty + 25;
+            return snippetPenalty + 18;
+        }
+        return snippetPenalty + 50;
+    }
 
     if (entry.protocol === 'progressive') {
         if (isMp3) return snippetPenalty + 1;
@@ -131,13 +157,13 @@ const transcodingRank = (entry: SoundCloudTranscodingSummary): number => {
 
 /**
  * Returns all playable SoundCloud transcodings ordered from best to fallback:
- * 1. Non-snipped progressive (audio/mpeg) for zero-overhead native playback.
- * 2. Non-snipped HLS (audio/mpeg, then audio/mp4 AAC, then opus, then generic mpegurl).
- * 3. Snipped preview streams as honest fallback (`preview: true`).
+ * - `standard` (default): prefers zero-overhead progressive MP3, then HLS MP3 / AAC / Opus / mpegurl.
+ * - `high`: prefers higher-bitrate AAC/MP4/HQ streams first, falling back to progressive/HLS MP3.
  */
 export const rankSoundCloudTranscodings = (
     transcodings: readonly SoundCloudTranscodingSummary[],
     policy?: string,
+    quality: 'standard' | 'high' = 'standard',
 ): SoundCloudSelectedTranscoding[] => {
     const normalizedPolicy = (policy ?? '').trim().toUpperCase();
     if (normalizedPolicy === 'BLOCK') return [];
@@ -145,7 +171,7 @@ export const rankSoundCloudTranscodings = (
     const playable = transcodings.filter(item => item.protocol === 'progressive' || item.protocol === 'hls');
     if (playable.length === 0) return [];
 
-    const sorted = [...playable].sort((a, b) => transcodingRank(a) - transcodingRank(b));
+    const sorted = [...playable].sort((a, b) => transcodingRank(a, quality) - transcodingRank(b, quality));
     return sorted.map(chosen => ({
         transcoding: chosen,
         preview: normalizedPolicy === 'SNIP' || chosen.snipped || chosen.url.includes('/preview/'),
@@ -156,7 +182,8 @@ export const rankSoundCloudTranscodings = (
 export const selectSoundCloudTranscoding = (
     transcodings: readonly SoundCloudTranscodingSummary[],
     policy?: string,
-): SoundCloudSelectedTranscoding | null => rankSoundCloudTranscodings(transcodings, policy)[0] ?? null;
+    quality: 'standard' | 'high' = 'standard',
+): SoundCloudSelectedTranscoding | null => rankSoundCloudTranscodings(transcodings, policy, quality)[0] ?? null;
 
 /** Extracts compact transcodings stored inside `FoliumSourceSong.data`. */
 export const readStoredTranscodings = (data: Record<string, FoliumJsonValue> | undefined): SoundCloudTranscodingSummary[] => {

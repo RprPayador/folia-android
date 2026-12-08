@@ -7,6 +7,7 @@ import {
     useAndroidUiStore,
 } from '../../../src/components/android/androidUiStore';
 import { formatStreamingSectionHeading } from '../../../src/components/android/AndroidHomeSections';
+import { resolveProviderPlaylistCollections } from '../../../src/components/android/useAndroidStreamingFeeds';
 import {
     extractSourceVerificationUrl,
     getExternalSourceLoginUrl,
@@ -148,6 +149,28 @@ describe('Android multi-source streaming store & helpers', () => {
         useAndroidUiStore.getState().setMobileStreamingMenuOpen(true);
         useAndroidUiStore.getState().setActiveSection('local');
         expect(useAndroidUiStore.getState().isMobileStreamingMenuOpen).toBe(false);
+    });
+
+    it('never leaks another provider fallback playlists into a signed-out or empty provider section', () => {
+        const neteaseFallbacks = [
+            { providerId: 'netease', id: '1', name: 'NetEase Favorite', type: 'playlist' },
+            { providerId: 'netease', id: '2', name: 'NetEase Night', type: 'playlist' },
+        ];
+        // Signed-out SoundCloud must always have 0 playlists, even when sole selected source.
+        expect(resolveProviderPlaylistCollections(
+            { providerId: 'soundcloud', user: null, collections: [] },
+            neteaseFallbacks,
+        )).toEqual([]);
+        // Signed-in SoundCloud with 0 playlists must NOT borrow NetEase fallbacks.
+        expect(resolveProviderPlaylistCollections(
+            { providerId: 'soundcloud', user: { id: 'u1', nickname: 'SC User' }, collections: [] },
+            neteaseFallbacks,
+        )).toEqual([]);
+        // Signed-in NetEase with empty provider.collections may use its own matching fallbackPlaylists.
+        expect(resolveProviderPlaylistCollections(
+            { providerId: 'netease', user: { id: 'u2', nickname: 'NE User' }, collections: [] },
+            neteaseFallbacks,
+        )).toHaveLength(2);
     });
 });
 

@@ -61,11 +61,11 @@ export {
 /** Registers and returns the SoundCloud FoliumSourceDef. */
 export const createSource = (env: SoundCloudSourceEnv): FoliumSourceDef => {
     setSoundCloudEnv(env);
-    resetSoundCloudRuntimeCache();
+    resetSoundCloudRuntimeCache({ keepPersistedClientId: true });
     return createSoundCloudSource();
 };
 
 /** Clears SoundCloud in-memory session, client_id, and metadata caches on teardown. */
 export const disposeSource = (): void => {
-    resetSoundCloudRuntimeCache();
+    resetSoundCloudRuntimeCache({ keepPersistedClientId: true });
 };

@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
 import { omni } from '../../../../services/onlineMusic/omni';
 import { currentTime } from '../../../../stores/motionSignals';
-import { markProgrammaticPause, playbackFade, type PlaybackFadeSettleReason } from '../../../../services/playbackFade';
+import { markProgrammaticPause, noteExplicitPauseIntent, playbackFade, type PlaybackFadeSettleReason } from '../../../../services/playbackFade';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../../../../utils/appPlaybackGuards';
 import type { OnlineRecovery, OnlineRecoveryOptions } from '../restore/createOnlineRecoveryController';
 import type { OnlineFailure } from '../../../../services/onlineMusic/failure/onlineFailureCase';
@@ -338,6 +338,7 @@ export function usePlaybackTransportController({
         if (isNowPlayingStageActive) {
             return;
         }
+        noteExplicitPauseIntent();
         transportRevision.current++;
         wantsPlayback.current = false;
 

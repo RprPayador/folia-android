@@ -2297,6 +2297,7 @@ export default {
     "localServiceStopped": "{{provider}}本地服务未启动",
     "retryLater": "{{provider}}要求稍后再试",
     "signInNeeded": "{{provider}}登录已失效",
+    "signInRequired": "需要登录{{provider}}",
     "noAudio": "{{provider}}未返回音频",
     "audioUnplayable": "音频无法播放",
     "refused": "请求被{{provider}}拒绝",
@@ -7710,7 +7711,8 @@ export default {
       "loopMode": "循环模式",
       "previous": "上一首",
       "next": "下一首",
-      "seekProgress": "播放进度"
+      "seekProgress": "播放进度",
+      "addToPlaylist": "加入歌单"
     },
     "empty": {
       "signInTitle": "登录以同步你的音乐曲库",
@@ -7809,11 +7811,11 @@ export default {
       "errorNetwork": "无法连接到 GitHub Release，请检查网络或代理设置"
     },
     "likes": {
-      "cloudLike": "{{provider}}红心",
+      "cloudLike": "{{provider}} 红心",
       "cloudLikeGeneric": "云端红心",
       "localFavorite": "本地喜欢",
-      "cloudAdded": "已加入{{provider}}红心",
-      "cloudRemoved": "已取消{{provider}}红心",
+      "cloudAdded": "已加入 {{provider}} 红心",
+      "cloudRemoved": "已取消 {{provider}} 红心",
       "localAdded": "已加入本地喜欢",
       "localRemoved": "已移出本地喜欢",
       "cloudRequiresSignIn": "请先登录{{provider}}后再操作云端红心",

@@ -2297,6 +2297,7 @@ export default {
     "localServiceStopped": "The local {{provider}} service is not running",
     "retryLater": "{{provider}}: try again later",
     "signInNeeded": "{{provider}} sign-in expired",
+    "signInRequired": "Sign in to {{provider}} required",
     "noAudio": "{{provider}} returned no audio",
     "audioUnplayable": "The audio cannot be played",
     "refused": "Request refused by {{provider}}",
@@ -7712,7 +7713,8 @@ export default {
       "loopMode": "Loop Mode",
       "previous": "Previous",
       "next": "Next",
-      "seekProgress": "Playback progress"
+      "seekProgress": "Playback progress",
+      "addToPlaylist": "Add to Playlist"
     },
     "empty": {
       "signInTitle": "Sign in to sync your music library",

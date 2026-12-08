@@ -2297,6 +2297,7 @@ export default {
     "localServiceStopped": "Dịch vụ {{provider}} cục bộ chưa khởi chạy",
     "retryLater": "{{provider}} yêu cầu thử lại sau",
     "signInNeeded": "Phiên đăng nhập {{provider}} đã hết hạn",
+    "signInRequired": "Cần đăng nhập {{provider}}",
     "noAudio": "{{provider}} không trả về luồng âm thanh",
     "audioUnplayable": "Không thể phát âm thanh",
     "refused": "Yêu cầu bị {{provider}} từ chối",
@@ -7712,7 +7713,8 @@ export default {
       "loopMode": "Chế độ lặp",
       "previous": "Bài trước",
       "next": "Bài tiếp",
-      "seekProgress": "Tiến độ phát"
+      "seekProgress": "Tiến độ phát",
+      "addToPlaylist": "Thêm vào danh sách"
     },
     "empty": {
       "signInTitle": "Đăng nhập để đồng bộ thư viện nhạc",

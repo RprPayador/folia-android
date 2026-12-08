@@ -9,7 +9,12 @@ import { applyAudioEqualizerSettings, planAudioEqualizerApply } from '../../../.
 import { type AudioEffectChain } from '../../../../services/audioEffects/effectChain';
 import { buildPlaybackGraph } from '../../../../services/playbackGraph';
 import { cachePlayedTrackAssets } from '../../../../services/playedTrackCache';
-import { registerPlaybackFadeGraph } from '../../../../services/playbackFade';
+import {
+    getLastExplicitPauseIntentAt,
+    markProgrammaticPause,
+    registerPlaybackFadeGraph,
+} from '../../../../services/playbackFade';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
 import { registerRoomSlot } from '../../../../services/sceneSound/roomStage';
 import { applySavedAudioOutputToContext } from '../../../../services/audioOutputSink';
 import { rampGain, type AutomixDeckChain } from '../../../../services/automix/crossfadeGraph';
@@ -62,6 +67,8 @@ type UsePlaybackAudioBridgeParams = {
 const DEFERRED_EQUALIZER_POLL_MS = 250;
 /** How often 智能平衡 looks again at a playing song: its deck's meter, a blend that ended. */
 const BALANCE_POLL_MS = 500;
+/** Window after an Android background auto-advance during which one unexpected non-user pause is recovered. */
+const ANDROID_BG_PAUSE_GUARD_MS = 3500;
 
 // Bridges audio element setup, autoplay, replay gain, and media caching.
 export function usePlaybackAudioBridge({
@@ -92,6 +99,7 @@ export function usePlaybackAudioBridge({
 
     const previousAudioSrcRef = useRef<string | null>(null);
     const playAttemptIdRef = useRef(0);
+    const bgPauseGuardCleanupRef = useRef<(() => void) | null>(null);
     const latestSongRef = useRef(currentSong);
     const playerStateRef = useRef(playerState);
     const replayGainLogSignatureRef = useRef<string | null>(null);
@@ -330,6 +338,8 @@ export function usePlaybackAudioBridge({
 
     useEffect(() => () => {
         playAttemptIdRef.current += 1;
+        bgPauseGuardCleanupRef.current?.();
+        bgPauseGuardCleanupRef.current = null;
         effectChainRef.current?.dispose();
         effectChainRef.current = null;
     }, []);
@@ -343,7 +353,14 @@ export function usePlaybackAudioBridge({
 
         if (previousAudioSrcRef.current !== audioSrc) {
             playAttemptIdRef.current += 1;
+            bgPauseGuardCleanupRef.current?.();
+            bgPauseGuardCleanupRef.current = null;
             if (audioSrc && previousAudioSrcRef.current && !isHlsAudioUrl(audioSrc)) {
+                // Mark as programmatic so the async DOM pause event from switching track src never
+                // cancels the new track's autoplay intent or flips playerState to PAUSED.
+                if (!audioElement.paused && !audioElement.ended) {
+                    markProgrammaticPause(audioElement);
+                }
                 audioElement.pause();
                 audioElement.load();
             }
@@ -375,7 +392,10 @@ export function usePlaybackAudioBridge({
             // source runs this effect again, and that run is the one meant to start it.
             if (audioRef.current.error) return;
 
-            if (shouldAutoPlayRef.current && !isLyricsLoading) {
+            const isHiddenAndroid = isAndroidApp()
+                && typeof document !== 'undefined'
+                && document.visibilityState === 'hidden';
+            if (shouldAutoPlayRef.current && (!isLyricsLoading || isHiddenAndroid)) {
                 // The deck has its source and is buffering, but its blend is not due yet. Bail
                 // WITHOUT spending the intent - this effect runs again when the hold lifts, and
                 // that run is the one meant to start it.
@@ -406,6 +426,9 @@ export function usePlaybackAudioBridge({
                 const targetAudio = audioRef.current;
                 const targetSrc = audioSrc;
                 const attemptId = ++playAttemptIdRef.current;
+                const attemptStartedAtMs = Date.now();
+                bgPauseGuardCleanupRef.current?.();
+                bgPauseGuardCleanupRef.current = null;
                 const isCurrentAttempt = () => (
                     playAttemptIdRef.current === attemptId
                     && audioRef.current === targetAudio
@@ -429,6 +452,58 @@ export function usePlaybackAudioBridge({
                                 void audioContextRef.current.resume().catch((error: unknown) => {
                                     console.warn('[AudioContext] Failed to resume after autoplay', error);
                                 });
+                            }
+                            if (
+                                isAndroidApp()
+                                && typeof document !== 'undefined'
+                                && document.visibilityState === 'hidden'
+                                && typeof targetAudio.addEventListener === 'function'
+                            ) {
+                                let recoveredOnce = false;
+                                const cleanupGuard = () => {
+                                    targetAudio.removeEventListener('pause', onUnexpectedBgPause);
+                                    targetAudio.removeEventListener('ended', cleanupGuard);
+                                    window.clearTimeout(guardTimer);
+                                    if (bgPauseGuardCleanupRef.current === cleanupGuard) {
+                                        bgPauseGuardCleanupRef.current = null;
+                                    }
+                                };
+                                const onUnexpectedBgPause = () => {
+                                    if (recoveredOnce) {
+                                        cleanupGuard();
+                                        return;
+                                    }
+                                    if (
+                                        !isCurrentAttempt()
+                                        || targetAudio.ended
+                                        || targetAudio.error
+                                        || document.visibilityState !== 'hidden'
+                                        || getLastExplicitPauseIntentAt() >= attemptStartedAtMs
+                                    ) {
+                                        cleanupGuard();
+                                        return;
+                                    }
+                                    recoveredOnce = true;
+                                    cleanupGuard();
+                                    console.warn('[AndroidBgPlayback] Unexpected background pause shortly after track transition; retrying play once', {
+                                        currentTime: targetAudio.currentTime,
+                                        readyState: targetAudio.readyState,
+                                    });
+                                    if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+                                        void audioContextRef.current.resume().catch(() => undefined);
+                                    }
+                                    void targetAudio.play().then(() => {
+                                        if (isCurrentAttempt() && !targetAudio.paused) {
+                                            setPlayerState(PlayerState.PLAYING);
+                                        }
+                                    }).catch((retryError: unknown) => {
+                                        console.warn('[AndroidBgPlayback] Background transition play retry failed', retryError);
+                                    });
+                                };
+                                const guardTimer = window.setTimeout(cleanupGuard, ANDROID_BG_PAUSE_GUARD_MS);
+                                targetAudio.addEventListener('pause', onUnexpectedBgPause);
+                                targetAudio.addEventListener('ended', cleanupGuard);
+                                bgPauseGuardCleanupRef.current = cleanupGuard;
                             }
                         })
                         .catch((error: unknown) => {

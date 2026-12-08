@@ -1282,18 +1282,20 @@ export function usePlaybackQueueController({
     }, [localLibraryCatalog, localPlaylists, localSongs, t]);
 
     const handleSearchOverlaySubmit = useCallback(async (requestedSource?: SearchSource, requestedKind?: SearchKind) => {
-        const trimmedQuery = searchQuery.trim();
+        const live = useSearchNavigationStore.getState();
+        const trimmedQuery = live.searchQuery.trim() || live.submittedQuery.trim();
         if (!trimmedQuery) {
             return;
         }
-        const sourceTab = requestedSource ?? searchSourceTab;
+        const sourceTab = requestedSource ?? live.searchSourceTab;
+        const returnView = live.searchReturnView;
 
         const didSearch = await searchDeps.submitSearch({
             query: trimmedQuery,
             sourceTab,
             kind: requestedKind,
             deps: searchExecutorDeps,
-            returnView: searchReturnView,
+            returnView,
         });
 
         if (didSearch) {
@@ -1301,16 +1303,13 @@ export function usePlaybackQueueController({
                 query: trimmedQuery,
                 sourceTab,
                 replace: Boolean(window.history.state?.search),
-                returnView: searchReturnView,
+                returnView,
             });
         }
     }, [
         navigateToSearch,
         searchDeps,
         searchExecutorDeps,
-        searchQuery,
-        searchReturnView,
-        searchSourceTab,
     ]);
 
     const handleSearchLoadMore = useCallback(async () => {
