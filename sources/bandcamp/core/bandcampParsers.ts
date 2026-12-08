@@ -16,6 +16,10 @@ export interface BandcampParsedTralbum {
     artistId: string;
     artistUrl: string;
     url: string;
+    /** Canonical parent album URL when parsing a track page that belongs to a larger Bandcamp album. */
+    parentAlbumUrl?: string;
+    /** Numeric parent album id (`current.album_id`) when parsing a track page belonging to an album. */
+    parentAlbumId?: string;
     coverUrl?: string;
     about?: string;
     publishedAt?: number;
@@ -227,6 +231,9 @@ export const parseTralbumData = (
         ?? bandcampArtUrl(current.art_id as string | number | undefined, 10);
     const about = safeString(current.about) || undefined;
     const publishedAt = parseBandcampDateMs(current.release_date ?? raw.album_release_date);
+    const rawParentAlbumUrl = safeString(raw.album_url || current.album_url);
+    const parentAlbumUrl = rawParentAlbumUrl ? normalizeBandcampUrl(rawParentAlbumUrl, bandOrigin) : '';
+    const parentAlbumIdNum = safeNumber(current.album_id ?? raw.album_id);
 
     const collectionId = buildBandcampCollectionId(itemType, albumIdNum, canonicalUrl);
     const artistRef = makeArtistRef(artist, bandId ? `bc:b:${bandId}` : '');
@@ -298,6 +305,8 @@ export const parseTralbumData = (
         artistId: artistRef.id,
         artistUrl: bandOrigin,
         url: canonicalUrl,
+        ...(parentAlbumUrl && parentAlbumUrl !== canonicalUrl ? { parentAlbumUrl } : {}),
+        ...(parentAlbumIdNum !== undefined ? { parentAlbumId: String(parentAlbumIdNum) } : {}),
         ...(coverUrl ? { coverUrl } : {}),
         ...(about ? { about } : {}),
         ...(publishedAt !== undefined ? { publishedAt } : {}),

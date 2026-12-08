@@ -87,16 +87,32 @@ const rememberCollections = (collections: readonly FoliumSourceCollection[]): vo
     }
 };
 
+const rememberSongs = (songs: readonly FoliumSourceSong[]): void => {
+    for (const song of songs) {
+        songCache.set(song.id, song);
+        const albumId = song.album?.id;
+        if (albumId && !collectionUrlIndex.has(albumId)) {
+            const pageUrl = resolveSongPageUrl(song);
+            if (pageUrl) {
+                collectionUrlIndex.set(albumId, pageUrl);
+            }
+        }
+    }
+};
+
 const rememberParsedTralbum = (parsed: BandcampParsedTralbum): void => {
     if (parsed.url) {
         collectionUrlIndex.set(parsed.id, parsed.url);
     }
+    if (parsed.parentAlbumUrl && parsed.parentAlbumId) {
+        collectionUrlIndex.set(`bc:a:${parsed.parentAlbumId}`, parsed.parentAlbumUrl);
+    }
     for (const track of parsed.tracks) {
-        songCache.set(track.id, track);
         if (Object.prototype.hasOwnProperty.call(parsed.lyricsByTrackId, track.id)) {
             lyricsCache.set(track.id, parsed.lyricsByTrackId[track.id] || null);
         }
     }
+    rememberSongs(parsed.tracks);
 };
 
 const fetchTralbumPage = async (rawUrl: string): Promise<BandcampParsedTralbum | null> => {
@@ -138,7 +154,44 @@ const resolveCollectionUrl = (id: string, collection?: FoliumSourceCollection): 
             return '';
         }
     }
+    for (const cachedSong of songCache.values()) {
+        if (cachedSong.album?.id === id) {
+            const songPageUrl = resolveSongPageUrl(cachedSong);
+            if (songPageUrl) {
+                collectionUrlIndex.set(id, songPageUrl);
+                return songPageUrl;
+            }
+        }
+    }
     return '';
+};
+
+/**
+ * Resolves an album drawer target by collection id. When an album ref originated from a Bandcamp
+ * single-track search row (`bc:a:<albumId>` indexed to the track page URL), fetches the track page
+ * and upgrades to `parentAlbumUrl` (`album_url`) to return the complete album tracklist; standalone
+ * singles without a separate album page fall back cleanly to their own playable track release.
+ */
+const resolveAlbumTralbum = async (
+    id: string,
+    collection?: FoliumSourceCollection,
+): Promise<BandcampParsedTralbum | null> => {
+    const pageUrl = resolveCollectionUrl(id, collection);
+    if (!pageUrl) return null;
+    const parsed = await fetchTralbumPage(pageUrl);
+    if (!parsed) return null;
+    if (parsed.itemType === 'track' && parsed.parentAlbumUrl && parsed.parentAlbumUrl !== parsed.url) {
+        try {
+            const parentParsed = await fetchTralbumPage(parsed.parentAlbumUrl);
+            if (parentParsed && parentParsed.tracks.length > 0) {
+                collectionUrlIndex.set(id, parentParsed.url);
+                return parentParsed;
+            }
+        } catch {
+            // Fall back cleanly to the single track page so the drawer never renders empty.
+        }
+    }
+    return parsed;
 };
 
 const resolveSongPageUrl = (song: FoliumSourceSong): string => {
@@ -597,9 +650,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 } else if (!res.ok) {
                     throw bandcampError('network', res.errorMessage || `Bandcamp search failed (${res.status})`, { httpStatus: res.status || undefined });
                 }
-                for (const song of parsed.songs) {
-                    songCache.set(song.id, song);
-                }
+                rememberSongs(parsed.songs);
                 const sliced = parsed.songs.slice(0, limit);
                 return {
                     items: sliced,
@@ -862,11 +913,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
 
         'catalog@1': {
             async getAlbumTracks(id, limit = 100, offset = 0, collection): Promise<FoliumSourcePage<FoliumSourceSong>> {
-                const pageUrl = resolveCollectionUrl(id, collection);
-                if (!pageUrl) {
-                    return { items: [], hasMore: false, nextOffset: offset };
-                }
-                const parsed = await fetchTralbumPage(pageUrl);
+                const parsed = await resolveAlbumTralbum(id, collection);
                 if (!parsed) {
                     return { items: [], hasMore: false, nextOffset: offset };
                 }
@@ -880,9 +927,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
             },
 
             async getAlbumDetail(id, collection): Promise<FoliumSourceCollection | null> {
-                const pageUrl = resolveCollectionUrl(id, collection);
-                if (!pageUrl) return collection ?? null;
-                const parsed = await fetchTralbumPage(pageUrl);
+                const parsed = await resolveAlbumTralbum(id, collection);
                 if (!parsed) return collection ?? null;
                 return {
                     ...(collection ?? {}),

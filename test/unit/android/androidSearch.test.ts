@@ -17,6 +17,7 @@ vi.hoisted(() => {
 });
 
 import { resolveSearchSources } from '../../../src/components/app/search/searchSources';
+import { formatSearchTrackDuration } from '../../../src/components/app/search/SearchResultRow';
 import { useSearchNavigationStore } from '../../../src/stores/useSearchNavigationStore';
 import { createSource as createNeteaseSource } from '../../../sources/netease/core';
 
@@ -148,5 +149,15 @@ describe('Android search pipeline regression tests', () => {
         expect(cachedSwitch.shouldSearch).toBe(false);
         expect(useSearchNavigationStore.getState().isSearching).toBe(false);
         expect(useSearchNavigationStore.getState().searchResults).toHaveLength(1);
+    });
+
+    it('hides unknown or zero durations in search rows instead of displaying fake 0:00 while keeping real durations', () => {
+        expect(formatSearchTrackDuration(0)).toBeNull();
+        expect(formatSearchTrackDuration(undefined)).toBeNull();
+        expect(formatSearchTrackDuration(null)).toBeNull();
+        expect(formatSearchTrackDuration(-1000)).toBeNull();
+        expect(formatSearchTrackDuration(Number.NaN)).toBeNull();
+        expect(formatSearchTrackDuration(212_000)).toBe('3:32');
+        expect(formatSearchTrackDuration(65_000)).toBe('1:05');
     });
 });

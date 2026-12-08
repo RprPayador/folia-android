@@ -26,8 +26,13 @@ type SearchResultRowProps = {
     onOpenAlbum: (track: UnifiedSong, albumName: string, albumId?: MediaId, entityId?: string) => void;
 };
 
-const formatDuration = (duration: number) => {
-    const totalSeconds = Math.max(0, Math.round(duration / 1000));
+/** Formats positive track duration in ms as `m:ss`, or returns null when duration is unknown/zero. */
+export const formatSearchTrackDuration = (durationMs: number | null | undefined): string | null => {
+    if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) {
+        return null;
+    }
+    const totalSeconds = Math.round(durationMs / 1000);
+    if (totalSeconds <= 0) return null;
     const minutes = Math.floor(totalSeconds / 60);
     const seconds = totalSeconds % 60;
     return `${minutes}:${String(seconds).padStart(2, '0')}`;
@@ -52,6 +57,7 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
     const coverUrl = getSizedCoverUrl(metadata.coverUrl, 120);
     const artists = metadata.artists;
     const album = metadata.album;
+    const formattedDuration = formatSearchTrackDuration(metadata.durationMs);
     const canOpenAlbum = Boolean(album?.name && (
         track.isLocal ? album.entityId
             : track.isNavidrome ? track.navidromeData?.albumId
@@ -142,9 +148,11 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
                     </div>
                 </div>
 
-                <span className="hidden shrink-0 font-mono text-xs opacity-40 sm:block">
-                    {formatDuration(metadata.durationMs)}
-                </span>
+                {formattedDuration && (
+                    <span className="hidden shrink-0 font-mono text-xs opacity-40 sm:block">
+                        {formattedDuration}
+                    </span>
+                )}
                 {/* 行尾的三颗与队列那颗一样，宽屏上悬停或键盘聚焦这一行才出现（search.css 的 .search-row-action）。 */}
                 {!isUnavailable && onCollectTrack && (
                     <button

@@ -567,6 +567,11 @@ html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .l
     html[data-android-app='true'] .lattice-poster.is-expanded .lattice-poster-copy {
         bottom: 136px;
     }
+
+    /* Keep expanded Lattice lyrics clear of the enlarged 60px tablet playback controls and bottom scrubber. */
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.lattice-radio-face) .lattice-lyrics {
+        bottom: 156px;
+    }
 }
 
 @media (max-width: 640px) {
@@ -604,6 +609,10 @@ html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .l
 
     html[data-android-app='true'] .lattice-poster.is-expanded .lattice-poster-copy {
         bottom: 124px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.lattice-radio-face) .lattice-lyrics {
+        bottom: 176px;
     }
 }
 

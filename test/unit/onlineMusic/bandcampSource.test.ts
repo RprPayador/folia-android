@@ -740,4 +740,124 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
         expect(hydratedTracks.items).toHaveLength(2);
         expect(hydratedTracks.items[0].id).toBe('bc:t:66001');
     });
+
+    it('resolves album drawer tracks when clicking an album ref from Bandcamp track search (upgrading via album_url and falling back on standalone singles)', async () => {
+        const fastlyHtml = '<!DOCTYPE html><html lang="en"><head><script src="/_fs-ch-abc/script.js"></script></head><body></body></html>';
+        const trackWithParentAlbumHtml = `<html><body><script data-tralbum="${encodeAttr({
+            item_type: 'track',
+            id: 66001,
+            band_id: 9001,
+            artist: 'Clara Vance',
+            art_id: 101010,
+            url: 'https://midnightlabel.bandcamp.com/track/harbor-lights',
+            album_url: '/album/glass-harbor',
+            current: { id: 66001, album_id: 55001, title: 'Harbor Lights' },
+            trackinfo: [
+                {
+                    track_id: 66001,
+                    title: 'Harbor Lights',
+                    duration: 214.5,
+                    title_link: '/track/harbor-lights',
+                    file: { 'mp3-128': 'https://t4.bcbits.com/stream/t1/mp3-128/66001' },
+                },
+            ],
+        })}"></script></body></html>`;
+        const standaloneSingleHtml = `<html><body><script data-tralbum="${encodeAttr({
+            item_type: 'track',
+            id: 88001,
+            band_id: 9002,
+            artist: 'Solo Act',
+            art_id: 202020,
+            url: 'https://soloact.bandcamp.com/track/night-signal',
+            album_url: null,
+            current: { id: 88001, title: 'Night Signal' },
+            trackinfo: [
+                {
+                    track_id: 88001,
+                    title: 'Night Signal',
+                    duration: 180,
+                    title_link: '/track/night-signal',
+                    file: { 'mp3-128': 'https://t4.bcbits.com/stream/t2/mp3-128/88001' },
+                },
+            ],
+        })}"></script></body></html>`;
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/search?')) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: fastlyHtml };
+                }
+                if (req.url.includes('/api/bcsearch_public_api/1/autocomplete_elastic')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            auto: {
+                                results: [
+                                    {
+                                        type: 't',
+                                        id: 66001,
+                                        art_id: 101010,
+                                        name: 'Harbor Lights',
+                                        band_id: 9001,
+                                        band_name: 'Clara Vance',
+                                        album_id: 55001,
+                                        album_name: 'Glass Harbor',
+                                        item_url_root: 'https://midnightlabel.bandcamp.com',
+                                        item_url_path: 'https://midnightlabel.bandcamp.com/track/harbor-lights',
+                                    },
+                                    {
+                                        type: 't',
+                                        id: 88001,
+                                        art_id: 202020,
+                                        name: 'Night Signal',
+                                        band_id: 9002,
+                                        band_name: 'Solo Act',
+                                        album_id: 88009,
+                                        album_name: 'Night Signal Single',
+                                        item_url_root: 'https://soloact.bandcamp.com',
+                                        item_url_path: 'https://soloact.bandcamp.com/track/night-signal',
+                                    },
+                                ],
+                            },
+                        }),
+                    };
+                }
+                if (req.url === 'https://midnightlabel.bandcamp.com/track/harbor-lights') {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: trackWithParentAlbumHtml };
+                }
+                if (req.url === 'https://midnightlabel.bandcamp.com/album/glass-harbor') {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: SAMPLE_TRALBUM_HTML };
+                }
+                if (req.url === 'https://soloact.bandcamp.com/track/night-signal') {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: standaloneSingleHtml };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: false, updatedAt: null }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        const def = createSource(createTestEnv(transport));
+        const searchPage = await def.capabilities['search@1']!.searchSongs('harbor', 20, 0);
+        expect(searchPage.items).toHaveLength(2);
+
+        // Clicking album subtitle on a track belonging to a full album resolves its full multi-track album via album_url.
+        const fullAlbumId = searchPage.items[0].album!.id;
+        const fullAlbumTracks = await def.capabilities['catalog@1']!.getAlbumTracks!(fullAlbumId, 50, 0);
+        expect(fullAlbumTracks.items).toHaveLength(2);
+        expect(fullAlbumTracks.items.map(t => t.title)).toEqual(['Harbor Lights', 'Foghorn Prelude']);
+        const fullAlbumDetail = await def.capabilities['catalog@1']!.getAlbumDetail!(fullAlbumId);
+        expect(fullAlbumDetail?.name).toBe('Glass Harbor');
+        expect(fullAlbumDetail?.trackCount).toBe(2);
+
+        // Clicking album subtitle on a standalone single without album_url still surfaces the single track (never empty).
+        const singleAlbumId = searchPage.items[1].album!.id;
+        const singleTracks = await def.capabilities['catalog@1']!.getAlbumTracks!(singleAlbumId, 50, 0);
+        expect(singleTracks.items).toHaveLength(1);
+        expect(singleTracks.items[0].title).toBe('Night Signal');
+    });
 });
