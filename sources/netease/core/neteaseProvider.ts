@@ -513,6 +513,7 @@ export const createNeteaseSource = (): FoliumSourceDef => {
             'search@1': {
                 async searchSongs(query, limit, offset) {
                     const response = await neteaseApi.cloudSearch(query, limit, offset);
+                    if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'search');
                     const items = songsIn(asAnswer(response.result).songs);
                     const total = Number(asAnswer(response.result).songCount || items.length);
                     return pageOf(items, offset, offset + items.length < total, total);
@@ -520,12 +521,14 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                 // 专辑和歌单的条目与 `/album`、`/playlist/detail` 读到的同一套字段（2026-10-31 实测），按同样的规则正规化。
                 async searchAlbums(query, limit, offset) {
                     const response = await neteaseApi.cloudSearch(query, limit, offset, 10);
+                    if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'search');
                     const items = collectionsIn(asAnswer(response.result).albums, 'album');
                     const total = Number(asAnswer(response.result).albumCount || items.length);
                     return pageOf(items, offset, items.length > 0 && offset + items.length < total, total);
                 },
                 async searchPlaylists(query, limit, offset) {
                     const response = await neteaseApi.cloudSearch(query, limit, offset, 1000);
+                    if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'search');
                     const items = collectionsIn(asAnswer(response.result).playlists, 'playlist');
                     const total = Number(asAnswer(response.result).playlistCount || items.length);
                     return pageOf(items, offset, items.length > 0 && offset + items.length < total, total);

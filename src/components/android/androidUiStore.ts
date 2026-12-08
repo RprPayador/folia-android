@@ -1,27 +1,83 @@
 import { create } from 'zustand';
-import type { ProviderCollection } from '../../types/onlineMusic';
+import type { OnlineProviderId, ProviderCollection } from '../../types/onlineMusic';
+import { readStoredString, setStoredString } from '../../stores/storagePrimitives';
 
-// Local UI state for the Android tablet/phone library shell and toggleable split-stage player.
+// Local UI state for the Android tablet/phone library shell (Folia / Local / Multi-source Streaming) and split-stage player.
 
-export type AndroidLibraryTab = 'playlists' | 'albums' | 'recommended';
+export type AndroidHomeSection = 'folia' | 'local' | 'streaming';
+export type AndroidStreamingSubTab = 'playlists' | 'albums' | 'recommended';
+/** Backwards-compatible alias for the streaming secondary tabs. */
+export type AndroidLibraryTab = AndroidStreamingSubTab;
 export type AndroidStageStyle = 'auto' | 'split' | 'fullscreen';
 
+export const ANDROID_STREAMING_SOURCES_STORAGE_KEY = 'android_streaming_selected_sources';
+
+const readInitialSelectedStreamingSources = (): OnlineProviderId[] | null => {
+    const raw = readStoredString(ANDROID_STREAMING_SOURCES_STORAGE_KEY);
+    if (!raw) return null;
+    try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (!Array.isArray(parsed)) return null;
+        return parsed.filter((item): item is OnlineProviderId => typeof item === 'string' && item.trim().length > 0);
+    } catch {
+        return null;
+    }
+};
+
+const persistSelectedStreamingSources = (sources: OnlineProviderId[]): void => {
+    setStoredString(ANDROID_STREAMING_SOURCES_STORAGE_KEY, JSON.stringify(sources));
+};
+
+/**
+ * Resolves the effective selected streaming source ids given persisted preferences and registered providers.
+ * When the user has never customized the selection (`stored === null`), all available sources are checked by default.
+ */
+export const resolveSelectedStreamingSources = (
+    stored: readonly OnlineProviderId[] | null,
+    availableIds: readonly OnlineProviderId[],
+): OnlineProviderId[] => {
+    if (availableIds.length === 0) return [];
+    if (stored === null) return [...availableIds];
+    const availableSet = new Set(availableIds);
+    return stored.filter(id => availableSet.has(id));
+};
+
+/**
+ * Resolves the active streaming sub-tab, automatically hiding and falling away from `playlists`
+ * when none of the selected streaming sources support playlists (e.g. Bandcamp-only mode).
+ */
+export const resolveEffectiveStreamingSubTab = (
+    requested: AndroidStreamingSubTab,
+    supportsPlaylists: boolean,
+    hasAnySignedIn: boolean,
+): AndroidStreamingSubTab => {
+    if (requested !== 'playlists' || supportsPlaylists) return requested;
+    return hasAnySignedIn ? 'albums' : 'recommended';
+};
+
 interface AndroidUiState {
-    activeTab: AndroidLibraryTab;
+    activeSection: AndroidHomeSection;
+    activeTab: AndroidStreamingSubTab;
+    /** `null` means user has not customized yet -> default to all registered streaming sources. */
+    selectedStreamingSources: OnlineProviderId[] | null;
     selectedCollection: ProviderCollection | null;
     stageStyle: AndroidStageStyle;
     useClassicGrid: boolean;
     isCookieDialogOpen: boolean;
+    cookieDialogProviderId: OnlineProviderId | null;
     isQueueSheetOpen: boolean;
     isStylePickerOpen: boolean;
     isQualityPickerOpen: boolean;
     keepScreenOn: boolean;
-    setActiveTab: (tab: AndroidLibraryTab) => void;
+    setActiveSection: (section: AndroidHomeSection) => void;
+    setActiveTab: (tab: AndroidStreamingSubTab) => void;
+    setSelectedStreamingSources: (sources: OnlineProviderId[]) => void;
+    toggleStreamingSource: (providerId: OnlineProviderId, availableIds: readonly OnlineProviderId[]) => void;
     setSelectedCollection: (collection: ProviderCollection | null) => void;
     setStageStyle: (style: AndroidStageStyle) => void;
     toggleStageStyle: (currentlySplit: boolean) => void;
     setUseClassicGrid: (enabled: boolean) => void;
-    setCookieDialogOpen: (open: boolean) => void;
+    setCookieDialogOpen: (open: boolean, providerId?: OnlineProviderId | null) => void;
     setQueueSheetOpen: (open: boolean) => void;
     setStylePickerOpen: (open: boolean) => void;
     setQualityPickerOpen: (open: boolean) => void;
@@ -30,23 +86,46 @@ interface AndroidUiState {
 }
 
 export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
+    activeSection: 'streaming',
     activeTab: 'playlists',
+    selectedStreamingSources: readInitialSelectedStreamingSources(),
     selectedCollection: null,
     stageStyle: 'auto',
     useClassicGrid: false,
     isCookieDialogOpen: false,
+    cookieDialogProviderId: null,
     isQueueSheetOpen: false,
     isStylePickerOpen: false,
     isQualityPickerOpen: false,
     keepScreenOn: false,
+    setActiveSection: activeSection => set({ activeSection }),
     setActiveTab: activeTab => set({ activeTab }),
+    setSelectedStreamingSources: sources => {
+        const deduped = Array.from(new Set(sources));
+        persistSelectedStreamingSources(deduped);
+        set({ selectedStreamingSources: deduped });
+    },
+    toggleStreamingSource: (providerId, availableIds) => {
+        const current = resolveSelectedStreamingSources(get().selectedStreamingSources, availableIds);
+        const exists = current.includes(providerId);
+        const next = exists
+            ? current.filter(id => id !== providerId)
+            : availableIds.filter(id => id === providerId || current.includes(id));
+        persistSelectedStreamingSources(next);
+        set({ selectedStreamingSources: next });
+    },
     setSelectedCollection: selectedCollection => set({ selectedCollection }),
     setStageStyle: stageStyle => set({ stageStyle }),
     toggleStageStyle: currentlySplit => set({
         stageStyle: currentlySplit ? 'fullscreen' : 'split',
     }),
     setUseClassicGrid: useClassicGrid => set({ useClassicGrid }),
-    setCookieDialogOpen: isCookieDialogOpen => set({ isCookieDialogOpen }),
+    setCookieDialogOpen: (isCookieDialogOpen, providerId) => set(state => ({
+        isCookieDialogOpen,
+        cookieDialogProviderId: isCookieDialogOpen
+            ? (providerId ?? state.cookieDialogProviderId)
+            : null,
+    })),
     setQueueSheetOpen: isQueueSheetOpen => set({ isQueueSheetOpen }),
     setStylePickerOpen: isStylePickerOpen => set({ isStylePickerOpen }),
     setQualityPickerOpen: isQualityPickerOpen => set({ isQualityPickerOpen }),
@@ -54,7 +133,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     closeTopOverlay: (currentView = 'home') => {
         const state = get();
         if (state.isCookieDialogOpen) {
-            set({ isCookieDialogOpen: false });
+            set({ isCookieDialogOpen: false, cookieDialogProviderId: null });
             return true;
         }
         if (state.isQualityPickerOpen) {

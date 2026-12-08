@@ -7608,6 +7608,72 @@ export default {
     "versionBadge": "Folia Android v{{version}}",
     "versionPreviewBadge": "Web Preview · v{{version}}",
     "versionPreviewShort": "Preview · v{{version}}",
+    "nav": {
+      "folia": "Folia",
+      "local": "Local",
+      "streaming": "Streaming"
+    },
+    "navSubtitle": {
+      "folia": "Cross-source playlists & favorites",
+      "local": "On-device music library & albums",
+      "streamingSelected": "Active sources: {{sources}}",
+      "streamingEmpty": "Select at least one streaming source to browse"
+    },
+    "badges": {
+      "album": "Album",
+      "single": "Single",
+      "playlist": "Playlist",
+      "daily": "Daily Mix",
+      "purchased": "Collection",
+      "wishlist": "Wishlist"
+    },
+    "folia": {
+      "hint": "Manage your cross-source Folia playlists and mix tracks seamlessly across streaming and local sources.",
+      "newPlaylist": "New Playlist",
+      "newPlaylistPlaceholder": "Playlist name",
+      "createConfirm": "Create",
+      "favoritesTitle": "Liked Songs",
+      "favoritesBadge": "Favorites",
+      "crossSourceBadge": "Cross-source",
+      "crossSourceDesc": "Cross-source Folia playlist",
+      "originLabel": "From: {{name}}",
+      "empty": "No Folia playlists yet. Create one to get started."
+    },
+    "local": {
+      "summary": "{{count}} local tracks indexed",
+      "importFolder": "Import Folder",
+      "rescan": "Rescan",
+      "allSongs": "All Local Tracks",
+      "allSongsDesc": "Browse every local track on this device",
+      "unknownAlbum": "Unknown Album",
+      "emptyTitle": "No local music yet",
+      "emptyHint": "Import an audio folder from your device to browse albums and play offline."
+    },
+    "streaming": {
+      "sourceSelectorLabel": "Select streaming sources",
+      "tabs": {
+        "playlists": "Playlists",
+        "albums": "Albums / Collection",
+        "recommended": "Recommended / Feed"
+      },
+      "playlistsSectionTitle": "Playlists",
+      "albumsSectionTitle": "Saved Albums",
+      "collectionGroupTitle": "Collection",
+      "wishlistGroupTitle": "Wishlist",
+      "recommendedSectionTitle": "Recommended",
+      "musicFeedSectionTitle": "Music Feed",
+      "discoverSectionTitle": "Discover",
+      "signInForFeed": "Sign in for Music Feed",
+      "signOut": "Sign out",
+      "loadMore": "Load More",
+      "noSourceSelected": "Select at least one streaming source above",
+      "sectionSignInTitle": "Sign in to {{provider}}",
+      "sectionSignInHint": "Sign in to sync your {{provider}} library and personalized feed.",
+      "sectionEmpty": "Nothing to display from {{provider}} yet",
+      "webLoginNativeHint": "Native WebView login is only available inside the Android APK. Use Cookie Sign-In for {{provider}} in browser preview.",
+      "webLoginSucceeded": "Signed in to {{provider}}",
+      "webLoginFailed": "{{provider}} web sign-in did not complete. Retry or use Cookie Sign-In."
+    },
     "tabs": {
       "playlists": "Playlists",
       "albums": "Albums",
@@ -7624,6 +7690,7 @@ export default {
       "openPlayer": "Now Playing",
       "backToLibrary": "Back to Library",
       "qrLogin": "QR Sign-In",
+      "webLogin": "Web Sign-In",
       "cookieLogin": "Cookie Sign-In",
       "switchAccount": "Account",
       "signInRequired": "Sign In",
@@ -7654,6 +7721,7 @@ export default {
     },
     "cookieDialog": {
       "title": "Sign In with Cookie",
+      "titleWithProvider": "Sign In to {{provider}} with Cookie",
       "description": "Paste your session cookie or MUSIC_U token. It is verified before saving and never logged or sent to third parties.",
       "placeholder": "Paste MUSIC_U=... or full cookie string",
       "submit": "Verify & Sign In",

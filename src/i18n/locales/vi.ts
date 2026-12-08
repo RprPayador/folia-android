@@ -7608,6 +7608,72 @@ export default {
     "versionBadge": "Folia Android v{{version}}",
     "versionPreviewBadge": "Bản xem trước Web · v{{version}}",
     "versionPreviewShort": "Xem trước · v{{version}}",
+    "nav": {
+      "folia": "Folia",
+      "local": "Cục bộ",
+      "streaming": "Trực tuyến"
+    },
+    "navSubtitle": {
+      "folia": "Danh sách phát đa nguồn và yêu thích",
+      "local": "Thư viện nhạc và album trên thiết bị",
+      "streamingSelected": "Nguồn đang bật: {{sources}}",
+      "streamingEmpty": "Chọn ít nhất một nguồn trực tuyến để duyệt"
+    },
+    "badges": {
+      "album": "Album",
+      "single": "Đĩa đơn",
+      "playlist": "Danh sách",
+      "daily": "Gợi ý ngày",
+      "purchased": "Đã mua",
+      "wishlist": "Yêu thích"
+    },
+    "folia": {
+      "hint": "Quản lý danh sách phát đa nguồn của Folia để phát liền mạch từ nhiều nguồn nhạc.",
+      "newPlaylist": "Tạo danh sách",
+      "newPlaylistPlaceholder": "Tên danh sách phát",
+      "createConfirm": "Tạo",
+      "favoritesTitle": "Bài hát đã thích",
+      "favoritesBadge": "Yêu thích",
+      "crossSourceBadge": "Đa nguồn",
+      "crossSourceDesc": "Danh sách phát đa nguồn Folia",
+      "originLabel": "Từ: {{name}}",
+      "empty": "Chưa có danh sách phát Folia nào."
+    },
+    "local": {
+      "summary": "Đã quét {{count}} bài hát cục bộ",
+      "importFolder": "Nhập thư mục",
+      "rescan": "Quét lại",
+      "allSongs": "Tất cả nhạc cục bộ",
+      "allSongsDesc": "Duyệt toàn bộ nhạc cục bộ trên thiết bị",
+      "unknownAlbum": "Album không xác định",
+      "emptyTitle": "Chưa có nhạc cục bộ",
+      "emptyHint": "Nhập thư mục âm thanh từ thiết bị để duyệt album và nghe ngoại tuyến."
+    },
+    "streaming": {
+      "sourceSelectorLabel": "Chọn nguồn trực tuyến",
+      "tabs": {
+        "playlists": "Danh sách",
+        "albums": "Album / Bộ sưu tập",
+        "recommended": "Đề xuất / Feed"
+      },
+      "playlistsSectionTitle": "Danh sách phát",
+      "albumsSectionTitle": "Album đã lưu",
+      "collectionGroupTitle": "Collection",
+      "wishlistGroupTitle": "Wishlist",
+      "recommendedSectionTitle": "Đề xuất",
+      "musicFeedSectionTitle": "Music Feed",
+      "discoverSectionTitle": "Discover",
+      "signInForFeed": "Đăng nhập xem Music Feed",
+      "signOut": "Đăng xuất",
+      "loadMore": "Tải thêm",
+      "noSourceSelected": "Hãy chọn ít nhất một nguồn trực tuyến ở trên",
+      "sectionSignInTitle": "Đăng nhập {{provider}}",
+      "sectionSignInHint": "Đăng nhập để đồng bộ thư viện và nguồn cấp dữ liệu của {{provider}}.",
+      "sectionEmpty": "Chưa có nội dung từ {{provider}}",
+      "webLoginNativeHint": "Đăng nhập WebView chỉ khả dụng trong APK Android. Hãy dùng Cookie cho {{provider}} trên trình duyệt.",
+      "webLoginSucceeded": "Đã đăng nhập {{provider}}",
+      "webLoginFailed": "Đăng nhập web {{provider}} chưa hoàn tất. Thử lại hoặc dùng Cookie."
+    },
     "tabs": {
       "playlists": "Danh sách phát",
       "albums": "Album",
@@ -7624,6 +7690,7 @@ export default {
       "openPlayer": "Đang phát",
       "backToLibrary": "Quay lại thư viện",
       "qrLogin": "Đăng nhập QR",
+      "webLogin": "Đăng nhập Web",
       "cookieLogin": "Đăng nhập Cookie",
       "switchAccount": "Tài khoản",
       "signInRequired": "Đăng nhập",
@@ -7654,6 +7721,7 @@ export default {
     },
     "cookieDialog": {
       "title": "Đăng nhập bằng Cookie",
+      "titleWithProvider": "Đăng nhập {{provider}} bằng Cookie",
       "description": "Dán cookie phiên hoặc mã MUSIC_U của bạn. Hệ thống sẽ xác minh trước khi lưu và không bao giờ ghi nhật ký.",
       "placeholder": "Dán MUSIC_U=... hoặc chuỗi cookie đầy đủ",
       "submit": "Xác minh & Đăng nhập",

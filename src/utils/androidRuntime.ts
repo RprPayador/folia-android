@@ -124,6 +124,38 @@ export interface AndroidAiProxyResponse {
     errorMessage?: string;
 }
 
+export interface AndroidSourceProxyRequest {
+    sourceId: string;
+    method?: 'GET' | 'POST';
+    url: string;
+    headers?: Record<string, string>;
+    body?: string;
+    includeAuth?: boolean;
+    timeoutMs?: number;
+}
+
+export interface AndroidSourceProxyResponse {
+    ok: boolean;
+    status: number;
+    statusText: string;
+    bodyText: string;
+    contentType?: string;
+    finalUrl?: string;
+    durationMs: number;
+    errorCode?: string;
+    errorMessage?: string;
+}
+
+export interface AndroidSourceAuthStatus {
+    sourceId: string;
+    hasCookie: boolean;
+    updatedAt: number | null;
+}
+
+export interface AndroidSourceWebLoginResult extends AndroidSourceAuthStatus {
+    status: 'authenticated' | 'cancelled' | 'failed';
+}
+
 export interface AndroidStorageInfo {
     cacheBytes: number;
     filesBytes: number;
@@ -166,6 +198,16 @@ export interface FoliaAndroidNativePlugin {
     clearAiApiKey?: (options: { keyName: 'GEMINI_API_KEY' | 'OPENAI_API_KEY' }) => Promise<AndroidAiCredentialStatus>;
     /** Executes an HTTPS AI provider request through native OkHttp with Keystore credential injection. */
     aiHttpRequest?: (options: AndroidAiProxyRequest) => Promise<AndroidAiProxyResponse>;
+    /** Executes an HTTPS streaming-source request through native OkHttp with domain allowlist and Keystore cookies. */
+    sourceHttpRequest?: (options: AndroidSourceProxyRequest) => Promise<AndroidSourceProxyResponse>;
+    /** Returns whether a streaming source currently has an encrypted session cookie in Android Keystore. */
+    getSourceAuthStatus?: (options: { sourceId: string }) => Promise<AndroidSourceAuthStatus>;
+    /** Encrypts and persists a streaming source cookie directly in Android Keystore (manual fallback). */
+    saveSourceCookie?: (options: { sourceId: string; cookie: string }) => Promise<AndroidSourceAuthStatus>;
+    /** Clears a streaming source cookie from Android Keystore and WebView CookieManager. */
+    clearSourceAuth?: (options: { sourceId: string }) => Promise<AndroidSourceAuthStatus>;
+    /** Opens an isolated native modal WebView for interactive streaming-source login (captures session cookie natively). */
+    openSourceWebLogin?: (options: { sourceId: string }) => Promise<AndroidSourceWebLoginResult>;
     /** Opens Android App Notification / Battery / Application Details settings. */
     openAppSettings?: (options: { target: 'notifications' | 'battery' | 'app' }) => Promise<void>;
     /** Opens the native Android Share Sheet with plain text content. */

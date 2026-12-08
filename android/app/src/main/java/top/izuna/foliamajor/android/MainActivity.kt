@@ -17,6 +17,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.getcapacitor.BridgeActivity
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.netease.NeteaseBridge
+import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
+import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 
 /**
  * Folia Android MainActivity:
@@ -41,6 +43,9 @@ class MainActivity : BridgeActivity() {
         private set
 
     private val neteaseBridge = NeteaseBridge()
+    private val coverSourceProxy: AndroidSourceHttpProxy by lazy {
+        AndroidSourceHttpProxy(AndroidSourceSecretStore.create(applicationContext))
+    }
     private var notificationPermissionRequested = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -203,7 +208,7 @@ class MainActivity : BridgeActivity() {
             // managers do not suspend Chromium's <audio> pipeline, AudioContext, or media controls.
             webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         }
-        bridge.webViewClient = FoliaBridgeWebViewClient(bridge, neteaseBridge) {
+        bridge.webViewClient = FoliaBridgeWebViewClient(bridge, neteaseBridge, coverSourceProxy) {
             systemBarsTracker.markPageReloaded()
             systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
         }

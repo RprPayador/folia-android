@@ -403,6 +403,37 @@ class NeteaseBridge(
                 handleWeapi("/api/homepage/block/page", data, cookies, allowAnonFallback)
             }
 
+            // Search (songs type=1, albums type=10, artists type=100, playlists type=1000)
+            "/cloudsearch" -> handleCloudSearch(query, cookies, allowAnonFallback)
+            "/search" -> handleLegacySearch(query, cookies, allowAnonFallback)
+
+            // Artist catalog (opened from search results & track metadata)
+            "/artists" -> {
+                val artistId = query["id"]?.filter { it.isDigit() } ?: "0"
+                handleWeapi("/api/v1/artist/$artistId", JSONObject(), cookies, allowAnonFallback)
+            }
+            "/artist/album" -> {
+                val artistId = query["id"]?.filter { it.isDigit() } ?: "0"
+                val data = JSONObject().apply {
+                    put("limit", (query["limit"]?.toIntOrNull() ?: 30).coerceIn(1, 200))
+                    put("offset", (query["offset"]?.toIntOrNull() ?: 0).coerceAtLeast(0))
+                    put("total", true)
+                }
+                handleWeapi("/api/artist/albums/$artistId", data, cookies, allowAnonFallback)
+            }
+            "/artist/songs" -> {
+                val artistId = query["id"]?.filter { it.isDigit() } ?: "0"
+                val data = JSONObject().apply {
+                    put("id", artistId)
+                    put("private_cloud", "true")
+                    put("work_type", 1)
+                    put("order", query["order"]?.ifBlank { "hot" } ?: "hot")
+                    put("limit", (query["limit"]?.toIntOrNull() ?: 100).coerceIn(1, 200))
+                    put("offset", (query["offset"]?.toIntOrNull() ?: 0).coerceAtLeast(0))
+                }
+                handleEapi("/api/v1/artist/songs", data, cookies, allowAnonFallback)
+            }
+
             // Playback & Lyrics
             "/song/detail" -> {
                 val ids = (query["ids"] ?: "")
@@ -609,6 +640,54 @@ class NeteaseBridge(
             put("nextOffset", end)
         }
         return BridgeResponse(200, combined.toString())
+    }
+
+    private fun handleCloudSearch(
+        query: Map<String, String>,
+        cookies: MutableMap<String, String>,
+        allowAnonFallback: Boolean,
+    ): BridgeResponse {
+        val keywords = query["keywords"]?.trim().orEmpty()
+        val type = query["type"]?.toIntOrNull() ?: 1
+        val limit = (query["limit"]?.toIntOrNull() ?: 30).coerceIn(1, 100)
+        val offset = (query["offset"]?.toIntOrNull() ?: 0).coerceAtLeast(0)
+        if (keywords.isEmpty()) {
+            return BridgeResponse(200, """{"code":200,"result":{"songs":[],"songCount":0,"albums":[],"albumCount":0,"playlists":[],"playlistCount":0}}""")
+        }
+        val data = JSONObject().apply {
+            put("s", keywords)
+            put("type", type)
+            put("limit", limit)
+            put("offset", offset)
+            put("total", true)
+        }
+        val eapiRes = handleEapi("/api/cloudsearch/pc", data, cookies, allowAnonFallback)
+        if (eapiRes.statusCode == 200 && safeJsonObject(eapiRes.bodyJson).optInt("code", -1) == 200) {
+            return eapiRes
+        }
+        // Fallback to WEAPI cloudsearch when EAPI is unavailable or rate-limited.
+        return handleWeapi("/api/cloudsearch/get/web", data, cookies, allowAnonFallback)
+    }
+
+    private fun handleLegacySearch(
+        query: Map<String, String>,
+        cookies: MutableMap<String, String>,
+        allowAnonFallback: Boolean,
+    ): BridgeResponse {
+        val keywords = query["keywords"]?.trim().orEmpty()
+        val type = query["type"]?.toIntOrNull() ?: 1
+        val limit = (query["limit"]?.toIntOrNull() ?: 30).coerceIn(1, 100)
+        val offset = (query["offset"]?.toIntOrNull() ?: 0).coerceAtLeast(0)
+        if (keywords.isEmpty()) {
+            return BridgeResponse(200, """{"code":200,"result":{"songs":[],"songCount":0,"albums":[],"albumCount":0,"playlists":[],"playlistCount":0}}""")
+        }
+        val data = JSONObject().apply {
+            put("s", keywords)
+            put("type", type)
+            put("limit", limit)
+            put("offset", offset)
+        }
+        return handleWeapi("/api/search/get", data, cookies, allowAnonFallback)
     }
 
     private fun handleSongUrlV1(query: Map<String, String>, cookies: MutableMap<String, String>): BridgeResponse {

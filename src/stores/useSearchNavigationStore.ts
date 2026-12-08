@@ -115,6 +115,7 @@ interface SearchNavigationState {
     setSearchQuery: (query: string) => void;
     setSearchScrollTop: (scrollTop: number) => void;
     restoreSearch: (payload: { query: string; sourceTab: SearchSource; kind?: SearchKind; returnView?: SearchReturnView; }) => void;
+    openSearchOverlay: (sourceTab?: SearchSource) => void;
     hideSearchOverlay: () => void;
     /**
      * 选着的来源不在 `sources` 里了（退出了那个平台的登录、mod 源被关掉、本地曲库清空）：换成 `fallback`，那个来源的
@@ -507,6 +508,18 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             isSearching: false,
             isLoadingMore: false,
             isSearchOpen: true,
+        };
+    }),
+    openSearchOverlay: (sourceTab) => set(state => {
+        const nextSource = sourceTab ? resolveSearchSource(sourceTab) : state.searchSourceTab;
+        return {
+            isSearchOpen: true,
+            searchReturnView: 'home',
+            searchError: null,
+            ...(nextSource ? {
+                searchSourceTab: nextSource,
+                searchKind: resolveSearchKind(nextSource, state.searchKind),
+            } : {}),
         };
     }),
     hideSearchOverlay: () => set({ isSearchOpen: false, searchReturnView: 'home' }),
