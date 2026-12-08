@@ -11,7 +11,7 @@ import {
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useHifiTrackStore } from '../services/hifi/hifiPlayback';
 import { getObservedMedia } from '../services/hifi/hifiMediaShim';
-import { isAndroidApp } from '../utils/androidRuntime';
+import { isAndroidApp, isCapacitorNativeAndroid } from '../utils/androidRuntime';
 import { getSizedCoverUrl } from '../utils/coverUrl';
 
 // Bridges Folia playback state to the browser Media Session API.
@@ -61,7 +61,9 @@ export const useMediaSessionBridge = ({
     const hifiTrackKey = useHifiTrackStore(state => state.current?.trackKey ?? null);
 
     useEffect(() => {
-        if (!('mediaSession' in navigator)) {
+        // On native Capacitor Android, MediaPlaybackService owns the authoritative Android MediaSessionCompat;
+        // skipping Blink's navigator.mediaSession prevents competing same-UID sessions and duplicate artwork fetches.
+        if (!('mediaSession' in navigator) || isCapacitorNativeAndroid()) {
             return;
         }
 
@@ -117,7 +119,7 @@ export const useMediaSessionBridge = ({
     }, [audioRef, isNowPlayingControlDisabledRef, mediaSessionNextRef, mediaSessionPauseRef, mediaSessionPlayRef, mediaSessionPrevRef]);
 
     useEffect(() => {
-        if (!('mediaSession' in navigator)) {
+        if (!('mediaSession' in navigator) || isCapacitorNativeAndroid()) {
             return;
         }
 
@@ -208,7 +210,7 @@ export const useMediaSessionBridge = ({
     }, [audioRef, audioSrc, cachedCoverUrl, currentSong, getDisplayAudioElement, hifiTrackKey, playbackRoute, unknownArtistLabel]);
 
     useEffect(() => {
-        if (!('mediaSession' in navigator)) {
+        if (!('mediaSession' in navigator) || isCapacitorNativeAndroid()) {
             return;
         }
 

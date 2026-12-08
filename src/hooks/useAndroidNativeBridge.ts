@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { PlayerState, type SongResult } from '../types';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../services/onlineMusic/songMetadata';
@@ -7,9 +8,11 @@ import {
     ANDROID_BACK_EVENT,
     ANDROID_BACKGROUND_EVENT,
     ANDROID_INSETS_CHANGED_EVENT,
+    ANDROID_MEDIA_ACTION_EVENT,
     getAndroidNativePlugin,
     isAndroidApp,
     runAndroidBackHandlers,
+    type AndroidMediaActionEvent,
     type AndroidPluginListenerHandle,
     type AndroidSystemBarsState,
 } from '../utils/androidRuntime';
@@ -28,6 +31,7 @@ export interface UseAndroidNativeBridgeOptions {
     playerState: PlayerState;
     duration: number;
     currentTime: MotionValue<number>;
+    audioRef?: RefObject<HTMLAudioElement | null>;
     unknownArtistLabel: string;
     currentView: 'home' | 'player' | 'lattice';
     isDaylight: boolean;
@@ -41,7 +45,8 @@ export interface UseAndroidNativeBridgeOptions {
     onSeek: (timeSec: number) => void;
 }
 
-const POSITION_SYNC_INTERVAL_MS = 2500;
+const POSITION_SYNC_INTERVAL_MS = 10000;
+const MAX_TRACKED_MEDIA_ACTION_SEQS = 64;
 
 /**
  * Mirrors a native system-bar snapshot onto the document root: the four `--android-safe-*` insets and
@@ -98,6 +103,7 @@ export const useAndroidNativeBridge = ({
     playerState,
     duration,
     currentTime,
+    audioRef,
     unknownArtistLabel,
     currentView,
     isDaylight,
@@ -130,6 +136,10 @@ export const useAndroidNativeBridge = ({
     const requestedImmersiveRef = useRef<boolean | null>(null);
     const [isNativeStateRead, setIsNativeStateRead] = useState(false);
 
+    const pushMediaStateRef = useRef<((overridePositionSec?: number) => void) | null>(null);
+    const handledMediaSeqsRef = useRef<Set<number>>(new Set());
+    const lastBackgroundRef = useRef<boolean | null>(null);
+
     const callbacksRef = useRef({
         onNavigateHome,
         onNavigateBackFromLattice,
@@ -141,6 +151,7 @@ export const useAndroidNativeBridge = ({
         onSeek,
         currentSong,
         currentView,
+        playerState,
     });
     callbacksRef.current = {
         onNavigateHome,
@@ -153,6 +164,7 @@ export const useAndroidNativeBridge = ({
         onSeek,
         currentSong,
         currentView,
+        playerState,
     };
 
     // Mark document root so Android-scoped safe-area, touch-target, and Lattice CSS rules activate deterministically.
@@ -201,45 +213,102 @@ export const useAndroidNativeBridge = ({
         };
         window.addEventListener(ANDROID_INSETS_CHANGED_EVENT, onBrowserInsetsChanged);
 
+        const handleMediaAction = (event: AndroidMediaActionEvent | null | undefined) => {
+            if (disposed || !event || typeof event.action !== 'string') return;
+            if (typeof event.seq === 'number' && Number.isFinite(event.seq)) {
+                const seen = handledMediaSeqsRef.current;
+                if (seen.has(event.seq)) return;
+                seen.add(event.seq);
+                if (seen.size > MAX_TRACKED_MEDIA_ACTION_SEQS) {
+                    const oldest = seen.values().next().value;
+                    if (typeof oldest === 'number') seen.delete(oldest);
+                }
+            }
+            const live = callbacksRef.current;
+            console.info('[AndroidBridge] Native mediaAction:', event.action);
+            const runPlay = () => {
+                void Promise.resolve(live.onPlay()).catch((error: unknown) => {
+                    logPlaybackFailure({
+                        stage: 'native-action',
+                        song: live.currentSong,
+                        error,
+                    });
+                });
+            };
+            switch (event.action) {
+                case 'play':
+                    runPlay();
+                    break;
+                case 'pause':
+                    live.onPause();
+                    break;
+                case 'toggle':
+                    if (live.playerState === PlayerState.PLAYING) {
+                        live.onPause();
+                    } else {
+                        runPlay();
+                    }
+                    break;
+                case 'next':
+                    void Promise.resolve(live.onNext()).catch((error: unknown) => {
+                        logPlaybackFailure({
+                            stage: 'native-action',
+                            song: live.currentSong,
+                            error,
+                        });
+                    });
+                    break;
+                case 'previous':
+                    void Promise.resolve(live.onPrev()).catch((error: unknown) => {
+                        logPlaybackFailure({
+                            stage: 'native-action',
+                            song: live.currentSong,
+                            error,
+                        });
+                    });
+                    break;
+                case 'seekTo':
+                    if (typeof event.positionMs === 'number' && Number.isFinite(event.positionMs)) {
+                        const targetSec = Math.max(0, event.positionMs / 1000);
+                        live.onSeek(targetSec);
+                        pushMediaStateRef.current?.(targetSec);
+                    }
+                    break;
+                default:
+                    break;
+            }
+        };
+
+        const handleBackgroundChange = (isBackground: boolean, emitBrowserEvent: boolean) => {
+            if (disposed) return;
+            const prev = lastBackgroundRef.current;
+            if (prev === isBackground) return;
+            lastBackgroundRef.current = isBackground;
+            if (emitBrowserEvent) {
+                window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, {
+                    detail: { background: isBackground },
+                }));
+            }
+            if (prev === true && !isBackground) {
+                pushMediaStateRef.current?.();
+            }
+        };
+
+        const onBrowserMediaAction = (event: Event) => {
+            handleMediaAction((event as CustomEvent<AndroidMediaActionEvent>).detail);
+        };
+        const onBrowserBackgroundChanged = (event: Event) => {
+            const detail = (event as CustomEvent<{ background?: boolean } | null>).detail;
+            if (typeof detail?.background === 'boolean') {
+                handleBackgroundChange(detail.background, false);
+            }
+        };
+        window.addEventListener(ANDROID_MEDIA_ACTION_EVENT, onBrowserMediaAction);
+        window.addEventListener(ANDROID_BACKGROUND_EVENT, onBrowserBackgroundChanged);
+
         const registerListeners = async () => {
             try {
-                const mediaHandle = await plugin.addListener('mediaAction', event => {
-                    const live = callbacksRef.current;
-                    console.info('[AndroidBridge] Native mediaAction:', event.action);
-                    switch (event.action) {
-                        case 'play':
-                            void Promise.resolve(live.onPlay()).catch((error: unknown) => {
-                                logPlaybackFailure({
-                                    stage: 'native-action',
-                                    song: live.currentSong,
-                                    error,
-                                });
-                            });
-                            break;
-                        case 'pause':
-                            live.onPause();
-                            break;
-                        case 'next':
-                            void Promise.resolve(live.onNext()).catch((error: unknown) => {
-                                logPlaybackFailure({
-                                    stage: 'native-action',
-                                    song: live.currentSong,
-                                    error,
-                                });
-                            });
-                            break;
-                        case 'previous':
-                            live.onPrev();
-                            break;
-                        case 'seekTo':
-                            if (typeof event.positionMs === 'number' && Number.isFinite(event.positionMs)) {
-                                live.onSeek(Math.max(0, event.positionMs / 1000));
-                            }
-                            break;
-                        default:
-                            break;
-                    }
-                });
+                const mediaHandle = await plugin.addListener('mediaAction', handleMediaAction);
                 if (disposed) {
                     void mediaHandle.remove();
                 } else {
@@ -247,9 +316,7 @@ export const useAndroidNativeBridge = ({
                 }
 
                 const bgHandle = await plugin.addListener('appBackgroundChanged', event => {
-                    window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, {
-                        detail: { background: event.background },
-                    }));
+                    handleBackgroundChange(event.background, true);
                 });
                 if (disposed) {
                     void bgHandle.remove();
@@ -273,6 +340,8 @@ export const useAndroidNativeBridge = ({
         return () => {
             disposed = true;
             window.removeEventListener(ANDROID_INSETS_CHANGED_EVENT, onBrowserInsetsChanged);
+            window.removeEventListener(ANDROID_MEDIA_ACTION_EVENT, onBrowserMediaAction);
+            window.removeEventListener(ANDROID_BACKGROUND_EVENT, onBrowserBackgroundChanged);
             for (const handle of handles) {
                 void handle.remove();
             }
@@ -389,6 +458,7 @@ export const useAndroidNativeBridge = ({
         if (!plugin) return undefined;
 
         if (!currentSong) {
+            pushMediaStateRef.current = null;
             void plugin.clearMediaState().catch((error: unknown) => console.warn('[AndroidBridge] Failed to clear media state', error));
             return undefined;
         }
@@ -399,8 +469,14 @@ export const useAndroidNativeBridge = ({
             ? getSizedCoverUrl(rawCover, 600)
             : '';
 
-        const pushState = () => {
-            const posSec = currentTime.get();
+        const pushState = (overridePositionSec?: number) => {
+            const signalPos = currentTime.get();
+            const audioPos = audioRef?.current?.currentTime;
+            const posSec = typeof overridePositionSec === 'number' && Number.isFinite(overridePositionSec)
+                ? overridePositionSec
+                : (Number.isFinite(signalPos) && signalPos > 0)
+                    ? signalPos
+                    : (typeof audioPos === 'number' && Number.isFinite(audioPos) && audioPos > 0 ? audioPos : signalPos);
             const safePosMs = Number.isFinite(posSec) && posSec > 0 ? Math.round(posSec * 1000) : 0;
             const fallbackDurMs = typeof currentSong.durationMs === 'number' && Number.isFinite(currentSong.durationMs)
                 ? currentSong.durationMs
@@ -419,12 +495,22 @@ export const useAndroidNativeBridge = ({
             }).catch((error: unknown) => console.warn('[AndroidBridge] Failed to sync media state', error));
         };
 
+        pushMediaStateRef.current = pushState;
         pushState();
 
         if (playerState !== PlayerState.PLAYING) {
-            return undefined;
+            return () => {
+                if (pushMediaStateRef.current === pushState) {
+                    pushMediaStateRef.current = null;
+                }
+            };
         }
-        const timer = window.setInterval(pushState, POSITION_SYNC_INTERVAL_MS);
-        return () => window.clearInterval(timer);
-    }, [cachedCoverUrl, currentSong, currentTime, duration, playerState, unknownArtistLabel]);
+        const timer = window.setInterval(() => pushState(), POSITION_SYNC_INTERVAL_MS);
+        return () => {
+            window.clearInterval(timer);
+            if (pushMediaStateRef.current === pushState) {
+                pushMediaStateRef.current = null;
+            }
+        };
+    }, [audioRef, cachedCoverUrl, currentSong, currentTime, duration, playerState, unknownArtistLabel]);
 };

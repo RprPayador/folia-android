@@ -1496,6 +1496,7 @@ export default function App() {
         playerState: displayPlayerState,
         duration: displayDuration,
         currentTime,
+        audioRef,
         unknownArtistLabel: t('player.unknownArtist'),
         currentView,
         isDaylight,
@@ -1522,8 +1523,14 @@ export default function App() {
         onNext: () => mediaSessionNextRef.current(),
         onSeek: timeSec => {
             if (audioRef.current) {
-                audioRef.current.currentTime = timeSec;
-                currentTime.set(timeSec);
+                const rawDuration = Number.isFinite(audioRef.current.duration) && audioRef.current.duration > 0
+                    ? audioRef.current.duration
+                    : displayDuration;
+                const clamped = Number.isFinite(rawDuration) && rawDuration > 0
+                    ? Math.min(Math.max(0, timeSec), rawDuration)
+                    : Math.max(0, timeSec);
+                audioRef.current.currentTime = clamped;
+                currentTime.set(clamped);
             }
         },
     });

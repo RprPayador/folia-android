@@ -408,6 +408,11 @@ export function usePlaybackAudioBridge({
                     && targetAudio.getAttribute('src') === targetSrc
                 );
 
+                if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+                    void audioContextRef.current.resume().catch((error: unknown) => {
+                        console.warn('[AudioContext] Failed to resume before autoplay', error);
+                    });
+                }
                 syncOutputGain(getTargetPlaybackVolume(), 0);
                 const playPromise = targetAudio.play();
                 if (playPromise !== undefined) {
@@ -416,6 +421,11 @@ export function usePlaybackAudioBridge({
                             if (!isCurrentAttempt() || targetAudio.paused) return;
                             setPlayerState(PlayerState.PLAYING);
                             setupAudioAnalyzer();
+                            if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+                                void audioContextRef.current.resume().catch((error: unknown) => {
+                                    console.warn('[AudioContext] Failed to resume after autoplay', error);
+                                });
+                            }
                         })
                         .catch((error: unknown) => {
                             if (audioRef.current === targetAudio && !targetAudio.paused && !targetAudio.ended && isCurrentAttempt()) {
