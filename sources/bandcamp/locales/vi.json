@@ -1,0 +1,25 @@
+{
+  "name": "Bandcamp",
+  "shortName": "Bandcamp",
+  "login": {
+    "title": "Đăng nhập Bandcamp",
+    "note": "Đăng nhập qua trình duyệt tích hợp để đồng bộ Collection, Wishlist và Music Feed, hoặc dán cookie phiên.",
+    "cookieLabel": "Cookie Bandcamp",
+    "cookiePlaceholder": "Dán identity=... hoặc chuỗi Cookie đầy đủ",
+    "submit": "Xác minh & Đăng nhập",
+    "formNote": "Được lưu an toàn trong Keystore của thiết bị để đọc Collection, Wishlist và Music Feed của bạn.",
+    "invalidCookie": "Không thể xác minh đăng nhập Bandcamp. Vui lòng kiểm tra cookie và thử lại."
+  },
+  "explore": {
+    "musicFeed": "Music Feed",
+    "discover": "Bandcamp Discover",
+    "newRelease": "Phát hành mới",
+    "fanPurchase": "Được mua bởi {{fan}}",
+    "fanPurchaseWithComment": "Được mua bởi {{fan}}: \"{{comment}}\"",
+    "featured": "Nổi bật"
+  },
+  "library": {
+    "collection": "Collection",
+    "wishlist": "Wishlist"
+  }
+}

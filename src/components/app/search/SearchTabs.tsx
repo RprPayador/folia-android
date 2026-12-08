@@ -47,6 +47,7 @@ const SearchTabs: React.FC<SearchTabsProps> = ({ sources, source, kinds, kind, o
                     <button
                         type="button"
                         key={item}
+                        data-testid={`search-source-tab-${item}`}
                         onClick={() => {
                             if (item !== source) onSelectSource(item);
                         }}
@@ -68,6 +69,7 @@ const SearchTabs: React.FC<SearchTabsProps> = ({ sources, source, kinds, kind, o
                             type="button"
                             role="tab"
                             key={item}
+                            data-testid={`search-kind-tab-${item}`}
                             aria-selected={item === kind}
                             onClick={() => {
                                 if (item !== kind) onSelectKind(item);

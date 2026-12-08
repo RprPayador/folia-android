@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import type { Theme, UnifiedSong } from '../../../types';
@@ -152,16 +152,19 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         <AnimatePresence>
             {isSearchOpen && (
                 <motion.section
+                    data-testid="search-workspace"
                     initial={{ opacity: 0, y: 28 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 28 }}
                     className={`search-workspace fixed inset-0 flex flex-col overflow-hidden px-4 py-5 sm:px-8 sm:py-7 ${
-                        hasCollection ? 'z-[5]' : 'z-50'
+                        hasCollection ? 'z-[5]' : 'z-[140]'
                     }`}
                     style={{
                         color: theme.primaryColor,
                         backgroundColor: paperColor,
                         backdropFilter: 'blur(24px)',
+                        paddingTop: 'calc(var(--folia-safe-top, 0px) + 20px)',
+                        paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 16px)',
                         '--search-ink': theme.primaryColor,
                         '--search-accent': theme.accentColor,
                         '--search-paper': isDaylight ? '#fafafa' : '#08080a',
@@ -185,11 +188,27 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                             >
                                 <span className={`search-field-mark ${isSearching ? 'is-busy' : ''}`} aria-hidden="true" />
                                 <input
+                                    type="search"
+                                    enterKeyHint="search"
+                                    data-testid="search-input"
                                     value={searchQuery}
                                     onChange={event => setSearchQuery(event.target.value)}
                                     placeholder={t(PLACEHOLDER_KEYS[searchKind])}
                                     autoFocus
                                 />
+                                <button
+                                    type="submit"
+                                    data-testid="search-submit-btn"
+                                    aria-label={t('home.searchButton')}
+                                    className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                                        isDaylight
+                                            ? 'border-black/15 bg-zinc-900/10 text-zinc-900 hover:bg-zinc-900/20'
+                                            : 'border-white/20 bg-zinc-950/85 text-white hover:bg-zinc-900'
+                                    }`}
+                                >
+                                    <Search size={16} />
+                                    <span className="hidden sm:inline">{t('home.searchButton')}</span>
+                                </button>
                             </form>
                             <button
                                 type="button"
@@ -242,7 +261,9 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                         ) : resultCount === 0 ? (
                             <div className="flex h-full flex-col items-center justify-center gap-6 text-center">
                                 <div className="search-void" aria-hidden="true" />
-                                <p className="text-sm font-semibold opacity-60">{t('home.noResults')}</p>
+                                <p className="text-sm font-semibold opacity-60">
+                                    {submittedQuery.trim() ? t('home.noResults') : t(PLACEHOLDER_KEYS[searchKind])}
+                                </p>
                             </div>
                         ) : (
                             <div className="flex h-full flex-col">

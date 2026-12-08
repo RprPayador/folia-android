@@ -275,4 +275,67 @@ class NeteaseBridgeRegressionTest {
         assertEquals(1, networkHits.get())
         assertEquals("""{"code":200,"playlist":[]}""", cache.getResponse(fp, "/user/playlist:1001:50:0"))
     }
+
+    @Test
+    fun cloudSearchSupportsUtf8KeywordsFallbackAndArtistCatalogRoutes() {
+        val seenUrls = ArrayList<String>()
+        val client = mockClient { url, _, _ ->
+            seenUrls.add(url)
+            when {
+                url.contains("/eapi/cloudsearch/pc") ->
+                    200 to """{"code":200,"result":{"songs":[{"id":101,"name":"月光奏鸣曲"}],"songCount":1}}"""
+                url.contains("/weapi/search/get") ->
+                    200 to """{"code":200,"result":{"songs":[{"id":102,"name":"Night"}],"songCount":1}}"""
+                url.contains("/eapi/v1/artist/songs") ->
+                    200 to """{"code":200,"songs":[{"id":201,"name":"Artist Track"}],"total":1}"""
+                url.contains("/weapi/artist/albums/77") ->
+                    200 to """{"code":200,"hotAlbums":[{"id":301,"name":"Artist Album"}]}"""
+                else -> 200 to """{"code":200}"""
+            }
+        }
+        val bridge = NeteaseBridge(httpClient = client)
+
+        // 1. UTF-8 Chinese keywords route cleanly to /eapi/cloudsearch/pc
+        val res = bridge.handleRequest("/cloudsearch", "keywords=%E6%9C%88%E5%85%89&limit=30&offset=0&cookie=MUSIC_U%3DuserA")
+        assertEquals(200, res.statusCode)
+        val json = JSONObject(res.bodyJson)
+        assertEquals(200, json.getInt("code"))
+        assertEquals(1, json.getJSONObject("result").getInt("songCount"))
+        assertTrue(seenUrls.any { it.contains("/eapi/cloudsearch/pc") })
+
+        // 2. Empty keywords return clean empty payload without network hit
+        val emptyRes = bridge.handleRequest("/cloudsearch", "keywords=&limit=30&offset=0")
+        assertEquals(200, emptyRes.statusCode)
+        assertEquals(0, JSONObject(emptyRes.bodyJson).getJSONObject("result").getInt("songCount"))
+
+        // 3. Legacy /search and artist catalog routes return 200 instead of 404
+        val legacyRes = bridge.handleRequest("/search", "keywords=Night&type=1&cookie=MUSIC_U%3DuserA")
+        assertEquals(200, legacyRes.statusCode)
+        assertEquals(1, JSONObject(legacyRes.bodyJson).getJSONObject("result").getInt("songCount"))
+
+        val artistSongs = bridge.handleRequest("/artist/songs", "id=77&limit=50&offset=0&cookie=MUSIC_U%3DuserA")
+        assertEquals(200, artistSongs.statusCode)
+        assertEquals(1, JSONObject(artistSongs.bodyJson).getInt("total"))
+
+        val artistAlbums = bridge.handleRequest("/artist/album", "id=77&limit=30&offset=0&cookie=MUSIC_U%3DuserA")
+        assertEquals(200, artistAlbums.statusCode)
+        assertEquals(1, JSONObject(artistAlbums.bodyJson).getJSONArray("hotAlbums").length())
+
+        // 4. When EAPI cloudsearch fails, bridge falls back cleanly to WEAPI cloudsearch
+        val fallbackUrls = ArrayList<String>()
+        val fallbackClient = mockClient { url, _, _ ->
+            fallbackUrls.add(url)
+            when {
+                url.contains("/eapi/cloudsearch/pc") -> 502 to """{"code":502}"""
+                url.contains("/weapi/cloudsearch/get/web") ->
+                    200 to """{"code":200,"result":{"songs":[{"id":103,"name":"Fallback Song"}],"songCount":1}}"""
+                else -> 200 to """{"code":200}"""
+            }
+        }
+        val fallbackBridge = NeteaseBridge(httpClient = fallbackClient)
+        val fbRes = fallbackBridge.handleRequest("/cloudsearch", "keywords=Test&type=1&cookie=MUSIC_U%3DuserA")
+        assertEquals(200, fbRes.statusCode)
+        assertEquals("Fallback Song", JSONObject(fbRes.bodyJson).getJSONObject("result").getJSONArray("songs").getJSONObject(0).getString("name"))
+        assertTrue(fallbackUrls.any { it.contains("/weapi/cloudsearch/get/web") })
+    }
 }

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Eye, EyeOff, KeyRound, Loader2, X } from 'lucide-react';
 import type { LibraryAccountController } from '../../library/core/account/account.contract';
 import type { OnlineProviderId } from '../../types/onlineMusic';
+import { omni } from '../../services/onlineMusic/omni';
 
 // Masked single-device Cookie sign-in dialog for Android; validates via account.submitFormLogin without logging secrets.
 
@@ -46,6 +47,20 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
 
     if (!isOpen) return null;
 
+    const providerLabel = omni.getProviderLabel(providerId);
+    const loginForm = omni.getLoginForm(providerId);
+    const cookieField = loginForm?.fields.find(field => field.key === 'cookie') ?? loginForm?.fields[0];
+    const dialogTitle = t('android.cookieDialog.titleWithProvider', {
+        provider: providerLabel,
+        defaultValue: t('android.cookieDialog.title'),
+    });
+    const dialogDescription = loginForm?.noteKey
+        ? t(loginForm.noteKey, { defaultValue: t('android.cookieDialog.description') })
+        : t('android.cookieDialog.description');
+    const inputPlaceholder = cookieField?.placeholderKey
+        ? t(cookieField.placeholderKey, { defaultValue: t('android.cookieDialog.placeholder') })
+        : t('android.cookieDialog.placeholder');
+
     const handleSubmit = async (event: React.SyntheticEvent) => {
         event.preventDefault();
         const trimmed = cookieInput.trim();
@@ -87,10 +102,12 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
 
     return (
         <div
+            data-testid="android-cookie-login-dialog"
+            data-provider-id={providerId}
             className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 px-4"
             role="dialog"
             aria-modal="true"
-            aria-label={t('android.cookieDialog.title')}
+            aria-label={dialogTitle}
             onClick={onClose}
         >
             <div
@@ -102,7 +119,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                         <span className={`flex h-11 w-11 items-center justify-center rounded-2xl ${isDaylight ? 'bg-zinc-900/8 text-zinc-900' : 'bg-white/10 text-white'}`}>
                             <KeyRound size={20} />
                         </span>
-                        <h2 className="text-lg font-semibold tracking-tight">{t('android.cookieDialog.title')}</h2>
+                        <h2 className="text-lg font-semibold tracking-tight">{dialogTitle}</h2>
                     </div>
                     <button
                         type="button"
@@ -115,7 +132,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                 </div>
 
                 <p className={`mt-3 text-sm leading-relaxed ${subtleText}`}>
-                    {t('android.cookieDialog.description')}
+                    {dialogDescription}
                 </p>
 
                 <form onSubmit={event => { void handleSubmit(event); }} className="mt-4 space-y-4">
@@ -127,7 +144,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                 setCookieInput(event.target.value);
                                 if (hasError) setHasError(false);
                             }}
-                            placeholder={t('android.cookieDialog.placeholder')}
+                            placeholder={inputPlaceholder}
                             autoComplete="off"
                             autoCorrect="off"
                             autoCapitalize="off"

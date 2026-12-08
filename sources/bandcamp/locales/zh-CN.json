@@ -1,0 +1,25 @@
+{
+  "name": "Bandcamp",
+  "shortName": "Bandcamp",
+  "login": {
+    "title": "登录 Bandcamp",
+    "note": "通过内置网页登录 Bandcamp 账号以同步已购专辑、心愿单与 Music Feed，或粘贴账号 Cookie。",
+    "cookieLabel": "Bandcamp Cookie",
+    "cookiePlaceholder": "粘贴 identity=... 或完整 Cookie",
+    "submit": "验证并登录",
+    "formNote": "Cookie 仅保存在设备安全密钥库中，用于读取你的 Collection、Wishlist 与 Music Feed。",
+    "invalidCookie": "未能验证 Bandcamp 登录状态，请检查 Cookie 是否有效。"
+  },
+  "explore": {
+    "musicFeed": "Music Feed",
+    "discover": "Bandcamp Discover",
+    "newRelease": "新发行",
+    "fanPurchase": "{{fan}} 购买并推荐",
+    "fanPurchaseWithComment": "{{fan}} 购买并推荐：“{{comment}}”",
+    "featured": "精选推荐"
+  },
+  "library": {
+    "collection": "已购 Collection",
+    "wishlist": "心愿单 Wishlist"
+  }
+}

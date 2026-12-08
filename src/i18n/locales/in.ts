@@ -7606,6 +7606,72 @@ export default {
     "versionBadge": "Folia Android v{{version}}",
     "versionPreviewBadge": "Pratinjau Web · v{{version}}",
     "versionPreviewShort": "Pratinjau · v{{version}}",
+    "nav": {
+      "folia": "Folia",
+      "local": "Lokal",
+      "streaming": "Streaming"
+    },
+    "navSubtitle": {
+      "folia": "Daftar putar lintas sumber & favorit",
+      "local": "Pustaka musik & album di perangkat",
+      "streamingSelected": "Sumber aktif: {{sources}}",
+      "streamingEmpty": "Pilih minimal satu sumber streaming untuk menjelajah"
+    },
+    "badges": {
+      "album": "Album",
+      "single": "Singel",
+      "playlist": "Daftar Putar",
+      "daily": "Harian",
+      "purchased": "Koleksi",
+      "wishlist": "Wishlist"
+    },
+    "folia": {
+      "hint": "Kelola daftar putar lintas sumber Folia untuk memutar lagu dari berbagai sumber sekaligus.",
+      "newPlaylist": "Buat Daftar Putar",
+      "newPlaylistPlaceholder": "Nama daftar putar",
+      "createConfirm": "Buat",
+      "favoritesTitle": "Lagu Disukai",
+      "favoritesBadge": "Favorit",
+      "crossSourceBadge": "Lintas sumber",
+      "crossSourceDesc": "Daftar putar lintas sumber Folia",
+      "originLabel": "Dari: {{name}}",
+      "empty": "Belum ada daftar putar Folia."
+    },
+    "local": {
+      "summary": "{{count}} lagu lokal terindeks",
+      "importFolder": "Impor Folder",
+      "rescan": "Pindai Ulang",
+      "allSongs": "Semua Lagu Lokal",
+      "allSongsDesc": "Jelajahi semua lagu lokal di perangkat ini",
+      "unknownAlbum": "Album Tidak Dikenal",
+      "emptyTitle": "Belum ada musik lokal",
+      "emptyHint": "Impor folder audio dari perangkat Anda untuk memutar secara offline."
+    },
+    "streaming": {
+      "sourceSelectorLabel": "Pilih sumber streaming",
+      "tabs": {
+        "playlists": "Daftar Putar",
+        "albums": "Album / Koleksi",
+        "recommended": "Rekomendasi / Feed"
+      },
+      "playlistsSectionTitle": "Daftar Putar",
+      "albumsSectionTitle": "Album Tersimpan",
+      "collectionGroupTitle": "Collection",
+      "wishlistGroupTitle": "Wishlist",
+      "recommendedSectionTitle": "Rekomendasi",
+      "musicFeedSectionTitle": "Music Feed",
+      "discoverSectionTitle": "Discover",
+      "signInForFeed": "Masuk untuk Music Feed",
+      "signOut": "Keluar",
+      "loadMore": "Muat Lebih Banyak",
+      "noSourceSelected": "Pilih minimal satu sumber streaming di atas",
+      "sectionSignInTitle": "Masuk ke {{provider}}",
+      "sectionSignInHint": "Masuk untuk memuat koleksi dan feed {{provider}} Anda.",
+      "sectionEmpty": "Belum ada konten dari {{provider}}",
+      "webLoginNativeHint": "Login WebView hanya tersedia di APK Android. Gunakan Masuk Cookie untuk {{provider}} di pratinjau browser.",
+      "webLoginSucceeded": "Berhasil masuk ke {{provider}}",
+      "webLoginFailed": "Login web {{provider}} belum selesai. Coba lagi atau gunakan Cookie."
+    },
     "tabs": {
       "playlists": "Daftar Putar",
       "albums": "Album",
@@ -7622,6 +7688,7 @@ export default {
       "openPlayer": "Sedang Diputar",
       "backToLibrary": "Kembali ke Pustaka",
       "qrLogin": "Masuk QR",
+      "webLogin": "Masuk Web",
       "cookieLogin": "Masuk Cookie",
       "switchAccount": "Akun",
       "signInRequired": "Masuk",
@@ -7652,6 +7719,7 @@ export default {
     },
     "cookieDialog": {
       "title": "Masuk dengan Cookie",
+      "titleWithProvider": "Masuk ke {{provider}} dengan Cookie",
       "description": "Tempel cookie sesi atau token MUSIC_U Anda. Diverifikasi sebelum disimpan dan tidak pernah dicatat ke log.",
       "placeholder": "Tempel MUSIC_U=... atau string cookie lengkap",
       "submit": "Verifikasi & Masuk",
