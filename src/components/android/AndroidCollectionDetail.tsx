@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next';
 import { List, type RowComponentProps } from 'react-window';
 import { ArrowLeft, Disc3, Loader2, Music2, Play, RefreshCw } from 'lucide-react';
-import type { SongResult } from '../../types';
+import type { LocalSong, SongResult } from '../../types';
 import type { OmniCollection, ProviderCollection } from '../../types/onlineMusic';
 import { omni } from '../../services/onlineMusic/omni';
+import { getFoliaPlaylist } from '../../services/foliaPlaylist/foliaPlaylistService';
+import { buildLocalEntrySong } from '../../services/foliaPlaylist/foliaPlaylistRows';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
-import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
+import { getPlaybackSongKey, getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
 
 // Responsive playlist and album track list pane for Tab S8 Ultra split view and mobile sheets.
 
@@ -23,6 +25,7 @@ const FOOTER_LOAD_MORE_EXTRA = 56;
 interface AndroidCollectionDetailProps {
     collection: ProviderCollection;
     providerId: string;
+    localSongs?: readonly LocalSong[];
     currentTrack?: SongResult | null;
     isDaylight: boolean;
     isSplitPane: boolean;
@@ -43,6 +46,7 @@ interface DetailTrackRowProps {
     index: number;
     isActive: boolean;
     unknownArtistLabel: string;
+    sourceBadgeLabel?: string | null;
     subtleText: string;
     activeRow: string;
     rowHover: string;
@@ -54,6 +58,7 @@ const DetailTrackRow = React.memo(function DetailTrackRow({
     index,
     isActive,
     unknownArtistLabel,
+    sourceBadgeLabel,
     subtleText,
     activeRow,
     rowHover,
@@ -90,8 +95,15 @@ const DetailTrackRow = React.memo(function DetailTrackRow({
                 )}
             </div>
             <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium sm:text-[15px]">
-                    {song.name}
+                <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-sm font-medium sm:text-[15px]">
+                        {song.name}
+                    </span>
+                    {sourceBadgeLabel && (
+                        <span className="shrink-0 rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-medium opacity-80">
+                            {sourceBadgeLabel}
+                        </span>
+                    )}
                 </div>
                 <div className={`truncate text-xs sm:text-[13px] ${subtleText}`}>
                     {artistLabel}
@@ -110,6 +122,8 @@ interface DetailListRowProps {
     tracks: SongResult[];
     currentSongKey: string | null;
     unknownArtistLabel: string;
+    showTrackSourceBadges: boolean;
+    localSourceLabel: string;
     subtleText: string;
     activeRow: string;
     rowHover: string;
@@ -121,12 +135,22 @@ interface DetailListRowProps {
     onLoadMore: () => void;
 }
 
+const resolveTrackSourceBadge = (song: SongResult, localLabel: string): string | null => {
+    const ref = getPlaybackSourceRef(song);
+    if (ref.kind === 'local') return localLabel;
+    if (ref.kind === 'online') return omni.getProviderLabel(ref.providerId);
+    if (ref.kind === 'navidrome') return 'Navidrome';
+    return null;
+};
+
 const DetailListRow = ({
     index,
     style,
     tracks,
     currentSongKey,
     unknownArtistLabel,
+    showTrackSourceBadges,
+    localSourceLabel,
     subtleText,
     activeRow,
     rowHover,
@@ -149,6 +173,7 @@ const DetailListRow = ({
         const song = tracks[trackIndex];
         const songKey = getPlaybackSongKey(song);
         const isActive = currentSongKey !== null && songKey === currentSongKey;
+        const sourceBadgeLabel = showTrackSourceBadges ? resolveTrackSourceBadge(song, localSourceLabel) : null;
         return (
             <div style={style} className="px-4 pb-1.5">
                 <DetailTrackRow
@@ -156,6 +181,7 @@ const DetailListRow = ({
                     index={trackIndex}
                     isActive={isActive}
                     unknownArtistLabel={unknownArtistLabel}
+                    sourceBadgeLabel={sourceBadgeLabel}
                     subtleText={subtleText}
                     activeRow={activeRow}
                     rowHover={rowHover}
@@ -186,6 +212,7 @@ const DetailListRow = ({
 const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     collection,
     providerId,
+    localSongs = [],
     currentTrack,
     isDaylight,
     isSplitPane,
@@ -203,11 +230,15 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const requestGenRef = useRef(0);
     const tracksRef = useRef(tracks);
     tracksRef.current = tracks;
+    const localSongsRef = useRef(localSongs);
+    localSongsRef.current = localSongs;
+
+    const effectiveProviderId = collection.providerId || providerId;
 
     const buildOmniCollection = useCallback((): OmniCollection => ({
         ...collection,
-        providerId: collection.providerId || providerId,
-    }), [collection, providerId]);
+        providerId: effectiveProviderId,
+    }), [collection, effectiveProviderId]);
 
     const loadInitial = useCallback(async () => {
         const gen = ++requestGenRef.current;
@@ -217,8 +248,29 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         setHasMore(false);
         setNextOffset(0);
         try {
-            if (collection.type === 'daily_recommendations') {
-                const dailySongs = await omni.getDailySongs();
+            if (collection.type === 'folia_playlist') {
+                const playlist = await getFoliaPlaylist(String(collection.id));
+                if (requestGenRef.current !== gen) return;
+                const entrySongs = playlist ? playlist.entries.map(entry => entry.song) : [];
+                setTracks(entrySongs);
+                setHasMore(false);
+                setNextOffset(entrySongs.length);
+            } else if (collection.type === 'local_all' || collection.type === 'local_album') {
+                const albumFilter = typeof collection.providerData?.localAlbumName === 'string'
+                    ? collection.providerData.localAlbumName
+                    : null;
+                const matched = collection.type === 'local_album' && albumFilter !== null
+                    ? localSongsRef.current.filter(song => (
+                        (song.onlineMetadata?.album?.name || song.importedMetadata.albumName || '') === albumFilter
+                    ))
+                    : localSongsRef.current;
+                const converted = matched.map(buildLocalEntrySong);
+                if (requestGenRef.current !== gen) return;
+                setTracks(converted);
+                setHasMore(false);
+                setNextOffset(converted.length);
+            } else if (collection.type === 'daily_recommendations') {
+                const dailySongs = await omni.getProviderDailySongs(effectiveProviderId);
                 if (requestGenRef.current !== gen) return;
                 setTracks(dailySongs);
                 setHasMore(false);
@@ -240,7 +292,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                 setIsLoading(false);
             }
         }
-    }, [buildOmniCollection, collection.type]);
+    }, [buildOmniCollection, collection.id, collection.providerData?.localAlbumName, collection.type, effectiveProviderId]);
 
     useEffect(() => {
         void loadInitial();
@@ -286,9 +338,20 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         || collection.creator?.nickname
         || collection.description
         || '';
-    const countLabel = collection.trackCount ?? tracks.length;
+    const extraDescription = collection.description && collection.description !== subtitle ? collection.description : '';
+    const sourceLabel = collection.type === 'folia_playlist'
+        ? t('android.nav.folia')
+        : collection.type === 'local_all' || collection.type === 'local_album'
+            ? t('android.nav.local')
+            : omni.getProviderLabel(effectiveProviderId);
+    const sourceMark = collection.type !== 'folia_playlist' && collection.type !== 'local_all' && collection.type !== 'local_album'
+        ? omni.getProviderMark(effectiveProviderId)
+        : null;
+    const countLabel = tracks.length > 0 ? tracks.length : (collection.trackCount ?? 0);
     const unknownArtistLabel = t('player.unknownArtist');
     const refreshLabel = t('android.actions.refresh');
+    const showTrackSourceBadges = collection.type === 'folia_playlist';
+    const localSourceLabel = t('android.nav.local');
 
     const surfaceBg = isDaylight
         ? 'bg-[#fafafa] text-zinc-900 border-black/10'
@@ -317,12 +380,29 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                 )}
             </div>
             <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${isDaylight ? 'border-black/10 bg-black/5 text-zinc-700' : 'border-white/12 bg-white/8 text-zinc-200'}`}>
+                        {sourceMark && (
+                            <span
+                                className="inline-block h-2 w-2 rounded-full"
+                                style={{ backgroundColor: sourceMark.color }}
+                                aria-hidden="true"
+                            />
+                        )}
+                        <span>{sourceLabel}</span>
+                    </span>
+                </div>
                 <h2 className="line-clamp-2 text-lg font-bold leading-snug sm:text-xl">
                     {collection.name}
                 </h2>
                 {subtitle && (
                     <p className={`truncate text-xs font-medium sm:text-sm ${subtleText}`}>
                         {subtitle}
+                    </p>
+                )}
+                {extraDescription && (
+                    <p className={`line-clamp-2 text-xs leading-relaxed ${subtleText}`}>
+                        {extraDescription}
                     </p>
                 )}
                 <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -348,9 +428,9 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                 </div>
             </div>
         </div>
-    ), [collection.name, countLabel, coverSrc, onPlaySong, playBtnClass, subtitle, subtleText, t, tracks.length]);
+    ), [collection.name, countLabel, coverSrc, extraDescription, isDaylight, onPlaySong, playBtnClass, sourceLabel, sourceMark, subtitle, subtleText, t, tracks.length]);
 
-    const heroHeight = listWidth < 400 ? HERO_ROW_HEIGHT_COMPACT : HERO_ROW_HEIGHT_WIDE;
+    const heroHeight = (listWidth < 400 ? HERO_ROW_HEIGHT_COMPACT : HERO_ROW_HEIGHT_WIDE) + (extraDescription ? 32 : 16);
     const footerHeight = FOOTER_BASE_HEIGHT + (hasMore ? FOOTER_LOAD_MORE_EXTRA : 0);
     const getRowHeight = useCallback((index: number) => {
         if (index === 0) return heroHeight;
@@ -362,6 +442,8 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         tracks,
         currentSongKey,
         unknownArtistLabel,
+        showTrackSourceBadges,
+        localSourceLabel,
         subtleText,
         activeRow,
         rowHover,
@@ -379,8 +461,10 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         hasMore,
         heroNode,
         isLoadingMore,
+        localSourceLabel,
         refreshLabel,
         rowHover,
+        showTrackSourceBadges,
         subtleText,
         tracks,
         unknownArtistLabel,

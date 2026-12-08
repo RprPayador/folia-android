@@ -7606,6 +7606,72 @@ export default {
     "versionBadge": "Folia Android v{{version}}",
     "versionPreviewBadge": "网页预览 · 基于 v{{version}}",
     "versionPreviewShort": "预览 · v{{version}}",
+    "nav": {
+      "folia": "Folia",
+      "local": "本地",
+      "streaming": "流媒体"
+    },
+    "navSubtitle": {
+      "folia": "跨来源聚合歌单与收藏",
+      "local": "设备本地曲库与离线专辑",
+      "streamingSelected": "已勾选音源：{{sources}}",
+      "streamingEmpty": "勾选至少一个流媒体音源开始浏览"
+    },
+    "badges": {
+      "album": "专辑",
+      "single": "单曲",
+      "playlist": "歌单",
+      "daily": "每日推荐",
+      "purchased": "已购",
+      "wishlist": "心愿单"
+    },
+    "folia": {
+      "hint": "管理你在 Folia 中跨平台汇聚的歌单，支持与不同流媒体及本地曲目混播。",
+      "newPlaylist": "新建歌单",
+      "newPlaylistPlaceholder": "输入新歌单名称",
+      "createConfirm": "创建",
+      "favoritesTitle": "我喜欢的音乐",
+      "favoritesBadge": "我喜欢",
+      "crossSourceBadge": "跨源歌单",
+      "crossSourceDesc": "跨平台聚合歌单",
+      "originLabel": "源自：{{name}}",
+      "empty": "暂无 Folia 歌单，点击右上角新建一张吧"
+    },
+    "local": {
+      "summary": "已扫描 {{count}} 首本地曲目",
+      "importFolder": "导入文件夹",
+      "rescan": "重新扫描",
+      "allSongs": "全部本地曲目",
+      "allSongsDesc": "按导入顺序浏览全部本地音乐",
+      "unknownAlbum": "未知专辑",
+      "emptyTitle": "本地曲库为空",
+      "emptyHint": "导入设备中的音频文件夹后，即可在此按专辑或曲目离线播放。"
+    },
+    "streaming": {
+      "sourceSelectorLabel": "选择流媒体音源",
+      "tabs": {
+        "playlists": "歌单",
+        "albums": "专辑 / 收藏",
+        "recommended": "推荐 / 动态"
+      },
+      "playlistsSectionTitle": "收藏歌单",
+      "albumsSectionTitle": "收藏专辑",
+      "collectionGroupTitle": "已购 Collection",
+      "wishlistGroupTitle": "心愿单 Wishlist",
+      "recommendedSectionTitle": "个性推荐",
+      "musicFeedSectionTitle": "Music Feed",
+      "discoverSectionTitle": "Discover",
+      "signInForFeed": "登录查看 Music Feed",
+      "signOut": "退出",
+      "loadMore": "加载更多",
+      "noSourceSelected": "请在上方至少勾选一个流媒体音源",
+      "sectionSignInTitle": "登录 {{provider}} 账号",
+      "sectionSignInHint": "登录后即可加载你在 {{provider}} 的收藏与个性化动态。",
+      "sectionEmpty": "{{provider}} 暂无可展示的内容",
+      "webLoginNativeHint": "网页预览模式不支持弹出原生 WebView，请先使用 Cookie 登录 {{provider}}。",
+      "webLoginSucceeded": "已登录 {{provider}}",
+      "webLoginFailed": "{{provider}} 网页登录未完成，请重试或使用 Cookie 登录"
+    },
     "tabs": {
       "playlists": "收藏歌单",
       "albums": "收藏专辑",
@@ -7622,6 +7688,7 @@ export default {
       "openPlayer": "进入播放页",
       "backToLibrary": "返回曲库",
       "qrLogin": "扫码登录",
+      "webLogin": "网页登录",
       "cookieLogin": "Cookie 登录",
       "switchAccount": "账号",
       "signInRequired": "登录账号",
@@ -7652,6 +7719,7 @@ export default {
     },
     "cookieDialog": {
       "title": "使用 Cookie 登录",
+      "titleWithProvider": "使用 Cookie 登录 {{provider}}",
       "description": "粘贴完整 Cookie 或 MUSIC_U 值，验证通过后才会保存；不会记录到日志或上传到第三方服务器。",
       "placeholder": "粘贴 MUSIC_U=... 或完整 Cookie",
       "submit": "验证并登录",

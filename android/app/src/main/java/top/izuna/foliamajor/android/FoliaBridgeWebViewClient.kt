@@ -6,22 +6,27 @@ import android.webkit.WebView
 import com.getcapacitor.Bridge
 import com.getcapacitor.BridgeWebViewClient
 import top.izuna.foliamajor.android.netease.NeteaseBridge
+import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 
 /**
  * Intercepts same-origin `https://localhost/__folia_source_api/netease/...` requests
- * on WebView's IO thread pool and serves them directly through the embedded Kotlin NeteaseBridge.
- * Eliminates external backend servers, CORS issues, cleartext HTTP, and open local ports.
+ * on WebView's IO thread pool and serves them directly through the embedded Kotlin NeteaseBridge,
+ * and proxies whitelisted source cover artwork (`/api/lyric-proxy` / `/__folia_source_media`)
+ * with CORS headers for Canvas color extraction and visualization.
  */
 class FoliaBridgeWebViewClient(
     bridge: Bridge,
     private val neteaseBridge: NeteaseBridge,
+    private val sourceHttpProxy: AndroidSourceHttpProxy? = null,
     private val onPageReady: (() -> Unit)? = null,
 ) : BridgeWebViewClient(bridge) {
 
     companion object {
         const val NETEASE_API_PREFIX = "/__folia_source_api/netease"
+        const val LYRIC_PROXY_PATH = "/api/lyric-proxy"
+        const val SOURCE_MEDIA_PROXY_PATH = "/__folia_source_media"
     }
 
     override fun onPageFinished(view: WebView, url: String) {
@@ -62,6 +67,35 @@ class FoliaBridgeWebViewClient(
                 headers,
                 ByteArrayInputStream(bytes),
             )
+        }
+        if (
+            sourceHttpProxy != null &&
+            (host == "localhost" || host == "127.0.0.1") &&
+            (path == LYRIC_PROXY_PATH || path == SOURCE_MEDIA_PROXY_PATH)
+        ) {
+            val targetUrl = uri.getQueryParameter("url")?.trim().orEmpty()
+            if (targetUrl.isNotEmpty() && sourceHttpProxy.registry.isCoverUrlAllowed(targetUrl)) {
+                val media = sourceHttpProxy.fetchCoverMedia(targetUrl)
+                val headers = mapOf(
+                    "Cache-Control" to if (media.ok) "public, max-age=86400" else "no-store",
+                    "Access-Control-Allow-Origin" to "https://localhost",
+                )
+                val reasonPhrase = when (media.status) {
+                    200 -> "OK"
+                    403 -> "Forbidden"
+                    404 -> "Not Found"
+                    502 -> "Bad Gateway"
+                    else -> "Response"
+                }
+                return WebResourceResponse(
+                    media.contentType,
+                    null,
+                    media.status,
+                    reasonPhrase,
+                    headers,
+                    ByteArrayInputStream(media.bytes),
+                )
+            }
         }
         return super.shouldInterceptRequest(view, request)
     }

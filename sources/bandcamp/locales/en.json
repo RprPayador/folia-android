@@ -1,0 +1,25 @@
+{
+  "name": "Bandcamp",
+  "shortName": "Bandcamp",
+  "login": {
+    "title": "Sign in to Bandcamp",
+    "note": "Sign in via built-in web login to load your purchased Collection, Wishlist, and Music Feed, or paste a session cookie.",
+    "cookieLabel": "Bandcamp Cookie",
+    "cookiePlaceholder": "Paste identity=... or full Cookie header",
+    "submit": "Verify & Sign in",
+    "formNote": "Stored securely in device Keystore to access your Collection, Wishlist, and Music Feed.",
+    "invalidCookie": "Could not verify Bandcamp sign-in. Please check your cookie and try again."
+  },
+  "explore": {
+    "musicFeed": "Music Feed",
+    "discover": "Bandcamp Discover",
+    "newRelease": "New release",
+    "fanPurchase": "Supported by {{fan}}",
+    "fanPurchaseWithComment": "Supported by {{fan}}: \"{{comment}}\"",
+    "featured": "Featured"
+  },
+  "library": {
+    "collection": "Collection",
+    "wishlist": "Wishlist"
+  }
+}

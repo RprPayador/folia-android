@@ -19,6 +19,11 @@ import top.izuna.foliamajor.android.ai.AiProxyRequest
 import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.media.MediaPlaybackService
+import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
+import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
+import top.izuna.foliamajor.android.source.SourceCredentialStatus
+import top.izuna.foliamajor.android.source.SourceProxyRequest
+import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -42,6 +47,12 @@ class FoliaAndroidPlugin : Plugin() {
     }
     private val aiHttpProxy: AndroidAiHttpProxy by lazy {
         AndroidAiHttpProxy(aiSecretStore)
+    }
+    private val sourceSecretStore: AndroidSourceSecretStore by lazy {
+        AndroidSourceSecretStore.create(context)
+    }
+    private val sourceHttpProxy: AndroidSourceHttpProxy by lazy {
+        AndroidSourceHttpProxy(sourceSecretStore)
     }
 
     override fun load() {
@@ -502,5 +513,146 @@ class FoliaAndroidPlugin : Plugin() {
             }
         }
         call.resolve()
+    }
+
+    private fun buildSourceAuthStatusPayload(status: SourceCredentialStatus): JSObject = JSObject().apply {
+        put("sourceId", status.sourceId)
+        put("hasCookie", status.hasCookie)
+        if (status.updatedAt != null) {
+            put("updatedAt", status.updatedAt)
+        } else {
+            put("updatedAt", JSObject.NULL)
+        }
+    }
+
+    @PluginMethod
+    fun sourceHttpRequest(call: PluginCall) {
+        val sourceId = call.getString("sourceId")?.trim().orEmpty()
+        val method = call.getString("method") ?: "GET"
+        val url = call.getString("url")?.trim().orEmpty()
+        val body = call.getString("body")
+        val includeAuth = call.getBoolean("includeAuth", true) ?: true
+        val timeoutMs = (call.getInt("timeoutMs") ?: 30_000).toLong()
+
+        val headers = LinkedHashMap<String, String>()
+        val rawHeaders = call.getObject("headers")
+        if (rawHeaders != null) {
+            val keys = rawHeaders.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = rawHeaders.optString(key, "")
+                if (value.isNotEmpty()) {
+                    headers[key] = value
+                }
+            }
+        }
+
+        val request = SourceProxyRequest(
+            sourceId = sourceId,
+            method = method,
+            url = url,
+            headers = headers,
+            body = body,
+            includeAuth = includeAuth,
+            timeoutMs = timeoutMs,
+        )
+
+        aiExecutor.execute {
+            val res = sourceHttpProxy.execute(request)
+            val payload = JSObject().apply {
+                put("ok", res.ok)
+                put("status", res.status)
+                put("statusText", res.statusText)
+                put("bodyText", res.bodyText)
+                put("contentType", res.contentType)
+                put("finalUrl", res.finalUrl)
+                put("durationMs", res.durationMs)
+                if (res.errorCode != null) put("errorCode", res.errorCode)
+                if (res.errorMessage != null) put("errorMessage", res.errorMessage)
+            }
+            call.resolve(payload)
+        }
+    }
+
+    @PluginMethod
+    fun getSourceAuthStatus(call: PluginCall) {
+        val sourceId = call.getString("sourceId")?.trim().orEmpty()
+        if (!AndroidSourceSecretStore.isValidSourceId(sourceId)) {
+            call.reject("Unsupported source id")
+            return
+        }
+        try {
+            call.resolve(buildSourceAuthStatusPayload(sourceSecretStore.getStatus(sourceId)))
+        } catch (err: Exception) {
+            call.reject("Failed to read source auth status", err)
+        }
+    }
+
+    @PluginMethod
+    fun saveSourceCookie(call: PluginCall) {
+        val sourceId = call.getString("sourceId")?.trim().orEmpty()
+        val cookie = call.getString("cookie") ?: ""
+        if (sourceHttpProxy.registry.get(sourceId) == null) {
+            call.reject("Unsupported source id")
+            return
+        }
+        try {
+            val status = sourceSecretStore.saveCookie(sourceId, cookie)
+            call.resolve(buildSourceAuthStatusPayload(status))
+        } catch (err: Exception) {
+            call.reject("Failed to save source cookie", err)
+        }
+    }
+
+    @PluginMethod
+    fun clearSourceAuth(call: PluginCall) {
+        val sourceId = call.getString("sourceId")?.trim().orEmpty()
+        val policy = sourceHttpProxy.registry.get(sourceId)
+        if (policy == null) {
+            call.reject("Unsupported source id")
+            return
+        }
+        try {
+            val status = sourceSecretStore.clearCookie(sourceId)
+            activity?.runOnUiThread {
+                SourceWebViewLoginDialog.clearDomainCookies(policy.loginCookieDomain)
+            }
+            call.resolve(buildSourceAuthStatusPayload(status))
+        } catch (err: Exception) {
+            call.reject("Failed to clear source auth", err)
+        }
+    }
+
+    @PluginMethod
+    fun openSourceWebLogin(call: PluginCall) {
+        val sourceId = call.getString("sourceId")?.trim().orEmpty()
+        val policy = sourceHttpProxy.registry.get(sourceId)
+        if (policy == null) {
+            call.reject("Unsupported source id")
+            return
+        }
+        val act = activity
+        if (act == null || act.isFinishing) {
+            call.reject("Android activity is not available for WebView login")
+            return
+        }
+        act.runOnUiThread {
+            val loginDialog = SourceWebViewLoginDialog(
+                activity = act,
+                policy = policy,
+                secretStore = sourceSecretStore,
+            ) { authenticated, cancelled ->
+                val status = sourceSecretStore.getStatus(sourceId)
+                val payload = buildSourceAuthStatusPayload(status).apply {
+                    put("status", when {
+                        authenticated -> "authenticated"
+                        cancelled -> "cancelled"
+                        else -> "failed"
+                    })
+                }
+                call.resolve(payload)
+            }
+            loginDialog.show()
+        }
     }
 }

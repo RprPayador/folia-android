@@ -1068,6 +1068,12 @@ export const omni = {
         return withActiveProvider(async provider => provider.library?.getUserAlbums?.(userId, page.limit, page.offset) ?? emptyPage(page.offset));
     },
 
+    async getProviderUserAlbums(providerId: OmniProviderId, userId: MediaId, page: PageInput): Promise<OmniPage<OmniCollection>> {
+        const provider = getOnlineMusicProvider(providerId);
+        if (!provider || !isSourceShown(provider.id)) return emptyPage(page.offset);
+        return provider.library?.getUserAlbums?.(userId, page.limit, page.offset) ?? emptyPage(page.offset);
+    },
+
     // A provider without this read answers with nothing read, and not whole: nothing held is taken away.
     async getLikedSongIds(userId: MediaId): Promise<ProviderLikedSongIds> {
         return withActiveProvider(async provider => provider.library?.getLikedSongIds?.(userId) ?? { ids: [], whole: false });
@@ -1131,8 +1137,48 @@ export const omni = {
         return withActiveProvider(async provider => provider.recommendations?.getPersonalFm?.(options) ?? []);
     },
 
+    async getProviderHomeFeed(providerId: OmniProviderId, limit = 35): Promise<{
+        personalFm: UnifiedSong[];
+        dailySongs: UnifiedSong[];
+        recommendedCollections: OmniCollection[];
+        partial?: true;
+    }> {
+        const provider = getOnlineMusicProvider(providerId);
+        if (!provider || !isSourceShown(provider.id) || !provider.recommendations) {
+            return { personalFm: [], dailySongs: [], recommendedCollections: [] };
+        }
+        const recommendations = provider.recommendations;
+        const [personalFm, dailySongs, recommendedCollections] = await Promise.allSettled([
+            recommendations.getPersonalFm?.() ?? [],
+            recommendations.getDailySongs?.() ?? [],
+            recommendations.getRecommendedCollections?.(limit) ?? [],
+        ]);
+        const settled = [personalFm, dailySongs, recommendedCollections];
+        const failures = settled.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+        const aborted = failures.find(failure => (failure.reason as { name?: unknown } | null)?.name === 'AbortError');
+        if (aborted) throw aborted.reason;
+        if (failures.length === settled.length) throw failures[0].reason;
+        failures.forEach(failure => console.warn('[Omni] Provider home feed section failed', {
+            providerId: provider.id,
+            ...errorFields(failure.reason),
+        }));
+        const valueOf = <T>(result: PromiseSettledResult<T[]>): T[] => (result.status === 'fulfilled' ? result.value : []);
+        return {
+            personalFm: valueOf(personalFm),
+            dailySongs: valueOf(dailySongs),
+            recommendedCollections: valueOf(recommendedCollections),
+            ...(failures.length > 0 ? { partial: true as const } : {}),
+        };
+    },
+
     async getDailySongs(refresh?: boolean): Promise<UnifiedSong[]> {
         return withActiveProvider(async provider => provider.recommendations?.getDailySongs?.(refresh) ?? []);
+    },
+
+    async getProviderDailySongs(providerId: OmniProviderId, refresh?: boolean): Promise<UnifiedSong[]> {
+        const provider = getOnlineMusicProvider(providerId);
+        if (!provider || !isSourceShown(provider.id)) return [];
+        return provider.recommendations?.getDailySongs?.(refresh) ?? [];
     },
 
     async getRecommendationHistory(): Promise<OmniHistoryEntry[]> {
@@ -1222,8 +1268,20 @@ export const omni = {
         return withActiveProvider(async provider => provider.explore?.getFeed(cursor, listened) ?? { sections: [] });
     },
 
+    async getProviderExploreFeed(providerId: OmniProviderId, cursor?: string, listened?: UnifiedSong[]): Promise<OmniExplorePage> {
+        const provider = getOnlineMusicProvider(providerId);
+        if (!provider || !isSourceShown(provider.id)) return { sections: [] };
+        return provider.explore?.getFeed(cursor, listened) ?? { sections: [] };
+    },
+
     async getExploreSectionItems(cursor: string): Promise<OmniExploreItemsPage> {
         return withActiveProvider(async provider => provider.explore?.getSectionItems?.(cursor) ?? { items: [] });
+    },
+
+    async getProviderExploreSectionItems(providerId: OmniProviderId, cursor: string): Promise<OmniExploreItemsPage> {
+        const provider = getOnlineMusicProvider(providerId);
+        if (!provider || !isSourceShown(provider.id)) return { items: [] };
+        return provider.explore?.getSectionItems?.(cursor) ?? { items: [] };
     },
 
     // The provider's `explore.songsShownAs`, or null where it has none (see `OnlineExploreProvider`).

@@ -1,0 +1,697 @@
+import type {
+    FoliumJsonValue,
+    FoliumSourceCollection,
+    FoliumSourceNamedRef,
+    FoliumSourceSong,
+} from '@folia/folium';
+import { bandcampArtUrl } from './bandcampCovers';
+
+// Pure HTML and JSON parsers for Bandcamp search, album/track pages, collection, wishlist, Music Feed, and Discover.
+
+export interface BandcampParsedTralbum {
+    id: string;
+    itemType: 'album' | 'track';
+    title: string;
+    artist: string;
+    artistId: string;
+    artistUrl: string;
+    url: string;
+    coverUrl?: string;
+    about?: string;
+    publishedAt?: number;
+    tracks: FoliumSourceSong[];
+    streamUrlByTrackId: Record<string, string>;
+    lyricsByTrackId: Record<string, string>;
+}
+
+export interface BandcampSearchResult {
+    songs: FoliumSourceSong[];
+    albums: FoliumSourceCollection[];
+    artists: FoliumSourceCollection[];
+    hasMore: boolean;
+}
+
+export interface BandcampCollectionSummary {
+    fanId: string;
+    username: string;
+    name: string;
+    avatarUrl?: string;
+    itemCount: number;
+}
+
+export interface BandcampFanItemsPage {
+    items: FoliumSourceCollection[];
+    hasMore: boolean;
+    lastToken?: string;
+}
+
+export interface BandcampFeedStoryItem {
+    collection: FoliumSourceCollection;
+    subtitle: string;
+    storyType: 'nr' | 'np' | 'fp' | string;
+    storyDate: number;
+    fanName?: string;
+    fanUsername?: string;
+    comment?: string;
+}
+
+export interface BandcampMusicFeedPage {
+    items: BandcampFeedStoryItem[];
+    oldestStoryDate?: number;
+    hasMore: boolean;
+    crumb?: string;
+    fanId?: string;
+}
+
+export interface BandcampDiscoverPage {
+    items: Array<{ collection: FoliumSourceCollection; subtitle: string }>;
+    nextCursor?: string;
+    hasMore: boolean;
+}
+
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+    '&quot;': '"',
+    '&apos;': "'",
+    '&#39;': "'",
+    '&#x27;': "'",
+    '&amp;': '&',
+    '&lt;': '<',
+    '&gt;': '>',
+    '&nbsp;': ' ',
+};
+
+export const decodeHtmlEntities = (raw: string): string => (
+    raw
+        .replace(/&(?:quot|apos|amp|lt|gt|nbsp|#39|#x27);/gi, match => NAMED_ENTITIES[match.toLowerCase()] ?? match)
+        .replace(/&#(\d+);/g, (_m, code) => {
+            const num = Number(code);
+            return Number.isFinite(num) ? String.fromCodePoint(num) : '';
+        })
+        .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+            const num = Number.parseInt(hex, 16);
+            return Number.isFinite(num) ? String.fromCodePoint(num) : '';
+        })
+);
+
+export const stripHtmlTags = (raw: string): string => (
+    decodeHtmlEntities(raw.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim()
+);
+
+/** Extracts and JSON-parses an HTML attribute such as `data-tralbum="..."` or `data-blob="..."`. */
+export const extractHtmlDataJson = <T = Record<string, unknown>>(html: string, attributeName: string): T | null => {
+    const escaped = attributeName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const doubleQuoted = new RegExp(`${escaped}\\s*=\\s*"([^"]*)"`, 'i').exec(html);
+    const singleQuoted = !doubleQuoted ? new RegExp(`${escaped}\\s*=\\s*'([^']*)'`, 'i').exec(html) : null;
+    const rawValue = doubleQuoted?.[1] ?? singleQuoted?.[1];
+    if (!rawValue) return null;
+    try {
+        return JSON.parse(decodeHtmlEntities(rawValue)) as T;
+    } catch {
+        return null;
+    }
+};
+
+export const normalizeBandcampUrl = (rawUrl: string | null | undefined, baseUrl = 'https://bandcamp.com'): string => {
+    const trimmed = String(rawUrl ?? '').trim();
+    if (!trimmed) return '';
+    try {
+        const resolved = new URL(trimmed, baseUrl);
+        if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return '';
+        resolved.protocol = 'https:';
+        resolved.hash = '';
+        // Drop Bandcamp tracking query params while preserving canonical paths.
+        resolved.searchParams.delete('from');
+        resolved.searchParams.delete('search_item_id');
+        resolved.searchParams.delete('search_item_type');
+        resolved.searchParams.delete('search_match_part');
+        resolved.searchParams.delete('search_page_id');
+        resolved.searchParams.delete('search_page_no');
+        resolved.searchParams.delete('search_rank');
+        return resolved.toString();
+    } catch {
+        return '';
+    }
+};
+
+const safeRecord = (value: unknown): Record<string, unknown> => (
+    value && typeof value === 'object' ? value as Record<string, unknown> : {}
+);
+
+const safeString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+
+const safeNumber = (value: unknown): number | undefined => {
+    if (value === null || value === undefined || value === '') return undefined;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : undefined;
+};
+
+const parseBandcampDateMs = (value: unknown): number | undefined => {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+        return value > 1e12 ? value : value * 1000;
+    }
+    if (typeof value === 'string' && value.trim()) {
+        const parsed = Date.parse(value);
+        return Number.isFinite(parsed) ? parsed : undefined;
+    }
+    return undefined;
+};
+
+const extractBandOrigin = (url: string): string => {
+    try {
+        return new URL(url).origin;
+    } catch {
+        return 'https://bandcamp.com';
+    }
+};
+
+const extractBandSlug = (url: string): string => {
+    try {
+        const host = new URL(url).hostname.toLowerCase();
+        if (host.endsWith('.bandcamp.com')) {
+            return host.slice(0, -'.bandcamp.com'.length);
+        }
+        return host;
+    } catch {
+        return '';
+    }
+};
+
+const makeArtistRef = (name: string, id: string): FoliumSourceNamedRef => ({
+    id,
+    name: name || 'Unknown Artist',
+    ref: Boolean(id),
+});
+
+export const buildBandcampSongId = (trackId: string | number | undefined, pageUrl: string): string => {
+    const cleanTrackId = String(trackId ?? '').trim();
+    if (cleanTrackId && /^\d+$/.test(cleanTrackId)) {
+        return `bc:t:${cleanTrackId}`;
+    }
+    return `bc:url:${encodeURIComponent(pageUrl)}`;
+};
+
+export const buildBandcampCollectionId = (
+    itemType: 'album' | 'track',
+    itemId: string | number | undefined,
+    itemUrl: string,
+): string => {
+    const cleanId = String(itemId ?? '').trim();
+    const prefix = itemType === 'track' ? 't' : 'a';
+    if (cleanId && /^\d+$/.test(cleanId)) {
+        return `bc:${prefix}:${cleanId}`;
+    }
+    return `bc:${prefix}:url:${encodeURIComponent(itemUrl)}`;
+};
+
+/** Parses Bandcamp `data-tralbum` object (from an album or track page) into normalized tracks, streams, and lyrics. */
+export const parseTralbumData = (
+    raw: Record<string, unknown>,
+    pageUrl: string,
+    extraLyrics?: string,
+): BandcampParsedTralbum | null => {
+    const current = safeRecord(raw.current);
+    const rawItemType = safeString(raw.item_type || current.type).toLowerCase();
+    const itemType: 'album' | 'track' = rawItemType === 'track' ? 'track' : 'album';
+    const canonicalUrl = normalizeBandcampUrl(safeString(raw.url) || pageUrl) || normalizeBandcampUrl(pageUrl);
+    const bandOrigin = extractBandOrigin(canonicalUrl || 'https://bandcamp.com');
+    const artist = safeString(raw.artist) || safeString(current.artist) || extractBandSlug(canonicalUrl) || 'Bandcamp Artist';
+    const bandId = safeString(raw.band_id ?? current.band_id) || extractBandSlug(canonicalUrl);
+    const albumIdNum = safeNumber(raw.id ?? current.id);
+    const title = safeString(current.title) || safeString(raw.album_title) || 'Untitled';
+    const coverUrl = bandcampArtUrl(raw.art_id as string | number | undefined, 10)
+        ?? bandcampArtUrl(current.art_id as string | number | undefined, 10);
+    const about = safeString(current.about) || undefined;
+    const publishedAt = parseBandcampDateMs(current.release_date ?? raw.album_release_date);
+
+    const collectionId = buildBandcampCollectionId(itemType, albumIdNum, canonicalUrl);
+    const artistRef = makeArtistRef(artist, bandId ? `bc:b:${bandId}` : '');
+    const albumRef = {
+        id: collectionId,
+        name: title,
+        ...(coverUrl ? { coverUrl } : {}),
+        ref: true,
+    };
+
+    const rawTracks = Array.isArray(raw.trackinfo) ? raw.trackinfo : [];
+    const tracks: FoliumSourceSong[] = [];
+    const streamUrlByTrackId: Record<string, string> = {};
+    const lyricsByTrackId: Record<string, string> = {};
+
+    for (let idx = 0; idx < rawTracks.length; idx += 1) {
+        const item = safeRecord(rawTracks[idx]);
+        const trackNumId = safeNumber(item.track_id ?? item.id);
+        const rawTitleLink = safeString(item.title_link);
+        const trackPageUrl = rawTitleLink
+            ? normalizeBandcampUrl(rawTitleLink, bandOrigin)
+            : canonicalUrl;
+        const songId = buildBandcampSongId(trackNumId, trackPageUrl || `${canonicalUrl}#${idx + 1}`);
+        const trackTitle = safeString(item.title) || `${title} #${idx + 1}`;
+        const trackArtist = safeString(item.artist) || artist;
+        const durationSec = safeNumber(item.duration);
+        const durationMs = durationSec !== undefined && durationSec > 0 ? Math.round(durationSec * 1000) : undefined;
+        const fileMap = safeRecord(item.file);
+        const mp3Url = safeString(fileMap['mp3-128']);
+        const trackLyrics = safeString(item.lyrics) || (rawTracks.length === 1 ? safeString(extraLyrics) : '');
+
+        if (mp3Url) {
+            streamUrlByTrackId[songId] = mp3Url;
+            if (trackNumId !== undefined) {
+                streamUrlByTrackId[String(trackNumId)] = mp3Url;
+            }
+        }
+        if (trackLyrics) {
+            lyricsByTrackId[songId] = trackLyrics;
+        }
+
+        const songData: Record<string, FoliumJsonValue> = {
+            pageUrl: trackPageUrl || canonicalUrl,
+            albumUrl: canonicalUrl,
+            bandUrl: bandOrigin,
+            itemType,
+            ...(trackNumId !== undefined ? { trackId: String(trackNumId) } : {}),
+            ...(albumIdNum !== undefined ? { albumId: String(albumIdNum) } : {}),
+            ...(bandId ? { bandId: String(bandId) } : {}),
+            ...(trackLyrics ? { hasLyrics: true } : {}),
+        };
+
+        tracks.push({
+            id: songId,
+            title: trackTitle,
+            artists: [makeArtistRef(trackArtist, artistRef.id)],
+            album: albumRef,
+            ...(durationMs !== undefined ? { durationMs } : {}),
+            ...(coverUrl ? { coverUrl } : {}),
+            data: songData,
+        });
+    }
+
+    return {
+        id: collectionId,
+        itemType,
+        title,
+        artist,
+        artistId: artistRef.id,
+        artistUrl: bandOrigin,
+        url: canonicalUrl,
+        ...(coverUrl ? { coverUrl } : {}),
+        ...(about ? { about } : {}),
+        ...(publishedAt !== undefined ? { publishedAt } : {}),
+        tracks,
+        streamUrlByTrackId,
+        lyricsByTrackId,
+    };
+};
+
+/** Parses a Bandcamp album or track HTML page by extracting `data-tralbum` and optional static lyrics. */
+export const parseTralbumHtml = (html: string, pageUrl: string): BandcampParsedTralbum | null => {
+    const tralbum = extractHtmlDataJson<Record<string, unknown>>(html, 'data-tralbum');
+    if (!tralbum) return null;
+    const lyricsMatch = /<div[^>]*class="[^"]*\blyricsText\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(html);
+    const extractedLyrics = lyricsMatch ? stripHtmlTags(lyricsMatch[1].replace(/<br\s*\/?>/gi, '\n')) : undefined;
+    return parseTralbumData(tralbum, pageUrl, extractedLyrics);
+};
+
+/** Parses Bandcamp HTML search results (`https://bandcamp.com/search?q=...`) into songs, albums, and artists. */
+export const parseBandcampSearchHtml = (html: string): BandcampSearchResult => {
+    const songs: FoliumSourceSong[] = [];
+    const albums: FoliumSourceCollection[] = [];
+    const artists: FoliumSourceCollection[] = [];
+
+    const itemRegex = /<li[^>]*class="[^"]*\bsearchresult\b[^"]*"[^>]*>([\s\S]*?)<\/li>/gi;
+    let match: RegExpExecArray | null = null;
+
+    while ((match = itemRegex.exec(html)) !== null) {
+        const block = match[1];
+        const typeMatch = /<div[^>]*class="[^"]*\bitemtype\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(block);
+        const rawType = typeMatch ? stripHtmlTags(typeMatch[1]).toLowerCase() : '';
+
+        const headingMatch = /<div[^>]*class="[^"]*\bheading\b[^"]*"[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block);
+        if (!headingMatch) continue;
+        const itemUrl = normalizeBandcampUrl(decodeHtmlEntities(headingMatch[1]));
+        const title = stripHtmlTags(headingMatch[2]);
+        if (!itemUrl || !title) continue;
+
+        const subheadMatch = /<div[^>]*class="[^"]*\bsubhead\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(block);
+        const subheadText = subheadMatch ? stripHtmlTags(subheadMatch[1]) : '';
+
+        const imgMatch = /<div[^>]*class="[^"]*\bart\b[^"]*"[^>]*>[\s\S]*?<img[^>]*src="([^"]+)"/i.exec(block);
+        const coverUrl = imgMatch ? normalizeBandcampUrl(decodeHtmlEntities(imgMatch[1])) : undefined;
+
+        const lengthMatch = /<div[^>]*class="[^"]*\blength\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(block);
+        const lengthText = lengthMatch ? stripHtmlTags(lengthMatch[1]) : '';
+        const tracksNumMatch = /(\d+)\s+tracks?/i.exec(lengthText);
+        const trackCount = tracksNumMatch ? Number(tracksNumMatch[1]) : undefined;
+
+        const releasedMatch = /<div[^>]*class="[^"]*\breleased\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(block);
+        const releasedText = releasedMatch ? stripHtmlTags(releasedMatch[1]).replace(/^released\s+/i, '') : '';
+        const publishedAt = parseBandcampDateMs(releasedText);
+
+        const searchItemIdMatch = /[?&]search_item_id=(\d+)/i.exec(decodeHtmlEntities(headingMatch[1]));
+        const searchItemId = searchItemIdMatch?.[1];
+        const bandOrigin = extractBandOrigin(itemUrl);
+        const bandSlug = extractBandSlug(itemUrl);
+
+        if (rawType === 'track') {
+            let albumName = '';
+            let artistName = '';
+            const fromByMatch = /^from\s+(.+?)\s+by\s+(.+)$/i.exec(subheadText);
+            if (fromByMatch) {
+                albumName = fromByMatch[1].trim();
+                artistName = fromByMatch[2].trim();
+            } else {
+                artistName = subheadText.replace(/^by\s+/i, '').trim() || bandSlug;
+            }
+            const songId = buildBandcampSongId(searchItemId, itemUrl);
+            songs.push({
+                id: songId,
+                title,
+                artists: [makeArtistRef(artistName, bandSlug ? `bc:b:${bandSlug}` : '')],
+                ...(albumName ? { album: { id: buildBandcampCollectionId('album', undefined, itemUrl), name: albumName, ...(coverUrl ? { coverUrl } : {}), ref: false } } : {}),
+                ...(coverUrl ? { coverUrl } : {}),
+                data: {
+                    pageUrl: itemUrl,
+                    albumUrl: itemUrl,
+                    bandUrl: bandOrigin,
+                    itemType: 'track',
+                    ...(searchItemId ? { trackId: searchItemId } : {}),
+                },
+            });
+        } else if (rawType === 'album') {
+            const artistName = subheadText.replace(/^by\s+/i, '').trim() || bandSlug;
+            const collectionId = buildBandcampCollectionId('album', searchItemId, itemUrl);
+            albums.push({
+                id: collectionId,
+                type: 'album',
+                name: title,
+                ...(coverUrl ? { coverUrl } : {}),
+                artists: [makeArtistRef(artistName, bandSlug ? `bc:b:${bandSlug}` : '')],
+                ...(trackCount !== undefined ? { trackCount } : {}),
+                ...(publishedAt !== undefined ? { publishedAt } : {}),
+                data: {
+                    itemUrl,
+                    bandUrl: bandOrigin,
+                    itemType: 'album',
+                    ...(searchItemId ? { itemId: searchItemId } : {}),
+                },
+            });
+        } else if (rawType === 'artist' || rawType === 'label') {
+            artists.push({
+                id: `bc:b:${searchItemId || bandSlug || encodeURIComponent(itemUrl)}`,
+                type: 'artist',
+                name: title,
+                ...(coverUrl ? { coverUrl } : {}),
+                ...(subheadText ? { description: subheadText } : {}),
+                data: {
+                    itemUrl,
+                    bandUrl: bandOrigin,
+                    itemType: 'band',
+                },
+            });
+        }
+    }
+
+    const hasMore = /class="[^"]*\bnextprev\b[^"]*\bnext\b[^"]*"/i.test(html) || /<a[^>]*class="[^"]*\bnextprev\b[^"]*"[^>]*>\s*next/i.test(html);
+    return { songs, albums, artists, hasMore };
+};
+
+/** Parses `/api/fan/2/collection_summary` JSON response into a logged-in fan profile summary. */
+export const parseCollectionSummary = (jsonText: string): BandcampCollectionSummary | null => {
+    let parsed: Record<string, unknown>;
+    try {
+        parsed = safeRecord(JSON.parse(jsonText));
+    } catch {
+        return null;
+    }
+    if (parsed.error === true) return null;
+    const summary = safeRecord(parsed.collection_summary ?? parsed);
+    const fanId = safeNumber(summary.fan_id ?? parsed.fan_id);
+    const username = safeString(summary.username ?? parsed.username);
+    if (!fanId || !username) return null;
+    const name = safeString(summary.name) || username;
+    const tralbumLookup = safeRecord(summary.tralbum_lookup);
+    const photoId = safeNumber(summary.photo_id);
+    return {
+        fanId: String(fanId),
+        username,
+        name,
+        ...(photoId ? { avatarUrl: bandcampArtUrl(photoId, 9) } : {}),
+        itemCount: Object.keys(tralbumLookup).length,
+    };
+};
+
+/** Parses `/api/fancollection/1/collection_items` or `/wishlist_items` JSON into collections tagged by group. */
+export const parseFanCollectionItems = (
+    jsonText: string,
+    group: 'collection' | 'wishlist',
+): BandcampFanItemsPage => {
+    let parsed: Record<string, unknown>;
+    try {
+        parsed = safeRecord(JSON.parse(jsonText));
+    } catch {
+        return { items: [], hasMore: false };
+    }
+    const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+    const items: FoliumSourceCollection[] = [];
+
+    for (const rawEntry of rawItems) {
+        const entry = safeRecord(rawEntry);
+        const itemUrl = normalizeBandcampUrl(safeString(entry.item_url));
+        const title = safeString(entry.item_title) || safeString(entry.album_title);
+        if (!itemUrl || !title) continue;
+
+        const rawType = safeString(entry.tralbum_type || entry.item_type).toLowerCase();
+        const itemType: 'album' | 'track' = rawType === 't' || rawType === 'track' ? 'track' : 'album';
+        const tralbumId = safeNumber(entry.tralbum_id ?? entry.item_id);
+        const bandId = safeNumber(entry.band_id);
+        const artistName = safeString(entry.band_name) || extractBandSlug(itemUrl) || 'Bandcamp Artist';
+        const coverUrl = bandcampArtUrl(entry.item_art_id as string | number | undefined, 10)
+            ?? normalizeBandcampUrl(safeString(entry.item_art_url))
+            ?? undefined;
+        const numTracks = safeNumber(entry.num_streamable_tracks ?? entry.num_tracks);
+        const publishedAt = parseBandcampDateMs(entry.purchased ?? entry.added);
+        const why = safeString(entry.why);
+
+        const collectionId = buildBandcampCollectionId(itemType, tralbumId, itemUrl);
+        items.push({
+            id: collectionId,
+            type: 'album',
+            name: title,
+            ...(coverUrl ? { coverUrl } : {}),
+            artists: [makeArtistRef(artistName, bandId !== undefined ? `bc:b:${bandId}` : '')],
+            ...(numTracks !== undefined && numTracks > 0 ? { trackCount: numTracks } : {}),
+            ...(publishedAt !== undefined ? { publishedAt } : {}),
+            ...(why ? { description: why } : {}),
+            isOwned: group === 'collection',
+            data: {
+                collectionGroup: group,
+                itemUrl,
+                itemType,
+                ...(tralbumId !== undefined ? { tralbumId: String(tralbumId) } : {}),
+                ...(bandId !== undefined ? { bandId: String(bandId) } : {}),
+                ...(why ? { why } : {}),
+            },
+        });
+    }
+
+    const moreAvailable = parsed.more_available === true;
+    const lastToken = safeString(parsed.last_token) || undefined;
+    return {
+        items,
+        hasMore: moreAvailable && Boolean(lastToken),
+        ...(lastToken ? { lastToken } : {}),
+    };
+};
+
+export interface BandcampFeedSubtitleBuilder {
+    newRelease(artist: string): string;
+    fanPurchase(fan: string, comment?: string): string;
+    featured(artist: string): string;
+}
+
+const normalizeFeedStories = (
+    rawEntries: unknown[],
+    subtitles: BandcampFeedSubtitleBuilder,
+): BandcampFeedStoryItem[] => {
+    const items: BandcampFeedStoryItem[] = [];
+    for (const raw of rawEntries) {
+        const entry = safeRecord(raw);
+        const itemUrl = normalizeBandcampUrl(safeString(entry.item_url || entry.tralbum_url));
+        const title = safeString(entry.item_title || entry.album_title);
+        if (!itemUrl || !title) continue;
+
+        const rawType = safeString(entry.tralbum_type || entry.item_type).toLowerCase();
+        const itemType: 'album' | 'track' = rawType === 't' || rawType === 'track' ? 'track' : 'album';
+        const tralbumId = safeNumber(entry.tralbum_id ?? entry.item_id);
+        const bandId = safeNumber(entry.band_id);
+        const artistName = safeString(entry.band_name) || extractBandSlug(itemUrl) || 'Bandcamp Artist';
+        const coverUrl = bandcampArtUrl(entry.item_art_id as string | number | undefined, 10)
+            ?? normalizeBandcampUrl(safeString(entry.item_art_url))
+            ?? undefined;
+        const numTracks = safeNumber(entry.num_streamable_tracks ?? entry.num_tracks);
+        const storyType = safeString(entry.story_type).toLowerCase() || 'nr';
+        const storyDate = safeNumber(entry.story_date) ?? 0;
+        const fanName = safeString(entry.fan_name || entry.fan_username) || undefined;
+        const fanUsername = safeString(entry.fan_username) || undefined;
+        const comment = safeString(entry.why) || undefined;
+
+        let subtitle: string;
+        if (storyType === 'np' && fanName) {
+            subtitle = subtitles.fanPurchase(fanName, comment);
+        } else if (storyType === 'nr') {
+            subtitle = subtitles.newRelease(artistName);
+        } else {
+            subtitle = comment || subtitles.featured(artistName);
+        }
+
+        const collectionId = buildBandcampCollectionId(itemType, tralbumId, itemUrl);
+        items.push({
+            storyType,
+            storyDate,
+            ...(fanName ? { fanName } : {}),
+            ...(fanUsername ? { fanUsername } : {}),
+            ...(comment ? { comment } : {}),
+            subtitle,
+            collection: {
+                id: collectionId,
+                type: 'album',
+                name: title,
+                ...(coverUrl ? { coverUrl } : {}),
+                artists: [makeArtistRef(artistName, bandId !== undefined ? `bc:b:${bandId}` : '')],
+                description: subtitle,
+                ...(numTracks !== undefined && numTracks > 0 ? { trackCount: numTracks } : {}),
+                ...(storyDate > 0 ? { publishedAt: storyDate * 1000 } : {}),
+                data: {
+                    feedKind: 'music_feed',
+                    storyType,
+                    storyDate,
+                    itemUrl,
+                    itemType,
+                    ...(tralbumId !== undefined ? { tralbumId: String(tralbumId) } : {}),
+                    ...(bandId !== undefined ? { bandId: String(bandId) } : {}),
+                    ...(fanName ? { fanName } : {}),
+                    ...(comment ? { why: comment } : {}),
+                },
+            },
+        });
+    }
+    return items;
+};
+
+/** Parses initial Music Feed HTML (`https://bandcamp.com/<username>/feed`) including `data-blob` and pagination `crumb`. */
+export const parseMusicFeedHtml = (html: string, subtitles: BandcampFeedSubtitleBuilder): BandcampMusicFeedPage => {
+    const blob = extractHtmlDataJson<Record<string, unknown>>(html, 'data-blob');
+    const crumbs = extractHtmlDataJson<Record<string, unknown>>(html, 'data-crumbs');
+    const crumb = safeString(crumbs?.['fan_dash_feed_updates']) || undefined;
+    if (!blob) {
+        return { items: [], hasMore: false, ...(crumb ? { crumb } : {}) };
+    }
+    const feedData = safeRecord(blob.feed_data);
+    const stories = safeRecord(feedData.stories);
+    const fanData = safeRecord(blob.fan_data);
+    const rawEntries = Array.isArray(stories.entries) ? stories.entries : [];
+    const items = normalizeFeedStories(rawEntries, subtitles);
+    const oldestStoryDate = safeNumber(stories.oldest_story_date);
+    const queryTimes = safeRecord(stories.query_times);
+    const fanId = safeNumber(fanData.fan_id);
+    const hasMore = Boolean(oldestStoryDate && oldestStoryDate > 0 && (items.length > 0 || Object.keys(queryTimes).length > 0));
+    return {
+        items,
+        ...(oldestStoryDate !== undefined ? { oldestStoryDate } : {}),
+        hasMore,
+        ...(crumb ? { crumb } : {}),
+        ...(fanId !== undefined ? { fanId: String(fanId) } : {}),
+    };
+};
+
+/** Parses paginated Music Feed JSON (`POST /fan_dash_feed_updates`). */
+export const parseMusicFeedUpdates = (jsonText: string, subtitles: BandcampFeedSubtitleBuilder): BandcampMusicFeedPage => {
+    let parsed: Record<string, unknown>;
+    try {
+        parsed = safeRecord(JSON.parse(jsonText));
+    } catch {
+        return { items: [], hasMore: false };
+    }
+    const stories = safeRecord(parsed.stories);
+    const rawEntries = Array.isArray(stories.entries) ? stories.entries : [];
+    const items = normalizeFeedStories(rawEntries, subtitles);
+    const oldestStoryDate = safeNumber(stories.oldest_story_date);
+    return {
+        items,
+        ...(oldestStoryDate !== undefined ? { oldestStoryDate } : {}),
+        hasMore: Boolean(oldestStoryDate && oldestStoryDate > 0 && items.length > 0),
+    };
+};
+
+/** Parses Bandcamp Discover API JSON (`POST /api/discover/1/discover_web`). */
+export const parseDiscoverResponse = (jsonText: string): BandcampDiscoverPage => {
+    let parsed: Record<string, unknown>;
+    try {
+        parsed = safeRecord(JSON.parse(jsonText));
+    } catch {
+        return { items: [], hasMore: false };
+    }
+    const results = Array.isArray(parsed.results) ? parsed.results : [];
+    const items: Array<{ collection: FoliumSourceCollection; subtitle: string }> = [];
+
+    for (const raw of results) {
+        const entry = safeRecord(raw);
+        const itemUrl = normalizeBandcampUrl(safeString(entry.item_url || entry.url));
+        const title = safeString(entry.title);
+        if (!itemUrl || !title) continue;
+
+        const rawType = safeString(entry.result_type || entry.item_type).toLowerCase();
+        const itemType: 'album' | 'track' = rawType === 't' || rawType === 'track' ? 'track' : 'album';
+        const itemId = safeNumber(entry.id);
+        const bandId = safeNumber(entry.band_id);
+        const artistName = safeString(entry.album_artist || entry.band_name) || extractBandSlug(itemUrl) || 'Bandcamp Artist';
+        const primaryImage = safeRecord(entry.primary_image);
+        const coverUrl = bandcampArtUrl((primaryImage.image_id ?? entry.art_id) as string | number | undefined, 10)
+            ?? normalizeBandcampUrl(safeString(entry.art_url))
+            ?? undefined;
+        const genre = safeString(entry.band_genre_name || entry.genre_name);
+        const location = safeString(entry.band_location);
+        const trackCount = safeNumber(entry.track_count);
+        const publishedAt = parseBandcampDateMs(entry.release_date ?? entry.publish_date);
+        const subtitleParts = [artistName, genre, location].filter(Boolean);
+        const subtitle = subtitleParts.join(' · ');
+
+        const collectionId = buildBandcampCollectionId(itemType, itemId, itemUrl);
+        items.push({
+            subtitle,
+            collection: {
+                id: collectionId,
+                type: 'album',
+                name: title,
+                ...(coverUrl ? { coverUrl } : {}),
+                artists: [makeArtistRef(artistName, bandId !== undefined ? `bc:b:${bandId}` : '')],
+                description: subtitle,
+                ...(trackCount !== undefined && trackCount > 0 ? { trackCount } : {}),
+                ...(publishedAt !== undefined ? { publishedAt } : {}),
+                data: {
+                    feedKind: 'discover',
+                    itemUrl,
+                    itemType,
+                    ...(itemId !== undefined ? { tralbumId: String(itemId) } : {}),
+                    ...(bandId !== undefined ? { bandId: String(bandId) } : {}),
+                    ...(genre ? { genre } : {}),
+                },
+            },
+        });
+    }
+
+    const nextCursor = safeString(parsed.cursor) || undefined;
+    const resultCount = safeNumber(parsed.result_count);
+    const hasMore = Boolean(nextCursor && items.length > 0 && (resultCount === undefined || items.length < resultCount));
+    return {
+        items,
+        ...(nextCursor ? { nextCursor } : {}),
+        hasMore,
+    };
+};
+
+/** Formats static plain-text Bandcamp lyrics into an unsynced LRC-compatible block if present. */
+export const formatBandcampPlainLyrics = (rawLyrics: string | null | undefined): string | null => {
+    const clean = String(rawLyrics ?? '').replace(/\r\n/g, '\n').trim();
+    if (!clean) return null;
+    return clean;
+};

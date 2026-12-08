@@ -1,0 +1,25 @@
+{
+  "name": "Bandcamp",
+  "shortName": "Bandcamp",
+  "login": {
+    "title": "Masuk ke Bandcamp",
+    "note": "Masuk melalui halaman web bawaan untuk menyinkronkan Collection, Wishlist, dan Music Feed, atau tempel cookie sesi.",
+    "cookieLabel": "Cookie Bandcamp",
+    "cookiePlaceholder": "Tempel identity=... atau Cookie lengkap",
+    "submit": "Verifikasi & Masuk",
+    "formNote": "Disimpan aman di Keystore perangkat untuk membaca Collection, Wishlist, dan Music Feed Anda.",
+    "invalidCookie": "Gagal memverifikasi login Bandcamp. Periksa kembali cookie Anda."
+  },
+  "explore": {
+    "musicFeed": "Music Feed",
+    "discover": "Bandcamp Discover",
+    "newRelease": "Rilis baru",
+    "fanPurchase": "Didukung oleh {{fan}}",
+    "fanPurchaseWithComment": "Didukung oleh {{fan}}: \"{{comment}}\"",
+    "featured": "Pilihan"
+  },
+  "library": {
+    "collection": "Collection",
+    "wishlist": "Wishlist"
+  }
+}

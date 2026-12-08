@@ -74,7 +74,7 @@
     "build:windowtolayer": "node packaging/linux/build-windowtolayer.mjs",
     "build:wallpaper-helper": "node packaging/windows/build-wallpaper-helper.mjs",
     "build:ffmpeg": "node packaging/ffmpeg/fetch-ffmpeg.mjs",
-    "build:android:web": "cross-env FOLIA_BUNDLED_SOURCES=netease VITE_ANDROID_APP=true vite build",
+    "build:android:web": "cross-env FOLIA_BUNDLED_SOURCES=netease,bandcamp VITE_ANDROID_APP=true vite build",
     "cap:sync:android": "npm run build:android:web && npx cap sync android",
     "build:android:debug": "npm run cap:sync:android && node dev/android/gradle.mjs assembleDebug",
     "build:android:release": "npm run cap:sync:android && node dev/android/gradle.mjs assembleRelease bundleRelease",
