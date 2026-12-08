@@ -149,7 +149,7 @@ describe('SoundCloud client_id extraction, caching, and 401 refresh', () => {
             getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
             saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
             clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
-            openWebLogin: vi.fn(async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
         };
 
         const source = createSource(createMockEnv(transport));
@@ -254,7 +254,7 @@ describe('SoundCloud transcoding selection & Go+ preview detection', () => {
             getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
             saveCookie: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
             clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
-            openWebLogin: vi.fn(async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
         };
 
         const source = createSource(createMockEnv(transport));
@@ -410,7 +410,7 @@ describe('SoundCloud authenticated library (Likes / Playlists / Albums) & Stream
             }),
             openWebLogin: vi.fn(async () => {
                 authed = true;
-                return { status: 'authenticated', hasCookie: true, updatedAt: Date.now() };
+                return { status: 'authenticated' as const, hasCookie: true, updatedAt: Date.now() };
             }),
         };
 

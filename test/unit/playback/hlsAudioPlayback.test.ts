@@ -63,12 +63,12 @@ const createFakeAudioElement = (nativeHls = false): FakeAudioElement => {
 interface MockHlsRecord {
     config: Record<string, unknown> | undefined;
     listeners: Map<string, Array<(...args: any[]) => void>>;
-    attachMedia: ReturnType<typeof vi.fn>;
-    detachMedia: ReturnType<typeof vi.fn>;
-    loadSource: ReturnType<typeof vi.fn>;
-    stopLoad: ReturnType<typeof vi.fn>;
-    recoverMediaError: ReturnType<typeof vi.fn>;
-    destroy: ReturnType<typeof vi.fn>;
+    attachMedia: ReturnType<typeof vi.fn<(media: HTMLMediaElement) => void>>;
+    detachMedia: ReturnType<typeof vi.fn<() => void>>;
+    loadSource: ReturnType<typeof vi.fn<(url: string) => void>>;
+    stopLoad: ReturnType<typeof vi.fn<() => void>>;
+    recoverMediaError: ReturnType<typeof vi.fn<() => void>>;
+    destroy: ReturnType<typeof vi.fn<() => void>>;
     emit: (event: string, ...args: any[]) => void;
 }
 
@@ -93,15 +93,15 @@ const createMockHlsClass = (supported = true) => {
             const record: MockHlsRecord = {
                 config,
                 listeners,
-                attachMedia: vi.fn((media: FakeAudioElement) => {
+                attachMedia: vi.fn<(media: HTMLMediaElement) => void>((media) => {
                     media.setAttribute('src', 'blob:https://localhost/fake-mse-stream');
                     record.emit(MockHls.Events.MEDIA_ATTACHED);
                 }),
-                detachMedia: vi.fn(),
-                loadSource: vi.fn(),
-                stopLoad: vi.fn(),
-                recoverMediaError: vi.fn(),
-                destroy: vi.fn(),
+                detachMedia: vi.fn<() => void>(),
+                loadSource: vi.fn<(url: string) => void>(),
+                stopLoad: vi.fn<() => void>(),
+                recoverMediaError: vi.fn<() => void>(),
+                destroy: vi.fn<() => void>(),
                 emit: (event: string, ...args: any[]) => {
                     for (const fn of listeners.get(event) ?? []) {
                         fn(event, ...args);
