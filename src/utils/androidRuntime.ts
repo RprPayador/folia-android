@@ -12,6 +12,8 @@ export const ANDROID_BUILD_VERSION_CODE: number = typeof __ANDROID_VERSION_CODE_
 
 export const ANDROID_BACK_EVENT = 'folia-android-back';
 export const ANDROID_BACKGROUND_EVENT = 'folia-android-background';
+/** Browser-side twin of the plugin's `mediaAction`: the native shell dispatches it directly on `window`. */
+export const ANDROID_MEDIA_ACTION_EVENT = 'folia-android-media-action';
 /** Browser-side twin of the plugin's `safeAreaInsetsChanged`: the native shell dispatches it on `window`. */
 export const ANDROID_INSETS_CHANGED_EVENT = 'folia-android-insets-changed';
 
@@ -79,8 +81,9 @@ export interface AndroidMediaStatePayload {
 }
 
 export interface AndroidMediaActionEvent {
-    action: 'play' | 'pause' | 'next' | 'previous' | 'seekTo';
+    action: 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seekTo';
     positionMs?: number;
+    seq?: number;
 }
 
 export interface AndroidBackgroundEvent {

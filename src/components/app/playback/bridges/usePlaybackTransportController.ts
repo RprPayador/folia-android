@@ -15,6 +15,7 @@ import { onlineFailureToast } from '../source/onlineFailureToast';
 import { hifiTransport, isHifiRoute } from '../../../../services/hifi/hifiPlayback';
 import { resumeHifiPlayback } from '../../../hifi/hifiRouteTransport';
 import { isExternalRoute, pauseExternalPlayback, resumeExternalPlayback } from '../../../../services/onlineMusic/externalPlayback';
+import { isCapacitorNativeAndroid } from '../../../../utils/androidRuntime';
 import {
     hasMediaElementSource,
     isPlaybackAbortError,
@@ -23,6 +24,14 @@ import {
 } from '../../../../utils/playbackFailure';
 
 // src/components/app/playback/bridges/usePlaybackTransportController.ts
+
+const ANDROID_BACKGROUND_CONTEXT_RESUME_TIMEOUT_MS = 250;
+
+const isAndroidHiddenDocument = (): boolean => (
+    isCapacitorNativeAndroid()
+    && typeof document !== 'undefined'
+    && document.visibilityState === 'hidden'
+);
 
 type UsePlaybackTransportControllerParams = {
     stageActiveEntryKind: string | null;
@@ -164,12 +173,32 @@ export function usePlaybackTransportController({
         const shouldAutoplay = () => wantsPlayback.current && isSameSource();
 
         setupAudioAnalyzer();
+        const hiddenAndroid = isAndroidHiddenDocument();
         if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
-            try {
-                await audioContextRef.current.resume();
-            } catch (error) {
-                if (!isCurrent()) return;
-                throw error;
+            const ctx = audioContextRef.current;
+            if (hiddenAndroid) {
+                // In a backgrounded Android WebView, AudioContext.resume() can stall until <audio>.play()
+                // wakes the media pipeline; bound the pre-play wait so lockscreen Play never deadlocks.
+                let timeoutId: ReturnType<typeof setTimeout> | undefined;
+                try {
+                    await Promise.race([
+                        ctx.resume().catch((error: unknown) => {
+                            console.warn('[AudioContext] Background resume before play failed', error);
+                        }),
+                        new Promise<void>(resolve => {
+                            timeoutId = setTimeout(resolve, ANDROID_BACKGROUND_CONTEXT_RESUME_TIMEOUT_MS);
+                        }),
+                    ]);
+                } finally {
+                    if (timeoutId !== undefined) clearTimeout(timeoutId);
+                }
+            } else {
+                try {
+                    await ctx.resume();
+                } catch (error) {
+                    if (!isCurrent()) return;
+                    throw error;
+                }
             }
         }
         if (!isCurrent()) return;
@@ -223,13 +252,19 @@ export function usePlaybackTransportController({
         // Silent first, ramped up once play() has really started. Null when the fade is off or
         // there is no Web Audio graph, and the two calls below are then no-ops. Only for an element
         // that is actually stopped: pressing play on one that is already sounding must not dip it.
-        const fadeToken = audio.paused || audio.ended
+        // Skip fade-in on backgrounded Android where throttled Web Audio/timers can leave gain at 0.
+        const fadeToken = (!hiddenAndroid && (audio.paused || audio.ended))
             ? playbackFade.prepareFadeIn()
             : null;
         try {
             await audio.play();
             if (!isCurrent()) { playbackFade.abortFadeIn(fadeToken); return; }
             playbackFade.runFadeIn(fadeToken);
+            if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+                void audioContextRef.current.resume().catch((error: unknown) => {
+                    console.warn('[AudioContext] Failed to resume after play', error);
+                });
+            }
             setPlayerState(PlayerState.PLAYING);
         } catch (error) {
             playbackFade.abortFadeIn(fadeToken);
@@ -379,7 +414,11 @@ export function usePlaybackTransportController({
             if (!duringBlend && readCurrentSongKey() !== songKeyAtPress) return;
             settlePause(reason);
         };
-        if (isSounding && playbackFade.fadeOutThen(settleDeferredPause)) {
+        if (isAndroidHiddenDocument()) {
+            // Backgrounded Android WebView throttles setTimeout, so skip the timer-driven fade-out
+            // and pause immediately to keep notification controls responsive and avoid stuck gain=0.
+            playbackFade.cancel();
+        } else if (isSounding && playbackFade.fadeOutThen(settleDeferredPause)) {
             setPlayerState(PlayerState.PAUSED);
             return;
         }

@@ -1,0 +1,502 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { motionValue } from 'framer-motion';
+import type * as ReactI18next from 'react-i18next';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useAndroidNativeBridge } from '@/hooks/useAndroidNativeBridge';
+import { useMediaSessionBridge } from '@/hooks/useMediaSessionBridge';
+import { usePlaybackAudioBridge } from '@/components/app/playback/bridges/usePlaybackAudioBridge';
+import { usePlaybackTransportController } from '@/components/app/playback/bridges/usePlaybackTransportController';
+import { playbackFade, registerPlaybackFadeGraph } from '@/services/playbackFade';
+import { usePlaybackStore } from '@/stores/usePlaybackStore';
+import { useStatusMessageStore } from '@/stores/useStatusMessageStore';
+import { PlayerState, type SongResult } from '@/types';
+import {
+    ANDROID_BACKGROUND_EVENT,
+    ANDROID_MEDIA_ACTION_EVENT,
+    type AndroidMediaActionEvent,
+} from '@/utils/androidRuntime';
+import { createFakeFadeGraph } from '../services/fakeFadeGraph';
+
+// Regression tests for Android background playback continuity and dual-channel notification controls.
+
+vi.hoisted(() => {
+    const values = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: {
+            getItem: (key: string) => values.get(key) ?? null,
+            setItem: (key: string, value: string) => values.set(key, value),
+            removeItem: (key: string) => values.delete(key),
+            clear: () => values.clear(),
+        },
+    });
+});
+
+vi.mock('react-i18next', async importOriginal => ({
+    ...await importOriginal<typeof ReactI18next>(),
+    useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const sampleSong: SongResult = {
+    id: 10086,
+    name: '夜曲',
+    artists: [{ id: 1, name: '周杰伦' }],
+    album: { id: 2, name: '十一月的萧邦' },
+    durationMs: 226000,
+    sourceRef: { kind: 'online', providerId: 'netease', mediaId: '10086' },
+};
+
+const originalCapacitor = (window as unknown as { Capacitor?: unknown }).Capacitor;
+const originalVisibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+
+const setDocumentVisibility = (state: DocumentVisibilityState) => {
+    Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => state,
+    });
+};
+
+const restoreDocumentVisibility = () => {
+    if (originalVisibilityDescriptor) {
+        Object.defineProperty(document, 'visibilityState', originalVisibilityDescriptor);
+    } else {
+        delete (document as unknown as { visibilityState?: unknown }).visibilityState;
+    }
+};
+
+let root: Root | null = null;
+
+beforeEach(() => {
+    usePlaybackStore.setState({
+        activePlaybackContext: 'main',
+        currentSong: sampleSong,
+        audioSrc: 'https://cdn.example/song.mp3',
+        playerState: PlayerState.PLAYING,
+        playbackRoute: 'web',
+        duration: 226,
+        replayGainMode: 'off',
+    });
+    useStatusMessageStore.setState({ message: null });
+    setDocumentVisibility('visible');
+});
+
+afterEach(() => {
+    act(() => root?.unmount());
+    root = null;
+    playbackFade.cancel();
+    registerPlaybackFadeGraph(null);
+    (window as unknown as { Capacitor?: unknown }).Capacitor = originalCapacitor;
+    restoreDocumentVisibility();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+});
+
+describe('useAndroidNativeBridge notification controls and background lifecycle', () => {
+    const installNativePlugin = () => {
+        const listeners: Record<string, ((event: unknown) => void)[]> = {};
+        const plugin = {
+            updateMediaState: vi.fn(() => Promise.resolve()),
+            clearMediaState: vi.fn(() => Promise.resolve()),
+            moveTaskToBack: vi.fn(() => Promise.resolve()),
+            getSafeAreaInsets: vi.fn(() => Promise.resolve({
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 0,
+                immersive: false,
+                statusBarVisible: true,
+                navigationBarVisible: true,
+            })),
+            setImmersiveMode: vi.fn(() => Promise.resolve({
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 0,
+                immersive: false,
+                statusBarVisible: true,
+                navigationBarVisible: true,
+            })),
+            getImmersiveMode: vi.fn(() => Promise.resolve({
+                immersive: false,
+                statusBarVisible: true,
+                navigationBarVisible: true,
+            })),
+            setKeepScreenOn: vi.fn(() => Promise.resolve()),
+            setSystemBarAppearance: vi.fn(() => Promise.resolve()),
+            addListener: vi.fn(async (eventName: string, listener: (event: unknown) => void) => {
+                listeners[eventName] ??= [];
+                listeners[eventName].push(listener);
+                return { remove: vi.fn(() => Promise.resolve()) };
+            }),
+        };
+        (window as unknown as { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: { FoliaAndroid: plugin },
+        };
+        return { plugin, listeners };
+    };
+
+    it('deduplicates dual-channel mediaAction events by seq and handles play/pause/toggle/next/previous/seekTo', async () => {
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const { plugin, listeners } = installNativePlugin();
+
+        const onPlay = vi.fn(() => Promise.resolve());
+        const onPause = vi.fn();
+        const onPrev = vi.fn();
+        const onNext = vi.fn(() => Promise.resolve());
+        const onSeek = vi.fn();
+        const timeSignal = motionValue(12);
+        let liveState = PlayerState.PLAYING;
+
+        function Probe({ state }: { state: PlayerState }) {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: state,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay,
+                onPause,
+                onPrev,
+                onNext,
+                onSeek,
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: liveState }));
+            await Promise.resolve();
+        });
+
+        const emitBothChannels = (event: AndroidMediaActionEvent) => {
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, { detail: event }));
+            for (const fn of listeners.mediaAction ?? []) {
+                fn(event);
+            }
+        };
+
+        // Same seq arriving on both direct WebView CustomEvent and Capacitor listener fires only once.
+        await act(async () => {
+            emitBothChannels({ seq: 1, action: 'pause' });
+            await Promise.resolve();
+        });
+        expect(onPause).toHaveBeenCalledTimes(1);
+
+        // Toggle while PAUSED invokes play; update rendered state first.
+        liveState = PlayerState.PAUSED;
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: liveState }));
+            await Promise.resolve();
+        });
+        await act(async () => {
+            emitBothChannels({ seq: 2, action: 'toggle' });
+            await Promise.resolve();
+        });
+        expect(onPlay).toHaveBeenCalledTimes(1);
+
+        // Next and previous actions.
+        await act(async () => {
+            emitBothChannels({ seq: 3, action: 'next' });
+            emitBothChannels({ seq: 4, action: 'previous' });
+            await Promise.resolve();
+        });
+        expect(onNext).toHaveBeenCalledTimes(1);
+        expect(onPrev).toHaveBeenCalledTimes(1);
+
+        // Seek converts ms -> sec and pushes immediate position resync back to MediaPlaybackService.
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            emitBothChannels({ seq: 5, action: 'seekTo', positionMs: 65_500 });
+            await Promise.resolve();
+        });
+        expect(onSeek).toHaveBeenCalledWith(65.5);
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            positionMs: 65_500,
+        }));
+    });
+
+    it('still responds to direct browser mediaAction CustomEvents even if Capacitor addListener fails', async () => {
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const { plugin } = installNativePlugin();
+        plugin.addListener.mockRejectedValue(new Error('bridge reset'));
+
+        const onNext = vi.fn(() => Promise.resolve());
+        const timeSignal = motionValue(0);
+
+        function Probe() {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PLAYING,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext,
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+            await Promise.resolve();
+        });
+
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, {
+                detail: { seq: 99, action: 'next' },
+            }));
+            await Promise.resolve();
+        });
+        expect(onNext).toHaveBeenCalledTimes(1);
+    });
+
+    it('resyncs media state once when returning from background to foreground', async () => {
+        const { plugin, listeners } = installNativePlugin();
+        const timeSignal = motionValue(30);
+
+        function Probe() {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PLAYING,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+            await Promise.resolve();
+        });
+
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            // Both channels report entering background, then returning to foreground.
+            window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, { detail: { background: true } }));
+            for (const fn of listeners.appBackgroundChanged ?? []) fn({ background: true });
+            timeSignal.set(48);
+            window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, { detail: { background: false } }));
+            for (const fn of listeners.appBackgroundChanged ?? []) fn({ background: false });
+            await Promise.resolve();
+        });
+
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            positionMs: 48_000,
+            isPlaying: true,
+        }));
+    });
+});
+
+describe('useMediaSessionBridge native Android coexistence', () => {
+    it('does not bind competing navigator.mediaSession handlers on native Capacitor Android', () => {
+        const setActionHandler = vi.fn();
+        const setPositionState = vi.fn();
+        const originalMediaSession = navigator.mediaSession;
+        Object.defineProperty(navigator, 'mediaSession', {
+            configurable: true,
+            value: {
+                metadata: null,
+                playbackState: 'none',
+                setActionHandler,
+                setPositionState,
+            },
+        });
+        (window as unknown as { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+        };
+
+        try {
+            function Probe() {
+                useMediaSessionBridge({
+                    audioRef: { current: null },
+                    audioSrc: 'https://cdn.example/song.mp3',
+                    currentSong: sampleSong,
+                    cachedCoverUrl: null,
+                    playerState: PlayerState.PLAYING,
+                    isNowPlayingStageActive: false,
+                    unknownArtistLabel: 'Unknown',
+                    mediaSessionPlayRef: { current: async () => undefined },
+                    mediaSessionPauseRef: { current: () => undefined },
+                    mediaSessionPrevRef: { current: () => undefined },
+                    mediaSessionNextRef: { current: () => undefined },
+                    isNowPlayingControlDisabledRef: { current: false },
+                });
+                return null;
+            }
+            root = createRoot(document.createElement('div'));
+            act(() => root!.render(React.createElement(Probe)));
+
+            expect(setActionHandler).not.toHaveBeenCalled();
+            expect(setPositionState).not.toHaveBeenCalled();
+        } finally {
+            Object.defineProperty(navigator, 'mediaSession', {
+                configurable: true,
+                value: originalMediaSession,
+            });
+        }
+    });
+});
+
+describe('Android background audio transport and autoplay continuity', () => {
+    it('pauses immediately without fade timer and resumes without deadlocking on suspended AudioContext when hidden on Android', async () => {
+        vi.useFakeTimers();
+        (window as unknown as { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+        };
+        setDocumentVisibility('hidden');
+
+        const graph = createFakeFadeGraph();
+        registerPlaybackFadeGraph(graph);
+        playbackFade.cancel();
+
+        const audio = {
+            currentSrc: 'https://cdn.example/song.mp3',
+            currentTime: 25,
+            paused: false,
+            ended: false,
+            getAttribute: (name: string) => (name === 'src' ? 'https://cdn.example/song.mp3' : null),
+            play: vi.fn(async () => { audio.paused = false; }),
+            pause: vi.fn(() => { audio.paused = true; }),
+        };
+        // Simulate a suspended AudioContext whose resume() stalls while backgrounded.
+        const neverResolvingResume = new Promise<void>(() => undefined);
+        const suspendedContext = {
+            state: 'suspended',
+            resume: vi.fn(() => neverResolvingResume),
+        } as unknown as AudioContext;
+
+        let actions!: ReturnType<typeof usePlaybackTransportController>;
+        function Probe() {
+            actions = usePlaybackTransportController({
+                stageActiveEntryKind: null,
+                isNowPlayingStageActive: false,
+                audioRef: { current: audio as unknown as HTMLAudioElement },
+                audioContextRef: { current: suspendedContext },
+                stageLyricsClockRef: { current: { startTimeSec: 0, endTimeSec: 226, baseTimeSec: 0, startedAtMs: null } },
+                setupAudioAnalyzer: vi.fn(),
+                syncOutputGain: vi.fn(),
+                getTargetPlaybackVolume: () => 1,
+                shouldRefreshCurrentOnlineAudioSource: () => false,
+                recoverOnlinePlaybackSource: vi.fn(async () => ({ recovered: false as const })),
+                getSyntheticStageLyricsTime: () => 0,
+                syncStageLyricsClock: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        act(() => root!.render(React.createElement(Probe)));
+
+        // Background pause must pause the <audio> element immediately without waiting on fade timers.
+        act(() => actions.pausePlayback());
+        expect(audio.pause).toHaveBeenCalledTimes(1);
+        expect(audio.paused).toBe(true);
+        expect(playbackFade.isFadingOut()).toBe(false);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+
+        // Background resume must not deadlock when AudioContext.resume() stalls; it proceeds to audio.play().
+        let resumePromise!: Promise<void>;
+        act(() => {
+            resumePromise = actions.resumePlayback();
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(300);
+            await resumePromise;
+        });
+        expect(suspendedContext.resume).toHaveBeenCalled();
+        expect(audio.play).toHaveBeenCalledTimes(1);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+        expect(graph.param.value).toBe(1);
+    });
+
+    it('resumes a suspended AudioContext during background autoplay track transitions', async () => {
+        const resume = vi.fn(() => Promise.resolve());
+        const audioContext = { state: 'suspended', resume } as unknown as AudioContext;
+        const deck = {
+            paused: true,
+            ended: false,
+            readyState: 2,
+            networkState: 1,
+            currentTime: 0,
+            error: null,
+            currentSrc: 'https://cdn.example/next.mp3',
+            getAttribute: (name: string) => (name === 'src' ? 'https://cdn.example/next.mp3' : null),
+            play: vi.fn(async () => { deck.paused = false; }),
+            pause: vi.fn(),
+            load: vi.fn(),
+        };
+        usePlaybackStore.setState({
+            currentSong: sampleSong,
+            audioSrc: 'https://cdn.example/next.mp3',
+            playerState: PlayerState.IDLE,
+        });
+        const shouldAutoPlayRef = { current: true };
+
+        function Probe() {
+            usePlaybackAudioBridge({
+                audioRef: { current: deck as unknown as HTMLAudioElement },
+                localSongs: [],
+                isLyricsLoading: false,
+                shouldAutoPlayRef,
+                audioContextRef: { current: audioContext },
+                analyserRef: { current: null },
+                gainNodeRef: { current: null },
+                connectDecks: () => true,
+                getActiveChain: () => null,
+                suppressAutoplayRef: { current: false },
+                isAutoplayHeld: false,
+                syncOutputGain: vi.fn(),
+                getTargetPlaybackVolume: () => 1,
+                getCoverUrl: () => null,
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+            await Promise.resolve();
+        });
+
+        expect(deck.play).toHaveBeenCalledTimes(1);
+        expect(resume).toHaveBeenCalled();
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+    });
+});

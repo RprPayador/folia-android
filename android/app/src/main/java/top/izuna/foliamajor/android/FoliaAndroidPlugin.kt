@@ -5,23 +5,27 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.WindowManager
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import org.json.JSONObject
 import top.izuna.foliamajor.android.ai.AiCredentialStatus
 import top.izuna.foliamajor.android.ai.AiProxyRequest
 import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.media.MediaPlaybackService
+import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Native Capacitor bridge exposing Android 14 Foreground MediaPlaybackService controls,
@@ -32,10 +36,34 @@ import java.util.concurrent.Executors
 class FoliaAndroidPlugin : Plugin() {
 
     companion object {
+        const val MEDIA_ACTION_BROWSER_EVENT = "folia-android-media-action"
+        const val BACKGROUND_BROWSER_EVENT = "folia-android-background"
+
         @Volatile
         var activeInstance: FoliaAndroidPlugin? = null
+
+        private val mediaActionSeq = AtomicLong(0L)
+
+        internal fun nextMediaActionSeq(): Long = mediaActionSeq.incrementAndGet()
+
+        internal fun buildMediaActionDispatchScript(seq: Long, action: String, positionMs: Long?): String {
+            val detail = JSONObject().apply {
+                put("seq", seq)
+                put("action", action)
+                if (positionMs != null) put("positionMs", positionMs)
+            }
+            return "(function(){window.dispatchEvent(new CustomEvent('$MEDIA_ACTION_BROWSER_EVENT',{detail:$detail}));})();"
+        }
+
+        internal fun buildBackgroundStateDispatchScript(isBackground: Boolean): String {
+            val detail = JSONObject().apply {
+                put("background", isBackground)
+            }
+            return "(function(){window.dispatchEvent(new CustomEvent('$BACKGROUND_BROWSER_EVENT',{detail:$detail}));})();"
+        }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val aiExecutor: ExecutorService = Executors.newCachedThreadPool()
     private val aiSecretStore: AndroidKeystoreSecretStore by lazy {
         AndroidKeystoreSecretStore.create(context)
@@ -48,28 +76,68 @@ class FoliaAndroidPlugin : Plugin() {
         super.load()
         activeInstance = this
         MediaPlaybackService.actionListener = { action, positionMs ->
-            val payload = JSObject().apply {
-                put("action", action)
-                if (positionMs != null) put("positionMs", positionMs)
-            }
-            notifyListeners("mediaAction", payload, true)
+            dispatchMediaAction(action, positionMs)
         }
     }
 
     override fun handleOnDestroy() {
         if (activeInstance === this) {
             activeInstance = null
+            MediaPlaybackService.actionListener = null
         }
-        MediaPlaybackService.actionListener = null
         aiExecutor.shutdownNow()
         super.handleOnDestroy()
+    }
+
+    internal fun dispatchMediaAction(action: String, positionMs: Long?) {
+        val seq = nextMediaActionSeq()
+        val payload = JSObject().apply {
+            put("seq", seq)
+            put("action", action)
+            if (positionMs != null) put("positionMs", positionMs)
+        }
+        val script = buildMediaActionDispatchScript(seq, action, positionMs)
+        val deliver = Runnable {
+            try {
+                bridge?.webView?.evaluateJavascript(script, null)
+            } catch (_: Exception) {
+                // Fall through to Capacitor plugin listener channel.
+            }
+            try {
+                notifyListeners("mediaAction", payload, false)
+            } catch (_: Exception) {
+                // Ignore if bridge is tearing down.
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            deliver.run()
+        } else {
+            mainHandler.post(deliver)
+        }
     }
 
     fun emitBackgroundState(isBackground: Boolean) {
         val payload = JSObject().apply {
             put("background", isBackground)
         }
-        notifyListeners("appBackgroundChanged", payload, true)
+        val script = buildBackgroundStateDispatchScript(isBackground)
+        val deliver = Runnable {
+            try {
+                bridge?.webView?.evaluateJavascript(script, null)
+            } catch (_: Exception) {
+                // Fall through to Capacitor plugin listener channel.
+            }
+            try {
+                notifyListeners("appBackgroundChanged", payload, false)
+            } catch (_: Exception) {
+                // Ignore if bridge is tearing down.
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            deliver.run()
+        } else {
+            mainHandler.post(deliver)
+        }
     }
 
     fun emitSafeAreaInsets(state: SystemBarsState) {
@@ -101,25 +169,17 @@ class FoliaAndroidPlugin : Plugin() {
             act.ensureNotificationPermissionIfNeeded()
         }
 
-        val intent = Intent(context, MediaPlaybackService::class.java).apply {
-            action = MediaPlaybackService.ACTION_UPDATE
-            putExtra(MediaPlaybackService.EXTRA_TITLE, title)
-            putExtra(MediaPlaybackService.EXTRA_ARTIST, artist)
-            putExtra(MediaPlaybackService.EXTRA_ALBUM, album)
-            putExtra(MediaPlaybackService.EXTRA_COVER_URL, coverUrl)
-            putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, isPlaying)
-            putExtra(MediaPlaybackService.EXTRA_DURATION_MS, durationMs)
-            putExtra(MediaPlaybackService.EXTRA_POSITION_MS, positionMs)
-        }
+        val snapshot = MediaPlaybackStateSnapshot(
+            title = title,
+            artist = artist,
+            album = album,
+            coverUrl = coverUrl,
+            isPlaying = isPlaying,
+            durationMs = durationMs,
+            positionMs = positionMs,
+        )
         try {
-            if (isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(context, intent)
-            } else {
-                context.startService(intent)
-            }
-            call.resolve()
-        } catch (_: IllegalStateException) {
-            // Android 12+ may restrict starting a non-foreground service when already backgrounded; keep quiet.
+            MediaPlaybackService.dispatchStateUpdate(context, snapshot)
             call.resolve()
         } catch (err: Exception) {
             call.reject("Failed to update media service", err)
@@ -128,14 +188,7 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun clearMediaState(call: PluginCall) {
-        val intent = Intent(context, MediaPlaybackService::class.java).apply {
-            action = MediaPlaybackService.ACTION_CLEAR
-        }
-        try {
-            context.startService(intent)
-        } catch (_: Exception) {
-            // Service not running
-        }
+        MediaPlaybackService.dispatchClear(context)
         call.resolve()
     }
 

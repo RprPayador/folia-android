@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.webkit.WebSettings
+import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -14,6 +15,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.getcapacitor.BridgeActivity
+import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.netease.NeteaseBridge
 
 /**
@@ -195,6 +197,12 @@ class MainActivity : BridgeActivity() {
             builtInZoomControls = false
             displayZoomControls = false
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Keep the sandboxed WebView renderer bound at IMPORTANT priority even when the
+            // Activity is hidden in the background so Android's Cached Apps Freezer / OEM memory
+            // managers do not suspend Chromium's <audio> pipeline, AudioContext, or media controls.
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        }
         bridge.webViewClient = FoliaBridgeWebViewClient(bridge, neteaseBridge) {
             systemBarsTracker.markPageReloaded()
             systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
@@ -255,6 +263,7 @@ class MainActivity : BridgeActivity() {
 
     override fun onStart() {
         super.onStart()
+        bridge?.webView?.resumeTimers()
         FoliaAndroidPlugin.activeInstance?.emitBackgroundState(false)
         if (immersiveRequested) {
             applyImmersiveToWindow(true)
@@ -263,6 +272,7 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onStop() {
+        MediaPlaybackService.ensureForegroundForBackground()
         FoliaAndroidPlugin.activeInstance?.emitBackgroundState(true)
         super.onStop()
     }
