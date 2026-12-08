@@ -1,0 +1,32 @@
+{
+  "folium": 2,
+  "id": "soundcloud",
+  "name": "SoundCloud",
+  "version": "1.0.0",
+  "author": "Folia",
+  "description": "SoundCloud streaming source: search, Stream, Discover, progressive & HLS playback, Likes, playlists, and albums.",
+  "client": "client.mjs",
+  "locales": "locales",
+  "sources": [
+    {
+      "id": "soundcloud",
+      "name": {
+        "zh-CN": "SoundCloud",
+        "en": "SoundCloud",
+        "in": "SoundCloud",
+        "vi": "SoundCloud"
+      },
+      "requires": [
+        "search@1",
+        "songs@1",
+        "playback.audio@1",
+        "lyrics@1",
+        "auth@1",
+        "library@1",
+        "catalog@1",
+        "explore@1",
+        "covers@1"
+      ]
+    }
+  ]
+}

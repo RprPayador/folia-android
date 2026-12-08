@@ -12,7 +12,7 @@
   },
   "explore": {
     "musicFeed": "Music Feed",
-    "discover": "Bandcamp Discover",
+    "discover": "Discover",
     "newRelease": "New release",
     "fanPurchase": "Supported by {{fan}}",
     "fanPurchaseWithComment": "Supported by {{fan}}: \"{{comment}}\"",

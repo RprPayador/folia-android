@@ -65,6 +65,10 @@ export const hasMediaElementSource = (
         return true;
     }
     if (typeof audio.getAttribute === 'function') {
+        const hlsSrc = audio.getAttribute('data-folia-hls-src');
+        if (typeof hlsSrc === 'string' && hlsSrc.trim().length > 0) {
+            return true;
+        }
         const attrSrc = audio.getAttribute('src');
         return typeof attrSrc === 'string' && attrSrc.trim().length > 0;
     }

@@ -868,6 +868,10 @@ export function useAutomixDecks({
         session.dispose();
     }, [session]);
 
+    const getDeckElement = useCallback((deck: AutomixDeckId): HTMLAudioElement | null => (
+        elementsRef.current[deck]
+    ), []);
+
     return {
         activeDeck,
         autoplayHeld,
@@ -878,6 +882,7 @@ export function useAutomixDecks({
         suppressAutoplayRef,
         registerDeckA,
         registerDeckB,
+        getDeckElement,
         deckSrc,
         isActiveDeck,
         getRecoveryTarget,

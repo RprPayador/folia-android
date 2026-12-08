@@ -19,7 +19,7 @@ export interface StreamingCardItem {
     providerLabel: string;
     providerMark: ProviderMark;
     subtitle: string;
-    groupTag?: 'collection' | 'wishlist' | 'album' | 'track' | 'playlist' | 'daily';
+    groupTag?: 'collection' | 'wishlist' | 'album' | 'track' | 'playlist' | 'likes' | 'daily';
 }
 
 export interface StreamingSectionBlock {
@@ -68,6 +68,7 @@ const inferGroupTag = (collection: ProviderCollection): StreamingCardItem['group
     const rawGroup = collection.providerData?.collectionGroup;
     if (rawGroup === 'collection') return 'collection';
     if (rawGroup === 'wishlist') return 'wishlist';
+    if (collection.providerData?.collectionKind === 'likes') return 'likes';
     if (collection.type === 'daily_recommendations') return 'daily';
     if (collection.type === 'playlist') return 'playlist';
     if (collection.providerData?.itemType === 'track') return 'track';
@@ -420,7 +421,7 @@ export const useAndroidStreamingFeeds = ({
                         providerLabel,
                         providerMark,
                         subtitle: col.creator?.nickname || col.description || '',
-                        groupTag: 'playlist',
+                        groupTag: inferGroupTag(col),
                     }));
                 return {
                     id: `playlists:${provider.providerId}`,

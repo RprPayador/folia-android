@@ -7623,7 +7623,8 @@ export default {
       "playlist": "Daftar Putar",
       "daily": "Harian",
       "purchased": "Koleksi",
-      "wishlist": "Wishlist"
+      "wishlist": "Wishlist",
+      "likes": "Disukai"
     },
     "folia": {
       "hint": "Kelola daftar putar lintas sumber Folia untuk memutar lagu dari berbagai sumber sekaligus.",
@@ -7661,7 +7662,7 @@ export default {
       "recommendedSectionTitle": "Rekomendasi",
       "musicFeedSectionTitle": "Music Feed",
       "discoverSectionTitle": "Discover",
-      "signInForFeed": "Masuk untuk Music Feed",
+      "signInForFeed": "Masuk untuk Feed",
       "signOut": "Keluar",
       "loadMore": "Muat Lebih Banyak",
       "noSourceSelected": "Pilih minimal satu sumber streaming di atas",
@@ -7720,6 +7721,10 @@ export default {
     "cookieDialog": {
       "title": "Masuk dengan Cookie",
       "titleWithProvider": "Masuk ke {{provider}} dengan Cookie",
+      "webLoginTitle": "Masuk ke {{provider}}",
+      "webLoginNote": "Disarankan masuk melalui halaman web bawaan {{provider}}. Kredensial disimpan terenkripsi di Keystore perangkat.",
+      "webLoginAction": "Masuk Web {{provider}}",
+      "manualDivider": "atau tempel cookie secara manual",
       "description": "Tempel cookie sesi atau token MUSIC_U Anda. Diverifikasi sebelum disimpan dan tidak pernah dicatat ke log.",
       "placeholder": "Tempel MUSIC_U=... atau string cookie lengkap",
       "submit": "Verifikasi & Masuk",

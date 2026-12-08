@@ -117,6 +117,8 @@ class SourceWebViewLoginDialog(
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                javaScriptCanOpenWindowsAutomatically = true
+                setSupportMultipleWindows(false)
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 userAgentString = SourceProxyRegistry.DEFAULT_USER_AGENT
                 useWideViewPort = true
@@ -127,7 +129,7 @@ class SourceWebViewLoginDialog(
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(wv, true)
-        clearDomainCookies(policy.loginCookieDomain)
+        clearPolicyCookies(policy)
 
         wv.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -197,23 +199,19 @@ class SourceWebViewLoginDialog(
     private fun checkCookiesAndMaybeFinish(currentUrl: String) {
         if (settled) return
         val cookieManager = CookieManager.getInstance()
-        val rawCookie = cookieManager.getCookie(policy.loginCookieDomain)
-        val token = AndroidSourceHttpProxy.extractCookieValue(rawCookie, policy.requiredCookieName)
-        if (!token.isNullOrBlank() && token != "0" && !rawCookie.isNullOrBlank()) {
-            // Avoid premature capture if still strictly on an unsubmitted login form without redirect,
-            // though Bandcamp only sets `identity` upon successful authentication.
-            cookieManager.flush()
-            secretStore.saveCookie(policy.sourceId, rawCookie)
-            finish(authenticated = true, cancelled = false)
-            return
-        }
-        if (currentUrl.isNotEmpty()) {
-            val altCookie = cookieManager.getCookie(currentUrl)
-            val altToken = AndroidSourceHttpProxy.extractCookieValue(altCookie, policy.requiredCookieName)
-            if (!altToken.isNullOrBlank() && altToken != "0" && !altCookie.isNullOrBlank()) {
+        val candidateUrls = buildList {
+            add(policy.loginCookieDomain)
+            addAll(policy.additionalCookieDomains)
+            if (currentUrl.isNotBlank()) add(currentUrl)
+        }.distinct()
+
+        for (candidate in candidateUrls) {
+            val rawCookie = cookieManager.getCookie(candidate)
+            if (isCapturedAuthCookieValid(rawCookie, policy.requiredCookieName) && !rawCookie.isNullOrBlank()) {
                 cookieManager.flush()
-                secretStore.saveCookie(policy.sourceId, altCookie)
+                secretStore.saveCookie(policy.sourceId, rawCookie)
                 finish(authenticated = true, cancelled = false)
+                return
             }
         }
     }
@@ -247,6 +245,23 @@ class SourceWebViewLoginDialog(
     }
 
     companion object {
+        /** Validates that a WebView CookieManager header contains a real, non-placeholder required session cookie. */
+        fun isCapturedAuthCookieValid(rawCookie: String?, requiredCookieName: String): Boolean {
+            val token = AndroidSourceHttpProxy.extractCookieValue(rawCookie, requiredCookieName) ?: return false
+            val trimmed = token.trim()
+            if (trimmed.isEmpty() || trimmed == "0" || trimmed.equals("null", ignoreCase = true) || trimmed.equals("undefined", ignoreCase = true)) {
+                return false
+            }
+            return trimmed.length >= 6
+        }
+
+        fun clearPolicyCookies(policy: SourceProxyPolicy) {
+            clearDomainCookies(policy.loginCookieDomain)
+            for (extra in policy.additionalCookieDomains) {
+                clearDomainCookies(extra)
+            }
+        }
+
         fun clearDomainCookies(domainUrl: String) {
             try {
                 val cm = CookieManager.getInstance()

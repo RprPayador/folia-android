@@ -7623,7 +7623,8 @@ export default {
       "playlist": "歌单",
       "daily": "每日推荐",
       "purchased": "已购",
-      "wishlist": "心愿单"
+      "wishlist": "心愿单",
+      "likes": "喜欢"
     },
     "folia": {
       "hint": "管理你在 Folia 中跨平台汇聚的歌单，支持与不同流媒体及本地曲目混播。",
@@ -7661,7 +7662,7 @@ export default {
       "recommendedSectionTitle": "个性推荐",
       "musicFeedSectionTitle": "Music Feed",
       "discoverSectionTitle": "Discover",
-      "signInForFeed": "登录查看 Music Feed",
+      "signInForFeed": "登录查看动态",
       "signOut": "退出",
       "loadMore": "加载更多",
       "noSourceSelected": "请在上方至少勾选一个流媒体音源",
@@ -7720,6 +7721,10 @@ export default {
     "cookieDialog": {
       "title": "使用 Cookie 登录",
       "titleWithProvider": "使用 Cookie 登录 {{provider}}",
+      "webLoginTitle": "登录 {{provider}}",
+      "webLoginNote": "推荐通过内置网页登录 {{provider}}，登录完成后自动安全保存凭证到设备密钥库。",
+      "webLoginAction": "打开 {{provider}} 网页登录",
+      "manualDivider": "或手动粘贴 Cookie 兜底",
       "description": "粘贴完整 Cookie 或 MUSIC_U 值，验证通过后才会保存；不会记录到日志或上传到第三方服务器。",
       "placeholder": "粘贴 MUSIC_U=... 或完整 Cookie",
       "submit": "验证并登录",

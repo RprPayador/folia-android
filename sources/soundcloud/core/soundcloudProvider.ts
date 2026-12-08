@@ -1,0 +1,944 @@
+import type {
+    FoliumSourceCollection,
+    FoliumSourceDef,
+    FoliumSourceExploreSection,
+    FoliumSourceLoginState,
+    FoliumSourcePage,
+    FoliumSourceSong,
+    FoliumSourceSongAvailability,
+    FoliumSourceUser,
+} from '@folia/folium';
+import {
+    requestSoundCloudApi,
+    resetSoundCloudClientIdCache,
+    SOUNDCLOUD_API_ORIGIN,
+} from './soundcloudClientId';
+import { soundcloudCovers } from './soundcloudCovers';
+import {
+    soundcloudEnv,
+    soundcloudError,
+    soundcloudTextKey,
+    soundcloudTranslate,
+    type SoundCloudTransport,
+} from './soundcloudEnv';
+import {
+    extractSoundCloudNumericId,
+    parseSoundCloudCharts,
+    parseSoundCloudLibrary,
+    parseSoundCloudMediaUrlResponse,
+    parseSoundCloudMixedSelections,
+    parseSoundCloudPlaylist,
+    parseSoundCloudSearchCollections,
+    parseSoundCloudSearchTracks,
+    parseSoundCloudStream,
+    parseSoundCloudTrack,
+    parseSoundCloudTrackLikes,
+    parseSoundCloudUser,
+    readStoredTranscodings,
+    selectSoundCloudTranscoding,
+    SOUNDCLOUD_LIKES_COLLECTION_ID,
+    wrapSoundCloudTrackAsCollection,
+    type SoundCloudAccountProfile,
+    type SoundCloudStreamSubtitleBuilder,
+} from './soundcloudParsers';
+
+// SoundCloud Folium 2 source definition: anonymous search/Discover/playback (progressive + HLS + Go+ preview)
+// plus authenticated Likes, playlists, albums, Stream activity feed, and curated mixes.
+
+const STREAM_TTL_MS = 15 * 60 * 1000;
+const LIBRARY_CACHE_TTL_MS = 60 * 1000;
+const TRACK_HYDRATE_BATCH_SIZE = 50;
+
+interface LoginSessionRecord {
+    state: FoliumSourceLoginState;
+}
+
+interface CachedLibrarySnapshot {
+    userId: string;
+    fetchedAt: number;
+    playlists: FoliumSourceCollection[];
+    albums: FoliumSourceCollection[];
+}
+
+interface CachedLikesSnapshot {
+    userId: string;
+    fetchedAt: number;
+    tracks: FoliumSourceSong[];
+    nextHref?: string;
+}
+
+let cachedProfile: SoundCloudAccountProfile | null = null;
+let cachedLibrary: CachedLibrarySnapshot | null = null;
+let cachedLikes: CachedLikesSnapshot | null = null;
+const songCache = new Map<string, FoliumSourceSong>();
+const exploreCursorUrls = new Map<string, string>();
+let exploreCursorCounter = 0;
+const loginSessions = new Map<string, LoginSessionRecord>();
+let loginSessionCounter = 0;
+
+/** Resets all SoundCloud runtime caches including client_id and user library snapshots. */
+export const resetSoundCloudRuntimeCache = (): void => {
+    cachedProfile = null;
+    cachedLibrary = null;
+    cachedLikes = null;
+    songCache.clear();
+    exploreCursorUrls.clear();
+    loginSessions.clear();
+    resetSoundCloudClientIdCache();
+};
+
+const requireTransport = (): SoundCloudTransport => {
+    const transport = soundcloudEnv().transport;
+    if (!transport) {
+        throw soundcloudError('unavailable', 'SoundCloud transport is not configured in this runtime');
+    }
+    return transport;
+};
+
+const rememberSongs = (songs: readonly FoliumSourceSong[]): void => {
+    for (const song of songs) {
+        songCache.set(song.id, song);
+    }
+};
+
+const registerExploreCursor = (prefix: 'stream' | 'charts', nextHref: string | undefined): string | undefined => {
+    if (!nextHref || !nextHref.startsWith('https://')) return undefined;
+    const key = `${prefix}:${++exploreCursorCounter}`;
+    exploreCursorUrls.set(key, nextHref);
+    // Keep cursor table bounded.
+    if (exploreCursorUrls.size > 40) {
+        const oldest = exploreCursorUrls.keys().next().value;
+        if (oldest !== undefined) exploreCursorUrls.delete(oldest);
+    }
+    return key;
+};
+
+const streamSubtitles = (): SoundCloudStreamSubtitleBuilder => ({
+    repost: (user) => soundcloudTranslate('explore.repost', { user }) || `Reposted by ${user}`,
+    posted: (user) => soundcloudTranslate('explore.posted', { user }) || `Posted by ${user}`,
+});
+
+const fetchAccountProfile = async (): Promise<SoundCloudAccountProfile | null> => {
+    const transport = requireTransport();
+    const auth = await transport.getAuthStatus();
+    if (!auth.hasCookie) {
+        cachedProfile = null;
+        return null;
+    }
+    const res = await requestSoundCloudApi(transport, '/me', { includeAuth: true });
+    if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+            cachedProfile = null;
+            return null;
+        }
+        throw soundcloudError('network', res.errorMessage || `SoundCloud account request failed (${res.status})`, {
+            httpStatus: res.status || undefined,
+        });
+    }
+    const profile = parseSoundCloudUser(res.bodyText);
+    cachedProfile = profile;
+    return profile;
+};
+
+const fetchTracksBatch = async (numericIds: readonly string[], includeAuth: boolean): Promise<Map<string, FoliumSourceSong>> => {
+    const result = new Map<string, FoliumSourceSong>();
+    const unique = Array.from(new Set(numericIds.map(id => id.trim()).filter(id => /^\d+$/.test(id))));
+    if (unique.length === 0) return result;
+    const transport = requireTransport();
+
+    for (let i = 0; i < unique.length; i += TRACK_HYDRATE_BATCH_SIZE) {
+        const chunk = unique.slice(i, i + TRACK_HYDRATE_BATCH_SIZE);
+        const res = await requestSoundCloudApi(
+            transport,
+            `/tracks?ids=${encodeURIComponent(chunk.join(','))}`,
+            { includeAuth },
+        );
+        if (!res.ok) continue;
+        try {
+            const parsed = JSON.parse(res.bodyText) as unknown;
+            if (!Array.isArray(parsed)) continue;
+            for (const rawTrack of parsed) {
+                const song = parseSoundCloudTrack(rawTrack);
+                if (song) {
+                    songCache.set(song.id, song);
+                    const rawId = typeof song.data?.trackId === 'string' ? song.data.trackId : extractSoundCloudNumericId(song.id);
+                    if (rawId) result.set(rawId, song);
+                }
+            }
+        } catch {
+            // Ignore malformed batch response and continue with already-parsed tracks.
+        }
+    }
+    return result;
+};
+
+const fetchSingleTrack = async (numericId: string, includeAuth: boolean): Promise<FoliumSourceSong | null> => {
+    const transport = requireTransport();
+    const res = await requestSoundCloudApi(transport, `/tracks/${encodeURIComponent(numericId)}`, { includeAuth });
+    if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+            throw soundcloudError('auth-required', `SoundCloud track request rejected (${res.status})`, { httpStatus: res.status });
+        }
+        return null;
+    }
+    try {
+        const song = parseSoundCloudTrack(JSON.parse(res.bodyText));
+        if (song) songCache.set(song.id, song);
+        return song;
+    } catch {
+        return null;
+    }
+};
+
+const fetchUserLibrarySnapshot = async (userId: string): Promise<CachedLibrarySnapshot> => {
+    const now = Date.now();
+    if (cachedLibrary && cachedLibrary.userId === userId && now - cachedLibrary.fetchedAt < LIBRARY_CACHE_TTL_MS) {
+        return cachedLibrary;
+    }
+    const transport = requireTransport();
+    const res = await requestSoundCloudApi(transport, '/me/library/all?limit=100&linked_partitioning=1', {
+        includeAuth: true,
+    });
+    if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+            throw soundcloudError('auth-required', 'SoundCloud sign-in expired', { httpStatus: res.status });
+        }
+        return { userId, fetchedAt: now, playlists: [], albums: [] };
+    }
+    const parsed = parseSoundCloudLibrary(res.bodyText);
+    const snapshot: CachedLibrarySnapshot = {
+        userId,
+        fetchedAt: now,
+        playlists: parsed.playlists,
+        albums: parsed.albums,
+    };
+    cachedLibrary = snapshot;
+    return snapshot;
+};
+
+const fetchUserLikesPage = async (userId: string, desiredCount: number): Promise<CachedLikesSnapshot> => {
+    const now = Date.now();
+    if (
+        cachedLikes
+        && cachedLikes.userId === userId
+        && now - cachedLikes.fetchedAt < LIBRARY_CACHE_TTL_MS
+        && (cachedLikes.tracks.length >= desiredCount || !cachedLikes.nextHref)
+    ) {
+        return cachedLikes;
+    }
+
+    const transport = requireTransport();
+    let tracks: FoliumSourceSong[] = [];
+    let nextHref: string | undefined;
+
+    if (cachedLikes && cachedLikes.userId === userId && now - cachedLikes.fetchedAt < LIBRARY_CACHE_TTL_MS) {
+        tracks = [...cachedLikes.tracks];
+        nextHref = cachedLikes.nextHref;
+    } else {
+        const res = await requestSoundCloudApi(
+            transport,
+            `/users/${encodeURIComponent(userId)}/track_likes?limit=${Math.max(24, Math.min(100, desiredCount))}&linked_partitioning=1`,
+            { includeAuth: true },
+        );
+        if (!res.ok) {
+            if (res.status === 401 || res.status === 403) {
+                throw soundcloudError('auth-required', 'SoundCloud sign-in expired', { httpStatus: res.status });
+            }
+            return { userId, fetchedAt: now, tracks: [] };
+        }
+        const page = parseSoundCloudTrackLikes(res.bodyText);
+        rememberSongs(page.tracks);
+        tracks = page.tracks;
+        nextHref = page.nextHref;
+    }
+
+    let pagesLoaded = 0;
+    while (tracks.length < desiredCount && nextHref && pagesLoaded < 4) {
+        pagesLoaded += 1;
+        const res = await requestSoundCloudApi(transport, nextHref, { includeAuth: true });
+        if (!res.ok) {
+            nextHref = undefined;
+            break;
+        }
+        const page = parseSoundCloudTrackLikes(res.bodyText);
+        rememberSongs(page.tracks);
+        tracks.push(...page.tracks);
+        nextHref = page.nextHref;
+    }
+
+    const snapshot: CachedLikesSnapshot = {
+        userId,
+        fetchedAt: now,
+        tracks,
+        nextHref,
+    };
+    cachedLikes = snapshot;
+    return snapshot;
+};
+
+const buildLikesCollectionCard = (
+    userId: string,
+    likesSnapshot: CachedLikesSnapshot,
+    profile: SoundCloudAccountProfile | null,
+): FoliumSourceCollection => {
+    const coverUrl = likesSnapshot.tracks.find(track => Boolean(track.coverUrl))?.coverUrl || profile?.avatarUrl;
+    const count = Math.max(profile?.likesCount ?? 0, likesSnapshot.tracks.length);
+    return {
+        id: SOUNDCLOUD_LIKES_COLLECTION_ID,
+        type: 'playlist',
+        name: soundcloudTranslate('library.likes') || 'Liked Tracks',
+        description: soundcloudTranslate('library.likesDesc') || 'Tracks you liked on SoundCloud',
+        ...(coverUrl ? { coverUrl } : {}),
+        trackCount: count,
+        isOwned: true,
+        isLiked: true,
+        ...(profile ? { creator: { id: profile.id, nickname: profile.nickname } } : {}),
+        data: {
+            collectionKind: 'likes',
+            userId,
+        },
+    };
+};
+
+const fetchPlaylistWithHydratedTracks = async (
+    numericId: string,
+    includeAuth: boolean,
+): Promise<{ collection: FoliumSourceCollection; tracks: FoliumSourceSong[] } | null> => {
+    const transport = requireTransport();
+    const res = await requestSoundCloudApi(
+        transport,
+        `/playlists/${encodeURIComponent(numericId)}?representation=full`,
+        { includeAuth },
+    );
+    if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+            throw soundcloudError('auth-required', `SoundCloud playlist request rejected (${res.status})`, { httpStatus: res.status });
+        }
+        return null;
+    }
+    let parsedJson: unknown;
+    try {
+        parsedJson = JSON.parse(res.bodyText);
+    } catch {
+        return null;
+    }
+    const detail = parseSoundCloudPlaylist(parsedJson);
+    if (!detail) return null;
+
+    rememberSongs(detail.tracks);
+    if (detail.missingTrackIds.length === 0) {
+        return { collection: detail.collection, tracks: detail.tracks };
+    }
+
+    const byNumericId = new Map<string, FoliumSourceSong>();
+    for (const track of detail.tracks) {
+        const rawId = typeof track.data?.trackId === 'string' ? track.data.trackId : extractSoundCloudNumericId(track.id);
+        if (rawId) byNumericId.set(rawId, track);
+    }
+    const hydrated = await fetchTracksBatch(detail.missingTrackIds, includeAuth);
+    for (const [tid, song] of hydrated.entries()) {
+        byNumericId.set(tid, song);
+    }
+
+    const orderedTracks = detail.orderedTrackIds
+        .map(tid => byNumericId.get(tid))
+        .filter((song): song is FoliumSourceSong => Boolean(song));
+
+    return {
+        collection: {
+            ...detail.collection,
+            trackCount: Math.max(detail.collection.trackCount ?? 0, orderedTracks.length),
+        },
+        tracks: orderedTracks,
+    };
+};
+
+const fetchStreamSection = async (cursorUrl?: string): Promise<{ section: FoliumSourceExploreSection; nextCursor?: string }> => {
+    const transport = requireTransport();
+    const target = cursorUrl || '/stream?limit=24&linked_partitioning=1';
+    const res = await requestSoundCloudApi(transport, target, { includeAuth: true });
+    if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+            throw soundcloudError('auth-required', 'SoundCloud Stream requires sign-in', { httpStatus: res.status });
+        }
+        throw soundcloudError('network', res.errorMessage || `SoundCloud Stream request failed (${res.status})`, {
+            httpStatus: res.status || undefined,
+        });
+    }
+    const parsed = parseSoundCloudStream(res.bodyText, streamSubtitles());
+    rememberSongs(parsed.tracks);
+    const nextCursor = registerExploreCursor('stream', parsed.nextHref);
+    return {
+        section: {
+            id: 'soundcloud-stream',
+            title: soundcloudTextKey('explore.stream'),
+            items: parsed.items,
+            ...(nextCursor ? { moreCursor: nextCursor } : {}),
+        },
+        nextCursor,
+    };
+};
+
+const fetchMixedSelectionSections = async (includeAuth: boolean): Promise<FoliumSourceExploreSection[]> => {
+    const transport = requireTransport();
+    const res = await requestSoundCloudApi(transport, '/mixed-selections?limit=6', { includeAuth });
+    if (!res.ok) return [];
+    const sections = parseSoundCloudMixedSelections(res.bodyText);
+    return sections.slice(0, 2);
+};
+
+const fetchChartsDiscoverSection = async (cursorUrl?: string): Promise<{ section: FoliumSourceExploreSection; nextCursor?: string }> => {
+    const transport = requireTransport();
+    const target = cursorUrl || '/charts?kind=top&genre=soundcloud%3Agenres%3Aall-music&limit=24&linked_partitioning=1';
+    const res = await requestSoundCloudApi(transport, target, { includeAuth: false });
+    if (!res.ok) {
+        throw soundcloudError('network', res.errorMessage || `SoundCloud Discover request failed (${res.status})`, {
+            httpStatus: res.status || undefined,
+        });
+    }
+    const parsed = parseSoundCloudCharts(res.bodyText);
+    rememberSongs(parsed.tracks);
+    const nextCursor = registerExploreCursor('charts', parsed.nextHref);
+    return {
+        section: {
+            id: 'soundcloud-discover',
+            title: soundcloudTextKey('explore.discover'),
+            items: parsed.items,
+            ...(nextCursor ? { moreCursor: nextCursor } : {}),
+        },
+        nextCursor,
+    };
+};
+
+const resolveSongAvailability = (song: FoliumSourceSong): FoliumSourceSongAvailability => {
+    const policy = typeof song.data?.policy === 'string' ? song.data.policy.toUpperCase() : '';
+    const previewOnly = song.data?.previewOnly === true || policy === 'SNIP';
+    if (policy === 'BLOCK') {
+        return { state: 'unknown', reason: 'restricted' };
+    }
+    if (previewOnly) {
+        return {
+            state: 'unknown',
+            reason: 'restricted',
+            label: soundcloudTextKey('previewTag'),
+        };
+    }
+    return { state: 'playable' };
+};
+
+/** Builds the SoundCloud Folium 2 source definition. */
+export const createSoundCloudSource = (): FoliumSourceDef => ({
+    id: 'soundcloud',
+    displayName: soundcloudTextKey('name'),
+    shortName: soundcloudTextKey('shortName'),
+    mark: { letter: 'S', color: '#ff5500' },
+
+    getAvailability: () => (
+        soundcloudEnv().transport
+            ? { configured: true }
+            : { configured: false, reason: 'runtime-unavailable' }
+    ),
+
+    capabilities: {
+        'covers@1': soundcloudCovers,
+
+        'search@1': {
+            access: 'anonymous',
+
+            async searchSongs(query, limit, offset): Promise<FoliumSourcePage<FoliumSourceSong>> {
+                const cleanQuery = query.trim();
+                if (!cleanQuery) return { items: [], hasMore: false, nextOffset: offset };
+                const transport = requireTransport();
+                const safeLimit = Math.max(1, Math.min(50, limit));
+                const res = await requestSoundCloudApi(
+                    transport,
+                    `/search/tracks?q=${encodeURIComponent(cleanQuery)}&limit=${safeLimit}&offset=${Math.max(0, offset)}&linked_partitioning=1`,
+                    { includeAuth: false },
+                );
+                if (!res.ok) {
+                    throw soundcloudError('network', res.errorMessage || `SoundCloud track search failed (${res.status})`, {
+                        httpStatus: res.status || undefined,
+                    });
+                }
+                const parsed = parseSoundCloudSearchTracks(res.bodyText);
+                rememberSongs(parsed.items);
+                return {
+                    items: parsed.items,
+                    ...(parsed.total !== undefined ? { total: parsed.total } : {}),
+                    hasMore: parsed.hasMore,
+                    nextOffset: offset + parsed.items.length,
+                };
+            },
+
+            async searchAlbums(query, limit, offset): Promise<FoliumSourcePage<FoliumSourceCollection>> {
+                const cleanQuery = query.trim();
+                if (!cleanQuery) return { items: [], hasMore: false, nextOffset: offset };
+                const transport = requireTransport();
+                const safeLimit = Math.max(1, Math.min(50, limit));
+                const res = await requestSoundCloudApi(
+                    transport,
+                    `/search/albums?q=${encodeURIComponent(cleanQuery)}&limit=${safeLimit}&offset=${Math.max(0, offset)}&linked_partitioning=1`,
+                    { includeAuth: false },
+                );
+                if (!res.ok) {
+                    throw soundcloudError('network', res.errorMessage || `SoundCloud album search failed (${res.status})`, {
+                        httpStatus: res.status || undefined,
+                    });
+                }
+                const parsed = parseSoundCloudSearchCollections(res.bodyText, 'album');
+                return {
+                    items: parsed.items,
+                    ...(parsed.total !== undefined ? { total: parsed.total } : {}),
+                    hasMore: parsed.hasMore,
+                    nextOffset: offset + parsed.items.length,
+                };
+            },
+
+            async searchPlaylists(query, limit, offset): Promise<FoliumSourcePage<FoliumSourceCollection>> {
+                const cleanQuery = query.trim();
+                if (!cleanQuery) return { items: [], hasMore: false, nextOffset: offset };
+                const transport = requireTransport();
+                const safeLimit = Math.max(1, Math.min(50, limit));
+                const res = await requestSoundCloudApi(
+                    transport,
+                    `/search/playlists_without_albums?q=${encodeURIComponent(cleanQuery)}&limit=${safeLimit}&offset=${Math.max(0, offset)}&linked_partitioning=1`,
+                    { includeAuth: false },
+                );
+                if (!res.ok) {
+                    throw soundcloudError('network', res.errorMessage || `SoundCloud playlist search failed (${res.status})`, {
+                        httpStatus: res.status || undefined,
+                    });
+                }
+                const parsed = parseSoundCloudSearchCollections(res.bodyText, 'playlist');
+                return {
+                    items: parsed.items,
+                    ...(parsed.total !== undefined ? { total: parsed.total } : {}),
+                    hasMore: parsed.hasMore,
+                    nextOffset: offset + parsed.items.length,
+                };
+            },
+        },
+
+        'songs@1': {
+            access: 'anonymous',
+            songsPerRequest: TRACK_HYDRATE_BATCH_SIZE,
+
+            async getSong(id): Promise<FoliumSourceSong | null> {
+                const cached = songCache.get(id);
+                if (cached) return cached;
+                const numericId = extractSoundCloudNumericId(id);
+                if (!numericId) return null;
+                const auth = await requireTransport().getAuthStatus().catch(() => ({ hasCookie: false, updatedAt: null }));
+                return await fetchSingleTrack(numericId, auth.hasCookie);
+            },
+
+            async getSongs(ids): Promise<(FoliumSourceSong | null)[]> {
+                const numericIds = ids.map(extractSoundCloudNumericId);
+                const missing = numericIds.filter((nid, index) => nid && !songCache.has(ids[index]));
+                if (missing.length > 0) {
+                    const auth = await requireTransport().getAuthStatus().catch(() => ({ hasCookie: false, updatedAt: null }));
+                    await fetchTracksBatch(missing, auth.hasCookie);
+                }
+                return ids.map((id, index) => (
+                    songCache.get(id) ?? (numericIds[index] ? songCache.get(`sc:t:${numericIds[index]}`) ?? null : null)
+                ));
+            },
+
+            getAvailability: resolveSongAvailability,
+
+            getPageUrl(song): string | null {
+                return typeof song.data?.permalinkUrl === 'string' && song.data.permalinkUrl.startsWith('https://')
+                    ? song.data.permalinkUrl
+                    : null;
+            },
+        },
+
+        'playback.audio@1': {
+            audioQualityLevels: ['standard'],
+            previewNotice: soundcloudTextKey('playback.previewNotice'),
+
+            async getAudioSource(song) {
+                const transport = requireTransport();
+                const numericId = (typeof song.data?.trackId === 'string' ? song.data.trackId : '')
+                    || extractSoundCloudNumericId(song.id);
+                const auth = await transport.getAuthStatus().catch(() => ({ hasCookie: false, updatedAt: null }));
+
+                // Always fetch fresh track metadata before resolving a signed CDN stream URL to avoid stale authorizations.
+                let freshSong: FoliumSourceSong | null = null;
+                if (numericId) {
+                    freshSong = await fetchSingleTrack(numericId, auth.hasCookie).catch(() => null);
+                }
+                const effectiveSong = freshSong ?? songCache.get(song.id) ?? song;
+                const policy = typeof effectiveSong.data?.policy === 'string' ? effectiveSong.data.policy : 'ALLOW';
+                const transcodings = readStoredTranscodings(effectiveSong.data);
+                const selected = selectSoundCloudTranscoding(transcodings, policy);
+                if (!selected) {
+                    throw soundcloudError(
+                        policy.toUpperCase() === 'BLOCK' ? 'region-restricted' : 'not-playable',
+                        'No streamable progressive or HLS transcoding was found for this SoundCloud track',
+                    );
+                }
+
+                const trackAuth = typeof effectiveSong.data?.trackAuthorization === 'string'
+                    ? effectiveSong.data.trackAuthorization
+                    : '';
+                const resolveUrl = new URL(selected.transcoding.url);
+                if (trackAuth && !resolveUrl.searchParams.has('track_authorization')) {
+                    resolveUrl.searchParams.set('track_authorization', trackAuth);
+                }
+
+                const mediaRes = await requestSoundCloudApi(transport, resolveUrl.toString(), {
+                    includeAuth: auth.hasCookie && resolveUrl.origin === SOUNDCLOUD_API_ORIGIN,
+                });
+                if (!mediaRes.ok) {
+                    if (mediaRes.status === 401 || mediaRes.status === 403) {
+                        throw soundcloudError('auth-required', `SoundCloud stream authorization failed (${mediaRes.status})`, {
+                            httpStatus: mediaRes.status,
+                        });
+                    }
+                    throw soundcloudError('network', mediaRes.errorMessage || `SoundCloud stream resolve failed (${mediaRes.status})`, {
+                        httpStatus: mediaRes.status || undefined,
+                    });
+                }
+
+                const rawMediaUrl = parseSoundCloudMediaUrlResponse(mediaRes.bodyText);
+                if (!rawMediaUrl) {
+                    throw soundcloudError('invalid-response', 'SoundCloud stream resolver returned no playable URL');
+                }
+
+                // Append a non-transmitted URL fragment marker if an HLS endpoint omits `.m3u8` in its path
+                // so CDN query signatures remain intact while the playback layer activates hls.js cleanly.
+                const playbackUrl = selected.transcoding.protocol === 'hls' && !/\.m3u8(?:$|[?#])/i.test(rawMediaUrl)
+                    ? `${rawMediaUrl}#folia_hls=1`
+                    : rawMediaUrl;
+
+                return {
+                    url: playbackUrl,
+                    quality: 'standard',
+                    preview: selected.preview,
+                    expiresAt: Date.now() + STREAM_TTL_MS,
+                };
+            },
+        },
+
+        'lyrics@1': {
+            access: 'anonymous',
+
+            async getLyrics() {
+                // SoundCloud tracks do not provide timed lyrics.
+                return null;
+            },
+        },
+
+        'auth@1': {
+            async getLoginStatus(): Promise<FoliumSourceUser | null> {
+                const profile = await fetchAccountProfile();
+                if (!profile) return null;
+                return {
+                    id: profile.id,
+                    nickname: profile.nickname,
+                    ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+                };
+            },
+
+            async logout(): Promise<void> {
+                const transport = requireTransport();
+                await transport.clearAuth();
+                cachedProfile = null;
+                cachedLibrary = null;
+                cachedLikes = null;
+            },
+
+            signInRanOut(): void {
+                cachedProfile = null;
+                cachedLibrary = null;
+                cachedLikes = null;
+            },
+
+            getLoginTexts: () => ({
+                title: soundcloudTextKey('login.title'),
+                note: soundcloudTextKey('login.note'),
+            }),
+
+            getLoginForm: () => ({
+                fields: [
+                    {
+                        key: 'cookie',
+                        type: 'password',
+                        label: soundcloudTextKey('login.cookieLabel'),
+                        placeholder: soundcloudTextKey('login.cookiePlaceholder'),
+                        required: true,
+                    },
+                ],
+                submitLabel: soundcloudTextKey('login.submit'),
+                note: soundcloudTextKey('login.formNote'),
+                errors: {
+                    'auth-required': soundcloudTextKey('login.invalidCookie'),
+                },
+            }),
+
+            async submitLoginForm(values): Promise<FoliumSourceUser> {
+                const cookie = String(values.cookie ?? '').trim();
+                if (!cookie) {
+                    throw soundcloudError('auth-required', 'SoundCloud oauth_token cookie is required');
+                }
+                const transport = requireTransport();
+                await transport.saveCookie(cookie);
+                const profile = await fetchAccountProfile();
+                if (!profile) {
+                    await transport.clearAuth();
+                    throw soundcloudError('auth-required', 'SoundCloud oauth_token cookie could not be verified');
+                }
+                cachedLibrary = null;
+                cachedLikes = null;
+                return {
+                    id: profile.id,
+                    nickname: profile.nickname,
+                    ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+                };
+            },
+
+            async startLogin(): Promise<string> {
+                const key = `sc_login_${++loginSessionCounter}`;
+                loginSessions.set(key, { state: { state: 'waiting' } });
+                return key;
+            },
+
+            opensLoginPageItself: () => true,
+
+            async openLoginPage(key): Promise<void> {
+                const transport = requireTransport();
+                const result = await transport.openWebLogin();
+                if (result.status === 'authenticated' && result.hasCookie) {
+                    cachedProfile = null;
+                    cachedLibrary = null;
+                    cachedLikes = null;
+                    loginSessions.set(key, { state: { state: 'confirmed' } });
+                } else if (result.status === 'cancelled') {
+                    loginSessions.set(key, { state: { state: 'expired', failure: { case: 'browser-closed-early' } } });
+                } else {
+                    loginSessions.set(key, { state: { state: 'error', message: 'SoundCloud web login did not complete' } });
+                }
+            },
+
+            async checkLogin(key): Promise<FoliumSourceLoginState> {
+                return loginSessions.get(key)?.state ?? { state: 'expired' };
+            },
+
+            async cancelLogin(key): Promise<void> {
+                loginSessions.delete(key);
+            },
+        },
+
+        'library@1': {
+            async getUserPlaylists(userId, limit, offset): Promise<FoliumSourcePage<FoliumSourceCollection>> {
+                const profile = cachedProfile ?? await fetchAccountProfile().catch(() => null);
+                const uid = String(userId || profile?.id || '').trim();
+                if (!uid) return { items: [], hasMore: false, nextOffset: offset };
+
+                const [library, likesSnapshot] = await Promise.all([
+                    fetchUserLibrarySnapshot(uid),
+                    fetchUserLikesPage(uid, 24).catch((): CachedLikesSnapshot => ({
+                        userId: uid,
+                        fetchedAt: Date.now(),
+                        tracks: [],
+                    })),
+                ]);
+
+                const likesCard = buildLikesCollectionCard(uid, likesSnapshot, profile);
+                const combined = [likesCard, ...library.playlists];
+                const sliced = combined.slice(offset, offset + limit);
+                return {
+                    items: sliced,
+                    total: combined.length,
+                    hasMore: offset + sliced.length < combined.length,
+                    nextOffset: offset + sliced.length,
+                };
+            },
+
+            async getUserAlbums(userId, limit, offset): Promise<FoliumSourcePage<FoliumSourceCollection>> {
+                const profile = cachedProfile ?? await fetchAccountProfile().catch(() => null);
+                const uid = String(userId || profile?.id || '').trim();
+                if (!uid) return { items: [], hasMore: false, nextOffset: offset };
+
+                const library = await fetchUserLibrarySnapshot(uid);
+                const sliced = library.albums.slice(offset, offset + limit);
+                return {
+                    items: sliced,
+                    total: library.albums.length,
+                    hasMore: offset + sliced.length < library.albums.length,
+                    nextOffset: offset + sliced.length,
+                };
+            },
+        },
+
+        'catalog@1': {
+            async getPlaylistTracks(id, limit = 100, offset = 0, collection): Promise<FoliumSourcePage<FoliumSourceSong>> {
+                if (id === SOUNDCLOUD_LIKES_COLLECTION_ID || collection?.data?.collectionKind === 'likes') {
+                    const profile = cachedProfile ?? await fetchAccountProfile().catch(() => null);
+                    const uid = String(collection?.data?.userId || profile?.id || '').trim();
+                    if (!uid) return { items: [], hasMore: false, nextOffset: offset };
+                    const desired = offset + limit;
+                    const likes = await fetchUserLikesPage(uid, desired);
+                    const sliced = likes.tracks.slice(offset, offset + limit);
+                    return {
+                        items: sliced,
+                        hasMore: offset + sliced.length < likes.tracks.length || Boolean(likes.nextHref),
+                        nextOffset: offset + sliced.length,
+                    };
+                }
+
+                const numericId = (typeof collection?.data?.playlistId === 'string' ? collection.data.playlistId : '')
+                    || extractSoundCloudNumericId(id);
+                if (!numericId) return { items: [], hasMore: false, nextOffset: offset };
+                const auth = await requireTransport().getAuthStatus().catch(() => ({ hasCookie: false, updatedAt: null }));
+                const detail = await fetchPlaylistWithHydratedTracks(numericId, auth.hasCookie);
+                if (!detail) return { items: [], hasMore: false, nextOffset: offset };
+                const sliced = detail.tracks.slice(offset, offset + limit);
+                return {
+                    items: sliced,
+                    total: detail.tracks.length,
+                    hasMore: offset + sliced.length < detail.tracks.length,
+                    nextOffset: offset + sliced.length,
+                };
+            },
+
+            async getPlaylistDetail(id, collection): Promise<FoliumSourceCollection | null> {
+                if (id === SOUNDCLOUD_LIKES_COLLECTION_ID || collection?.data?.collectionKind === 'likes') {
+                    return collection ?? null;
+                }
+                const numericId = (typeof collection?.data?.playlistId === 'string' ? collection.data.playlistId : '')
+                    || extractSoundCloudNumericId(id);
+                if (!numericId) return collection ?? null;
+                const auth = await requireTransport().getAuthStatus().catch(() => ({ hasCookie: false, updatedAt: null }));
+                const detail = await fetchPlaylistWithHydratedTracks(numericId, auth.hasCookie);
+                return detail?.collection ?? collection ?? null;
+            },
+
+            async getAlbumTracks(id, limit = 100, offset = 0, collection): Promise<FoliumSourcePage<FoliumSourceSong>> {
+                // Single-track cards surfaced in Stream / Discover open cleanly in the split detail pane.
+                if (collection?.data?.itemType === 'track' || id.startsWith('sc:t:')) {
+                    const cached = songCache.get(id);
+                    const numericId = (typeof collection?.data?.trackId === 'string' ? collection.data.trackId : '')
+                        || extractSoundCloudNumericId(id);
+                    const song = cached ?? (numericId ? await fetchSingleTrack(numericId, false).catch(() => null) : null);
+                    const items = song && offset === 0 ? [song] : [];
+                    return {
+                        items,
+                        total: song ? 1 : 0,
+                        hasMore: false,
+                        nextOffset: offset + items.length,
+                    };
+                }
+
+                const numericId = (typeof collection?.data?.playlistId === 'string' ? collection.data.playlistId : '')
+                    || extractSoundCloudNumericId(id);
+                if (!numericId) return { items: [], hasMore: false, nextOffset: offset };
+                const auth = await requireTransport().getAuthStatus().catch(() => ({ hasCookie: false, updatedAt: null }));
+                const detail = await fetchPlaylistWithHydratedTracks(numericId, auth.hasCookie);
+                if (!detail) return { items: [], hasMore: false, nextOffset: offset };
+                const sliced = detail.tracks.slice(offset, offset + limit);
+                return {
+                    items: sliced,
+                    total: detail.tracks.length,
+                    hasMore: offset + sliced.length < detail.tracks.length,
+                    nextOffset: offset + sliced.length,
+                };
+            },
+
+            async getAlbumDetail(id, collection): Promise<FoliumSourceCollection | null> {
+                if (collection?.data?.itemType === 'track' || id.startsWith('sc:t:')) {
+                    const cached = songCache.get(id);
+                    return cached ? wrapSoundCloudTrackAsCollection(cached) : (collection ?? null);
+                }
+                const numericId = (typeof collection?.data?.playlistId === 'string' ? collection.data.playlistId : '')
+                    || extractSoundCloudNumericId(id);
+                if (!numericId) return collection ?? null;
+                const auth = await requireTransport().getAuthStatus().catch(() => ({ hasCookie: false, updatedAt: null }));
+                const detail = await fetchPlaylistWithHydratedTracks(numericId, auth.hasCookie);
+                return detail?.collection ?? collection ?? null;
+            },
+        },
+
+        'explore@1': {
+            async getFeed(cursor) {
+                if (cursor) {
+                    const targetUrl = exploreCursorUrls.get(cursor);
+                    if (cursor.startsWith('stream:') && targetUrl) {
+                        const { section, nextCursor } = await fetchStreamSection(targetUrl);
+                        return { sections: [section], ...(nextCursor ? { nextCursor } : {}), refreshReadsAnew: true };
+                    }
+                    if (cursor.startsWith('charts:') && targetUrl) {
+                        const { section, nextCursor } = await fetchChartsDiscoverSection(targetUrl);
+                        return { sections: [section], ...(nextCursor ? { nextCursor } : {}), refreshReadsAnew: true };
+                    }
+                }
+
+                const profile = cachedProfile ?? await fetchAccountProfile().catch(() => null);
+                if (profile) {
+                    const sections: FoliumSourceExploreSection[] = [];
+                    let primaryCursor: string | undefined;
+
+                    const [streamResult, selections] = await Promise.all([
+                        fetchStreamSection().catch(() => null),
+                        fetchMixedSelectionSections(true).catch(() => []),
+                    ]);
+
+                    if (streamResult && streamResult.section.items.length > 0) {
+                        sections.push(streamResult.section);
+                        primaryCursor = streamResult.nextCursor;
+                    }
+                    if (selections.length > 0) {
+                        sections.push(...selections);
+                    }
+                    if (sections.length > 0) {
+                        return {
+                            sections,
+                            ...(primaryCursor ? { nextCursor: primaryCursor } : {}),
+                            refreshReadsAnew: true,
+                        };
+                    }
+                }
+
+                // Anonymous discovery (or authenticated fallback when stream/selections are empty).
+                const [selections, chartsResult] = await Promise.all([
+                    fetchMixedSelectionSections(false).catch(() => []),
+                    fetchChartsDiscoverSection().catch(() => null),
+                ]);
+
+                const publicSections: FoliumSourceExploreSection[] = [];
+                if (chartsResult && chartsResult.section.items.length > 0) {
+                    publicSections.push(chartsResult.section);
+                }
+                if (selections.length > 0) {
+                    publicSections.push(...selections);
+                }
+                if (publicSections.length === 0) {
+                    // Propagate a clear network failure if both discovery endpoints failed.
+                    const fallback = await fetchChartsDiscoverSection();
+                    return {
+                        sections: [fallback.section],
+                        ...(fallback.nextCursor ? { nextCursor: fallback.nextCursor } : {}),
+                        refreshReadsAnew: true,
+                    };
+                }
+                return {
+                    sections: publicSections,
+                    ...(chartsResult?.nextCursor ? { nextCursor: chartsResult.nextCursor } : {}),
+                    refreshReadsAnew: true,
+                };
+            },
+
+            async getSectionItems(cursor) {
+                const targetUrl = exploreCursorUrls.get(cursor);
+                if (!targetUrl) return { items: [] };
+                if (cursor.startsWith('stream:')) {
+                    const { section, nextCursor } = await fetchStreamSection(targetUrl);
+                    return { items: section.items, ...(nextCursor ? { moreCursor: nextCursor } : {}) };
+                }
+                const { section, nextCursor } = await fetchChartsDiscoverSection(targetUrl);
+                return { items: section.items, ...(nextCursor ? { moreCursor: nextCursor } : {}) };
+            },
+        },
+    },
+});

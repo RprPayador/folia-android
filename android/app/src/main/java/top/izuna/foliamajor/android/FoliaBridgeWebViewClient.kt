@@ -73,23 +73,54 @@ class FoliaBridgeWebViewClient(
             (host == "localhost" || host == "127.0.0.1") &&
             (path == LYRIC_PROXY_PATH || path == SOURCE_MEDIA_PROXY_PATH)
         ) {
-            val targetUrl = uri.getQueryParameter("url")?.trim().orEmpty()
-            if (targetUrl.isNotEmpty() && sourceHttpProxy.registry.isCoverUrlAllowed(targetUrl)) {
-                val media = sourceHttpProxy.fetchCoverMedia(targetUrl)
-                val headers = mapOf(
-                    "Cache-Control" to if (media.ok) "public, max-age=86400" else "no-store",
+            if (request.method.equals("OPTIONS", ignoreCase = true)) {
+                val preflightHeaders = mapOf(
                     "Access-Control-Allow-Origin" to "https://localhost",
+                    "Access-Control-Allow-Methods" to "GET, OPTIONS",
+                    "Access-Control-Allow-Headers" to "Range, Accept, Content-Type",
+                    "Access-Control-Max-Age" to "3600",
                 )
+                return WebResourceResponse("text/plain", "utf-8", 204, "No Content", preflightHeaders, ByteArrayInputStream(ByteArray(0)))
+            }
+            val targetUrl = uri.getQueryParameter("url")?.trim().orEmpty()
+            val isMediaEndpoint = path == SOURCE_MEDIA_PROXY_PATH
+            val allowed = targetUrl.isNotEmpty() && if (isMediaEndpoint) {
+                sourceHttpProxy.registry.isMediaUrlAllowed(targetUrl)
+            } else {
+                sourceHttpProxy.registry.isCoverUrlAllowed(targetUrl)
+            }
+            if (allowed) {
+                val rangeHeader = request.requestHeaders["Range"] ?: request.requestHeaders["range"]
+                val media = if (isMediaEndpoint) {
+                    sourceHttpProxy.fetchStreamMedia(targetUrl, rangeHeader)
+                } else {
+                    sourceHttpProxy.fetchCoverMedia(targetUrl)
+                }
+                val isPlaylist = media.contentType.contains("mpegurl", ignoreCase = true) ||
+                    targetUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+                val headers = LinkedHashMap<String, String>().apply {
+                    put("Cache-Control", if (media.ok && !isPlaylist) "public, max-age=86400" else "no-store")
+                    put("Access-Control-Allow-Origin", "https://localhost")
+                    put("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
+                    if (!media.contentRange.isNullOrBlank()) {
+                        put("Content-Range", media.contentRange)
+                    }
+                    if (!media.acceptRanges.isNullOrBlank()) {
+                        put("Accept-Ranges", media.acceptRanges)
+                    }
+                }
                 val reasonPhrase = when (media.status) {
                     200 -> "OK"
+                    206 -> "Partial Content"
                     403 -> "Forbidden"
                     404 -> "Not Found"
+                    413 -> "Payload Too Large"
                     502 -> "Bad Gateway"
                     else -> "Response"
                 }
                 return WebResourceResponse(
                     media.contentType,
-                    null,
+                    if (isPlaylist) "utf-8" else null,
                     media.status,
                     reasonPhrase,
                     headers,

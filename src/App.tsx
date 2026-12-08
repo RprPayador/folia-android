@@ -90,6 +90,8 @@ import { useLibraryAccountController } from './library/app/useLibraryAccountCont
 import { createLibraryAccountSwitchCleanupPort } from './library/app/createLibraryAccountPort';
 import { useAppWallToolsHost } from './components/app/wall-tools/useAppWallToolsHost';
 import { useRemoteQueueCommands } from './components/app/playback/bridges/useRemoteQueueCommands';
+import { useHlsPlaybackDecks } from './components/app/playback/bridges/useHlsPlaybackDecks';
+import { deckMatchesAudioSrc, getEffectiveDeckSource, isHlsAudioUrl } from './services/hlsAudioPlayback';
 import { selectAccountSyncPending, useLibraryAccountProviders, useLibraryAccountSelector } from './library/core/account/useLibraryAccount';
 import { syncAccountData } from './components/login/syncAccountData';
 import { resolveActiveProviderSummary } from './library/core/account/accountRules';
@@ -1362,14 +1364,46 @@ export default function App() {
     // schedule against, so the track after a blend would get no transition at all.
     useEffect(() => {
         const element = audioRef.current;
-        // currentSrc, not the src attribute: it only names a resource the element has actually
-        // selected, so a deck one tick into loading something new cannot answer with the old
-        // track's duration.
-        if (!audioSrc || element?.currentSrc !== audioSrc) return;
+        // currentSrc (or HLS logical src), not the raw src attribute: it only names a resource
+        // the element has actually selected, so a deck one tick into loading something new cannot
+        // answer with the old track's duration.
+        if (!audioSrc || !element) return;
+        const matchesCurrent = element.currentSrc === audioSrc
+            || (isHlsAudioUrl(audioSrc) && deckMatchesAudioSrc(element, audioSrc));
+        if (!matchesCurrent) return;
         if (Number.isFinite(element.duration) && element.duration > 0) {
             setDuration(element.duration);
         }
     }, [audioSrc, audioRef, setDuration]);
+
+    const deckASrc = isHifiRoute() ? undefined : automix.deckSrc('A');
+    const deckBSrc = isHifiRoute() ? undefined : automix.deckSrc('B');
+    const { hlsReadyRevision } = useHlsPlaybackDecks({
+        deckAElement: automix.getDeckElement('A'),
+        deckBElement: automix.getDeckElement('B'),
+        deckASrc,
+        deckBSrc,
+        onActiveDeckFatalError: (element, failedSrc) => {
+            if (isHifiRoute()) return;
+            if (!automix.isActiveDeck(element)) {
+                automix.handleTailEnded();
+                return;
+            }
+            endLoadingToPlay();
+            if (currentSong && failedSrc && !isLocalPlaybackSong(currentSong) && !isNavidromePlaybackSong(currentSong) && !isStagePlaybackSong(currentSong)) {
+                void handleOnlineMediaFailure({
+                    audioElement: element,
+                    failedSrc,
+                    song: currentSong,
+                    recoverOnlinePlaybackSource,
+                    skipAfterPlaybackFailure,
+                    autoplay: (!element.paused && !element.ended) || playerState === PlayerState.PLAYING || shouldAutoPlay.current,
+                });
+                return;
+            }
+            skipAfterPlaybackFailure();
+        },
+    });
 
     const { setupAudioAnalyzer, cacheSongAssets, cacheSongAssetsFor, adoptActiveDeckSource } = usePlaybackAudioBridge({
         audioRef,
@@ -1387,6 +1421,7 @@ export default function App() {
         getTargetPlaybackVolume,
         getCoverUrl,
         isTransitionAudible: automix.isTransitionAudible,
+        hlsReadyRevision,
     });
 
     const handleTranscodeFallback = useTranscodeFallback({
@@ -2555,12 +2590,15 @@ export default function App() {
     // On the HiFi route mpv plays the song: no deck gets a source (resolveDeckSrc would hand the
     // active one a warmed source), and every handler below does nothing, so a deck that still
     // fires an event (its pause on the way out) never drives the HiFi song.
-    const renderAudioDeck = (deck: AutomixDeckId, register: (element: HTMLAudioElement | null) => void) => (
+    const renderAudioDeck = (deck: AutomixDeckId, register: (element: HTMLAudioElement | null) => void) => {
+        const rawDeckSrc = playbackRoute === 'hifi' ? undefined : automix.deckSrc(deck);
+        const nativeDeckSrc = rawDeckSrc && isHlsAudioUrl(rawDeckSrc) ? undefined : rawDeckSrc;
+        return (
         <audio
             key={deck}
             ref={register}
             data-playback-deck={deck}
-            src={playbackRoute === 'hifi' ? undefined : automix.deckSrc(deck)}
+            src={nativeDeckSrc}
             preload="auto"
             crossOrigin="anonymous"
             loop={effectiveLoopMode === 'one' && automix.activeDeck === deck}
@@ -2581,10 +2619,10 @@ export default function App() {
                 // a drift. The state this watches for is the opposite one - a source we are on
                 // that some deck never picked up.
                 if (automix.isTransitionAudible() || !audioSrc) return;
-                if (automix.isActiveDeck(e.currentTarget) && e.currentTarget.getAttribute('src') !== audioSrc) {
+                if (automix.isActiveDeck(e.currentTarget) && !deckMatchesAudioSrc(e.currentTarget, audioSrc)) {
                     console.error('[Audio] the active deck is loading something other than the current source', {
                         deck,
-                        loading: e.currentTarget.getAttribute('src')?.slice(-40) ?? null,
+                        loading: getEffectiveDeckSource(e.currentTarget)?.slice(-40) ?? null,
                         audioSrc: audioSrc?.slice(-40) ?? null,
                     });
                 }
@@ -2610,7 +2648,7 @@ export default function App() {
                 lastAudioRecoverySourceRef.current = null;
                 setPlayerState(PlayerState.PLAYING);
                 // A preview clip is told of as it is heard, once per start of the song.
-                notePreviewPlaying(e.currentTarget.currentSrc, t);
+                notePreviewPlaying(getEffectiveDeckSource(e.currentTarget) || e.currentTarget.currentSrc, t);
                 // Last chance to refuse the blend, now that we know when this deck really started.
                 automix.handleActiveDeckPlaying();
             }}
@@ -2818,7 +2856,7 @@ export default function App() {
                     return;
                 }
 
-                const failedSrc = audioElement.currentSrc || audioSrc;
+                const failedSrc = getEffectiveDeckSource(audioElement) || audioSrc;
                 // Online sources (cached blobs included) refresh once and report a structured reason.
                 if (currentSong && failedSrc && !isLocalPlaybackSong(currentSong) && !isNavidromePlaybackSong(currentSong) && !isStagePlaybackSong(currentSong)) {
                     void handleOnlineMediaFailure({
@@ -2831,7 +2869,8 @@ export default function App() {
                 skipAfterPlaybackFailure();
             }}
         />
-    );
+        );
+    };
     return (
         <AppShell
             appStyle={appStyle}

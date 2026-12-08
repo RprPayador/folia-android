@@ -5,6 +5,7 @@ import {
     resolveSelectedStreamingSources,
     useAndroidUiStore,
 } from '../../../src/components/android/androidUiStore';
+import { formatStreamingSectionHeading } from '../../../src/components/android/AndroidHomeSections';
 import {
     createAndroidSourceProxyClient,
     resetPreviewSourceProxyAuth,
@@ -91,6 +92,26 @@ describe('Android multi-source streaming store & helpers', () => {
         expect(useAndroidUiStore.getState().closeTopOverlay('home')).toBe(true);
         expect(useAndroidUiStore.getState().isCookieDialogOpen).toBe(false);
         expect(useAndroidUiStore.getState().cookieDialogProviderId).toBeNull();
+    });
+
+    it('supports three-source (NetEase + Bandcamp + SoundCloud) multi-select persistence and section heading dedup', () => {
+        const available = ['netease', 'bandcamp', 'soundcloud'];
+        expect(resolveSelectedStreamingSources(null, available)).toEqual(['netease', 'bandcamp', 'soundcloud']);
+
+        // Deselect NetEase and Bandcamp -> SoundCloud-only mode persists cleanly.
+        useAndroidUiStore.getState().toggleStreamingSource('netease', available);
+        useAndroidUiStore.getState().toggleStreamingSource('bandcamp', available);
+        expect(useAndroidUiStore.getState().selectedStreamingSources).toEqual(['soundcloud']);
+        expect(storage.getItem(ANDROID_STREAMING_SOURCES_STORAGE_KEY)).toBe('["soundcloud"]');
+
+        // Re-selecting NetEase preserves canonical source ordering.
+        useAndroidUiStore.getState().toggleStreamingSource('netease', available);
+        expect(useAndroidUiStore.getState().selectedStreamingSources).toEqual(['netease', 'soundcloud']);
+
+        // Prevents duplicated source name prefix in streaming section headings.
+        expect(formatStreamingSectionHeading('Bandcamp', 'Bandcamp Discover')).toBe('Bandcamp · Discover');
+        expect(formatStreamingSectionHeading('Bandcamp', 'Discover')).toBe('Bandcamp · Discover');
+        expect(formatStreamingSectionHeading('SoundCloud', 'Stream 动态流')).toBe('SoundCloud · Stream 动态流');
     });
 });
 

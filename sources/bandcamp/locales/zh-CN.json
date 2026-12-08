@@ -12,7 +12,7 @@
   },
   "explore": {
     "musicFeed": "Music Feed",
-    "discover": "Bandcamp Discover",
+    "discover": "Discover",
     "newRelease": "新发行",
     "fanPurchase": "{{fan}} 购买并推荐",
     "fanPurchaseWithComment": "{{fan}} 购买并推荐：“{{comment}}”",

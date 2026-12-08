@@ -1,0 +1,198 @@
+import type { SoundCloudProxyResponse, SoundCloudTransport } from './soundcloudEnv';
+
+// Runtime SoundCloud client_id discovery, in-memory TTL caching, and one-shot 401/403 refresh retry.
+// No client_id or oauth_token is ever hardcoded in the repository.
+
+export const SOUNDCLOUD_ORIGIN = 'https://soundcloud.com';
+export const SOUNDCLOUD_API_ORIGIN = 'https://api-v2.soundcloud.com';
+
+const CLIENT_ID_TTL_MS = 6 * 60 * 60 * 1000;
+const MAX_BUNDLE_SCAN_COUNT = 10;
+
+const SCRIPT_SRC_REGEX = /<script\b[^>]*\bsrc=["'](https:\/\/[^"'\s]+\.sndcdn\.com\/assets\/[^"'\s]+\.js(?:\?[^"'\s]*)?)["'][^>]*>/gi;
+const CLIENT_ID_PATTERNS: readonly RegExp[] = [
+    /\bclient_id\s*:\s*["']([a-zA-Z0-9]{20,40})["']/,
+    /["']client_id["']\s*:\s*["']([a-zA-Z0-9]{20,40})["']/,
+    /[?&]client_id=([a-zA-Z0-9]{20,40})(?:[&"'\s)]|$)/,
+    /client_id\s*=\s*["']([a-zA-Z0-9]{20,40})["']/,
+];
+
+interface CachedClientId {
+    value: string;
+    fetchedAt: number;
+}
+
+let cachedClientId: CachedClientId | null = null;
+let inflightResolve: Promise<string> | null = null;
+
+/** Resets cached SoundCloud client_id (used on source teardown and in unit tests). */
+export const resetSoundCloudClientIdCache = (): void => {
+    cachedClientId = null;
+    inflightResolve = null;
+};
+
+/** Returns the currently cached client_id if fresh, or null. */
+export const peekCachedSoundCloudClientId = (now = Date.now()): string | null => {
+    if (!cachedClientId) return null;
+    if (now - cachedClientId.fetchedAt >= CLIENT_ID_TTL_MS) {
+        cachedClientId = null;
+        return null;
+    }
+    return cachedClientId.value;
+};
+
+/** Extracts public SoundCloud JS bundle URLs from homepage HTML, newest/last bundles first. */
+export const extractSoundCloudBundleUrls = (html: string): string[] => {
+    if (!html) return [];
+    const seen = new Set<string>();
+    const found: string[] = [];
+    SCRIPT_SRC_REGEX.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = SCRIPT_SRC_REGEX.exec(html)) !== null) {
+        const url = match[1]?.trim();
+        if (url && !seen.has(url)) {
+            seen.add(url);
+            found.push(url);
+        }
+    }
+    // SoundCloud places the main runtime bundle containing client_id near the end of the page.
+    return found.reverse();
+};
+
+/** Extracts a SoundCloud public client_id token from a JS bundle string. */
+export const extractSoundCloudClientIdFromJs = (bundleText: string): string | null => {
+    if (!bundleText) return null;
+    for (const pattern of CLIENT_ID_PATTERNS) {
+        const match = pattern.exec(bundleText);
+        const candidate = match?.[1]?.trim();
+        if (candidate && candidate.length >= 20 && candidate.length <= 40) {
+            return candidate;
+        }
+    }
+    return null;
+};
+
+/** Appends or replaces the `client_id` query parameter on an HTTPS SoundCloud API URL. */
+export const withSoundCloudClientId = (rawUrl: string, clientId: string): string => {
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.set('client_id', clientId);
+    return parsed.toString();
+};
+
+const fetchFreshClientId = async (transport: SoundCloudTransport): Promise<string> => {
+    const homeRes = await transport.request({
+        method: 'GET',
+        url: `${SOUNDCLOUD_ORIGIN}/`,
+        headers: {
+            Accept: 'text/html,application/xhtml+xml',
+        },
+        includeAuth: false,
+    });
+    if (!homeRes.ok || !homeRes.bodyText) {
+        throw new Error(homeRes.errorMessage || `Failed to load SoundCloud homepage (${homeRes.status})`);
+    }
+
+    // Some deployments inline client_id directly in hydrated HTML; check before fetching bundles.
+    const inlineId = extractSoundCloudClientIdFromJs(homeRes.bodyText);
+    if (inlineId) {
+        cachedClientId = { value: inlineId, fetchedAt: Date.now() };
+        return inlineId;
+    }
+
+    const bundleUrls = extractSoundCloudBundleUrls(homeRes.bodyText).slice(0, MAX_BUNDLE_SCAN_COUNT);
+    for (const bundleUrl of bundleUrls) {
+        const bundleRes = await transport.request({
+            method: 'GET',
+            url: bundleUrl,
+            headers: {
+                Accept: 'application/javascript,text/javascript,*/*',
+                Referer: `${SOUNDCLOUD_ORIGIN}/`,
+            },
+            includeAuth: false,
+        });
+        if (!bundleRes.ok || !bundleRes.bodyText) continue;
+        const found = extractSoundCloudClientIdFromJs(bundleRes.bodyText);
+        if (found) {
+            cachedClientId = { value: found, fetchedAt: Date.now() };
+            return found;
+        }
+    }
+
+    throw new Error('Could not discover SoundCloud client_id from public assets');
+};
+
+/** Resolves and caches a runtime SoundCloud client_id, coalescing concurrent lookups. */
+export const resolveSoundCloudClientId = async (
+    transport: SoundCloudTransport,
+    options: { forceRefresh?: boolean } = {},
+): Promise<string> => {
+    if (!options.forceRefresh) {
+        const cached = peekCachedSoundCloudClientId();
+        if (cached) return cached;
+    } else {
+        cachedClientId = null;
+    }
+
+    if (!inflightResolve) {
+        inflightResolve = fetchFreshClientId(transport).finally(() => {
+            inflightResolve = null;
+        });
+    }
+    return await inflightResolve;
+};
+
+export interface SoundCloudApiRequestOptions {
+    method?: 'GET' | 'POST';
+    includeAuth?: boolean;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+}
+
+/**
+ * Executes a SoundCloud api-v2 request with runtime `client_id` injection.
+ * Automatically invalidates and refreshes `client_id` once on HTTP 401/403 (max 1 retry).
+ */
+export const requestSoundCloudApi = async (
+    transport: SoundCloudTransport,
+    pathOrUrl: string,
+    options: SoundCloudApiRequestOptions = {},
+): Promise<SoundCloudProxyResponse> => {
+    const fullBaseUrl = pathOrUrl.startsWith('https://')
+        ? pathOrUrl
+        : `${SOUNDCLOUD_API_ORIGIN}${pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`}`;
+
+    const executeWithClientId = async (clientId: string): Promise<SoundCloudProxyResponse> => (
+        transport.request({
+            method: options.method ?? 'GET',
+            url: withSoundCloudClientId(fullBaseUrl, clientId),
+            headers: {
+                Accept: 'application/json, text/javascript, */*; q=0.1',
+                Origin: SOUNDCLOUD_ORIGIN,
+                Referer: `${SOUNDCLOUD_ORIGIN}/`,
+                ...(options.headers ?? {}),
+            },
+            ...(options.body !== undefined ? { body: options.body } : {}),
+            includeAuth: options.includeAuth ?? false,
+            ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+        })
+    );
+
+    const firstClientId = await resolveSoundCloudClientId(transport);
+    const firstResponse = await executeWithClientId(firstClientId);
+
+    if (firstResponse.status !== 401 && firstResponse.status !== 403) {
+        return firstResponse;
+    }
+
+    // One-shot refresh loop: invalidate cached client_id, extract a fresh one, and retry at most once.
+    resetSoundCloudClientIdCache();
+    let refreshedClientId: string;
+    try {
+        refreshedClientId = await resolveSoundCloudClientId(transport, { forceRefresh: true });
+    } catch {
+        return firstResponse;
+    }
+
+    return await executeWithClientId(refreshedClientId);
+};

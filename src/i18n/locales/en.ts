@@ -7625,7 +7625,8 @@ export default {
       "playlist": "Playlist",
       "daily": "Daily Mix",
       "purchased": "Collection",
-      "wishlist": "Wishlist"
+      "wishlist": "Wishlist",
+      "likes": "Likes"
     },
     "folia": {
       "hint": "Manage your cross-source Folia playlists and mix tracks seamlessly across streaming and local sources.",
@@ -7663,7 +7664,7 @@ export default {
       "recommendedSectionTitle": "Recommended",
       "musicFeedSectionTitle": "Music Feed",
       "discoverSectionTitle": "Discover",
-      "signInForFeed": "Sign in for Music Feed",
+      "signInForFeed": "Sign in for Feed",
       "signOut": "Sign out",
       "loadMore": "Load More",
       "noSourceSelected": "Select at least one streaming source above",
@@ -7722,6 +7723,10 @@ export default {
     "cookieDialog": {
       "title": "Sign In with Cookie",
       "titleWithProvider": "Sign In to {{provider}} with Cookie",
+      "webLoginTitle": "Sign In to {{provider}}",
+      "webLoginNote": "Sign in via built-in web login for {{provider}}. Session credentials are stored encrypted in device Keystore.",
+      "webLoginAction": "Continue with {{provider}} Web Sign-In",
+      "manualDivider": "or paste cookie manually",
       "description": "Paste your session cookie or MUSIC_U token. It is verified before saving and never logged or sent to third parties.",
       "placeholder": "Paste MUSIC_U=... or full cookie string",
       "submit": "Verify & Sign In",

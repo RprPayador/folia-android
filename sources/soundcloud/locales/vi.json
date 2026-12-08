@@ -1,0 +1,28 @@
+{
+  "name": "SoundCloud",
+  "shortName": "SoundCloud",
+  "previewTag": "Go+ Nghe thử",
+  "login": {
+    "title": "Đăng nhập SoundCloud",
+    "note": "Đăng nhập qua trình duyệt tích hợp để đồng bộ Bài hát đã thích, danh sách phát, album và Stream, hoặc dán cookie oauth_token.",
+    "cookieLabel": "Cookie oauth_token SoundCloud",
+    "cookiePlaceholder": "Dán oauth_token=... hoặc toàn bộ chuỗi Cookie",
+    "submit": "Xác minh & Đăng nhập",
+    "formNote": "Được mã hóa an toàn trong Keystore thiết bị để truy cập mục Đã thích, danh sách phát, album và Stream.",
+    "invalidCookie": "Không thể xác minh đăng nhập SoundCloud. Vui lòng kiểm tra lại cookie oauth_token."
+  },
+  "playback": {
+    "previewNotice": "Bản nhạc SoundCloud Go+ này chỉ phát đoạn nghe thử"
+  },
+  "library": {
+    "likes": "Bài hát đã thích",
+    "likesDesc": "Các bài hát bạn đã thích trên SoundCloud"
+  },
+  "explore": {
+    "stream": "Stream",
+    "selections": "Danh sách đề xuất",
+    "discover": "Khám phá",
+    "repost": "{{user}} đã đăng lại",
+    "posted": "{{user}} đã đăng"
+  }
+}

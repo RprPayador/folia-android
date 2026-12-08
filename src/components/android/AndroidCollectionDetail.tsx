@@ -8,6 +8,7 @@ import { omni } from '../../services/onlineMusic/omni';
 import { getFoliaPlaylist } from '../../services/foliaPlaylist/foliaPlaylistService';
 import { buildLocalEntrySong } from '../../services/foliaPlaylist/foliaPlaylistRows';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
+import { getSongTag } from '../../services/onlineMusic/songAvailability';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
 
@@ -47,6 +48,7 @@ interface DetailTrackRowProps {
     isActive: boolean;
     unknownArtistLabel: string;
     sourceBadgeLabel?: string | null;
+    statusTagLabel?: string | null;
     subtleText: string;
     activeRow: string;
     rowHover: string;
@@ -59,6 +61,7 @@ const DetailTrackRow = React.memo(function DetailTrackRow({
     isActive,
     unknownArtistLabel,
     sourceBadgeLabel,
+    statusTagLabel,
     subtleText,
     activeRow,
     rowHover,
@@ -104,6 +107,14 @@ const DetailTrackRow = React.memo(function DetailTrackRow({
                             {sourceBadgeLabel}
                         </span>
                     )}
+                    {statusTagLabel && (
+                        <span
+                            data-testid="android-track-status-tag"
+                            className="shrink-0 rounded-md border border-amber-400/35 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
+                        >
+                            {statusTagLabel}
+                        </span>
+                    )}
                 </div>
                 <div className={`truncate text-xs sm:text-[13px] ${subtleText}`}>
                     {artistLabel}
@@ -124,6 +135,8 @@ interface DetailListRowProps {
     unknownArtistLabel: string;
     showTrackSourceBadges: boolean;
     localSourceLabel: string;
+    unavailableTagLabel: string;
+    videoTagLabel: string;
     subtleText: string;
     activeRow: string;
     rowHover: string;
@@ -151,6 +164,8 @@ const DetailListRow = ({
     unknownArtistLabel,
     showTrackSourceBadges,
     localSourceLabel,
+    unavailableTagLabel,
+    videoTagLabel,
     subtleText,
     activeRow,
     rowHover,
@@ -174,6 +189,7 @@ const DetailListRow = ({
         const songKey = getPlaybackSongKey(song);
         const isActive = currentSongKey !== null && songKey === currentSongKey;
         const sourceBadgeLabel = showTrackSourceBadges ? resolveTrackSourceBadge(song, localSourceLabel) : null;
+        const statusTagLabel = getSongTag(song, { unavailable: unavailableTagLabel, video: videoTagLabel }) || null;
         return (
             <div style={style} className="px-4 pb-1.5">
                 <DetailTrackRow
@@ -182,6 +198,7 @@ const DetailListRow = ({
                     isActive={isActive}
                     unknownArtistLabel={unknownArtistLabel}
                     sourceBadgeLabel={sourceBadgeLabel}
+                    statusTagLabel={statusTagLabel}
                     subtleText={subtleText}
                     activeRow={activeRow}
                     rowHover={rowHover}
@@ -352,6 +369,8 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const refreshLabel = t('android.actions.refresh');
     const showTrackSourceBadges = collection.type === 'folia_playlist';
     const localSourceLabel = t('android.nav.local');
+    const unavailableTagLabel = t('status.songUnavailableTag');
+    const videoTagLabel = t('status.songVideoTag');
 
     const surfaceBg = isDaylight
         ? 'bg-[#fafafa] text-zinc-900 border-black/10'
@@ -444,6 +463,8 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         unknownArtistLabel,
         showTrackSourceBadges,
         localSourceLabel,
+        unavailableTagLabel,
+        videoTagLabel,
         subtleText,
         activeRow,
         rowHover,
@@ -467,7 +488,9 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         showTrackSourceBadges,
         subtleText,
         tracks,
+        unavailableTagLabel,
         unknownArtistLabel,
+        videoTagLabel,
     ]);
 
     return (
