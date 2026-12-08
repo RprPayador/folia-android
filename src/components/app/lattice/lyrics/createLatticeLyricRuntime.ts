@@ -10,6 +10,7 @@ import { createLatticeTimeline, stepLatticeSpring } from './latticeLyricTimeline
 import { createLatticeLyricFrameLoop } from './latticeLyricFrameLoop';
 import type { LatticeLyricInput, LatticeLyricRuntime } from './types';
 import { resolveSingleTrackSubtitleMode } from '../../../../utils/lyrics/alternateText';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
 import { resolveThemeFontStack, resolveThemeFontWeight, resolveThemeTranslationFontStack } from '../../../../utils/fontStacks';
 
 // src/components/app/lattice/lyrics/createLatticeLyricRuntime.ts
@@ -136,7 +137,9 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
     app.canvas.setAttribute('aria-hidden', 'true');
     let timeline = createLatticeTimeline(input.lines), lastTime = input.currentTime.get();
     let lastEntries: MonetVisibleLineEntry[] | null = null;
+    let pendingEntries: MonetVisibleLineEntry[] = [];
     let dirty = true;
+    const staggerSecondaryLines = isAndroidApp();
     const tracks = new Map<string, Track>();
     const uncacheTrack = (track: Track) => {
         if (!track.cached) return;
@@ -148,29 +151,64 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
         tracks.forEach(track => { uncacheTrack(track); track.view.destroy(); });
         tracks.clear();
         lastEntries = null;
+        pendingEntries = [];
         dirty = true;
+    };
+    const materializeEntry = (entry: MonetVisibleLineEntry): Track => {
+        // Lattice draws the translation row inside its own lyric scene, not the shared bottom subtitle, so it
+        // cannot stack two rows yet: the 'both' option falls back to translation only (phase 2 will add a track).
+        const layout = layoutLatticeLine(entry.line, typography, Math.max(1, width - typography.padding * 2), raster.measure,
+            resolveSingleTrackSubtitleMode(input.subtitleContentMode ?? 'translation') === 'romanization');
+        const view = createLatticeLineView(pixi, raster, stage, entry, layout, typography, input, resolution, shared);
+        const track: Track = {
+            view,
+            y: height * 0.46 + (entry.offset >= 0 ? 34 : -34),
+            vy: 0,
+            scale: 0.7,
+            vs: 0,
+            alpha: 0,
+            blur: 5,
+            fromAlpha: 0,
+            fromBlur: 5,
+            elapsed: 0,
+            status: entry.status,
+            offset: entry.offset,
+            leaving: false,
+            cached: false,
+        };
+        tracks.set(entry.key, track);
+        dirty = true;
+        return track;
     };
     const refreshEntries = (entries: MonetVisibleLineEntry[]) => {
         dirty = true;
+        pendingEntries = [];
         for (const track of tracks.values()) {
             track.leaving = true; track.fromAlpha = track.alpha; track.fromBlur = track.blur; track.elapsed = 0;
         }
+        let createdNow = 0;
+        const deferred: MonetVisibleLineEntry[] = [];
         for (const entry of entries) {
             let track = tracks.get(entry.key);
             if (!track) {
-                // Lattice draws the translation row inside its own lyric scene, not the shared bottom subtitle, so it
-                // cannot stack two rows yet: the 'both' option falls back to translation only (phase 2 will add a track).
-                const layout = layoutLatticeLine(entry.line, typography, Math.max(1, width - typography.padding * 2), raster.measure,
-                    resolveSingleTrackSubtitleMode(input.subtitleContentMode ?? 'translation') === 'romanization');
-                const view = createLatticeLineView(pixi, raster, stage, entry, layout, typography, input, resolution, shared);
-                track = { view, y: height * 0.46 + (entry.offset >= 0 ? 34 : -34), vy: 0, scale: 0.7, vs: 0,
-                    alpha: 0, blur: 5, fromAlpha: 0, fromBlur: 5, elapsed: 0, status: entry.status, offset: entry.offset, leaving: false, cached: false };
-                tracks.set(entry.key, track);
+                // On Android, materialize the anchor/active line immediately and stagger remaining
+                // context lines at 1 line per animation frame so song switches do not stall a single
+                // frame with 15-30 synchronous Canvas2D + texImage2D glyph uploads.
+                if (staggerSecondaryLines && entry.offset !== 0 && createdNow >= 1) {
+                    deferred.push(entry);
+                    continue;
+                }
+                track = materializeEntry(entry);
+                createdNow += 1;
             }
             if (track.status !== entry.status || track.offset !== entry.offset) {
                 uncacheTrack(track);
             }
             track.status = entry.status; track.offset = entry.offset; track.leaving = false;
+        }
+        if (deferred.length > 0) {
+            deferred.sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset));
+            pendingEntries = deferred;
         }
         // Leaving tracks whose blur does not change (already defocused passed/waiting lines) keep
         // their cached texture so exit fades run as a single textured quad instead of 4 blur passes/frame.
@@ -190,7 +228,15 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
             if (time < lastTime || Math.abs(time - lastTime) > 0.75) clear();
             lastTime = time;
             const entries = timeline(time);
-            if (entries !== lastEntries) { refreshEntries(entries); lastEntries = entries; }
+            if (entries !== lastEntries) {
+                refreshEntries(entries);
+                lastEntries = entries;
+            } else if (pendingEntries.length > 0) {
+                const nextEntry = pendingEntries.shift();
+                if (nextEntry && !tracks.has(nextEntry.key)) {
+                    materializeEntry(nextEntry);
+                }
+            }
             const anchor = entries.find(e => e.offset === 0);
             const anchorTrack = anchor ? tracks.get(anchor.key) : undefined;
             const room = Math.max(typography.lineHeight, height - typography.padding * 2);
@@ -257,7 +303,7 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
                 app.render();
                 dirty = false;
             }
-            return moving;
+            return moving || pendingEntries.length > 0;
         } catch (error) { reportError(error); return false; }
     };
     const loop = createLatticeLyricFrameLoop(draw);

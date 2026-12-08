@@ -66,6 +66,22 @@ class MainActivity : BridgeActivity() {
         val root = window.decorView
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
             val immersive = immersiveRequested
+            // Keep decorView free of system-bar padding (which would stack on top of CSS
+            // --folia-safe-* and shift bottom touch hitboxes up by 32-56dp) while still respecting
+            // active IME height for text inputs.
+            val imeBottom = if (windowInsets.isVisible(WindowInsetsCompat.Type.ime())) {
+                windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            } else {
+                0
+            }
+            if (
+                view.paddingLeft != 0 ||
+                view.paddingTop != 0 ||
+                view.paddingRight != 0 ||
+                view.paddingBottom != imeBottom
+            ) {
+                view.setPadding(0, 0, 0, imeBottom)
+            }
             // While immersive playback is active, keep only physical cutout insets so transient
             // swipe-revealed bars never trigger a full-page WebView reflow.
             val insetMask = if (immersive) {
@@ -89,7 +105,15 @@ class MainActivity : BridgeActivity() {
             if (systemBarsTracker.update(next)) {
                 dispatchSystemBarsState(next)
             }
-            ViewCompat.onApplyWindowInsets(view, windowInsets)
+            // Forward synchronized system-bar/cutout insets to WebView so env(safe-area-inset-*)
+            // matches --android-safe-* in both normal and immersive modes without extra padding.
+            val passthroughInsets = WindowInsetsCompat.Builder(windowInsets)
+                .setInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+                    activeInsets,
+                )
+                .build()
+            ViewCompat.onApplyWindowInsets(view, passthroughInsets)
         }
         ViewCompat.requestApplyInsets(root)
     }

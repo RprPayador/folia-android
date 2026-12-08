@@ -103,13 +103,26 @@ const BUILT_IN_COVER_URL_RULES: readonly CoverUrlRule[] = [
 ];
 
 const coverUrlRules: CoverUrlRule[] = [...BUILT_IN_COVER_URL_RULES];
+const MAX_SIZED_COVER_URL_CACHE = 512;
+const sizedCoverUrlCache = new Map<string, string>();
+
+const rememberSizedCoverUrl = (key: string, value: string): string => {
+    if (sizedCoverUrlCache.size >= MAX_SIZED_COVER_URL_CACHE) {
+        const oldest = sizedCoverUrlCache.keys().next().value;
+        if (oldest !== undefined) sizedCoverUrlCache.delete(oldest);
+    }
+    sizedCoverUrlCache.set(key, value);
+    return value;
+};
 
 /** Adds a picture host's rule (Folium 2.0: a source's covers capability); returns the function that takes it out. */
 export const registerCoverUrlRule = (rule: CoverUrlRule): (() => void) => {
     coverUrlRules.push(rule);
+    sizedCoverUrlCache.clear();
     return () => {
         const at = coverUrlRules.indexOf(rule);
         if (at >= 0) coverUrlRules.splice(at, 1);
+        sizedCoverUrlCache.clear();
     };
 };
 
@@ -177,39 +190,42 @@ export const getSizedCoverUrl = (url: string | null | undefined, size: number): 
     if (!trimmedUrl) return '';
 
     const normalizedSize = Math.max(1, Math.round(size));
+    const cacheKey = `${normalizedSize}\0${trimmedUrl}`;
+    const cached = sizedCoverUrlCache.get(cacheKey);
+    if (cached !== undefined) return cached;
 
     try {
         const urlObj = new URL(trimmedUrl);
         if (NON_RESIZABLE_COVER_PROTOCOLS.has(urlObj.protocol)) {
-            return trimmedUrl;
+            return rememberSizedCoverUrl(cacheKey, trimmedUrl);
         }
 
         if (urlObj.protocol === 'folia-cover:') {
-            return withLocalCoverThumbnailSize(urlObj, normalizedSize);
+            return rememberSizedCoverUrl(cacheKey, withLocalCoverThumbnailSize(urlObj, normalizedSize));
         }
 
         const sized = firstRuleAnswer(urlObj, (rule, url) => rule.sized(url, normalizedSize));
-        if (sized) return sized;
+        if (sized) return rememberSizedCoverUrl(cacheKey, sized);
 
         if (urlObj.pathname.includes('getCoverArt')) {
             urlObj.searchParams.set('size', String(normalizedSize));
-            return urlObj.toString();
+            return rememberSizedCoverUrl(cacheKey, urlObj.toString());
         }
 
-        return trimmedUrl;
+        return rememberSizedCoverUrl(cacheKey, trimmedUrl);
     } catch {
         if (trimmedUrl.startsWith('/__folia_cover/')) {
             const localUrl = new URL(trimmedUrl, 'https://folia.local');
             localUrl.searchParams.set('size', String(resolveLocalCoverThumbnailSize(normalizedSize)));
-            return `${localUrl.pathname}${localUrl.search}`;
+            return rememberSizedCoverUrl(cacheKey, `${localUrl.pathname}${localUrl.search}`);
         }
 
         for (const rule of coverUrlRules) {
             const sized = rule.sizedText?.(trimmedUrl, normalizedSize);
-            if (sized) return sized;
+            if (sized) return rememberSizedCoverUrl(cacheKey, sized);
         }
 
-        return trimmedUrl;
+        return rememberSizedCoverUrl(cacheKey, trimmedUrl);
     }
 };
 

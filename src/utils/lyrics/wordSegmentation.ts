@@ -36,6 +36,24 @@ export const segmentsFromBoundaries = (boundaries: string[]): LyricWordSegment[]
     });
 };
 
+let cachedWordSegmenterCtor: typeof Intl.Segmenter | undefined;
+let cachedWordSegmenter: Intl.Segmenter | null = null;
+const getWordSegmenter = (): Intl.Segmenter | null => {
+    const Segmenter = typeof Intl !== 'undefined' ? Intl.Segmenter : undefined;
+    if (!Segmenter) {
+        return null;
+    }
+    if (cachedWordSegmenterCtor !== Segmenter) {
+        cachedWordSegmenterCtor = Segmenter;
+        try {
+            cachedWordSegmenter = new Segmenter(undefined, { granularity: 'word' });
+        } catch {
+            cachedWordSegmenter = null;
+        }
+    }
+    return cachedWordSegmenter;
+};
+
 /**
  * Intl.Segmenter word split, falling back to graphemes when the runtime has no Segmenter. The
  * fallback preserves every code unit, so offsets stay valid and line timing is never lost.
@@ -45,10 +63,10 @@ export const segmentTextWords = (text: string): LyricWordSegment[] => {
         return [];
     }
 
-    const Segmenter = typeof Intl !== 'undefined' ? Intl.Segmenter : undefined;
-    if (Segmenter) {
+    const segmenter = getWordSegmenter();
+    if (segmenter) {
         try {
-            return Array.from(new Segmenter(undefined, { granularity: 'word' }).segment(text), part => ({
+            return Array.from(segmenter.segment(text), part => ({
                 segment: part.segment,
                 index: part.index,
                 isWordLike: part.isWordLike ?? isWordLikeText(part.segment),

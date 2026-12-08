@@ -72,18 +72,30 @@ const sameBoundaries = (a: string[] | undefined, b: string[]) => (
  * Bakes icu-folia's split onto every line as `autoWordSegments`. Returns the input untouched when
  * the engines are not ready or every line already carries this exact split, so calling it again
  * (the late re-bake, a record patch) never replaces lyrics for nothing.
+ * Optional `maxLines` limits synchronous segmentation to the leading lines on mobile song switches.
  */
-export const applyAutoWordSegmentation = (lyrics: LyricData | null): LyricData | null => {
+export const applyAutoWordSegmentation = (
+    lyrics: LyricData | null,
+    options?: { maxLines?: number },
+): LyricData | null => {
     if (!lyrics || !engines) {
         return lyrics;
     }
 
+    const limit = options?.maxLines ?? Number.POSITIVE_INFINITY;
     let changed = false;
-    const lines = lyrics.lines.map(line => {
-        if (!line.fullText) {
+    const lines = lyrics.lines.map((line, index) => {
+        if (!line.fullText || index >= limit) {
             return line;
         }
-        const boundaries = segmentWithIcuFolia(line.fullText, engines);
+        let boundaries = liveMemo.get(line.fullText);
+        if (!boundaries) {
+            boundaries = segmentWithIcuFolia(line.fullText, engines);
+            if (liveMemo.size >= LIVE_MEMO_LIMIT) {
+                liveMemo.delete(liveMemo.keys().next().value as string);
+            }
+            liveMemo.set(line.fullText, boundaries);
+        }
         if (sameBoundaries(line.autoWordSegments, boundaries)) {
             return line;
         }

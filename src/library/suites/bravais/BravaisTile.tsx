@@ -1,4 +1,4 @@
-import React, { memo, useLayoutEffect, useRef, useState, type MouseEvent, type MutableRefObject } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type MutableRefObject } from 'react';
 import { WallTitle } from '../../../components/wall/WallTitle';
 import { useWallPosterArtwork } from '../../../components/wall/useWallPosterArtwork';
 import { parseWallSlotKey } from '../../../components/wall/wallSlots';
@@ -317,8 +317,9 @@ function BravaisTile({
     const latestFaceBackgroundRef = useRef(faceBackgroundImage);
     latestFaceBackgroundRef.current = faceBackgroundImage;
 
-    // Release the face element's CSS background-image ref on unmount (and restore on StrictMode remount).
-    useLayoutEffect(() => {
+    // Release the face element's CSS background-image ref in passive cleanup (after DOM detach)
+    // so reculls drop bitmap handles without dirtying live DOM styles synchronously before removeChild.
+    useEffect(() => {
         const faceNode = faceRef.current;
         if (faceNode && faceNode.style.backgroundImage === 'none') {
             faceNode.style.backgroundImage = latestFaceBackgroundRef.current;

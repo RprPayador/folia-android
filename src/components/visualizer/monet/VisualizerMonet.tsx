@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { motion, useAnimate, useMotionValueEvent, useDragControls, useMotionValue } from 'framer-motion';
+import { motion, useMotionValueEvent, useDragControls, useMotionValue } from 'framer-motion';
 import { RotateCcw } from 'lucide-react';
 import { Tooltip } from '../../modal/settings/kit/Tooltip';
 import { SettingsKitThemeContext } from '../../modal/settings/kit/kitTheme';
@@ -58,9 +58,32 @@ interface MonetIntroRevealProps {
     children?: React.ReactNode;
 }
 
+const formatMonetIntroTransform = (pose: MonetIntroPose): string => {
+    const parts: string[] = [];
+    if (pose.x !== undefined || pose.y !== undefined) {
+        parts.push(`translate3d(${pose.x ?? 0}px, ${pose.y ?? 0}px, 0)`);
+    }
+    if (pose.scale !== undefined) {
+        parts.push(`scale(${pose.scale})`);
+    }
+    if (pose.scaleY !== undefined) {
+        parts.push(`scaleY(${pose.scaleY})`);
+    }
+    return parts.length > 0 ? parts.join(' ') : 'none';
+};
+
+const toMonetIntroKeyframe = (pose: MonetIntroPose, includeTransform: boolean, includeOpacity: boolean): Keyframe => {
+    const frame: Keyframe = {};
+    if (includeOpacity && pose.opacity !== undefined) frame.opacity = pose.opacity;
+    if (includeTransform) frame.transform = formatMonetIntroTransform(pose);
+    return frame;
+};
+
 /**
  * Replays Monet's entrance choreography on track changes without unmounting stateful children
  * (the lyric rail ResizeObserver/layout cache, floating decor, and bottom audio canvas).
+ * Uses native compositor WAAPI keyframes so 7 concurrent 1.0–2.2s intro tracks require zero
+ * main-thread JS rAF style writes or synchronous style reads during song switches.
  */
 const MonetIntroReveal: React.FC<MonetIntroRevealProps> = ({
     introKey,
@@ -73,23 +96,41 @@ const MonetIntroReveal: React.FC<MonetIntroRevealProps> = ({
     style,
     children,
 }) => {
-    const [scope, animate] = useAnimate<HTMLDivElement>();
+    const nodeRef = useRef<HTMLDivElement | null>(null);
     const animConfigRef = useRef({ from, to, duration, delay, ease });
     animConfigRef.current = { from, to, duration, delay, ease };
 
     useLayoutEffect(() => {
-        const node = scope.current;
-        if (!node) return undefined;
+        const node = nodeRef.current;
+        if (!node || typeof node.animate !== 'function') return undefined;
         const { from: initialPose, to: targetPose, duration: dur, delay: del, ease: curve } = animConfigRef.current;
-        animate(node, initialPose, { duration: 0 });
-        const controls = animate(node, targetPose, { duration: dur, delay: del, ease: curve });
+        const includeTransform = initialPose.x !== undefined || initialPose.y !== undefined
+            || initialPose.scale !== undefined || initialPose.scaleY !== undefined
+            || targetPose.x !== undefined || targetPose.y !== undefined
+            || targetPose.scale !== undefined || targetPose.scaleY !== undefined;
+        const includeOpacity = initialPose.opacity !== undefined || targetPose.opacity !== undefined;
+        const easing = Array.isArray(curve)
+            ? `cubic-bezier(${curve[0]}, ${curve[1]}, ${curve[2]}, ${curve[3]})`
+            : 'ease-out';
+        const animation = node.animate(
+            [
+                toMonetIntroKeyframe(initialPose, includeTransform, includeOpacity),
+                toMonetIntroKeyframe(targetPose, includeTransform, includeOpacity),
+            ],
+            {
+                duration: dur * 1000,
+                delay: del * 1000,
+                easing,
+                fill: 'backwards',
+            },
+        );
         return () => {
-            controls.stop();
+            animation.cancel();
         };
-    }, [animate, introKey, scope]);
+    }, [introKey]);
 
     return (
-        <div ref={scope} className={className} style={style}>
+        <div ref={nodeRef} className={className} style={style}>
             {children}
         </div>
     );

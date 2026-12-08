@@ -32,8 +32,12 @@ const readScope = (text: string): string | null => /^\[([^\]\s]{1,40})\]/.exec(t
 
 /** Bounded, because this runs for the whole life of the app and a long session logs a lot. */
 const LIMIT = 1000;
+const TRIM_SLACK = 128;
 
-let entries: ConsoleLogEntry[] = [];
+// Mutated in place with amortized trimming; `snapshot` is materialized lazily on read so hot
+// console.* calls during playback/scrolling do not copy a 1000-entry array when no viewer is open.
+let buffer: ConsoleLogEntry[] = [];
+let snapshot: ConsoleLogEntry[] | null = null;
 let nextId = 0;
 const listeners = new Set<() => void>();
 
@@ -47,6 +51,11 @@ const listeners = new Set<() => void>();
  */
 const format = (value: unknown): string => {
     if (typeof value === 'string') return value;
+    if (value === null) return 'null';
+    if (value === undefined) return 'undefined';
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint' || typeof value === 'symbol') {
+        return String(value);
+    }
     if (value instanceof Error) return value.stack ?? `${value.name}: ${value.message}`;
     try {
         const seen = new WeakSet<object>();
@@ -115,23 +124,27 @@ const push = (level: ConsoleLevel, args: unknown[]) => {
     // Before the formatting, not after: turning capture off has to stop the work, not just the
     // storing. Serialising every console argument is the expensive half.
     if (!capturing) return;
-    const text = args.map(format).join(' ');
-    // A new array rather than a mutated one: useSyncExternalStore compares snapshots by identity,
-    // and a buffer changed in place would leave the panel rendering a list it thinks is current.
-    entries = entries.concat({
+    const text = args.length === 1 ? format(args[0]) : args.map(format).join(' ');
+    const entry: ConsoleLogEntry = {
         id: nextId += 1,
         at: Date.now(),
         level,
         text,
         scope: readScope(text),
-    });
-    if (entries.length > LIMIT) entries = entries.slice(entries.length - LIMIT);
+    };
+    buffer.push(entry);
+    if (buffer.length >= LIMIT + TRIM_SLACK) {
+        buffer.splice(0, buffer.length - LIMIT);
+    }
+    snapshot = null;
     // After the buffer, and never allowed to throw back into it: a sink that fails is a log that is
     // not written, not a console call that raises inside whatever was being logged about.
     if (sink) {
-        try { sink(entries[entries.length - 1]); } catch { /* the sink's problem, not the caller's */ }
+        try { sink(entry); } catch { /* the sink's problem, not the caller's */ }
     }
-    listeners.forEach(listener => listener());
+    if (listeners.size > 0) {
+        listeners.forEach(listener => listener());
+    }
 };
 
 /**
@@ -144,14 +157,23 @@ const push = (level: ConsoleLevel, args: unknown[]) => {
  */
 export const recordMainProcessLines = (lines: ReadonlyArray<{ at: number; level: ConsoleLevel; text: string }>) => {
     if (!capturing || !lines.length) return;
-    entries = entries
-        .concat(lines.map(({ at, level, text }) => ({ id: nextId += 1, at, level, text, scope: readScope(text) })))
-        .sort((a, b) => a.at - b.at);
-    if (entries.length > LIMIT) entries = entries.slice(entries.length - LIMIT);
-    listeners.forEach(listener => listener());
+    for (const { at, level, text } of lines) {
+        buffer.push({ id: nextId += 1, at, level, text, scope: readScope(text) });
+    }
+    buffer.sort((a, b) => a.at - b.at);
+    if (buffer.length > LIMIT) buffer.splice(0, buffer.length - LIMIT);
+    snapshot = null;
+    if (listeners.size > 0) {
+        listeners.forEach(listener => listener());
+    }
 };
 
-export const getConsoleLogEntries = () => entries;
+export const getConsoleLogEntries = () => {
+    if (snapshot === null) {
+        snapshot = buffer.length > LIMIT ? buffer.slice(buffer.length - LIMIT) : buffer.slice();
+    }
+    return snapshot;
+};
 
 export const subscribeToConsoleLog = (listener: () => void) => {
     listeners.add(listener);
@@ -159,8 +181,11 @@ export const subscribeToConsoleLog = (listener: () => void) => {
 };
 
 export const clearConsoleLog = () => {
-    entries = [];
-    listeners.forEach(listener => listener());
+    buffer = [];
+    snapshot = [];
+    if (listeners.size > 0) {
+        listeners.forEach(listener => listener());
+    }
 };
 
 /**
@@ -170,7 +195,7 @@ export const clearConsoleLog = () => {
  * to someone, and a thousand lines is not a handover. What is worth pasting is the handful around
  * the problem, so the panel passes in whatever the reader has narrowed the view down to.
  */
-export const formatConsoleLog = (list: readonly ConsoleLogEntry[] = entries) => list
+export const formatConsoleLog = (list: readonly ConsoleLogEntry[] = getConsoleLogEntries()) => list
     .map(entry => `${new Date(entry.at).toLocaleTimeString()} [${entry.level}] ${entry.text}`)
     .join('\n');
 

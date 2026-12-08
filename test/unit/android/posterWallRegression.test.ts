@@ -3,7 +3,16 @@ import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildLatticeEntranceKeyframes } from '../../../src/components/app/lattice/useLatticeReflowDriver';
+import {
+    buildLatticeEntranceKeyframes,
+    trackPosterWaapiAnimation,
+} from '../../../src/components/app/lattice/useLatticeReflowDriver';
+import { getSizedCoverUrl, registerCoverUrlRule } from '../../../src/utils/coverUrl';
+import {
+    clearConsoleLog,
+    getConsoleLogEntries,
+    recordMainProcessLines,
+} from '../../../src/utils/consoleLogBuffer';
 import {
     isLatticeLyricHostMounted,
     registerLatticeLyricWallHost,
@@ -283,5 +292,60 @@ describe('poster wall regression fixes', () => {
             setLatticeWallScrolling(false);
             unsubscribe();
         }
+    });
+
+    it('memoizes getSizedCoverUrl and invalidates cleanly when cover URL rules change', () => {
+        const sample = 'https://example.com/getCoverArt?id=42';
+        const first = getSizedCoverUrl(sample, 384);
+        const second = getSizedCoverUrl(sample, 384);
+        expect(first).toBe('https://example.com/getCoverArt?id=42&size=384');
+        expect(second).toBe(first);
+
+        const unregister = registerCoverUrlRule({
+            provider: 'other',
+            sized: (url, size) => (url.hostname === 'example.com' ? `${url.origin}${url.pathname}?custom=${size}` : null),
+            identity: () => null,
+            original: () => null,
+            requestedSize: () => undefined,
+        });
+        try {
+            expect(getSizedCoverUrl(sample, 384)).toBe('https://example.com/getCoverArt?custom=384');
+        } finally {
+            unregister();
+        }
+        expect(getSizedCoverUrl(sample, 384)).toBe('https://example.com/getCoverArt?id=42&size=384');
+    });
+
+    it('materializes consoleLogBuffer snapshots lazily while preserving snapshot identity changes', () => {
+        clearConsoleLog();
+        const emptySnap = getConsoleLogEntries();
+        expect(emptySnap).toEqual([]);
+        expect(getConsoleLogEntries()).toBe(emptySnap);
+
+        recordMainProcessLines([
+            { at: 1000, level: 'info', text: '[Test] first' },
+            { at: 1001, level: 'warn', text: '[Test] second' },
+        ]);
+        const nextSnap = getConsoleLogEntries();
+        expect(nextSnap).not.toBe(emptySnap);
+        expect(getConsoleLogEntries()).toBe(nextSnap);
+        expect(nextSnap.map(item => item.text)).toEqual(['[Test] first', '[Test] second']);
+        clearConsoleLog();
+    });
+
+    it('registers and prunes poster WAAPI animations without requiring node.getAnimations()', () => {
+        const el = document.createElement('article');
+        const listeners: Record<string, Array<() => void>> = {};
+        const fakeAnim = {
+            cancel: vi.fn(),
+            addEventListener: vi.fn((event: string, cb: () => void) => {
+                (listeners[event] ??= []).push(cb);
+            }),
+        } as unknown as Animation;
+        trackPosterWaapiAnimation(el, fakeAnim);
+        expect(fakeAnim.addEventListener).toHaveBeenCalledWith('finish', expect.any(Function), { once: true });
+        expect(fakeAnim.addEventListener).toHaveBeenCalledWith('cancel', expect.any(Function), { once: true });
+        listeners.finish?.[0]?.();
+        expect(fakeAnim.cancel).not.toHaveBeenCalled();
     });
 });

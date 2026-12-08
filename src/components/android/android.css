@@ -31,6 +31,10 @@
 }
 
 /* 书库左栏导航项：没有圆角方块底，图标与文字左对齐到同一条线；按下去只有一下很轻的反馈。 */
+.android-rail-item {
+    flex-shrink: 0;
+}
+
 .android-rail-item:active {
     background: color-mix(in srgb, currentColor 8%, transparent);
 }
@@ -42,7 +46,7 @@
 }
 
 .android-rail-settings-btn {
-    min-height: 64px;
+    min-height: 56px;
 }
 
 .android-rail-scroll {

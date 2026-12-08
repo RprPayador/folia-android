@@ -6,7 +6,8 @@ import { applyLyricStaffPolicy } from '../../../utils/lyrics/staffCreditsPolicy'
 import type { LyricStaffPolicyOptions } from '../../../utils/lyrics/staffCreditsPolicy';
 import { ensureLyricDataRenderHints } from '../../../utils/lyrics/renderHints';
 import { applyLyricWordSegmentation } from '../../../utils/lyrics/lyricSegmentationRecord';
-import { applyAutoWordSegmentation } from '../../../utils/lyrics/icuFolia';
+import { applyAutoWordSegmentation, isIcuFoliaReady } from '../../../utils/lyrics/icuFolia';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 import { getLyricSegmentationRecord } from '../../../stores/useLyricSegmentationStore';
 import { applyDetectedChorusEffects, applyChorusRangesByTime } from '../../../utils/lyrics/chorusEffects';
 import type { ChorusRange } from '../../../utils/lyrics/chorusEffects';
@@ -64,9 +65,22 @@ export const createLyricsSetter = (
 ) => {
     let lastSongId: number | string | null = null;
     let cachedNeteaseChorus: CachedChorus | null = null;
+    let deferredSegmentationTimer: ReturnType<typeof setTimeout> | null = null;
+    let deferredSegmentationSeq = 0;
     const compiledLineRules = compileLyricLineRules(lyricLineRules);
+    const ANDROID_SYNC_SEGMENTATION_LINES = 20;
+    const ANDROID_DEFERRED_SEGMENTATION_MS = 650;
+
+    const cancelDeferredSegmentation = () => {
+        deferredSegmentationSeq += 1;
+        if (deferredSegmentationTimer !== null) {
+            clearTimeout(deferredSegmentationTimer);
+            deferredSegmentationTimer = null;
+        }
+    };
 
     return (incomingLyrics: LyricData | null) => {
+        cancelDeferredSegmentation();
         // Lyrics already on screen (e.g. re-applied after an automix cancel) re-enter from their
         // pre-transform source, so the extension transform below never stacks, and from the lines
         // they had before the line rules, so the rules in force now run on them exactly once.
@@ -114,9 +128,27 @@ export const createLyricsSetter = (
             processed = applyLyricWordSegmentation(processed, getLyricSegmentationRecord());
             // icu-folia's default split, for every line the saved one does not cover. A no-op until
             // its engines have loaded; useIcuFoliaSegmentation bakes it on afterwards in that case.
-            processed = applyAutoWordSegmentation(processed);
+            // On Android, bake the leading ~20 visible lines synchronously (<5ms) and finish any
+            // long-song tail after the switch transition settles (650ms, canceled on rapid skip)
+            // so 50+ line songs never stall switch latency without doubling renders mid-transition.
+            const deferTail = isAndroidApp()
+                && isIcuFoliaReady()
+                && processed !== null
+                && processed.lines.length > ANDROID_SYNC_SEGMENTATION_LINES;
+            processed = applyAutoWordSegmentation(
+                processed,
+                deferTail ? { maxLines: ANDROID_SYNC_SEGMENTATION_LINES } : undefined,
+            );
             // Extension layers (Folium `lyrics.transform`) see the finished lyrics once per load.
             setLyricsState(applyLyricsTransform(rememberLyricsBeforeRules({ ...ensureLyricDataRenderHints(processed)! }, nextLyrics!)));
+            if (deferTail) {
+                const expectedSeq = deferredSegmentationSeq;
+                deferredSegmentationTimer = setTimeout(() => {
+                    deferredSegmentationTimer = null;
+                    if (deferredSegmentationSeq !== expectedSeq) return;
+                    setLyricsState(previous => reworkShownLyrics(previous, applyAutoWordSegmentation));
+                }, ANDROID_DEFERRED_SEGMENTATION_MS);
+            }
         } else {
             setLyricsState(null);
         }

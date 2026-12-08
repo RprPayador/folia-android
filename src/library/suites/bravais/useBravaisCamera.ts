@@ -209,14 +209,19 @@ export const useBravaisCamera = ({
         const destination = getVisibleWorldBounds(frameRef.current, target);
         if (destination) {
             setBounds(current => {
-                if (!current) return destination;
+                if (!current) {
+                    boundsRef.current = destination;
+                    return destination;
+                }
                 const merged = {
                     left: Math.min(current.left, destination.left),
                     right: Math.max(current.right, destination.right),
                     top: Math.min(current.top, destination.top),
                     bottom: Math.max(current.bottom, destination.bottom),
                 };
-                return area(merged) > area(destination) * MAX_RESERVED_VIEWPORTS ? destination : merged;
+                const next = area(merged) > area(destination) * MAX_RESERVED_VIEWPORTS ? destination : merged;
+                boundsRef.current = next;
+                return next;
             });
         }
         if (reducedMotion || duration <= 0) {

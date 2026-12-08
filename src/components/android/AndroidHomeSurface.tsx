@@ -604,11 +604,10 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     style={{
                         width: `calc(${LEFT_RAIL_WIDTH_PX}px + var(--folia-safe-left))`,
                         paddingTop: 'calc(var(--folia-safe-top) + 16px)',
-                        paddingBottom: 'var(--folia-safe-bottom)',
                         paddingLeft: 'var(--folia-safe-left)',
                     }}
                 >
-                    <div className="flex flex-col items-stretch gap-5">
+                    <div className="flex shrink-0 flex-col items-stretch gap-5">
                         <div className="flex flex-col items-center gap-1.5">
                             <FoliaBrandMark isDaylight={isDaylight} />
                             <span
@@ -674,13 +673,15 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     </div>
 
                     {/* Full-width labelled bottom rail groups: Account/Login clearly separated from AI Theme & Settings
-                        to eliminate dead hit wings and accidental Cookie-login mis-taps near system navigation bars. */}
+                        to eliminate dead hit wings and accidental Cookie-login mis-taps near system navigation bars.
+                        An explicit non-shrinking safe-bottom spacer replaces flex-scroll paddingBottom so Android
+                        WebView never compresses or shifts bottom button hitboxes across safe-bottom 0/48/56px. */}
                     <div
                         data-testid="android-rail-footer"
-                        className="mt-4 flex flex-col items-stretch"
+                        className="mt-4 flex shrink-0 flex-col items-stretch"
                     >
                         <div
-                            className={`flex flex-col items-stretch gap-1 border-t pt-3 ${
+                            className={`flex shrink-0 flex-col items-stretch gap-1 border-t pt-3 ${
                                 isDaylight ? 'border-black/10' : 'border-white/10'
                             }`}
                         >
@@ -690,7 +691,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 onClick={event => openLoginWindow(providerId, event.currentTarget)}
                                 title={effectiveUser?.nickname ?? t('android.actions.switchAccount')}
                                 aria-label={effectiveUser?.nickname ?? t('android.actions.switchAccount')}
-                                className={`android-rail-item android-touch-target flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
+                                className={`android-rail-item android-touch-target flex w-full shrink-0 flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
                             >
                                 <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/8">
                                     {effectiveUser?.avatarUrl ? (
@@ -714,7 +715,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 onClick={() => setCookieDialogOpen(true)}
                                 title={t('android.actions.cookieLogin')}
                                 aria-label={t('android.actions.cookieLogin')}
-                                className={`android-rail-item android-touch-target flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
+                                className={`android-rail-item android-touch-target flex w-full shrink-0 flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
                             >
                                 <span className="flex h-5 w-5 shrink-0 items-center justify-center"><KeyRound size={18} /></span>
                                 <span className="min-w-0 flex-1 truncate">{t('android.actions.cookieLogin')}</span>
@@ -723,7 +724,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
 
                         {onOpenSettings && (
                             <div
-                                className={`mt-3 flex flex-col items-stretch gap-1.5 border-t pt-3 ${
+                                className={`mt-3 flex shrink-0 flex-col items-stretch gap-2 border-t pt-3 ${
                                     isDaylight ? 'border-black/10' : 'border-white/10'
                                 }`}
                             >
@@ -733,7 +734,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={() => openSettings('options', 'ai')}
                                     title={t('options.settingsPageAi')}
                                     aria-label={t('options.settingsPageAi')}
-                                    className={`android-rail-item android-touch-target android-rail-ai-btn flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
+                                    className={`android-rail-item android-touch-target android-rail-ai-btn flex w-full shrink-0 flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
                                 >
                                     <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Sparkles size={18} /></span>
                                     <span className="min-w-0 flex-1 truncate">{t('options.settingsPageAi')}</span>
@@ -744,7 +745,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={() => onOpenSettings('options')}
                                     title={t('android.actions.settings')}
                                     aria-label={t('android.actions.settings')}
-                                    className={`android-rail-item android-touch-target android-rail-settings-btn flex w-full flex-row items-center gap-3 py-3.5 pl-4 pr-3 text-left text-[13px] font-medium leading-5 transition-colors ${
+                                    className={`android-rail-item android-touch-target android-rail-settings-btn flex w-full shrink-0 flex-row items-center gap-3 py-3 pl-4 pr-3 text-left text-[13px] font-medium leading-5 transition-colors ${
                                         isDaylight ? 'text-zinc-900' : 'text-white'
                                     }`}
                                 >
@@ -753,6 +754,12 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 </button>
                             </div>
                         )}
+                        <div
+                            aria-hidden="true"
+                            data-testid="android-rail-safe-bottom-spacer"
+                            className="w-full shrink-0"
+                            style={{ height: 'calc(var(--folia-safe-bottom) + 8px)' }}
+                        />
                     </div>
                 </aside>
             )}

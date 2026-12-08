@@ -1,4 +1,5 @@
 import { useVisualizerSettingsStore } from '../../stores/useVisualizerSettingsStore';
+import { isAndroidApp } from '../../utils/androidRuntime';
 import { VISUALIZER_REGISTRY, getVisualizerRegistryEntry, type VisualizerRegistryEntry } from './registry';
 
 // src/components/visualizer/prewarmVisualizers.ts
@@ -33,7 +34,9 @@ let idleScheduled = false;
 
 /** 其他声明了 `prewarmWhenIdle` 的样式：首屏挂好时调（bootstrap.tsx），过一会儿等页面空闲再准备；再调（StrictMode 下 effect 跑两遍）不再排。 */
 export const prewarmVisualizersWhenIdle = (): void => {
-    if (idleScheduled) return;
+    // On Android, skip eager idle WebGL shader compilation for unselected visualizers (e.g. Nebbia
+    // when Monet is active) so offscreen context creation never stalls active playback/song switches.
+    if (idleScheduled || isAndroidApp()) return;
     idleScheduled = true;
     setTimeout(() => {
         const start = () => {

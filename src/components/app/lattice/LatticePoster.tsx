@@ -1,8 +1,8 @@
 import { WallTitle } from '../../wall/WallTitle';
-import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import type { KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent } from 'react';
-import type { ReflowTile, WallRect } from '../../wall/layout';
+import type { ReflowTile } from '../../wall/layout';
 import { latticeBadgeIsIndex, type LatticeTile } from './latticeModel';
 import { useLatticeChromeDisclosure } from './useLatticeChromeDisclosure';
 import LatticePlaybackControls from './LatticePlaybackControls';
@@ -20,7 +20,7 @@ import {
 } from '../../wall/wallHandoff';
 import type { LatticePosterHandoff } from './useLatticeWallHandoff';
 import { LATTICE_TILE_ATTR, MORPH_SHADE_ATTR } from '../../collectionFlight';
-import { buildLatticeEntranceKeyframes } from './useLatticeReflowDriver';
+import { buildLatticeEntranceKeyframes, trackPosterWaapiAnimation, type LiveReflowRect } from './useLatticeReflowDriver';
 import { useFlightBackTo } from './wallFlight';
 import { isWallDoubleClickOn, noteWallPress } from '../../wall/wallDoubleClick';
 import { useWallChromeIdle } from '../../wall/useWallChromeIdle';
@@ -74,7 +74,7 @@ type LatticePosterProps = {
     /** Registers this poster's DOM node with PosterWall's batched reflow and exit driver. */
     registerNode: (instanceId: string, node: HTMLElement | null) => void;
     /** Reads the live in-flight rect when a reflow spring is running so re-renders never flash the destination. */
-    getLiveRect: (instanceId: string) => WallRect | null;
+    getLiveRect: (instanceId: string) => LiveReflowRect | null;
     onExpand: (instanceId: string) => void;
     /** The tile's own action: plays a song, opens a collection's page. */
     onPlay: (tile: LatticeTile) => void;
@@ -204,10 +204,10 @@ function LatticePoster({
     const popAnimRef = useRef<Animation | null>(null);
     const handoffAnimRef = useRef<Animation | null>(null);
 
-    // Release the element's CSS background-image reference immediately when unmounted (scrolled offscreen
-    // or wall closed) so Blink does not retain decoded bitmap refs until a later GC cycle.
+    // Release the element's CSS background-image reference in passive cleanup (after DOM detach)
+    // so Blink drops decoded bitmap refs without dirtying live DOM styles right before removeChild.
     // Restoring in setup keeps React StrictMode's mount -> cleanup -> mount cycle intact.
-    useLayoutEffect(() => {
+    useEffect(() => {
         const node = nodeRef.current;
         if (node && node.style.backgroundImage === 'none') {
             node.style.backgroundImage = latestBackgroundRef.current;
@@ -231,6 +231,7 @@ function LatticePoster({
         const { keyframes, durationMs } = buildLatticeEntranceKeyframes();
         const delayMs = landing * 1000;
         const drop = node.animate(keyframes, { duration: durationMs, delay: delayMs, fill: 'backwards' });
+        trackPosterWaapiAnimation(node, drop);
         mountAnimRef.current = drop;
         drop.onfinish = () => { if (mountAnimRef.current === drop) mountAnimRef.current = null; };
         return () => {
@@ -259,6 +260,7 @@ function LatticePoster({
             duration: 300,
             easing: 'ease-out',
         });
+        trackPosterWaapiAnimation(node, anim);
         popAnimRef.current = anim;
         anim.onfinish = () => { if (popAnimRef.current === anim) popAnimRef.current = null; };
     }, [getLiveRect, handoff, instanceId, popScaleX, popScaleY, popped, reducedMotion]);
@@ -284,6 +286,7 @@ function LatticePoster({
                     fill: 'backwards',
                 },
             );
+            trackPosterWaapiAnimation(node, anim);
             handoffAnimRef.current = anim;
             anim.onfinish = () => { if (handoffAnimRef.current === anim) handoffAnimRef.current = null; };
         } else {
@@ -299,6 +302,7 @@ function LatticePoster({
                     fill: 'forwards',
                 },
             );
+            trackPosterWaapiAnimation(node, anim);
             handoffAnimRef.current = anim;
         }
         return () => {
@@ -313,6 +317,13 @@ function LatticePoster({
         const live = getLiveRect(instanceId);
         const node = nodeRef.current;
         if (!live || !node) return;
+        if (live.baseWidth && live.baseHeight) {
+            node.style.transformOrigin = '0 0';
+            node.style.transform = `translate(${live.x - rect.x}px, ${live.y - rect.y}px) scale(${live.width / live.baseWidth}, ${live.height / live.baseHeight})`;
+            node.style.width = `${live.baseWidth}px`;
+            node.style.height = `${live.baseHeight}px`;
+            return;
+        }
         node.style.transform = formatPosterOffsetTransform(live.x - rect.x, live.y - rect.y) ?? '';
         node.style.width = `${live.width}px`;
         node.style.height = `${live.height}px`;
@@ -362,15 +373,21 @@ function LatticePoster({
     };
 
     const liveRect = getLiveRect(instanceId);
-    const drawRect = liveRect ?? rect;
+    const liveBaseWidth = liveRect?.baseWidth;
+    const liveBaseHeight = liveRect?.baseHeight;
+    const liveScaled = liveRect !== null && liveBaseWidth !== undefined && liveBaseHeight !== undefined;
+    const drawWidth = liveScaled ? liveBaseWidth : (liveRect ?? rect).width;
+    const drawHeight = liveScaled ? liveBaseHeight : (liveRect ?? rect).height;
     const inlineTransform = handoff?.kind === 'hold'
         ? formatHandoffTransform(-90)
-        : formatPosterOffsetTransform(
-            liveRect ? liveRect.x - rect.x : 0,
-            liveRect ? liveRect.y - rect.y : 0,
-            liveRect ? 1 : popScaleX,
-            liveRect ? 1 : popScaleY,
-        );
+        : liveScaled
+            ? `translate(${liveRect.x - rect.x}px, ${liveRect.y - rect.y}px) scale(${liveRect.width / liveBaseWidth}, ${liveRect.height / liveBaseHeight})`
+            : formatPosterOffsetTransform(
+                liveRect ? liveRect.x - rect.x : 0,
+                liveRect ? liveRect.y - rect.y : 0,
+                liveRect ? 1 : popScaleX,
+                liveRect ? 1 : popScaleY,
+            );
 
     return (
         <article
@@ -394,8 +411,9 @@ function LatticePoster({
                 left: `${rect.x}px`,
                 top: `${rect.y}px`,
                 transform: inlineTransform,
-                width: `${drawRect.width}px`,
-                height: `${drawRect.height}px`,
+                transformOrigin: liveScaled ? '0 0' : undefined,
+                width: `${drawWidth}px`,
+                height: `${drawHeight}px`,
                 zIndex: expanded ? 20 : undefined,
             }}
             onClick={handleClick}

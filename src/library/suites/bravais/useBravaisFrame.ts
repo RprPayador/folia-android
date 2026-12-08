@@ -83,6 +83,11 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         seamSizeKey: string;
         seamClipNode: HTMLElement | null;
         seamClip: string;
+        seamAttrNode: HTMLElement | null;
+        seamSettled: boolean | null;
+        seamHalf: string;
+        seamVisibility: string;
+        seamTilted: boolean | null;
         rootNode: HTMLElement | null;
         wallEntering: boolean;
         contentNode: HTMLElement | null;
@@ -90,6 +95,14 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         posterSafeKey: string;
         insetsNode: HTMLElement | null;
         insets: string;
+        tabNode: HTMLElement | null;
+        tabDisplay: string;
+        tabSide: string;
+        hintNode: HTMLElement | null;
+        hintLeft: string;
+        hintWidth: string;
+        hintTop: string;
+        hintHeight: string;
     }>({
         leftNode: null,
         left: '',
@@ -103,6 +116,11 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         seamSizeKey: '',
         seamClipNode: null,
         seamClip: '',
+        seamAttrNode: null,
+        seamSettled: null,
+        seamHalf: '',
+        seamVisibility: '',
+        seamTilted: null,
         rootNode: null,
         wallEntering: false,
         contentNode: null,
@@ -110,7 +128,17 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         posterSafeKey: '',
         insetsNode: null,
         insets: '',
+        tabNode: null,
+        tabDisplay: '',
+        tabSide: '',
+        hintNode: null,
+        hintLeft: '',
+        hintWidth: '',
+        hintTop: '',
+        hintHeight: '',
     });
+
+    const androidWall = isAndroidApp();
 
     const renderFrame = useCallback(() => {
         const state = stateRef.current;
@@ -148,11 +176,19 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         }
         const seamElement = seam.current;
         if (seamElement) {
+            const seamChangedNode = written.seamAttrNode !== seamElement;
+            if (seamChangedNode) {
+                written.seamAttrNode = seamElement;
+                written.seamSettled = null;
+                written.seamHalf = '';
+                written.seamVisibility = '';
+                written.seamTilted = null;
+            }
             // On Android, when a flat vertical seam is opening/closing narrower than its fixed
             // contentWidth, keep the seam's layout width fixed at contentWidth and reveal it via
             // symmetric `clip-path: inset(0 clipPx)` + matching track offset so the 360ms seam
             // entrance performs zero per-frame Layout passes inside `.bravais-seam`.
-            const useClipReveal = isAndroidApp()
+            const useClipReveal = androidWall
                 && isFlat
                 && frame.seam.axis === 'x'
                 && state.contentWidth > 0
@@ -161,28 +197,34 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
             const clipInsetPx = useClipReveal ? Math.max(0, (state.contentWidth - frame.seam.width) / 2) : 0;
             const layoutSeamWidth = useClipReveal ? state.contentWidth : frame.seam.width;
             // 另一个方向上的尺寸交还给样式表（竖的缝满高、横的满宽；样式按缝上的 data-bravais-seam-axis，见 BravaisSeam）。
-            const seamSizePx = `${layoutSeamWidth}px`;
-            const seamSizeKey = `${frame.seam.axis}:${seamSizePx}`;
+            const seamSizeKey = `${frame.seam.axis}:${layoutSeamWidth}`;
             if (frame.seam.axis === 'y') {
                 if (written.seamSizeNode !== seamElement || written.seamSizeKey !== seamSizeKey) {
-                    seamElement.style.height = seamSizePx;
+                    seamElement.style.height = `${layoutSeamWidth}px`;
                     if (seamElement.style.width) seamElement.style.width = '';
                     written.seamSizeNode = seamElement;
                     written.seamSizeKey = seamSizeKey;
                 }
                 // 横条张开到排版高度（不在开合途中、没被视口边挤窄）时不裁内容，菜单可以伸出横条；菜单往视口宽的那边弹。
                 const settled = frame.seam.visible && frame.seam.width >= state.contentWidth - 0.5;
-                if (settled !== (seamElement.dataset.bravaisSeamSettled !== undefined)) {
+                if (written.seamSettled !== settled) {
                     if (settled) seamElement.dataset.bravaisSeamSettled = '';
                     else delete seamElement.dataset.bravaisSeamSettled;
+                    written.seamSettled = settled;
                 }
                 const half = frame.seam.y < state.view.height / 2 ? 'top' : 'bottom';
-                if (seamElement.dataset.bravaisSeamHalf !== half) seamElement.dataset.bravaisSeamHalf = half;
+                if (written.seamHalf !== half) {
+                    seamElement.dataset.bravaisSeamHalf = half;
+                    written.seamHalf = half;
+                }
             } else {
-                if (seamElement.dataset.bravaisSeamSettled !== undefined) delete seamElement.dataset.bravaisSeamSettled;
+                if (written.seamSettled !== false) {
+                    delete seamElement.dataset.bravaisSeamSettled;
+                    written.seamSettled = false;
+                }
                 if (written.seamSizeNode !== seamElement || written.seamSizeKey !== seamSizeKey) {
                     if (seamElement.style.height) seamElement.style.height = '';
-                    seamElement.style.width = seamSizePx;
+                    seamElement.style.width = `${layoutSeamWidth}px`;
                     written.seamSizeNode = seamElement;
                     written.seamSizeKey = seamSizeKey;
                 }
@@ -193,16 +235,18 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
                 written.seamClipNode = seamElement;
                 written.seamClip = nextClip;
             }
-            if (isAndroidApp()) {
+            if (androidWall) {
                 const wallEntering = frame.seam.visible && Math.abs(state.openWidth - state.targetOpenWidth) > 0.5;
-                const root = written.rootNode && written.rootNode.isConnected
-                    ? written.rootNode
-                    : seamElement.closest<HTMLElement>('.lattice-root');
-                written.rootNode = root;
-                if (root && written.wallEntering !== wallEntering) {
-                    if (wallEntering) root.dataset.wallEntering = 'true';
-                    else delete root.dataset.wallEntering;
-                    written.wallEntering = wallEntering;
+                if (written.wallEntering !== wallEntering || !written.rootNode) {
+                    const root = written.rootNode && written.rootNode.isConnected
+                        ? written.rootNode
+                        : seamElement.closest<HTMLElement>('.lattice-root');
+                    written.rootNode = root;
+                    if (root && written.wallEntering !== wallEntering) {
+                        if (wallEntering) root.dataset.wallEntering = 'true';
+                        else delete root.dataset.wallEntering;
+                        written.wallEntering = wallEntering;
+                    }
                 }
             }
             // 缝与两半墙同一层：倾斜时一起转（轨道与缝的 transform-origin 都对准屏幕原点，见 bravais.css）。平移写在轨道上，
@@ -222,28 +266,35 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
                 written.seam = transforms.seam;
             }
             const visibility = frame.seam.visible ? 'visible' : 'hidden';
-            if (seamElement.style.visibility !== visibility) seamElement.style.visibility = visibility;
+            if (written.seamVisibility !== visibility) {
+                seamElement.style.visibility = visibility;
+                written.seamVisibility = visibility;
+            }
             // 倾斜着的竖缝上下多出一截出血（样式按这个属性给，海报除外：它的出血常驻）。
-            const tilted = frame.seam.axis === 'x' && Math.abs(frame.tilt.deg) >= 0.001;
-            if (tilted !== (seamElement.dataset.bravaisSeamTilted !== undefined)) {
+            const tilted = frame.seam.axis === 'x' && !isFlat;
+            if (written.seamTilted !== tilted) {
                 if (tilted) seamElement.dataset.bravaisSeamTilted = '';
                 else delete seamElement.dataset.bravaisSeamTilted;
+                written.seamTilted = tilted;
             }
         }
         const contentElement = seamContent.current;
         if (contentElement) {
-            const contentOpacity = String(frame.contentOpacity);
+            const contentOpacity = frame.contentOpacity === 1 ? '1' : frame.contentOpacity === 0 ? '0' : String(frame.contentOpacity);
             if (written.contentNode !== contentElement || written.contentOpacity !== contentOpacity) {
                 contentElement.style.opacity = contentOpacity;
                 written.contentOpacity = contentOpacity;
             }
             // 海报跟着倾斜时四个角会转出屏幕：内容缩进安全区（posterSafeArea，按落定的海报宽度算，拖动时不变）。
-            const safe = state.poster
-                ? posterSafeArea({ width: state.targetOpenWidth, height: state.view.height, deg: frame.tilt.deg })
-                : { scale: 1, offsetY: 0 };
-            const safeScale = safe.scale.toFixed(4);
-            const safeY = `${safe.offsetY.toFixed(1)}px`;
-            const posterSafeKey = `${safeScale}|${safeY}`;
+            let safeScale = '1.0000';
+            let safeY = '0.0px';
+            let posterSafeKey = '1.0000|0.0px';
+            if (state.poster && !isFlat) {
+                const safe = posterSafeArea({ width: state.targetOpenWidth, height: state.view.height, deg: frame.tilt.deg });
+                safeScale = safe.scale.toFixed(4);
+                safeY = `${safe.offsetY.toFixed(1)}px`;
+                posterSafeKey = `${safeScale}|${safeY}`;
+            }
             if (written.contentNode !== contentElement || written.posterSafeKey !== posterSafeKey) {
                 contentElement.style.setProperty('--bravais-poster-safe-scale', safeScale);
                 contentElement.style.setProperty('--bravais-poster-safe-y', safeY);
@@ -252,13 +303,17 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
             written.contentNode = contentElement;
             // 倾斜的信息条 / 书脊 / 首页窄缝：内容上下缩进（按这套内容的排版宽度与此刻的角度算，取整到像素；拖动时不变，
             // 只在变了时写——倾斜补间中每变一个像素写一次）。
-            const insets = state.seamFollowsTilt && frame.seam.axis === 'x'
-                ? seamTiltInsets({ width: state.contentWidth, height: state.view.height, deg: frame.tilt.deg })
-                : { top: 0, bottom: 0 };
-            const insetsKey = `${Math.round(insets.top)}px ${Math.round(insets.bottom)}px`;
+            let insetTopPx = 0;
+            let insetBottomPx = 0;
+            if (state.seamFollowsTilt && !isFlat && frame.seam.axis === 'x') {
+                const insets = seamTiltInsets({ width: state.contentWidth, height: state.view.height, deg: frame.tilt.deg });
+                insetTopPx = Math.round(insets.top);
+                insetBottomPx = Math.round(insets.bottom);
+            }
+            const insetsKey = insetTopPx === 0 && insetBottomPx === 0 ? '0px 0px' : `${insetTopPx}px ${insetBottomPx}px`;
             if (written.insetsNode !== contentElement || written.insets !== insetsKey) {
-                contentElement.style.setProperty('--bravais-seam-tilt-top', `${Math.round(insets.top)}px`);
-                contentElement.style.setProperty('--bravais-seam-tilt-bottom', `${Math.round(insets.bottom)}px`);
+                contentElement.style.setProperty('--bravais-seam-tilt-top', `${insetTopPx}px`);
+                contentElement.style.setProperty('--bravais-seam-tilt-bottom', `${insetBottomPx}px`);
                 written.insetsNode = contentElement;
                 written.insets = insetsKey;
             }
@@ -266,8 +321,15 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         const tabElement = tab.current;
         if (tabElement) {
             const display = frame.tab.visible ? '' : 'none';
-            if (tabElement.style.display !== display) tabElement.style.display = display;
-            if (tabElement.dataset.side !== frame.tab.side) tabElement.dataset.side = frame.tab.side;
+            if (written.tabNode !== tabElement || written.tabDisplay !== display) {
+                tabElement.style.display = display;
+                written.tabDisplay = display;
+            }
+            if (written.tabNode !== tabElement || written.tabSide !== frame.tab.side) {
+                tabElement.dataset.side = frame.tab.side;
+                written.tabSide = frame.tab.side;
+            }
+            written.tabNode = tabElement;
         }
         const hintElement = hint.current;
         if (hintElement && hintElement.dataset.bravaisWallHint === 'shown') {
@@ -295,12 +357,25 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
             const hintWidth = `${Math.round(span.width)}px`;
             const hintTop = `${Math.round(row.top)}px`;
             const hintHeight = `${Math.round(row.height)}px`;
-            if (hintElement.style.left !== hintLeft) hintElement.style.left = hintLeft;
-            if (hintElement.style.width !== hintWidth) hintElement.style.width = hintWidth;
-            if (hintElement.style.top !== hintTop) hintElement.style.top = hintTop;
-            if (hintElement.style.height !== hintHeight) hintElement.style.height = hintHeight;
+            if (written.hintNode !== hintElement || written.hintLeft !== hintLeft) {
+                hintElement.style.left = hintLeft;
+                written.hintLeft = hintLeft;
+            }
+            if (written.hintNode !== hintElement || written.hintWidth !== hintWidth) {
+                hintElement.style.width = hintWidth;
+                written.hintWidth = hintWidth;
+            }
+            if (written.hintNode !== hintElement || written.hintTop !== hintTop) {
+                hintElement.style.top = hintTop;
+                written.hintTop = hintTop;
+            }
+            if (written.hintNode !== hintElement || written.hintHeight !== hintHeight) {
+                hintElement.style.height = hintHeight;
+                written.hintHeight = hintHeight;
+            }
+            written.hintNode = hintElement;
         }
-    }, [refs]);
+    }, [androidWall, refs]);
 
     return { stateRef, renderFrame };
 };

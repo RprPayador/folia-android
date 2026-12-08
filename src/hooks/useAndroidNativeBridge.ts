@@ -378,8 +378,9 @@ export const useAndroidNativeBridge = ({
         }
 
         const rawCover = cachedCoverUrl || getSongCoverUrl(currentSong) || '';
+        // Share the 600px player/Monet/expanded-poster bucket so song switches avoid an extra 512px fetch/decode.
         const coverUrl = rawCover && rawCover.startsWith('https://')
-            ? getSizedCoverUrl(rawCover, 512)
+            ? getSizedCoverUrl(rawCover, 600)
             : '';
 
         const pushState = () => {

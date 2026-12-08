@@ -149,18 +149,26 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
             return;
         }
         let active = true;
-        // Seed initial viewport visibility synchronously so an attached runtime renders on the very
-        // next frame instead of waiting for an async IntersectionObserver turn; the observer takes over.
-        const initialRect = host.getBoundingClientRect();
-        let intersecting = initialRect.width > 0
-            && initialRect.height > 0
-            && initialRect.bottom > 0
-            && initialRect.right > 0
-            && initialRect.top < window.innerHeight
-            && initialRect.left < window.innerWidth;
-        box.current = { width: Math.round(host.clientWidth), height: Math.round(host.clientHeight) };
+        const androidWall = isAndroidApp();
+        // On desktop, seed initial viewport visibility synchronously so an attached runtime renders
+        // on the next frame; on Android, skip synchronous getBoundingClientRect/clientWidth reads
+        // inside mount effects (which force a ~40ms layout on song switch) and let ResizeObserver +
+        // IntersectionObserver deliver the exact box cleanly after Blink's own layout pass.
+        let intersecting = true;
+        if (androidWall) {
+            box.current = { width: 0, height: 0 };
+        } else {
+            const initialRect = host.getBoundingClientRect();
+            intersecting = initialRect.width > 0
+                && initialRect.height > 0
+                && initialRect.bottom > 0
+                && initialRect.right > 0
+                && initialRect.top < window.innerHeight
+                && initialRect.left < window.innerWidth;
+            box.current = { width: Math.round(host.clientWidth), height: Math.round(host.clientHeight) };
+        }
         let pendingResize: ReturnType<typeof setTimeout> | null = null;
-        const pauseDuringWallScroll = isAndroidApp();
+        const pauseDuringWallScroll = androidWall;
         let wallScrolling = pauseDuringWallScroll && isLatticeWallScrolling();
         const visible = () => intersecting && !document.hidden && !wallScrolling;
         const onVisibility = () => runtimeRef.current?.setVisible(visible());
@@ -186,7 +194,9 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
             runtime.attach(host);
             runtime.setErrorHandler(onFailure);
             // Resize before pushing the new song input so an attach at a changed box size clears once.
-            runtime.resize(box.current.width, box.current.height, density.current);
+            if (box.current.width > 0 && box.current.height > 0) {
+                runtime.resize(box.current.width, box.current.height, density.current);
+            }
             if (latest.current) runtime.update(latest.current);
             runtime.setVisible(visible());
             setReady(true);
@@ -201,7 +211,16 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
             const nextW = Math.round(rect.width);
             const nextH = Math.round(rect.height);
             if (nextW === box.current.width && nextH === box.current.height) return;
+            const wasEmpty = box.current.width <= 0 || box.current.height <= 0;
             box.current = { width: nextW, height: nextH };
+            if (wasEmpty && nextW > 0 && nextH > 0) {
+                if (pendingResize !== null) {
+                    clearTimeout(pendingResize);
+                    pendingResize = null;
+                }
+                runtimeRef.current?.resize(nextW, nextH, density.current);
+                return;
+            }
             if (pendingResize !== null) clearTimeout(pendingResize);
             pendingResize = setTimeout(() => {
                 pendingResize = null;
