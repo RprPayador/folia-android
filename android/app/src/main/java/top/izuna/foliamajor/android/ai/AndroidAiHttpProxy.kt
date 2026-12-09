@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android.ai
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,24 +53,23 @@ class AndroidAiHttpProxy(
             .build()
 
         fun isAllowedAiUrl(rawUrl: String): Boolean {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return false
             val uri = try {
-                URI(rawUrl.trim())
+                URI(trimmed)
             } catch (_: Exception) {
                 return false
             }
             val scheme = uri.scheme?.lowercase() ?: return false
-            val host = uri.host?.lowercase() ?: return false
-            if (host.isBlank()) return false
-            if (scheme == "https") return true
-            if (scheme == "http") {
-                return host == "localhost"
-                    || host == "127.0.0.1"
-                    || host == "10.0.2.2"
-                    || host.startsWith("192.168.")
-                    || host.startsWith("10.")
-                    || Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\.").containsMatchIn(host)
-            }
-            return false
+            if (scheme != "http" && scheme != "https") return false
+            // Reject embedded credentials (e.g. http://user:pass@host/...) to avoid credential leakage.
+            if (uri.rawUserInfo != null) return false
+            val uriHost = uri.host?.trim().orEmpty()
+            if (uriHost.isEmpty()) return false
+            val httpUrl = trimmed.toHttpUrlOrNull() ?: return false
+            if (httpUrl.scheme != "http" && httpUrl.scheme != "https") return false
+            if (httpUrl.username.isNotEmpty() || httpUrl.password.isNotEmpty()) return false
+            return httpUrl.host.isNotBlank()
         }
 
         fun redactSecret(text: String, secret: String?): String {
@@ -100,7 +100,7 @@ class AndroidAiHttpProxy(
                 bodyText = "",
                 durationMs = 0L,
                 errorCode = "invalid-url",
-                errorMessage = "Only HTTPS (or local LAN HTTP) AI endpoints are allowed",
+                errorMessage = "Only valid HTTP or HTTPS AI endpoints without embedded credentials are allowed",
             )
         }
 

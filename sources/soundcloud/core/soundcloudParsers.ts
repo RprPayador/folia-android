@@ -757,34 +757,186 @@ export const parseSoundCloudMixedSelections = (rawJson: string): SoundCloudMixed
     };
 };
 
-const getSoundCloudSelectionPriority = (section: FoliumSourceExploreSection): number => {
-    const titleText = typeof section.title === 'string' ? section.title.toLowerCase() : '';
+type SoundCloudSelectionBucket = 'mix-featured' | 'mix-regular' | 'albums' | 'discoveries' | 'more-like';
+
+const classifySoundCloudSelectionBucket = (
+    section: FoliumSourceExploreSection,
+): SoundCloudSelectionBucket | null => {
+    const titleText = (typeof section.title === 'string' ? section.title : '').trim().toLowerCase();
     const idText = section.id.toLowerCase();
     const haystack = `${titleText} ${idText}`;
-    const itemHaystack = section.items
-        .map(item => (item.kind === 'collection' ? `${item.collection.name} ${item.collection.id}`.toLowerCase() : ''))
-        .join(' ');
 
-    if (/\bdaily[\s_-]*drops?\b/.test(haystack)) return 10;
-    if (/\bdaily[\s_-]*drops?\b/.test(itemHaystack)) return 15;
-    if (/\bweekly[\s_-]*wave\b|system-playlists:weekly\b/.test(haystack)) return 20;
-    if (/\bweekly[\s_-]*wave\b|system-playlists:weekly\b/.test(itemHaystack)) return 25;
-    if (/\byour[\s_-]*discover(?:y|ies)\b|\bdiscover(?:y|ies)\b/.test(haystack)) return 30;
-    if (/\bmixed[\s_-]*for[\s_-]*you\b|\bmade[\s_-]*for[\s_-]*you\b|\bmix(?:es)?\b|\bpersonalized[\s_-]*tracks\b/.test(haystack)) return 40;
-    if (/\bmore[\s_-]*of[\s_-]*what[\s_-]*you[\s_-]*like\b|\bwhat[\s_-]*you[\s_-]*like\b/.test(haystack)) return 50;
-    if (/\balbums?[\s_-]*for[\s_-]*you\b|\balbums?\b/.test(haystack)) return 60;
-    return 100;
+    // Featured personalized drops (Made for you / Daily Drops / Weekly Wave) merge to the front of Mix.
+    if (
+        /\bmade[\s_-]*for[\s_-]*you\b/.test(haystack)
+        || /\bdaily[\s_-]*drops?\b/.test(haystack)
+        || /\bweekly[\s_-]*wave\b|system-playlists:weekly\b/.test(haystack)
+    ) {
+        return 'mix-featured';
+    }
+
+    // Personalized mixes (e.g. "Mixed for <user>", "Mixed for you", "Daily Mixes", "Mix").
+    if (
+        /\bmixed[\s_-]*for\b/.test(haystack)
+        || /\bdaily[\s_-]*mix(?:es)?\b/.test(haystack)
+        || /\byour[\s_-]*mix(?:es)?\b/.test(haystack)
+        || /\bpersonalized[\s_-]*tracks\b/.test(haystack)
+        || /^mix(?:es)?$/.test(titleText)
+        || /soundcloud:selections:(?:mixed|mix(?:es)?)(?:[:\s_-]|$)/.test(idText)
+    ) {
+        return 'mix-regular';
+    }
+
+    // Albums for you.
+    if (/\balbums?[\s_-]*for[\s_-]*you\b/.test(haystack)) {
+        return 'albums';
+    }
+
+    // Your discoveries (explicitly excludes "Discover with Stations" and generic "Discover").
+    if (
+        /\byour[\s_-]*discover(?:y|ies)\b/.test(haystack)
+        || /^discoveries$/.test(titleText)
+        || /soundcloud:selections:(?:your-)?discoveries(?:[:\s_-]|$)/.test(idText)
+    ) {
+        return 'discoveries';
+    }
+
+    // More of what you like.
+    if (/\bmore[\s_-]*of[\s_-]*what[\s_-]*you[\s_-]*like\b|\bwhat[\s_-]*you[\s_-]*like\b/.test(haystack)) {
+        return 'more-like';
+    }
+
+    return null;
 };
 
-/** Orders SoundCloud `/mixed-selections` sections with personalized core feeds first while preserving API order within ties. */
+const getSoundCloudFeaturedMixItemRank = (item: FoliumSourceExploreItem): number => {
+    if (item.kind !== 'collection') return 50;
+    const text = `${item.collection.name} ${item.collection.id}`.toLowerCase();
+    if (/\bdaily[\s_-]*drops?\b/.test(text)) return 10;
+    if (/\bweekly[\s_-]*wave\b|system-playlists:weekly\b/.test(text)) return 20;
+    return 30;
+};
+
+const exploreItemDedupKey = (item: FoliumSourceExploreItem): string => (
+    item.kind === 'collection' ? `col:${item.collection.id}` : `song:${item.song.id}`
+);
+
+const dedupeExploreItems = (items: readonly FoliumSourceExploreItem[]): FoliumSourceExploreItem[] => {
+    const result: FoliumSourceExploreItem[] = [];
+    const seen = new Set<string>();
+    for (const item of items) {
+        const key = exploreItemDedupKey(item);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        result.push(item);
+    }
+    return result;
+};
+
+/**
+ * Strictly whitelists and merges SoundCloud `/mixed-selections` into at most 4 curated sections in fixed order:
+ * 1. `Mix` (merges `Made for you` / `Daily Drops` / `Weekly Wave` first, followed by `Mixed for ...` / `Mix`, deduplicated)
+ * 2. `Albums for you`
+ * 3. `Your discoveries` (never matches `Discover with Stations`)
+ * 4. `More of what you like`
+ * Unrelated sections (`Recently Played`, `Liked By`, `Discover with Stations`, `Curated by SoundCloud`, `Play it back`, etc.) are discarded.
+ */
+export const curateSoundCloudSelectionSections = (
+    sections: readonly FoliumSourceExploreSection[],
+): FoliumSourceExploreSection[] => {
+    const mixFeaturedItems: FoliumSourceExploreItem[] = [];
+    const mixRegularItems: FoliumSourceExploreItem[] = [];
+    const albumItems: FoliumSourceExploreItem[] = [];
+    const discoveryItems: FoliumSourceExploreItem[] = [];
+    const moreLikeItems: FoliumSourceExploreItem[] = [];
+
+    let albumsTitle = 'Albums for you';
+    let discoveriesTitle = 'Your discoveries';
+    let moreLikeTitle = 'More of what you like';
+    let hasAlbumsTitle = false;
+    let hasDiscoveriesTitle = false;
+    let hasMoreLikeTitle = false;
+
+    for (const section of sections) {
+        const bucket = classifySoundCloudSelectionBucket(section);
+        if (!bucket) continue;
+        const rawTitle = typeof section.title === 'string' ? section.title.trim() : '';
+
+        if (bucket === 'mix-featured') {
+            mixFeaturedItems.push(...section.items);
+        } else if (bucket === 'mix-regular') {
+            mixRegularItems.push(...section.items);
+        } else if (bucket === 'albums') {
+            if (!hasAlbumsTitle && rawTitle) {
+                albumsTitle = rawTitle;
+                hasAlbumsTitle = true;
+            }
+            albumItems.push(...section.items);
+        } else if (bucket === 'discoveries') {
+            if (!hasDiscoveriesTitle && rawTitle) {
+                discoveriesTitle = rawTitle;
+                hasDiscoveriesTitle = true;
+            }
+            discoveryItems.push(...section.items);
+        } else if (bucket === 'more-like') {
+            if (!hasMoreLikeTitle && rawTitle) {
+                moreLikeTitle = rawTitle;
+                hasMoreLikeTitle = true;
+            }
+            moreLikeItems.push(...section.items);
+        }
+    }
+
+    const orderedFeatured = mixFeaturedItems
+        .map((item, index) => ({ item, index, rank: getSoundCloudFeaturedMixItemRank(item) }))
+        .sort((a, b) => (a.rank - b.rank) || (a.index - b.index))
+        .map(entry => entry.item);
+
+    const mergedMixItems = dedupeExploreItems([...orderedFeatured, ...mixRegularItems]);
+    const curated: FoliumSourceExploreSection[] = [];
+
+    if (mergedMixItems.length > 0) {
+        curated.push({
+            id: 'sc-sel-mix',
+            title: 'Mix',
+            items: mergedMixItems,
+        });
+    }
+
+    const dedupedAlbums = dedupeExploreItems(albumItems);
+    if (dedupedAlbums.length > 0) {
+        curated.push({
+            id: 'sc-sel-albums-for-you',
+            title: albumsTitle,
+            items: dedupedAlbums,
+        });
+    }
+
+    const dedupedDiscoveries = dedupeExploreItems(discoveryItems);
+    if (dedupedDiscoveries.length > 0) {
+        curated.push({
+            id: 'sc-sel-your-discoveries',
+            title: discoveriesTitle,
+            items: dedupedDiscoveries,
+        });
+    }
+
+    const dedupedMoreLike = dedupeExploreItems(moreLikeItems);
+    if (dedupedMoreLike.length > 0) {
+        curated.push({
+            id: 'sc-sel-more-of-what-you-like',
+            title: moreLikeTitle,
+            items: dedupedMoreLike,
+        });
+    }
+
+    return curated;
+};
+
+/** Backwards-compatible alias for `curateSoundCloudSelectionSections`. */
 export const rankSoundCloudSelectionSections = (
     sections: readonly FoliumSourceExploreSection[],
-): FoliumSourceExploreSection[] => (
-    sections
-        .map((section, index) => ({ section, index, priority: getSoundCloudSelectionPriority(section) }))
-        .sort((a, b) => (a.priority - b.priority) || (a.index - b.index))
-        .map(entry => entry.section)
-);
+): FoliumSourceExploreSection[] => curateSoundCloudSelectionSections(sections);
 
 /** Parses `/charts` public discovery feed as clickable single-track cards. */
 export const parseSoundCloudCharts = (rawJson: string): {

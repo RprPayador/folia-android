@@ -4,7 +4,7 @@ import type {
     FoliumSourceNamedRef,
     FoliumSourceSong,
 } from '@folia/folium';
-import { bandcampArtUrl } from './bandcampCovers';
+import { bandcampArtUrl, bandcampPhotoUrl } from './bandcampCovers';
 
 // Pure HTML and JSON parsers for Bandcamp search, album/track pages, collection, wishlist, Music Feed, and Discover.
 
@@ -679,11 +679,29 @@ export const parseCollectionSummary = (jsonText: string): BandcampCollectionSumm
         fanId: String(fanId),
         username,
         name,
-        ...(photoId ? { avatarUrl: bandcampArtUrl(photoId, 9) } : {}),
+        ...(photoId ? { avatarUrl: bandcampPhotoUrl(photoId, 41) } : {}),
         itemCount: lookupCount,
         ...(collectionCount !== undefined ? { collectionCount } : {}),
         ...(wishlistCount !== undefined ? { wishlistCount } : {}),
     };
+};
+
+/** Extracts the fan profile avatar (`00`-prefixed `_41.jpg`) from `https://bandcamp.com/{username}` HTML `data-blob`. */
+export const parseFanProfileAvatar = (html: string): string | undefined => {
+    const blob = extractHtmlDataJson<Record<string, unknown>>(html, 'data-blob');
+    if (blob) {
+        const fanData = safeRecord(blob.fan_data);
+        const photo = safeRecord(fanData.photo);
+        const photoId = safeNumber(photo.image_id ?? photo.imageId ?? fanData.photo_id ?? fanData.photoId);
+        if (photoId) {
+            return bandcampPhotoUrl(photoId, 41);
+        }
+    }
+    const imgMatch = /<img[^>]+class="[^"]*\b(?:popupImage|fan-photo)\b[^"]*"[^>]+src="(https:\/\/[^"]+\.bcbits\.com\/img\/00\d+_\d+\.(?:jpe?g|png|webp))"/i.exec(html);
+    if (imgMatch?.[1]) {
+        return normalizeBandcampUrl(decodeHtmlEntities(imgMatch[1])) || undefined;
+    }
+    return undefined;
 };
 
 /** Parses `/api/fancollection/1/collection_items` or `/wishlist_items` JSON into collections tagged by group. */

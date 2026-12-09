@@ -4,6 +4,7 @@ import {
     SOUNDCLOUD_LIKES_COLLECTION_ID,
     buildSoundCloudSystemPlaylistId,
     createSource,
+    curateSoundCloudSelectionSections,
     disposeSource,
     extractSoundCloudBundleUrls,
     extractSoundCloudClientIdFromJs,
@@ -443,14 +444,11 @@ describe('SoundCloud authenticated library (Likes / Playlists / Albums) & Stream
         const plTracks = await source.capabilities['catalog@1']!.getPlaylistTracks!('sc:p:5001', 50, 0, playlists.items[1]);
         expect(plTracks.items.map(track => track.title)).toEqual(['Liked Neon Drift', 'Hydrated Second Track']);
 
-        // Explore feed prioritizes Mixed Selections ahead of Stream activity.
+        // Explore feed serves curated Mixed Selections only (no /stream activity section).
         const feed = await source.capabilities['explore@1']!.getFeed();
-        expect(feed.sections.map(sec => sec.id)).toEqual(['sc-sel-mix-1', 'soundcloud-stream']);
-        expect(feed.sections[1].items).toHaveLength(2);
-        expect(feed.sections[1].items[0]).toMatchObject({
-            kind: 'collection',
-            subtitle: 'DJ Koto 转发',
-        });
+        expect(feed.sections.map(sec => sec.id)).toEqual(['sc-sel-mix']);
+        expect(feed.sections[0].title).toBe('Mix');
+        expect(feed.sections[0].items).toHaveLength(1);
     });
 
     it('resizes SoundCloud artwork URLs and produces consistent cache identities', () => {
@@ -806,7 +804,7 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
         expect(fallbackCoverSp?.collection.coverUrl).toBe('https://i1.sndcdn.com/artworks-700001-t500x500.jpg');
     });
 
-    it('fetches multi-page /mixed-selections without 2-section truncation, ranks the 6 core sections before Stream, and supports anonymous public mixes', async () => {
+    it('strictly whitelists the 4 curated sections, merges Made for you + Mix with dedup, drops Stream & misc sections, and never misclassifies Discover with Stations', async () => {
         const makeSysPl = (urn: string, title: string, trackIds: number[]) => ({
             kind: 'system-playlist',
             id: urn,
@@ -834,7 +832,7 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
                 const pathname = new URL(input.url).pathname;
                 if (pathname === '/me') {
                     return authed
-                        ? okJson({ id: 88, username: 'FoliaSC', full_name: 'Folia Listener', likes_count: 10, playlist_count: 3 })
+                        ? okJson({ id: 88, username: 'ThisisOuroboros', full_name: 'Folia Listener', likes_count: 10, playlist_count: 3 })
                         : { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
                 }
                 if (input.url.includes('/stream')) {
@@ -855,18 +853,39 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
                             collection: [
                                 { urn: 'soundcloud:selections:buzzing', title: 'Artists to watch out for', items: { collection: [{ id: 601, title: 'Buzzing Set', is_album: false, user: { id: 1, username: 'SC' } }] } },
                                 { urn: 'soundcloud:selections:curated', title: 'Curated by SoundCloud', items: { collection: [{ id: 602, title: 'Indie Gems', is_album: false, user: { id: 2, username: 'SC' } }] } },
-                                { urn: 'soundcloud:selections:trending-by-genre', title: 'Trending by genre', items: { collection: [makeSysPl('soundcloud:system-playlists:trending-by-genre:trap', 'Trap', [810001])] } },
+                                { urn: 'soundcloud:selections:discover-with-stations', title: 'Discover with Stations', items: { collection: [{ id: 609, title: 'Ambient Station', is_album: false, user: { id: 9, username: 'SC' } }] } },
+                                { urn: 'soundcloud:selections:mixed-public', title: 'Mix', items: { collection: [makeSysPl('soundcloud:system-playlists:personalized-tracks::public-mix', 'Public Ambient Mix', [810099])] } },
                             ],
                             next_href: null,
                         });
                     }
-                    // Intentionally scrambled order across page 1 + page 2 (with one duplicate section on page 2).
+                    // Full 10 real-device sections across page 1 & page 2 (including duplicate Daily Drops in Mixed for ...).
                     return okJson({
                         collection: [
-                            { urn: 'soundcloud:selections:curated', title: 'Curated by SoundCloud', items: { collection: [{ id: 602, title: 'Indie Gems', is_album: false, user: { id: 2, username: 'SC' } }] } },
-                            { urn: 'soundcloud:selections:albums-for-you', title: 'Albums for you', items: { collection: [{ id: 603, title: 'Recommended LP', is_album: true, user: { id: 3, username: 'LP Artist' } }] } },
+                            {
+                                urn: 'soundcloud:selections:made-for-you',
+                                title: 'Made for you',
+                                items: {
+                                    collection: [
+                                        makeSysPl('soundcloud:system-playlists:weekly:88', 'Weekly Wave', [810030]),
+                                        makeSysPl('soundcloud:system-playlists:daily-drops:88', 'Daily Drops', [810040]),
+                                    ],
+                                },
+                            },
+                            { urn: 'soundcloud:selections:recently-played', title: 'Recently Played', items: { collection: [{ id: 611, title: 'Recent Album', is_album: true, user: { id: 11, username: 'Recent' } }] } },
                             { urn: 'soundcloud:selections:more-of-what-you-like', title: 'More of what you like', items: { collection: [{ id: 604, title: 'Similar Vibes', is_album: false, user: { id: 4, username: 'Curator' } }] } },
-                            { urn: 'soundcloud:selections:mixed-for-you', title: 'Mixed for you', items: { collection: [makeSysPl('soundcloud:system-playlists:personalized-tracks::mix-1', 'Mix 1', [810010])] } },
+                            { urn: 'soundcloud:selections:albums-for-you', title: 'Albums for you', items: { collection: [{ id: 603, title: 'Recommended LP', is_album: true, user: { id: 3, username: 'LP Artist' } }] } },
+                            {
+                                urn: 'soundcloud:selections:mixed-for-thisisouroboros',
+                                title: 'Mixed for ThisisOuroboros',
+                                items: {
+                                    collection: [
+                                        makeSysPl('soundcloud:system-playlists:daily-drops:88', 'Daily Drops', [810040]),
+                                        makeSysPl('soundcloud:system-playlists:personalized-tracks::mix-1', 'Mix 1', [810010]),
+                                        makeSysPl('soundcloud:system-playlists:personalized-tracks::mix-2', 'Mix 2', [810011]),
+                                    ],
+                                },
+                            },
                         ],
                         next_href: 'https://api-v2.soundcloud.com/mixed-selections?limit=20&linked_partitioning=1&page=2',
                     });
@@ -874,11 +893,11 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
                 if (input.url.includes('/mixed-selections') && input.url.includes('page=2')) {
                     return okJson({
                         collection: [
-                            // Duplicate from page 1 should be deduplicated.
+                            { urn: 'soundcloud:selections:liked-by', title: 'Liked By', items: { collection: [{ id: 612, title: 'Friend Likes', is_album: false, user: { id: 12, username: 'Friend' } }] } },
+                            { urn: 'soundcloud:selections:discover-with-stations', title: 'Discover with Stations', items: { collection: [{ id: 613, title: 'Station Alpha', is_album: false, user: { id: 13, username: 'SC' } }] } },
                             { urn: 'soundcloud:selections:curated', title: 'Curated by SoundCloud', items: { collection: [{ id: 602, title: 'Indie Gems', is_album: false, user: { id: 2, username: 'SC' } }] } },
+                            { urn: 'soundcloud:selections:play-it-back', title: 'Play it back', items: { collection: [{ id: 614, title: 'Throwback', is_album: false, user: { id: 14, username: 'SC' } }] } },
                             { urn: 'soundcloud:selections:your-discoveries', title: 'Your discoveries', items: { collection: [makeSysPl('soundcloud:system-playlists:discoveries:88', 'Discovery Mix', [810020])] } },
-                            { urn: 'soundcloud:selections:weekly-wave', title: 'Weekly Wave', items: { collection: [makeSysPl('soundcloud:system-playlists:weekly:88', 'Weekly Wave', [810030])] } },
-                            { urn: 'soundcloud:selections:daily-drops', title: 'Daily Drops', items: { collection: [makeSysPl('soundcloud:system-playlists:daily-drops:88', 'Daily Drops', [810040])] } },
                         ],
                         next_href: null,
                     });
@@ -899,22 +918,54 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
 
         expect(requestedUrls.some(url => url.includes('/mixed-selections?limit=20&linked_partitioning=1'))).toBe(true);
         expect(requestedUrls.some(url => url.includes('page=2'))).toBe(true);
+        // Authenticated feed must never call `/stream`.
+        expect(requestedUrls.some(url => url.includes('/stream'))).toBe(false);
 
-        // All 6 core personalized sections + Curated (deduplicated) + Stream last = 8 sections total.
-        expect(authFeed.sections.map(sec => sec.id)).toEqual([
-            'sc-sel-soundcloud:selections:daily-drops',
-            'sc-sel-soundcloud:selections:weekly-wave',
-            'sc-sel-soundcloud:selections:your-discoveries',
-            'sc-sel-soundcloud:selections:mixed-for-you',
-            'sc-sel-soundcloud:selections:more-of-what-you-like',
-            'sc-sel-soundcloud:selections:albums-for-you',
-            'sc-sel-soundcloud:selections:curated',
-            'soundcloud-stream',
+        // Strictly 4 whitelisted sections in fixed order; zero Stream and zero misc sections.
+        expect(authFeed.sections.map(sec => ({ id: sec.id, title: sec.title }))).toEqual([
+            { id: 'sc-sel-mix', title: 'Mix' },
+            { id: 'sc-sel-albums-for-you', title: 'Albums for you' },
+            { id: 'sc-sel-your-discoveries', title: 'Your discoveries' },
+            { id: 'sc-sel-more-of-what-you-like', title: 'More of what you like' },
         ]);
 
-        // Also verify ranking when Daily Drops / Weekly Wave live as cards inside a container section.
+        // Merged Mix puts Daily Drops & Weekly Wave FIRST, followed by Mixed for ... items, deduplicated by collection id.
+        const mixNames = authFeed.sections[0].items.map(item => (item.kind === 'collection' ? item.collection.name : ''));
+        expect(mixNames).toEqual(['Daily Drops', 'Weekly Wave', 'Mix 1', 'Mix 2']);
+
+        // Explicitly assert "Discover with Stations" is NEVER misclassified as "Your discoveries".
+        const stationsOnly = curateSoundCloudSelectionSections([
+            {
+                id: 'sc-sel-discover-with-stations',
+                title: 'Discover with Stations',
+                items: [{ kind: 'collection', collection: { id: 'sc:p:613', type: 'playlist', name: 'Station Alpha' } }],
+            },
+            {
+                id: 'sc-sel-recently-played',
+                title: 'Recently Played',
+                items: [{ kind: 'collection', collection: { id: 'sc:sp:soundcloud:system-playlists:daily-drops:88', type: 'playlist', name: 'Daily Drops' } }],
+            },
+            {
+                id: 'sc-sel-liked-by',
+                title: 'Liked By',
+                items: [{ kind: 'collection', collection: { id: 'sc:p:612', type: 'playlist', name: 'Friend Likes' } }],
+            },
+            {
+                id: 'sc-sel-curated',
+                title: 'Curated by SoundCloud',
+                items: [{ kind: 'collection', collection: { id: 'sc:p:602', type: 'playlist', name: 'Indie Gems' } }],
+            },
+            {
+                id: 'sc-sel-play-it-back',
+                title: 'Play it back',
+                items: [{ kind: 'collection', collection: { id: 'sc:p:614', type: 'playlist', name: 'Throwback' } }],
+            },
+        ]);
+        expect(stationsOnly).toEqual([]);
+
+        // Verify rankSoundCloudSelectionSections backwards-compatible alias merges Made for you into Mix.
         const containerRanked = rankSoundCloudSelectionSections([
-            { id: 'sc-sel-other', title: 'Curated by SoundCloud', items: [] },
+            { id: 'sc-sel-other', title: 'Curated by SoundCloud', items: [{ kind: 'collection', collection: { id: 'sc:p:1', type: 'playlist', name: 'Ignored' } }] },
             {
                 id: 'sc-sel-made',
                 title: 'Made for you',
@@ -924,16 +975,14 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
                 }],
             },
         ]);
-        expect(containerRanked.map(s => s.id)).toEqual(['sc-sel-made', 'sc-sel-other']);
+        expect(containerRanked.map(s => s.id)).toEqual(['sc-sel-mix']);
 
-        // Anonymous feed returns Charts + ALL 3 public selections (no 2-section truncation, includes system-playlists).
+        // Anonymous feed keeps public Charts + whitelisted public Mix only, dropping unrelated misc sections.
         await source.capabilities['auth@1']!.logout!();
         const anonFeed = await source.capabilities['explore@1']!.getFeed();
         expect(anonFeed.sections.map(sec => sec.id)).toEqual([
             'soundcloud-discover',
-            'sc-sel-soundcloud:selections:buzzing',
-            'sc-sel-soundcloud:selections:curated',
-            'sc-sel-soundcloud:selections:trending-by-genre',
+            'sc-sel-mix',
         ]);
     });
 

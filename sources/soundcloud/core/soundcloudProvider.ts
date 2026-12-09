@@ -22,6 +22,7 @@ import {
     type SoundCloudTransport,
 } from './soundcloudEnv';
 import {
+    curateSoundCloudSelectionSections,
     extractSoundCloudNumericId,
     extractSoundCloudSystemPlaylistUrn,
     parseSoundCloudCharts,
@@ -31,22 +32,19 @@ import {
     parseSoundCloudPlaylist,
     parseSoundCloudSearchCollections,
     parseSoundCloudSearchTracks,
-    parseSoundCloudStream,
     parseSoundCloudTrack,
     parseSoundCloudTrackLikes,
     parseSoundCloudUser,
-    rankSoundCloudSelectionSections,
     rankSoundCloudTranscodings,
     readStoredTranscodings,
     SOUNDCLOUD_LIKES_COLLECTION_ID,
     wrapSoundCloudTrackAsCollection,
     type SoundCloudAccountProfile,
     type SoundCloudParsedPlaylistDetail,
-    type SoundCloudStreamSubtitleBuilder,
 } from './soundcloudParsers';
 
 // SoundCloud Folium 2 source definition: anonymous search/Discover/playback (progressive + HLS + Go+ preview)
-// plus authenticated Likes, playlists, albums, Stream activity feed, and curated mixes.
+// plus authenticated Likes, playlists, albums, and curated Mix / Albums / Discoveries / More recommendations.
 
 const STREAM_TTL_MS = 15 * 60 * 1000;
 const LIBRARY_CACHE_TTL_MS = 60 * 1000;
@@ -143,7 +141,7 @@ const resolveSystemPlaylistUrn = (id: string, collection?: FoliumSourceCollectio
     return extractSoundCloudSystemPlaylistUrn(id);
 };
 
-const registerExploreCursor = (prefix: 'stream' | 'charts', nextHref: string | undefined): string | undefined => {
+const registerExploreCursor = (prefix: 'charts', nextHref: string | undefined): string | undefined => {
     if (!nextHref || !nextHref.startsWith('https://')) return undefined;
     const key = `${prefix}:${++exploreCursorCounter}`;
     exploreCursorUrls.set(key, nextHref);
@@ -154,11 +152,6 @@ const registerExploreCursor = (prefix: 'stream' | 'charts', nextHref: string | u
     }
     return key;
 };
-
-const streamSubtitles = (): SoundCloudStreamSubtitleBuilder => ({
-    repost: (user) => soundcloudTranslate('explore.repost', { user }) || `Reposted by ${user}`,
-    posted: (user) => soundcloudTranslate('explore.posted', { user }) || `Posted by ${user}`,
-});
 
 const fetchAccountProfile = async (): Promise<SoundCloudAccountProfile | null> => {
     const transport = requireTransport();
@@ -499,32 +492,6 @@ const fetchPlaylistWithHydratedTracks = async (
     if (!detail) return null;
 
     return await hydratePlaylistDetail(detail, includeAuth);
-};
-
-const fetchStreamSection = async (cursorUrl?: string): Promise<{ section: FoliumSourceExploreSection; nextCursor?: string }> => {
-    const transport = requireTransport();
-    const target = cursorUrl || '/stream?limit=24&linked_partitioning=1';
-    const res = await requestSoundCloudApi(transport, target, { includeAuth: true });
-    if (!res.ok) {
-        if (res.status === 401 || res.status === 403) {
-            throw soundcloudError('auth-required', 'SoundCloud Stream requires sign-in', { httpStatus: res.status });
-        }
-        throw soundcloudError('network', res.errorMessage || `SoundCloud Stream request failed (${res.status})`, {
-            httpStatus: res.status || undefined,
-        });
-    }
-    const parsed = parseSoundCloudStream(res.bodyText, streamSubtitles());
-    rememberSongs(parsed.tracks);
-    const nextCursor = registerExploreCursor('stream', parsed.nextHref);
-    return {
-        section: {
-            id: 'soundcloud-stream',
-            title: soundcloudTextKey('explore.stream'),
-            items: parsed.items,
-            ...(nextCursor ? { moreCursor: nextCursor } : {}),
-        },
-        nextCursor,
-    };
 };
 
 const fetchMixedSelectionSections = async (includeAuth: boolean): Promise<FoliumSourceExploreSection[]> => {
@@ -1114,10 +1081,6 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
             async getFeed(cursor) {
                 if (cursor) {
                     const targetUrl = exploreCursorUrls.get(cursor);
-                    if (cursor.startsWith('stream:') && targetUrl) {
-                        const { section, nextCursor } = await fetchStreamSection(targetUrl);
-                        return { sections: [section], ...(nextCursor ? { nextCursor } : {}), refreshReadsAnew: true };
-                    }
                     if (cursor.startsWith('charts:') && targetUrl) {
                         const { section, nextCursor } = await fetchChartsDiscoverSection(targetUrl);
                         return { sections: [section], ...(nextCursor ? { nextCursor } : {}), refreshReadsAnew: true };
@@ -1126,31 +1089,17 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
 
                 const profile = cachedProfile ?? await fetchAccountProfile().catch(() => null);
                 if (profile) {
-                    const sections: FoliumSourceExploreSection[] = [];
-                    let primaryCursor: string | undefined;
-
-                    const [streamResult, selections] = await Promise.all([
-                        fetchStreamSection().catch(() => null),
-                        fetchMixedSelectionSections(true).catch(() => []),
-                    ]);
-
-                    if (selections.length > 0) {
-                        sections.push(...rankSoundCloudSelectionSections(selections));
-                    }
-                    if (streamResult && streamResult.section.items.length > 0) {
-                        sections.push(streamResult.section);
-                        primaryCursor = streamResult.nextCursor;
-                    }
-                    if (sections.length > 0) {
+                    const selections = await fetchMixedSelectionSections(true).catch(() => []);
+                    const curated = curateSoundCloudSelectionSections(selections);
+                    if (curated.length > 0) {
                         return {
-                            sections,
-                            ...(primaryCursor ? { nextCursor: primaryCursor } : {}),
+                            sections: curated,
                             refreshReadsAnew: true,
                         };
                     }
                 }
 
-                // Anonymous discovery (or authenticated fallback when stream/selections are empty).
+                // Anonymous discovery (or authenticated fallback when curated selections are empty).
                 const [selections, chartsResult] = await Promise.all([
                     fetchMixedSelectionSections(false).catch(() => []),
                     fetchChartsDiscoverSection().catch(() => null),
@@ -1160,8 +1109,9 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 if (chartsResult && chartsResult.section.items.length > 0) {
                     publicSections.push(chartsResult.section);
                 }
-                if (selections.length > 0) {
-                    publicSections.push(...rankSoundCloudSelectionSections(selections));
+                const curatedPublic = curateSoundCloudSelectionSections(selections);
+                if (curatedPublic.length > 0) {
+                    publicSections.push(...curatedPublic);
                 }
                 if (publicSections.length === 0) {
                     // Propagate a clear network failure if both discovery endpoints failed.
@@ -1182,10 +1132,6 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
             async getSectionItems(cursor) {
                 const targetUrl = exploreCursorUrls.get(cursor);
                 if (!targetUrl) return { items: [] };
-                if (cursor.startsWith('stream:')) {
-                    const { section, nextCursor } = await fetchStreamSection(targetUrl);
-                    return { items: section.items, ...(nextCursor ? { moreCursor: nextCursor } : {}) };
-                }
                 const { section, nextCursor } = await fetchChartsDiscoverSection(targetUrl);
                 return { items: section.items, ...(nextCursor ? { moreCursor: nextCursor } : {}) };
             },

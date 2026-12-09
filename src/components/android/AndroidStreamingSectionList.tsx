@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     ArrowLeft,
@@ -62,6 +62,18 @@ export const formatStreamingSectionHeading = (providerLabel: string, title: stri
     return `${cleanLabel} · ${cleanTitle}`;
 };
 
+/** Strips a redundant leading platform prefix from a sub-section title shown inside an already-labeled platform group. */
+export const formatStreamingSubSectionTitle = (providerLabel: string, title: string): string => {
+    const cleanLabel = providerLabel.trim();
+    const cleanTitle = title.trim();
+    if (!cleanTitle) return cleanLabel;
+    if (cleanLabel && cleanTitle.toLowerCase().startsWith(`${cleanLabel.toLowerCase()} `)) {
+        const rest = cleanTitle.slice(cleanLabel.length).trim();
+        if (rest) return rest;
+    }
+    return cleanTitle;
+};
+
 /** Returns the authoritative count to show on a section header or "All N" pill. */
 export const resolveSectionDisplayCount = (
     section: Pick<StreamingSectionBlock, 'items' | 'totalCount'>,
@@ -71,20 +83,91 @@ export const resolveSectionDisplayCount = (
         : section.items.length
 );
 
-/** Resolves which accordion section should be expanded given current state and available sections. */
-export const resolveAccordionExpandedId = (
-    requestedId: string | null | undefined,
-    sections: readonly Pick<StreamingSectionBlock, 'id'>[],
-): string | null => {
-    if (sections.length === 0) return null;
-    if (requestedId === null) return null;
-    if (requestedId !== undefined && sections.some(section => section.id === requestedId)) {
-        return requestedId;
-    }
-    return sections[0].id;
+export interface StreamingProviderAccordionGroup {
+    id: OnlineProviderId;
+    providerId: OnlineProviderId;
+    providerLabel: string;
+    providerMark: StreamingSectionBlock['providerMark'];
+    providerAvatarUrl?: string;
+    sections: StreamingSectionBlock[];
+    totalCount: number;
+    needsSignIn: boolean;
+    signedIn: boolean;
+}
+
+/** Normalizes a streaming provider user avatar URL for Android section headers while protecting Bandcamp `00` photos. */
+export const resolveStreamingProviderAvatarSrc = (avatarUrl?: string): string => {
+    const trimmed = avatarUrl?.trim() ?? '';
+    if (!trimmed) return '';
+    const normalized = trimmed.replace(/^http:/i, 'https:');
+    return getSizedCoverUrl(normalized, 96) || normalized;
 };
 
-/** Toggles an accordion section: tapping a collapsed bar expands it; tapping the active bar collapses it. */
+/**
+ * Aggregates multi-source sections by `providerId` so Scheme 1 docked accordion bars never exceed
+ * one bar per selected platform (e.g., at most NetEase / Bandcamp / SoundCloud = 3 bars total).
+ */
+export const groupStreamingSectionsByProvider = (
+    sections: readonly StreamingSectionBlock[],
+): StreamingProviderAccordionGroup[] => {
+    const groups: StreamingProviderAccordionGroup[] = [];
+    const byProvider = new Map<OnlineProviderId, StreamingProviderAccordionGroup>();
+    for (const section of sections) {
+        let group = byProvider.get(section.providerId);
+        if (!group) {
+            group = {
+                id: section.providerId,
+                providerId: section.providerId,
+                providerLabel: section.providerLabel,
+                providerMark: section.providerMark,
+                ...(section.providerAvatarUrl ? { providerAvatarUrl: section.providerAvatarUrl } : {}),
+                sections: [],
+                totalCount: 0,
+                needsSignIn: true,
+                signedIn: false,
+            };
+            byProvider.set(section.providerId, group);
+            groups.push(group);
+        }
+        group.sections.push(section);
+        if (!group.providerAvatarUrl && section.providerAvatarUrl) {
+            group.providerAvatarUrl = section.providerAvatarUrl;
+        }
+        if (!section.needsSignIn) {
+            group.needsSignIn = false;
+            group.totalCount += resolveSectionDisplayCount(section);
+        }
+        if (section.signedIn) {
+            group.signedIn = true;
+        }
+    }
+    return groups;
+};
+
+/** Formats the header label for a platform-level accordion bar: single-section groups keep their descriptive title; multi-section groups show the clean platform name. */
+export const formatProviderAccordionHeading = (
+    group: Pick<StreamingProviderAccordionGroup, 'providerLabel' | 'sections'>,
+): string => {
+    if (group.sections.length === 1) {
+        return formatStreamingSectionHeading(group.providerLabel, group.sections[0].title);
+    }
+    return group.providerLabel;
+};
+
+/** Resolves which accordion item should be expanded given current state and available items. */
+export const resolveAccordionExpandedId = (
+    requestedId: string | null | undefined,
+    items: readonly { id: string }[],
+): string | null => {
+    if (items.length === 0) return null;
+    if (requestedId === null) return null;
+    if (requestedId !== undefined && items.some(item => item.id === requestedId)) {
+        return requestedId;
+    }
+    return items[0].id;
+};
+
+/** Toggles an accordion item: tapping a collapsed bar expands it; tapping the active bar collapses it. */
 export const toggleAccordionSectionId = (
     currentExpandedId: string | null,
     clickedId: string,
@@ -96,7 +179,7 @@ export const resolveExpandedCarouselSection = <T extends Pick<StreamingSectionBl
     sections: readonly T[],
 ): T | null => (expandedId ? (sections.find(section => section.id === expandedId) ?? null) : null);
 
-/** Computes bottom safe clearance above the floating mini-player and phone portrait bottom nav bar. */
+/** Computes bottom safe clearance strictly above the floating mini-player and phone portrait bottom nav bar. */
 export const computeStreamingBottomPadding = ({
     hasMiniPlayer,
     useLeftRail,
@@ -109,21 +192,21 @@ export const computeStreamingBottomPadding = ({
     if (mode === 'docked') {
         if (useLeftRail) {
             return hasMiniPlayer
-                ? 'calc(var(--folia-safe-bottom) + 88px)'
+                ? 'calc(var(--folia-safe-bottom) + 96px)'
                 : 'calc(var(--folia-safe-bottom) + 16px)';
         }
         return hasMiniPlayer
-            ? 'calc(var(--folia-safe-bottom) + 152px)'
-            : 'calc(var(--folia-safe-bottom) + 74px)';
+            ? 'calc(var(--folia-safe-bottom) + 160px)'
+            : 'calc(var(--folia-safe-bottom) + 82px)';
     }
     if (useLeftRail) {
         return hasMiniPlayer
-            ? 'calc(var(--folia-safe-bottom) + 96px)'
+            ? 'calc(var(--folia-safe-bottom) + 104px)'
             : 'calc(var(--folia-safe-bottom) + 28px)';
     }
     return hasMiniPlayer
-        ? 'calc(var(--folia-safe-bottom) + 164px)'
-        : 'calc(var(--folia-safe-bottom) + 84px)';
+        ? 'calc(var(--folia-safe-bottom) + 168px)'
+        : 'calc(var(--folia-safe-bottom) + 88px)';
 };
 
 interface StreamingCardProps {
@@ -288,28 +371,90 @@ const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
     );
 };
 
+interface StreamingProviderBadgeProps {
+    providerId: OnlineProviderId;
+    providerMark: StreamingSectionBlock['providerMark'];
+    avatarUrl?: string;
+    isDaylight: boolean;
+    size?: 'sm' | 'md';
+}
+
+/** Renders the signed-in user's avatar with a subtle platform corner dot, falling back to the platform letter square. */
+const StreamingProviderBadge: React.FC<StreamingProviderBadgeProps> = ({
+    providerId,
+    providerMark,
+    avatarUrl,
+    isDaylight,
+    size = 'md',
+}) => {
+    const [failedSrc, setFailedSrc] = useState<string | null>(null);
+    const resolvedSrc = resolveStreamingProviderAvatarSrc(avatarUrl);
+    const showAvatar = Boolean(resolvedSrc) && failedSrc !== resolvedSrc;
+    const isSmall = size === 'sm';
+
+    if (showAvatar) {
+        return (
+            <span
+                data-testid={`android-header-avatar-${providerId}`}
+                data-avatar-kind="image"
+                className={`relative flex shrink-0 ${isSmall ? 'h-5 w-5' : 'h-[26px] w-[26px]'}`}
+                aria-hidden="true"
+            >
+                <img
+                    src={resolvedSrc}
+                    alt=""
+                    decoding="async"
+                    onError={() => setFailedSrc(resolvedSrc)}
+                    className={`h-full w-full rounded-full object-cover ${
+                        isDaylight ? 'ring-1 ring-black/10' : 'ring-1 ring-white/15'
+                    }`}
+                />
+                <span
+                    className={`absolute -bottom-0.5 -right-0.5 rounded-full ring-[1.5px] ${
+                        isSmall ? 'h-2 w-2' : 'h-2.5 w-2.5'
+                    } ${isDaylight ? 'ring-white' : 'ring-[#141418]'}`}
+                    style={{ backgroundColor: providerMark.color }}
+                />
+            </span>
+        );
+    }
+
+    return (
+        <span
+            data-testid={`android-header-avatar-${providerId}`}
+            data-avatar-kind="fallback"
+            className={`flex shrink-0 items-center justify-center font-bold text-white ${
+                isSmall ? 'h-5 w-5 rounded-[6px] text-[11px]' : 'h-6 w-6 rounded-[7px] text-xs'
+            }`}
+            style={{ backgroundColor: providerMark.color }}
+            aria-hidden="true"
+        >
+            {providerMark.letter}
+        </span>
+    );
+};
+
 interface AccordionHeaderBarProps {
-    section: StreamingSectionBlock;
+    group: StreamingProviderAccordionGroup;
     expanded: boolean;
     theme: AndroidSectionThemeTokens;
-    onToggle: (sectionId: string) => void;
+    onToggle: (providerId: OnlineProviderId) => void;
 }
 
 const AccordionHeaderBar: React.FC<AccordionHeaderBarProps> = ({
-    section,
+    group,
     expanded,
     theme,
     onToggle,
 }) => {
-    const displayCount = resolveSectionDisplayCount(section);
-    const heading = formatStreamingSectionHeading(section.providerLabel, section.title);
+    const heading = formatProviderAccordionHeading(group);
     const barTheme = theme.isDaylight
         ? (expanded
             ? 'border-black/14 bg-white text-zinc-950 shadow-xs'
-            : 'border-black/8 bg-white/88 text-zinc-800 active:bg-zinc-100')
+            : 'border-black/8 bg-white/90 text-zinc-800 active:bg-zinc-100')
         : (expanded
             ? 'border-white/[0.12] bg-[#18181d] text-white'
-            : 'border-white/[0.08] bg-[#141418]/95 text-[#e4e4e7] active:bg-white/[0.09]');
+            : 'border-white/[0.08] bg-[#141418]/96 text-[#e4e4e7] active:bg-white/[0.09]');
     const badgeTheme = theme.isDaylight
         ? 'bg-black/[0.06] text-zinc-600'
         : 'bg-white/[0.09] text-zinc-300';
@@ -317,31 +462,30 @@ const AccordionHeaderBar: React.FC<AccordionHeaderBarProps> = ({
     return (
         <button
             type="button"
-            data-testid={`android-accordion-header-${section.id}`}
-            data-section-id={section.id}
-            data-provider-id={section.providerId}
+            data-testid={`android-accordion-header-${group.providerId}`}
+            data-provider-id={group.providerId}
+            data-section-count={group.sections.length}
             data-expanded={expanded ? 'true' : 'false'}
             aria-expanded={expanded}
-            onClick={() => onToggle(section.id)}
-            className={`flex min-h-[46px] w-full shrink-0 items-center justify-between gap-2.5 rounded-[14px] border px-3.5 py-2.5 text-left transition-colors ${barTheme}`}
+            onClick={() => onToggle(group.providerId)}
+            className={`flex min-h-[44px] w-full shrink-0 items-center justify-between gap-2.5 rounded-[14px] border px-3.5 py-2 text-left transition-colors ${barTheme}`}
         >
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <span
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] text-xs font-bold text-white"
-                    style={{ backgroundColor: section.providerMark.color }}
-                    aria-hidden="true"
-                >
-                    {section.providerMark.letter}
-                </span>
+                <StreamingProviderBadge
+                    providerId={group.providerId}
+                    providerMark={group.providerMark}
+                    avatarUrl={group.providerAvatarUrl}
+                    isDaylight={theme.isDaylight}
+                />
                 <span className="truncate text-[14px] font-semibold tracking-tight sm:text-[15px]">
                     {heading}
                 </span>
-                {!section.needsSignIn && displayCount > 0 && (
+                {!group.needsSignIn && group.totalCount > 0 && (
                     <span
                         data-testid="android-section-count"
                         className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${badgeTheme}`}
                     >
-                        {displayCount}
+                        {group.totalCount}
                     </span>
                 )}
             </div>
@@ -397,7 +541,11 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     const singleScrollRef = useRef<HTMLDivElement | null>(null);
     const carouselExpandedScrollRef = useRef<HTMLDivElement | null>(null);
 
-    const resolvedAccordionId = resolveAccordionExpandedId(requestedAccordionId, sections);
+    const providerGroups = useMemo(
+        () => groupStreamingSectionsByProvider(sections),
+        [sections],
+    );
+    const resolvedAccordionId = resolveAccordionExpandedId(requestedAccordionId, providerGroups);
     const expandedCarouselSection = layoutMode === 'carousel'
         ? resolveExpandedCarouselSection(expandedCarouselSectionId, sections)
         : null;
@@ -409,7 +557,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         }
     }, [expandedCarouselSectionId, onExpandedCarouselSectionChange, sections]);
 
-    // Scroll back to top smoothly when switching active accordion section.
+    // Scroll back to top smoothly when switching active accordion platform.
     useEffect(() => {
         if (accordionScrollRef.current) {
             accordionScrollRef.current.scrollTop = 0;
@@ -427,12 +575,12 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         }
     }, [onLoadMoreAlbums, onLoadMoreExplore]);
 
-    const handleToggleAccordion = useCallback((sectionId: string) => {
+    const handleToggleAccordion = useCallback((providerId: OnlineProviderId) => {
         setRequestedAccordionId(prev => {
-            const current = resolveAccordionExpandedId(prev, sections);
-            return toggleAccordionSectionId(current, sectionId);
+            const current = resolveAccordionExpandedId(prev, providerGroups);
+            return toggleAccordionSectionId(current, providerId);
         });
-    }, [sections]);
+    }, [providerGroups]);
 
     const renderSectionStatusOrGrid = (
         section: StreamingSectionBlock,
@@ -626,13 +774,12 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2.5">
-                            <span
-                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] text-xs font-bold text-white"
-                                style={{ backgroundColor: onlySection.providerMark.color }}
-                                aria-hidden="true"
-                            >
-                                {onlySection.providerMark.letter}
-                            </span>
+                            <StreamingProviderBadge
+                                providerId={onlySection.providerId}
+                                providerMark={onlySection.providerMark}
+                                avatarUrl={onlySection.providerAvatarUrl}
+                                isDaylight={theme.isDaylight}
+                            />
                             <h2 className="truncate text-base font-bold tracking-tight sm:text-lg">
                                 {formatStreamingSectionHeading(onlySection.providerLabel, onlySection.title)}
                             </h2>
@@ -655,14 +802,18 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         );
     }
 
-    // Scheme 1: Docked Accordion (expanded section scrolls in middle; collapsed bars stay docked at top/bottom).
+    // Scheme 1: Platform-Grouped Docked Accordion (at most 1 docked bar per selected platform;
+    // sub-sections render cleanly inside the expanded platform's spacious flex-1 scroll area).
     if (layoutMode === 'accordion') {
         const expandedIndex = resolvedAccordionId
-            ? sections.findIndex(section => section.id === resolvedAccordionId)
+            ? providerGroups.findIndex(group => group.id === resolvedAccordionId)
             : -1;
-        const topSections = expandedIndex >= 0 ? sections.slice(0, expandedIndex + 1) : sections;
-        const expandedSection = expandedIndex >= 0 ? sections[expandedIndex] : null;
-        const bottomSections = expandedIndex >= 0 ? sections.slice(expandedIndex + 1) : [];
+        const topGroups = expandedIndex >= 0 ? providerGroups.slice(0, expandedIndex + 1) : providerGroups;
+        const expandedGroup = expandedIndex >= 0 ? providerGroups[expandedIndex] : null;
+        const bottomGroups = expandedIndex >= 0 ? providerGroups.slice(expandedIndex + 1) : [];
+        const subBadgeTheme = theme.isDaylight
+            ? 'bg-black/[0.06] text-zinc-600'
+            : 'bg-white/[0.09] text-zinc-300';
 
         return (
             <div
@@ -679,33 +830,72 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             >
                 <div
                     data-testid="android-accordion-top-dock"
-                    className="flex shrink-0 flex-col gap-2"
+                    className="flex shrink-0 flex-col gap-1.5"
                 >
-                    {topSections.map(section => (
+                    {topGroups.map(group => (
                         <AccordionHeaderBar
-                            key={section.id}
-                            section={section}
-                            expanded={expandedSection?.id === section.id}
+                            key={group.providerId}
+                            group={group}
+                            expanded={expandedGroup?.providerId === group.providerId}
                             theme={theme}
                             onToggle={handleToggleAccordion}
                         />
                     ))}
                 </div>
 
-                {expandedSection ? (
+                {expandedGroup ? (
                     <div
                         ref={accordionScrollRef}
                         data-testid="android-accordion-body"
-                        data-section-id={expandedSection.id}
-                        data-provider-id={expandedSection.providerId}
-                        className="android-scroll min-h-0 flex-1 overflow-y-auto py-3"
+                        data-provider-id={expandedGroup.providerId}
+                        data-section-count={expandedGroup.sections.length}
+                        className="android-scroll min-h-0 flex-1 overflow-y-auto py-2.5"
                     >
-                        {!expandedSection.signedIn && !expandedSection.needsSignIn && (
-                            <div className="mb-3 flex justify-end">
-                                {renderOptionalFeedSignInButton(expandedSection)}
+                        {!expandedGroup.signedIn && !expandedGroup.needsSignIn && expandedGroup.sections[0] && (
+                            <div className="mb-2.5 flex justify-end">
+                                {renderOptionalFeedSignInButton(expandedGroup.sections[0])}
                             </div>
                         )}
-                        {renderSectionStatusOrGrid(expandedSection, accordionScrollRef)}
+                        {expandedGroup.sections.length === 1 ? (
+                            renderSectionStatusOrGrid(expandedGroup.sections[0], accordionScrollRef)
+                        ) : (
+                            <div className="space-y-5">
+                                {expandedGroup.sections.map(subSection => {
+                                    const subCount = resolveSectionDisplayCount(subSection);
+                                    return (
+                                        <section
+                                            key={subSection.id}
+                                            data-testid={`android-accordion-subsection-${subSection.id}`}
+                                            data-section-id={subSection.id}
+                                            data-provider-id={subSection.providerId}
+                                            className="space-y-2.5"
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <div className="flex min-w-0 items-center gap-2">
+                                                    <span
+                                                        className="inline-block h-3.5 w-1 shrink-0 rounded-full"
+                                                        style={{ backgroundColor: expandedGroup.providerMark.color }}
+                                                        aria-hidden="true"
+                                                    />
+                                                    <h3 className="truncate text-[13px] font-semibold tracking-tight sm:text-sm">
+                                                        {formatStreamingSubSectionTitle(expandedGroup.providerLabel, subSection.title)}
+                                                    </h3>
+                                                    {!subSection.needsSignIn && subCount > 0 && (
+                                                        <span
+                                                            data-testid="android-subsection-count"
+                                                            className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${subBadgeTheme}`}
+                                                        >
+                                                            {subCount}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            {renderSectionStatusOrGrid(subSection, accordionScrollRef)}
+                                        </section>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
                 ) : (
                     <div className={`flex flex-1 items-center justify-center px-4 text-center text-xs sm:text-sm ${theme.subtleText}`}>
@@ -713,15 +903,15 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                     </div>
                 )}
 
-                {bottomSections.length > 0 && (
+                {bottomGroups.length > 0 && (
                     <div
                         data-testid="android-accordion-bottom-dock"
-                        className="flex shrink-0 flex-col gap-2 pt-2"
+                        className="flex shrink-0 flex-col gap-1.5 pt-1.5"
                     >
-                        {bottomSections.map(section => (
+                        {bottomGroups.map(group => (
                             <AccordionHeaderBar
-                                key={section.id}
-                                section={section}
+                                key={group.providerId}
+                                group={group}
                                 expanded={false}
                                 theme={theme}
                                 onToggle={handleToggleAccordion}
@@ -759,13 +949,13 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                             {t('android.streaming.carouselBack')}
                         </span>
                         <span className="opacity-35" aria-hidden="true">·</span>
-                        <span
-                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[11px] font-bold text-white"
-                            style={{ backgroundColor: expandedCarouselSection.providerMark.color }}
-                            aria-hidden="true"
-                        >
-                            {expandedCarouselSection.providerMark.letter}
-                        </span>
+                        <StreamingProviderBadge
+                            providerId={expandedCarouselSection.providerId}
+                            providerMark={expandedCarouselSection.providerMark}
+                            avatarUrl={expandedCarouselSection.providerAvatarUrl}
+                            isDaylight={theme.isDaylight}
+                            size="sm"
+                        />
                         <span className="truncate text-sm font-bold tracking-tight sm:text-base">
                             {formatStreamingSectionHeading(expandedCarouselSection.providerLabel, expandedCarouselSection.title)}
                         </span>
@@ -823,13 +1013,12 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                         >
                             <div className="flex items-center justify-between gap-2.5">
                                 <div className="flex min-w-0 items-center gap-2.5">
-                                    <span
-                                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] text-xs font-bold text-white"
-                                        style={{ backgroundColor: section.providerMark.color }}
-                                        aria-hidden="true"
-                                    >
-                                        {section.providerMark.letter}
-                                    </span>
+                                    <StreamingProviderBadge
+                                        providerId={section.providerId}
+                                        providerMark={section.providerMark}
+                                        avatarUrl={section.providerAvatarUrl}
+                                        isDaylight={theme.isDaylight}
+                                    />
                                     <h2 className="truncate text-[15px] font-bold tracking-tight sm:text-[17px]">
                                         {formatStreamingSectionHeading(section.providerLabel, section.title)}
                                     </h2>

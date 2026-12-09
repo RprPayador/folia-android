@@ -12,7 +12,7 @@ export type {
     BandcampTransport,
     BandcampWebLoginResult,
 } from './bandcampEnv';
-export { BANDCAMP_COVER_HOSTS as COVER_HOSTS, bandcampArtUrl, bandcampCovers } from './bandcampCovers';
+export { BANDCAMP_COVER_HOSTS as COVER_HOSTS, bandcampArtUrl, bandcampCovers, bandcampPhotoUrl } from './bandcampCovers';
 export {
     buildBandcampCollectionId,
     buildBandcampSongId,
@@ -28,6 +28,7 @@ export {
     parseDiscoverResponse,
     parseDiscoverV3Response,
     parseFanCollectionItems,
+    parseFanProfileAvatar,
     parseMusicFeedHtml,
     parseMusicFeedUpdates,
     parseTralbumData,
