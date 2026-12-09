@@ -231,7 +231,7 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
                         <div inert={hasOver} className="min-h-0 min-w-0 overflow-hidden">{children}</div>
                     ) : (
                         <div inert={hasOver} className={`st-scroll flex min-h-0 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_420px] lg:overflow-hidden ${isAndroid ? 'android-scroll' : ''}`}>
-                            <section className={`flex min-w-0 shrink-0 flex-col gap-4 px-4 pb-5 sm:px-6 lg:h-auto lg:min-h-0 ${isAndroid ? 'h-[40vh] min-h-[250px] pt-3 lg:pt-0' : 'h-[64vh] min-h-[380px] pb-6'}`}>{stage}</section>
+                            <section className={`flex min-w-0 shrink-0 flex-col gap-4 px-4 sm:px-6 lg:h-auto lg:min-h-0 ${isAndroid ? 'min-h-[max(250px,40vh)] pb-5 pt-3 lg:pt-0' : 'min-h-[max(380px,64vh)] pb-6'}`}>{stage}</section>
                             <aside className="flex min-w-0 shrink-0 flex-col border-t border-[var(--st-line)] lg:min-h-0 lg:border-l lg:border-t-0">
                                 {children}
                             </aside>

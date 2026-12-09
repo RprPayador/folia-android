@@ -145,7 +145,7 @@ const ThemePreview: React.FC<{
         return (
             <SampleBox
                 ref={boxRef}
-                room="h-full"
+                room="min-h-[220px] flex-1 lg:min-h-0"
                 className="relative isolate overflow-hidden rounded-xl bg-[var(--ts-bg)] shadow-[0_0_0_1px_var(--st-line)]"
                 style={themeSampleVars(theme)}
             >
