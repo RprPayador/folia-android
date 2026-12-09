@@ -440,6 +440,60 @@ class AndroidSourceProxyTest {
         assertEquals("1024", corsHeaders["Content-Length"])
         assertEquals("bytes 0-1023/4096000", corsHeaders["Content-Range"])
         assertEquals("bytes", corsHeaders["Accept-Ranges"])
+
+        // 5. Non-zero 206 Range probe (e.g. Chromium MP3 tail probe / seek) absorbs WebView's redundant skip(offset).
+        val tailClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(206)
+                    .message("Partial Content")
+                    .header("Content-Type", "audio/mpeg")
+                    .header("Content-Range", "bytes 245760-246783/311378")
+                    .header("Content-Length", fakeMp3Chunk.size.toString())
+                    .header("Accept-Ranges", "bytes")
+                    .body(fakeMp3Chunk.toResponseBody("audio/mpeg".toMediaType()))
+                    .build()
+            })
+            .build()
+        val tailProxy = AndroidSourceHttpProxy(store, SourceProxyRegistry(), tailClient)
+
+        val tailWithSkip = tailProxy.openStreamMedia(
+            "https://t4.bcbits.com/stream/abc/mp3-128/3988070114?token=a+b",
+            rangeHeader = "bytes=245760-246783",
+        )
+        assertTrue(tailWithSkip.ok)
+        assertEquals(206, tailWithSkip.status)
+        tailWithSkip.stream.use { input ->
+            // Simulate Chromium AndroidStreamReaderURLLoader calling InputStream.skip(first_byte_position).
+            assertEquals(245760L, input.skip(245760L))
+            val bodyAfterSkip = input.readBytes()
+            assertEquals(1024, bodyAfterSkip.size)
+            assertEquals(fakeMp3Chunk[0], bodyAfterSkip[0])
+            assertEquals(fakeMp3Chunk[1023], bodyAfterSkip[1023])
+        }
+
+        // Newer WebView builds that do not call skip() on 206 still read the exact chunk from byte 0 of the 206 body.
+        val tailWithoutSkip = tailProxy.openStreamMedia(
+            "https://t4.bcbits.com/stream/abc/mp3-128/3988070114",
+            rangeHeader = "bytes=245760-246783",
+        )
+        tailWithoutSkip.stream.use { input ->
+            val directBody = input.readBytes()
+            assertEquals(1024, directBody.size)
+            assertEquals(fakeMp3Chunk[0], directBody[0])
+        }
+
+        // 6. Query parameter extractor preserves literal '+' in signed CDN URLs without turning it into spaces.
+        assertEquals(
+            "https://t4.bcbits.com/stream/abc/mp3-128/1?sig=a+b%20c",
+            FoliaBridgeWebViewClient.extractEncodedQueryParam(
+                "url=https%3A%2F%2Ft4.bcbits.com%2Fstream%2Fabc%2Fmp3-128%2F1%3Fsig%3Da+b%2520c",
+                "url",
+            ),
+        )
     }
 
     @Test
@@ -448,13 +502,19 @@ class AndroidSourceProxyTest {
         val scPolicy = registry.get("soundcloud")!!
         val bcPolicy = registry.get("bandcamp")!!
 
-        // 1. User-Agent sanitization strips Android WebView `; wv` and `Version/4.0` markers.
+        // 1. User-Agent sanitization strips Android WebView `; wv` and `Version/4.0` markers,
+        // while SoundCloud login resolves to a desktop Chrome UA to avoid m.soundcloud.com's app-upsell shell.
         val rawWebViewUa = "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36"
         val cleanUa = SourceWebViewLoginDialog.sanitizeLoginUserAgent(rawWebViewUa)
         assertFalse("Sanitized UA must not contain wv marker", cleanUa.contains("wv", ignoreCase = true))
         assertFalse("Sanitized UA must not contain Version/4.0", cleanUa.contains("Version/4.0", ignoreCase = true))
         assertTrue(cleanUa.contains("Chrome/131.0.0.0"))
         assertEquals(SourceProxyRegistry.DEFAULT_USER_AGENT, SourceWebViewLoginDialog.sanitizeLoginUserAgent(""))
+        val soundCloudUa = SourceWebViewLoginDialog.resolveLoginUserAgent("soundcloud", rawWebViewUa)
+        assertEquals(SourceWebViewLoginDialog.DESKTOP_LOGIN_USER_AGENT, soundCloudUa)
+        assertFalse(soundCloudUa.contains("Android", ignoreCase = true))
+        assertFalse(soundCloudUa.contains("Mobile", ignoreCase = true))
+        assertEquals(cleanUa, SourceWebViewLoginDialog.resolveLoginUserAgent("bandcamp", rawWebViewUa))
 
         // 2. OAuth domains (Google, Apple, gstatic, googleusercontent) are allowed inside SoundCloud WebView login.
         assertEquals(

@@ -428,6 +428,24 @@ export const parseBandcampSearchHtml = (html: string): BandcampSearchResult => {
     return { songs, albums, artists, hasMore };
 };
 
+const normalizeBandcampArtFallbackUrl = (
+    rawImg: string | null | undefined,
+    itemType: string,
+): string | undefined => {
+    const normalized = normalizeBandcampUrl(rawImg);
+    if (!normalized) return undefined;
+    // Bandcamp fuzzysearch occasionally omits the `a` prefix on track/album `img` URLs
+    // (e.g. `https://f4.bcbits.com/img/1951090519_3.jpg` -> 404, whereas `a1951090519_10.jpg` -> 200).
+    // Preserve `00...` band/artist avatar IDs untouched.
+    if (itemType === 't' || itemType === 'a') {
+        const missingPrefix = /^(https:\/\/[^/]+\.bcbits\.com\/img\/)([1-9]\d+)_\d+\.(jpe?g|png|webp)$/i.exec(normalized);
+        if (missingPrefix) {
+            return `${missingPrefix[1]}a${missingPrefix[2]}_10.${missingPrefix[3]}`;
+        }
+    }
+    return normalized;
+};
+
 /** Parses Bandcamp public JSON autocomplete search (`/api/fuzzysearch/2/app_autocomplete`) as a structured fallback. */
 export const parseBandcampFuzzySearchJson = (jsonText: string): BandcampSearchResult => {
     let parsed: Record<string, unknown>;
@@ -454,7 +472,7 @@ export const parseBandcampFuzzySearchJson = (jsonText: string): BandcampSearchRe
         const bandSlug = extractBandSlug(itemUrl);
         const artistName = safeString(entry.band_name) || bandSlug || 'Bandcamp Artist';
         const coverUrl = bandcampArtUrl(entry.art_id as string | number | undefined, 10)
-            ?? (normalizeBandcampUrl(safeString(entry.img)) || undefined);
+            ?? normalizeBandcampArtFallbackUrl(safeString(entry.img), type);
 
         if (type === 't') {
             const albumName = safeString(entry.album_name);
@@ -568,7 +586,7 @@ export const parseBandcampElasticSearchJson = (jsonText: string): BandcampSearch
         const bandSlug = extractBandSlug(itemUrl);
         const artistName = safeString(entry.band_name) || bandSlug || 'Bandcamp Artist';
         const coverUrl = bandcampArtUrl((entry.art_id ?? entry.img_id) as string | number | undefined, 10)
-            ?? (normalizeBandcampUrl(safeString(entry.img)) || undefined);
+            ?? normalizeBandcampArtFallbackUrl(safeString(entry.img), type);
 
         if (type === 't') {
             const albumName = safeString(entry.album_name);

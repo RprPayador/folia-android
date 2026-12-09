@@ -123,6 +123,8 @@ class SourceWebViewLoginDialog(
 
     private var settled = false
     private var pollRunnable: Runnable? = null
+    private var soundCloudUpsellWatchdog: Runnable? = null
+    private var soundCloudDesktopFallbackAttempted = false
     private var lastDetectedClipboardUrl: String? = null
     private var lastOfferedClipboardUrl: String? = null
     private var lastPausedAtMs: Long = 0L
@@ -413,7 +415,7 @@ class SourceWebViewLoginDialog(
         )
 
         if (clearExistingCookies) {
-            clearPolicyCookies(policy)
+            clearAuthSessionCookies(policy)
         }
 
         root.addView(toolbar)
@@ -461,7 +463,8 @@ class SourceWebViewLoginDialog(
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(isPopup: Boolean): WebView {
         val wv = WebView(activity)
-        wv.setBackgroundColor(Color.WHITE)
+        val isSoundCloud = policy.sourceId.equals("soundcloud", ignoreCase = true)
+        wv.setBackgroundColor(if (isSoundCloud && !isPopup) Color.parseColor("#111116") else Color.WHITE)
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -470,9 +473,12 @@ class SourceWebViewLoginDialog(
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString = sanitizeLoginUserAgent(userAgentString)
+            userAgentString = resolveLoginUserAgent(policy.sourceId, userAgentString)
             useWideViewPort = true
             loadWithOverviewMode = true
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
         }
 
         val cookieManager = CookieManager.getInstance()
@@ -551,6 +557,12 @@ class SourceWebViewLoginDialog(
                 val safeUrl = url.orEmpty()
                 if (safeUrl.startsWith("https://")) {
                     updateContextualGuidance(safeUrl)
+                    if (!isPopup && policy.sourceId.equals("soundcloud", ignoreCase = true) && view != null) {
+                        if (isSoundCloudDesktopSigninUrl(safeUrl)) {
+                            view.evaluateJavascript(SOUNDCLOUD_SIGNIN_FIT_SCRIPT, null)
+                        }
+                        scheduleSoundCloudUpsellWatchdog(view, safeUrl)
+                    }
                     // Google sometimes serves disallowed_useragent with HTTP 200; inspect page text to surface guidance.
                     if (isGoogleOAuthUrl(safeUrl) && view != null) {
                         view.evaluateJavascript(
@@ -833,9 +845,43 @@ class SourceWebViewLoginDialog(
         mainHandler.postDelayed(task, 800L)
     }
 
+    private fun scheduleSoundCloudUpsellWatchdog(view: WebView, loadedUrl: String) {
+        cancelSoundCloudUpsellWatchdog()
+        val task = Runnable {
+            if (settled || view !== webView) return@Runnable
+            view.evaluateJavascript(SOUNDCLOUD_UPSELL_DETECT_SCRIPT) { raw ->
+                if (settled || view !== webView) return@evaluateJavascript
+                val result = raw?.trim()?.trim('"').orEmpty()
+                if (result == "upsell" || (isSoundCloudMobileHost(loadedUrl) && result != "ready")) {
+                    if (!soundCloudDesktopFallbackAttempted) {
+                        soundCloudDesktopFallbackAttempted = true
+                        Log.w(TAG, "[SourceWebViewLoginDialog] Detected SoundCloud mobile upsell/spinner; reloading desktop signin")
+                        view.settings.userAgentString = DESKTOP_LOGIN_USER_AGENT
+                        view.loadUrl(policy.loginUrl)
+                    } else {
+                        showInlineErrorBanner(
+                            localized(
+                                "SoundCloud 登录页被移动端引导页拦截。请点下方「在外部浏览器打开」，或关闭弹窗后手动粘贴 Cookie / oauth_token。",
+                                "SoundCloud showed a mobile app-upsell page instead of sign-in. Open in your external browser or paste your oauth_token manually.",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        soundCloudUpsellWatchdog = task
+        mainHandler.postDelayed(task, 3000L)
+    }
+
+    private fun cancelSoundCloudUpsellWatchdog() {
+        soundCloudUpsellWatchdog?.let { mainHandler.removeCallbacks(it) }
+        soundCloudUpsellWatchdog = null
+    }
+
     private fun stopPolling() {
         pollRunnable?.let { mainHandler.removeCallbacks(it) }
         pollRunnable = null
+        cancelSoundCloudUpsellWatchdog()
     }
 
     private fun checkCookiesAndMaybeFinish(currentUrl: String) {
@@ -911,6 +957,67 @@ class SourceWebViewLoginDialog(
     companion object {
         private const val TAG = "FoliaSourceLogin"
 
+        /**
+         * Clean desktop Chrome User-Agent used for SoundCloud sign-in so `https://soundcloud.com/signin`
+         * responds with HTTP 200 and mounts the real `secure.soundcloud.com/web-auth` form instead of
+         * 307-redirecting to `m.soundcloud.com/signin` (whose Next.js shell stalls on a spinner +
+         * "Enjoy the full SoundCloud experience in the app" upsell page inside Android WebView).
+         */
+        const val DESKTOP_LOGIN_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+        private val SOUNDCLOUD_AUTH_COOKIE_NAMES = setOf(
+            "oauth_token",
+            "oauth_session",
+            "connect_session",
+        )
+
+        // Fits SoundCloud's desktop `secure.soundcloud.com/web-auth` iframe cleanly to phone & tablet viewports
+        // while keeping the parent `soundcloud.com/signin` document alive so PKCE sessionStorage & cookies work.
+        private const val SOUNDCLOUD_SIGNIN_FIT_SCRIPT =
+            "(function(){" +
+                "if(!document.querySelector('meta[name=\"viewport\"]')){" +
+                "var m=document.createElement('meta');m.name='viewport';m.content='width=device-width, initial-scale=1.0';document.head&&document.head.appendChild(m);" +
+                "}" +
+                "function fit(){" +
+                "var f=document.querySelector('iframe[src*=\"secure.soundcloud.com/web-auth\"]');" +
+                "if(!f)return false;" +
+                "var el=f.parentElement;" +
+                "while(el&&el!==document.documentElement){" +
+                "el.style.setProperty('transform','none','important');" +
+                "el.style.setProperty('min-width','0','important');" +
+                "el.style.setProperty('max-width','100vw','important');" +
+                "el.style.setProperty('left','0','important');" +
+                "el.style.setProperty('margin','0','important');" +
+                "el.style.setProperty('padding','0','important');" +
+                "el=el.parentElement;" +
+                "}" +
+                "document.documentElement.style.setProperty('min-width','0','important');" +
+                "document.documentElement.style.setProperty('overflow-x','hidden','important');" +
+                "document.body&&document.body.style.setProperty('min-width','0','important');" +
+                "document.body&&document.body.style.setProperty('overflow-x','hidden','important');" +
+                "f.style.setProperty('position','fixed','important');" +
+                "f.style.setProperty('top','0','important');" +
+                "f.style.setProperty('left','0','important');" +
+                "f.style.setProperty('width','100vw','important');" +
+                "f.style.setProperty('height','100vh','important');" +
+                "f.style.setProperty('max-width','100vw','important');" +
+                "f.style.setProperty('max-height','100vh','important');" +
+                "f.style.setProperty('border','0','important');" +
+                "f.style.setProperty('z-index','2147483000','important');" +
+                "return true;" +
+                "}" +
+                "if(!fit()){var n=0;var iv=setInterval(function(){n++;if(fit()||n>40)clearInterval(iv);},250);}" +
+                "})();"
+
+        private const val SOUNDCLOUD_UPSELL_DETECT_SCRIPT =
+            "(function(){" +
+                "if(document.querySelector('iframe[src*=\"secure.soundcloud.com/web-auth\"]')||document.querySelector('input[name=\"email\"],input[type=\"email\"],input[type=\"password\"]'))return 'ready';" +
+                "var t=(document.body&&document.body.innerText)||'';" +
+                "if(/enjoy the full soundcloud experience in the app|get it on/i.test(t))return 'upsell';" +
+                "return 'pending';" +
+                "})();"
+
         @Volatile
         var activeDialog: SourceWebViewLoginDialog? = null
             private set
@@ -950,6 +1057,28 @@ class SourceWebViewLoginDialog(
             val trimmed = rawUrl?.trim().orEmpty()
             return trimmed.startsWith("https://", ignoreCase = true) ||
                 trimmed.startsWith("http://", ignoreCase = true)
+        }
+
+        /**
+         * Resolves the WebView User-Agent for a specific source login flow.
+         * SoundCloud uses a clean desktop Chrome UA to bypass `m.soundcloud.com`'s app-upsell shell
+         * and load `soundcloud.com/signin` + its embedded `secure.soundcloud.com/web-auth` form directly.
+         */
+        fun resolveLoginUserAgent(sourceId: String, rawUa: String?): String {
+            if (sourceId.trim().equals("soundcloud", ignoreCase = true)) {
+                return DESKTOP_LOGIN_USER_AGENT
+            }
+            return sanitizeLoginUserAgent(rawUa)
+        }
+
+        internal fun isSoundCloudDesktopSigninUrl(rawUrl: String?): Boolean {
+            val host = tryParseHost(rawUrl?.trim().orEmpty())?.lowercase(Locale.US).orEmpty()
+            return host == "soundcloud.com" || host == "www.soundcloud.com"
+        }
+
+        internal fun isSoundCloudMobileHost(rawUrl: String?): Boolean {
+            val host = tryParseHost(rawUrl?.trim().orEmpty())?.lowercase(Locale.US).orEmpty()
+            return host == "m.soundcloud.com" || host == "mobi.soundcloud.com"
         }
 
         /**
@@ -1166,6 +1295,32 @@ class SourceWebViewLoginDialog(
                 return false
             }
             return trimmed.length >= 6
+        }
+
+        /**
+         * Clears prior session auth cookies before a fresh login without nuking SoundCloud's anonymous
+         * device/anti-bot cookies (`sc_anonymous_id`, `datadome`) that `web-auth` relies on.
+         */
+        fun clearAuthSessionCookies(policy: SourceProxyPolicy) {
+            if (!policy.sourceId.equals("soundcloud", ignoreCase = true)) {
+                clearPolicyCookies(policy)
+                return
+            }
+            val domains = buildList {
+                add(policy.loginCookieDomain)
+                addAll(policy.additionalCookieDomains)
+            }.distinct()
+            try {
+                val cm = CookieManager.getInstance()
+                for (domainUrl in domains) {
+                    for (cookieName in SOUNDCLOUD_AUTH_COOKIE_NAMES) {
+                        cm.setCookie(domainUrl, "$cookieName=; Max-Age=0; Path=/")
+                    }
+                }
+                cm.flush()
+            } catch (_: Exception) {
+                // Best-effort auth session cookie cleanup.
+            }
         }
 
         fun clearPolicyCookies(policy: SourceProxyPolicy) {

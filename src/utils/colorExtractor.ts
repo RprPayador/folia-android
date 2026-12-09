@@ -61,7 +61,9 @@ export const resolveCorsSafeImageUrl = (imageUrl: string): string => {
     const trimmed = imageUrl.trim();
     if (!trimmed) return trimmed;
     if (typeof window !== 'undefined' && window.electron) return trimmed;
-    return isCoverFetchedThroughProxy(trimmed) ? lyricProxyWebUrl(trimmed) : trimmed;
+    if (!isCoverFetchedThroughProxy(trimmed)) return trimmed;
+    const httpsTarget = trimmed.replace(/^http:\/\//i, 'https://');
+    return lyricProxyWebUrl(httpsTarget);
 };
 
 /**

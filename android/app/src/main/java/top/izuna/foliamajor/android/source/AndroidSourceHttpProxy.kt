@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android.source
 
+import android.util.Log
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -95,9 +96,9 @@ class SourceProxyRegistry(
                 allowedHostSuffixes = setOf(".bandcamp.com", ".bcbits.com"),
                 cookieHosts = setOf("bandcamp.com"),
                 cookieHostSuffixes = setOf(".bandcamp.com"),
-                coverHosts = emptySet(),
+                coverHosts = setOf("bcbits.com"),
                 coverHostSuffixes = setOf(".bcbits.com"),
-                mediaHosts = setOf("bandcamp.com"),
+                mediaHosts = setOf("bandcamp.com", "bcbits.com"),
                 mediaHostSuffixes = setOf(".bcbits.com", ".bandcamp.com"),
                 loginUrl = "https://bandcamp.com/login",
                 loginCookieDomain = "https://bandcamp.com",
@@ -210,12 +211,69 @@ data class SourceStreamResponse(
     val acceptRanges: String? = null,
 )
 
-private class ClosingInputStream(
+/**
+ * Streaming InputStream wrapper for Android WebView `shouldInterceptRequest` media responses.
+ *
+ * Chromium's `AndroidStreamReaderURLLoader` parses the incoming HTTP `Range: bytes=<start>-` header
+ * and calls `InputStream.skip(<start>)` before reading, even when the upstream OkHttp 206 Partial
+ * Content stream is already positioned at byte `<start>`. Absorbing up to `preSkippedBytes`
+ * virtually prevents double-skipping past EOF (`ERR_REQUEST_RANGE_NOT_SATISFIABLE` ->
+ * `MEDIA_ELEMENT_ERROR: Format error`), while still working cleanly on WebView builds that skip
+ * calling `skip()` for 206 responses (the first `read()` immediately clears virtual skip state).
+ */
+internal class RangeAwareProxyInputStream(
     delegate: InputStream,
-    private val resource: Closeable,
+    private val resource: Closeable?,
+    preSkippedBytes: Long = 0L,
 ) : FilterInputStream(delegate) {
     @Volatile
     private var closed = false
+    private var preSkippedRemaining: Long = preSkippedBytes.coerceAtLeast(0L)
+    private var hasReadAnyByte = false
+
+    override fun skip(n: Long): Long {
+        if (n <= 0L) return 0L
+        var remaining = n
+        var totalSkipped = 0L
+
+        if (!hasReadAnyByte && preSkippedRemaining > 0L) {
+            val virtualSkip = minOf(remaining, preSkippedRemaining)
+            preSkippedRemaining -= virtualSkip
+            remaining -= virtualSkip
+            totalSkipped += virtualSkip
+            if (remaining <= 0L) {
+                return totalSkipped
+            }
+        }
+
+        val scratch = ByteArray(8192)
+        while (remaining > 0L) {
+            val direct = super.skip(remaining)
+            if (direct > 0L) {
+                remaining -= direct
+                totalSkipped += direct
+                continue
+            }
+            val toRead = minOf(remaining, scratch.size.toLong()).toInt()
+            val readCount = super.read(scratch, 0, toRead)
+            if (readCount <= 0) break
+            remaining -= readCount.toLong()
+            totalSkipped += readCount.toLong()
+        }
+        return totalSkipped
+    }
+
+    override fun read(): Int {
+        hasReadAnyByte = true
+        preSkippedRemaining = 0L
+        return super.read()
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        hasReadAnyByte = true
+        preSkippedRemaining = 0L
+        return super.read(b, off, len)
+    }
 
     override fun close() {
         if (closed) return
@@ -224,7 +282,7 @@ private class ClosingInputStream(
             super.close()
         } finally {
             try {
-                resource.close()
+                resource?.close()
             } catch (_: Exception) {
                 // Best-effort OkHttp response close.
             }
@@ -243,9 +301,22 @@ class AndroidSourceHttpProxy(
     private val baseClient: OkHttpClient = defaultClient(),
 ) {
     companion object {
+        private const val TAG = "FoliaSourceHttpProxy"
         private const val MAX_BODY_CHARS = 2_000_000
         private const val MAX_BINARY_BYTES = 16 * 1024 * 1024
         private const val MAX_REDIRECTS = 5
+        private val CONTENT_RANGE_START_REGEX = Regex("^bytes\\s+(\\d+)-", RegexOption.IGNORE_CASE)
+        private val REQUEST_RANGE_START_REGEX = Regex("^bytes=(\\d+)-", RegexOption.IGNORE_CASE)
+
+        internal fun parseContentRangeStart(contentRange: String?): Long? {
+            val match = CONTENT_RANGE_START_REGEX.find(contentRange?.trim().orEmpty()) ?: return null
+            return match.groupValues[1].toLongOrNull()?.takeIf { it >= 0L }
+        }
+
+        internal fun parseRequestRangeStart(rangeHeader: String?): Long? {
+            val match = REQUEST_RANGE_START_REGEX.find(rangeHeader?.trim().orEmpty()) ?: return null
+            return match.groupValues[1].toLongOrNull()?.takeIf { it >= 0L }
+        }
 
         private val SAFE_CALLER_HEADERS = setOf(
             "accept",
@@ -561,9 +632,10 @@ class AndroidSourceHttpProxy(
     /**
      * Opens a true streaming binary response for whitelisted audio/HLS/cover media without buffering
      * the full body in memory. Follows allowed HTTPS redirects, forwards Range headers for 206 seeking,
-     * attaches source-appropriate Referer, and normalizes audio MIME types (e.g. Bandcamp mp3-128).
+     * attaches source-appropriate Referer, normalizes audio MIME types (e.g. Bandcamp mp3-128), and
+     * wraps 206 streams in [RangeAwareProxyInputStream] so Chromium WebView never double-skips past EOF.
      */
-    fun openStreamMedia(rawUrl: String, rangeHeader: String? = null): SourceStreamResponse {
+    fun openStreamMedia(rawUrl: String, rangeHeader: String? = null, isHead: Boolean = false): SourceStreamResponse {
         val initialUri = registry.parseHttpsUri(rawUrl)
             ?: return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
         if (!registry.isMediaUrlAllowed(rawUrl)) {
@@ -581,7 +653,12 @@ class AndroidSourceHttpProxy(
         return try {
             var hops = 0
             while (hops <= MAX_REDIRECTS) {
-                val reqBuilder = buildMediaRequestBuilder(currentUri, acceptHeader = "*/*", rangeHeader = rangeHeader)
+                val reqBuilder = buildMediaRequestBuilder(
+                    currentUri,
+                    acceptHeader = "*/*",
+                    rangeHeader = rangeHeader,
+                    isHead = isHead,
+                )
                 val res = streamClient.newCall(reqBuilder.build()).execute()
                 if (res.code in setOf(301, 302, 303, 307, 308)) {
                     val location = res.header("Location")?.trim()
@@ -593,6 +670,7 @@ class AndroidSourceHttpProxy(
                             null
                         }
                         if (resolved == null || !registry.isMediaUrlAllowed(resolved.toString())) {
+                            Log.w(TAG, "[openStreamMedia] Blocked redirect host=${resolved?.host ?: "<invalid>"}")
                             return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
                         }
                         currentUri = resolved
@@ -607,13 +685,25 @@ class AndroidSourceHttpProxy(
                 val headerLength = res.header("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it >= 0L }
                 val body = res.body
                 val contentLength = headerLength ?: body?.contentLength()?.takeIf { it >= 0L }
+                val contentRange = res.header("Content-Range")
                 val acceptRanges = res.header("Accept-Ranges")?.trim()?.takeIf { it.isNotEmpty() }
                     ?: if (res.code == 206) "bytes" else null
-                val stream: InputStream = if (body != null) {
-                    ClosingInputStream(body.byteStream(), res)
+                val preSkippedBytes = if (res.code == 206) {
+                    parseContentRangeStart(contentRange) ?: parseRequestRangeStart(rangeHeader) ?: 0L
                 } else {
+                    0L
+                }
+                if (!(res.isSuccessful || res.code == 206)) {
+                    Log.w(
+                        TAG,
+                        "[openStreamMedia] Non-OK upstream host=${currentUri.host} status=${res.code} range=${rangeHeader ?: "none"} contentType=$contentType",
+                    )
+                }
+                val stream: InputStream = if (isHead || body == null) {
                     res.close()
                     ByteArrayInputStream(ByteArray(0))
+                } else {
+                    RangeAwareProxyInputStream(body.byteStream(), res, preSkippedBytes = preSkippedBytes)
                 }
                 return SourceStreamResponse(
                     ok = res.isSuccessful || res.code == 206,
@@ -621,12 +711,13 @@ class AndroidSourceHttpProxy(
                     contentType = contentType,
                     stream = stream,
                     contentLength = contentLength,
-                    contentRange = res.header("Content-Range"),
+                    contentRange = contentRange,
                     acceptRanges = acceptRanges,
                 )
             }
             SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            Log.w(TAG, "[openStreamMedia] Proxy exception host=${currentUri.host}: ${err.javaClass.simpleName}")
             SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
         }
     }
@@ -673,12 +764,21 @@ class AndroidSourceHttpProxy(
         }
     }
 
-    private fun buildMediaRequestBuilder(uri: URI, acceptHeader: String, rangeHeader: String?): Request.Builder {
+    private fun buildMediaRequestBuilder(
+        uri: URI,
+        acceptHeader: String,
+        rangeHeader: String?,
+        isHead: Boolean = false,
+    ): Request.Builder {
         val reqBuilder = Request.Builder()
             .url(uri.toString())
             .header("User-Agent", SourceProxyRegistry.DEFAULT_USER_AGENT)
             .header("Accept", acceptHeader)
-            .get()
+        if (isHead) {
+            reqBuilder.head()
+        } else {
+            reqBuilder.get()
+        }
         resolveMediaReferer(uri.host.orEmpty())?.let { referer ->
             reqBuilder.header("Referer", referer)
         }
@@ -724,9 +824,12 @@ class AndroidSourceHttpProxy(
                         return SourceBinaryResponse(false, 413, "text/plain", ByteArray(0))
                     }
                     val contentType = resolveMediaContentType(res.header("Content-Type"), defaultContentType)
-                    val contentLength = res.header("Content-Length")?.trim()?.toLongOrNull() ?: rawBytes.size.toLong()
+                    val contentLength = rawBytes.size.toLong()
                     val acceptRanges = res.header("Accept-Ranges")?.trim()?.takeIf { it.isNotEmpty() }
                         ?: if (res.code == 206) "bytes" else null
+                    if (!(res.isSuccessful || res.code == 206)) {
+                        Log.w(TAG, "[fetchBinaryResource] Non-OK upstream host=${currentUri.host} status=${res.code} contentType=$contentType")
+                    }
                     return SourceBinaryResponse(
                         ok = res.isSuccessful || res.code == 206,
                         status = res.code,
@@ -739,7 +842,8 @@ class AndroidSourceHttpProxy(
                 }
             }
             SourceBinaryResponse(false, 502, "text/plain", ByteArray(0))
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            Log.w(TAG, "[fetchBinaryResource] Proxy exception host=${currentUri.host}: ${err.javaClass.simpleName}")
             SourceBinaryResponse(false, 502, "text/plain", ByteArray(0))
         }
     }

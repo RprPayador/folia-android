@@ -9,25 +9,21 @@ import {
     KeyRound,
     Link2,
     Loader2,
-    Smartphone,
     X,
 } from 'lucide-react';
 import type { LibraryAccountController } from '../../library/core/account/account.contract';
 import type { OnlineProviderId } from '../../types/onlineMusic';
 import { omni } from '../../services/onlineMusic/omni';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
-import type { AndroidSourceExternalAppInfo } from '../../utils/androidRuntime';
 import {
     extractSourceVerificationUrl,
     getExternalSourceLoginUrl,
-    launchOfficialSourceApp,
     openExternalSourceLogin,
-    queryInstalledOfficialSourceApps,
     recognizeClipboardAuthText,
     supportsSourceVerificationLink,
 } from './androidSourceAuthHelpers';
 
-// Unified Android sign-in dialog: in-app WebView login, external browser open, official app shortcut (when installed),
+// Unified Android sign-in dialog: in-app WebView login, external browser open,
 // email verification link / clipboard recognition, and masked manual Cookie fallback without logging secrets.
 
 interface AndroidCookieLoginDialogProps {
@@ -57,7 +53,6 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     const [hasError, setHasError] = useState(false);
     const [verifyLinkError, setVerifyLinkError] = useState(false);
     const [clipboardFeedback, setClipboardFeedback] = useState<string | null>(null);
-    const [officialApp, setOfficialApp] = useState<AndroidSourceExternalAppInfo | null>(null);
     const mountedRef = useRef(true);
 
     useEffect(() => {
@@ -76,18 +71,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
             setHasError(false);
             setVerifyLinkError(false);
             setClipboardFeedback(null);
-            setOfficialApp(null);
-            return;
         }
-        let cancelled = false;
-        void queryInstalledOfficialSourceApps().then(apps => {
-            if (cancelled || !mountedRef.current) return;
-            const info = apps[providerId];
-            setOfficialApp(info?.installed ? info : null);
-        });
-        return () => {
-            cancelled = true;
-        };
     }, [isOpen, providerId]);
 
     if (!isOpen) return null;
@@ -139,20 +123,6 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                 type: 'error',
                 text: t('android.cookieDialog.externalBrowserFailed', { provider: providerLabel }),
             });
-        }
-    };
-
-    const handleLaunchOfficialApp = async () => {
-        try {
-            const res = await launchOfficialSourceApp(providerId);
-            if (!res.launched) {
-                setStatusMessage({
-                    type: 'info',
-                    text: t('android.cookieDialog.officialAppNotFound', { provider: providerLabel }),
-                });
-            }
-        } catch (error) {
-            console.warn('[AndroidCookieLogin] Failed to launch official source app', error);
         }
     };
 
@@ -302,17 +272,6 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                     <ExternalLink size={14} />
                                     <span>{t('android.cookieDialog.openExternalBrowser')}</span>
                                 </button>
-                                {officialApp?.installed && (
-                                    <button
-                                        type="button"
-                                        data-testid={`android-dialog-official-app-btn-${providerId}`}
-                                        onClick={() => { void handleLaunchOfficialApp(); }}
-                                        className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${secondaryBtnClass}`}
-                                    >
-                                        <Smartphone size={14} />
-                                        <span>{t('android.cookieDialog.openOfficialApp', { provider: providerLabel })}</span>
-                                    </button>
-                                )}
                             </div>
                         )}
 

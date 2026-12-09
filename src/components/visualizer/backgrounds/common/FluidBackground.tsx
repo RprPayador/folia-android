@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Theme } from '../../../../types';
+import { resolveCorsSafeImageUrl } from '../../../../utils/colorExtractor';
 import { ARRIVING_MARK } from '../../preview/frozenPicture';
 import { useFirstFrameDrawn, useLayerUnseen } from '../../styleTransition/firstFrame';
 import { useBlendedColors } from '../useBlendedColors';
@@ -118,7 +119,7 @@ const buildSoftFocusCover = (coverUrl: string): Promise<string | null> => new Pr
     };
 
     img.onerror = () => resolve(null);
-    img.src = coverUrl;
+    img.src = resolveCorsSafeImageUrl(coverUrl);
 });
 
 // Width (px) of the buffer each non-iOS cover layer draws into; its height follows the element's aspect.

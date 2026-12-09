@@ -64,6 +64,51 @@ class FoliaBridgeWebViewClient(
         private const val PRIORITY_BOUND = 1
         private const val PRIORITY_IMPORTANT = 2
 
+        internal fun extractEncodedQueryParam(encodedQuery: String?, key: String): String? {
+            if (encodedQuery.isNullOrBlank() || key.isBlank()) return null
+            val prefix = "$key="
+            for (part in encodedQuery.split('&')) {
+                if (!part.startsWith(prefix)) continue
+                val rawValue = part.substring(prefix.length)
+                // Decode RFC-3986 percent-escapes WITHOUT turning literal '+' into spaces (which corrupts signed CDN URLs).
+                return decodePercentPreservingPlus(rawValue)
+            }
+            return null
+        }
+
+        private fun decodePercentPreservingPlus(encoded: String): String {
+            val out = java.io.ByteArrayOutputStream(encoded.length)
+            var i = 0
+            while (i < encoded.length) {
+                val ch = encoded[i]
+                if (ch == '%' && i + 2 < encoded.length) {
+                    val hi = Character.digit(encoded[i + 1], 16)
+                    val lo = Character.digit(encoded[i + 2], 16)
+                    if (hi >= 0 && lo >= 0) {
+                        out.write((hi shl 4) or lo)
+                        i += 3
+                        continue
+                    }
+                }
+                val bytes = ch.toString().toByteArray(StandardCharsets.UTF_8)
+                out.write(bytes)
+                i += 1
+            }
+            return String(out.toByteArray(), StandardCharsets.UTF_8)
+        }
+
+        private fun findHeaderIgnoreCase(headers: Map<String, String>?, name: String): String? =
+            headers?.entries?.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+        private fun resolveAllowedCorsOrigin(requestHeaders: Map<String, String>?): String {
+            val origin = findHeaderIgnoreCase(requestHeaders, "Origin")?.trim().orEmpty()
+            return if (origin == "https://localhost" || origin == "http://localhost" || origin == "https://127.0.0.1") {
+                origin
+            } else {
+                "https://localhost"
+            }
+        }
+
         internal fun buildMediaCorsHeaders(
             ok: Boolean,
             isPlaylist: Boolean,
@@ -71,11 +116,18 @@ class FoliaBridgeWebViewClient(
             contentRange: String?,
             acceptRanges: String?,
             cacheMaxAgeSeconds: Int = 86400,
+            contentType: String? = null,
+            corsOrigin: String = "https://localhost",
         ): Map<String, String> = LinkedHashMap<String, String>().apply {
             put("Cache-Control", if (ok && !isPlaylist) "public, max-age=$cacheMaxAgeSeconds" else "no-store")
-            put("Access-Control-Allow-Origin", "https://localhost")
+            put("Access-Control-Allow-Origin", corsOrigin)
             put("Access-Control-Allow-Credentials", "true")
             put("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
+            put("Cross-Origin-Resource-Policy", "cross-origin")
+            put("Vary", "Origin")
+            if (!contentType.isNullOrBlank()) {
+                put("Content-Type", contentType)
+            }
             if (contentLength != null && contentLength >= 0L) {
                 put("Content-Length", contentLength.toString())
             }
@@ -168,14 +220,16 @@ class FoliaBridgeWebViewClient(
                 (path == LYRIC_PROXY_PATH || path == SOURCE_MEDIA_PROXY_PATH || path == SOURCE_API_MEDIA_PROXY_PATH)
             ) {
                 return runLocalInterceptSafely(path) {
+                    val corsOrigin = resolveAllowedCorsOrigin(requestHeaders)
                     if (method.equals("OPTIONS", ignoreCase = true)) {
                         val preflightHeaders = mapOf(
-                            "Access-Control-Allow-Origin" to "https://localhost",
+                            "Access-Control-Allow-Origin" to corsOrigin,
                             "Access-Control-Allow-Credentials" to "true",
                             "Access-Control-Allow-Methods" to "GET, HEAD, OPTIONS",
                             "Access-Control-Allow-Headers" to "Range, Accept, Content-Type",
                             "Access-Control-Expose-Headers" to "Content-Range, Content-Length, Accept-Ranges",
                             "Access-Control-Max-Age" to "3600",
+                            "Vary" to "Origin",
                         )
                         return@runLocalInterceptSafely LocalInterceptResponse(
                             mimeType = "text/plain",
@@ -186,7 +240,7 @@ class FoliaBridgeWebViewClient(
                             body = ByteArray(0),
                         )
                     }
-                    val targetUrl = targetUrlParam?.trim().orEmpty()
+                    val targetUrl = (extractEncodedQueryParam(encodedQuery, "url") ?: targetUrlParam)?.trim().orEmpty()
                     val isMediaEndpoint = path == SOURCE_MEDIA_PROXY_PATH || path == SOURCE_API_MEDIA_PROXY_PATH
                     val allowed = targetUrl.isNotEmpty() && if (isMediaEndpoint) {
                         sourceHttpProxy.registry.isMediaUrlAllowed(targetUrl)
@@ -197,8 +251,9 @@ class FoliaBridgeWebViewClient(
                         return@runLocalInterceptSafely null
                     }
                     if (isMediaEndpoint) {
-                        val rangeHeader = requestHeaders?.get("Range") ?: requestHeaders?.get("range")
-                        val media = sourceHttpProxy.openStreamMedia(targetUrl, rangeHeader)
+                        val rangeHeader = findHeaderIgnoreCase(requestHeaders, "Range")
+                        val isHead = method.equals("HEAD", ignoreCase = true)
+                        val media = sourceHttpProxy.openStreamMedia(targetUrl, rangeHeader, isHead = isHead)
                         val isPlaylist = media.contentType.contains("mpegurl", ignoreCase = true) ||
                             targetUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
                         val headers = buildMediaCorsHeaders(
@@ -208,6 +263,8 @@ class FoliaBridgeWebViewClient(
                             contentRange = media.contentRange,
                             acceptRanges = media.acceptRanges,
                             cacheMaxAgeSeconds = 3600,
+                            contentType = media.contentType,
+                            corsOrigin = corsOrigin,
                         )
                         val reasonPhrase = when (media.status) {
                             200 -> "OK"
@@ -237,6 +294,8 @@ class FoliaBridgeWebViewClient(
                         contentRange = cover.contentRange,
                         acceptRanges = cover.acceptRanges,
                         cacheMaxAgeSeconds = 86400,
+                        contentType = cover.contentType,
+                        corsOrigin = corsOrigin,
                     )
                     val reasonPhrase = when (cover.status) {
                         200 -> "OK"

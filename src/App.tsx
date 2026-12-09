@@ -1374,7 +1374,7 @@ export default function App() {
         // answer with the old track's duration.
         if (!audioSrc || !element) return;
         const matchesCurrent = element.currentSrc === audioSrc
-            || (isHlsAudioUrl(audioSrc) && deckMatchesAudioSrc(element, audioSrc));
+            || deckMatchesAudioSrc(element, audioSrc);
         if (!matchesCurrent) return;
         if (Number.isFinite(element.duration) && element.duration > 0) {
             setDuration(element.duration);
