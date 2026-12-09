@@ -93,6 +93,7 @@ export const STORAGE_KEYS = [
     'web:always_show_track_switch_buttons',
     'web:android_ai_settings_v1',
     'web:android_streaming_menu_expanded',
+    'web:android_streaming_multi_source_layout',
     'web:android_streaming_selected_sources',
     'web:folia_preview_source_auth',
     'web:audio_equalizer_settings',

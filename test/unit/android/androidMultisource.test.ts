@@ -1,13 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+    ANDROID_STREAMING_LAYOUT_STORAGE_KEY,
     ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY,
     ANDROID_STREAMING_SOURCES_STORAGE_KEY,
+    readInitialStreamingMultiSourceLayout,
     resolveEffectiveStreamingSubTab,
     resolveSelectedStreamingSources,
     useAndroidUiStore,
 } from '../../../src/components/android/androidUiStore';
-import { formatStreamingSectionHeading } from '../../../src/components/android/AndroidHomeSections';
-import { resolveProviderPlaylistCollections } from '../../../src/components/android/useAndroidStreamingFeeds';
+import {
+    formatStreamingSectionHeading,
+    resolveAccordionExpandedId,
+    resolveExpandedCarouselSection,
+    resolveSectionDisplayCount,
+    toggleAccordionSectionId,
+} from '../../../src/components/android/AndroidHomeSections';
+import {
+    mergeProviderAlbumPage,
+    resolveProviderPlaylistCollections,
+} from '../../../src/components/android/useAndroidStreamingFeeds';
 import {
     extractSourceVerificationUrl,
     getExternalSourceLoginUrl,
@@ -67,6 +78,8 @@ describe('Android multi-source streaming store & helpers', () => {
             activeTab: 'playlists',
             selectedStreamingSources: null,
             isStreamingMenuExpanded: false,
+            streamingMultiSourceLayout: 'accordion',
+            expandedCarouselSectionId: null,
             isMobileStreamingMenuOpen: false,
             selectedCollection: null,
             isCookieDialogOpen: false,
@@ -171,6 +184,89 @@ describe('Android multi-source streaming store & helpers', () => {
             { providerId: 'netease', user: { id: 'u2', nickname: 'NE User' }, collections: [] },
             neteaseFallbacks,
         )).toHaveLength(2);
+    });
+
+    it('persists streamingMultiSourceLayout (accordion default / carousel switch) and handles Scheme 1 & Scheme 3 state transitions', () => {
+        expect(readInitialStreamingMultiSourceLayout()).toBe('accordion');
+        expect(useAndroidUiStore.getState().streamingMultiSourceLayout).toBe('accordion');
+
+        useAndroidUiStore.getState().setStreamingMultiSourceLayout('carousel');
+        expect(useAndroidUiStore.getState().streamingMultiSourceLayout).toBe('carousel');
+        expect(storage.getItem(ANDROID_STREAMING_LAYOUT_STORAGE_KEY)).toBe('carousel');
+        expect(readInitialStreamingMultiSourceLayout()).toBe('carousel');
+
+        // Scheme 1 (Accordion): defaults to first section, switches on tap, collapses on active re-tap, recovers on stale id.
+        const sections = [
+            { id: 'albums:netease:saved', items: new Array(60).fill(null), totalCount: 168 },
+            { id: 'albums:bandcamp:collection', items: new Array(30).fill(null), totalCount: 142 },
+            { id: 'albums:soundcloud:saved', items: new Array(40).fill(null), totalCount: 64 },
+        ];
+        expect(resolveSectionDisplayCount(sections[0])).toBe(168);
+        expect(resolveAccordionExpandedId(undefined, sections)).toBe('albums:netease:saved');
+        expect(toggleAccordionSectionId('albums:netease:saved', 'albums:bandcamp:collection')).toBe('albums:bandcamp:collection');
+        expect(toggleAccordionSectionId('albums:bandcamp:collection', 'albums:bandcamp:collection')).toBeNull();
+        expect(resolveAccordionExpandedId(null, sections)).toBeNull();
+        expect(resolveAccordionExpandedId('albums:removed:saved', sections)).toBe('albums:netease:saved');
+
+        // Scheme 3 (Carousel): expands section via "All N ›", closes detail before section on Back, and resets on tab/source switch.
+        useAndroidUiStore.getState().setExpandedCarouselSectionId('albums:netease:saved');
+        expect(resolveExpandedCarouselSection('albums:netease:saved', sections)?.id).toBe('albums:netease:saved');
+        expect(resolveExpandedCarouselSection('albums:missing:saved', sections)).toBeNull();
+
+        useAndroidUiStore.getState().setSelectedCollection({ id: 'a1', providerId: 'netease', type: 'album', name: 'Album 1' });
+        expect(useAndroidUiStore.getState().closeTopOverlay('home')).toBe(true);
+        expect(useAndroidUiStore.getState().selectedCollection).toBeNull();
+        expect(useAndroidUiStore.getState().expandedCarouselSectionId).toBe('albums:netease:saved');
+
+        expect(useAndroidUiStore.getState().closeTopOverlay('home')).toBe(true);
+        expect(useAndroidUiStore.getState().expandedCarouselSectionId).toBeNull();
+
+        useAndroidUiStore.getState().setExpandedCarouselSectionId('albums:bandcamp:collection');
+        useAndroidUiStore.getState().setActiveTab('recommended');
+        expect(useAndroidUiStore.getState().expandedCarouselSectionId).toBeNull();
+    });
+
+    it('accumulates >100 albums across pages in mergeProviderAlbumPage while preserving total and deduplicating overlaps', () => {
+        const makeAlbums = (start: number, count: number) => Array.from({ length: count }, (_, idx) => ({
+            id: `al-${start + idx}`,
+            providerId: 'netease' as const,
+            type: 'album' as const,
+            name: `Album ${start + idx}`,
+        }));
+
+        const ownerKey = 'netease:1001:0';
+        const state1 = mergeProviderAlbumPage(undefined, ownerKey, {
+            items: makeAlbums(1, 60),
+            total: 168,
+            hasMore: true,
+            nextOffset: 60,
+        }, false);
+        expect(state1.albums).toHaveLength(60);
+        expect(state1.total).toBe(168);
+        expect(state1.hasMore).toBe(true);
+        expect(state1.nextOffset).toBe(60);
+
+        // Page 2 omits total and repeats 1 item from page 1.
+        const state2 = mergeProviderAlbumPage(state1, ownerKey, {
+            items: [...makeAlbums(60, 1), ...makeAlbums(61, 60)],
+            hasMore: true,
+            nextOffset: 120,
+        }, true);
+        expect(state2.albums).toHaveLength(120);
+        expect(state2.total).toBe(168);
+        expect(state2.hasMore).toBe(true);
+        expect(state2.nextOffset).toBe(120);
+
+        // Page 3 finishes all 168 albums.
+        const state3 = mergeProviderAlbumPage(state2, ownerKey, {
+            items: makeAlbums(121, 48),
+            hasMore: false,
+            nextOffset: 168,
+        }, true);
+        expect(state3.albums).toHaveLength(168);
+        expect(state3.total).toBe(168);
+        expect(state3.hasMore).toBe(false);
+        expect(state3.nextOffset).toBe(168);
     });
 });
 

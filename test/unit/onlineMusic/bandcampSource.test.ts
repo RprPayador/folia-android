@@ -860,4 +860,130 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
         expect(singleTracks.items).toHaveLength(1);
         expect(singleTracks.items[0].title).toBe('Night Signal');
     });
+
+    it('paginates collection_items and wishlist_items independently past 100 without starving either group', async () => {
+        const makeItems = (prefix: string, start: number, count: number, type: 'a' | 't') => (
+            Array.from({ length: count }, (_, idx) => {
+                const n = start + idx;
+                return {
+                    tralbum_id: n,
+                    tralbum_type: type,
+                    band_name: `${prefix} Artist ${n}`,
+                    item_title: `${prefix} Release ${n}`,
+                    item_url: `https://label.bandcamp.com/${type === 't' ? 'track' : 'album'}/${prefix.toLowerCase()}-${n}`,
+                    item_art_id: 500000 + n,
+                    num_streamable_tracks: 5,
+                };
+            })
+        );
+
+        const collectionPage1 = makeItems('Col', 1, 100, 'a');
+        const collectionPage2 = [collectionPage1[99], ...makeItems('Col', 101, 25, 'a')]; // includes 1 overlap to verify dedup
+        const wishlistPage1 = makeItems('Wish', 1001, 100, 'a');
+        const wishlistPage2 = makeItems('Wish', 1101, 15, 't');
+
+        const collectionTokens: string[] = [];
+        const wishlistTokens: string[] = [];
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                const body = req.body ? JSON.parse(req.body) as { older_than_token?: string } : {};
+                if (req.url.includes('/api/fancollection/1/collection_items')) {
+                    const token = String(body.older_than_token ?? '');
+                    collectionTokens.push(token);
+                    if (collectionTokens.length === 1) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            statusText: 'OK',
+                            bodyText: JSON.stringify({
+                                more_available: true,
+                                last_token: '1700000100:100:a::',
+                                collection_count: 125,
+                                items: collectionPage1,
+                            }),
+                        };
+                    }
+                    // Repeat last_token with more_available: true to also verify infinite-loop protection
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            more_available: true,
+                            last_token: '1700000100:100:a::',
+                            collection_count: 125,
+                            items: collectionPage2,
+                        }),
+                    };
+                }
+                if (req.url.includes('/api/fancollection/1/wishlist_items')) {
+                    const token = String(body.older_than_token ?? '');
+                    wishlistTokens.push(token);
+                    if (wishlistTokens.length === 1) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            statusText: 'OK',
+                            bodyText: JSON.stringify({
+                                more_available: true,
+                                last_token: '1700000200:1100:a::',
+                                wishlist_count: 115,
+                                items: wishlistPage1,
+                            }),
+                        };
+                    }
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            more_available: false,
+                            last_token: '1700000215:1115:t::',
+                            wishlist_count: 115,
+                            items: wishlistPage2,
+                        }),
+                    };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'authenticated', hasCookie: true, updatedAt: Date.now() }),
+        };
+
+        const def = createSource(createTestEnv(transport));
+        const page1 = await def.capabilities['library@1']!.getUserAlbums!('4242', 60, 0);
+        expect(collectionTokens).toHaveLength(2);
+        expect(collectionTokens[1]).toBe('1700000100:100:a::');
+        expect(wishlistTokens).toHaveLength(2);
+        expect(wishlistTokens[1]).toBe('1700000200:1100:a::');
+
+        // First page (60 items) surfaces BOTH Collection (30) and Wishlist (30) with authoritative group totals.
+        expect(page1.total).toBe(240);
+        expect(page1.hasMore).toBe(true);
+        const p1Collections = page1.items.filter(item => item.data?.collectionGroup === 'collection');
+        const p1Wishlists = page1.items.filter(item => item.data?.collectionGroup === 'wishlist');
+        expect(p1Collections).toHaveLength(30);
+        expect(p1Wishlists).toHaveLength(30);
+        expect(p1Collections[0].data?.collectionGroupTotal).toBe(125);
+        expect(p1Wishlists[0].data?.collectionGroupTotal).toBe(115);
+
+        // Drain all remaining pages from cache without extra HTTP calls.
+        const all = [...page1.items];
+        let cursor = page1.nextOffset ?? 0;
+        let hasMore = page1.hasMore;
+        while (hasMore) {
+            const next = await def.capabilities['library@1']!.getUserAlbums!('4242', 60, cursor);
+            all.push(...next.items);
+            cursor = next.nextOffset ?? cursor;
+            hasMore = next.hasMore;
+        }
+        expect(all).toHaveLength(240);
+        expect(all.filter(item => item.data?.collectionGroup === 'collection')).toHaveLength(125);
+        expect(all.filter(item => item.data?.collectionGroup === 'wishlist')).toHaveLength(115);
+        expect(collectionTokens).toHaveLength(2);
+        expect(wishlistTokens).toHaveLength(2);
+    });
 });

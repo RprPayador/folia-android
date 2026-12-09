@@ -35,7 +35,9 @@ const BANDCAMP_ORIGIN = 'https://bandcamp.com';
 const BANDCAMP_DESKTOP_USER_AGENT =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const STREAM_TTL_MS = 25 * 60 * 1000;
-const COLLECTION_CACHE_TTL_MS = 60 * 1000;
+const COLLECTION_CACHE_TTL_MS = 5 * 60 * 1000;
+const BANDCAMP_FAN_ITEMS_PAGE_SIZE = 100;
+const BANDCAMP_FAN_ITEMS_MAX_PAGES = 20;
 
 interface LoginSessionRecord {
     state: FoliumSourceLoginState;
@@ -242,38 +244,105 @@ const fetchCollectionSummary = async (): Promise<BandcampCollectionSummary | nul
     return summary;
 };
 
+interface BandcampFanItemsResult {
+    items: FoliumSourceCollection[];
+    total: number;
+}
+
+const bandcampItemDedupKey = (item: FoliumSourceCollection): string => {
+    const itemUrl = typeof item.data?.itemUrl === 'string' ? item.data.itemUrl : '';
+    return item.id || itemUrl || `${item.type}:${item.name}`;
+};
+
+const interleaveCollections = (
+    primary: readonly FoliumSourceCollection[],
+    secondary: readonly FoliumSourceCollection[],
+): FoliumSourceCollection[] => {
+    const merged: FoliumSourceCollection[] = [];
+    const maxLen = Math.max(primary.length, secondary.length);
+    for (let i = 0; i < maxLen; i += 1) {
+        if (i < primary.length) merged.push(primary[i]);
+        if (i < secondary.length) merged.push(secondary[i]);
+    }
+    return merged;
+};
+
+/**
+ * Independently paginates Bandcamp `/api/fancollection/1/{collection_items|wishlist_items}` along
+ * `last_token` + `more_available` with deduplication and a max-page guard so large libraries (>100)
+ * load completely without truncating either Collection or Wishlist.
+ */
 const fetchFanItems = async (
     fanId: string,
     endpoint: 'collection_items' | 'wishlist_items',
     group: 'collection' | 'wishlist',
-    count: number,
-): Promise<FoliumSourceCollection[]> => {
+    pageSize = BANDCAMP_FAN_ITEMS_PAGE_SIZE,
+): Promise<BandcampFanItemsResult> => {
     const transport = requireTransport();
-    const olderThanToken = `${Math.floor(Date.now() / 1000) + 86_400}:9999999999:a::`;
-    const res = await transport.request({
-        method: 'POST',
-        url: `${BANDCAMP_ORIGIN}/api/fancollection/1/${endpoint}`,
-        headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            Referer: `${BANDCAMP_ORIGIN}/`,
-        },
-        body: JSON.stringify({
-            fan_id: Number(fanId),
-            older_than_token: olderThanToken,
-            count: Math.max(20, Math.min(100, count)),
-        }),
-        includeAuth: true,
-    });
-    if (!res.ok) {
-        if (res.status === 401 || res.status === 403) {
-            throw bandcampError('auth-required', 'Bandcamp sign-in expired', { httpStatus: res.status });
+    const clampedPageSize = Math.max(20, Math.min(BANDCAMP_FAN_ITEMS_PAGE_SIZE, pageSize));
+    let olderThanToken = `${Math.floor(Date.now() / 1000) + 86_400}:9999999999:a::`;
+    const seenTokens = new Set<string>([olderThanToken]);
+    const seenItemKeys = new Set<string>();
+    const collected: FoliumSourceCollection[] = [];
+    let reportedTotal: number | undefined;
+
+    for (let pageIndex = 0; pageIndex < BANDCAMP_FAN_ITEMS_MAX_PAGES; pageIndex += 1) {
+        const res = await transport.request({
+            method: 'POST',
+            url: `${BANDCAMP_ORIGIN}/api/fancollection/1/${endpoint}`,
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                Referer: `${BANDCAMP_ORIGIN}/`,
+            },
+            body: JSON.stringify({
+                fan_id: Number(fanId),
+                older_than_token: olderThanToken,
+                count: clampedPageSize,
+            }),
+            includeAuth: true,
+        });
+        if (!res.ok) {
+            if (res.status === 401 || res.status === 403) {
+                throw bandcampError('auth-required', 'Bandcamp sign-in expired', { httpStatus: res.status });
+            }
+            break;
         }
-        return [];
+        const page = parseFanCollectionItems(res.bodyText, group);
+        rememberCollections(page.items);
+        if (page.total !== undefined && page.total >= 0) {
+            reportedTotal = reportedTotal !== undefined ? Math.max(reportedTotal, page.total) : page.total;
+        }
+
+        let addedThisPage = 0;
+        for (const item of page.items) {
+            const key = bandcampItemDedupKey(item);
+            if (seenItemKeys.has(key)) continue;
+            seenItemKeys.add(key);
+            collected.push(item);
+            addedThisPage += 1;
+        }
+
+        if (!page.hasMore || !page.lastToken || seenTokens.has(page.lastToken) || addedThisPage === 0) {
+            break;
+        }
+        seenTokens.add(page.lastToken);
+        olderThanToken = page.lastToken;
     }
-    const page = parseFanCollectionItems(res.bodyText, group);
-    rememberCollections(page.items);
-    return page.items;
+
+    const summaryHint = cachedSummary && cachedSummary.fanId === fanId
+        ? (group === 'collection' ? (cachedSummary.collectionCount ?? cachedSummary.itemCount) : cachedSummary.wishlistCount)
+        : undefined;
+    const total = Math.max(collected.length, reportedTotal ?? 0, summaryHint ?? 0);
+    const annotated = collected.map(item => ({
+        ...item,
+        data: {
+            ...(item.data ?? {}),
+            collectionGroup: group,
+            collectionGroupTotal: total,
+        },
+    }));
+    return { items: annotated, total };
 };
 
 const fetchDiscoverV3Section = async (
@@ -890,14 +959,18 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                     combined = cachedUserAlbums.items;
                 } else {
                     const [purchased, wishlist] = await Promise.all([
-                        fetchFanItems(fanId, 'collection_items', 'collection', Math.max(limit, 60)),
-                        fetchFanItems(fanId, 'wishlist_items', 'wishlist', Math.max(limit, 60)),
+                        fetchFanItems(fanId, 'collection_items', 'collection', BANDCAMP_FAN_ITEMS_PAGE_SIZE),
+                        fetchFanItems(fanId, 'wishlist_items', 'wishlist', BANDCAMP_FAN_ITEMS_PAGE_SIZE),
                     ]);
                     console.log('[Bandcamp] Fan library loaded', {
-                        collectionCount: purchased.length,
-                        wishlistCount: wishlist.length,
+                        collectionCount: purchased.items.length,
+                        collectionTotal: purchased.total,
+                        wishlistCount: wishlist.items.length,
+                        wishlistTotal: wishlist.total,
                     });
-                    combined = [...purchased, ...wishlist];
+                    // Interleave purchased and wishlist entries deterministically so first-page callers
+                    // always see both groups immediately even when Collection exceeds 100 releases.
+                    combined = interleaveCollections(purchased.items, wishlist.items);
                     cachedUserAlbums = { userId: fanId, fetchedAt: now, items: combined };
                 }
 

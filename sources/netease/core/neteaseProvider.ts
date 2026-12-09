@@ -796,8 +796,16 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     const response = await neteaseApi.getFavoriteAlbums(limit, offset);
                     if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the favorite albums');
                     const items = collectionsIn(response.data, 'album');
-                    const total = toFiniteNumber(response.count);
-                    return pageOf(items, offset, items.length > 0 && Boolean(response.hasMore), total);
+                    // NetEase `/album/sublist` reports the true `count` on offset 0 and frequently omits
+                    // or zeroes `count` on later pages; avoid clobbering a known total with 0 on offset > 0.
+                    const rawTotal = toFiniteNumber(response.count);
+                    const total = rawTotal !== undefined && rawTotal > 0
+                        ? rawTotal
+                        : (offset === 0 && rawTotal === 0 ? 0 : undefined);
+                    const hasMore = typeof response.hasMore === 'boolean'
+                        ? items.length > 0 && response.hasMore
+                        : (total !== undefined ? offset + items.length < total : items.length >= limit && items.length > 0);
+                    return pageOf(items, offset, hasMore, total);
                 },
                 async getCloudCollection(user) {
                     const response = await neteaseApi.getUserCloud(1, 0);

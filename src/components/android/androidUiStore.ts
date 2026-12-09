@@ -9,9 +9,11 @@ export type AndroidStreamingSubTab = 'playlists' | 'albums' | 'recommended';
 /** Backwards-compatible alias for the streaming secondary tabs. */
 export type AndroidLibraryTab = AndroidStreamingSubTab;
 export type AndroidStageStyle = 'auto' | 'split' | 'fullscreen';
+export type AndroidStreamingMultiSourceLayout = 'accordion' | 'carousel';
 
 export const ANDROID_STREAMING_SOURCES_STORAGE_KEY = 'android_streaming_selected_sources';
 export const ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY = 'android_streaming_menu_expanded';
+export const ANDROID_STREAMING_LAYOUT_STORAGE_KEY = 'android_streaming_multi_source_layout';
 
 const readInitialStreamingMenuExpanded = (): boolean => {
     const raw = readStoredString(ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY);
@@ -20,6 +22,15 @@ const readInitialStreamingMenuExpanded = (): boolean => {
 
 const persistStreamingMenuExpanded = (expanded: boolean): void => {
     setStoredString(ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY, expanded ? 'true' : 'false');
+};
+
+export const readInitialStreamingMultiSourceLayout = (): AndroidStreamingMultiSourceLayout => {
+    const raw = readStoredString(ANDROID_STREAMING_LAYOUT_STORAGE_KEY);
+    return raw === 'carousel' ? 'carousel' : 'accordion';
+};
+
+const persistStreamingMultiSourceLayout = (layout: AndroidStreamingMultiSourceLayout): void => {
+    setStoredString(ANDROID_STREAMING_LAYOUT_STORAGE_KEY, layout);
 };
 
 const readInitialSelectedStreamingSources = (): OnlineProviderId[] | null => {
@@ -72,6 +83,10 @@ interface AndroidUiState {
     selectedStreamingSources: OnlineProviderId[] | null;
     /** Persisted expand/collapse state for the Left Rail collapsible Streaming submenu. */
     isStreamingMenuExpanded: boolean;
+    /** Persisted multi-source layout mode for Android Streaming tabs (`accordion` or `carousel`). */
+    streamingMultiSourceLayout: AndroidStreamingMultiSourceLayout;
+    /** Active expanded section id in Scheme 3 (`carousel`) full-grid sub-view; cleared by Back or tab/source changes. */
+    expandedCarouselSectionId: string | null;
     /** Transient open/close state for the phone portrait collapsible Streaming dropdown panel. */
     isMobileStreamingMenuOpen: boolean;
     selectedCollection: ProviderCollection | null;
@@ -89,6 +104,8 @@ interface AndroidUiState {
     toggleStreamingSource: (providerId: OnlineProviderId, availableIds: readonly OnlineProviderId[]) => void;
     setStreamingMenuExpanded: (expanded: boolean) => void;
     toggleStreamingMenuExpanded: () => void;
+    setStreamingMultiSourceLayout: (layout: AndroidStreamingMultiSourceLayout) => void;
+    setExpandedCarouselSectionId: (sectionId: string | null) => void;
     setMobileStreamingMenuOpen: (open: boolean) => void;
     toggleMobileStreamingMenuOpen: () => void;
     setSelectedCollection: (collection: ProviderCollection | null) => void;
@@ -108,6 +125,8 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     activeTab: 'playlists',
     selectedStreamingSources: readInitialSelectedStreamingSources(),
     isStreamingMenuExpanded: readInitialStreamingMenuExpanded(),
+    streamingMultiSourceLayout: readInitialStreamingMultiSourceLayout(),
+    expandedCarouselSectionId: null,
     isMobileStreamingMenuOpen: false,
     selectedCollection: null,
     stageStyle: 'auto',
@@ -118,12 +137,16 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     isStylePickerOpen: false,
     isQualityPickerOpen: false,
     keepScreenOn: false,
-    setActiveSection: activeSection => set({ activeSection, isMobileStreamingMenuOpen: false }),
-    setActiveTab: activeTab => set({ activeTab }),
+    setActiveSection: activeSection => set({
+        activeSection,
+        isMobileStreamingMenuOpen: false,
+        expandedCarouselSectionId: null,
+    }),
+    setActiveTab: activeTab => set({ activeTab, expandedCarouselSectionId: null }),
     setSelectedStreamingSources: sources => {
         const deduped = Array.from(new Set(sources));
         persistSelectedStreamingSources(deduped);
-        set({ selectedStreamingSources: deduped });
+        set({ selectedStreamingSources: deduped, expandedCarouselSectionId: null });
     },
     toggleStreamingSource: (providerId, availableIds) => {
         const current = resolveSelectedStreamingSources(get().selectedStreamingSources, availableIds);
@@ -132,7 +155,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
             ? current.filter(id => id !== providerId)
             : availableIds.filter(id => id === providerId || current.includes(id));
         persistSelectedStreamingSources(next);
-        set({ selectedStreamingSources: next });
+        set({ selectedStreamingSources: next, expandedCarouselSectionId: null });
     },
     setStreamingMenuExpanded: isStreamingMenuExpanded => {
         persistStreamingMenuExpanded(isStreamingMenuExpanded);
@@ -143,6 +166,11 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         persistStreamingMenuExpanded(next);
         set({ isStreamingMenuExpanded: next });
     },
+    setStreamingMultiSourceLayout: streamingMultiSourceLayout => {
+        persistStreamingMultiSourceLayout(streamingMultiSourceLayout);
+        set({ streamingMultiSourceLayout, expandedCarouselSectionId: null });
+    },
+    setExpandedCarouselSectionId: expandedCarouselSectionId => set({ expandedCarouselSectionId }),
     setMobileStreamingMenuOpen: isMobileStreamingMenuOpen => set({ isMobileStreamingMenuOpen }),
     toggleMobileStreamingMenuOpen: () => set(state => ({ isMobileStreamingMenuOpen: !state.isMobileStreamingMenuOpen })),
     setSelectedCollection: selectedCollection => set({ selectedCollection }),
@@ -185,6 +213,10 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         }
         if (currentView === 'home' && state.selectedCollection) {
             set({ selectedCollection: null });
+            return true;
+        }
+        if (currentView === 'home' && state.expandedCarouselSectionId) {
+            set({ expandedCarouselSectionId: null });
             return true;
         }
         return false;

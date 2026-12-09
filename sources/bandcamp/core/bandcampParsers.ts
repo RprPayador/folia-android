@@ -41,12 +41,15 @@ export interface BandcampCollectionSummary {
     name: string;
     avatarUrl?: string;
     itemCount: number;
+    collectionCount?: number;
+    wishlistCount?: number;
 }
 
 export interface BandcampFanItemsPage {
     items: FoliumSourceCollection[];
     hasMore: boolean;
     lastToken?: string;
+    total?: number;
 }
 
 export interface BandcampFeedStoryItem {
@@ -667,12 +670,19 @@ export const parseCollectionSummary = (jsonText: string): BandcampCollectionSumm
     const name = safeString(summary.name) || username;
     const tralbumLookup = safeRecord(summary.tralbum_lookup);
     const photoId = safeNumber(summary.photo_id);
+    const lookupCount = Object.keys(tralbumLookup).length;
+    const rawCollectionCount = safeNumber(summary.collection_count ?? parsed.collection_count);
+    const rawWishlistCount = safeNumber(summary.wishlist_count ?? parsed.wishlist_count);
+    const collectionCount = rawCollectionCount !== undefined && rawCollectionCount >= 0 ? rawCollectionCount : undefined;
+    const wishlistCount = rawWishlistCount !== undefined && rawWishlistCount >= 0 ? rawWishlistCount : undefined;
     return {
         fanId: String(fanId),
         username,
         name,
         ...(photoId ? { avatarUrl: bandcampArtUrl(photoId, 9) } : {}),
-        itemCount: Object.keys(tralbumLookup).length,
+        itemCount: lookupCount,
+        ...(collectionCount !== undefined ? { collectionCount } : {}),
+        ...(wishlistCount !== undefined ? { wishlistCount } : {}),
     };
 };
 
@@ -730,12 +740,16 @@ export const parseFanCollectionItems = (
         });
     }
 
-    const moreAvailable = parsed.more_available === true;
+    const moreAvailable = parsed.more_available === true || parsed.more_available === 1;
     const lastToken = safeString(parsed.last_token) || undefined;
+    const explicitTotal = group === 'wishlist'
+        ? safeNumber(parsed.wishlist_count ?? parsed.total_count ?? parsed.total)
+        : safeNumber(parsed.collection_count ?? parsed.total_count ?? parsed.total);
     return {
         items,
         hasMore: moreAvailable && Boolean(lastToken),
         ...(lastToken ? { lastToken } : {}),
+        ...(explicitTotal !== undefined && explicitTotal >= 0 ? { total: explicitTotal } : {}),
     };
 };
 
