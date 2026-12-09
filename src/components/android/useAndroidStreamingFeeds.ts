@@ -5,6 +5,7 @@ import type {
     ProviderAccountSummary,
     ProviderCollection,
     ProviderMark,
+    ProviderPage,
 } from '../../types/onlineMusic';
 import { omni } from '../../services/onlineMusic/omni';
 import { getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
@@ -12,6 +13,8 @@ import type { AndroidStreamingSubTab } from './androidUiStore';
 
 // Multi-source data loader for the Android Streaming view: fetches playlists, saved albums/Collection/Wishlist,
 // and per-source recommended / Music Feed / Discover sections concurrently without mutating activeProviderId.
+
+export const ANDROID_ALBUMS_PAGE_SIZE = 60;
 
 export interface StreamingCardItem {
     collection: ProviderCollection;
@@ -30,6 +33,12 @@ export interface StreamingSectionBlock {
     title: string;
     subtitle?: string;
     items: StreamingCardItem[];
+    /** Authoritative total count when reported by the provider (falls back to items.length in UI). */
+    totalCount?: number;
+    /** Whether additional pages can be loaded for this section. */
+    hasMore?: boolean;
+    /** Identifies which pagination loader backs this section. */
+    paginationKind?: 'albums' | 'explore';
     isLoading: boolean;
     needsSignIn: boolean;
     signedIn: boolean;
@@ -38,10 +47,19 @@ export interface StreamingSectionBlock {
     isLoadingMore?: boolean;
 }
 
-interface ProviderFeedState {
+export interface ProviderAlbumFeedState {
     status: 'idle' | 'loading' | 'ready' | 'error';
     ownerKey: string;
     albums: ProviderCollection[];
+    total?: number;
+    hasMore: boolean;
+    nextOffset: number;
+    isLoadingMore: boolean;
+}
+
+interface ProviderRecFeedState {
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    ownerKey: string;
     recommendedSections: Array<{
         id: string;
         title: string;
@@ -50,6 +68,74 @@ interface ProviderFeedState {
     }>;
     loadingMoreSectionId?: string | null;
 }
+
+const albumCollectionKey = (col: ProviderCollection): string => (
+    `${col.providerId ?? ''}:${col.type}:${col.id}`
+);
+
+const readGroupTotal = (items: readonly ProviderCollection[]): number | undefined => {
+    let best: number | undefined;
+    for (const item of items) {
+        const raw = item.providerData?.collectionGroupTotal;
+        const num = typeof raw === 'number' ? raw : Number(raw);
+        if (Number.isFinite(num) && num > 0) {
+            best = best !== undefined ? Math.max(best, num) : num;
+        }
+    }
+    return best;
+};
+
+/**
+ * Merges a newly fetched album page into existing per-provider pagination state while deduplicating
+ * overlapping items and preserving an earlier positive `total` when later pages omit `count`.
+ */
+export const mergeProviderAlbumPage = (
+    existing: ProviderAlbumFeedState | undefined,
+    ownerKey: string,
+    page: ProviderPage<ProviderCollection>,
+    append: boolean,
+): ProviderAlbumFeedState => {
+    const baseAlbums = append && existing && existing.ownerKey === ownerKey ? existing.albums : [];
+    const seen = new Set<string>(baseAlbums.map(albumCollectionKey));
+    const added: ProviderCollection[] = [];
+    for (const item of page.items) {
+        const key = albumCollectionKey(item);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        added.push(item);
+    }
+
+    const mergedAlbums = append ? [...baseAlbums, ...added] : added;
+    const prevTotal = append && existing && existing.ownerKey === ownerKey ? existing.total : undefined;
+    const incomingTotal = typeof page.total === 'number' && Number.isFinite(page.total) ? page.total : undefined;
+    let total: number | undefined;
+    if (incomingTotal !== undefined && incomingTotal > 0) {
+        total = Math.max(prevTotal ?? 0, incomingTotal, mergedAlbums.length);
+    } else if (prevTotal !== undefined && prevTotal > 0) {
+        total = Math.max(prevTotal, mergedAlbums.length);
+    } else if (!append && incomingTotal === 0) {
+        total = 0;
+    }
+
+    const prevOffset = append && existing && existing.ownerKey === ownerKey ? existing.nextOffset : 0;
+    const nextOffset = typeof page.nextOffset === 'number' && Number.isFinite(page.nextOffset) && page.nextOffset > prevOffset
+        ? page.nextOffset
+        : prevOffset + page.items.length;
+
+    const hasMore = Boolean(page.hasMore)
+        && added.length > 0
+        && (total === undefined || mergedAlbums.length < total);
+
+    return {
+        status: 'ready',
+        ownerKey,
+        albums: mergedAlbums,
+        ...(total !== undefined ? { total } : {}),
+        hasMore,
+        nextOffset,
+        isLoadingMore: false,
+    };
+};
 
 const DEFAULT_MARK: ProviderMark = { letter: 'S', color: '#71717a' };
 
@@ -104,10 +190,14 @@ export const useAndroidStreamingFeeds = ({
     fallbackPlaylists,
 }: UseAndroidStreamingFeedsOptions) => {
     const { t } = useTranslation();
-    const [albumStates, setAlbumStates] = useState<Record<string, ProviderFeedState>>({});
-    const [recStates, setRecStates] = useState<Record<string, ProviderFeedState>>({});
+    const [albumStates, setAlbumStates] = useState<Record<string, ProviderAlbumFeedState>>({});
+    const [recStates, setRecStates] = useState<Record<string, ProviderRecFeedState>>({});
     const [refreshEpoch, setRefreshEpoch] = useState(0);
     const generationRef = useRef<Record<string, number>>({});
+    const albumStatesRef = useRef<Record<string, ProviderAlbumFeedState>>({});
+    const loadingMoreAlbumsRef = useRef<Set<string>>(new Set());
+
+    albumStatesRef.current = albumStates;
 
     const selectedProviders = useMemo(() => (
         selectedSourceIds
@@ -129,9 +219,17 @@ export const useAndroidStreamingFeeds = ({
         const providerId = provider.providerId;
         const userId = provider.user?.id;
         if (userId === undefined || userId === null) {
+            loadingMoreAlbumsRef.current.delete(providerId);
             setAlbumStates(prev => ({
                 ...prev,
-                [providerId]: { status: 'idle', ownerKey: '', albums: [], recommendedSections: [] },
+                [providerId]: {
+                    status: 'idle',
+                    ownerKey: '',
+                    albums: [],
+                    hasMore: false,
+                    nextOffset: 0,
+                    isLoadingMore: false,
+                },
             }));
             return;
         }
@@ -143,33 +241,33 @@ export const useAndroidStreamingFeeds = ({
                 shouldSkip = true;
                 return prev;
             }
+            const keepExisting = existing?.ownerKey === ownerKey;
             return {
                 ...prev,
                 [providerId]: {
                     status: 'loading',
                     ownerKey,
-                    albums: existing?.ownerKey === ownerKey ? existing.albums : [],
-                    recommendedSections: [],
+                    albums: keepExisting ? existing.albums : [],
+                    ...(keepExisting && existing.total !== undefined ? { total: existing.total } : {}),
+                    hasMore: keepExisting ? existing.hasMore : false,
+                    nextOffset: keepExisting ? existing.nextOffset : 0,
+                    isLoadingMore: false,
                 },
             };
         });
         if (shouldSkip) return;
 
+        loadingMoreAlbumsRef.current.delete(providerId);
         const key = `albums:${providerId}`;
         const gen = (generationRef.current[key] ?? 0) + 1;
         generationRef.current[key] = gen;
 
         try {
-            const page = await omni.getProviderUserAlbums(providerId, userId, { limit: 100, offset: 0 });
+            const page = await omni.getProviderUserAlbums(providerId, userId, { limit: ANDROID_ALBUMS_PAGE_SIZE, offset: 0 });
             if (generationRef.current[key] !== gen) return;
             setAlbumStates(prev => ({
                 ...prev,
-                [providerId]: {
-                    status: 'ready',
-                    ownerKey,
-                    albums: page.items,
-                    recommendedSections: [],
-                },
+                [providerId]: mergeProviderAlbumPage(prev[providerId], ownerKey, page, false),
             }));
         } catch (error) {
             console.warn('[AndroidStreaming] Failed to load provider albums', { providerId }, error);
@@ -180,11 +278,57 @@ export const useAndroidStreamingFeeds = ({
                     status: 'error',
                     ownerKey,
                     albums: [],
-                    recommendedSections: [],
+                    hasMore: false,
+                    nextOffset: 0,
+                    isLoadingMore: false,
                 },
             }));
         }
     }, [refreshEpoch]);
+
+    const loadMoreProviderAlbums = useCallback(async (providerId: OnlineProviderId) => {
+        const provider = selectedProviders.find(row => row.providerId === providerId);
+        const userId = provider?.user?.id;
+        if (userId === undefined || userId === null) return;
+
+        const existing = albumStatesRef.current[providerId];
+        if (!existing || existing.status !== 'ready' || !existing.hasMore || existing.isLoadingMore) return;
+        if (loadingMoreAlbumsRef.current.has(providerId)) return;
+
+        loadingMoreAlbumsRef.current.add(providerId);
+        const key = `albums:${providerId}`;
+        const gen = generationRef.current[key] ?? 0;
+        const ownerKey = existing.ownerKey;
+        const offset = existing.nextOffset;
+
+        setAlbumStates(prev => {
+            const cur = prev[providerId];
+            if (!cur || cur.ownerKey !== ownerKey) return prev;
+            return { ...prev, [providerId]: { ...cur, isLoadingMore: true } };
+        });
+
+        try {
+            const page = await omni.getProviderUserAlbums(providerId, userId, {
+                limit: ANDROID_ALBUMS_PAGE_SIZE,
+                offset,
+            });
+            if (generationRef.current[key] !== gen) return;
+            setAlbumStates(prev => ({
+                ...prev,
+                [providerId]: mergeProviderAlbumPage(prev[providerId], ownerKey, page, true),
+            }));
+        } catch (error) {
+            console.warn('[AndroidStreaming] Failed to load more provider albums', { providerId, offset }, error);
+            if (generationRef.current[key] !== gen) return;
+            setAlbumStates(prev => {
+                const cur = prev[providerId];
+                if (!cur || cur.ownerKey !== ownerKey) return prev;
+                return { ...prev, [providerId]: { ...cur, isLoadingMore: false } };
+            });
+        } finally {
+            loadingMoreAlbumsRef.current.delete(providerId);
+        }
+    }, [selectedProviders]);
 
     const loadProviderRecommendations = useCallback(async (provider: ProviderAccountSummary, force: boolean) => {
         const providerId = provider.providerId;
@@ -203,7 +347,7 @@ export const useAndroidStreamingFeeds = ({
         if (!useExplorePrimary && !provider.user) {
             setRecStates(prev => ({
                 ...prev,
-                [providerId]: { status: 'idle', ownerKey, albums: [], recommendedSections: [] },
+                [providerId]: { status: 'idle', ownerKey, recommendedSections: [] },
             }));
             return;
         }
@@ -220,7 +364,6 @@ export const useAndroidStreamingFeeds = ({
                 [providerId]: {
                     status: 'loading',
                     ownerKey,
-                    albums: [],
                     recommendedSections: existing?.ownerKey === ownerKey ? existing.recommendedSections : [],
                 },
             };
@@ -261,7 +404,6 @@ export const useAndroidStreamingFeeds = ({
                     [providerId]: {
                         status: 'ready',
                         ownerKey,
-                        albums: [],
                         recommendedSections: sections,
                     },
                 }));
@@ -305,7 +447,6 @@ export const useAndroidStreamingFeeds = ({
                 [providerId]: {
                     status: 'ready',
                     ownerKey,
-                    albums: [],
                     recommendedSections: [
                         {
                             id: `${providerId}-recommended`,
@@ -323,7 +464,6 @@ export const useAndroidStreamingFeeds = ({
                 [providerId]: {
                     status: 'error',
                     ownerKey,
-                    albums: [],
                     recommendedSections: [],
                 },
             }));
@@ -348,10 +488,13 @@ export const useAndroidStreamingFeeds = ({
         if (!provider) return;
         const providerLabel = labelForProvider(provider);
         const providerMark = markForProvider(providerId, providerLabel);
+        const normalizedSectionId = sectionId.startsWith(`rec:${providerId}:`)
+            ? sectionId.slice(`rec:${providerId}:`.length)
+            : sectionId;
         setRecStates(prev => {
             const cur = prev[providerId];
             if (!cur) return prev;
-            return { ...prev, [providerId]: { ...cur, loadingMoreSectionId: sectionId } };
+            return { ...prev, [providerId]: { ...cur, loadingMoreSectionId: normalizedSectionId } };
         });
         try {
             const page = await omni.getProviderExploreSectionItems(providerId, cursor);
@@ -377,7 +520,7 @@ export const useAndroidStreamingFeeds = ({
                         ...cur,
                         loadingMoreSectionId: null,
                         recommendedSections: cur.recommendedSections.map(sec => (
-                            sec.id === sectionId
+                            sec.id === normalizedSectionId
                                 ? {
                                     ...sec,
                                     items: [...sec.items, ...appended],
@@ -480,6 +623,10 @@ export const useAndroidStreamingFeeds = ({
 
             if (purchased.length > 0 || wishlist.length > 0) {
                 if (purchased.length > 0) {
+                    const groupTotal = readGroupTotal(purchased);
+                    const totalCount = groupTotal !== undefined ? Math.max(groupTotal, purchased.length) : undefined;
+                    const groupHasMore = Boolean(state?.hasMore)
+                        && (totalCount !== undefined ? purchased.length < totalCount : true);
                     blocks.push({
                         id: `albums:${provider.providerId}:collection`,
                         providerId: provider.providerId,
@@ -487,13 +634,21 @@ export const useAndroidStreamingFeeds = ({
                         providerMark,
                         title: t('android.streaming.collectionGroupTitle'),
                         items: purchased.map(toCard),
+                        ...(totalCount !== undefined ? { totalCount } : {}),
+                        hasMore: groupHasMore,
+                        paginationKind: 'albums',
                         isLoading: state?.status === 'loading',
+                        isLoadingMore: Boolean(state?.isLoadingMore),
                         needsSignIn: false,
                         signedIn: true,
                         error: state?.status === 'error',
                     });
                 }
                 if (wishlist.length > 0) {
+                    const groupTotal = readGroupTotal(wishlist);
+                    const totalCount = groupTotal !== undefined ? Math.max(groupTotal, wishlist.length) : undefined;
+                    const groupHasMore = Boolean(state?.hasMore)
+                        && (totalCount !== undefined ? wishlist.length < totalCount : true);
                     blocks.push({
                         id: `albums:${provider.providerId}:wishlist`,
                         providerId: provider.providerId,
@@ -501,13 +656,18 @@ export const useAndroidStreamingFeeds = ({
                         providerMark,
                         title: t('android.streaming.wishlistGroupTitle'),
                         items: wishlist.map(toCard),
+                        ...(totalCount !== undefined ? { totalCount } : {}),
+                        hasMore: groupHasMore,
+                        paginationKind: 'albums',
                         isLoading: state?.status === 'loading',
+                        isLoadingMore: Boolean(state?.isLoadingMore),
                         needsSignIn: false,
                         signedIn: true,
                         error: state?.status === 'error',
                     });
                 }
             } else {
+                const totalCount = state?.total !== undefined ? Math.max(state.total, other.length) : undefined;
                 blocks.push({
                     id: `albums:${provider.providerId}:saved`,
                     providerId: provider.providerId,
@@ -515,7 +675,11 @@ export const useAndroidStreamingFeeds = ({
                     providerMark,
                     title: t('android.streaming.albumsSectionTitle'),
                     items: other.map(toCard),
+                    ...(totalCount !== undefined ? { totalCount } : {}),
+                    hasMore: Boolean(state?.hasMore),
+                    paginationKind: 'albums',
                     isLoading: state?.status === 'loading' || (!state && Boolean(provider.user)),
+                    isLoadingMore: Boolean(state?.isLoadingMore),
                     needsSignIn: false,
                     signedIn: true,
                     error: state?.status === 'error',
@@ -579,6 +743,8 @@ export const useAndroidStreamingFeeds = ({
                     providerMark,
                     title: sec.title,
                     items: sec.items,
+                    hasMore: Boolean(sec.moreCursor),
+                    ...(sec.moreCursor ? { paginationKind: 'explore' as const } : {}),
                     isLoading: state?.status === 'loading' && sec.items.length === 0,
                     needsSignIn: false,
                     signedIn: Boolean(provider.user),
@@ -608,6 +774,7 @@ export const useAndroidStreamingFeeds = ({
         recommendedSections,
         isLoadingAny,
         refresh,
+        loadMoreProviderAlbums,
         loadMoreExploreSection,
     };
 };

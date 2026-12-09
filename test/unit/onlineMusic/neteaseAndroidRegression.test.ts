@@ -174,6 +174,39 @@ describe('NetEase Android scoped backend regression chains', () => {
             expect(result.map(item => item.id)).toEqual(['1', '2', '3']);
             expect(getUserAlbums).toHaveBeenCalledTimes(3);
         });
+
+        it('paginates NetEase getUserAlbums past 100 and avoids clobbering total with 0 on later offsets', async () => {
+            const source = createNeteaseSource();
+            const rawAlbums = (start: number, count: number) => Array.from({ length: count }, (_, idx) => ({
+                id: start + idx,
+                name: `Album ${start + idx}`,
+                size: 10,
+                picUrl: 'https://p1.music.126.net/cover.jpg',
+                artists: [{ id: 1, name: 'Artist' }],
+            }));
+
+            vi.spyOn(neteaseApi, 'getFavoriteAlbums')
+                .mockResolvedValueOnce({ code: 200, count: 168, hasMore: true, data: rawAlbums(1, 60) })
+                .mockResolvedValueOnce({ code: 200, count: 0, hasMore: true, data: rawAlbums(61, 60) })
+                .mockResolvedValueOnce({ code: 200, hasMore: false, data: rawAlbums(121, 48) });
+
+            const page1 = await source.capabilities['library@1']!.getUserAlbums!('1001', 60, 0);
+            expect(page1.items).toHaveLength(60);
+            expect(page1.total).toBe(168);
+            expect(page1.hasMore).toBe(true);
+            expect(page1.nextOffset).toBe(60);
+
+            const page2 = await source.capabilities['library@1']!.getUserAlbums!('1001', 60, 60);
+            expect(page2.items).toHaveLength(60);
+            expect(page2.total).toBeUndefined();
+            expect(page2.hasMore).toBe(true);
+            expect(page2.nextOffset).toBe(120);
+
+            const page3 = await source.capabilities['library@1']!.getUserAlbums!('1001', 60, 120);
+            expect(page3.items).toHaveLength(48);
+            expect(page3.hasMore).toBe(false);
+            expect(page3.nextOffset).toBe(168);
+        });
     });
 
     describe('3. Audio URL freshness and cache resilience', () => {

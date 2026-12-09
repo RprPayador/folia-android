@@ -17,8 +17,10 @@ import { useHomeLayoutSettingsStore } from '../../../../stores/useHomeLayoutSett
 import { useOnlineProviderAccountStore } from '../../../../stores/useOnlineProviderAccountStore';
 import { SCRATCHPAD_HANDLE_STYLE_LABEL_KEYS, SCRATCHPAD_HANDLE_STYLES, useScratchpadSettingsStore } from '../../../../stores/useScratchpadSettingsStore';
 import { Button, Chips, Group, PictureChoice, Reveal, Row, Segmented, Slider, Toggle, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
+import { useAndroidUiStore, type AndroidStreamingMultiSourceLayout } from '../../../android/androidUiStore';
 import { BRAVAIS_WALL_OPTIONS, BravaisWallGroup } from './BravaisWallGroup';
 import { GridCardsPreview, HomeCardStylePicture, ScratchpadHandleStylePicture } from './pictures';
+import { useSettingsPage } from './settingsPageContext';
 
 // src/components/modal/settings/pages/HomePage.tsx
 // The 主页与歌单 page: which library UI the home screen, collections and artists are browsed in
@@ -31,6 +33,11 @@ import { GridCardsPreview, HomeCardStylePicture, ScratchpadHandleStylePicture } 
 // what it looks like while the pointer is away (small and faint; it opens into the full tab on hover).
 
 // The choice of suite is not part of the config export.
+const ANDROID_STREAMING_LAYOUT: SettingsGroupDef = {
+    id: 'androidStreamingLayout',
+    titleKey: 'android.streaming.layoutSettingGroupTitle',
+    androidOnly: true,
+};
 const SUITE: SettingsGroupDef = { id: 'librarySuite', titleKey: 'options.librarySuite', available: hasLibrarySuiteChoice };
 const HOME: SettingsGroupDef = { id: 'homeScreen', titleKey: 'options.settingsHeadingHome' };
 const GRID: SettingsGroupDef = { id: 'gridViewCardSettings', titleKey: 'options.gridViewCardSettings', available: isGridLibraryActive };
@@ -38,6 +45,12 @@ const GRID_ONLY = { available: isGridLibraryActive };
 const SCRATCHPAD: SettingsGroupDef = { id: 'scratchpadSettings', titleKey: 'options.scratchpadSettings' };
 
 const O = {
+    streamingMultiSourceLayout: option(
+        ANDROID_STREAMING_LAYOUT,
+        'streamingMultiSourceLayout',
+        'android.streaming.layoutSettingLabel',
+        { androidOnly: true },
+    ),
     suite: option(SUITE, 'librarySuiteChoice', 'options.librarySuite'),
     tabs: option(HOME, 'homeTabsVisibility', 'options.homeTabsVisibility'),
     tabFolia: option(HOME, 'showHomeTabFolia', 'options.showHomeTabFolia'),
@@ -64,8 +77,11 @@ const percent = (value: number) => `${Math.round(value * 100)}%`;
 
 const HomePage: React.FC = () => {
     const { t } = useTranslation();
+    const { isAndroid } = useSettingsPage();
     const activeSuiteId = useActiveLibrarySuiteId();
     const isGridActive = useIsGridLibraryActive();
+    const streamingMultiSourceLayout = useAndroidUiStore(state => state.streamingMultiSourceLayout);
+    const setStreamingMultiSourceLayout = useAndroidUiStore(state => state.setStreamingMultiSourceLayout);
     const home = useHomeLayoutSettingsStore(useShallow(state => ({
         tabFolia: state.showHomeTabFolia,
         tabPlaylist: state.showHomeTabPlaylist,
@@ -109,8 +125,28 @@ const HomePage: React.FC = () => {
 
     return (
         <>
+            {isAndroid && (
+                <Group def={ANDROID_STREAMING_LAYOUT} bare>
+                    <Row
+                        testId="android-streaming-layout-row"
+                        option={O.streamingMultiSourceLayout}
+                        hint={t(streamingMultiSourceLayout === 'carousel'
+                            ? 'android.streaming.layoutDescCarousel'
+                            : 'android.streaming.layoutDescAccordion')}
+                    >
+                        <Segmented<AndroidStreamingMultiSourceLayout>
+                            value={streamingMultiSourceLayout}
+                            options={[
+                                { value: 'accordion', label: t('android.streaming.layoutOptionAccordion') },
+                                { value: 'carousel', label: t('android.streaming.layoutOptionCarousel') },
+                            ]}
+                            onChange={setStreamingMultiSourceLayout}
+                        />
+                    </Row>
+                </Group>
+            )}
             {hasLibrarySuiteChoice() && (
-                <Group def={SUITE} bare>
+                <Group def={SUITE} bare={!isAndroid}>
                     <Row option={O.suite} note={t('options.librarySuiteDesc')}>
                         <Segmented
                             value={activeSuiteId}

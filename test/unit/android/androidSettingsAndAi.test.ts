@@ -74,6 +74,7 @@ describe('Android Settings navigation & search scope', () => {
         const targetIds = new Set(entries.map(entry => entry.targetId));
 
         expect(targetIds.has('aiProvider')).toBe(true);
+        expect(targetIds.has('streamingMultiSourceLayout')).toBe(true);
         expect(targetIds.has('openPlayerOnLaunch')).toBe(true);
         expect(targetIds.has('preventDisplaySleepDuringPlayback')).toBe(true);
         expect(targetIds.has('mediaCacheLimit')).toBe(true);
@@ -82,6 +83,14 @@ describe('Android Settings navigation & search scope', () => {
         expect(targetIds.has('discordRichPresence')).toBe(false);
         expect(targetIds.has('obsBrowserSource')).toBe(false);
         expect(targetIds.has('cacheDirectory')).toBe(false);
+
+        // Desktop/web settings search excludes Android-only streaming layout switcher.
+        const desktopGroups = buildSettingsNavGroups(identityT, { isElectron: true, isAndroid: false });
+        const desktopEntries = buildSettingsSearchEntries(desktopGroups, SETTINGS_PAGE_OPTIONS, identityT, {
+            isElectron: true,
+            isAndroid: false,
+        });
+        expect(desktopEntries.some(entry => entry.targetId === 'streamingMultiSourceLayout')).toBe(false);
     });
 });
 

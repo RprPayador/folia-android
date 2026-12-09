@@ -14,6 +14,8 @@ export type SettingsGroupDef = {
     electronOnly?: boolean;
     /** Allows an electronOnly group to also appear in Android builds with a native/Android backend. */
     androidSupported?: boolean;
+    /** A group only shown on Android builds; hidden on desktop and web. */
+    androidOnly?: boolean;
     /** Asked by the search: false where the page does not draw the group on this machine (a browser that cannot watch a folder). */
     available?: () => boolean;
 };
@@ -28,16 +30,19 @@ export type SettingsOptionDef = {
     electronOnly?: boolean;
     /** Allows an electronOnly row to also appear in Android builds with an Android equivalent. */
     androidSupported?: boolean;
+    /** A row only shown on Android builds; hidden on desktop and web. */
+    androidOnly?: boolean;
     /** Asked by the search: false where the page does not draw the row on this machine (a row for one system). */
     available?: () => boolean;
 };
 
 /** Whether the page draws a group or a row here: what the search asks before it lists one. */
 export const isDrawnHere = (
-    def: Pick<SettingsGroupDef, 'electronOnly' | 'androidSupported' | 'available'>,
+    def: Pick<SettingsGroupDef, 'electronOnly' | 'androidSupported' | 'androidOnly' | 'available'>,
     machine: { isElectron: boolean; isAndroid?: boolean },
 ): boolean => (
     (machine.isElectron || (Boolean(machine.isAndroid) && Boolean(def.androidSupported)) || !def.electronOnly)
+    && (!def.androidOnly || Boolean(machine.isAndroid))
     && def.available?.() !== false
 );
 
@@ -45,7 +50,7 @@ export const option = (
     group: SettingsGroupDef,
     id: string,
     labelKey: string,
-    marks?: Pick<SettingsOptionDef, 'electronOnly' | 'androidSupported' | 'available'>,
+    marks?: Pick<SettingsOptionDef, 'electronOnly' | 'androidSupported' | 'androidOnly' | 'available'>,
 ): SettingsOptionDef => ({
     id,
     labelKey,

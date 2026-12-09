@@ -148,6 +148,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const toggleStreamingSource = useAndroidUiStore(state => state.toggleStreamingSource);
     const isStreamingMenuExpanded = useAndroidUiStore(state => state.isStreamingMenuExpanded);
     const toggleStreamingMenuExpanded = useAndroidUiStore(state => state.toggleStreamingMenuExpanded);
+    const streamingMultiSourceLayout = useAndroidUiStore(state => state.streamingMultiSourceLayout);
+    const expandedCarouselSectionId = useAndroidUiStore(state => state.expandedCarouselSectionId);
+    const setExpandedCarouselSectionId = useAndroidUiStore(state => state.setExpandedCarouselSectionId);
     const isMobileStreamingMenuOpen = useAndroidUiStore(state => state.isMobileStreamingMenuOpen);
     const setMobileStreamingMenuOpen = useAndroidUiStore(state => state.setMobileStreamingMenuOpen);
     const toggleMobileStreamingMenuOpen = useAndroidUiStore(state => state.toggleMobileStreamingMenuOpen);
@@ -993,6 +996,11 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         <AndroidStreamingSectionList
                             sections={activeStreamingSections}
                             columns={columns}
+                            layoutMode={streamingMultiSourceLayout}
+                            expandedCarouselSectionId={expandedCarouselSectionId}
+                            onExpandedCarouselSectionChange={setExpandedCarouselSectionId}
+                            hasMiniPlayer={Boolean(currentTrack)}
+                            useLeftRail={useLeftRail}
                             showSourceBadges
                             selectedCollection={selectedCollection}
                             theme={themeTokens}
@@ -1001,8 +1009,11 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             onTriggerQrLogin={handleTriggerQrLogin}
                             onTriggerCookieLogin={handleTriggerCookieLogin}
                             onRefresh={handleRefresh}
-                            onLoadMore={(providerId, sectionId, cursor) => {
+                            onLoadMoreExplore={(providerId, sectionId, cursor) => {
                                 void streamingFeeds.loadMoreExploreSection(providerId, sectionId, cursor);
+                            }}
+                            onLoadMoreAlbums={providerId => {
+                                void streamingFeeds.loadMoreProviderAlbums(providerId);
                             }}
                         />
                     )}

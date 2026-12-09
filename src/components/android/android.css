@@ -23,6 +23,18 @@
     display: none;
 }
 
+.android-carousel-row {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
+}
+
+.android-carousel-row::-webkit-scrollbar {
+    display: none;
+}
+
 .android-touch-target {
     min-width: 48px;
     min-height: 48px;
