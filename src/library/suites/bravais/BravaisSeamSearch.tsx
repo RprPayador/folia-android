@@ -44,7 +44,13 @@ const BravaisSeamSearch: React.FC<{ layer: BravaisLayer }> = ({ layer }) => {
         runSearch(query);
     };
     const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'Enter' || event.key === 'Search') {
+            event.preventDefault();
+            runSearch(inputRef.current?.value ?? '');
+            return;
+        }
+        if (event.key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();
         close();
@@ -57,12 +63,13 @@ const BravaisSeamSearch: React.FC<{ layer: BravaisLayer }> = ({ layer }) => {
                     {search.closeLabel}
                 </button>
             </div>
-            <form className="bravais-search-form" role="search" onSubmit={submit}>
+            <form action="#" className="bravais-search-form" role="search" onSubmit={submit}>
                 <Search aria-hidden />
                 <input
                     ref={inputRef}
                     name="bravais-search"
                     type="search"
+                    enterKeyHint="search"
                     placeholder={search.placeholder}
                     aria-label={search.title}
                     autoComplete="off"

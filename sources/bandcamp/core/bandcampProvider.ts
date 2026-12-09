@@ -12,10 +12,14 @@ import { bandcampCovers } from './bandcampCovers';
 import { bandcampEnv, bandcampError, bandcampTextKey, bandcampTranslate, type BandcampTransport } from './bandcampEnv';
 import {
     formatBandcampPlainLyrics,
+    isBandcampFastlyChallengeHtml,
     normalizeBandcampUrl,
+    parseBandcampElasticSearchJson,
+    parseBandcampFuzzySearchJson,
     parseBandcampSearchHtml,
     parseCollectionSummary,
     parseDiscoverResponse,
+    parseDiscoverV3Response,
     parseFanCollectionItems,
     parseMusicFeedHtml,
     parseMusicFeedUpdates,
@@ -28,6 +32,8 @@ import {
 // Bandcamp Folium 2 source definition: anonymous search/Discover/playback plus authenticated Collection, Wishlist, and Music Feed.
 
 const BANDCAMP_ORIGIN = 'https://bandcamp.com';
+const BANDCAMP_DESKTOP_USER_AGENT =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const STREAM_TTL_MS = 25 * 60 * 1000;
 const COLLECTION_CACHE_TTL_MS = 60 * 1000;
 
@@ -81,16 +87,32 @@ const rememberCollections = (collections: readonly FoliumSourceCollection[]): vo
     }
 };
 
+const rememberSongs = (songs: readonly FoliumSourceSong[]): void => {
+    for (const song of songs) {
+        songCache.set(song.id, song);
+        const albumId = song.album?.id;
+        if (albumId && !collectionUrlIndex.has(albumId)) {
+            const pageUrl = resolveSongPageUrl(song);
+            if (pageUrl) {
+                collectionUrlIndex.set(albumId, pageUrl);
+            }
+        }
+    }
+};
+
 const rememberParsedTralbum = (parsed: BandcampParsedTralbum): void => {
     if (parsed.url) {
         collectionUrlIndex.set(parsed.id, parsed.url);
     }
+    if (parsed.parentAlbumUrl && parsed.parentAlbumId) {
+        collectionUrlIndex.set(`bc:a:${parsed.parentAlbumId}`, parsed.parentAlbumUrl);
+    }
     for (const track of parsed.tracks) {
-        songCache.set(track.id, track);
         if (Object.prototype.hasOwnProperty.call(parsed.lyricsByTrackId, track.id)) {
             lyricsCache.set(track.id, parsed.lyricsByTrackId[track.id] || null);
         }
     }
+    rememberSongs(parsed.tracks);
 };
 
 const fetchTralbumPage = async (rawUrl: string): Promise<BandcampParsedTralbum | null> => {
@@ -132,7 +154,44 @@ const resolveCollectionUrl = (id: string, collection?: FoliumSourceCollection): 
             return '';
         }
     }
+    for (const cachedSong of songCache.values()) {
+        if (cachedSong.album?.id === id) {
+            const songPageUrl = resolveSongPageUrl(cachedSong);
+            if (songPageUrl) {
+                collectionUrlIndex.set(id, songPageUrl);
+                return songPageUrl;
+            }
+        }
+    }
     return '';
+};
+
+/**
+ * Resolves an album drawer target by collection id. When an album ref originated from a Bandcamp
+ * single-track search row (`bc:a:<albumId>` indexed to the track page URL), fetches the track page
+ * and upgrades to `parentAlbumUrl` (`album_url`) to return the complete album tracklist; standalone
+ * singles without a separate album page fall back cleanly to their own playable track release.
+ */
+const resolveAlbumTralbum = async (
+    id: string,
+    collection?: FoliumSourceCollection,
+): Promise<BandcampParsedTralbum | null> => {
+    const pageUrl = resolveCollectionUrl(id, collection);
+    if (!pageUrl) return null;
+    const parsed = await fetchTralbumPage(pageUrl);
+    if (!parsed) return null;
+    if (parsed.itemType === 'track' && parsed.parentAlbumUrl && parsed.parentAlbumUrl !== parsed.url) {
+        try {
+            const parentParsed = await fetchTralbumPage(parsed.parentAlbumUrl);
+            if (parentParsed && parentParsed.tracks.length > 0) {
+                collectionUrlIndex.set(id, parentParsed.url);
+                return parentParsed;
+            }
+        } catch {
+            // Fall back cleanly to the single track page so the drawer never renders empty.
+        }
+    }
+    return parsed;
 };
 
 const resolveSongPageUrl = (song: FoliumSourceSong): string => {
@@ -217,7 +276,61 @@ const fetchFanItems = async (
     return page.items;
 };
 
+const fetchDiscoverV3Section = async (
+    page = 0,
+    sort: 'top' | 'new' = 'top',
+): Promise<{ section: FoliumSourceExploreSection; nextCursor?: string }> => {
+    const transport = requireTransport();
+    const requestSlice = async (slice: 'top' | 'new') => {
+        const res = await transport.request({
+            method: 'GET',
+            url: `${BANDCAMP_ORIGIN}/api/discover/3/get_web?g=all&s=${slice}&p=${page}&gn=0&f=all&w=0`,
+            headers: {
+                Accept: 'application/json',
+            },
+            includeAuth: false,
+        });
+        if (!res.ok || isBandcampFastlyChallengeHtml(res.bodyText)) {
+            return null;
+        }
+        return parseDiscoverV3Response(res.bodyText, page);
+    };
+
+    let activeSort = sort;
+    let parsed = await requestSlice(activeSort);
+    if ((!parsed || parsed.items.length === 0) && page === 0 && activeSort === 'top') {
+        activeSort = 'new';
+        parsed = await requestSlice(activeSort);
+    }
+    if (!parsed) {
+        throw bandcampError('network', 'Bandcamp Discover v3 request failed');
+    }
+
+    rememberCollections(parsed.items.map(entry => entry.collection));
+    const items: FoliumSourceExploreItem[] = parsed.items.map(entry => ({
+        kind: 'collection',
+        collection: entry.collection,
+        subtitle: entry.subtitle,
+    }));
+    const nextCursor = parsed.hasMore && parsed.nextCursor ? `disc3:${activeSort}:${parsed.nextCursor}` : undefined;
+    return {
+        section: {
+            id: 'bandcamp-discover',
+            title: bandcampTextKey('explore.discover'),
+            items,
+            ...(nextCursor ? { moreCursor: nextCursor } : {}),
+        },
+        nextCursor,
+    };
+};
+
 const fetchDiscoverSection = async (cursor?: string): Promise<{ section: FoliumSourceExploreSection; nextCursor?: string }> => {
+    if (cursor?.startsWith('disc3:')) {
+        const [, rawSort = 'top', rawPage = '0'] = cursor.split(':');
+        const sort: 'top' | 'new' = rawSort === 'new' ? 'new' : 'top';
+        const page = Number.parseInt(rawPage, 10);
+        return fetchDiscoverV3Section(Number.isFinite(page) && page >= 0 ? page : 0, sort);
+    }
     const transport = requireTransport();
     const res = await transport.request({
         method: 'POST',
@@ -225,13 +338,12 @@ const fetchDiscoverSection = async (cursor?: string): Promise<{ section: FoliumS
         headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            Referer: `${BANDCAMP_ORIGIN}/discover`,
         },
         body: JSON.stringify({
             category_id: 0,
             tag_norm_names: [],
             geoname_id: 0,
-            slice: 'best',
+            slice: 'top',
             time_facet_id: null,
             cursor: cursor || '*',
             size: 24,
@@ -239,10 +351,29 @@ const fetchDiscoverSection = async (cursor?: string): Promise<{ section: FoliumS
         }),
         includeAuth: false,
     });
-    if (!res.ok) {
-        throw bandcampError('network', res.errorMessage || `Bandcamp Discover request failed (${res.status})`, { httpStatus: res.status || undefined });
+    const parsed = (res.ok && !isBandcampFastlyChallengeHtml(res.bodyText))
+        ? parseDiscoverResponse(res.bodyText)
+        : null;
+    if (!parsed || (parsed.items.length === 0 && !cursor)) {
+        try {
+            const fallback = await fetchDiscoverV3Section(0, 'top');
+            if (fallback.section.items.length > 0 || res.ok) {
+                return fallback;
+            }
+        } catch {
+            // Fall through to surface the original error when both v1 and v3 fail.
+        }
+        if (!res.ok) {
+            throw bandcampError('network', res.errorMessage || `Bandcamp Discover request failed (${res.status})`, { httpStatus: res.status || undefined });
+        }
+        return {
+            section: {
+                id: 'bandcamp-discover',
+                title: bandcampTextKey('explore.discover'),
+                items: [],
+            },
+        };
     }
-    const parsed = parseDiscoverResponse(res.bodyText);
     rememberCollections(parsed.items.map(entry => entry.collection));
     const items: FoliumSourceExploreItem[] = parsed.items.map(entry => ({
         kind: 'collection',
@@ -260,6 +391,78 @@ const fetchDiscoverSection = async (cursor?: string): Promise<{ section: FoliumS
     };
 };
 
+const fetchBandcampFuzzyFallback = async (query: string) => {
+    const transport = requireTransport();
+    const res = await transport.request({
+        method: 'GET',
+        url: `${BANDCAMP_ORIGIN}/api/fuzzysearch/2/app_autocomplete?q=${encodeURIComponent(query)}&param_with_locations=true`,
+        headers: {
+            Accept: 'application/json',
+        },
+        includeAuth: true,
+    });
+    if (!res.ok || !res.bodyText.trim().startsWith('{')) {
+        return { songs: [], albums: [], artists: [], hasMore: false };
+    }
+    return parseBandcampFuzzySearchJson(res.bodyText);
+};
+
+const fetchBandcampElasticFallback = async (query: string, filter: 't' | 'a') => {
+    const transport = requireTransport();
+    for (const fullPage of [false, true]) {
+        const res = await transport.request({
+            method: 'POST',
+            url: `${BANDCAMP_ORIGIN}/api/bcsearch_public_api/1/autocomplete_elastic`,
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                Origin: BANDCAMP_ORIGIN,
+                Referer: `${BANDCAMP_ORIGIN}/`,
+            },
+            body: JSON.stringify({
+                search_text: query,
+                search_filter: filter,
+                full_page: fullPage,
+                fan_id: null,
+            }),
+            includeAuth: true,
+        });
+        if (!res.ok || isBandcampFastlyChallengeHtml(res.bodyText) || !res.bodyText.trim().startsWith('{')) {
+            continue;
+        }
+        const parsed = parseBandcampElasticSearchJson(res.bodyText);
+        if ((filter === 't' && parsed.songs.length > 0) || (filter === 'a' && parsed.albums.length > 0)) {
+            return parsed;
+        }
+    }
+    return { songs: [], albums: [], artists: [], hasMore: false };
+};
+
+const hydrateTracksFromMatchedAlbums = async (
+    albums: readonly FoliumSourceCollection[],
+    limit: number,
+    maxAlbums = 3,
+): Promise<FoliumSourceSong[]> => {
+    const targets = albums
+        .map(album => (typeof album.data?.itemUrl === 'string' ? album.data.itemUrl : ''))
+        .filter(Boolean)
+        .slice(0, maxAlbums);
+    if (targets.length === 0) return [];
+    const settled = await Promise.allSettled(targets.map(url => fetchTralbumPage(url)));
+    const seen = new Set<string>();
+    const tracks: FoliumSourceSong[] = [];
+    for (const entry of settled) {
+        if (entry.status !== 'fulfilled' || !entry.value) continue;
+        for (const track of entry.value.tracks) {
+            if (seen.has(track.id)) continue;
+            seen.add(track.id);
+            tracks.push(track);
+            if (tracks.length >= limit) return tracks;
+        }
+    }
+    return tracks;
+};
+
 const fetchMusicFeedSection = async (
     summary: BandcampCollectionSummary,
     olderThan?: string,
@@ -273,6 +476,7 @@ const fetchMusicFeedSection = async (
             headers: {
                 Accept: 'text/html,application/xhtml+xml',
                 Referer: `${BANDCAMP_ORIGIN}/`,
+                'User-Agent': BANDCAMP_DESKTOP_USER_AGENT,
             },
             includeAuth: true,
         });
@@ -282,8 +486,53 @@ const fetchMusicFeedSection = async (
             }
             throw bandcampError('network', res.errorMessage || `Bandcamp Music Feed failed (${res.status})`, { httpStatus: res.status || undefined });
         }
-        const parsed = parseMusicFeedHtml(res.bodyText, subtitles);
+        const fastlyBlocked = isBandcampFastlyChallengeHtml(res.bodyText);
+        let parsed = fastlyBlocked
+            ? { items: [], hasMore: false }
+            : parseMusicFeedHtml(res.bodyText, subtitles);
         if (parsed.crumb) cachedFeedCrumb = parsed.crumb;
+        console.log('[Bandcamp] Music Feed HTML loaded', {
+            status: res.status,
+            fastlyBlocked,
+            hasCrumb: Boolean(parsed.crumb),
+            itemsCount: parsed.items.length,
+        });
+        // If initial desktop HTML carried a valid crumb but hydrated stories lazily, query the updates endpoint once.
+        if (!fastlyBlocked && parsed.items.length === 0 && parsed.crumb) {
+            try {
+                const initialOlderThan = String(Math.floor(Date.now() / 1000) + 86_400);
+                const params = new URLSearchParams({
+                    fan_id: summary.fanId,
+                    older_than: initialOlderThan,
+                    crumb: parsed.crumb,
+                });
+                const updatesRes = await transport.request({
+                    method: 'POST',
+                    url: `${BANDCAMP_ORIGIN}/fan_dash_feed_updates`,
+                    headers: {
+                        Accept: 'application/json',
+                        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                        Referer: `${BANDCAMP_ORIGIN}/${encodeURIComponent(summary.username)}/feed`,
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'User-Agent': BANDCAMP_DESKTOP_USER_AGENT,
+                    },
+                    body: params.toString(),
+                    includeAuth: true,
+                });
+                if (updatesRes.ok && !isBandcampFastlyChallengeHtml(updatesRes.bodyText)) {
+                    const lazyParsed = parseMusicFeedUpdates(updatesRes.bodyText, subtitles);
+                    if (lazyParsed.items.length > 0) {
+                        parsed = { ...lazyParsed, crumb: parsed.crumb };
+                    }
+                    console.log('[Bandcamp] Music Feed lazy updates loaded', {
+                        status: updatesRes.status,
+                        itemsCount: lazyParsed.items.length,
+                    });
+                }
+            } catch {
+                // Keep initial empty parse; caller will surface Discover beneath it.
+            }
+        }
         rememberCollections(parsed.items.map(entry => entry.collection));
         const items: FoliumSourceExploreItem[] = parsed.items.map(entry => ({
             kind: 'collection',
@@ -372,15 +621,36 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                         Accept: 'text/html,application/xhtml+xml',
                         Referer: `${BANDCAMP_ORIGIN}/`,
                     },
-                    includeAuth: false,
+                    includeAuth: true,
                 });
-                if (!res.ok) {
+                let parsed = (res.ok && !isBandcampFastlyChallengeHtml(res.bodyText))
+                    ? parseBandcampSearchHtml(res.bodyText)
+                    : { songs: [], albums: [], artists: [], hasMore: false };
+                if (parsed.songs.length === 0 && pageNo === 1) {
+                    // 1. Public Elastic track search returns real playable `type: "t"` tracks even anonymously.
+                    const elastic = await fetchBandcampElasticFallback(cleanQuery, 't').catch(() => ({ songs: [], albums: [], artists: [], hasMore: false }));
+                    if (elastic.songs.length > 0) {
+                        parsed = elastic;
+                    } else {
+                        // 2. Fuzzy autocomplete (bands/albums + rare tracks); if only albums return, hydrate tracks
+                        // from the top matched album subdomains (which bypass bandcamp.com apex Fastly challenges).
+                        const fallback = await fetchBandcampFuzzyFallback(cleanQuery).catch(() => ({ songs: [], albums: [], artists: [], hasMore: false }));
+                        if (fallback.songs.length > 0) {
+                            parsed = fallback;
+                        } else if (fallback.albums.length > 0) {
+                            const hydratedSongs = await hydrateTracksFromMatchedAlbums(fallback.albums, limit);
+                            if (hydratedSongs.length > 0) {
+                                parsed = { songs: hydratedSongs, albums: fallback.albums, artists: fallback.artists, hasMore: false };
+                            }
+                        }
+                        if (parsed.songs.length === 0 && !res.ok) {
+                            throw bandcampError('network', res.errorMessage || `Bandcamp search failed (${res.status})`, { httpStatus: res.status || undefined });
+                        }
+                    }
+                } else if (!res.ok) {
                     throw bandcampError('network', res.errorMessage || `Bandcamp search failed (${res.status})`, { httpStatus: res.status || undefined });
                 }
-                const parsed = parseBandcampSearchHtml(res.bodyText);
-                for (const song of parsed.songs) {
-                    songCache.set(song.id, song);
-                }
+                rememberSongs(parsed.songs);
                 const sliced = parsed.songs.slice(0, limit);
                 return {
                     items: sliced,
@@ -401,12 +671,26 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                         Accept: 'text/html,application/xhtml+xml',
                         Referer: `${BANDCAMP_ORIGIN}/`,
                     },
-                    includeAuth: false,
+                    includeAuth: true,
                 });
-                if (!res.ok) {
+                let parsed = (res.ok && !isBandcampFastlyChallengeHtml(res.bodyText))
+                    ? parseBandcampSearchHtml(res.bodyText)
+                    : { songs: [], albums: [], artists: [], hasMore: false };
+                if (parsed.albums.length === 0 && pageNo === 1) {
+                    const fallback = await fetchBandcampFuzzyFallback(cleanQuery).catch(() => ({ songs: [], albums: [], artists: [], hasMore: false }));
+                    if (fallback.albums.length > 0) {
+                        parsed = fallback;
+                    } else {
+                        const elastic = await fetchBandcampElasticFallback(cleanQuery, 'a').catch(() => ({ songs: [], albums: [], artists: [], hasMore: false }));
+                        if (elastic.albums.length > 0) {
+                            parsed = elastic;
+                        } else if (!res.ok) {
+                            throw bandcampError('network', res.errorMessage || `Bandcamp album search failed (${res.status})`, { httpStatus: res.status || undefined });
+                        }
+                    }
+                } else if (!res.ok) {
                     throw bandcampError('network', res.errorMessage || `Bandcamp album search failed (${res.status})`, { httpStatus: res.status || undefined });
                 }
-                const parsed = parseBandcampSearchHtml(res.bodyText);
                 rememberCollections(parsed.albums);
                 const sliced = parsed.albums.slice(0, limit);
                 return {
@@ -609,6 +893,10 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                         fetchFanItems(fanId, 'collection_items', 'collection', Math.max(limit, 60)),
                         fetchFanItems(fanId, 'wishlist_items', 'wishlist', Math.max(limit, 60)),
                     ]);
+                    console.log('[Bandcamp] Fan library loaded', {
+                        collectionCount: purchased.length,
+                        wishlistCount: wishlist.length,
+                    });
                     combined = [...purchased, ...wishlist];
                     cachedUserAlbums = { userId: fanId, fetchedAt: now, items: combined };
                 }
@@ -625,11 +913,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
 
         'catalog@1': {
             async getAlbumTracks(id, limit = 100, offset = 0, collection): Promise<FoliumSourcePage<FoliumSourceSong>> {
-                const pageUrl = resolveCollectionUrl(id, collection);
-                if (!pageUrl) {
-                    return { items: [], hasMore: false, nextOffset: offset };
-                }
-                const parsed = await fetchTralbumPage(pageUrl);
+                const parsed = await resolveAlbumTralbum(id, collection);
                 if (!parsed) {
                     return { items: [], hasMore: false, nextOffset: offset };
                 }
@@ -643,9 +927,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
             },
 
             async getAlbumDetail(id, collection): Promise<FoliumSourceCollection | null> {
-                const pageUrl = resolveCollectionUrl(id, collection);
-                if (!pageUrl) return collection ?? null;
-                const parsed = await fetchTralbumPage(pageUrl);
+                const parsed = await resolveAlbumTralbum(id, collection);
                 if (!parsed) return collection ?? null;
                 return {
                     ...(collection ?? {}),
@@ -668,6 +950,10 @@ export const createBandcampSource = (): FoliumSourceDef => ({
 
         'explore@1': {
             async getFeed(cursor) {
+                if (cursor?.startsWith('disc3:')) {
+                    const { section, nextCursor } = await fetchDiscoverSection(cursor);
+                    return { sections: [section], ...(nextCursor ? { nextCursor } : {}), refreshReadsAnew: true };
+                }
                 if (cursor?.startsWith('disc:')) {
                     const { section, nextCursor } = await fetchDiscoverSection(cursor.slice(5));
                     return { sections: [section], ...(nextCursor ? { nextCursor } : {}), refreshReadsAnew: true };
@@ -716,6 +1002,10 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                     const summary = cachedSummary ?? await fetchCollectionSummary();
                     if (!summary) return { items: [] };
                     const { section, nextCursor } = await fetchMusicFeedSection(summary, cursor.slice(3));
+                    return { items: section.items, ...(nextCursor ? { moreCursor: nextCursor } : {}) };
+                }
+                if (cursor.startsWith('disc3:')) {
+                    const { section, nextCursor } = await fetchDiscoverSection(cursor);
                     return { items: section.items, ...(nextCursor ? { moreCursor: nextCursor } : {}) };
                 }
                 const discoverCursor = cursor.startsWith('disc:') ? cursor.slice(5) : cursor;

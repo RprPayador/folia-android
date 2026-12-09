@@ -114,6 +114,10 @@ interface SearchNavigationState {
     setHomeViewTab: (tab: HomeViewTab) => void;
     setSearchQuery: (query: string) => void;
     setSearchScrollTop: (scrollTop: number) => void;
+    /** Switches the active search source tab, restoring cached results or signaling that a new search should run. */
+    selectSearchSource: (sourceTab: SearchSource) => { shouldSearch: boolean; sourceTab: SearchSource; kind: SearchKind; query: string };
+    /** Switches the active search kind tab, restoring cached results or signaling that a new search should run. */
+    selectSearchKind: (kind: SearchKind) => { shouldSearch: boolean; sourceTab: SearchSource; kind: SearchKind; query: string };
     restoreSearch: (payload: { query: string; sourceTab: SearchSource; kind?: SearchKind; returnView?: SearchReturnView; }) => void;
     openSearchOverlay: (sourceTab?: SearchSource) => void;
     hideSearchOverlay: () => void;
@@ -473,6 +477,125 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
         set(isHomeOnlineViewTab(tab) ? { homeViewTab: tab, homeOnlineTab: tab } : { homeViewTab: tab });
     },
     setSearchQuery: (query) => set({ searchQuery: query }),
+    selectSearchSource: (givenSourceTab) => {
+        const state = get();
+        const nextSource = resolveSearchSource(givenSourceTab);
+        const nextKind = resolveSearchKind(nextSource, state.searchKind);
+        const activeQuery = state.searchQuery.trim() || state.submittedQuery.trim();
+        if (!activeQuery) {
+            set({
+                requestId: state.requestId + 1,
+                searchSourceTab: nextSource,
+                searchKind: nextKind,
+                searchResults: null,
+                collectionResults: null,
+                resultTotal: null,
+                offset: 0,
+                hasMore: false,
+                scrollTop: 0,
+                searchError: null,
+                isSearching: false,
+                isLoadingMore: false,
+            });
+            return { shouldSearch: false, sourceTab: nextSource, kind: nextKind, query: '' };
+        }
+        const cached = state.searchCache[getSearchCacheKey(activeQuery, nextSource, nextKind)];
+        const hasCachedItems = Boolean(cached && (cached.results.length > 0 || cached.collections.length > 0));
+        if (cached && hasCachedItems) {
+            set({
+                requestId: state.requestId + 1,
+                searchQuery: activeQuery,
+                submittedQuery: activeQuery,
+                searchSourceTab: nextSource,
+                searchKind: nextKind,
+                searchResults: cached.results,
+                collectionResults: cached.collections,
+                resultTotal: cached.total,
+                offset: cached.offset,
+                hasMore: cached.hasMore,
+                scrollTop: cached.scrollTop,
+                searchError: null,
+                isSearching: false,
+                isLoadingMore: false,
+            });
+            return { shouldSearch: false, sourceTab: nextSource, kind: nextKind, query: activeQuery };
+        }
+        set({
+            requestId: state.requestId + 1,
+            searchQuery: activeQuery,
+            submittedQuery: activeQuery,
+            searchSourceTab: nextSource,
+            searchKind: nextKind,
+            searchResults: null,
+            collectionResults: null,
+            resultTotal: null,
+            offset: 0,
+            hasMore: false,
+            scrollTop: 0,
+            searchError: null,
+            isSearching: true,
+            isLoadingMore: false,
+        });
+        return { shouldSearch: true, sourceTab: nextSource, kind: nextKind, query: activeQuery };
+    },
+    selectSearchKind: (requestedKind) => {
+        const state = get();
+        const nextSource = resolveSearchSource(state.searchSourceTab);
+        const nextKind = resolveSearchKind(nextSource, requestedKind);
+        const activeQuery = state.searchQuery.trim() || state.submittedQuery.trim();
+        if (!activeQuery) {
+            set({
+                requestId: state.requestId + 1,
+                searchKind: nextKind,
+                searchResults: null,
+                collectionResults: null,
+                resultTotal: null,
+                offset: 0,
+                hasMore: false,
+                scrollTop: 0,
+                searchError: null,
+                isSearching: false,
+                isLoadingMore: false,
+            });
+            return { shouldSearch: false, sourceTab: nextSource, kind: nextKind, query: '' };
+        }
+        const cached = state.searchCache[getSearchCacheKey(activeQuery, nextSource, nextKind)];
+        const hasCachedItems = Boolean(cached && (cached.results.length > 0 || cached.collections.length > 0));
+        if (cached && hasCachedItems) {
+            set({
+                requestId: state.requestId + 1,
+                searchQuery: activeQuery,
+                submittedQuery: activeQuery,
+                searchKind: nextKind,
+                searchResults: cached.results,
+                collectionResults: cached.collections,
+                resultTotal: cached.total,
+                offset: cached.offset,
+                hasMore: cached.hasMore,
+                scrollTop: cached.scrollTop,
+                searchError: null,
+                isSearching: false,
+                isLoadingMore: false,
+            });
+            return { shouldSearch: false, sourceTab: nextSource, kind: nextKind, query: activeQuery };
+        }
+        set({
+            requestId: state.requestId + 1,
+            searchQuery: activeQuery,
+            submittedQuery: activeQuery,
+            searchKind: nextKind,
+            searchResults: null,
+            collectionResults: null,
+            resultTotal: null,
+            offset: 0,
+            hasMore: false,
+            scrollTop: 0,
+            searchError: null,
+            isSearching: true,
+            isLoadingMore: false,
+        });
+        return { shouldSearch: true, sourceTab: nextSource, kind: nextKind, query: activeQuery };
+    },
     setSearchScrollTop: (scrollTop) => set(state => {
         // 滚的是按 submittedQuery 搜出来的那组结果；输入框里改了字也还是它。
         const cacheKey = getSearchCacheKey(state.submittedQuery, state.searchSourceTab, state.searchKind);
@@ -512,13 +635,31 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
     }),
     openSearchOverlay: (sourceTab) => set(state => {
         const nextSource = sourceTab ? resolveSearchSource(sourceTab) : state.searchSourceTab;
+        const sourceChanged = Boolean(nextSource && nextSource !== state.searchSourceTab);
+        const nextKind = nextSource ? resolveSearchKind(nextSource, state.searchKind) : state.searchKind;
+        const activeQuery = state.searchQuery.trim() || state.submittedQuery.trim();
+        const cached = sourceChanged && nextSource && activeQuery
+            ? state.searchCache[getSearchCacheKey(activeQuery, nextSource, nextKind)]
+            : undefined;
         return {
             isSearchOpen: true,
             searchReturnView: 'home',
             searchError: null,
             ...(nextSource ? {
                 searchSourceTab: nextSource,
-                searchKind: resolveSearchKind(nextSource, state.searchKind),
+                searchKind: nextKind,
+            } : {}),
+            ...(sourceChanged ? {
+                requestId: state.requestId + 1,
+                submittedQuery: cached ? activeQuery : '',
+                searchResults: cached?.results ?? null,
+                collectionResults: cached?.collections ?? null,
+                resultTotal: cached?.total ?? null,
+                offset: cached?.offset ?? 0,
+                hasMore: cached?.hasMore ?? false,
+                scrollTop: cached?.scrollTop ?? 0,
+                isSearching: false,
+                isLoadingMore: false,
             } : {}),
         };
     }),

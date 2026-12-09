@@ -25,7 +25,8 @@ const isStoredCoverDescriptor = (value: unknown): value is StoredCoverDescriptor
 const buildCoverRequestUrl = (coverUrl: string): string => {
     if (typeof window !== 'undefined' && window.electron) return coverUrl;
     // Which hosts send no CORS headers is their picture rules' to say (utils/coverUrl.ts).
-    return isCoverFetchedThroughProxy(coverUrl) ? lyricProxyWebUrl(coverUrl) : coverUrl;
+    if (!isCoverFetchedThroughProxy(coverUrl)) return coverUrl;
+    return lyricProxyWebUrl(coverUrl.replace(/^http:\/\//i, 'https://'));
 };
 
 // Also used where a remote cover's bytes are wanted once (a local collection cover taken from a song).

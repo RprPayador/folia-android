@@ -75,6 +75,19 @@ const inferGroupTag = (collection: ProviderCollection): StreamingCardItem['group
     return 'album';
 };
 
+/**
+ * Resolves playlists belonging strictly to one streaming provider without leaking another provider's
+ * fallback playlists into signed-out or empty sources.
+ */
+export const resolveProviderPlaylistCollections = (
+    provider: Pick<ProviderAccountSummary, 'providerId' | 'user' | 'collections'>,
+    fallbackPlaylists: readonly ProviderCollection[],
+): readonly ProviderCollection[] => {
+    if (!provider.user) return [];
+    if (provider.collections.length > 0) return provider.collections;
+    return fallbackPlaylists.filter(item => item.providerId === provider.providerId);
+};
+
 export interface UseAndroidStreamingFeedsOptions {
     enabled: boolean;
     activeSubTab: AndroidStreamingSubTab;
@@ -386,17 +399,9 @@ export const useAndroidStreamingFeeds = ({
     }, [selectedProviders]);
 
     const refresh = useCallback(() => {
+        // Bumping refreshEpoch updates ownerKey and lets the activeSubTab effect trigger one clean reload.
         setRefreshEpoch(prev => prev + 1);
-        if (activeSubTab === 'albums') {
-            selectedProviders.forEach(provider => {
-                void loadProviderAlbums(provider, true);
-            });
-        } else if (activeSubTab === 'recommended') {
-            selectedProviders.forEach(provider => {
-                void loadProviderRecommendations(provider, true);
-            });
-        }
-    }, [activeSubTab, loadProviderAlbums, loadProviderRecommendations, selectedProviders]);
+    }, []);
 
     const playlistSections = useMemo<StreamingSectionBlock[]>(() => (
         selectedProviders
@@ -410,9 +415,7 @@ export const useAndroidStreamingFeeds = ({
             .map(provider => {
                 const providerLabel = labelForProvider(provider);
                 const providerMark = markForProvider(provider.providerId, providerLabel);
-                const rawCollections = provider.collections.length > 0
-                    ? provider.collections
-                    : (selectedProviders.length === 1 ? fallbackPlaylists : []);
+                const rawCollections = resolveProviderPlaylistCollections(provider, fallbackPlaylists);
                 const items: StreamingCardItem[] = rawCollections
                     .filter(item => item.type !== 'cloud' && item.type !== 'listening_rank')
                     .map(col => ({

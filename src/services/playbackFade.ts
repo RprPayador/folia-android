@@ -264,6 +264,16 @@ export const consumeProgrammaticPause = (element: HTMLMediaElement): boolean => 
     return Date.now() <= deadline;
 };
 
+let lastExplicitPauseIntentAtMs = 0;
+
+/** Records an intentional user/notification/noisy pause so background transition recovery never overrides it. */
+export const noteExplicitPauseIntent = (atMs = Date.now()) => {
+    lastExplicitPauseIntentAtMs = atMs;
+};
+
+/** Timestamp of the most recent explicit pause request from UI, notification, headset, or noisy-audio handling. */
+export const getLastExplicitPauseIntentAt = (): number => lastExplicitPauseIntentAtMs;
+
 let registeredGraph: PlaybackFadeGraph | null = null;
 
 /** Called once the playback graph is built, so the transport can reach the fade node. */

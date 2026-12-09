@@ -15,6 +15,8 @@ import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
+import top.izuna.foliamajor.android.source.LoginUrlAction
+import top.izuna.foliamajor.android.source.SourceExternalAppRegistry
 import top.izuna.foliamajor.android.source.SourceProxyPolicy
 import top.izuna.foliamajor.android.source.SourceProxyRegistry
 import top.izuna.foliamajor.android.source.SourceProxyRequest
@@ -195,6 +197,7 @@ class AndroidSourceProxyTest {
         assertTrue(registry.isCoverUrlAllowed("https://f4.bcbits.com/img/a100_10.jpg"))
         assertTrue(registry.isCoverUrlAllowed("https://i1.sndcdn.com/artworks-0001-t500x500.jpg"))
         assertTrue(registry.isMediaUrlAllowed("https://cf-hls-media.sndcdn.com/playlist/1/playlist.m3u8"))
+        assertTrue(registry.isMediaUrlAllowed("https://playback.media-streaming.soundcloud.cloud/abc/aac_160k/playlist.m3u8"))
         assertFalse(registry.isCoverUrlAllowed("https://evil.example.com/img.jpg"))
         assertFalse(registry.isCoverUrlAllowed("http://f4.bcbits.com/img/a100_10.jpg"))
         assertFalse(registry.isMediaUrlAllowed("https://evil.example.com/stream.m3u8"))
@@ -345,5 +348,248 @@ class AndroidSourceProxyTest {
                 "oauth_token",
             ),
         )
+    }
+
+    @Test
+    fun streamingMediaProxyHandlesBandcampRedirectsRange206MimeFallbackAndCorsHeaders() {
+        val (store, _) = createStore()
+        val recordedRequests = ArrayList<Triple<String, String?, String?>>()
+        val fakeMp3Chunk = ByteArray(1024) { idx -> (idx % 127).toByte() }
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                recordedRequests.add(Triple(req.url.toString(), req.header("Range"), req.header("Referer")))
+
+                if (req.url.host == "t4.bcbits.com" && req.url.encodedPath.startsWith("/stream/redirect-ok/")) {
+                    return@Interceptor Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(302)
+                        .message("Found")
+                        .header("Location", "https://popplers5.bandcamp.com/download/track/mp3-128/3988070114?sig=ok")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+                if (req.url.host == "t4.bcbits.com" && req.url.encodedPath.startsWith("/stream/redirect-evil/")) {
+                    return@Interceptor Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(302)
+                        .message("Found")
+                        .header("Location", "https://evil.example.com/payload.mp3")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+                // Simulate Bandcamp CDN returning generic octet-stream + 206 Partial Content.
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(206)
+                    .message("Partial Content")
+                    .header("Content-Type", "application/octet-stream")
+                    .header("Content-Range", "bytes 0-1023/4096000")
+                    .header("Content-Length", fakeMp3Chunk.size.toString())
+                    .header("Accept-Ranges", "bytes")
+                    .body(fakeMp3Chunk.toResponseBody("application/octet-stream".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val proxy = AndroidSourceHttpProxy(store, SourceProxyRegistry(), client)
+
+        // 1. Bandcamp stream allowlist covers both *.bcbits.com and *.bandcamp.com redirect hops.
+        assertTrue(proxy.registry.isMediaUrlAllowed("https://t4.bcbits.com/stream/abc/mp3-128/3988070114"))
+        assertTrue(proxy.registry.isMediaUrlAllowed("https://popplers5.bandcamp.com/download/track/mp3-128/3988070114"))
+
+        // 2. openStreamMedia follows 302 redirect, forwards Range + Referer, infers audio/mpeg, and streams bytes.
+        val streamed = proxy.openStreamMedia(
+            "https://t4.bcbits.com/stream/redirect-ok/mp3-128/3988070114",
+            rangeHeader = "bytes=0-1023",
+        )
+        assertTrue(streamed.ok)
+        assertEquals(206, streamed.status)
+        assertEquals("audio/mpeg", streamed.contentType)
+        assertEquals(1024L, streamed.contentLength)
+        assertEquals("bytes 0-1023/4096000", streamed.contentRange)
+        assertEquals("bytes", streamed.acceptRanges)
+        val readBytes = streamed.stream.use { it.readBytes() }
+        assertEquals(1024, readBytes.size)
+        assertEquals("bytes=0-1023", recordedRequests[0].second)
+        assertEquals("https://bandcamp.com/", recordedRequests[0].third)
+        assertEquals("bytes=0-1023", recordedRequests[1].second)
+        assertEquals("https://bandcamp.com/", recordedRequests[1].third)
+
+        // 3. Redirect to untrusted domain is blocked with 403.
+        val blockedRedirect = proxy.openStreamMedia("https://t4.bcbits.com/stream/redirect-evil/mp3-128/1")
+        assertFalse(blockedRedirect.ok)
+        assertEquals(403, blockedRedirect.status)
+        blockedRedirect.stream.close()
+
+        // 4. WebViewClient media CORS headers expose Range/Length and allow https://localhost origin.
+        val corsHeaders = FoliaBridgeWebViewClient.buildMediaCorsHeaders(
+            ok = true,
+            isPlaylist = false,
+            contentLength = 1024L,
+            contentRange = "bytes 0-1023/4096000",
+            acceptRanges = "bytes",
+        )
+        assertEquals("https://localhost", corsHeaders["Access-Control-Allow-Origin"])
+        assertEquals("true", corsHeaders["Access-Control-Allow-Credentials"])
+        assertEquals("Content-Range, Content-Length, Accept-Ranges", corsHeaders["Access-Control-Expose-Headers"])
+        assertEquals("1024", corsHeaders["Content-Length"])
+        assertEquals("bytes 0-1023/4096000", corsHeaders["Content-Range"])
+        assertEquals("bytes", corsHeaders["Accept-Ranges"])
+
+        // 5. Non-zero 206 Range probe (e.g. Chromium MP3 tail probe / seek) absorbs WebView's redundant skip(offset).
+        val tailClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(206)
+                    .message("Partial Content")
+                    .header("Content-Type", "audio/mpeg")
+                    .header("Content-Range", "bytes 245760-246783/311378")
+                    .header("Content-Length", fakeMp3Chunk.size.toString())
+                    .header("Accept-Ranges", "bytes")
+                    .body(fakeMp3Chunk.toResponseBody("audio/mpeg".toMediaType()))
+                    .build()
+            })
+            .build()
+        val tailProxy = AndroidSourceHttpProxy(store, SourceProxyRegistry(), tailClient)
+
+        val tailWithSkip = tailProxy.openStreamMedia(
+            "https://t4.bcbits.com/stream/abc/mp3-128/3988070114?token=a+b",
+            rangeHeader = "bytes=245760-246783",
+        )
+        assertTrue(tailWithSkip.ok)
+        assertEquals(206, tailWithSkip.status)
+        tailWithSkip.stream.use { input ->
+            // Simulate Chromium AndroidStreamReaderURLLoader calling InputStream.skip(first_byte_position).
+            assertEquals(245760L, input.skip(245760L))
+            val bodyAfterSkip = input.readBytes()
+            assertEquals(1024, bodyAfterSkip.size)
+            assertEquals(fakeMp3Chunk[0], bodyAfterSkip[0])
+            assertEquals(fakeMp3Chunk[1023], bodyAfterSkip[1023])
+        }
+
+        // Newer WebView builds that do not call skip() on 206 still read the exact chunk from byte 0 of the 206 body.
+        val tailWithoutSkip = tailProxy.openStreamMedia(
+            "https://t4.bcbits.com/stream/abc/mp3-128/3988070114",
+            rangeHeader = "bytes=245760-246783",
+        )
+        tailWithoutSkip.stream.use { input ->
+            val directBody = input.readBytes()
+            assertEquals(1024, directBody.size)
+            assertEquals(fakeMp3Chunk[0], directBody[0])
+        }
+
+        // 6. Query parameter extractor preserves literal '+' in signed CDN URLs without turning it into spaces.
+        assertEquals(
+            "https://t4.bcbits.com/stream/abc/mp3-128/1?sig=a+b%20c",
+            FoliaBridgeWebViewClient.extractEncodedQueryParam(
+                "url=https%3A%2F%2Ft4.bcbits.com%2Fstream%2Fabc%2Fmp3-128%2F1%3Fsig%3Da+b%2520c",
+                "url",
+            ),
+        )
+    }
+
+    @Test
+    fun loginDialogSanitizesUaAllowsOAuthBlocksCustomSchemesAndExtractsVerificationLinks() {
+        val registry = SourceProxyRegistry()
+        val scPolicy = registry.get("soundcloud")!!
+        val bcPolicy = registry.get("bandcamp")!!
+
+        // 1. User-Agent sanitization strips Android WebView `; wv` and `Version/4.0` markers,
+        // while SoundCloud login resolves to a desktop Chrome UA to avoid m.soundcloud.com's app-upsell shell.
+        val rawWebViewUa = "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36"
+        val cleanUa = SourceWebViewLoginDialog.sanitizeLoginUserAgent(rawWebViewUa)
+        assertFalse("Sanitized UA must not contain wv marker", cleanUa.contains("wv", ignoreCase = true))
+        assertFalse("Sanitized UA must not contain Version/4.0", cleanUa.contains("Version/4.0", ignoreCase = true))
+        assertTrue(cleanUa.contains("Chrome/131.0.0.0"))
+        assertEquals(SourceProxyRegistry.DEFAULT_USER_AGENT, SourceWebViewLoginDialog.sanitizeLoginUserAgent(""))
+        val soundCloudUa = SourceWebViewLoginDialog.resolveLoginUserAgent("soundcloud", rawWebViewUa)
+        assertEquals(SourceWebViewLoginDialog.DESKTOP_LOGIN_USER_AGENT, soundCloudUa)
+        assertFalse(soundCloudUa.contains("Android", ignoreCase = true))
+        assertFalse(soundCloudUa.contains("Mobile", ignoreCase = true))
+        assertEquals(cleanUa, SourceWebViewLoginDialog.resolveLoginUserAgent("bandcamp", rawWebViewUa))
+
+        // 2. OAuth domains (Google, Apple, gstatic, googleusercontent) are allowed inside SoundCloud WebView login.
+        assertEquals(
+            LoginUrlAction.ALLOW_IN_WEBVIEW,
+            SourceWebViewLoginDialog.classifyLoginNavigationUrl("https://accounts.google.com/o/oauth2/v2/auth", scPolicy).action,
+        )
+        assertEquals(
+            LoginUrlAction.ALLOW_IN_WEBVIEW,
+            SourceWebViewLoginDialog.classifyLoginNavigationUrl("https://ssl.gstatic.com/accounts/script.js", scPolicy).action,
+        )
+        assertEquals(
+            LoginUrlAction.ALLOW_IN_WEBVIEW,
+            SourceWebViewLoginDialog.classifyLoginNavigationUrl("https://lh3.googleusercontent.com/a/photo", scPolicy).action,
+        )
+        assertEquals(
+            LoginUrlAction.ALLOW_IN_WEBVIEW,
+            SourceWebViewLoginDialog.classifyLoginNavigationUrl("https://appleid.apple.com/auth/authorize", scPolicy).action,
+        )
+        assertTrue(SourceWebViewLoginDialog.isHttpCookieCheckUrl("https://soundcloud.com/signin"))
+        assertFalse(SourceWebViewLoginDialog.isHttpCookieCheckUrl("about:blank"))
+        assertFalse(SourceWebViewLoginDialog.isHttpCookieCheckUrl(""))
+
+        // 3. Custom schemes are blocked, while intent:// with whitelisted HTTPS fallback extracts fallback URL.
+        assertEquals(
+            LoginUrlAction.BLOCK_CUSTOM_SCHEME,
+            SourceWebViewLoginDialog.classifyLoginNavigationUrl("soundcloud://tracks/123", scPolicy).action,
+        )
+        assertEquals(
+            LoginUrlAction.BLOCK_CUSTOM_SCHEME,
+            SourceWebViewLoginDialog.classifyLoginNavigationUrl("bandcamp://login", bcPolicy).action,
+        )
+        val intentWithFallback = SourceWebViewLoginDialog.classifyLoginNavigationUrl(
+            "intent://signin#Intent;scheme=soundcloud;S.browser_fallback_url=https%3A%2F%2Fsecure.soundcloud.com%2Fsignin;end",
+            scPolicy,
+        )
+        assertEquals(LoginUrlAction.FALLBACK_HTTPS_URL, intentWithFallback.action)
+        assertEquals("https://secure.soundcloud.com/signin", intentWithFallback.fallbackUrl)
+        assertEquals(
+            LoginUrlAction.BLOCK_CUSTOM_SCHEME,
+            SourceWebViewLoginDialog.classifyLoginNavigationUrl(
+                "intent://evil#Intent;S.browser_fallback_url=https%3A%2F%2Fevil.example.com%2Fphish;end",
+                scPolicy,
+            ).action,
+        )
+
+        // 4. Bandcamp & SoundCloud email verification link extraction enforces strict domain allowlists.
+        val bcDetected = SourceWebViewLoginDialog.extractVerificationLink(
+            "Verify your login here: https://bandcamp.com/login_verify?token=abc123&from=email.",
+            preferredSourceId = "bandcamp",
+        )
+        assertEquals("bandcamp", bcDetected?.sourceId)
+        assertEquals("https://bandcamp.com/login_verify?token=abc123&from=email", bcDetected?.url)
+
+        val scDetected = SourceWebViewLoginDialog.extractVerificationLink(
+            "https://secure.soundcloud.com/email-verify?code=xyz789",
+        )
+        assertEquals("soundcloud", scDetected?.sourceId)
+        assertEquals("https://secure.soundcloud.com/email-verify?code=xyz789", scDetected?.url)
+
+        assertNull(SourceWebViewLoginDialog.extractVerificationLink("https://evilbandcamp.com/login_verify?token=abc"))
+        assertNull(SourceWebViewLoginDialog.extractVerificationLink("https://f4.bcbits.com/img/a123_10.jpg"))
+        assertNull(SourceWebViewLoginDialog.extractVerificationLink("http://bandcamp.com/login_verify?token=abc"))
+
+        // 5. Resume auto-reload policy waits for background return and targets verification pages.
+        assertFalse(SourceWebViewLoginDialog.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login_verify?t=1", 400L))
+        assertTrue(SourceWebViewLoginDialog.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login_verify?t=1", 2500L))
+        assertFalse(SourceWebViewLoginDialog.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login", 2000L))
+        assertTrue(SourceWebViewLoginDialog.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login", 5000L))
+
+        // 6. Official external companion app registry exposes expected package IDs and login URLs.
+        val bcApp = SourceExternalAppRegistry.get("bandcamp")
+        val scApp = SourceExternalAppRegistry.get("soundcloud")
+        assertEquals("com.bandcamp.android", bcApp?.packageName)
+        assertEquals("https://bandcamp.com/login", bcApp?.loginUrl)
+        assertEquals("com.soundcloud.android", scApp?.packageName)
+        assertEquals("https://soundcloud.com/signin", scApp?.loginUrl)
     }
 }

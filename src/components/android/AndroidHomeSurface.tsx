@@ -2,24 +2,24 @@ import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore 
 import { useTranslation } from 'react-i18next';
 import {
     Check,
+    ChevronDown,
+    ChevronRight,
     Disc3,
-    Globe,
     Grid3x3,
     HardDrive,
-    KeyRound,
     LayoutGrid,
     Library,
     ListMusic,
+    LogIn,
     LogOut,
     Pause,
     Play,
-    QrCode,
     Radio,
     RefreshCw,
     Search,
     Settings,
     Sparkles,
-    User,
+    X,
 } from 'lucide-react';
 import { PlayerState, type LocalSong, type SongResult } from '../../types';
 import type { FoliaPlaylistSummary } from '../../types/foliaPlaylist';
@@ -28,6 +28,7 @@ import type { LibraryHomeResources } from '../../library/core/home/homeModel.con
 import type { OnlineProviderId, ProviderCollection, ProviderUser } from '../../types/onlineMusic';
 import { useLibraryAccountProviders } from '../../library/core/account/useLibraryAccount';
 import { omni } from '../../services/onlineMusic/omni';
+import { createAndroidSourceProxyClient } from '../../services/androidSourceProxy';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { useLibraryPlayerOcclusionStore } from '../../stores/useLibraryPlayerOcclusionStore';
@@ -39,8 +40,10 @@ import { schedulePrewarmLatticeLyricsChunk } from '../app/lattice/lyrics/prewarm
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import {
+    ANDROID_SOURCE_AUTH_CHANGED_EVENT,
     isCapacitorNativeAndroid,
     resolveAndroidGridColumns,
+    type AndroidSourceAuthChangedEvent,
 } from '../../utils/androidRuntime';
 import { AndroidCollectionDetail } from './AndroidCollectionDetail';
 import { AndroidCookieLoginDialog } from './AndroidCookieLoginDialog';
@@ -61,8 +64,8 @@ import { useAndroidVersionInfo } from './androidVersionStore';
 import { useAndroidViewport } from './useAndroidViewport';
 import './android.css';
 
-// Touch-first adaptive Android home library with simplified top-level navigation:
-// Folia (cross-source playlists), Local (device music library), and Streaming (multi-select sources).
+// Touch-first adaptive Android home library with a single compact top header and collapsible
+// Streaming submenu (Left Rail on tablets/landscape, dropdown drawer on portrait phones).
 
 interface AndroidHomeSurfaceProps {
     account: LibraryAccountController;
@@ -87,10 +90,10 @@ const useActionsSnapshot = (actions: LibraryHomeResources['actions']) => (
 );
 
 /** Upstream Folia four-color block F brand mark (#f7c918 / #e3342a / #1f5bc6 / #ffffff). */
-const FoliaBrandMark: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) => (
+const FoliaBrandMark: React.FC<{ isDaylight: boolean; compact?: boolean }> = ({ isDaylight, compact = false }) => (
     <svg
-        width="26"
-        height="34"
+        width={compact ? '20' : '26'}
+        height={compact ? '26' : '34'}
         viewBox="0 0 250 340"
         fill="none"
         aria-hidden="true"
@@ -111,13 +114,12 @@ const FoliaBrandMark: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) => (
 );
 
 const MINI_COVER_PX = 96;
-const LEFT_RAIL_WIDTH_PX = 164;
-const MINI_PLAYER_RAIL_GAP_PX = 28;
+const LEFT_RAIL_WIDTH_PX = 204;
+const MINI_PLAYER_RAIL_GAP_PX = 24;
 
 export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     account,
     homeResources,
-    user,
     playlists,
     localSongs,
     localPlaylists,
@@ -144,6 +146,11 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const setActiveTab = useAndroidUiStore(state => state.setActiveTab);
     const storedStreamingSources = useAndroidUiStore(state => state.selectedStreamingSources);
     const toggleStreamingSource = useAndroidUiStore(state => state.toggleStreamingSource);
+    const isStreamingMenuExpanded = useAndroidUiStore(state => state.isStreamingMenuExpanded);
+    const toggleStreamingMenuExpanded = useAndroidUiStore(state => state.toggleStreamingMenuExpanded);
+    const isMobileStreamingMenuOpen = useAndroidUiStore(state => state.isMobileStreamingMenuOpen);
+    const setMobileStreamingMenuOpen = useAndroidUiStore(state => state.setMobileStreamingMenuOpen);
+    const toggleMobileStreamingMenuOpen = useAndroidUiStore(state => state.toggleMobileStreamingMenuOpen);
     const selectedCollection = useAndroidUiStore(state => state.selectedCollection);
     const setSelectedCollection = useAndroidUiStore(state => state.setSelectedCollection);
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
@@ -217,20 +224,52 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         ?? availableProviderIds[0]
         ?? '';
     const cookieTargetProviderId: OnlineProviderId = cookieDialogProviderId ?? primaryProviderId;
-    const activeProvider = providers.find(row => row.providerId === primaryProviderId) ?? providers.at(0);
-    const effectiveUser = activeProvider ? (activeProvider.user ?? (selectedProviders.length === 1 ? user : null)) : user;
 
-    const handleTriggerWebLogin = useCallback(async (targetProviderId: OnlineProviderId) => {
+    // Refresh account & feeds automatically when a shared verification link completes sign-in natively.
+    useEffect(() => {
+        const onNativeSourceAuthChanged = (event: Event) => {
+            const detail = (event as CustomEvent<AndroidSourceAuthChangedEvent>).detail;
+            if (!detail?.authenticated || !detail.sourceId) return;
+            void omni.readAccount(detail.sourceId, 'sign-in')
+                .then(() => {
+                    streamingFeeds.refresh();
+                    setStatusMessage({
+                        type: 'success',
+                        text: t('android.streaming.webLoginSucceeded', {
+                            provider: omni.getProviderLabel(detail.sourceId),
+                        }),
+                    });
+                })
+                .catch(error => {
+                    console.warn('[AndroidHome] Failed to refresh account after shared verification sign-in', error);
+                });
+        };
+        window.addEventListener(ANDROID_SOURCE_AUTH_CHANGED_EVENT, onNativeSourceAuthChanged);
+        return () => window.removeEventListener(ANDROID_SOURCE_AUTH_CHANGED_EVENT, onNativeSourceAuthChanged);
+    }, [streamingFeeds, t]);
+
+    const handleTriggerWebLogin = useCallback(async (targetProviderId: OnlineProviderId, initialUrl?: string) => {
         if (webLoginBusyProvider) return;
         setWebLoginBusyProvider(targetProviderId);
         try {
             if (!isCapacitorNativeAndroid()) {
-                // Outside native Android APK, guide cleanly to the manual Cookie fallback dialog.
                 setStatusMessage({
                     type: 'info',
                     text: t('android.streaming.webLoginNativeHint', { provider: omni.getProviderLabel(targetProviderId) }),
                 });
                 setCookieDialogOpen(true, targetProviderId);
+                return;
+            }
+            if (initialUrl) {
+                const result = await createAndroidSourceProxyClient(targetProviderId).openWebLogin(initialUrl);
+                if (result.status === 'authenticated' && result.hasCookie) {
+                    await omni.readAccount(targetProviderId, 'sign-in');
+                    streamingFeeds.refresh();
+                    setStatusMessage({
+                        type: 'success',
+                        text: t('android.streaming.webLoginSucceeded', { provider: omni.getProviderLabel(targetProviderId) }),
+                    });
+                }
                 return;
             }
             const { key } = await omni.startLogin(targetProviderId);
@@ -263,6 +302,22 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         setCookieDialogOpen(true, targetProviderId);
     }, [setCookieDialogOpen]);
 
+    const handleOpenSourceSignIn = useCallback((targetProviderId: OnlineProviderId, anchor?: HTMLElement | null) => {
+        setMobileStreamingMenuOpen(false);
+        const usesWebLogin = (() => {
+            try {
+                return omni.confirmsLoginInBrowser(targetProviderId);
+            } catch {
+                return false;
+            }
+        })();
+        if (usesWebLogin) {
+            setCookieDialogOpen(true, targetProviderId);
+        } else {
+            openLoginWindow(targetProviderId, anchor ?? undefined);
+        }
+    }, [setCookieDialogOpen, setMobileStreamingMenuOpen]);
+
     const handleLogoutSource = useCallback(async (targetProviderId: OnlineProviderId) => {
         await account.logout(targetProviderId);
         streamingFeeds.refresh();
@@ -278,10 +333,13 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             selectedSourceIds.forEach(id => {
                 void omni.readAccount(id, 'sync');
             });
-            onRefreshUser();
+            if (!activeProviderId || !selectedSourceIds.includes(activeProviderId)) {
+                onRefreshUser();
+            }
             streamingFeeds.refresh();
         }
     }, [
+        activeProviderId,
         activeSection,
         homeResources.actions,
         onRefreshLocalPlaylists,
@@ -305,18 +363,18 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     }, [setSelectedCollection]);
 
     const topNavItems: Array<{ id: AndroidHomeSection; label: string; icon: React.ReactNode }> = [
-        { id: 'folia', label: t('android.nav.folia'), icon: <Library size={20} /> },
-        { id: 'local', label: t('android.nav.local'), icon: <HardDrive size={20} /> },
-        { id: 'streaming', label: t('android.nav.streaming'), icon: <Radio size={20} /> },
+        { id: 'folia', label: t('android.nav.folia'), icon: <Library size={19} /> },
+        { id: 'local', label: t('android.nav.local'), icon: <HardDrive size={19} /> },
+        { id: 'streaming', label: t('android.nav.streaming'), icon: <Radio size={19} /> },
     ];
 
     const streamingSubTabs = useMemo<Array<{ id: AndroidStreamingSubTab; label: string; icon: React.ReactNode }>>(() => {
         const tabs: Array<{ id: AndroidStreamingSubTab; label: string; icon: React.ReactNode }> = [];
         if (supportsPlaylists) {
-            tabs.push({ id: 'playlists', label: t('android.streaming.tabs.playlists'), icon: <ListMusic size={15} /> });
+            tabs.push({ id: 'playlists', label: t('android.streaming.tabs.playlists'), icon: <ListMusic size={14} /> });
         }
-        tabs.push({ id: 'albums', label: t('android.streaming.tabs.albums'), icon: <Disc3 size={15} /> });
-        tabs.push({ id: 'recommended', label: t('android.streaming.tabs.recommended'), icon: <Sparkles size={15} /> });
+        tabs.push({ id: 'albums', label: t('android.streaming.tabs.albums'), icon: <Disc3 size={14} /> });
+        tabs.push({ id: 'recommended', label: t('android.streaming.tabs.recommended'), icon: <Sparkles size={14} /> });
         return tabs;
     }, [supportsPlaylists, t]);
 
@@ -358,15 +416,6 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         || (activeSection === 'local' && isLocalBusy);
 
     const headerTitle = t(`android.nav.${activeSection}`);
-    const headerSubtitle = activeSection === 'folia'
-        ? t('android.navSubtitle.folia')
-        : activeSection === 'local'
-            ? t('android.navSubtitle.local')
-            : selectedProviders.length > 0
-                ? t('android.navSubtitle.streamingSelected', {
-                    sources: selectedProviders.map(p => p.shortName || p.displayName).join(' · '),
-                })
-                : t('android.navSubtitle.streamingEmpty');
 
     const activeStreamingSections = effectiveSubTab === 'playlists'
         ? streamingFeeds.playlistSections
@@ -374,191 +423,161 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             ? streamingFeeds.albumSections
             : streamingFeeds.recommendedSections;
 
-    const renderStreamingControls = () => {
-        if (activeSection !== 'streaming') return null;
+    const renderSubTabs = (compact: boolean) => {
+        if (activeSection !== 'streaming' || selectedSourceIds.length === 0) return null;
         return (
-            <div className="shrink-0 space-y-2.5 px-4 pb-3 sm:px-7">
-                {/* Multi-select streaming source pills + secondary tabs */}
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div
-                        data-testid="android-streaming-source-pills"
-                        role="group"
-                        aria-label={t('android.streaming.sourceSelectorLabel')}
-                        className="flex flex-wrap items-center gap-2"
-                    >
-                        {providers.map(provider => {
-                            const selected = selectedSourceIds.includes(provider.providerId);
-                            const label = provider.shortName || provider.displayName || provider.providerId;
-                            const mark = omni.getProviderMark(provider.providerId) ?? {
-                                letter: label.slice(0, 1).toUpperCase(),
-                                color: '#71717a',
-                            };
-                            const signedIn = Boolean(provider.user);
-                            return (
-                                <button
-                                    key={provider.providerId}
-                                    type="button"
-                                    data-testid={`android-source-pill-${provider.providerId}`}
-                                    aria-pressed={selected}
-                                    onClick={() => toggleStreamingSource(provider.providerId, availableProviderIds)}
-                                    className={`inline-flex min-h-[40px] items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-all active:scale-95 sm:text-sm ${
-                                        selected
-                                            ? (isDaylight
-                                                ? 'border-zinc-900 bg-zinc-900 text-white'
-                                                : 'border-white/60 bg-white text-zinc-950')
-                                            : cardTheme
-                                    }`}
-                                >
-                                    <span
-                                        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-                                        style={{ backgroundColor: mark.color }}
-                                        aria-hidden="true"
-                                    />
-                                    <span>{label}</span>
-                                    {signedIn && (
-                                        <span
-                                            className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400"
-                                            title={t('android.sources.statusSignedIn')}
-                                        />
-                                    )}
-                                    {selected && <Check size={14} strokeWidth={2.6} />}
-                                </button>
-                            );
-                        })}
-                    </div>
-
-                    {/* Adaptive streaming sub-tabs */}
-                    {selectedSourceIds.length > 0 && (
-                        <div
-                            data-testid="android-streaming-subtabs"
-                            role="tablist"
-                            className={`inline-flex items-center gap-1 rounded-full border p-1 ${cardTheme}`}
+            <div
+                data-testid="android-streaming-subtabs"
+                role="tablist"
+                className={`inline-flex items-center gap-0.5 rounded-full border p-0.5 ${cardTheme} ${
+                    compact ? 'w-full justify-between' : ''
+                }`}
+            >
+                {streamingSubTabs.map(tab => {
+                    const active = effectiveSubTab === tab.id;
+                    return (
+                        <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            data-testid={`android-tab-${tab.id}`}
+                            onClick={() => setActiveTab(tab.id)}
+                            className={`inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors ${
+                                compact ? 'flex-1' : ''
+                            } ${
+                                active
+                                    ? (isDaylight ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-950')
+                                    : subtleText
+                            }`}
                         >
-                            {streamingSubTabs.map(tab => {
-                                const active = effectiveSubTab === tab.id;
-                                return (
-                                    <button
-                                        key={tab.id}
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={active}
-                                        data-testid={`android-tab-${tab.id}`}
-                                        onClick={() => setActiveTab(tab.id)}
-                                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors sm:text-[13px] ${
-                                            active
-                                                ? (isDaylight ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-950')
-                                                : subtleText
-                                        }`}
-                                    >
-                                        {tab.icon}
-                                        <span>{tab.label}</span>
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    )}
-                </div>
-
-                {/* Per-source compact account status & login/logout bar */}
-                {selectedProviders.length > 0 && (
-                    <div
-                        data-testid="android-streaming-accounts-bar"
-                        className="flex flex-wrap items-center gap-2"
-                    >
-                        {selectedProviders.map(provider => {
-                            const label = provider.shortName || provider.displayName || provider.providerId;
-                            const mark = omni.getProviderMark(provider.providerId) ?? {
-                                letter: label.slice(0, 1).toUpperCase(),
-                                color: '#71717a',
-                            };
-                            const signedIn = Boolean(provider.user);
-                            const usesWebLogin = (() => {
-                                try {
-                                    return omni.confirmsLoginInBrowser(provider.providerId);
-                                } catch {
-                                    return false;
-                                }
-                            })();
-                            const isBusyWeb = webLoginBusyProvider === provider.providerId;
-
-                            return (
-                                <div
-                                    key={provider.providerId}
-                                    data-testid={`android-account-chip-${provider.providerId}`}
-                                    className={`inline-flex items-center gap-2 rounded-2xl border px-3 py-1.5 text-xs ${cardTheme}`}
-                                >
-                                    <span
-                                        className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full text-[10px] font-bold text-white"
-                                        style={{ backgroundColor: mark.color }}
-                                    >
-                                        {provider.user?.avatarUrl ? (
-                                            <img
-                                                src={getSizedCoverUrl(provider.user.avatarUrl, 64)}
-                                                alt=""
-                                                className="h-5 w-5 object-cover"
-                                            />
-                                        ) : (
-                                            mark.letter
-                                        )}
-                                    </span>
-                                    <span className="max-w-[140px] truncate font-medium">
-                                        {signedIn ? `${label} · ${provider.user!.nickname}` : label}
-                                    </span>
-
-                                    {signedIn ? (
-                                        <button
-                                            type="button"
-                                            data-testid={`android-source-logout-${provider.providerId}`}
-                                            onClick={() => { void handleLogoutSource(provider.providerId); }}
-                                            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium transition-opacity hover:opacity-100 ${subtleText}`}
-                                            title={t('android.streaming.signOut')}
-                                        >
-                                            <LogOut size={12} />
-                                            <span>{t('android.streaming.signOut')}</span>
-                                        </button>
-                                    ) : (
-                                        <div className="flex items-center gap-1">
-                                            {usesWebLogin ? (
-                                                <button
-                                                    type="button"
-                                                    disabled={isBusyWeb}
-                                                    data-testid={`android-source-weblogin-${provider.providerId}`}
-                                                    onClick={() => { void handleTriggerWebLogin(provider.providerId); }}
-                                                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${primaryBtnTheme}`}
-                                                >
-                                                    <Globe size={12} />
-                                                    <span>{t('android.actions.webLogin')}</span>
-                                                </button>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    data-testid={`android-source-qrlogin-${provider.providerId}`}
-                                                    onClick={event => handleTriggerQrLogin(provider.providerId, event.currentTarget)}
-                                                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${primaryBtnTheme}`}
-                                                >
-                                                    <QrCode size={12} />
-                                                    <span>{t('android.actions.qrLogin')}</span>
-                                                </button>
-                                            )}
-                                            <button
-                                                type="button"
-                                                data-testid={`android-source-cookie-${provider.providerId}`}
-                                                onClick={() => handleTriggerCookieLogin(provider.providerId)}
-                                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium ${cardTheme}`}
-                                            >
-                                                <KeyRound size={11} />
-                                                <span>Cookie</span>
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </div>
-                )}
+                            {tab.icon}
+                            <span className="truncate">{tab.label}</span>
+                        </button>
+                    );
+                })}
             </div>
         );
     };
+
+    const renderSubmenuSourceRows = (variant: 'rail' | 'mobile') => (
+        <div
+            data-testid={variant === 'rail' ? 'android-streaming-submenu' : 'android-mobile-streaming-list'}
+            role="group"
+            aria-label={t('android.streaming.sourceSelectorLabel')}
+            className={variant === 'rail'
+                ? `ml-3.5 mt-0.5 flex flex-col gap-0.5 border-l pl-2 pr-1.5 ${isDaylight ? 'border-black/10' : 'border-white/10'}`
+                : 'flex flex-col gap-1.5'}
+        >
+            {providers.map(provider => {
+                const selected = selectedSourceIds.includes(provider.providerId);
+                const label = provider.shortName || provider.displayName || provider.providerId;
+                const mark = omni.getProviderMark(provider.providerId) ?? {
+                    letter: label.slice(0, 1).toUpperCase(),
+                    color: '#71717a',
+                };
+                const signedIn = Boolean(provider.user);
+                const accountTooltip = signedIn
+                    ? `${t('android.sources.signedInAs', { name: provider.user!.nickname })} · ${t('android.streaming.signOut')}`
+                    : `${label} · ${t('android.sources.signIn')}`;
+
+                return (
+                    <div
+                        key={provider.providerId}
+                        data-testid={`android-submenu-row-${provider.providerId}`}
+                        className={variant === 'rail'
+                            ? `flex min-h-[38px] items-center justify-between gap-1 rounded-xl px-1.5 transition-colors ${
+                                selected
+                                    ? (isDaylight ? 'bg-zinc-900/[0.06]' : 'bg-white/[0.07]')
+                                    : 'opacity-70 hover:opacity-100'
+                            }`
+                            : `flex min-h-[46px] items-center justify-between gap-2 rounded-xl border px-3 py-1.5 ${
+                                selected ? activeCardTheme : cardTheme
+                            }`}
+                    >
+                        <button
+                            type="button"
+                            data-testid={`android-submenu-toggle-${provider.providerId}`}
+                            aria-pressed={selected}
+                            onClick={() => {
+                                if (activeSection !== 'streaming') setActiveSection('streaming');
+                                toggleStreamingSource(provider.providerId, availableProviderIds);
+                            }}
+                            className="flex min-h-[36px] min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                            <span
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
+                                    selected
+                                        ? 'border-transparent text-white'
+                                        : (isDaylight ? 'border-zinc-400/70 bg-transparent' : 'border-white/25 bg-transparent')
+                                }`}
+                                style={selected ? { backgroundColor: mark.color } : undefined}
+                                aria-hidden="true"
+                            >
+                                {selected && <Check size={11} strokeWidth={3} />}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                    <span className={`truncate ${variant === 'rail' ? 'text-xs font-medium' : 'text-sm font-semibold'}`}>
+                                        {label}
+                                    </span>
+                                    <span
+                                        data-testid={`android-submenu-status-${provider.providerId}`}
+                                        data-signed-in={signedIn ? 'true' : 'false'}
+                                        className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+                                            signedIn ? 'bg-emerald-400' : (isDaylight ? 'bg-zinc-300' : 'bg-zinc-600')
+                                        }`}
+                                        title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
+                                    />
+                                </div>
+                                {variant === 'mobile' && (
+                                    <div className={`truncate text-[11px] ${subtleText}`}>
+                                        {signedIn
+                                            ? provider.user!.nickname
+                                            : t('android.sources.statusSignedOut')}
+                                    </div>
+                                )}
+                            </div>
+                        </button>
+
+                        {signedIn ? (
+                            <button
+                                type="button"
+                                data-testid={`android-submenu-logout-${provider.providerId}`}
+                                onClick={() => { void handleLogoutSource(provider.providerId); }}
+                                title={accountTooltip}
+                                aria-label={accountTooltip}
+                                className={variant === 'rail'
+                                    ? `flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                        isDaylight ? 'text-zinc-500 hover:bg-black/8 hover:text-zinc-900' : 'text-zinc-400 hover:bg-white/10 hover:text-white'
+                                    }`
+                                    : `inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium ${cardTheme}`}
+                            >
+                                <LogOut size={13} />
+                                {variant === 'mobile' && <span>{t('android.streaming.signOut')}</span>}
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                data-testid={`android-submenu-login-${provider.providerId}`}
+                                onClick={event => handleOpenSourceSignIn(provider.providerId, event.currentTarget)}
+                                title={accountTooltip}
+                                aria-label={accountTooltip}
+                                className={variant === 'rail'
+                                    ? `flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                        isDaylight ? 'text-zinc-600 hover:bg-black/8 hover:text-zinc-950' : 'text-zinc-300 hover:bg-white/10 hover:text-white'
+                                    }`
+                                    : `inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold ${primaryBtnTheme}`}
+                            >
+                                <LogIn size={13} />
+                                {variant === 'mobile' && <span>{t('android.sources.signIn')}</span>}
+                            </button>
+                        )}
+                    </div>
+                );
+            })}
+        </div>
+    );
 
     const renderMiniPlayer = () => {
         if (!currentTrack) return null;
@@ -649,16 +668,75 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             <FoliaBrandMark isDaylight={isDaylight} />
                             <span
                                 data-testid="android-rail-version"
-                                className={`max-w-[132px] truncate text-center text-xs font-medium ${subtleText}`}
+                                className={`max-w-[152px] truncate text-center text-xs font-medium ${subtleText}`}
                             >
                                 {versionInfo.isPreview
                                     ? t('android.versionPreviewShort', { version: versionInfo.version })
                                     : `v${versionInfo.version}`}
                             </span>
                         </div>
-                        <nav className="flex flex-col items-stretch gap-1" aria-label={t('home.navMenu')}>
+                        <nav className="flex flex-col items-stretch gap-0.5" aria-label={t('home.navMenu')}>
                             {topNavItems.map(item => {
                                 const active = activeSection === item.id;
+                                if (item.id === 'streaming') {
+                                    return (
+                                        <div key={item.id} data-testid="android-nav-streaming-group" className="flex flex-col">
+                                            <div className="relative flex items-center">
+                                                {active && (
+                                                    <span
+                                                        aria-hidden="true"
+                                                        data-android-rail-indicator="active"
+                                                        className={`pointer-events-none absolute inset-y-2 left-0 w-[3px] rounded-r-full ${navMarkTheme}`}
+                                                    />
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    data-testid="android-nav-streaming"
+                                                    aria-current={active ? 'page' : undefined}
+                                                    onClick={() => {
+                                                        if (activeSection === 'streaming') {
+                                                            toggleStreamingMenuExpanded();
+                                                        } else {
+                                                            setActiveSection('streaming');
+                                                        }
+                                                    }}
+                                                    className={`android-rail-item android-touch-target flex min-w-0 flex-1 flex-row items-center gap-2.5 py-2.5 pl-4 pr-1 text-[13px] leading-5 transition-colors ${
+                                                        active ? activeNavTheme : navIdleTheme
+                                                    }`}
+                                                >
+                                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center">{item.icon}</span>
+                                                    <span className="truncate whitespace-nowrap">{item.label}</span>
+                                                    {!isStreamingMenuExpanded && (
+                                                        <span
+                                                            data-testid="android-streaming-count-badge"
+                                                            className={`ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                                                                isDaylight ? 'bg-black/6 text-zinc-600' : 'bg-white/10 text-zinc-300'
+                                                            }`}
+                                                        >
+                                                            {selectedSourceIds.length}
+                                                        </span>
+                                                    )}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    data-testid="android-streaming-submenu-toggle"
+                                                    aria-expanded={isStreamingMenuExpanded}
+                                                    aria-label={t('android.streaming.toggleMenu')}
+                                                    title={t('android.streaming.toggleMenu')}
+                                                    onClick={toggleStreamingMenuExpanded}
+                                                    className={`flex h-10 w-9 shrink-0 items-center justify-center pr-2 transition-colors ${
+                                                        active ? activeNavTheme : navIdleTheme
+                                                    }`}
+                                                >
+                                                    {isStreamingMenuExpanded
+                                                        ? <ChevronDown size={15} />
+                                                        : <ChevronRight size={15} />}
+                                                </button>
+                                            </div>
+                                            {isStreamingMenuExpanded && renderSubmenuSourceRows('rail')}
+                                        </div>
+                                    );
+                                }
                                 return (
                                     <button
                                         key={item.id}
@@ -666,7 +744,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                         data-testid={`android-nav-${item.id}`}
                                         aria-current={active ? 'page' : undefined}
                                         onClick={() => setActiveSection(item.id)}
-                                        className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors ${
+                                        className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-2.5 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors ${
                                             active ? activeNavTheme : navIdleTheme
                                         }`}
                                     >
@@ -689,9 +767,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={onOpenLattice}
                                     title={t('home.lattice')}
                                     aria-label={t('home.lattice')}
-                                    className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors active:scale-95 ${navIdleTheme}`}
+                                    className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-2.5 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors active:scale-95 ${navIdleTheme}`}
                                 >
-                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center"><LayoutGrid size={20} /></span>
+                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center"><LayoutGrid size={19} /></span>
                                     <span className="truncate whitespace-nowrap">{t('home.lattice')}</span>
                                 </button>
                             )}
@@ -701,9 +779,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 data-testid="android-classic-grid-btn"
                                 title={t('android.actions.classicGrid')}
                                 aria-label={t('android.actions.classicGrid')}
-                                className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors active:scale-95 ${navIdleTheme}`}
+                                className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-2.5 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors active:scale-95 ${navIdleTheme}`}
                             >
-                                <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Grid3x3 size={20} /></span>
+                                <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Grid3x3 size={19} /></span>
                                 <span className="truncate whitespace-nowrap">{t('android.actions.classicGrid')}</span>
                             </button>
                         </nav>
@@ -713,51 +791,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         data-testid="android-rail-footer"
                         className="mt-4 flex shrink-0 flex-col items-stretch"
                     >
-                        <div
-                            className={`flex shrink-0 flex-col items-stretch gap-1 border-t pt-3 ${
-                                isDaylight ? 'border-black/10' : 'border-white/10'
-                            }`}
-                        >
-                            <button
-                                type="button"
-                                data-testid="android-rail-account-btn"
-                                onClick={event => openLoginWindow(primaryProviderId, event.currentTarget)}
-                                title={effectiveUser?.nickname ?? t('android.actions.switchAccount')}
-                                aria-label={effectiveUser?.nickname ?? t('android.actions.switchAccount')}
-                                className={`android-rail-item android-touch-target flex w-full shrink-0 flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
-                            >
-                                <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/8">
-                                    {effectiveUser?.avatarUrl ? (
-                                        <img
-                                            src={getSizedCoverUrl(effectiveUser.avatarUrl, 96)}
-                                            alt={effectiveUser.nickname}
-                                            decoding="async"
-                                            className="h-6 w-6 rounded-full object-cover"
-                                        />
-                                    ) : (
-                                        <User size={16} />
-                                    )}
-                                </span>
-                                <span className="min-w-0 flex-1 truncate">
-                                    {effectiveUser?.nickname ?? t('android.actions.switchAccount')}
-                                </span>
-                            </button>
-                            <button
-                                type="button"
-                                data-testid="android-rail-cookie-btn"
-                                onClick={() => setCookieDialogOpen(true, primaryProviderId)}
-                                title={t('android.actions.cookieLogin')}
-                                aria-label={t('android.actions.cookieLogin')}
-                                className={`android-rail-item android-touch-target flex w-full shrink-0 flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
-                            >
-                                <span className="flex h-5 w-5 shrink-0 items-center justify-center"><KeyRound size={18} /></span>
-                                <span className="min-w-0 flex-1 truncate">{t('android.actions.cookieLogin')}</span>
-                            </button>
-                        </div>
-
                         {onOpenSettings && (
                             <div
-                                className={`mt-3 flex shrink-0 flex-col items-stretch gap-2 border-t pt-3 ${
+                                className={`flex shrink-0 flex-col items-stretch gap-1 border-t pt-3 ${
                                     isDaylight ? 'border-black/10' : 'border-white/10'
                                 }`}
                             >
@@ -767,7 +803,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={() => openSettings('options', 'ai')}
                                     title={t('options.settingsPageAi')}
                                     aria-label={t('options.settingsPageAi')}
-                                    className={`android-rail-item android-touch-target android-rail-ai-btn flex w-full shrink-0 flex-row items-center gap-3 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
+                                    className={`android-rail-item android-touch-target android-rail-ai-btn flex w-full shrink-0 flex-row items-center gap-2.5 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
                                 >
                                     <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Sparkles size={18} /></span>
                                     <span className="min-w-0 flex-1 truncate">{t('options.settingsPageAi')}</span>
@@ -778,11 +814,11 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={() => onOpenSettings('options')}
                                     title={t('android.actions.settings')}
                                     aria-label={t('android.actions.settings')}
-                                    className={`android-rail-item android-touch-target android-rail-settings-btn flex w-full shrink-0 flex-row items-center gap-3 py-3 pl-4 pr-3 text-left text-[13px] font-medium leading-5 transition-colors ${
+                                    className={`android-rail-item android-touch-target android-rail-settings-btn flex w-full shrink-0 flex-row items-center gap-2.5 py-2.5 pl-4 pr-3 text-left text-[13px] font-medium leading-5 transition-colors ${
                                         isDaylight ? 'text-zinc-900' : 'text-white'
                                     }`}
                                 >
-                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Settings size={19} /></span>
+                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Settings size={18} /></span>
                                     <span className="min-w-0 flex-1 truncate">{t('android.actions.settings')}</span>
                                 </button>
                             </div>
@@ -800,36 +836,54 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             {/* Main content column */}
             <div className="flex min-w-0 flex-1 overflow-hidden">
                 <main
-                    className="flex min-w-0 flex-1 flex-col overflow-hidden"
+                    className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
                     style={{
                         paddingTop: 'var(--folia-safe-top)',
                         paddingRight: useSplitPane && selectedCollection ? '0px' : 'var(--folia-safe-right)',
                         paddingLeft: useLeftRail ? '0px' : 'var(--folia-safe-left)',
                     }}
                 >
-                    {/* Top header */}
-                    <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3.5 sm:px-7">
-                        <div className="min-w-0">
-                            <div className="flex min-w-0 items-center gap-2.5">
-                                {!useLeftRail && <FoliaBrandMark isDaylight={isDaylight} />}
-                                <h1 className="min-w-0 truncate text-xl font-bold tracking-tight sm:text-2xl">
+                    {/* Ultra-clean single-row top header */}
+                    <header
+                        data-testid="android-home-header"
+                        className="flex shrink-0 items-center justify-between gap-2.5 px-4 py-2.5 sm:px-7"
+                    >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                            {!useLeftRail && <FoliaBrandMark isDaylight={isDaylight} compact />}
+                            {!useLeftRail && activeSection === 'streaming' ? (
+                                <button
+                                    type="button"
+                                    data-testid="android-mobile-streaming-menu-trigger"
+                                    aria-expanded={isMobileStreamingMenuOpen}
+                                    onClick={toggleMobileStreamingMenuOpen}
+                                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-sm font-bold tracking-tight transition-colors ${
+                                        isMobileStreamingMenuOpen ? activeCardTheme : cardTheme
+                                    }`}
+                                >
+                                    <span className="truncate">
+                                        {t('android.streaming.mobileTrigger', { count: selectedSourceIds.length })}
+                                    </span>
+                                    <ChevronDown
+                                        size={15}
+                                        className={`shrink-0 transition-transform duration-150 ${
+                                            isMobileStreamingMenuOpen ? 'rotate-180' : ''
+                                        }`}
+                                    />
+                                </button>
+                            ) : (
+                                <h1 className="min-w-0 truncate text-lg font-bold tracking-tight sm:text-xl">
                                     {headerTitle}
                                 </h1>
-                                <span
-                                    data-testid="android-header-version-badge"
-                                    className={`hidden shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium sm:inline-flex ${cardTheme}`}
-                                >
-                                    {versionInfo.isPreview
-                                        ? t('android.versionPreviewBadge', { version: versionInfo.version })
-                                        : t('android.versionBadge', { version: versionInfo.version })}
-                                </span>
-                            </div>
-                            <p className={`mt-0.5 truncate text-xs sm:text-sm ${subtleText}`}>
-                                {headerSubtitle}
-                            </p>
+                            )}
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2">
+                        {useLeftRail && (
+                            <div className="flex min-w-0 items-center justify-center">
+                                {renderSubTabs(false)}
+                            </div>
+                        )}
+
+                        <div className="flex shrink-0 items-center gap-1.5">
                             <button
                                 type="button"
                                 onClick={() => {
@@ -841,78 +895,77 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 data-testid="android-header-search-btn"
                                 aria-label={t('home.searchButton')}
                                 title={t('home.searchButton')}
-                                className={`android-touch-target inline-flex items-center gap-1.5 rounded-full border px-3.5 text-sm font-semibold transition-transform active:scale-95 ${cardTheme}`}
+                                className={`android-touch-target inline-flex items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-transform active:scale-95 sm:px-3.5 sm:text-sm ${cardTheme}`}
                             >
-                                <Search size={18} />
+                                <Search size={17} />
                                 <span className="hidden sm:inline">{t('home.searchButton')}</span>
                             </button>
-                            {onOpenLattice && (
-                                <button
-                                    type="button"
-                                    onClick={onOpenLattice}
-                                    data-testid="android-header-lattice-btn"
-                                    aria-label={t('home.lattice')}
-                                    title={t('home.lattice')}
-                                    className={`android-touch-target hidden items-center gap-1.5 rounded-full border px-4 text-sm font-semibold transition-transform active:scale-95 sm:inline-flex ${cardTheme}`}
-                                >
-                                    <LayoutGrid size={18} />
-                                    <span>{t('home.lattice')}</span>
-                                </button>
-                            )}
                             <button
                                 type="button"
+                                data-testid="android-header-refresh-btn"
                                 onClick={handleRefresh}
                                 aria-label={t('android.actions.refresh')}
+                                title={t('android.actions.refresh')}
                                 className="android-touch-target flex items-center justify-center rounded-full opacity-80 transition-opacity hover:opacity-100"
                             >
-                                <RefreshCw size={20} className={isRefreshing ? 'animate-spin' : ''} />
+                                <RefreshCw size={18} className={isRefreshing ? 'animate-spin' : ''} />
                             </button>
-                            {!useLeftRail && (
-                                <>
-                                    <button
-                                        type="button"
-                                        data-testid="android-header-cookie-btn"
-                                        onClick={() => setCookieDialogOpen(true, primaryProviderId)}
-                                        aria-label={t('android.actions.cookieLogin')}
-                                        className="android-touch-target flex items-center justify-center rounded-full opacity-80 transition-opacity hover:opacity-100"
-                                    >
-                                        <KeyRound size={20} />
-                                    </button>
-                                    <button
-                                        type="button"
-                                        data-testid="android-header-account-btn"
-                                        onClick={event => openLoginWindow(primaryProviderId, event.currentTarget)}
-                                        aria-label={t('android.actions.switchAccount')}
-                                        className="android-touch-target flex items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/8"
-                                    >
-                                        {effectiveUser?.avatarUrl ? (
-                                            <img
-                                                src={getSizedCoverUrl(effectiveUser.avatarUrl, 96)}
-                                                alt={effectiveUser.nickname}
-                                                decoding="async"
-                                                className="h-9 w-9 rounded-full object-cover"
-                                            />
-                                        ) : (
-                                            <User size={19} />
-                                        )}
-                                    </button>
-                                    {onOpenSettings && (
-                                        <button
-                                            type="button"
-                                            data-testid="android-header-settings-btn"
-                                            onClick={() => onOpenSettings('options')}
-                                            aria-label={t('android.actions.settings')}
-                                            className="android-touch-target flex items-center justify-center rounded-full opacity-80 transition-opacity hover:opacity-100"
-                                        >
-                                            <Settings size={20} />
-                                        </button>
-                                    )}
-                                </>
+                            {!useLeftRail && onOpenSettings && (
+                                <button
+                                    type="button"
+                                    data-testid="android-header-settings-btn"
+                                    onClick={() => onOpenSettings('options')}
+                                    aria-label={t('android.actions.settings')}
+                                    title={t('android.actions.settings')}
+                                    className="android-touch-target flex items-center justify-center rounded-full opacity-80 transition-opacity hover:opacity-100"
+                                >
+                                    <Settings size={18} />
+                                </button>
                             )}
                         </div>
                     </header>
 
-                    {renderStreamingControls()}
+                    {/* Compact secondary view switcher for phone portrait only */}
+                    {!useLeftRail && activeSection === 'streaming' && selectedSourceIds.length > 0 && (
+                        <div className="shrink-0 px-4 pb-2">
+                            {renderSubTabs(true)}
+                        </div>
+                    )}
+
+                    {/* Phone portrait collapsible Streaming sources & accounts dropdown drawer */}
+                    {!useLeftRail && activeSection === 'streaming' && isMobileStreamingMenuOpen && (
+                        <>
+                            <div
+                                data-testid="android-mobile-streaming-backdrop"
+                                className="fixed inset-0 z-40 bg-black/45"
+                                onClick={() => setMobileStreamingMenuOpen(false)}
+                            />
+                            <div
+                                data-testid="android-mobile-streaming-panel"
+                                style={{ top: 'calc(var(--folia-safe-top) + 60px)' }}
+                                className={`absolute left-3 right-3 z-50 rounded-2xl border p-3 shadow-2xl ${
+                                    isDaylight
+                                        ? 'border-black/10 bg-white/98 text-zinc-900'
+                                        : 'border-white/12 bg-[#14141b]/98 text-[#e4e4e7]'
+                                }`}
+                            >
+                                <div className="mb-2.5 flex items-center justify-between px-1">
+                                    <span className="text-xs font-semibold tracking-tight">
+                                        {t('android.streaming.mobileDrawerTitle')}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setMobileStreamingMenuOpen(false)}
+                                        aria-label={t('android.actions.close')}
+                                        className="flex h-7 w-7 items-center justify-center rounded-full opacity-75 hover:opacity-100"
+                                    >
+                                        <X size={16} />
+                                    </button>
+                                </div>
+                                {renderSubmenuSourceRows('mobile')}
+                            </div>
+                        </>
+                    )}
 
                     {/* Primary body by top-level section */}
                     {activeSection === 'folia' ? (

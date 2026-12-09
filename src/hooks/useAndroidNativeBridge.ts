@@ -20,6 +20,7 @@ import { useAndroidUiStore } from '../components/android/androidUiStore';
 import { useAndroidVersionStore } from '../components/android/androidVersionStore';
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
 import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
+import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { logPlaybackFailure } from '../utils/playbackFailure';
 
@@ -123,12 +124,13 @@ export const useAndroidNativeBridge = ({
     const isStylePickerOpen = useAndroidUiStore(state => state.isStylePickerOpen);
     const isQualityPickerOpen = useAndroidUiStore(state => state.isQualityPickerOpen);
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
+    const isMobileStreamingMenuOpen = useAndroidUiStore(state => state.isMobileStreamingMenuOpen);
     const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
     const preventDisplaySleepDuringPlayback = useDesktopSettingsStore(state => state.preventDisplaySleepDuringPlayback);
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
     const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCookieDialogOpen
-        || isLoginWindowOpen || isSettingsModalOpen;
+        || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen;
     const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen });
     // The last state asked of the native shell, not the last state it reported: a report can be stale
     // (an event from before a request that is still in flight), and trusting one would drop the next
@@ -452,6 +454,11 @@ export const useAndroidNativeBridge = ({
     }, []);
 
     // Push track metadata and playback state to Android 14 MediaPlaybackService.
+    // Mirror live playback state and artwork to native MediaPlaybackService.
+    // Treat `isLoadingToPlay` as actively playing so track handoffs never drop foreground ongoing status or locks.
+    const isLoadingToPlay = usePlaybackStore(state => state.isLoadingToPlay);
+    const effectiveIsPlaying = playerState === PlayerState.PLAYING || isLoadingToPlay;
+
     useEffect(() => {
         if (!isAndroidApp()) return undefined;
         const plugin = getAndroidNativePlugin();
@@ -489,7 +496,7 @@ export const useAndroidNativeBridge = ({
                 artist: getSongArtistLabel(currentSong) || unknownArtistLabel,
                 album: getSongAlbumLabel(currentSong) || '',
                 coverUrl,
-                isPlaying: playerState === PlayerState.PLAYING,
+                isPlaying: effectiveIsPlaying,
                 durationMs: safeDurMs,
                 positionMs: safePosMs,
             }).catch((error: unknown) => console.warn('[AndroidBridge] Failed to sync media state', error));
@@ -498,7 +505,7 @@ export const useAndroidNativeBridge = ({
         pushMediaStateRef.current = pushState;
         pushState();
 
-        if (playerState !== PlayerState.PLAYING) {
+        if (!effectiveIsPlaying) {
             return () => {
                 if (pushMediaStateRef.current === pushState) {
                     pushMediaStateRef.current = null;
@@ -512,5 +519,5 @@ export const useAndroidNativeBridge = ({
                 pushMediaStateRef.current = null;
             }
         };
-    }, [audioRef, cachedCoverUrl, currentSong, currentTime, duration, playerState, unknownArtistLabel]);
+    }, [audioRef, cachedCoverUrl, currentSong, currentTime, duration, effectiveIsPlaying, unknownArtistLabel]);
 };

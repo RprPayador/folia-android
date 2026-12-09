@@ -1,5 +1,6 @@
 import type { MonetBackgroundImage, MonetBackgroundTuning, Theme } from '../../../types';
 import { isAndroidApp } from '../../../utils/androidRuntime';
+import { resolveCorsSafeImageUrl } from '../../../utils/colorExtractor';
 import type { MonetBackgroundPaintReply, MonetBackgroundPaintRequest } from './monetBackground.worker';
 
 // src/components/visualizer/monet/monetBackgroundPipeline.ts
@@ -65,11 +66,12 @@ const resolveSourceUrl = ({
 );
 
 const loadImage = async (src: string): Promise<HTMLImageElement> => {
+    const requestSrc = resolveCorsSafeImageUrl(src);
     const image = new Image();
     // Every image but the page's own blob:/data: ones is asked for with CORS, folia-cover:// too: the
     // worker reads the picture's pixels, and an image taken without CORS from another origin cannot
     // be read there (#1218: a restored local song's cover stayed the raw picture until the next song).
-    if (!src.startsWith('blob:') && !src.startsWith('data:')) {
+    if (!requestSrc.startsWith('blob:') && !requestSrc.startsWith('data:')) {
         image.crossOrigin = 'anonymous';
     }
     image.decoding = 'async';
@@ -80,7 +82,7 @@ const loadImage = async (src: string): Promise<HTMLImageElement> => {
         image.onerror = () => reject(new Error(`Failed to load image: ${src}`));
     });
 
-    image.src = src;
+    image.src = requestSrc;
 
     try {
         await image.decode();

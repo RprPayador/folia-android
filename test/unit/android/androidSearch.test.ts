@@ -17,6 +17,7 @@ vi.hoisted(() => {
 });
 
 import { resolveSearchSources } from '../../../src/components/app/search/searchSources';
+import { formatSearchTrackDuration } from '../../../src/components/app/search/SearchResultRow';
 import { useSearchNavigationStore } from '../../../src/stores/useSearchNavigationStore';
 import { createSource as createNeteaseSource } from '../../../sources/netease/core';
 
@@ -102,5 +103,61 @@ describe('Android search pipeline regression tests', () => {
         expect(state.isSearchOpen).toBe(true);
         expect(state.searchSourceTab).toBe('bandcamp');
         expect(state.searchError).toBeNull();
+    });
+
+    it('switches source tabs even when query is empty and signals auto-search when query is present', () => {
+        const store = useSearchNavigationStore.getState();
+        store.openSearchOverlay('netease');
+
+        // Switching source tab with empty query switches tab cleanly without triggering search.
+        const emptySwitch = useSearchNavigationStore.getState().selectSearchSource('bandcamp');
+        expect(emptySwitch.shouldSearch).toBe(false);
+        expect(useSearchNavigationStore.getState().searchSourceTab).toBe('bandcamp');
+
+        // Typing a query and switching to SoundCloud sets loading state and signals auto-search.
+        useSearchNavigationStore.getState().setSearchQuery('Radiohead');
+        const populatedSwitch = useSearchNavigationStore.getState().selectSearchSource('soundcloud');
+        expect(populatedSwitch.shouldSearch).toBe(true);
+        expect(populatedSwitch.sourceTab).toBe('soundcloud');
+        expect(populatedSwitch.query).toBe('Radiohead');
+        expect(useSearchNavigationStore.getState().searchSourceTab).toBe('soundcloud');
+        expect(useSearchNavigationStore.getState().isSearching).toBe(true);
+        expect(useSearchNavigationStore.getState().searchResults).toBeNull();
+
+        // When a non-empty cached entry exists for the target source, restore immediately without re-searching.
+        const cachedTrack = {
+            id: 'bc:t:1',
+            name: 'Creep',
+            artists: [{ id: 'bc:b:1', name: 'Radiohead' }],
+            album: { id: 'bc:a:1', name: 'Pablo Honey' },
+            durationMs: 238000,
+        };
+        useSearchNavigationStore.setState(prev => ({
+            searchCache: {
+                ...prev.searchCache,
+                'bandcamp:song:radiohead': {
+                    results: [cachedTrack as never],
+                    collections: [],
+                    offset: 1,
+                    hasMore: false,
+                    total: 1,
+                    scrollTop: 0,
+                },
+            },
+        }));
+        const cachedSwitch = useSearchNavigationStore.getState().selectSearchSource('bandcamp');
+        expect(cachedSwitch.shouldSearch).toBe(false);
+        expect(useSearchNavigationStore.getState().isSearching).toBe(false);
+        expect(useSearchNavigationStore.getState().searchResults).toHaveLength(1);
+    });
+
+    it('hides unknown or zero durations in search rows instead of displaying fake 0:00 while keeping real durations', () => {
+        expect(formatSearchTrackDuration(0)).toBeNull();
+        expect(formatSearchTrackDuration(undefined)).toBeNull();
+        expect(formatSearchTrackDuration(null)).toBeNull();
+        expect(formatSearchTrackDuration(-1000)).toBeNull();
+        expect(formatSearchTrackDuration(Number.NaN)).toBeNull();
+        expect(formatSearchTrackDuration(212_000)).toBe('3:32');
+        expect(formatSearchTrackDuration(65_000)).toBe('1:05');
     });
 });

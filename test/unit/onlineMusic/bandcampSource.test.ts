@@ -3,9 +3,13 @@ import {
     bandcampArtUrl,
     bandcampCovers,
     createSource,
+    isBandcampFastlyChallengeHtml,
+    parseBandcampElasticSearchJson,
+    parseBandcampFuzzySearchJson,
     parseBandcampSearchHtml,
     parseCollectionSummary,
     parseDiscoverResponse,
+    parseDiscoverV3Response,
     parseFanCollectionItems,
     parseMusicFeedHtml,
     parseMusicFeedUpdates,
@@ -447,5 +451,413 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
         const authedExplore = await def.capabilities['explore@1']!.getFeed();
         expect(authedExplore.sections[0].id).toBe('bandcamp-music-feed');
         expect(authedExplore.sections[0].items).toHaveLength(2);
+    });
+
+    it('parses camelCase discover_web payloads and falls back to fuzzysearch JSON when HTML search is empty', async () => {
+        const camelDiscover = parseDiscoverResponse(JSON.stringify({
+            resultCount: 120,
+            cursor: 'next-cursor-1',
+            results: [
+                {
+                    itemId: 3039092472,
+                    itemType: 'a',
+                    resultType: 'a',
+                    title: 'Entropy',
+                    itemUrl: 'https://kinggizzard.bandcamp.com/album/entropy?from=discover_page',
+                    primaryImage: { imageId: 743692592, isArt: true },
+                    bandId: 2632533392,
+                    bandName: 'King Gizzard & The Lizard Wizard',
+                    bandLocation: 'Melbourne',
+                },
+            ],
+        }));
+        expect(camelDiscover.hasMore).toBe(true);
+        expect(camelDiscover.nextCursor).toBe('next-cursor-1');
+        expect(camelDiscover.items).toHaveLength(1);
+        expect(camelDiscover.items[0].collection.id).toBe('bc:a:3039092472');
+        expect(camelDiscover.items[0].collection.coverUrl).toBe('https://f4.bcbits.com/img/a743692592_10.jpg');
+        expect(camelDiscover.items[0].collection.data?.itemUrl).toBe('https://kinggizzard.bandcamp.com/album/entropy');
+
+        const fuzzy = parseBandcampFuzzySearchJson(JSON.stringify({
+            results: [
+                {
+                    type: 'a',
+                    id: 4061576051,
+                    art_id: 3954217503,
+                    name: 'Ambient Breakbeat Sample Pack',
+                    band_id: 851846867,
+                    band_name: 'Om Unit',
+                    url: 'https://omunit.bandcamp.comhttps://omunit.bandcamp.com/album/ambient-breakbeat-sample-pack',
+                },
+                {
+                    type: 't',
+                    id: 778899,
+                    art_id: 123456,
+                    name: 'Drift Signal',
+                    band_id: 851846867,
+                    band_name: 'Om Unit',
+                    album_name: 'Ambient Breakbeat Sample Pack',
+                    url: 'https://omunit.bandcamp.com/track/drift-signal',
+                },
+            ],
+        }));
+        expect(fuzzy.albums).toHaveLength(1);
+        expect(fuzzy.albums[0].data?.itemUrl).toBe('https://omunit.bandcamp.com/album/ambient-breakbeat-sample-pack');
+        expect(fuzzy.songs).toHaveLength(1);
+        expect(fuzzy.songs[0].id).toBe('bc:t:778899');
+        expect(fuzzy.songs[0].album?.name).toBe('Ambient Breakbeat Sample Pack');
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/search?')) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: '<html><body>no list</body></html>' };
+                }
+                if (req.url.includes('/api/fuzzysearch/2/app_autocomplete')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            results: [
+                                {
+                                    type: 'a',
+                                    id: 4061576051,
+                                    art_id: 3954217503,
+                                    name: 'Ambient Breakbeat Sample Pack',
+                                    band_id: 851846867,
+                                    band_name: 'Om Unit',
+                                    url: 'https://omunit.bandcamp.com/album/ambient-breakbeat-sample-pack',
+                                },
+                            ],
+                        }),
+                    };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: false, updatedAt: null }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        const def = createSource(createTestEnv(transport));
+        const albums = await def.capabilities['search@1']!.searchAlbums!('ambient', 20, 0);
+        expect(albums.items).toHaveLength(1);
+        expect(albums.items[0].name).toBe('Ambient Breakbeat Sample Pack');
+    });
+
+    it('detects Fastly challenge HTML, falls back to Discover v3 get_web, and hydrates Music Feed lazily when crumb is present', async () => {
+        const fastlyHtml = '<!DOCTYPE html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="default-src \'self\'"/><script src="/_fs-ch-123/script.js"></script></head><body></body></html>';
+        expect(isBandcampFastlyChallengeHtml(fastlyHtml)).toBe(true);
+        expect(isBandcampFastlyChallengeHtml(SAMPLE_SEARCH_HTML)).toBe(false);
+
+        const v3Payload = JSON.stringify({
+            items: [
+                {
+                    type: 'a',
+                    id: 909090,
+                    band_id: 7070,
+                    primary_text: 'Solar Drift',
+                    secondary_text: 'Kuro',
+                    genre_text: 'ambient',
+                    publish_date: '05 Dec 2026 00:00:00 GMT',
+                    art_id: 445566,
+                    url_hints: {
+                        subdomain: 'kurolab',
+                        custom_domain: null,
+                        custom_domain_verified: null,
+                        slug: 'solar-drift',
+                        item_type: 'a',
+                    },
+                },
+            ],
+        });
+        const parsedV3 = parseDiscoverV3Response(v3Payload, 0);
+        expect(parsedV3.items).toHaveLength(1);
+        expect(parsedV3.items[0].collection.id).toBe('bc:a:909090');
+        expect(parsedV3.items[0].collection.data?.itemUrl).toBe('https://kurolab.bandcamp.com/album/solar-drift');
+        expect(parsedV3.items[0].collection.coverUrl).toBe('https://f4.bcbits.com/img/a445566_10.jpg');
+        expect(parsedV3.nextCursor).toBe('1');
+
+        let feedUserAgent = '';
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/api/discover/1/discover_web')) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: fastlyHtml };
+                }
+                if (req.url.includes('/api/discover/3/get_web')) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: v3Payload };
+                }
+                if (req.url.includes('/api/fan/2/collection_summary')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            collection_summary: { fan_id: 4242, username: 'foliafan', name: 'Folia Fan' },
+                        }),
+                    };
+                }
+                if (req.url.endsWith('/foliafan/feed')) {
+                    feedUserAgent = req.headers?.['User-Agent'] ?? '';
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: `<div id="js-crumbs-data" data-crumbs="${encodeAttr({ fan_dash_feed_updates: '|lazy-crumb' })}"></div><div id="pagedata" data-blob="${encodeAttr({ fan_data: { fan_id: 4242 }, feed_data: { stories: { entries: [] } } })}"></div>`,
+                    };
+                }
+                if (req.url.endsWith('/fan_dash_feed_updates')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            stories: {
+                                oldest_story_date: 1730000100,
+                                entries: [
+                                    {
+                                        story_type: 'nr',
+                                        story_date: 1730000900,
+                                        item_type: 'a',
+                                        tralbum_id: 55001,
+                                        band_id: 9001,
+                                        band_name: 'Clara Vance',
+                                        item_title: 'Glass Harbor',
+                                        item_url: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
+                                        item_art_id: 101010,
+                                    },
+                                ],
+                            },
+                        }),
+                    };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: false, updatedAt: null }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        // Anonymous Discover falls back cleanly from Fastly-challenged v1 to v3 get_web.
+        const anonDef = createSource(createTestEnv(transport));
+        const discoverFeed = await anonDef.capabilities['explore@1']!.getFeed();
+        expect(discoverFeed.sections[0].items).toHaveLength(1);
+        expect(discoverFeed.sections[0].moreCursor).toBe('disc3:top:1');
+
+        // Authenticated Music Feed sends Desktop UA and hydrates lazily via /fan_dash_feed_updates when crumb is present.
+        const authedTransport: BandcampTransport = {
+            ...transport,
+            getAuthStatus: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+        };
+        const authedDef = createSource(createTestEnv(authedTransport));
+        const feedRes = await authedDef.capabilities['explore@1']!.getFeed();
+        expect(feedUserAgent).toContain('Windows NT');
+        expect(feedRes.sections[0].id).toBe('bandcamp-music-feed');
+        expect(feedRes.sections[0].items).toHaveLength(1);
+    });
+
+    it('resolves anonymous Bandcamp track search via autocomplete_elastic and falls back to matched album tralbum hydration when elastic is Fastly-blocked', async () => {
+        const fastlyHtml = '<!DOCTYPE html><html lang="en"><head><script src="/_fs-ch-abc/script.js"></script></head><body></body></html>';
+        const elasticJson = JSON.stringify({
+            auto: {
+                results: [
+                    {
+                        type: 't',
+                        id: 2062499969,
+                        art_id: 1925021873,
+                        name: 'RESONANCE - Sharpened Floor',
+                        band_id: 1804125928,
+                        band_name: 'RESONANCE',
+                        album_id: 2984089479,
+                        album_name: 'DUSK EP 05',
+                        item_url_root: 'https://duskrecords.bandcamp.com',
+                        item_url_path: 'https://duskrecords.bandcamp.com/track/resonance-sharpened-floor-2',
+                    },
+                ],
+            },
+        });
+        const parsedElastic = parseBandcampElasticSearchJson(elasticJson);
+        expect(parsedElastic.songs).toHaveLength(1);
+        expect(parsedElastic.songs[0].id).toBe('bc:t:2062499969');
+        expect(parsedElastic.songs[0].data?.pageUrl).toBe('https://duskrecords.bandcamp.com/track/resonance-sharpened-floor-2');
+
+        let elasticBlocked = false;
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/search?')) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: fastlyHtml };
+                }
+                if (req.url.includes('/api/bcsearch_public_api/1/autocomplete_elastic')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: elasticBlocked ? fastlyHtml : elasticJson,
+                    };
+                }
+                if (req.url.includes('/api/fuzzysearch/2/app_autocomplete')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            results: [
+                                {
+                                    type: 'a',
+                                    id: 55001,
+                                    art_id: 101010,
+                                    name: 'Glass Harbor',
+                                    band_id: 9001,
+                                    band_name: 'Clara Vance',
+                                    url: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
+                                },
+                            ],
+                        }),
+                    };
+                }
+                if (req.url === 'https://midnightlabel.bandcamp.com/album/glass-harbor') {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: SAMPLE_TRALBUM_HTML };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: false, updatedAt: null }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        const def = createSource(createTestEnv(transport));
+        // Primary fallback: autocomplete_elastic returns playable tracks.
+        const elasticTracks = await def.capabilities['search@1']!.searchSongs('resonance', 20, 0);
+        expect(elasticTracks.items).toHaveLength(1);
+        expect(elasticTracks.items[0].title).toBe('RESONANCE - Sharpened Floor');
+
+        // Secondary fallback: even when both HTML search and elastic are Fastly-blocked, fuzzy album hydration returns real playable tracks.
+        elasticBlocked = true;
+        const hydratedTracks = await def.capabilities['search@1']!.searchSongs('glass harbor', 20, 0);
+        expect(hydratedTracks.items).toHaveLength(2);
+        expect(hydratedTracks.items[0].id).toBe('bc:t:66001');
+    });
+
+    it('resolves album drawer tracks when clicking an album ref from Bandcamp track search (upgrading via album_url and falling back on standalone singles)', async () => {
+        const fastlyHtml = '<!DOCTYPE html><html lang="en"><head><script src="/_fs-ch-abc/script.js"></script></head><body></body></html>';
+        const trackWithParentAlbumHtml = `<html><body><script data-tralbum="${encodeAttr({
+            item_type: 'track',
+            id: 66001,
+            band_id: 9001,
+            artist: 'Clara Vance',
+            art_id: 101010,
+            url: 'https://midnightlabel.bandcamp.com/track/harbor-lights',
+            album_url: '/album/glass-harbor',
+            current: { id: 66001, album_id: 55001, title: 'Harbor Lights' },
+            trackinfo: [
+                {
+                    track_id: 66001,
+                    title: 'Harbor Lights',
+                    duration: 214.5,
+                    title_link: '/track/harbor-lights',
+                    file: { 'mp3-128': 'https://t4.bcbits.com/stream/t1/mp3-128/66001' },
+                },
+            ],
+        })}"></script></body></html>`;
+        const standaloneSingleHtml = `<html><body><script data-tralbum="${encodeAttr({
+            item_type: 'track',
+            id: 88001,
+            band_id: 9002,
+            artist: 'Solo Act',
+            art_id: 202020,
+            url: 'https://soloact.bandcamp.com/track/night-signal',
+            album_url: null,
+            current: { id: 88001, title: 'Night Signal' },
+            trackinfo: [
+                {
+                    track_id: 88001,
+                    title: 'Night Signal',
+                    duration: 180,
+                    title_link: '/track/night-signal',
+                    file: { 'mp3-128': 'https://t4.bcbits.com/stream/t2/mp3-128/88001' },
+                },
+            ],
+        })}"></script></body></html>`;
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/search?')) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: fastlyHtml };
+                }
+                if (req.url.includes('/api/bcsearch_public_api/1/autocomplete_elastic')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            auto: {
+                                results: [
+                                    {
+                                        type: 't',
+                                        id: 66001,
+                                        art_id: 101010,
+                                        name: 'Harbor Lights',
+                                        band_id: 9001,
+                                        band_name: 'Clara Vance',
+                                        album_id: 55001,
+                                        album_name: 'Glass Harbor',
+                                        item_url_root: 'https://midnightlabel.bandcamp.com',
+                                        item_url_path: 'https://midnightlabel.bandcamp.com/track/harbor-lights',
+                                    },
+                                    {
+                                        type: 't',
+                                        id: 88001,
+                                        art_id: 202020,
+                                        name: 'Night Signal',
+                                        band_id: 9002,
+                                        band_name: 'Solo Act',
+                                        album_id: 88009,
+                                        album_name: 'Night Signal Single',
+                                        item_url_root: 'https://soloact.bandcamp.com',
+                                        item_url_path: 'https://soloact.bandcamp.com/track/night-signal',
+                                    },
+                                ],
+                            },
+                        }),
+                    };
+                }
+                if (req.url === 'https://midnightlabel.bandcamp.com/track/harbor-lights') {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: trackWithParentAlbumHtml };
+                }
+                if (req.url === 'https://midnightlabel.bandcamp.com/album/glass-harbor') {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: SAMPLE_TRALBUM_HTML };
+                }
+                if (req.url === 'https://soloact.bandcamp.com/track/night-signal') {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: standaloneSingleHtml };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: false, updatedAt: null }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        const def = createSource(createTestEnv(transport));
+        const searchPage = await def.capabilities['search@1']!.searchSongs('harbor', 20, 0);
+        expect(searchPage.items).toHaveLength(2);
+
+        // Clicking album subtitle on a track belonging to a full album resolves its full multi-track album via album_url.
+        const fullAlbumId = searchPage.items[0].album!.id;
+        const fullAlbumTracks = await def.capabilities['catalog@1']!.getAlbumTracks!(fullAlbumId, 50, 0);
+        expect(fullAlbumTracks.items).toHaveLength(2);
+        expect(fullAlbumTracks.items.map(t => t.title)).toEqual(['Harbor Lights', 'Foghorn Prelude']);
+        const fullAlbumDetail = await def.capabilities['catalog@1']!.getAlbumDetail!(fullAlbumId);
+        expect(fullAlbumDetail?.name).toBe('Glass Harbor');
+        expect(fullAlbumDetail?.trackCount).toBe(2);
+
+        // Clicking album subtitle on a standalone single without album_url still surfaces the single track (never empty).
+        const singleAlbumId = searchPage.items[1].album!.id;
+        const singleTracks = await def.capabilities['catalog@1']!.getAlbumTracks!(singleAlbumId, 50, 0);
+        expect(singleTracks.items).toHaveLength(1);
+        expect(singleTracks.items[0].title).toBe('Night Signal');
     });
 });

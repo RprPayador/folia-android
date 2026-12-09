@@ -24,7 +24,9 @@ import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
+import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SourceCredentialStatus
+import top.izuna.foliamajor.android.source.SourceExternalAppRegistry
 import top.izuna.foliamajor.android.source.SourceProxyRequest
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.io.File
@@ -43,6 +45,7 @@ class FoliaAndroidPlugin : Plugin() {
     companion object {
         const val MEDIA_ACTION_BROWSER_EVENT = "folia-android-media-action"
         const val BACKGROUND_BROWSER_EVENT = "folia-android-background"
+        const val SOURCE_AUTH_CHANGED_BROWSER_EVENT = "folia-android-source-auth-changed"
 
         @Volatile
         var activeInstance: FoliaAndroidPlugin? = null
@@ -66,6 +69,14 @@ class FoliaAndroidPlugin : Plugin() {
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$BACKGROUND_BROWSER_EVENT',{detail:$detail}));})();"
         }
+
+        internal fun buildSourceAuthChangedDispatchScript(sourceId: String, authenticated: Boolean): String {
+            val detail = JSONObject().apply {
+                put("sourceId", sourceId)
+                put("authenticated", authenticated)
+            }
+            return "(function(){window.dispatchEvent(new CustomEvent('$SOURCE_AUTH_CHANGED_BROWSER_EVENT',{detail:$detail}));})();"
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -88,6 +99,9 @@ class FoliaAndroidPlugin : Plugin() {
         activeInstance = this
         MediaPlaybackService.actionListener = { action, positionMs ->
             dispatchMediaAction(action, positionMs)
+        }
+        (activity as? MainActivity)?.consumePendingVerificationLink()?.let { pending ->
+            handleIncomingVerificationLink(pending)
         }
     }
 
@@ -679,10 +693,14 @@ class FoliaAndroidPlugin : Plugin() {
     @PluginMethod
     fun openSourceWebLogin(call: PluginCall) {
         val sourceId = call.getString("sourceId")?.trim().orEmpty()
+        val rawInitialUrl = call.getString("initialUrl")?.trim()
         val policy = sourceHttpProxy.registry.get(sourceId)
         if (policy == null) {
             call.reject("Unsupported source id")
             return
+        }
+        val safeInitialUrl = rawInitialUrl?.takeIf {
+            SourceWebViewLoginDialog.isVerificationUrlForSource(sourceId, it, sourceHttpProxy.registry)
         }
         val act = activity
         if (act == null || act.isFinishing) {
@@ -694,6 +712,8 @@ class FoliaAndroidPlugin : Plugin() {
                 activity = act,
                 policy = policy,
                 secretStore = sourceSecretStore,
+                initialUrl = safeInitialUrl,
+                clearExistingCookies = safeInitialUrl == null,
             ) { authenticated, cancelled ->
                 val status = sourceSecretStore.getStatus(sourceId)
                 val payload = buildSourceAuthStatusPayload(status).apply {
@@ -706,6 +726,117 @@ class FoliaAndroidPlugin : Plugin() {
                 call.resolve(payload)
             }
             loginDialog.show()
+        }
+    }
+
+    /** Routes a verification link shared to Folia via Android ACTION_SEND into the active or fresh login dialog. */
+    fun handleIncomingVerificationLink(link: DetectedVerificationLink) {
+        val act = activity
+        if (act == null || act.isFinishing) return
+        val policy = sourceHttpProxy.registry.get(link.sourceId) ?: return
+        act.runOnUiThread {
+            val current = SourceWebViewLoginDialog.activeDialog
+            if (current != null && current.sourceId == link.sourceId) {
+                current.loadVerificationUrl(link.url)
+                return@runOnUiThread
+            }
+            val loginDialog = SourceWebViewLoginDialog(
+                activity = act,
+                policy = policy,
+                secretStore = sourceSecretStore,
+                initialUrl = link.url,
+                clearExistingCookies = false,
+            ) { authenticated, _ ->
+                if (authenticated) {
+                    emitSourceAuthChanged(link.sourceId, true)
+                }
+            }
+            loginDialog.show()
+        }
+    }
+
+    private fun emitSourceAuthChanged(sourceId: String, authenticated: Boolean) {
+        val payload = JSObject().apply {
+            put("sourceId", sourceId)
+            put("authenticated", authenticated)
+        }
+        val script = buildSourceAuthChangedDispatchScript(sourceId, authenticated)
+        val deliver = Runnable {
+            try {
+                bridge?.webView?.evaluateJavascript(script, null)
+            } catch (_: Exception) {
+                // Fall through to Capacitor listener channel.
+            }
+            try {
+                notifyListeners("sourceAuthChanged", payload, false)
+            } catch (_: Exception) {
+                // Ignore if bridge is tearing down.
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            deliver.run()
+        } else {
+            mainHandler.post(deliver)
+        }
+    }
+
+    private fun isPackageInstalled(packageName: String): Boolean {
+        return try {
+            val pm = context.packageManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, 0)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @PluginMethod
+    fun getSourceExternalApps(call: PluginCall) {
+        val result = JSObject()
+        for (entry in SourceExternalAppRegistry.all()) {
+            val info = JSObject().apply {
+                put("sourceId", entry.sourceId)
+                put("packageName", entry.packageName)
+                put("loginUrl", entry.loginUrl)
+                put("installed", isPackageInstalled(entry.packageName))
+            }
+            result.put(entry.sourceId, info)
+        }
+        call.resolve(result)
+    }
+
+    @PluginMethod
+    fun openOfficialSourceApp(call: PluginCall) {
+        val sourceId = call.getString("sourceId")?.trim().orEmpty()
+        val entry = SourceExternalAppRegistry.get(sourceId)
+        if (entry == null) {
+            call.reject("Unsupported source id")
+            return
+        }
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(entry.packageName)
+        if (launchIntent == null) {
+            call.resolve(JSObject().apply {
+                put("launched", false)
+                put("installed", false)
+                put("packageName", entry.packageName)
+            })
+            return
+        }
+        try {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
+            call.resolve(JSObject().apply {
+                put("launched", true)
+                put("installed", true)
+                put("packageName", entry.packageName)
+            })
+        } catch (err: Exception) {
+            call.reject("Failed to open official source app", err)
         }
     }
 }

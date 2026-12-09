@@ -170,8 +170,35 @@ html[data-android-app='true'] .lattice-poster:not(.is-expanded) {
     overflow: clip;
 }
 
-html[data-android-app='true'] .lattice-poster-copy strong[data-title-settled] {
-    overflow: visible;
+/* Keep 3-line Lattice poster titles strictly bounded on Android without negative-margin/padding
+   bottom bleed that reveals a half-clipped 4th line or collapses spacing above the artist name. */
+html[data-android-app='true'] .lattice-poster:not(.lattice-radio-face) .lattice-poster-copy:not(.lattice-lyric-metadata) {
+    gap: 7px;
+}
+
+html[data-android-app='true'] .lattice-poster:not(.lattice-radio-face) .lattice-poster-copy:not(.lattice-lyric-metadata) strong,
+html[data-android-app='true'] .lattice-poster:not(.lattice-radio-face) .lattice-poster-copy:not(.lattice-lyric-metadata) strong[data-title-settled] {
+    margin-block: 0;
+    padding-block: 0;
+    line-height: 1.12;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.lattice-radio-face) .lattice-poster-copy:not(.lattice-lyric-metadata) {
+    gap: 10px;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.lattice-radio-face) .lattice-poster-copy:not(.lattice-lyric-metadata) strong,
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.lattice-radio-face) .lattice-poster-copy:not(.lattice-lyric-metadata) strong[data-title-settled] {
+    line-height: 1.08;
+}
+
+html[data-android-app='true'] .lattice-poster.is-expanded:not(.lattice-radio-face) .lattice-poster-copy:not(.lattice-lyric-metadata) small {
+    margin-top: 4px;
+    line-height: 1.3;
 }
 
 html[data-android-app='true'] .lattice-poster-tint {
@@ -540,6 +567,11 @@ html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .l
     html[data-android-app='true'] .lattice-poster.is-expanded .lattice-poster-copy {
         bottom: 136px;
     }
+
+    /* Keep expanded Lattice lyrics clear of the enlarged 60px tablet playback controls and bottom scrubber. */
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.lattice-radio-face) .lattice-lyrics {
+        bottom: 156px;
+    }
 }
 
 @media (max-width: 640px) {
@@ -577,6 +609,10 @@ html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .l
 
     html[data-android-app='true'] .lattice-poster.is-expanded .lattice-poster-copy {
         bottom: 124px;
+    }
+
+    html[data-android-app='true'] .lattice-poster.is-expanded:not(.lattice-radio-face) .lattice-lyrics {
+        bottom: 176px;
     }
 }
 

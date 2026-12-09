@@ -19,6 +19,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -95,6 +96,12 @@ class MediaPlaybackService : Service() {
          */
         const val LOCK_RELEASE_GRACE_MS = 15_000L
 
+        /**
+         * Keep the foreground notification marked ongoing briefly across next/previous track
+         * handoffs so Android / OneUI never demotes the media service before the next track starts.
+         */
+        const val TRANSITION_ONGOING_GRACE_MS = 6_000L
+
         const val SUPPORTED_PLAYBACK_ACTIONS: Long =
             PlaybackStateCompat.ACTION_PLAY or
                 PlaybackStateCompat.ACTION_PAUSE or
@@ -116,7 +123,16 @@ class MediaPlaybackService : Service() {
         @Volatile
         internal var activeInstance: MediaPlaybackService? = null
 
-        private val ALLOWED_ARTWORK_HOSTS = listOf(".music.126.net", ".126.net", ".163.com")
+        private val ALLOWED_ARTWORK_HOSTS = listOf(
+            ".music.126.net",
+            ".126.net",
+            ".163.com",
+            ".bcbits.com",
+            ".sndcdn.com",
+        )
+
+        private const val ARTWORK_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
         fun isAllowedArtworkUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
@@ -128,6 +144,17 @@ class MediaPlaybackService : Service() {
             } catch (_: Exception) {
                 false
             }
+        }
+
+        private fun resolveArtworkReferer(url: String): String? = try {
+            val host = URI(url).host?.lowercase().orEmpty()
+            when {
+                host.endsWith(".bcbits.com") -> "https://bandcamp.com/"
+                host.endsWith(".sndcdn.com") -> "https://soundcloud.com/"
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
         }
 
         fun resolveControlActionFromIntentAction(intentAction: String?): String? = when (intentAction) {
@@ -161,6 +188,12 @@ class MediaPlaybackService : Service() {
             nextKey: MediaNotificationVisualKey,
             force: Boolean = false,
         ): Boolean = force || !isForeground || previousKey != nextKey
+
+        fun resolveEffectiveOngoing(
+            isPlaying: Boolean,
+            nowElapsedMs: Long,
+            transitionGraceUntilMs: Long,
+        ): Boolean = isPlaying || nowElapsedMs < transitionGraceUntilMs
 
         /**
          * Applies a media state update directly to the running in-process service when alive
@@ -243,6 +276,8 @@ class MediaPlaybackService : Service() {
     private var positionMs: Long = 0L
     @Volatile
     private var isForeground: Boolean = false
+    @Volatile
+    private var transitionGraceUntilMs: Long = 0L
     private var noisyReceiverRegistered: Boolean = false
     private var controlReceiverRegistered: Boolean = false
     private var lastPublishedVisualKey: MediaNotificationVisualKey? = null
@@ -430,6 +465,7 @@ class MediaPlaybackService : Service() {
             "toggle" -> handleControlAction(if (isPlaying) "pause" else "play")
             "play" -> {
                 if (!mediaSession.isActive) mediaSession.isActive = true
+                transitionGraceUntilMs = 0L
                 isPlaying = true
                 syncPlaybackLocks(playing = true)
                 updateMediaSessionState()
@@ -437,6 +473,7 @@ class MediaPlaybackService : Service() {
                 actionListener?.invoke("play", null)
             }
             "pause", "stop" -> {
+                transitionGraceUntilMs = 0L
                 isPlaying = false
                 syncPlaybackLocks(playing = false)
                 updateMediaSessionState()
@@ -445,6 +482,7 @@ class MediaPlaybackService : Service() {
             }
             "next", "previous" -> {
                 if (!mediaSession.isActive) mediaSession.isActive = true
+                transitionGraceUntilMs = SystemClock.elapsedRealtime() + TRANSITION_ONGOING_GRACE_MS
                 holdLocksForTransition()
                 actionListener?.invoke(rawAction, null)
             }
@@ -587,8 +625,14 @@ class MediaPlaybackService : Service() {
     private fun fetchArtworkAsync(url: String) {
         artworkExecutor.execute {
             try {
-                val req = Request.Builder().url(url).build()
-                artworkClient.newCall(req).execute().use { res ->
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", ARTWORK_USER_AGENT)
+                    .header("Accept", "image/*,*/*;q=0.8")
+                resolveArtworkReferer(url)?.let { referer ->
+                    reqBuilder.header("Referer", referer)
+                }
+                artworkClient.newCall(reqBuilder.build()).execute().use { res ->
                     if (!res.isSuccessful) return@execute
                     val body = res.body ?: return@execute
                     val contentLength = body.contentLength()
@@ -718,7 +762,7 @@ class MediaPlaybackService : Service() {
             .setDeleteIntent(clearIntent)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
-            .setOngoing(isPlaying)
+            .setOngoing(resolveEffectiveOngoing(isPlaying, SystemClock.elapsedRealtime(), transitionGraceUntilMs))
             .addAction(android.R.drawable.ic_media_previous, "Previous", prevIntent)
             .addAction(playPauseIcon, playPauseLabel, playPauseIntent)
             .addAction(android.R.drawable.ic_media_next, "Next", nextIntent)
@@ -763,6 +807,7 @@ class MediaPlaybackService : Service() {
     }
 
     private fun stopForegroundAndRelease() {
+        transitionGraceUntilMs = 0L
         isPlaying = false
         lastPublishedVisualKey = null
         lastMetadataSignature = null

@@ -4,10 +4,11 @@ import { isAndroidApp, isCapacitorNativeAndroid } from '../utils/androidRuntime'
 // Clean hls.js audio playback adapter with strict per-deck lifecycle cleanup and Android native proxy fallback.
 
 export const HLS_DECK_SRC_ATTR = 'data-folia-hls-src';
+export const PROXY_DECK_SRC_ATTR = 'data-folia-proxy-src';
 export const ANDROID_SOURCE_MEDIA_PROXY_PATH = '/__folia_source_media';
 
-const HLS_PROXY_HOST_SUFFIXES = ['.sndcdn.com', '.soundcloud.com', '.bcbits.com'];
-const HLS_PROXY_EXACT_HOSTS = new Set(['soundcloud.com']);
+const HLS_PROXY_HOST_SUFFIXES = ['.sndcdn.com', '.soundcloud.com', '.soundcloud.cloud', '.bcbits.com', '.bandcamp.com'];
+const HLS_PROXY_EXACT_HOSTS = new Set(['soundcloud.com', 'bandcamp.com']);
 
 export interface HlsPlaybackCallbacks {
     onManifestParsed?: () => void;
@@ -99,7 +100,7 @@ export const stripHlsMarkerFragment = (url: string): string => {
 };
 
 /** Returns true when `url` is an HTTPS streaming CDN URL allowed through Android's same-origin media proxy. */
-export const shouldProxyHlsMediaUrl = (rawUrl: string): boolean => {
+export const shouldProxyAndroidMediaUrl = (rawUrl: string): boolean => {
     try {
         const parsed = new URL(rawUrl);
         if (parsed.protocol !== 'https:') return false;
@@ -110,24 +111,45 @@ export const shouldProxyHlsMediaUrl = (rawUrl: string): boolean => {
     }
 };
 
-/** Rewrites an HTTPS streaming manifest or segment URL onto Android's same-origin CORS-safe media proxy. */
+/** Alias preserved for HLS callers checking whether a manifest/segment URL can route through Android's media proxy. */
+export const shouldProxyHlsMediaUrl = shouldProxyAndroidMediaUrl;
+
+/** Rewrites an HTTPS streaming manifest, segment, or progressive audio URL onto Android's same-origin CORS-safe media proxy. */
 export const buildAndroidSourceMediaProxyUrl = (rawUrl: string): string => (
     `${ANDROID_SOURCE_MEDIA_PROXY_PATH}?url=${encodeURIComponent(rawUrl)}`
 );
 
-/** Returns the logical source URL bound to a deck element (HLS logical URL if active, else native src). */
+/**
+ * Rewrites progressive (non-HLS) whitelisted streaming audio URLs (such as Bandcamp t4.bcbits.com MP3
+ * and SoundCloud progressive MP3) through Android's same-origin streaming media proxy on native APK
+ * so `<audio crossOrigin="anonymous">` never fails CORS / Range / redirect checks.
+ */
+export const resolveAndroidProgressiveAudioSrc = (
+    rawUrl: string,
+    nativeAndroid: boolean = isCapacitorNativeAndroid(),
+): string => {
+    if (!nativeAndroid || !rawUrl) return rawUrl;
+    if (rawUrl.startsWith(ANDROID_SOURCE_MEDIA_PROXY_PATH) || isHlsAudioUrl(rawUrl)) return rawUrl;
+    return shouldProxyAndroidMediaUrl(rawUrl) ? buildAndroidSourceMediaProxyUrl(rawUrl) : rawUrl;
+};
+
+/** Returns the logical source URL bound to a deck element (HLS/proxied logical URL if active, else native src). */
 export const getEffectiveDeckSource = (
     element: { getAttribute?: (name: string) => string | null; currentSrc?: string | null } | null | undefined,
 ): string | null => {
     if (!element) return null;
-    const hlsSrc = typeof element.getAttribute === 'function' ? element.getAttribute(HLS_DECK_SRC_ATTR) : null;
-    if (hlsSrc && hlsSrc.trim().length > 0) return hlsSrc;
-    const attrSrc = typeof element.getAttribute === 'function' ? element.getAttribute('src') : null;
-    if (attrSrc && attrSrc.trim().length > 0) return attrSrc;
+    if (typeof element.getAttribute === 'function') {
+        const hlsSrc = element.getAttribute(HLS_DECK_SRC_ATTR);
+        if (hlsSrc && hlsSrc.trim().length > 0) return hlsSrc;
+        const proxySrc = element.getAttribute(PROXY_DECK_SRC_ATTR);
+        if (proxySrc && proxySrc.trim().length > 0) return proxySrc;
+        const attrSrc = element.getAttribute('src');
+        if (attrSrc && attrSrc.trim().length > 0) return attrSrc;
+    }
     return typeof element.currentSrc === 'string' && element.currentSrc.trim().length > 0 ? element.currentSrc : null;
 };
 
-/** Compares an `<audio>` deck against the expected logical `audioSrc`, supporting MSE `blob:` HLS bindings. */
+/** Compares an `<audio>` deck against the expected logical `audioSrc`, supporting MSE `blob:` HLS and Android proxy bindings. */
 export const deckMatchesAudioSrc = (
     element: { getAttribute?: (name: string) => string | null; currentSrc?: string | null } | null | undefined,
     expectedSrc: string | null | undefined,
@@ -136,7 +158,13 @@ export const deckMatchesAudioSrc = (
     if (typeof element.getAttribute === 'function') {
         const hlsSrc = element.getAttribute(HLS_DECK_SRC_ATTR);
         if (hlsSrc) return hlsSrc === expectedSrc;
-        if (element.getAttribute('src') === expectedSrc) return true;
+        const proxySrc = element.getAttribute(PROXY_DECK_SRC_ATTR);
+        if (proxySrc) return proxySrc === expectedSrc;
+        const attrSrc = element.getAttribute('src');
+        if (attrSrc === expectedSrc) return true;
+        if (attrSrc && shouldProxyAndroidMediaUrl(expectedSrc) && attrSrc === buildAndroidSourceMediaProxyUrl(expectedSrc)) {
+            return true;
+        }
     }
     return element.currentSrc === expectedSrc;
 };

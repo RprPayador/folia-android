@@ -1,5 +1,7 @@
 import { extractRepresentativeColorsFromPixels } from './colorPalette';
+import { isCoverFetchedThroughProxy } from './coverUrl';
 import { oklabDistance, oklabToSrgb, srgbToOklab, type Oklab } from './oklab';
+import { lyricProxyWebUrl } from '../services/lyricProxy';
 
 // src/utils/colorExtractor.ts
 // Reads a cover's pixels and turns them into colours: identity colours for theme building
@@ -51,11 +53,26 @@ const setCachedPalette = (cache: Map<string, string[]>, key: string, colors: str
 };
 
 /**
+ * Rewrites no-CORS cover hosts (such as Bandcamp `*.bcbits.com` and SoundCloud `*.sndcdn.com`)
+ * through the same-origin `/api/lyric-proxy` endpoint on web/Android builds so `<img crossOrigin>`
+ * Canvas pixel reads and color extraction succeed without CORS failures.
+ */
+export const resolveCorsSafeImageUrl = (imageUrl: string): string => {
+    const trimmed = imageUrl.trim();
+    if (!trimmed) return trimmed;
+    if (typeof window !== 'undefined' && window.electron) return trimmed;
+    if (!isCoverFetchedThroughProxy(trimmed)) return trimmed;
+    const httpsTarget = trimmed.replace(/^http:\/\//i, 'https://');
+    return lyricProxyWebUrl(httpsTarget);
+};
+
+/**
  * 把图片缩到 50×50 读出像素（crossOrigin 匿名请求）。图片加载失败、没有 CORS 头、画布被污染（读像素抛
  * SecurityError）时都返回 null。silent：失败时不打 warn（墙上一批头像取色时用，失败只是回退）。
  */
 export const loadImagePixels = (imageUrl: string, { silent = false }: { silent?: boolean } = {}): Promise<Uint8ClampedArray | null> => {
-    const inFlight = pendingPixelReads.get(imageUrl);
+    const requestUrl = resolveCorsSafeImageUrl(imageUrl);
+    const inFlight = pendingPixelReads.get(requestUrl);
     if (inFlight) return inFlight;
 
     const task = new Promise<Uint8ClampedArray | null>(resolve => {
@@ -90,12 +107,12 @@ export const loadImagePixels = (imageUrl: string, { silent = false }: { silent?:
             if (!silent) console.warn('Failed to load image for color extraction', e);
             resolve(null);
         };
-        img.src = imageUrl;
+        img.src = requestUrl;
     }).finally(() => {
-        pendingPixelReads.delete(imageUrl);
+        pendingPixelReads.delete(requestUrl);
     });
 
-    pendingPixelReads.set(imageUrl, task);
+    pendingPixelReads.set(requestUrl, task);
     return task;
 };
 

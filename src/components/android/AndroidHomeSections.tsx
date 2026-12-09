@@ -235,7 +235,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                             {formatStreamingSectionHeading(section.providerLabel, section.title)}
                                         </h2>
                                     </div>
-                                    {section.items.length > 0 && (
+                                    {!section.needsSignIn && section.items.length > 0 && (
                                         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${theme.isDaylight ? 'bg-black/6 text-zinc-600' : 'bg-white/8 text-zinc-300'}`}>
                                             {section.items.length}
                                         </span>

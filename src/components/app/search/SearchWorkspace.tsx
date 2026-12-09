@@ -87,6 +87,8 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         scrollTop,
         setSearchQuery,
         setSearchScrollTop,
+        selectSearchSource,
+        selectSearchKind,
     } = useSearchNavigationStore(useShallow(state => ({
         searchQuery: state.searchQuery,
         submittedQuery: state.submittedQuery,
@@ -103,6 +105,8 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         scrollTop: state.scrollTop,
         setSearchQuery: state.setSearchQuery,
         setSearchScrollTop: state.setSearchScrollTop,
+        selectSearchSource: state.selectSearchSource,
+        selectSearchKind: state.selectSearchKind,
     })));
     const results = useMemo(() => {
         const raw = searchResults || [];
@@ -180,6 +184,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                     <header className="mx-auto flex w-full max-w-5xl shrink-0 flex-col gap-5">
                         <div className="flex items-center gap-4">
                             <form
+                                action="#"
                                 className="search-field flex-1"
                                 onSubmit={(event) => {
                                     event.preventDefault();
@@ -193,6 +198,12 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                                     data-testid="search-input"
                                     value={searchQuery}
                                     onChange={event => setSearchQuery(event.target.value)}
+                                    onKeyDown={(event) => {
+                                        if ((event.key === 'Enter' || event.key === 'Search') && !event.nativeEvent.isComposing) {
+                                            event.preventDefault();
+                                            onSubmitSearch();
+                                        }
+                                    }}
                                     placeholder={t(PLACEHOLDER_KEYS[searchKind])}
                                     autoFocus
                                 />
@@ -225,8 +236,18 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                             source={searchSourceTab}
                             kinds={kinds}
                             kind={searchKind}
-                            onSelectSource={source => onSubmitSearch(source)}
-                            onSelectKind={kind => onSubmitSearch(searchSourceTab, kind)}
+                            onSelectSource={(source) => {
+                                const decision = selectSearchSource(source);
+                                if (decision.shouldSearch) {
+                                    onSubmitSearch(decision.sourceTab, decision.kind);
+                                }
+                            }}
+                            onSelectKind={(kind) => {
+                                const decision = selectSearchKind(kind);
+                                if (decision.shouldSearch) {
+                                    onSubmitSearch(decision.sourceTab, decision.kind);
+                                }
+                            }}
                         />
 
                         <div className="search-meta">

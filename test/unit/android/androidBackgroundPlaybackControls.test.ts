@@ -8,7 +8,11 @@ import { useAndroidNativeBridge } from '@/hooks/useAndroidNativeBridge';
 import { useMediaSessionBridge } from '@/hooks/useMediaSessionBridge';
 import { usePlaybackAudioBridge } from '@/components/app/playback/bridges/usePlaybackAudioBridge';
 import { usePlaybackTransportController } from '@/components/app/playback/bridges/usePlaybackTransportController';
-import { playbackFade, registerPlaybackFadeGraph } from '@/services/playbackFade';
+import {
+    noteExplicitPauseIntent,
+    playbackFade,
+    registerPlaybackFadeGraph,
+} from '@/services/playbackFade';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
 import { useStatusMessageStore } from '@/stores/useStatusMessageStore';
 import { PlayerState, type SongResult } from '@/types';
@@ -76,6 +80,7 @@ beforeEach(() => {
         currentSong: sampleSong,
         audioSrc: 'https://cdn.example/song.mp3',
         playerState: PlayerState.PLAYING,
+        isLoadingToPlay: false,
         playbackRoute: 'web',
         duration: 226,
         replayGainMode: 'off',
@@ -320,6 +325,46 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
             isPlaying: true,
         }));
     });
+
+    it('keeps native MediaPlaybackService isPlaying true while isLoadingToPlay bridges a track transition', async () => {
+        const { plugin } = installNativePlugin();
+        const timeSignal = motionValue(0);
+        usePlaybackStore.setState({
+            playerState: PlayerState.IDLE,
+            isLoadingToPlay: true,
+        });
+
+        function Probe() {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: PlayerState.IDLE,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+            await Promise.resolve();
+        });
+
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            isPlaying: true,
+        }));
+    });
 });
 
 describe('useMediaSessionBridge native Android coexistence', () => {
@@ -498,5 +543,83 @@ describe('Android background audio transport and autoplay continuity', () => {
         expect(deck.play).toHaveBeenCalledTimes(1);
         expect(resume).toHaveBeenCalled();
         expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+    });
+
+    it('starts hidden Android background track transition without waiting for lyrics and recovers one unexpected non-user pause', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        (window as unknown as { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+        };
+        setDocumentVisibility('hidden');
+        noteExplicitPauseIntent(0);
+
+        const listeners = new Map<string, Set<() => void>>();
+        const deck = {
+            paused: true,
+            ended: false,
+            readyState: 3,
+            networkState: 1,
+            currentTime: 1.4,
+            error: null,
+            currentSrc: 'https://cdn.example/next2.mp3',
+            getAttribute: (name: string) => (name === 'src' ? 'https://cdn.example/next2.mp3' : null),
+            play: vi.fn(async () => { deck.paused = false; }),
+            pause: vi.fn(() => { deck.paused = true; }),
+            load: vi.fn(),
+            addEventListener: (event: string, fn: () => void) => {
+                if (!listeners.has(event)) listeners.set(event, new Set());
+                listeners.get(event)!.add(fn);
+            },
+            removeEventListener: (event: string, fn: () => void) => {
+                listeners.get(event)?.delete(fn);
+            },
+        };
+        usePlaybackStore.setState({
+            currentSong: sampleSong,
+            audioSrc: 'https://cdn.example/next2.mp3',
+            playerState: PlayerState.IDLE,
+            isLoadingToPlay: true,
+        });
+        const shouldAutoPlayRef = { current: true };
+
+        function Probe() {
+            usePlaybackAudioBridge({
+                audioRef: { current: deck as unknown as HTMLAudioElement },
+                localSongs: [],
+                isLyricsLoading: true,
+                shouldAutoPlayRef,
+                audioContextRef: { current: null },
+                analyserRef: { current: null },
+                gainNodeRef: { current: null },
+                connectDecks: () => true,
+                getActiveChain: () => null,
+                suppressAutoplayRef: { current: false },
+                isAutoplayHeld: false,
+                syncOutputGain: vi.fn(),
+                getTargetPlaybackVolume: () => 1,
+                getCoverUrl: () => null,
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+            await Promise.resolve();
+        });
+
+        // Started immediately even though isLyricsLoading was true while hidden on Android.
+        expect(deck.play).toHaveBeenCalledTimes(1);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+
+        // Simulate OneUI/WebView firing an unexpected non-user pause 1.4s into the new track.
+        await act(async () => {
+            deck.paused = true;
+            for (const fn of Array.from(listeners.get('pause') ?? [])) fn();
+            await Promise.resolve();
+        });
+        expect(deck.play).toHaveBeenCalledTimes(2);
+        expect(deck.paused).toBe(false);
     });
 });

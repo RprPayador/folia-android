@@ -1,11 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eye, EyeOff, Globe, KeyRound, Loader2, X } from 'lucide-react';
+import {
+    ClipboardPaste,
+    ExternalLink,
+    Eye,
+    EyeOff,
+    Globe,
+    KeyRound,
+    Link2,
+    Loader2,
+    X,
+} from 'lucide-react';
 import type { LibraryAccountController } from '../../library/core/account/account.contract';
 import type { OnlineProviderId } from '../../types/onlineMusic';
 import { omni } from '../../services/onlineMusic/omni';
+import { setStatusMessage } from '../../stores/useStatusMessageStore';
+import {
+    extractSourceVerificationUrl,
+    getExternalSourceLoginUrl,
+    openExternalSourceLogin,
+    recognizeClipboardAuthText,
+    supportsSourceVerificationLink,
+} from './androidSourceAuthHelpers';
 
-// Masked single-device Cookie sign-in dialog for Android; validates via account.submitFormLogin without logging secrets.
+// Unified Android sign-in dialog: in-app WebView login, external browser open,
+// email verification link / clipboard recognition, and masked manual Cookie fallback without logging secrets.
 
 interface AndroidCookieLoginDialogProps {
     isOpen: boolean;
@@ -13,7 +32,7 @@ interface AndroidCookieLoginDialogProps {
     account: LibraryAccountController;
     isDaylight: boolean;
     onClose: () => void;
-    onTriggerWebLogin?: (providerId: OnlineProviderId) => Promise<void> | void;
+    onTriggerWebLogin?: (providerId: OnlineProviderId, initialUrl?: string) => Promise<void> | void;
     isWebLoginBusy?: boolean;
 }
 
@@ -28,9 +47,12 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
 }) => {
     const { t } = useTranslation();
     const [cookieInput, setCookieInput] = useState('');
+    const [verifyLinkInput, setVerifyLinkInput] = useState('');
     const [showMasked, setShowMasked] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [hasError, setHasError] = useState(false);
+    const [verifyLinkError, setVerifyLinkError] = useState(false);
+    const [clipboardFeedback, setClipboardFeedback] = useState<string | null>(null);
     const mountedRef = useRef(true);
 
     useEffect(() => {
@@ -43,11 +65,14 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     useEffect(() => {
         if (!isOpen) {
             setCookieInput('');
+            setVerifyLinkInput('');
             setShowMasked(false);
             setIsSubmitting(false);
             setHasError(false);
+            setVerifyLinkError(false);
+            setClipboardFeedback(null);
         }
-    }, [isOpen]);
+    }, [isOpen, providerId]);
 
     if (!isOpen) return null;
 
@@ -60,6 +85,8 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
             return false;
         }
     })();
+    const hasExternalBrowserUrl = Boolean(getExternalSourceLoginUrl(providerId));
+    const supportsVerifyLink = supportsWebLogin && supportsSourceVerificationLink(providerId);
     const cookieField = loginForm?.fields.find(field => field.key === 'cookie') ?? loginForm?.fields[0];
     const dialogTitle = supportsWebLogin
         ? t('android.cookieDialog.webLoginTitle', {
@@ -76,6 +103,65 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     const inputPlaceholder = cookieField?.placeholderKey
         ? t(cookieField.placeholderKey, { defaultValue: t('android.cookieDialog.placeholder') })
         : t('android.cookieDialog.placeholder');
+
+    const parsedVerifyUrl = supportsVerifyLink
+        ? extractSourceVerificationUrl(verifyLinkInput, providerId)
+        : null;
+
+    const handleOpenExternalBrowser = async () => {
+        try {
+            const opened = await openExternalSourceLogin(providerId);
+            if (!opened) {
+                setStatusMessage({
+                    type: 'error',
+                    text: t('android.cookieDialog.externalBrowserFailed', { provider: providerLabel }),
+                });
+            }
+        } catch (error) {
+            console.warn('[AndroidCookieLogin] Failed to open external browser login', error);
+            setStatusMessage({
+                type: 'error',
+                text: t('android.cookieDialog.externalBrowserFailed', { provider: providerLabel }),
+            });
+        }
+    };
+
+    const handleRecognizeClipboard = async () => {
+        setClipboardFeedback(null);
+        setVerifyLinkError(false);
+        setHasError(false);
+        try {
+            const text = await navigator.clipboard?.readText?.();
+            if (!text || !text.trim()) {
+                setClipboardFeedback(t('android.cookieDialog.clipboardEmpty'));
+                return;
+            }
+            const recognized = recognizeClipboardAuthText(text, providerId);
+            if (recognized.kind === 'verification-url') {
+                setVerifyLinkInput(recognized.url);
+                setClipboardFeedback(t('android.cookieDialog.clipboardLinkFound', { provider: providerLabel }));
+                return;
+            }
+            if (recognized.kind === 'cookie') {
+                setCookieInput(recognized.cookie);
+                setClipboardFeedback(t('android.cookieDialog.clipboardCookieFound'));
+                return;
+            }
+            setClipboardFeedback(t('android.cookieDialog.clipboardUnrecognized', { provider: providerLabel }));
+        } catch {
+            setClipboardFeedback(t('android.cookieDialog.clipboardReadDenied'));
+        }
+    };
+
+    const handleOpenVerifyLinkInApp = () => {
+        if (!parsedVerifyUrl) {
+            setVerifyLinkError(true);
+            return;
+        }
+        setVerifyLinkError(false);
+        onClose();
+        void onTriggerWebLogin?.(providerId, parsedVerifyUrl);
+    };
 
     const handleSubmit = async (event: React.SyntheticEvent) => {
         event.preventDefault();
@@ -108,6 +194,9 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     const panelClass = isDaylight
         ? 'bg-white text-zinc-900 border-black/10'
         : 'bg-[#121218] text-[#e4e4e7] border-white/12';
+    const surfaceClass = isDaylight
+        ? 'border-black/10 bg-zinc-50'
+        : 'border-white/10 bg-white/[0.04]';
     const subtleText = isDaylight ? 'text-zinc-600' : 'text-zinc-400';
     const inputClass = isDaylight
         ? 'bg-zinc-100 text-zinc-900 border-zinc-300 focus:border-zinc-900'
@@ -115,25 +204,28 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     const submitClass = isDaylight
         ? 'bg-zinc-900 text-white'
         : 'bg-white text-zinc-950';
+    const secondaryBtnClass = isDaylight
+        ? 'border-black/12 bg-white text-zinc-800 hover:bg-zinc-100'
+        : 'border-white/15 bg-white/[0.06] text-zinc-100 hover:bg-white/[0.12]';
 
     return (
         <div
             data-testid="android-cookie-login-dialog"
             data-provider-id={providerId}
-            className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 px-4"
+            className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 px-4 py-6"
             role="dialog"
             aria-modal="true"
             aria-label={dialogTitle}
             onClick={onClose}
         >
             <div
-                className={`w-full max-w-md rounded-3xl border p-6 shadow-2xl ${panelClass}`}
+                className={`max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border p-5 shadow-2xl sm:p-6 ${panelClass}`}
                 onClick={event => event.stopPropagation()}
             >
                 <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                        <span className={`flex h-11 w-11 items-center justify-center rounded-2xl ${isDaylight ? 'bg-zinc-900/8 text-zinc-900' : 'bg-white/10 text-white'}`}>
-                            <KeyRound size={20} />
+                        <span className={`flex h-10 w-10 items-center justify-center rounded-2xl ${isDaylight ? 'bg-zinc-900/8 text-zinc-900' : 'bg-white/10 text-white'}`}>
+                            <KeyRound size={19} />
                         </span>
                         <h2 className="text-lg font-semibold tracking-tight">{dialogTitle}</h2>
                     </div>
@@ -150,7 +242,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                 {supportsWebLogin && (
                     <div
                         data-testid="android-dialog-weblogin-section"
-                        className={`mt-4 rounded-2xl border p-3.5 ${isDaylight ? 'border-black/10 bg-zinc-50' : 'border-white/10 bg-white/[0.04]'}`}
+                        className={`mt-4 rounded-2xl border p-3.5 ${surfaceClass}`}
                     >
                         <p className={`text-xs leading-relaxed ${subtleText}`}>
                             {t('android.cookieDialog.webLoginNote', { provider: providerLabel })}
@@ -168,6 +260,94 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                             {isWebLoginBusy ? <Loader2 size={16} className="animate-spin" /> : <Globe size={16} />}
                             <span>{t('android.cookieDialog.webLoginAction', { provider: providerLabel })}</span>
                         </button>
+
+                        {hasExternalBrowserUrl && (
+                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                                <button
+                                    type="button"
+                                    data-testid={`android-dialog-external-browser-btn-${providerId}`}
+                                    onClick={() => { void handleOpenExternalBrowser(); }}
+                                    className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${secondaryBtnClass}`}
+                                >
+                                    <ExternalLink size={14} />
+                                    <span>{t('android.cookieDialog.openExternalBrowser')}</span>
+                                </button>
+                            </div>
+                        )}
+
+                        {hasExternalBrowserUrl && (
+                            <p
+                                data-testid="android-dialog-sandbox-note"
+                                className={`mt-2.5 text-[11px] leading-relaxed ${subtleText}`}
+                            >
+                                {t('android.cookieDialog.externalSandboxNote', { provider: providerLabel })}
+                            </p>
+                        )}
+                    </div>
+                )}
+
+                {supportsVerifyLink && (
+                    <div
+                        data-testid="android-dialog-verify-link-section"
+                        className={`mt-3 rounded-2xl border p-3.5 ${surfaceClass}`}
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                                <Link2 size={14} />
+                                <span>{t('android.cookieDialog.verifyLinkTitle')}</span>
+                            </span>
+                            <button
+                                type="button"
+                                data-testid="android-dialog-clipboard-btn"
+                                onClick={() => { void handleRecognizeClipboard(); }}
+                                className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors ${secondaryBtnClass}`}
+                            >
+                                <ClipboardPaste size={12} />
+                                <span>{t('android.cookieDialog.recognizeClipboard')}</span>
+                            </button>
+                        </div>
+                        <p className={`mt-1 text-[11px] leading-relaxed ${subtleText}`}>
+                            {t('android.cookieDialog.verifyLinkHint', { provider: providerLabel })}
+                        </p>
+                        <div className="mt-2.5 flex items-center gap-2">
+                            <input
+                                type="url"
+                                value={verifyLinkInput}
+                                onChange={event => {
+                                    setVerifyLinkInput(event.target.value);
+                                    if (verifyLinkError) setVerifyLinkError(false);
+                                }}
+                                placeholder={t('android.cookieDialog.verifyLinkPlaceholder', { provider: providerLabel })}
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                spellCheck={false}
+                                data-testid="android-dialog-verify-link-input"
+                                className={`min-h-[40px] min-w-0 flex-1 rounded-xl border px-3 text-xs outline-none transition-colors ${inputClass}`}
+                            />
+                            <button
+                                type="button"
+                                disabled={!verifyLinkInput.trim() || isWebLoginBusy || isSubmitting}
+                                data-testid={`android-dialog-open-verify-link-${providerId}`}
+                                onClick={handleOpenVerifyLinkInApp}
+                                className={`min-h-[40px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-opacity disabled:opacity-40 ${submitClass}`}
+                            >
+                                {t('android.cookieDialog.openVerifyLinkAction')}
+                            </button>
+                        </div>
+                        {verifyLinkError && (
+                            <p className="mt-1.5 text-[11px] font-medium text-amber-400">
+                                {t('android.cookieDialog.verifyLinkInvalid', { provider: providerLabel })}
+                            </p>
+                        )}
+                        {clipboardFeedback && (
+                            <p
+                                data-testid="android-dialog-clipboard-feedback"
+                                className={`mt-1.5 text-[11px] ${subtleText}`}
+                            >
+                                {clipboardFeedback}
+                            </p>
+                        )}
                     </div>
                 )}
 
@@ -181,11 +361,11 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                     </div>
                 )}
 
-                <p className={`mt-3 text-sm leading-relaxed ${subtleText}`}>
+                <p className={`mt-3 text-xs leading-relaxed sm:text-sm ${subtleText}`}>
                     {dialogDescription}
                 </p>
 
-                <form onSubmit={event => { void handleSubmit(event); }} className="mt-4 space-y-4">
+                <form onSubmit={event => { void handleSubmit(event); }} className="mt-3.5 space-y-3.5">
                     <div className="relative">
                         <input
                             type={showMasked ? 'text' : 'password'}
@@ -200,7 +380,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                             autoCapitalize="off"
                             spellCheck={false}
                             disabled={isSubmitting}
-                            className={`min-h-[48px] w-full rounded-2xl border py-3 pl-4 pr-14 text-sm outline-none transition-colors ${inputClass}`}
+                            className={`min-h-[46px] w-full rounded-2xl border py-2.5 pl-4 pr-14 text-sm outline-none transition-colors ${inputClass}`}
                         />
                         <button
                             type="button"
@@ -213,7 +393,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                     </div>
 
                     {hasError && (
-                        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/12 px-3.5 py-2.5 text-sm font-medium text-amber-300">
+                        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/12 px-3.5 py-2.5 text-xs font-medium text-amber-300 sm:text-sm">
                             {t('android.cookieDialog.invalid')}
                         </div>
                     )}

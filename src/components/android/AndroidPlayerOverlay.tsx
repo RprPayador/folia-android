@@ -10,6 +10,7 @@ import {
     Heart,
     LayoutGrid,
     ListMusic,
+    ListPlus,
     Maximize2,
     Palette,
     Pause,
@@ -31,9 +32,14 @@ import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
+import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../stores/useAddToPlaylistStore';
 import { useWallChromeIdle } from '../wall/useWallChromeIdle';
 import { schedulePrewarmLatticeLyricsChunk } from '../app/lattice/lyrics/prewarmLatticeLyrics';
-import { resolveAndroidDualLikeState } from './androidLikeState';
+import {
+    resolveAndroidDualLikeState,
+    resolveAndroidQualityPickerState,
+    shouldReplaceCloudLikeWithAddToPlaylist,
+} from './androidLikeState';
 import { useAndroidUiStore } from './androidUiStore';
 import { useAndroidViewport } from './useAndroidViewport';
 import './android.css';
@@ -79,16 +85,6 @@ export interface AndroidPlayerOverlayProps {
     onOpenThemePark?: () => void;
     onOpenAiSettings?: () => void;
 }
-
-// 音质档位的文案用 account.quality*（语言文件里现成的一组，AccountTab 用的也是它，四种语言齐全）。
-// 原来写的 settings.audioQuality* 在语言文件里不存在，屏幕上显示的是键名本身（settings.audioQualityHigh）。
-const QUALITY_OPTIONS: ReadonlyArray<{ id: AudioQualityPreference; labelKey: string }> = [
-    { id: 'standard', labelKey: 'account.qualityStandard' },
-    { id: 'high', labelKey: 'account.qualityExhigh' },
-    { id: 'ultra', labelKey: 'account.qualityUltra' },
-    { id: 'lossless', labelKey: 'account.qualityLossless' },
-    { id: 'hires', labelKey: 'account.qualityHires' },
-];
 
 /** DOM-driven lyric styles that run comfortably at 60fps with minimal GPU/thermal load on mobile devices. */
 const LIGHTWEIGHT_VISUALIZER_MODES = new Set<string>([
@@ -338,6 +334,10 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         () => resolveAndroidDualLikeState(currentSong, isLocalLiked, onlineAccounts),
         [currentSong, isLocalLiked, onlineAccounts],
     );
+    const qualityPicker = useMemo(
+        () => resolveAndroidQualityPickerState(currentSong, audioQuality),
+        [audioQuality, currentSong],
+    );
     const cloudLikeLabel = dualLikes.cloud.providerLabel
         ? t('android.likes.cloudLike', { provider: dualLikes.cloud.providerLabel })
         : t('android.likes.cloudLikeGeneric');
@@ -363,6 +363,13 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             ? t('android.likes.nonOnlineShort')
             : '';
     const localLikeLabel = t('android.likes.localFavorite');
+    const addToPlaylistLabel = t('android.actions.addToPlaylist');
+    const replaceCloudWithPlaylistAction = shouldReplaceCloudLikeWithAddToPlaylist(dualLikes.cloud);
+    const canAddCurrentToPlaylist = Boolean(currentSong && canOpenPlaylistPickerFor(currentSong));
+    const handleAddCurrentToPlaylist = useCallback(() => {
+        if (!currentSong || !canOpenPlaylistPickerFor(currentSong)) return;
+        openAddSongsToPlaylist([currentSong]);
+    }, [currentSong]);
     const handleCloudLikeClick = onToggleCloudLike ?? onToggleLike;
     const handleLocalLikeClick = onToggleLocalLike ?? onToggleLike;
     // Preserve backward compatibility for callers that only supply `isLiked` without dual callbacks.
@@ -477,19 +484,50 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         </button>
     );
 
-    const renderDualLikeRow = (mode: 'phone-portrait' | 'tablet', isActiveSurface: boolean) => (
-        <div
-            data-testid={isActiveSurface ? 'android-dual-like-row' : undefined}
-            className={
-                mode === 'phone-portrait'
-                    ? 'grid w-full grid-cols-2 gap-2'
-                    : 'flex w-full flex-wrap items-center justify-center gap-2'
-            }
+    const renderAddToPlaylistButton = (isActiveSurface: boolean, fullWidth: boolean) => (
+        <button
+            type="button"
+            onClick={handleAddCurrentToPlaylist}
+            disabled={!canAddCurrentToPlaylist}
+            data-testid={isActiveSurface ? 'android-add-to-playlist-btn' : undefined}
+            aria-label={addToPlaylistLabel}
+            title={addToPlaylistLabel}
+            className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 border text-xs font-medium transition-colors ${
+                fullWidth ? 'w-full rounded-xl px-2.5' : 'shrink-0 rounded-full px-3.5'
+            } ${
+                !canAddCurrentToPlaylist
+                    ? 'cursor-not-allowed border-white/8 bg-white/[0.04] text-white/38'
+                    : 'border-white/14 bg-white/[0.09] text-white/90 active:scale-95 active:bg-white/20'
+            }`}
         >
-            {renderCloudLikeButton(isActiveSurface, mode === 'phone-portrait')}
-            {renderLocalLikeButton(isActiveSurface, mode === 'phone-portrait')}
-        </div>
+            <ListPlus size={15} className="shrink-0" />
+            <span className="truncate">{addToPlaylistLabel}</span>
+        </button>
     );
+
+    const renderPrimarySaveButton = (isActiveSurface: boolean, fullWidth: boolean) => {
+        if (replaceCloudWithPlaylistAction) {
+            return canAddCurrentToPlaylist ? renderAddToPlaylistButton(isActiveSurface, fullWidth) : null;
+        }
+        return renderCloudLikeButton(isActiveSurface, fullWidth);
+    };
+
+    const renderDualLikeRow = (mode: 'phone-portrait' | 'tablet', isActiveSurface: boolean) => {
+        const primaryButton = renderPrimarySaveButton(isActiveSurface, mode === 'phone-portrait');
+        return (
+            <div
+                data-testid={isActiveSurface ? 'android-dual-like-row' : undefined}
+                className={
+                    mode === 'phone-portrait'
+                        ? (primaryButton ? 'grid w-full grid-cols-2 gap-2' : 'grid w-full grid-cols-1 gap-2')
+                        : 'flex w-full flex-wrap items-center justify-center gap-2'
+                }
+            >
+                {primaryButton}
+                {renderLocalLikeButton(isActiveSurface, mode === 'phone-portrait')}
+            </div>
+        );
+    };
 
     const renderTransportRow = (
         mode: 'phone-portrait' | 'phone-landscape' | 'tablet',
@@ -636,7 +674,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
                     className="grid w-full grid-flow-col auto-cols-fr gap-1.5"
                 >
-                    {renderCloudLikeButton(isActiveSurface, true)}
+                    {renderPrimarySaveButton(isActiveSurface, true)}
                     {renderLocalLikeButton(isActiveSurface, true)}
                     {onOpenLattice && (
                         <button
@@ -1139,7 +1177,11 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         onClick={event => event.stopPropagation()}
                     >
                         <div className="flex items-center justify-between pb-3">
-                            <h3 className="text-base font-bold sm:text-lg">{t('android.actions.quality')}</h3>
+                            <h3 className="text-base font-bold sm:text-lg">
+                                {qualityPicker.providerLabel
+                                    ? `${t('android.actions.quality')} · ${qualityPicker.providerLabel}`
+                                    : t('android.actions.quality')}
+                            </h3>
                             <button
                                 type="button"
                                 onClick={() => setQualityPickerOpen(false)}
@@ -1149,13 +1191,18 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                 <X size={20} />
                             </button>
                         </div>
-                        <div className="space-y-2.5">
-                            {QUALITY_OPTIONS.map(option => {
-                                const active = option.id === audioQuality;
+                        <div className="space-y-2.5" data-testid="android-quality-options">
+                            {qualityPicker.options.length === 0 ? (
+                                <p className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/70">
+                                    {t('android.likes.nonOnlineShort')}
+                                </p>
+                            ) : qualityPicker.options.map(option => {
+                                const active = option.id === qualityPicker.activeQuality;
                                 return (
                                     <button
                                         key={option.id}
                                         type="button"
+                                        data-testid={`android-quality-option-${option.id}`}
                                         onClick={() => {
                                             onAudioQualityChange(option.id);
                                             setQualityPickerOpen(false);

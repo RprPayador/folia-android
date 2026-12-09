@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     HLS_DECK_SRC_ATTR,
+    PROXY_DECK_SRC_ATTR,
     buildAndroidSourceMediaProxyUrl,
     deckMatchesAudioSrc,
     destroyHlsDeckElement,
     getEffectiveDeckSource,
     hasActiveHlsBinding,
     isHlsAudioUrl,
+    resolveAndroidProgressiveAudioSrc,
+    shouldProxyAndroidMediaUrl,
     shouldProxyHlsMediaUrl,
     stripHlsMarkerFragment,
     syncHlsDeckElement,
@@ -277,5 +280,38 @@ describe('hlsAudioPlayback adapter', () => {
 
         destroyHlsDeckElement(audio as unknown as HTMLAudioElement);
         expect(hasActiveHlsBinding(audio as unknown as HTMLAudioElement)).toBe(false);
+    });
+
+    it('proxies Bandcamp and SoundCloud progressive MP3 audio URLs on native Android while preserving logical deck matching', () => {
+        const bandcampMp3 = 'https://t4.bcbits.com/stream/ab12cd/mp3-128/3988070114?p=0&ts=1730000000&t=sig';
+        const bandcampRedirectMp3 = 'https://popplers5.bandcamp.com/download/track/mp3-128/3988070114?sig=ok';
+        const soundcloudMp3 = 'https://cf-media.sndcdn.com/track-123.128.mp3?Policy=abc';
+        const soundcloudHls = 'https://cf-hls-media.sndcdn.com/playlist/1/playlist.m3u8';
+
+        expect(shouldProxyAndroidMediaUrl(bandcampMp3)).toBe(true);
+        expect(shouldProxyAndroidMediaUrl(bandcampRedirectMp3)).toBe(true);
+        expect(shouldProxyAndroidMediaUrl(soundcloudMp3)).toBe(true);
+        expect(shouldProxyAndroidMediaUrl('https://evil.example.com/song.mp3')).toBe(false);
+
+        // Native Android rewrites progressive Bandcamp & SoundCloud MP3 URLs through /__folia_source_media.
+        const proxiedBc = resolveAndroidProgressiveAudioSrc(bandcampMp3, true);
+        expect(proxiedBc).toBe(buildAndroidSourceMediaProxyUrl(bandcampMp3));
+        expect(resolveAndroidProgressiveAudioSrc(soundcloudMp3, true)).toBe(buildAndroidSourceMediaProxyUrl(soundcloudMp3));
+
+        // Idempotent on already-proxied URLs, leaves HLS to hls.js, and leaves non-Android untouched.
+        expect(resolveAndroidProgressiveAudioSrc(proxiedBc, true)).toBe(proxiedBc);
+        expect(resolveAndroidProgressiveAudioSrc(soundcloudHls, true)).toBe(soundcloudHls);
+        expect(resolveAndroidProgressiveAudioSrc(bandcampMp3, false)).toBe(bandcampMp3);
+
+        // Deck logical source matching works seamlessly with data-folia-proxy-src and proxied src attribute.
+        const audio = createFakeAudioElement();
+        audio.setAttribute('src', proxiedBc);
+        audio.setAttribute(PROXY_DECK_SRC_ATTR, bandcampMp3);
+        expect(getEffectiveDeckSource(audio)).toBe(bandcampMp3);
+        expect(deckMatchesAudioSrc(audio, bandcampMp3)).toBe(true);
+
+        // Even without the data attribute, comparing against the proxied src attribute still matches.
+        audio.removeAttribute(PROXY_DECK_SRC_ATTR);
+        expect(deckMatchesAudioSrc(audio, bandcampMp3)).toBe(true);
     });
 });
