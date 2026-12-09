@@ -206,6 +206,30 @@ export const clearAndroidAiApiKey = async (
     return getAndroidAiCredentialStatus();
 };
 
+const INVALID_AI_URL_MESSAGE = 'Only valid HTTP or HTTPS AI endpoints without embedded credentials are allowed';
+
+/**
+ * Validates that an AI endpoint URL uses http/https, has a non-empty host, and carries no embedded
+ * userinfo credentials (matching AndroidAiHttpProxy.isAllowedAiUrl on the native side).
+ */
+export const isAllowedAndroidAiUrl = (rawUrl: string): boolean => {
+    const trimmed = rawUrl.trim();
+    if (!/^https?:\/\//i.test(trimmed)) return false;
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+        if (!parsed.hostname) return false;
+        if (parsed.username || parsed.password) return false;
+        // Also reject missing authority (`http:///v1`, which WHATWG URL normalizes to host `v1`)
+        // and empty userinfo syntax (`http://@host/v1`) which WHATWG URL strips.
+        const authority = trimmed.slice(parsed.protocol.length + 2).split(/[/?#\\]/, 1)[0] ?? '';
+        if (!authority || authority.includes('@')) return false;
+        return true;
+    } catch {
+        return false;
+    }
+};
+
 const normalizeOpenAIChatUrl = (rawUrl: string): string => {
     const trimmed = rawUrl.trim();
     if (!trimmed) return 'https://api.openai.com/v1/chat/completions';
@@ -253,6 +277,18 @@ const redactSecret = (text: string, secret?: string): string => {
 };
 
 const executeAndroidAiHttp = async (request: AndroidAiProxyRequest): Promise<AndroidAiProxyResponse> => {
+    if (!isAllowedAndroidAiUrl(request.url)) {
+        return {
+            ok: false,
+            status: 0,
+            statusText: '',
+            bodyText: '',
+            durationMs: 0,
+            errorCode: 'invalid-url',
+            errorMessage: INVALID_AI_URL_MESSAGE,
+        };
+    }
+
     const plugin = getAndroidNativePlugin();
     if (plugin?.aiHttpRequest) {
         return plugin.aiHttpRequest(request);
@@ -465,6 +501,9 @@ const runAndroidAiCompletion = async ({
     }
     if (connection.presetId === 'custom' && !connection.apiUrl) {
         throw new Error('API URL is required for a custom AI provider');
+    }
+    if (connection.protocol !== 'gemini' && connection.apiUrl && !isAllowedAndroidAiUrl(connection.apiUrl)) {
+        throw Object.assign(new Error(INVALID_AI_URL_MESSAGE), { errorCode: 'invalid-url', durationMs: 0 });
     }
 
     const attempts = adapter.attempts(task, connection.model);
@@ -682,7 +721,7 @@ export const listAndroidAiModels = async (
         authScheme = 'x-goog-api-key';
     } else {
         const base = (connection.apiUrl || preset.baseUrl || '').trim().replace(/\/+$/, '');
-        if (!base) return { ok: false, errorKind: 'config', suggestedModels };
+        if (!base || !isAllowedAndroidAiUrl(base)) return { ok: false, errorKind: 'config', suggestedModels };
         try {
             const parsed = new URL(base);
             if (catalogue.path) {
@@ -718,7 +757,9 @@ export const listAndroidAiModels = async (
         timeoutMs: 20_000,
     });
     if (!res.ok) {
-        const errorKind: AiModelListResult['errorKind'] = res.errorCode === 'missing-key' || res.errorCode === 'endpoint-mismatch'
+        const errorKind: AiModelListResult['errorKind'] = res.errorCode === 'missing-key'
+            || res.errorCode === 'endpoint-mismatch'
+            || res.errorCode === 'invalid-url'
             ? 'config'
             : res.errorCode === 'timeout'
                 ? 'timeout'

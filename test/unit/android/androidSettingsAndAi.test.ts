@@ -5,6 +5,7 @@ import {
     clearAndroidAiApiKey,
     generateAndroidAiTheme,
     getAndroidAiCredentialStatus,
+    isAllowedAndroidAiUrl,
     listAndroidAiModels,
     readAndroidAiSettings,
     resetPreviewAndroidAiSecrets,
@@ -12,6 +13,7 @@ import {
     testAndroidAiConnection,
     writeAndroidAiSettings,
 } from '../../../src/services/androidAiClient';
+import { openAIEndpointOf } from '../../../src/utils/openAIEndpoint';
 import { isMissingAiApiKeyError } from '../../../src/services/aiText';
 import { buildSettingsNavGroups } from '../../../src/components/modal/settings/navigation/settingsNavModel';
 import { buildSettingsSearchEntries } from '../../../src/components/modal/settings/navigation/settingsNavSearch';
@@ -254,6 +256,136 @@ describe('Android AI client credential isolation & end-to-end execution', () => 
         expect(result.errorKind).toBe('config');
         const status = await getAndroidAiCredentialStatus();
         expect(status.OPENAI_API_KEY_ENDPOINT).toBe('https://api.deepseek.com');
+    });
+
+    it('preserves public http:// endpoints and ports across normalization, native chat/test, and model listing', async () => {
+        expect(openAIEndpointOf('http://203.0.113.10:7863/v1')).toBe('http://203.0.113.10:7863');
+        expect(openAIEndpointOf('http://ai-proxy.example.com:8080/v1/chat/completions')).toBe('http://ai-proxy.example.com:8080');
+        expect(isAllowedAndroidAiUrl('http://203.0.113.10:7863/v1')).toBe(true);
+        expect(isAllowedAndroidAiUrl('http://198.51.100.25:8080/v1/models')).toBe(true);
+        expect(isAllowedAndroidAiUrl('http://ai-proxy.example.com:8080/v1')).toBe(true);
+
+        const aiHttpRequest = vi.fn()
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                statusText: 'OK',
+                bodyText: JSON.stringify({
+                    choices: [{ message: { content: 'pong-http' } }],
+                }),
+                durationMs: 85,
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                statusText: 'OK',
+                bodyText: JSON.stringify({
+                    data: [{ id: 'proxy-gpt-4o-mini' }, { id: 'proxy-claude-sonnet' }],
+                }),
+                durationMs: 64,
+            });
+        (window as Window & { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: {
+                FoliaAndroid: {
+                    aiHttpRequest,
+                },
+            },
+        };
+
+        const testRes = await testAndroidAiConnection({
+            provider: 'openai',
+            presetId: 'custom',
+            apiKey: 'sk-http-proxy-draft-key',
+            apiUrl: 'http://203.0.113.10:7863/v1',
+            model: 'proxy-gpt-4o-mini',
+        });
+        expect(testRes.ok).toBe(true);
+        expect(testRes.text).toBe('pong-http');
+        expect(aiHttpRequest).toHaveBeenNthCalledWith(1, expect.objectContaining({
+            method: 'POST',
+            url: 'http://203.0.113.10:7863/v1/chat/completions',
+            endpointUrl: 'http://203.0.113.10:7863/v1',
+            authSlot: 'OPENAI_API_KEY',
+            authScheme: 'bearer',
+            draftApiKey: 'sk-http-proxy-draft-key',
+        }));
+        expect(typeof aiHttpRequest.mock.calls[0][0].body).toBe('string');
+        expect(JSON.parse(aiHttpRequest.mock.calls[0][0].body)).toMatchObject({
+            model: 'proxy-gpt-4o-mini',
+        });
+
+        const modelsRes = await listAndroidAiModels({
+            provider: 'openai',
+            presetId: 'custom',
+            apiKey: 'sk-http-proxy-draft-key',
+            apiUrl: 'http://203.0.113.10:7863/v1',
+        });
+        expect(modelsRes.ok).toBe(true);
+        if (modelsRes.ok) {
+            expect((modelsRes.models ?? []).map(m => m.id)).toEqual(['proxy-gpt-4o-mini', 'proxy-claude-sonnet']);
+        }
+        expect(aiHttpRequest).toHaveBeenNthCalledWith(2, expect.objectContaining({
+            method: 'GET',
+            url: 'http://203.0.113.10:7863/v1/models',
+            endpointUrl: 'http://203.0.113.10:7863/v1',
+            authSlot: 'OPENAI_API_KEY',
+            authScheme: 'bearer',
+            draftApiKey: 'sk-http-proxy-draft-key',
+        }));
+    });
+
+    it('rejects disallowed schemes, embedded credentials, and malformed AI endpoint URLs before sending requests', async () => {
+        const badUrls = [
+            'file:///etc/passwd',
+            'ftp://203.0.113.10:7863/v1',
+            'javascript:alert(1)',
+            'http://user:pass@203.0.113.10:7863/v1',
+            'https://user:pass@ai-proxy.example.com/v1',
+            'http://@203.0.113.10:7863/v1',
+            'http:///v1',
+            'not-a-url',
+        ];
+        for (const badUrl of badUrls) {
+            expect(isAllowedAndroidAiUrl(badUrl)).toBe(false);
+        }
+
+        const aiHttpRequest = vi.fn();
+        const fetchSpy = vi.spyOn(globalThis, 'fetch');
+        (window as Window & { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: {
+                FoliaAndroid: {
+                    aiHttpRequest,
+                },
+            },
+        };
+
+        for (const badUrl of badUrls) {
+            const testRes = await testAndroidAiConnection({
+                provider: 'openai',
+                presetId: 'custom',
+                apiKey: 'sk-should-not-be-sent',
+                apiUrl: badUrl,
+                model: 'proxy-gpt-4o-mini',
+            });
+            expect(testRes.ok).toBe(false);
+            expect(testRes.errorKind).toBe('config');
+
+            const modelsRes = await listAndroidAiModels({
+                provider: 'openai',
+                presetId: 'custom',
+                apiKey: 'sk-should-not-be-sent',
+                apiUrl: badUrl,
+            });
+            expect(modelsRes.ok).toBe(false);
+            expect(modelsRes.errorKind).toBe('config');
+        }
+
+        expect(aiHttpRequest).not.toHaveBeenCalled();
+        expect(fetchSpy).not.toHaveBeenCalled();
     });
 });
 

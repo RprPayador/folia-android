@@ -80,6 +80,17 @@ describe('AI provider form connection guards', () => {
         expect(testAiConnection.mock.calls[0][0]).not.toHaveProperty('requireApiUrl');
         expect(save).toHaveBeenCalledTimes(1);
     });
+    it('allows a custom public http:// URL with port without rewriting scheme or port', async () => {
+        (window as any).electron = { testAiConnection };
+        await render({ OPENAI_API_URL: 'http://203.0.113.10:7863/v1' });
+        expect(button('options.aiTestConnection').disabled).toBe(false);
+        expect(button('options.save').disabled).toBe(false);
+        await act(async () => { button('options.aiTestConnection').click(); });
+        expect(testAiConnection).toHaveBeenCalledWith(expect.objectContaining({
+            presetId: 'custom',
+            apiUrl: 'http://203.0.113.10:7863/v1',
+        }));
+    });
     it('keeps built-in provider defaults usable without a custom URL', async () => {
         (window as any).electron = { testAiConnection };
         await render({ AI_PROVIDER_PRESET: 'openai' });

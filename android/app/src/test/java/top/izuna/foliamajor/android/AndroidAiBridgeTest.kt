@@ -12,11 +12,14 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okio.Buffer
 import top.izuna.foliamajor.android.ai.AiProxyRequest
 import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
+import java.io.File
+import java.nio.charset.StandardCharsets
 import javax.crypto.KeyGenerator
 
 class AndroidAiBridgeTest {
@@ -149,14 +152,170 @@ class AndroidAiBridgeTest {
         assertTrue(geminiRes.ok)
         assertEquals("AIza-secret-gemini-67890", seenAuthHeaders[1])
 
-        // 4. URL hygiene rejects non-HTTPS remote URLs and non-HTTP schemes, while allowing localhost HTTP.
-        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("http://api.openai.com/v1"))
-        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("file:///etc/passwd"))
+        // 4. URL hygiene allows HTTPS, LAN HTTP, and public HTTP endpoints while rejecting unsafe schemes,
+        // embedded credentials, missing hosts, and malformed URLs.
+        assertTrue(AndroidAiHttpProxy.isAllowedAiUrl("https://api.openai.com/v1/chat/completions"))
+        assertTrue(AndroidAiHttpProxy.isAllowedAiUrl("http://localhost:11434/v1/chat/completions"))
         assertTrue(AndroidAiHttpProxy.isAllowedAiUrl("http://127.0.0.1:11434/v1/chat/completions"))
+        assertTrue(AndroidAiHttpProxy.isAllowedAiUrl("http://10.0.2.2:8080/v1/chat/completions"))
         assertTrue(AndroidAiHttpProxy.isAllowedAiUrl("http://192.168.1.5:8080/v1/chat/completions"))
+        assertTrue(AndroidAiHttpProxy.isAllowedAiUrl("http://203.0.113.10:7863/v1/chat/completions"))
+        assertTrue(AndroidAiHttpProxy.isAllowedAiUrl("http://198.51.100.25:8080/v1/models"))
+        assertTrue(AndroidAiHttpProxy.isAllowedAiUrl("http://ai-proxy.example.com:8080/v1"))
+        assertTrue(AndroidAiHttpProxy.isAllowedAiUrl("HTTP://ai-proxy.example.com/v1/chat/completions"))
+
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("file:///etc/passwd"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("ftp://203.0.113.10/v1/models"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("javascript:alert(1)"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("content://top.izuna.foliamajor.android/test"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("data:text/plain,hello"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("http://user:pass@203.0.113.10:7863/v1/chat/completions"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("https://user:pass@ai-proxy.example.com/v1/chat/completions"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("http://user@203.0.113.10:7863/v1"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("http://@203.0.113.10:7863/v1"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("http:///v1/chat/completions"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("http://:7863/v1"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("https://"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl(""))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("   "))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("not-a-url"))
+        assertFalse(AndroidAiHttpProxy.isAllowedAiUrl("http://203.0.113.10:99999/v1"))
         assertNotEquals(
             AndroidKeystoreSecretStore.normalizeEndpoint("https://api.openai.com/v1"),
             AndroidKeystoreSecretStore.normalizeEndpoint("https://api.deepseek.com/v1"),
         )
+    }
+
+    @Test
+    fun httpProxyAllowsPublicHttpEndpointsWithPortsAndEnforcesStrictValidation() {
+        val (store, _) = createSecretStore()
+        val savedStatus = store.saveApiKey(
+            AndroidKeystoreSecretStore.KEY_OPENAI,
+            "sk-public-http-unit-key-12345",
+            "http://203.0.113.10:7863/v1",
+        )
+        assertEquals("http://203.0.113.10:7863", savedStatus.openaiEndpoint)
+
+        val capturedRequests = ArrayList<Triple<String, String, String>>()
+        val capturedBodies = ArrayList<String>()
+        val client = OkHttpClient.Builder()
+            .followRedirects(false)
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val bodyText = req.body?.let { body ->
+                    val buffer = Buffer()
+                    body.writeTo(buffer)
+                    buffer.readUtf8()
+                }.orEmpty()
+                capturedRequests.add(Triple(req.method, req.url.toString(), req.header("Authorization").orEmpty()))
+                capturedBodies.add(bodyText)
+                val responseBody = if (req.url.encodedPath.endsWith("/models")) {
+                    """{"data":[{"id":"gpt-proxy-mini"}]}"""
+                } else {
+                    """{"choices":[{"message":{"content":"ok"}}]}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(responseBody.toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val proxy = AndroidAiHttpProxy(store, client)
+
+        // 1. Public IPv4 HTTP chat completions with custom port forwards Authorization & JSON body.
+        val chatBody = """{"model":"gpt-proxy-mini","messages":[{"role":"user","content":"hello"}]}"""
+        val chatRes = proxy.execute(
+            AiProxyRequest(
+                method = "POST",
+                url = "http://203.0.113.10:7863/v1/chat/completions",
+                headers = mapOf("Authorization" to "Bearer spoofed-token"),
+                body = chatBody,
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = "http://203.0.113.10:7863/v1",
+            ),
+        )
+        assertTrue(chatRes.ok)
+        assertEquals(200, chatRes.status)
+        assertEquals(
+            Triple("POST", "http://203.0.113.10:7863/v1/chat/completions", "Bearer sk-public-http-unit-key-12345"),
+            capturedRequests[0],
+        )
+        assertEquals(chatBody, capturedBodies[0])
+
+        // 2. Public IPv4 HTTP models fetch with draft key and custom port succeeds.
+        val modelsRes = proxy.execute(
+            AiProxyRequest(
+                method = "GET",
+                url = "http://198.51.100.25:8080/v1/models",
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = "http://198.51.100.25:8080/v1",
+                draftApiKey = "sk-draft-models-key-67890",
+            ),
+        )
+        assertTrue(modelsRes.ok)
+        assertEquals(
+            Triple("GET", "http://198.51.100.25:8080/v1/models", "Bearer sk-draft-models-key-67890"),
+            capturedRequests[1],
+        )
+
+        // 3. Port or scheme mismatch still triggers endpoint-mismatch before hitting the network.
+        val wrongPortRes = proxy.execute(
+            AiProxyRequest(
+                method = "POST",
+                url = "http://203.0.113.10:8080/v1/chat/completions",
+                body = "{}",
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = "http://203.0.113.10:8080/v1",
+            ),
+        )
+        assertFalse(wrongPortRes.ok)
+        assertEquals("endpoint-mismatch", wrongPortRes.errorCode)
+
+        // 4. Disallowed schemes and embedded credentials return invalid-url without hitting the network.
+        val blockedUrls = listOf(
+            "file:///etc/passwd",
+            "ftp://203.0.113.10:7863/v1/models",
+            "javascript:alert(1)",
+            "http://user:pass@203.0.113.10:7863/v1/chat/completions",
+            "http:///v1/chat/completions",
+        )
+        for (badUrl in blockedUrls) {
+            val res = proxy.execute(
+                AiProxyRequest(
+                    method = "POST",
+                    url = badUrl,
+                    body = "{}",
+                    authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                    authScheme = "bearer",
+                    draftApiKey = "sk-should-not-send",
+                ),
+            )
+            assertFalse("Expected $badUrl to be rejected", res.ok)
+            assertEquals("invalid-url", res.errorCode)
+            assertTrue(res.errorMessage.orEmpty().contains("HTTP"))
+        }
+        assertEquals(2, capturedRequests.size)
+    }
+
+    @Test
+    fun networkSecurityConfigPermitsCleartextWhileKeepingSystemTrustAnchors() {
+        val cwd = File(System.getProperty("user.dir") ?: ".")
+        val candidates = listOf(
+            File(cwd, "src/main/res/xml/network_security_config.xml"),
+            File(cwd, "app/src/main/res/xml/network_security_config.xml"),
+            File(cwd, "android/app/src/main/res/xml/network_security_config.xml"),
+        )
+        val configFile = candidates.firstOrNull { it.isFile }
+            ?: error("Could not locate network_security_config.xml from ${cwd.absolutePath}")
+        val xml = configFile.readText(StandardCharsets.UTF_8)
+        assertTrue(xml.contains("""cleartextTrafficPermitted="true""""))
+        assertTrue(xml.contains("""<certificates src="system" />"""))
     }
 }
