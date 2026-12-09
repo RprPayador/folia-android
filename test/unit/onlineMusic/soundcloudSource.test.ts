@@ -2,11 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FoliumSourceErrorCode } from '../../../src/mods/folium/sources/contract';
 import {
     SOUNDCLOUD_LIKES_COLLECTION_ID,
+    buildSoundCloudSystemPlaylistId,
     createSource,
     disposeSource,
     extractSoundCloudBundleUrls,
     extractSoundCloudClientIdFromJs,
+    extractSoundCloudNumericId,
+    extractSoundCloudSystemPlaylistUrn,
+    parseSoundCloudMixedSelections,
+    parseSoundCloudSystemPlaylist,
     peekCachedSoundCloudClientId,
+    rankSoundCloudSelectionSections,
     rankSoundCloudTranscodings,
     resetSoundCloudClientIdCache,
     selectSoundCloudTranscoding,
@@ -437,11 +443,11 @@ describe('SoundCloud authenticated library (Likes / Playlists / Albums) & Stream
         const plTracks = await source.capabilities['catalog@1']!.getPlaylistTracks!('sc:p:5001', 50, 0, playlists.items[1]);
         expect(plTracks.items.map(track => track.title)).toEqual(['Liked Neon Drift', 'Hydrated Second Track']);
 
-        // Explore feed returns Stream + Mixed Selections sections.
+        // Explore feed prioritizes Mixed Selections ahead of Stream activity.
         const feed = await source.capabilities['explore@1']!.getFeed();
-        expect(feed.sections.map(sec => sec.id)).toEqual(['soundcloud-stream', 'sc-sel-mix-1']);
-        expect(feed.sections[0].items).toHaveLength(2);
-        expect(feed.sections[0].items[0]).toMatchObject({
+        expect(feed.sections.map(sec => sec.id)).toEqual(['sc-sel-mix-1', 'soundcloud-stream']);
+        expect(feed.sections[1].items).toHaveLength(2);
+        expect(feed.sections[1].items[0]).toMatchObject({
             kind: 'collection',
             subtitle: 'DJ Koto 转发',
         });
@@ -647,5 +653,462 @@ describe('SoundCloud authenticated library (Likes / Playlists / Albums) & Stream
         expect(audio?.url).toBe('https://cf-media.sndcdn.com/public-stream.mp3?Policy=ok');
         // Should not have discarded the healthy client_id just because oauth_token expired.
         expect(request.mock.calls.filter(([arg]) => arg.url === 'https://soundcloud.com/')).toHaveLength(1);
+    });
+});
+
+describe('SoundCloud system-playlists & multi-page mixed-selections recommendations', () => {
+    afterEach(() => {
+        disposeSource();
+    });
+
+    it('parses system-playlists (calculated_artwork_url, string URN), albums, playlists, tracks, and next_href without dropping items', () => {
+        const embeddedFullTrack = makeTrack({
+            id: 700001,
+            title: 'Embedded Opener',
+            artwork_url: 'https://i1.sndcdn.com/artworks-700001-large.jpg',
+        });
+        const standaloneTrack = makeTrack({
+            id: 700099,
+            title: 'Spotlight Single',
+            user: { id: 7099, username: 'Solo Producer' },
+        });
+
+        const payload = {
+            collection: [
+                {
+                    urn: 'soundcloud:selections:daily-drops',
+                    id: 'soundcloud:selections:daily-drops',
+                    title: 'Daily Drops',
+                    items: {
+                        collection: [
+                            {
+                                kind: 'system-playlist',
+                                id: 'soundcloud:system-playlists:daily-drops:88',
+                                urn: 'soundcloud:system-playlists:daily-drops:88',
+                                title: '',
+                                short_title: 'Daily Drops',
+                                description: '',
+                                short_description: 'Updated daily for you',
+                                artwork_url: null,
+                                calculated_artwork_url: 'https://i1.sndcdn.com/artworks-daily88-large.jpg',
+                                is_public: false,
+                                permalink_url: 'https://soundcloud.com/discover/sets/daily-drops:88',
+                                query_urn: 'soundcloud:selections:q-daily',
+                                made_for: { id: 88, username: 'FoliaSC' },
+                                user: { id: 193, username: 'SoundCloud' },
+                                tracks: [embeddedFullTrack, { id: 700002 }],
+                            },
+                        ],
+                    },
+                },
+                {
+                    urn: 'soundcloud:selections:albums-for-you',
+                    title: 'Albums for you',
+                    items: {
+                        collection: [
+                            {
+                                kind: 'playlist',
+                                id: 91001,
+                                title: 'Midnight Tape LP',
+                                is_album: true,
+                                set_type: 'album',
+                                track_count: 11,
+                                artwork_url: 'https://i1.sndcdn.com/artworks-91001-large.jpg',
+                                user: { id: 910, username: 'Tape Artist' },
+                            },
+                        ],
+                    },
+                },
+                {
+                    urn: 'soundcloud:selections:more-of-what-you-like',
+                    title: 'More of what you like',
+                    items: {
+                        collection: [
+                            {
+                                kind: 'playlist',
+                                id: 92002,
+                                title: 'Deep Cuts Set',
+                                is_album: false,
+                                track_count: 18,
+                                artwork_url: 'https://i1.sndcdn.com/artworks-92002-large.jpg',
+                                user: { id: 920, username: 'Crate Digger' },
+                            },
+                            {
+                                ...standaloneTrack,
+                                kind: 'track',
+                            },
+                        ],
+                    },
+                },
+            ],
+            next_href: 'https://api-v2.soundcloud.com/mixed-selections?offset=20&limit=20&linked_partitioning=1',
+        };
+
+        const parsed = parseSoundCloudMixedSelections(JSON.stringify(payload));
+        expect(parsed.nextHref).toBe('https://api-v2.soundcloud.com/mixed-selections?offset=20&limit=20&linked_partitioning=1');
+        expect(parsed.sections).toHaveLength(3);
+
+        // Daily Drops system-playlist parsed with sc:sp: ID, calculated_artwork_url upgraded to t500x500, and stub track tracked.
+        const dailyItem = parsed.sections[0].items[0];
+        expect(dailyItem.kind).toBe('collection');
+        if (dailyItem.kind === 'collection') {
+            expect(dailyItem.collection.id).toBe(buildSoundCloudSystemPlaylistId('soundcloud:system-playlists:daily-drops:88'));
+            expect(dailyItem.collection.name).toBe('Daily Drops');
+            expect(dailyItem.collection.description).toBe('Updated daily for you');
+            expect(dailyItem.collection.coverUrl).toBe('https://i1.sndcdn.com/artworks-daily88-t500x500.jpg');
+            expect(dailyItem.collection.trackCount).toBe(2);
+            expect(dailyItem.collection.data).toMatchObject({
+                isSystemPlaylist: true,
+                systemPlaylistUrn: 'soundcloud:system-playlists:daily-drops:88',
+                madeFor: 'FoliaSC',
+                isPublic: false,
+                queryUrn: 'soundcloud:selections:q-daily',
+            });
+            expect(dailyItem.subtitle).toBe('Updated daily for you');
+            expect(extractSoundCloudNumericId(dailyItem.collection.id)).toBe('');
+            expect(extractSoundCloudSystemPlaylistUrn(dailyItem.collection.id)).toBe('soundcloud:system-playlists:daily-drops:88');
+        }
+
+        const dailyDetail = parsed.playlistDetails.find(d => d.collection.id.includes('daily-drops:88'));
+        expect(dailyDetail?.orderedTrackIds).toEqual(['700001', '700002']);
+        expect(dailyDetail?.missingTrackIds).toEqual(['700002']);
+        expect(dailyDetail?.tracks.map(t => t.id)).toEqual(['sc:t:700001']);
+
+        // Albums for you preserves type: 'album' and artist subtitle.
+        const albumItem = parsed.sections[1].items[0];
+        expect(albumItem.kind).toBe('collection');
+        if (albumItem.kind === 'collection') {
+            expect(albumItem.collection.id).toBe('sc:a:91001');
+            expect(albumItem.collection.type).toBe('album');
+            expect(albumItem.subtitle).toBe('Tape Artist');
+        }
+
+        // More of what you like retains both regular playlist and wrapped single track.
+        expect(parsed.sections[2].items).toHaveLength(2);
+        const trackCard = parsed.sections[2].items[1];
+        expect(trackCard.kind).toBe('collection');
+        if (trackCard.kind === 'collection') {
+            expect(trackCard.collection.id).toBe('sc:t:700099');
+            expect(trackCard.collection.data?.itemType).toBe('track');
+            expect(trackCard.subtitle).toBe('Solo Producer');
+        }
+
+        // Direct system-playlist cover fallback chain: first track cover -> user avatar when artwork_url & calculated_artwork_url are null.
+        const fallbackCoverSp = parseSoundCloudSystemPlaylist({
+            kind: 'system-playlist',
+            urn: 'soundcloud:system-playlists:weekly:88',
+            title: 'Weekly Wave',
+            artwork_url: null,
+            calculated_artwork_url: null,
+            tracks: [embeddedFullTrack],
+            user: { id: 193, username: 'SoundCloud', avatar_url: 'https://i1.sndcdn.com/avatars-193-large.jpg' },
+        });
+        expect(fallbackCoverSp?.collection.coverUrl).toBe('https://i1.sndcdn.com/artworks-700001-t500x500.jpg');
+    });
+
+    it('fetches multi-page /mixed-selections without 2-section truncation, ranks the 6 core sections before Stream, and supports anonymous public mixes', async () => {
+        const makeSysPl = (urn: string, title: string, trackIds: number[]) => ({
+            kind: 'system-playlist',
+            id: urn,
+            urn,
+            title,
+            description: `${title} description`,
+            artwork_url: null,
+            calculated_artwork_url: `https://i1.sndcdn.com/artworks-${title.toLowerCase().replace(/\s+/g, '-')}-large.jpg`,
+            user: { id: 193, username: 'SoundCloud' },
+            tracks: trackIds.map(id => ({ id })),
+        });
+
+        let authed = true;
+        const requestedUrls: string[] = [];
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                requestedUrls.push(input.url);
+                if (input.url === 'https://soundcloud.com/') {
+                    return okText('<script src="https://a-v2.sndcdn.com/assets/main.js"></script>');
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/main.js')) {
+                    return okText('client_id:"MixesMockClientId1234567890abcdef"');
+                }
+                const pathname = new URL(input.url).pathname;
+                if (pathname === '/me') {
+                    return authed
+                        ? okJson({ id: 88, username: 'FoliaSC', full_name: 'Folia Listener', likes_count: 10, playlist_count: 3 })
+                        : { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
+                }
+                if (input.url.includes('/stream')) {
+                    return okJson({
+                        collection: [{ type: 'track', user: { id: 10, username: 'DJ Stream' }, track: makeTrack({ id: 800001, title: 'Stream Drop' }) }],
+                        next_href: null,
+                    });
+                }
+                if (input.url.includes('/charts')) {
+                    return okJson({
+                        collection: [{ track: makeTrack({ id: 800002, title: 'Chart Hit' }) }],
+                        next_href: null,
+                    });
+                }
+                if (input.url.includes('/mixed-selections') && !input.url.includes('page=2')) {
+                    if (!authed) {
+                        return okJson({
+                            collection: [
+                                { urn: 'soundcloud:selections:buzzing', title: 'Artists to watch out for', items: { collection: [{ id: 601, title: 'Buzzing Set', is_album: false, user: { id: 1, username: 'SC' } }] } },
+                                { urn: 'soundcloud:selections:curated', title: 'Curated by SoundCloud', items: { collection: [{ id: 602, title: 'Indie Gems', is_album: false, user: { id: 2, username: 'SC' } }] } },
+                                { urn: 'soundcloud:selections:trending-by-genre', title: 'Trending by genre', items: { collection: [makeSysPl('soundcloud:system-playlists:trending-by-genre:trap', 'Trap', [810001])] } },
+                            ],
+                            next_href: null,
+                        });
+                    }
+                    // Intentionally scrambled order across page 1 + page 2 (with one duplicate section on page 2).
+                    return okJson({
+                        collection: [
+                            { urn: 'soundcloud:selections:curated', title: 'Curated by SoundCloud', items: { collection: [{ id: 602, title: 'Indie Gems', is_album: false, user: { id: 2, username: 'SC' } }] } },
+                            { urn: 'soundcloud:selections:albums-for-you', title: 'Albums for you', items: { collection: [{ id: 603, title: 'Recommended LP', is_album: true, user: { id: 3, username: 'LP Artist' } }] } },
+                            { urn: 'soundcloud:selections:more-of-what-you-like', title: 'More of what you like', items: { collection: [{ id: 604, title: 'Similar Vibes', is_album: false, user: { id: 4, username: 'Curator' } }] } },
+                            { urn: 'soundcloud:selections:mixed-for-you', title: 'Mixed for you', items: { collection: [makeSysPl('soundcloud:system-playlists:personalized-tracks::mix-1', 'Mix 1', [810010])] } },
+                        ],
+                        next_href: 'https://api-v2.soundcloud.com/mixed-selections?limit=20&linked_partitioning=1&page=2',
+                    });
+                }
+                if (input.url.includes('/mixed-selections') && input.url.includes('page=2')) {
+                    return okJson({
+                        collection: [
+                            // Duplicate from page 1 should be deduplicated.
+                            { urn: 'soundcloud:selections:curated', title: 'Curated by SoundCloud', items: { collection: [{ id: 602, title: 'Indie Gems', is_album: false, user: { id: 2, username: 'SC' } }] } },
+                            { urn: 'soundcloud:selections:your-discoveries', title: 'Your discoveries', items: { collection: [makeSysPl('soundcloud:system-playlists:discoveries:88', 'Discovery Mix', [810020])] } },
+                            { urn: 'soundcloud:selections:weekly-wave', title: 'Weekly Wave', items: { collection: [makeSysPl('soundcloud:system-playlists:weekly:88', 'Weekly Wave', [810030])] } },
+                            { urn: 'soundcloud:selections:daily-drops', title: 'Daily Drops', items: { collection: [makeSysPl('soundcloud:system-playlists:daily-drops:88', 'Daily Drops', [810040])] } },
+                        ],
+                        next_href: null,
+                    });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: authed, updatedAt: authed ? Date.now() : null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => {
+                authed = false;
+                return { hasCookie: false, updatedAt: null };
+            }),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const authFeed = await source.capabilities['explore@1']!.getFeed();
+
+        expect(requestedUrls.some(url => url.includes('/mixed-selections?limit=20&linked_partitioning=1'))).toBe(true);
+        expect(requestedUrls.some(url => url.includes('page=2'))).toBe(true);
+
+        // All 6 core personalized sections + Curated (deduplicated) + Stream last = 8 sections total.
+        expect(authFeed.sections.map(sec => sec.id)).toEqual([
+            'sc-sel-soundcloud:selections:daily-drops',
+            'sc-sel-soundcloud:selections:weekly-wave',
+            'sc-sel-soundcloud:selections:your-discoveries',
+            'sc-sel-soundcloud:selections:mixed-for-you',
+            'sc-sel-soundcloud:selections:more-of-what-you-like',
+            'sc-sel-soundcloud:selections:albums-for-you',
+            'sc-sel-soundcloud:selections:curated',
+            'soundcloud-stream',
+        ]);
+
+        // Also verify ranking when Daily Drops / Weekly Wave live as cards inside a container section.
+        const containerRanked = rankSoundCloudSelectionSections([
+            { id: 'sc-sel-other', title: 'Curated by SoundCloud', items: [] },
+            {
+                id: 'sc-sel-made',
+                title: 'Made for you',
+                items: [{
+                    kind: 'collection',
+                    collection: { id: 'sc:sp:soundcloud:system-playlists:daily-drops:88', type: 'playlist', name: 'Daily Drops' },
+                }],
+            },
+        ]);
+        expect(containerRanked.map(s => s.id)).toEqual(['sc-sel-made', 'sc-sel-other']);
+
+        // Anonymous feed returns Charts + ALL 3 public selections (no 2-section truncation, includes system-playlists).
+        await source.capabilities['auth@1']!.logout!();
+        const anonFeed = await source.capabilities['explore@1']!.getFeed();
+        expect(anonFeed.sections.map(sec => sec.id)).toEqual([
+            'soundcloud-discover',
+            'sc-sel-soundcloud:selections:buzzing',
+            'sc-sel-soundcloud:selections:curated',
+            'sc-sel-soundcloud:selections:trending-by-genre',
+        ]);
+    });
+
+    it('hydrates system-playlist tracks from cached selection stubs and from remote /system-playlists/:urn on cache miss, with playable audio', async () => {
+        const trackA = makeTrack({
+            id: 900001,
+            title: 'Cached Embedded Cut',
+            media: {
+                transcodings: [
+                    {
+                        url: 'https://api-v2.soundcloud.com/media/soundcloud:tracks:900001/prog/progressive',
+                        format: { protocol: 'progressive', mime_type: 'audio/mpeg' },
+                        snipped: false,
+                    },
+                ],
+            },
+        });
+        const trackB = makeTrack({
+            id: 900002,
+            title: 'Hydrated Stub Cut',
+            media: {
+                transcodings: [
+                    {
+                        url: 'https://api-v2.soundcloud.com/media/soundcloud:tracks:900002/prog/progressive',
+                        format: { protocol: 'progressive', mime_type: 'audio/mpeg' },
+                        snipped: false,
+                    },
+                ],
+            },
+        });
+        const trackC = makeTrack({
+            id: 900003,
+            title: 'Remote Weekly Wave Cut',
+            media: {
+                transcodings: [
+                    {
+                        url: 'https://api-v2.soundcloud.com/media/soundcloud:tracks:900003/prog/progressive',
+                        format: { protocol: 'progressive', mime_type: 'audio/mpeg' },
+                        snipped: false,
+                    },
+                ],
+            },
+        });
+        const trackD = makeTrack({
+            id: 900004,
+            title: 'Fallback Playlist Cut',
+        });
+
+        let systemPlaylistRemoteCalls = 0;
+        let batchCalls = 0;
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                if (input.url === 'https://soundcloud.com/') {
+                    return okText('<script src="https://a-v2.sndcdn.com/assets/main.js"></script>');
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/main.js')) {
+                    return okText('client_id:"SysPlMockClientId1234567890abcdef"');
+                }
+                const pathname = new URL(input.url).pathname;
+                if (pathname === '/me') {
+                    return okJson({ id: 88, username: 'FoliaSC', full_name: 'Folia Listener', likes_count: 1, playlist_count: 1 });
+                }
+                if (input.url.includes('/stream')) {
+                    return okJson({ collection: [], next_href: null });
+                }
+                if (input.url.includes('/mixed-selections')) {
+                    return okJson({
+                        collection: [
+                            {
+                                urn: 'soundcloud:selections:daily-drops',
+                                title: 'Daily Drops',
+                                items: {
+                                    collection: [
+                                        {
+                                            kind: 'system-playlist',
+                                            urn: 'soundcloud:system-playlists:daily-drops:88',
+                                            id: 'soundcloud:system-playlists:daily-drops:88',
+                                            title: 'Daily Drops',
+                                            calculated_artwork_url: 'https://i1.sndcdn.com/artworks-daily-large.jpg',
+                                            tracks: [trackA, { id: 900002 }],
+                                            user: { id: 193, username: 'SoundCloud' },
+                                        },
+                                    ],
+                                },
+                            },
+                        ],
+                        next_href: null,
+                    });
+                }
+                if (input.url.includes('/system-playlists/soundcloud%3Asystem-playlists%3Aweekly%3A88')) {
+                    systemPlaylistRemoteCalls += 1;
+                    return okJson({
+                        kind: 'system-playlist',
+                        urn: 'soundcloud:system-playlists:weekly:88',
+                        id: 'soundcloud:system-playlists:weekly:88',
+                        title: 'Weekly Wave',
+                        short_description: 'Fresh picks every week',
+                        artwork_url: null,
+                        calculated_artwork_url: 'https://i1.sndcdn.com/artworks-weekly-large.jpg',
+                        tracks: [{ id: 900003 }],
+                        user: { id: 193, username: 'SoundCloud' },
+                    });
+                }
+                if (input.url.includes('/system-playlists/soundcloud%3Asystem-playlists%3Alegacy-fallback')) {
+                    return { ok: false, status: 404, statusText: 'Not Found', bodyText: '{}' };
+                }
+                if (input.url.includes('/playlists/soundcloud%3Asystem-playlists%3Alegacy-fallback?representation=full')) {
+                    return okJson({
+                        kind: 'system-playlist',
+                        urn: 'soundcloud:system-playlists:legacy-fallback',
+                        id: 'soundcloud:system-playlists:legacy-fallback',
+                        title: 'Legacy Fallback Mix',
+                        tracks: [trackD],
+                        user: { id: 193, username: 'SoundCloud' },
+                    });
+                }
+                if (input.url.includes('/tracks?ids=900002')) {
+                    batchCalls += 1;
+                    return okJson([trackB]);
+                }
+                if (input.url.includes('/tracks?ids=900003')) {
+                    batchCalls += 1;
+                    return okJson([trackC]);
+                }
+                if (input.url.includes('/tracks/900002')) {
+                    return okJson(trackB);
+                }
+                if (input.url.includes('/media/soundcloud:tracks:900002/prog/progressive')) {
+                    return okJson({ url: 'https://cf-media.sndcdn.com/hydrated-900002.mp3?Policy=ok' });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+
+        // Load feed to populate cached selection details.
+        const feed = await source.capabilities['explore@1']!.getFeed();
+        const dailyCard = feed.sections[0].items[0];
+        expect(dailyCard.kind).toBe('collection');
+        const dailyCollection = dailyCard.kind === 'collection' ? dailyCard.collection : undefined;
+
+        // Path A: Cached selection entry hydrates missing stub (900002) via /tracks?ids= without hitting /system-playlists/:urn.
+        const [detailRes, tracksRes] = await Promise.all([
+            source.capabilities['catalog@1']!.getPlaylistDetail!(dailyCollection!.id, dailyCollection),
+            source.capabilities['catalog@1']!.getPlaylistTracks!(dailyCollection!.id, 50, 0, dailyCollection),
+        ]);
+        expect(detailRes?.name).toBe('Daily Drops');
+        expect(detailRes?.trackCount).toBe(2);
+        expect(tracksRes.items.map(t => t.title)).toEqual(['Cached Embedded Cut', 'Hydrated Stub Cut']);
+        expect(systemPlaylistRemoteCalls).toBe(0);
+        // Concurrent getPlaylistDetail + getPlaylistTracks coalesced into 1 batch call.
+        expect(batchCalls).toBe(1);
+
+        // Hydrated system-playlist track plays cleanly through playback.audio@1.
+        const audio = await source.capabilities['playback.audio@1']!.getAudioSource(tracksRes.items[1], 'standard');
+        expect(audio?.url).toBe('https://cf-media.sndcdn.com/hydrated-900002.mp3?Policy=ok');
+
+        // Path B: Cache miss fetches /system-playlists/:urn remotely and hydrates stubs.
+        const weeklyId = buildSoundCloudSystemPlaylistId('soundcloud:system-playlists:weekly:88');
+        const weeklyDetail = await source.capabilities['catalog@1']!.getPlaylistDetail!(weeklyId);
+        const weeklyTracks = await source.capabilities['catalog@1']!.getPlaylistTracks!(weeklyId, 50, 0);
+        expect(weeklyDetail?.name).toBe('Weekly Wave');
+        expect(weeklyDetail?.coverUrl).toBe('https://i1.sndcdn.com/artworks-weekly-t500x500.jpg');
+        expect(weeklyTracks.items.map(t => t.title)).toEqual(['Remote Weekly Wave Cut']);
+        expect(systemPlaylistRemoteCalls).toBe(1);
+
+        // Fallback path when /system-playlists/:urn returns 404 -> falls back to /playlists/:urn?representation=full.
+        const fallbackId = buildSoundCloudSystemPlaylistId('soundcloud:system-playlists:legacy-fallback');
+        const fallbackTracks = await source.capabilities['catalog@1']!.getAlbumTracks!(fallbackId, 50, 0);
+        expect(fallbackTracks.items.map(t => t.title)).toEqual(['Fallback Playlist Cut']);
     });
 });

@@ -46,6 +46,13 @@ export interface SoundCloudStreamPage {
     nextHref?: string;
 }
 
+export interface SoundCloudMixedSelectionsPage {
+    sections: FoliumSourceExploreSection[];
+    playlistDetails: SoundCloudParsedPlaylistDetail[];
+    tracks: FoliumSourceSong[];
+    nextHref?: string;
+}
+
 const asRecord = (value: unknown): Record<string, unknown> | null => (
     value && typeof value === 'object' && !Array.isArray(value)
         ? value as Record<string, unknown>
@@ -73,7 +80,10 @@ const safeParseJson = (raw: string): Record<string, unknown> | null => {
 export const buildSoundCloudTrackId = (numericId: string | number): string => `sc:t:${String(numericId).trim()}`;
 export const buildSoundCloudPlaylistId = (numericId: string | number): string => `sc:p:${String(numericId).trim()}`;
 export const buildSoundCloudAlbumId = (numericId: string | number): string => `sc:a:${String(numericId).trim()}`;
+export const buildSoundCloudSystemPlaylistId = (urn: string): string => `sc:sp:${urn.trim()}`;
 export const SOUNDCLOUD_LIKES_COLLECTION_ID = 'sc:likes';
+
+const SYSTEM_PLAYLIST_URN_PREFIX = 'soundcloud:system-playlists:';
 
 /** Extracts the raw numeric SoundCloud id from prefixed ids (`sc:t:123`, `sc:p:456`, `sc:a:789`) or plain digits. */
 export const extractSoundCloudNumericId = (id: string): string => {
@@ -81,6 +91,22 @@ export const extractSoundCloudNumericId = (id: string): string => {
     const prefixed = /^sc:[tpa]:(\d+)$/.exec(clean);
     if (prefixed) return prefixed[1];
     if (/^\d+$/.test(clean)) return clean;
+    return '';
+};
+
+/** Extracts the SoundCloud system-playlist URN from `sc:sp:<urn>` or raw `soundcloud:system-playlists:...` strings. */
+export const extractSoundCloudSystemPlaylistUrn = (id: string): string => {
+    const clean = id.trim();
+    if (clean.startsWith('sc:sp:')) {
+        return clean.slice('sc:sp:'.length).trim();
+    }
+    if (clean.startsWith('sc:p:')) {
+        const rest = clean.slice('sc:p:'.length).trim();
+        return rest.startsWith(SYSTEM_PLAYLIST_URN_PREFIX) ? rest : '';
+    }
+    if (clean.startsWith(SYSTEM_PLAYLIST_URN_PREFIX)) {
+        return clean;
+    }
     return '';
 };
 
@@ -273,20 +299,12 @@ export const wrapSoundCloudTrackAsCollection = (song: FoliumSourceSong): FoliumS
     },
 });
 
-/** Parses a SoundCloud API v2 playlist or album object (distinguished by `is_album`). */
-export const parseSoundCloudPlaylist = (raw: unknown): SoundCloudParsedPlaylistDetail | null => {
-    const rec = asRecord(raw);
-    if (!rec) return null;
-    const numericId = asPositiveNumber(rec.id);
-    const title = asString(rec.title);
-    if (!numericId || !title) return null;
-
-    const isAlbum = rec.is_album === true || asString(rec.set_type).toLowerCase() === 'album';
-    const user = asRecord(rec.user);
-    const creatorName = asString(user?.username) || asString(user?.full_name) || 'SoundCloud';
-    const creatorId = user?.id !== undefined && user?.id !== null ? String(user.id) : '';
-    const rawTracks = Array.isArray(rec.tracks) ? rec.tracks : [];
-
+const parsePlaylistTrackEntries = (rawTracks: readonly unknown[]): {
+    tracks: FoliumSourceSong[];
+    orderedTrackIds: string[];
+    missingTrackIds: string[];
+    firstTrackCover?: string;
+} => {
     const tracks: FoliumSourceSong[] = [];
     const orderedTrackIds: string[] = [];
     const missingTrackIds: string[] = [];
@@ -294,7 +312,15 @@ export const parseSoundCloudPlaylist = (raw: unknown): SoundCloudParsedPlaylistD
 
     for (const entry of rawTracks) {
         const trackRec = asRecord(entry);
-        if (!trackRec) continue;
+        if (!trackRec) {
+            const bareTid = asPositiveNumber(entry);
+            if (bareTid) {
+                const strTid = String(bareTid);
+                orderedTrackIds.push(strTid);
+                missingTrackIds.push(strTid);
+            }
+            continue;
+        }
         const tid = asPositiveNumber(trackRec.id);
         if (!tid) continue;
         const strTid = String(tid);
@@ -310,10 +336,114 @@ export const parseSoundCloudPlaylist = (raw: unknown): SoundCloudParsedPlaylistD
         }
     }
 
+    return {
+        tracks,
+        orderedTrackIds,
+        missingTrackIds,
+        ...(firstTrackCover ? { firstTrackCover } : {}),
+    };
+};
+
+const isSystemPlaylistRecord = (rec: Record<string, unknown>): boolean => {
+    const kind = asString(rec.kind).toLowerCase();
+    if (kind === 'system-playlist') return true;
+    const urn = asString(rec.urn);
+    if (urn.startsWith(SYSTEM_PLAYLIST_URN_PREFIX)) return true;
+    const rawId = asString(rec.id);
+    return rawId.startsWith(SYSTEM_PLAYLIST_URN_PREFIX);
+};
+
+/** Parses a SoundCloud API v2 `system-playlist` object (string URN, e.g. Daily Drops, Weekly Wave, Mixed for you). */
+export const parseSoundCloudSystemPlaylist = (raw: unknown): SoundCloudParsedPlaylistDetail | null => {
+    const rec = asRecord(raw);
+    if (!rec) return null;
+    const urn = asString(rec.urn) || asString(rec.id);
+    const title = asString(rec.title) || asString(rec.short_title);
+    if (!urn || !title) return null;
+
+    const user = asRecord(rec.user);
+    const madeFor = asRecord(rec.made_for);
+    const creatorName = asString(user?.username) || asString(user?.full_name) || 'SoundCloud';
+    const creatorId = user?.id !== undefined && user?.id !== null ? String(user.id) : '';
+    const rawTracks = Array.isArray(rec.tracks) ? rec.tracks : [];
+    const { tracks, orderedTrackIds, missingTrackIds, firstTrackCover } = parsePlaylistTrackEntries(rawTracks);
+
     const coverUrl = normalizeSoundCloudCoverUrl(asString(rec.artwork_url))
+        || normalizeSoundCloudCoverUrl(asString(rec.calculated_artwork_url))
+        || firstTrackCover
+        || normalizeSoundCloudCoverUrl(asString(user?.avatar_url))
+        || normalizeSoundCloudCoverUrl(asString(madeFor?.avatar_url));
+    const description = asString(rec.description) || asString(rec.short_description);
+    const trackCount = asPositiveNumber(rec.track_count) ?? orderedTrackIds.length;
+    const publishedAt = (() => {
+        const rawDate = asString(rec.last_updated)
+            || asString(rec.published_at)
+            || asString(rec.release_date)
+            || asString(rec.created_at);
+        if (!rawDate) return undefined;
+        const ts = Date.parse(rawDate);
+        return Number.isFinite(ts) ? ts : undefined;
+    })();
+    const permalinkUrl = asString(rec.permalink_url);
+    const queryUrn = asString(rec.query_urn);
+    const playlistType = asString(rec.playlist_type);
+    const madeForName = asString(madeFor?.username) || asString(madeFor?.full_name);
+    const isPublic = typeof rec.is_public === 'boolean' ? rec.is_public : undefined;
+
+    const collection: FoliumSourceCollection = {
+        id: buildSoundCloudSystemPlaylistId(urn),
+        type: 'playlist',
+        name: title,
+        ...(coverUrl ? { coverUrl } : {}),
+        ...(description ? { description } : {}),
+        trackCount,
+        creator: { id: creatorId, nickname: creatorName },
+        ...(publishedAt !== undefined ? { publishedAt } : {}),
+        data: {
+            isSystemPlaylist: true,
+            systemPlaylistUrn: urn,
+            isAlbum: false,
+            ...(permalinkUrl ? { permalinkUrl } : {}),
+            ...(queryUrn ? { queryUrn } : {}),
+            ...(playlistType ? { playlistType } : {}),
+            ...(madeForName ? { madeFor: madeForName } : {}),
+            ...(isPublic !== undefined ? { isPublic } : {}),
+        },
+    };
+
+    return {
+        collection,
+        tracks,
+        orderedTrackIds,
+        missingTrackIds,
+    };
+};
+
+/** Parses a SoundCloud API v2 playlist, album (`is_album`), or `system-playlist` (string URN) object. */
+export const parseSoundCloudPlaylist = (raw: unknown): SoundCloudParsedPlaylistDetail | null => {
+    const rec = asRecord(raw);
+    if (!rec) return null;
+    if (isSystemPlaylistRecord(rec)) {
+        return parseSoundCloudSystemPlaylist(rec);
+    }
+    const numericId = asPositiveNumber(rec.id);
+    const title = asString(rec.title) || asString(rec.short_title);
+    if (!numericId || !title) return null;
+
+    const isAlbum = rec.is_album === true
+        || asString(rec.set_type).toLowerCase() === 'album'
+        || asString(rec.kind).toLowerCase() === 'album';
+    const user = asRecord(rec.user);
+    const creatorName = asString(user?.username) || asString(user?.full_name) || 'SoundCloud';
+    const creatorId = user?.id !== undefined && user?.id !== null ? String(user.id) : '';
+    const rawTracks = Array.isArray(rec.tracks) ? rec.tracks : [];
+    const { tracks, orderedTrackIds, missingTrackIds, firstTrackCover } = parsePlaylistTrackEntries(rawTracks);
+
+    const coverUrl = normalizeSoundCloudCoverUrl(asString(rec.artwork_url))
+        || normalizeSoundCloudCoverUrl(asString(rec.calculated_artwork_url))
         || firstTrackCover
         || normalizeSoundCloudCoverUrl(asString(user?.avatar_url));
-    const description = asString(rec.description);
+    const description = asString(rec.description) || asString(rec.short_description);
     const trackCount = asPositiveNumber(rec.track_count) ?? orderedTrackIds.length;
     const publishedAt = (() => {
         const rawDate = asString(rec.published_at) || asString(rec.release_date) || asString(rec.created_at);
@@ -440,7 +570,7 @@ export const parseSoundCloudLibrary = (rawJson: string): {
     for (const entry of list) {
         const rec = asRecord(entry);
         if (!rec) continue;
-        const rawPlaylist = asRecord(rec.playlist) ?? rec;
+        const rawPlaylist = asRecord(rec.playlist) ?? asRecord(rec.system_playlist) ?? rec;
         const parsed = parseSoundCloudPlaylist(rawPlaylist);
         if (!parsed) continue;
         if (seen.has(parsed.collection.id)) continue;
@@ -538,32 +668,78 @@ export const parseSoundCloudStream = (
     };
 };
 
-/** Parses `/mixed-selections` into explore sections of curated playlists/mixes. */
-export const parseSoundCloudMixedSelections = (rawJson: string): FoliumSourceExploreSection[] => {
+/** Parses `/mixed-selections` into explore sections of system-playlists, curated playlists, albums, and tracks. */
+export const parseSoundCloudMixedSelections = (rawJson: string): SoundCloudMixedSelectionsPage => {
     const data = safeParseJson(rawJson);
-    if (!data) return [];
+    if (!data) return { sections: [], playlistDetails: [], tracks: [] };
     const selections = Array.isArray(data.collection) ? data.collection : [];
     const sections: FoliumSourceExploreSection[] = [];
+    const playlistDetails: SoundCloudParsedPlaylistDetail[] = [];
+    const tracks: FoliumSourceSong[] = [];
 
     for (const selection of selections) {
         const rec = asRecord(selection);
         if (!rec) continue;
-        const sectionId = asString(rec.id) || asString(rec.urn) || `selection-${sections.length}`;
-        const title = asString(rec.title);
+        const title = asString(rec.title) || asString(rec.short_title);
         const itemsWrapper = asRecord(rec.items);
-        const rawList = Array.isArray(itemsWrapper?.collection) ? itemsWrapper.collection : [];
+        const rawList = Array.isArray(itemsWrapper?.collection)
+            ? itemsWrapper.collection
+            : (Array.isArray(rec.items) ? rec.items : []);
         const items: FoliumSourceExploreItem[] = [];
-        for (const item of rawList) {
-            const parsed = parseSoundCloudPlaylist(item);
-            if (!parsed) continue;
-            const creator = parsed.collection.creator?.nickname || parsed.collection.artists?.[0]?.name || '';
+        const seenItemIds = new Set<string>();
+
+        for (const rawItem of rawList) {
+            const rawRec = asRecord(rawItem);
+            if (!rawRec) continue;
+            const itemRec = asRecord(rawRec.system_playlist)
+                ?? asRecord(rawRec.playlist)
+                ?? asRecord(rawRec.track)
+                ?? rawRec;
+            const itemKind = asString(itemRec.kind).toLowerCase();
+
+            const looksLikeTrack = itemKind === 'track'
+                || (Boolean(asRecord(rawRec.track)) && !asRecord(rawRec.playlist) && !asRecord(rawRec.system_playlist))
+                || (!isSystemPlaylistRecord(itemRec) && !Array.isArray(itemRec.tracks) && itemRec.is_album === undefined && itemRec.media !== undefined);
+
+            if (looksLikeTrack) {
+                const song = parseSoundCloudTrack(itemRec);
+                if (!song || seenItemIds.has(song.id)) continue;
+                seenItemIds.add(song.id);
+                tracks.push(song);
+                const artistName = song.artists[0]?.name || '';
+                items.push({
+                    kind: 'collection',
+                    collection: wrapSoundCloudTrackAsCollection(song),
+                    ...(artistName ? { subtitle: artistName } : {}),
+                });
+                continue;
+            }
+
+            const parsed = parseSoundCloudPlaylist(itemRec);
+            if (!parsed || seenItemIds.has(parsed.collection.id)) continue;
+            seenItemIds.add(parsed.collection.id);
+            playlistDetails.push(parsed);
+            tracks.push(...parsed.tracks);
+
+            const isSystem = parsed.collection.data?.isSystemPlaylist === true;
+            const subtitle = isSystem
+                ? (asString(itemRec.short_description) || parsed.collection.description || parsed.collection.creator?.nickname || '')
+                : parsed.collection.type === 'album'
+                    ? (parsed.collection.artists?.[0]?.name || parsed.collection.creator?.nickname || '')
+                    : (parsed.collection.creator?.nickname || parsed.collection.artists?.[0]?.name || '');
+
             items.push({
                 kind: 'collection',
                 collection: parsed.collection,
-                ...(creator ? { subtitle: creator } : {}),
+                ...(subtitle ? { subtitle } : {}),
             });
         }
+
         if (items.length > 0) {
+            const rawSectionId = asString(rec.urn) || asString(rec.id);
+            const firstItem = items[0];
+            const firstItemId = firstItem && firstItem.kind === 'collection' ? firstItem.collection.id : '0';
+            const sectionId = rawSectionId || (title ? `title:${title.toLowerCase()}` : `selection-${sections.length}-${firstItemId}`);
             sections.push({
                 id: `sc-sel-${sectionId}`,
                 title: title || 'Selections',
@@ -572,8 +748,43 @@ export const parseSoundCloudMixedSelections = (rawJson: string): FoliumSourceExp
         }
     }
 
-    return sections;
+    const nextHref = asString(data.next_href);
+    return {
+        sections,
+        playlistDetails,
+        tracks,
+        ...(nextHref ? { nextHref } : {}),
+    };
 };
+
+const getSoundCloudSelectionPriority = (section: FoliumSourceExploreSection): number => {
+    const titleText = typeof section.title === 'string' ? section.title.toLowerCase() : '';
+    const idText = section.id.toLowerCase();
+    const haystack = `${titleText} ${idText}`;
+    const itemHaystack = section.items
+        .map(item => (item.kind === 'collection' ? `${item.collection.name} ${item.collection.id}`.toLowerCase() : ''))
+        .join(' ');
+
+    if (/\bdaily[\s_-]*drops?\b/.test(haystack)) return 10;
+    if (/\bdaily[\s_-]*drops?\b/.test(itemHaystack)) return 15;
+    if (/\bweekly[\s_-]*wave\b|system-playlists:weekly\b/.test(haystack)) return 20;
+    if (/\bweekly[\s_-]*wave\b|system-playlists:weekly\b/.test(itemHaystack)) return 25;
+    if (/\byour[\s_-]*discover(?:y|ies)\b|\bdiscover(?:y|ies)\b/.test(haystack)) return 30;
+    if (/\bmixed[\s_-]*for[\s_-]*you\b|\bmade[\s_-]*for[\s_-]*you\b|\bmix(?:es)?\b|\bpersonalized[\s_-]*tracks\b/.test(haystack)) return 40;
+    if (/\bmore[\s_-]*of[\s_-]*what[\s_-]*you[\s_-]*like\b|\bwhat[\s_-]*you[\s_-]*like\b/.test(haystack)) return 50;
+    if (/\balbums?[\s_-]*for[\s_-]*you\b|\balbums?\b/.test(haystack)) return 60;
+    return 100;
+};
+
+/** Orders SoundCloud `/mixed-selections` sections with personalized core feeds first while preserving API order within ties. */
+export const rankSoundCloudSelectionSections = (
+    sections: readonly FoliumSourceExploreSection[],
+): FoliumSourceExploreSection[] => (
+    sections
+        .map((section, index) => ({ section, index, priority: getSoundCloudSelectionPriority(section) }))
+        .sort((a, b) => (a.priority - b.priority) || (a.index - b.index))
+        .map(entry => entry.section)
+);
 
 /** Parses `/charts` public discovery feed as clickable single-track cards. */
 export const parseSoundCloudCharts = (rawJson: string): {
