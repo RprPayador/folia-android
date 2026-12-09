@@ -917,7 +917,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     data-testid="android-mobile-streaming-menu-trigger"
                                     aria-expanded={isMobileStreamingMenuOpen}
                                     onClick={toggleMobileStreamingMenuOpen}
-                                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-sm font-bold tracking-tight transition-colors ${
+                                    className={`inline-flex h-10 items-center gap-1.5 rounded-full border px-3 text-sm font-bold tracking-tight touch-manipulation [-webkit-tap-highlight-color:transparent] transition-colors ${
                                         isMobileStreamingMenuOpen ? activeCardTheme : cardTheme
                                     }`}
                                 >
@@ -944,7 +944,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             </div>
                         )}
 
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex shrink-0 items-center gap-2">
                             <button
                                 type="button"
                                 onClick={() => {
@@ -956,9 +956,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 data-testid="android-header-search-btn"
                                 aria-label={t('home.searchButton')}
                                 title={t('home.searchButton')}
-                                className={`android-touch-target inline-flex items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-transform active:scale-95 sm:px-3.5 sm:text-sm ${cardTheme}`}
+                                className={`relative inline-flex h-10 w-10 items-center justify-center rounded-full border px-0 text-xs font-semibold touch-manipulation [-webkit-tap-highlight-color:transparent] transition-transform active:scale-95 before:absolute before:-inset-1 before:content-[''] sm:w-auto sm:gap-1.5 sm:px-3.5 sm:text-sm ${cardTheme}`}
                             >
-                                <Search size={17} />
+                                <Search size={18} className="shrink-0" />
                                 <span className="hidden sm:inline">{t('home.searchButton')}</span>
                             </button>
                             <button
@@ -967,9 +967,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 onClick={handleRefresh}
                                 aria-label={t('android.actions.refresh')}
                                 title={t('android.actions.refresh')}
-                                className="android-touch-target flex items-center justify-center rounded-full opacity-80 transition-opacity hover:opacity-100"
+                                className={`relative inline-flex h-10 w-10 items-center justify-center rounded-full border touch-manipulation [-webkit-tap-highlight-color:transparent] transition-transform active:scale-95 before:absolute before:-inset-1 before:content-[''] ${cardTheme}`}
                             >
-                                <RefreshCw size={18} className={isRefreshing ? 'animate-spin' : ''} />
+                                <RefreshCw size={18} className={isRefreshing ? 'shrink-0 animate-spin' : 'shrink-0'} />
                             </button>
                             {!useLeftRail && onOpenSettings && (
                                 <button
@@ -978,9 +978,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={() => onOpenSettings('options')}
                                     aria-label={t('android.actions.settings')}
                                     title={t('android.actions.settings')}
-                                    className="android-touch-target flex items-center justify-center rounded-full opacity-80 transition-opacity hover:opacity-100"
+                                    className={`relative inline-flex h-10 w-10 items-center justify-center rounded-full border touch-manipulation [-webkit-tap-highlight-color:transparent] transition-transform active:scale-95 before:absolute before:-inset-1 before:content-[''] ${cardTheme}`}
                                 >
-                                    <Settings size={18} />
+                                    <Settings size={18} className="shrink-0" />
                                 </button>
                             )}
                         </div>
