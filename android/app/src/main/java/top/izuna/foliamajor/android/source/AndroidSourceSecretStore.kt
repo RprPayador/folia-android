@@ -16,6 +16,11 @@ data class SourceCredentialStatus(
     val updatedAt: Long? = null,
 )
 
+data class SourceOAuthMetadata(
+    val refreshToken: String?,
+    val expiresAtMs: Long?,
+)
+
 class AndroidSourceSecretStore(
     private val storage: KeyValueStorage,
     private val cipher: SecretCipher,
@@ -50,6 +55,7 @@ class AndroidSourceSecretStore(
 
     private fun cookiePrefKey(sourceId: String): String = "enc_source_cookie_${sourceId.trim()}"
     private fun updatedPrefKey(sourceId: String): String = "source_cookie_updated_${sourceId.trim()}"
+    private fun oauthMetaPrefKey(sourceId: String): String = "enc_source_oauth_meta_${sourceId.trim()}"
 
     @Synchronized
     fun saveCookie(sourceId: String, rawCookie: String): SourceCredentialStatus {
@@ -72,7 +78,48 @@ class AndroidSourceSecretStore(
         require(isValidSourceId(cleanId)) { "Unsupported source id: $sourceId" }
         storage.remove(cookiePrefKey(cleanId))
         storage.remove(updatedPrefKey(cleanId))
+        storage.remove(oauthMetaPrefKey(cleanId))
         return SourceCredentialStatus(sourceId = cleanId, hasCookie = false, updatedAt = null)
+    }
+
+    @Synchronized
+    fun saveOAuthMetadata(sourceId: String, refreshToken: String?, expiresAtMs: Long?) {
+        val cleanId = sourceId.trim()
+        require(isValidSourceId(cleanId)) { "Unsupported source id: $sourceId" }
+        val cleanRefresh = refreshToken?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanRefresh == null && expiresAtMs == null) {
+            storage.remove(oauthMetaPrefKey(cleanId))
+            return
+        }
+        val payload = org.json.JSONObject().apply {
+            if (cleanRefresh != null) put("refreshToken", cleanRefresh)
+            if (expiresAtMs != null) put("expiresAtMs", expiresAtMs)
+        }.toString()
+        storage.putString(oauthMetaPrefKey(cleanId), cipher.encrypt(payload))
+    }
+
+    @Synchronized
+    fun readOAuthMetadata(sourceId: String): SourceOAuthMetadata? {
+        val cleanId = sourceId.trim()
+        if (!isValidSourceId(cleanId)) return null
+        val encoded = storage.getString(oauthMetaPrefKey(cleanId)) ?: return null
+        val decoded = cipher.decrypt(encoded)?.trim().orEmpty()
+        if (decoded.isEmpty()) return null
+        return try {
+            val json = org.json.JSONObject(decoded)
+            val refresh = json.optString("refreshToken", "").trim().ifEmpty { null }
+            val expiresAt = if (json.has("expiresAtMs")) json.optLong("expiresAtMs", 0L).takeIf { it > 0L } else null
+            if (refresh == null && expiresAt == null) null else SourceOAuthMetadata(refresh, expiresAt)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Synchronized
+    fun clearOAuthMetadata(sourceId: String) {
+        val cleanId = sourceId.trim()
+        if (!isValidSourceId(cleanId)) return
+        storage.remove(oauthMetaPrefKey(cleanId))
     }
 
     @Synchronized

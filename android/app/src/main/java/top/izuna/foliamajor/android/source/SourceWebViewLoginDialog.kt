@@ -35,6 +35,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
@@ -120,10 +122,12 @@ class SourceWebViewLoginDialog(
     private var clipboardBannerText: TextView? = null
     private var errorBanner: LinearLayout? = null
     private var errorBannerText: TextView? = null
+    private var errorEmailFallbackBtn: TextView? = null
 
     private var settled = false
     private var pollRunnable: Runnable? = null
     private var soundCloudUpsellWatchdog: Runnable? = null
+    private var googleBlockCheckRunnable: Runnable? = null
     private var soundCloudDesktopFallbackAttempted = false
     private var lastDetectedClipboardUrl: String? = null
     private var lastOfferedClipboardUrl: String? = null
@@ -356,8 +360,26 @@ class SourceWebViewLoginDialog(
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(8), 0, 0)
         }
+        val errEmailBtn = TextView(activity).apply {
+            text = localized("改用邮箱密码登录", "Use Email & Password")
+            setTextColor(Color.parseColor("#052e16"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(typeface, Typeface.BOLD)
+            background = pillBackground("#34d399", null, 8)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                errBanner.visibility = View.GONE
+                destroyPopupWebView()
+                webView?.requestFocus()
+            }
+        }
         val errBrowserBtn = TextView(activity).apply {
-            text = localized("在外部浏览器打开", "Open in External Browser")
+            text = localized("用系统浏览器打开", "Open in Browser")
             setTextColor(Color.parseColor("#18181b"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, Typeface.BOLD)
@@ -381,6 +403,7 @@ class SourceWebViewLoginDialog(
                 active?.reload()
             }
         }
+        errActions.addView(errEmailBtn)
         errActions.addView(errBrowserBtn)
         errActions.addView(errRetryBtn)
         errBanner.addView(errText)
@@ -451,11 +474,12 @@ class SourceWebViewLoginDialog(
         clipboardBannerText = clipText
         errorBanner = errBanner
         errorBannerText = errText
+        errorEmailFallbackBtn = errEmailBtn
         activeDialog = this
 
         val startUrl = initialUrl?.takeIf { isVerificationUrlForSource(policy.sourceId, it) } ?: policy.loginUrl
         dlg.show()
-        wv.loadUrl(startUrl)
+        wv.loadUrl(startUrl, buildLoginRequestHeaders())
         startPolling()
         inspectClipboardForVerificationLink()
     }
@@ -479,6 +503,15 @@ class SourceWebViewLoginDialog(
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
+        }
+
+        // Prevent Android WebView from broadcasting the app package name in `X-Requested-With` to auth hosts.
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet())
+            }
+        } catch (_: Throwable) {
+            // Best-effort hardening when AndroidX WebKit feature is unavailable on older WebView builds.
         }
 
         val cookieManager = CookieManager.getInstance()
@@ -552,6 +585,18 @@ class SourceWebViewLoginDialog(
                 }
             }
 
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                val safeUrl = url.orEmpty()
+                if (isGoogleOAuthUrl(safeUrl) && view != null) {
+                    if (isGoogleOAuthBlockedUrl(safeUrl)) {
+                        showGoogleWebViewBlockedBanner()
+                    } else {
+                        scheduleGoogleWebViewBlockCheck(view, safeUrl)
+                    }
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 val safeUrl = url.orEmpty()
@@ -563,19 +608,14 @@ class SourceWebViewLoginDialog(
                         }
                         scheduleSoundCloudUpsellWatchdog(view, safeUrl)
                     }
-                    // Google sometimes serves disallowed_useragent with HTTP 200; inspect page text to surface guidance.
+                    // Google serves disallowed_useragent / "This browser or app may not be secure" with HTTP 200
+                    // (often rendered asynchronously by the accounts.google.com SPA in the user's locale).
                     if (isGoogleOAuthUrl(safeUrl) && view != null) {
-                        view.evaluateJavascript(
-                            "(function(){var t=(document.body&&document.body.innerText)||'';return /disallowed_useragent|couldn.?t sign you in|browser or app may not be secure/i.test(t)?'blocked':'ok';})();",
-                        ) { res ->
-                            if (res != null && res.contains("blocked")) {
-                                showInlineErrorBanner(
-                                    localized(
-                                        "Google 拒绝了内置 WebView 的 OAuth 登录。请点左上角「←」改用邮箱密码登录，或点击下方「在外部浏览器打开」。",
-                                        "Google blocked embedded WebView OAuth. Tap Back to use email/password, or open in your external browser.",
-                                    ),
-                                )
-                            }
+                        if (isGoogleOAuthBlockedUrl(safeUrl)) {
+                            showGoogleWebViewBlockedBanner()
+                        } else {
+                            probeGoogleWebViewBlock(view)
+                            scheduleGoogleWebViewBlockCheck(view, safeUrl)
                         }
                     }
                 }
@@ -616,12 +656,7 @@ class SourceWebViewLoginDialog(
                 val status = errorResponse?.statusCode ?: return
                 val failingUrl = request.url?.toString().orEmpty()
                 if (status == 403 && isGoogleOAuthUrl(failingUrl)) {
-                    showInlineErrorBanner(
-                        localized(
-                            "Google 拒绝了内置 WebView 的 OAuth 登录（403）。请返回改用邮箱密码登录，或点击「在外部浏览器打开」。",
-                            "Google rejected embedded WebView OAuth (HTTP 403). Go back to sign in with email/password, or open in your external browser.",
-                        ),
-                    )
+                    showGoogleWebViewBlockedBanner()
                 }
             }
 
@@ -649,8 +684,8 @@ class SourceWebViewLoginDialog(
             "For email verification, copy the email link and tap Paste Verify Link (or share it to Folia).",
         )
         "soundcloud" -> localized(
-            "若 Google 登录受限，可改用邮箱密码登录，或点右上角「浏览器」打开外部登录页。",
-            "If Google sign-in is restricted, use email/password or tap Browser above.",
+            "Google 账号禁止在内置网页登录；请直接用邮箱密码登录，或点右上角「浏览器」用系统浏览器打开。",
+            "Google blocks sign-in inside WebViews. Use email & password here, or tap Browser above.",
         )
         else -> localized(
             "登录成功后将自动保存凭证；如遇验证邮件可粘贴验证链接直接打开。",
@@ -671,12 +706,58 @@ class SourceWebViewLoginDialog(
         }
     }
 
-    private fun showInlineErrorBanner(message: String) {
+    private fun showInlineErrorBanner(message: String, showEmailFallbackAction: Boolean = false) {
         mainHandler.post {
             if (settled) return@post
             errorBannerText?.text = message
+            errorEmailFallbackBtn?.visibility = if (showEmailFallbackAction && popupWebView != null) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
             errorBanner?.visibility = View.VISIBLE
         }
+    }
+
+    private fun showGoogleWebViewBlockedBanner() {
+        showInlineErrorBanner(
+            message = localized(
+                "Google 禁止在内置 WebView 中完成 Google 账号登录。请点下方「改用邮箱密码登录」（直接返回邮箱输入框），或用系统浏览器打开 SoundCloud 后复制 oauth_token。",
+                "Google blocks signing in with Google inside embedded WebViews. Tap Use Email & Password below, or open SoundCloud in your system browser.",
+            ),
+            showEmailFallbackAction = true,
+        )
+    }
+
+    private fun probeGoogleWebViewBlock(view: WebView) {
+        view.evaluateJavascript(
+            "(function(){return ((document.body&&document.body.innerText)||'').slice(0,1200);})();",
+        ) { raw ->
+            if (settled) return@evaluateJavascript
+            if (isGoogleWebViewBlockedText(raw)) {
+                showGoogleWebViewBlockedBanner()
+            }
+        }
+    }
+
+    private fun scheduleGoogleWebViewBlockCheck(view: WebView, url: String) {
+        cancelGoogleBlockCheck()
+        val task = Runnable {
+            if (settled) return@Runnable
+            if (view !== popupWebView && view !== webView) return@Runnable
+            if (isGoogleOAuthBlockedUrl(view.url ?: url)) {
+                showGoogleWebViewBlockedBanner()
+                return@Runnable
+            }
+            probeGoogleWebViewBlock(view)
+        }
+        googleBlockCheckRunnable = task
+        mainHandler.postDelayed(task, 650L)
+    }
+
+    private fun cancelGoogleBlockCheck() {
+        googleBlockCheckRunnable?.let { mainHandler.removeCallbacks(it) }
+        googleBlockCheckRunnable = null
     }
 
     /** Called by MainActivity.onResume / dialog focus regain after returning from Mail or external browser. */
@@ -710,7 +791,7 @@ class SourceWebViewLoginDialog(
             errorBanner?.visibility = View.GONE
             clipboardBanner?.visibility = View.GONE
             destroyPopupWebView()
-            webView?.loadUrl(clean)
+            webView?.loadUrl(clean, buildLoginRequestHeaders())
         }
         return true
     }
@@ -750,14 +831,8 @@ class SourceWebViewLoginDialog(
     }
 
     private fun openCurrentPageInExternalBrowser() {
-        val candidate = (popupWebView?.url ?: webView?.url)?.takeIf { it.startsWith("https://") }
-            ?: policy.loginUrl
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(candidate)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            activity.startActivity(intent)
-        } catch (_: Exception) {
+        val candidate = resolveExternalBrowserUrl(popupWebView?.url ?: webView?.url, policy)
+        if (!CustomTabsLauncher.openUrl(activity, candidate)) {
             showInlineErrorBanner(
                 localized("无法拉起系统浏览器，请检查设备默认浏览器设置。", "Could not open the system browser."),
             )
@@ -857,7 +932,7 @@ class SourceWebViewLoginDialog(
                         soundCloudDesktopFallbackAttempted = true
                         Log.w(TAG, "[SourceWebViewLoginDialog] Detected SoundCloud mobile upsell/spinner; reloading desktop signin")
                         view.settings.userAgentString = DESKTOP_LOGIN_USER_AGENT
-                        view.loadUrl(policy.loginUrl)
+                        view.loadUrl(policy.loginUrl, buildLoginRequestHeaders())
                     } else {
                         showInlineErrorBanner(
                             localized(
@@ -882,6 +957,7 @@ class SourceWebViewLoginDialog(
         pollRunnable?.let { mainHandler.removeCallbacks(it) }
         pollRunnable = null
         cancelSoundCloudUpsellWatchdog()
+        cancelGoogleBlockCheck()
     }
 
     private fun checkCookiesAndMaybeFinish(currentUrl: String) {
@@ -927,6 +1003,7 @@ class SourceWebViewLoginDialog(
     }
 
     private fun destroyPopupWebView() {
+        cancelGoogleBlockCheck()
         val popup = popupWebView ?: return
         popupWebView = null
         try {
@@ -1051,6 +1128,72 @@ class SourceWebViewLoginDialog(
             ".auth0.com",
             ".okta.com",
         )
+
+        private val GOOGLE_BLOCKED_TEXT_REGEX = Regex(
+            "disallowed_useragent|couldn.?t sign you in|browser or app may not be secure|try using a different browser|" +
+                "此浏览器或应用可能不安全|浏览器或应用可能不安全|请尝试使用其他浏览器|" +
+                "這個瀏覽器或應用程式可能不安全|請嘗試使用其他瀏覽器|" +
+                "このブラウザまたはアプリは安全でない可能性があります",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Builds standard browser request headers (including locale-aware `Accept-Language`) for login navigations. */
+        fun buildLoginRequestHeaders(locale: Locale = Locale.getDefault()): Map<String, String> {
+            val lang = locale.language.lowercase(Locale.US)
+            val country = locale.country.uppercase(Locale.US)
+            val acceptLanguage = when {
+                lang == "zh" && (country == "TW" || country == "HK" || country == "MO") ->
+                    "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7"
+                lang == "zh" ->
+                    "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7"
+                lang.isNotEmpty() && lang != "en" -> {
+                    val tag = if (country.isNotEmpty()) "$lang-$country" else lang
+                    "$tag,$lang;q=0.9,en-US;q=0.8,en;q=0.7"
+                }
+                else -> "en-US,en;q=0.9"
+            }
+            return mapOf("Accept-Language" to acceptLanguage)
+        }
+
+        /** True when a Google OAuth URL explicitly indicates an embedded WebView rejection. */
+        fun isGoogleOAuthBlockedUrl(rawUrl: String?): Boolean {
+            val trimmed = rawUrl?.trim().orEmpty()
+            if (trimmed.isEmpty() || !isGoogleOAuthUrl(trimmed)) return false
+            val lower = trimmed.lowercase(Locale.US)
+            return lower.contains("disallowed_useragent") || lower.contains("/signin/rejected")
+        }
+
+        /** True when rendered Google OAuth page text (EN/ZH-CN/ZH-TW/JA) indicates WebView rejection. */
+        fun isGoogleWebViewBlockedText(rawText: String?): Boolean {
+            val trimmed = rawText?.trim().orEmpty()
+            if (trimmed.isEmpty() || trimmed == "null") return false
+            val decoded = if (trimmed.length >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+                try {
+                    org.json.JSONArray("[$trimmed]").optString(0, trimmed)
+                } catch (_: Exception) {
+                    trimmed
+                }
+            } else {
+                trimmed
+            }
+            return GOOGLE_BLOCKED_TEXT_REGEX.containsMatchIn(decoded)
+        }
+
+        /**
+         * Chooses the safest HTTPS URL when handing off to the system browser / Chrome Custom Tabs.
+         * Never hands off a dead Google OAuth popup URL (whose `window.opener` cannot survive across browser sandboxes);
+         * falls back to the source's main login page instead.
+         */
+        fun resolveExternalBrowserUrl(currentUrl: String?, policy: SourceProxyPolicy): String {
+            val trimmed = currentUrl?.trim().orEmpty()
+            if (!trimmed.startsWith("https://", ignoreCase = true)) {
+                return policy.loginUrl
+            }
+            if (isGoogleOAuthUrl(trimmed)) {
+                return policy.loginUrl
+            }
+            return trimmed
+        }
 
         /** True only for HTTP(S) URLs safe to pass to Android CookieManager.getCookie() without URISyntaxException. */
         fun isHttpCookieCheckUrl(rawUrl: String?): Boolean {

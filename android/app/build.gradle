@@ -7,6 +7,34 @@ if (keystorePropsFile.exists()) {
     keystorePropsFile.withInputStream { keystoreProps.load(it) }
 }
 
+def localPropsFile = rootProject.file('local.properties')
+def localProps = new Properties()
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+
+def quoteBuildConfigString = { String raw ->
+    def safe = (raw ?: '').trim()
+        .replace('\\', '\\\\')
+        .replace('"', '\\"')
+        .replace('\r', '')
+        .replace('\n', '')
+    return "\"${safe}\""
+}
+
+def soundCloudOAuthClientId = System.getenv('FOLIA_SOUNDCLOUD_OAUTH_CLIENT_ID')
+    ?: localProps.getProperty('soundcloud.oauth.clientId')
+    ?: keystoreProps.getProperty('soundcloud.oauth.clientId')
+    ?: ''
+def soundCloudOAuthClientSecret = System.getenv('FOLIA_SOUNDCLOUD_OAUTH_CLIENT_SECRET')
+    ?: localProps.getProperty('soundcloud.oauth.clientSecret')
+    ?: keystoreProps.getProperty('soundcloud.oauth.clientSecret')
+    ?: ''
+def soundCloudOAuthRedirectUri = System.getenv('FOLIA_SOUNDCLOUD_OAUTH_REDIRECT_URI')
+    ?: localProps.getProperty('soundcloud.oauth.redirectUri')
+    ?: keystoreProps.getProperty('soundcloud.oauth.redirectUri')
+    ?: 'folia://auth/soundcloud/callback'
+
 def releaseStorePath = System.getenv('FOLIA_KEYSTORE_PATH') ?: keystoreProps.getProperty('storeFile')
 def releaseStorePassword = System.getenv('FOLIA_KEYSTORE_PASSWORD') ?: keystoreProps.getProperty('storePassword')
 def releaseKeyAlias = System.getenv('FOLIA_KEY_ALIAS') ?: keystoreProps.getProperty('keyAlias')
@@ -22,6 +50,9 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 12
         versionName "0.0.12"
+        buildConfigField "String", "SOUNDCLOUD_OAUTH_CLIENT_ID", quoteBuildConfigString(soundCloudOAuthClientId)
+        buildConfigField "String", "SOUNDCLOUD_OAUTH_CLIENT_SECRET", quoteBuildConfigString(soundCloudOAuthClientSecret)
+        buildConfigField "String", "SOUNDCLOUD_OAUTH_REDIRECT_URI", quoteBuildConfigString(soundCloudOAuthRedirectUri)
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -52,6 +83,9 @@ android {
             }
         }
     }
+    buildFeatures {
+        buildConfig true
+    }
     kotlinOptions {
         jvmTarget = '21'
     }
@@ -69,9 +103,11 @@ repositories {
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.browser:browser:1.8.0"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.media:media:1.7.0"
+    implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     implementation "com.squareup.okhttp3:okhttp:4.12.0"
     implementation "com.google.zxing:core:3.5.3"
     implementation project(':capacitor-android')

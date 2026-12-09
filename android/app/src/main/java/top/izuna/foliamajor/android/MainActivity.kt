@@ -21,6 +21,7 @@ import top.izuna.foliamajor.android.netease.NeteaseBridge
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
+import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 
 /**
@@ -51,6 +52,7 @@ class MainActivity : BridgeActivity() {
     }
     private var notificationPermissionRequested = false
     private var pendingVerificationLink: DetectedVerificationLink? = null
+    private var pendingOAuthCallbackUrl: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(FoliaAndroidPlugin::class.java)
@@ -59,13 +61,36 @@ class MainActivity : BridgeActivity() {
         configureEdgeToEdge()
         configureWebView()
         installBackHandler()
+        handleIncomingOAuthRedirect(intent)
         handleIncomingShareIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingOAuthRedirect(intent)
         handleIncomingShareIntent(intent)
+    }
+
+    private fun handleIncomingOAuthRedirect(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val rawUrl = incoming.data?.toString()?.trim().orEmpty()
+        if (rawUrl.isEmpty()) return
+        if (!SoundCloudOAuthManager.isCallbackUrl(rawUrl, BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI)) {
+            return
+        }
+        val plugin = FoliaAndroidPlugin.activeInstance
+        if (plugin != null) {
+            plugin.handleIncomingSoundCloudOAuthCallback(rawUrl)
+        } else {
+            pendingOAuthCallbackUrl = rawUrl
+        }
+    }
+
+    internal fun consumePendingOAuthCallbackUrl(): String? {
+        val url = pendingOAuthCallbackUrl
+        pendingOAuthCallbackUrl = null
+        return url
     }
 
     private fun handleIncomingShareIntent(incoming: Intent?) {
@@ -301,6 +326,12 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         SourceWebViewLoginDialog.activeDialog?.onHostResumed()
+        val pendingOAuth = consumePendingOAuthCallbackUrl()
+        if (pendingOAuth != null) {
+            FoliaAndroidPlugin.activeInstance?.handleIncomingSoundCloudOAuthCallback(pendingOAuth)
+        } else {
+            FoliaAndroidPlugin.activeInstance?.onHostResumed()
+        }
         val pending = consumePendingVerificationLink()
         if (pending != null) {
             FoliaAndroidPlugin.activeInstance?.handleIncomingVerificationLink(pending)

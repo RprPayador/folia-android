@@ -299,6 +299,7 @@ class AndroidSourceHttpProxy(
     private val secretStore: AndroidSourceSecretStore,
     val registry: SourceProxyRegistry = SourceProxyRegistry(),
     private val baseClient: OkHttpClient = defaultClient(),
+    private val oauthTokenRefresher: ((sourceId: String, failedToken: String?) -> Boolean)? = null,
 ) {
     companion object {
         private const val TAG = "FoliaSourceHttpProxy"
@@ -451,7 +452,14 @@ class AndroidSourceHttpProxy(
             )
         }
 
-        val savedCookie = if (req.includeAuth) secretStore.readCookie(policy.sourceId) else null
+        if (req.includeAuth && oauthTokenRefresher != null) {
+            try {
+                oauthTokenRefresher.invoke(policy.sourceId, null)
+            } catch (_: Exception) {
+                // Best-effort proactive refresh before issuing the request.
+            }
+        }
+        var savedCookie = if (req.includeAuth) secretStore.readCookie(policy.sourceId) else null
         val safeTimeout = req.timeoutMs.coerceIn(5_000L, 60_000L)
         val client = baseClient.newBuilder()
             .callTimeout(safeTimeout, TimeUnit.MILLISECONDS)
@@ -462,6 +470,7 @@ class AndroidSourceHttpProxy(
 
         var method = initialMethod
         var body = req.body
+        var retriedAuthRefresh = false
 
         try {
             var hops = 0
@@ -516,49 +525,78 @@ class AndroidSourceHttpProxy(
                 }
 
                 val response = client.newCall(builder.build()).execute()
+                var shouldRetryAfterRefresh = false
                 try {
-                    if (response.code in setOf(301, 302, 303, 307, 308)) {
-                        val location = response.header("Location")?.trim()
-                        if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
-                            val resolved = try {
-                                uri.resolve(location)
-                            } catch (_: Exception) {
-                                null
-                            }
-                            if (resolved == null || resolved.scheme?.lowercase() != "https" || !policy.isHostAllowed(resolved.host ?: "")) {
-                                return SourceProxyResponse(
-                                    ok = false,
-                                    status = 0,
-                                    statusText = "",
-                                    bodyText = "",
-                                    durationMs = System.currentTimeMillis() - startedAt,
-                                    errorCode = "disallowed-redirect",
-                                    errorMessage = "Redirect target is outside the allowlist for ${policy.sourceId}",
-                                )
-                            }
-                            currentUri = resolved
-                            if (response.code == 303 || (response.code in setOf(301, 302) && method == "POST")) {
-                                method = "GET"
-                                body = null
-                            }
-                            hops += 1
-                            continue
+                    if (
+                        response.code == 401 &&
+                        req.includeAuth &&
+                        !retriedAuthRefresh &&
+                        oauthTokenRefresher != null &&
+                        policy.shouldAttachAuthHeader(host)
+                    ) {
+                        val failedToken = extractAuthToken(
+                            savedCookie,
+                            policy.authHeaderCookieName ?: policy.requiredCookieName,
+                        )
+                        val refreshed = try {
+                            oauthTokenRefresher.invoke(policy.sourceId, failedToken)
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (refreshed) {
+                            savedCookie = secretStore.readCookie(policy.sourceId)
+                            retriedAuthRefresh = true
+                            shouldRetryAfterRefresh = true
                         }
                     }
 
-                    val rawBody = response.body?.string().orEmpty()
-                    val bounded = if (rawBody.length > MAX_BODY_CHARS) rawBody.substring(0, MAX_BODY_CHARS) else rawBody
-                    return SourceProxyResponse(
-                        ok = response.isSuccessful,
-                        status = response.code,
-                        statusText = response.message,
-                        bodyText = redactSecrets(bounded, savedCookie, policy.requiredCookieName),
-                        contentType = response.header("Content-Type").orEmpty(),
-                        finalUrl = uri.toString(),
-                        durationMs = System.currentTimeMillis() - startedAt,
-                    )
+                    if (!shouldRetryAfterRefresh) {
+                        if (response.code in setOf(301, 302, 303, 307, 308)) {
+                            val location = response.header("Location")?.trim()
+                            if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
+                                val resolved = try {
+                                    uri.resolve(location)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                if (resolved == null || resolved.scheme?.lowercase() != "https" || !policy.isHostAllowed(resolved.host ?: "")) {
+                                    return SourceProxyResponse(
+                                        ok = false,
+                                        status = 0,
+                                        statusText = "",
+                                        bodyText = "",
+                                        durationMs = System.currentTimeMillis() - startedAt,
+                                        errorCode = "disallowed-redirect",
+                                        errorMessage = "Redirect target is outside the allowlist for ${policy.sourceId}",
+                                    )
+                                }
+                                currentUri = resolved
+                                if (response.code == 303 || (response.code in setOf(301, 302) && method == "POST")) {
+                                    method = "GET"
+                                    body = null
+                                }
+                                hops += 1
+                                continue
+                            }
+                        }
+
+                        val rawBody = response.body?.string().orEmpty()
+                        val bounded = if (rawBody.length > MAX_BODY_CHARS) rawBody.substring(0, MAX_BODY_CHARS) else rawBody
+                        return SourceProxyResponse(
+                            ok = response.isSuccessful,
+                            status = response.code,
+                            statusText = response.message,
+                            bodyText = redactSecrets(bounded, savedCookie, policy.requiredCookieName),
+                            contentType = response.header("Content-Type").orEmpty(),
+                            finalUrl = uri.toString(),
+                            durationMs = System.currentTimeMillis() - startedAt,
+                        )
+                    }
                 } finally {
                     response.close()
+                }
+                if (shouldRetryAfterRefresh) {
+                    continue
                 }
             }
             return SourceProxyResponse(

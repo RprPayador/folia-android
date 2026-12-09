@@ -1,0 +1,530 @@
+package top.izuna.foliamajor.android.source
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.util.Log
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsClient
+import androidx.browser.customtabs.CustomTabsIntent
+import okhttp3.FormBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import top.izuna.foliamajor.android.Base64Compat
+import top.izuna.foliamajor.android.ai.KeyValueStorage
+import top.izuna.foliamajor.android.ai.SharedPrefsKeyValueStorage
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/**
+ * Launches HTTPS URLs in Chrome Custom Tabs when a provider is installed,
+ * falling back cleanly to the system browser (`Intent.ACTION_VIEW`).
+ */
+object CustomTabsLauncher {
+    private const val TOOLBAR_COLOR_HEX = "#14141a"
+
+    fun openUrl(context: Context, rawUrl: String): Boolean {
+        val clean = rawUrl.trim()
+        if (!clean.startsWith("https://", ignoreCase = true)) return false
+        val uri = try {
+            Uri.parse(clean)
+        } catch (_: Exception) {
+            return false
+        }
+        return try {
+            val colorParams = CustomTabColorSchemeParams.Builder()
+                .setToolbarColor(Color.parseColor(TOOLBAR_COLOR_HEX))
+                .build()
+            val customTabsIntent = CustomTabsIntent.Builder()
+                .setDefaultColorSchemeParams(colorParams)
+                .setShowTitle(true)
+                .setUrlBarHidingEnabled(false)
+                .build()
+            val customTabsPackage = CustomTabsClient.getPackageName(context, null)
+            if (!customTabsPackage.isNullOrBlank()) {
+                customTabsIntent.intent.setPackage(customTabsPackage)
+            }
+            if (context !is Activity) {
+                customTabsIntent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            customTabsIntent.launchUrl(context, uri)
+            true
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
+                    if (context !is Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                }
+                context.startActivity(fallback)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+}
+
+data class SoundCloudOAuthConfig(
+    val clientId: String,
+    val clientSecret: String,
+    val redirectUri: String = DEFAULT_REDIRECT_URI,
+) {
+    fun isConfigured(): Boolean {
+        val cid = clientId.trim()
+        val redir = redirectUri.trim()
+        if (cid.isEmpty() || redir.isEmpty()) return false
+        val parsed = try {
+            URI(redir)
+        } catch (_: Exception) {
+            return false
+        }
+        val scheme = parsed.scheme?.lowercase(Locale.US).orEmpty()
+        return scheme.isNotEmpty() && !parsed.host.isNullOrBlank()
+    }
+
+    companion object {
+        const val DEFAULT_REDIRECT_URI = "folia://auth/soundcloud/callback"
+    }
+}
+
+data class SoundCloudOAuthPendingSession(
+    val state: String,
+    val codeVerifier: String,
+    val redirectUri: String,
+    val createdAtMs: Long,
+)
+
+data class SoundCloudOAuthCallbackParams(
+    val code: String?,
+    val state: String?,
+    val error: String?,
+    val errorDescription: String?,
+)
+
+sealed class SoundCloudOAuthExchangeResult {
+    data class Success(
+        val expiresAtMs: Long?,
+        val hasRefreshToken: Boolean,
+    ) : SoundCloudOAuthExchangeResult()
+
+    data class Failure(
+        val code: String,
+        val message: String,
+    ) : SoundCloudOAuthExchangeResult()
+}
+
+/**
+ * RFC 8252 + OAuth 2.1 (PKCE S256) manager for SoundCloud login on Android via Chrome Custom Tabs.
+ *
+ * When a registered SoundCloud OAuth client (`client_id`, `client_secret`, `redirect_uri`) is configured
+ * at build time, authorization runs in Chrome Custom Tabs so Google / Apple / SoundCloud sign-in is never
+ * blocked by embedded WebView restrictions, redirects back into Folia via `folia://auth/soundcloud/callback`,
+ * exchanges the authorization code for an access/refresh token pair, and stores tokens strictly encrypted in
+ * [AndroidSourceSecretStore]. Refresh tokens are single-use and rotated atomically under a lock.
+ */
+class SoundCloudOAuthManager(
+    val config: SoundCloudOAuthConfig,
+    private val secretStore: AndroidSourceSecretStore,
+    private val pendingStorage: KeyValueStorage,
+    private val httpClient: OkHttpClient = defaultHttpClient(),
+    private val clock: () -> Long = { System.currentTimeMillis() },
+) {
+    fun isConfigured(): Boolean = config.isConfigured()
+
+    fun isCallbackUri(uri: Uri?): Boolean = isCallbackUrl(uri?.toString(), config.redirectUri)
+
+    /** Creates and persists a fresh PKCE S256 + CSRF state session and returns the SoundCloud authorize URL. */
+    @Synchronized
+    fun beginAuthorization(): String {
+        require(isConfigured()) { "SoundCloud OAuth client is not configured" }
+        val verifier = generateCodeVerifier()
+        val challenge = computeCodeChallenge(verifier)
+        val state = generateState()
+        val session = SoundCloudOAuthPendingSession(
+            state = state,
+            codeVerifier = verifier,
+            redirectUri = config.redirectUri.trim(),
+            createdAtMs = clock(),
+        )
+        savePendingSession(session)
+        return buildAuthorizeUrl(
+            clientId = config.clientId.trim(),
+            redirectUri = session.redirectUri,
+            codeChallenge = challenge,
+            state = state,
+        )
+    }
+
+    /** Launches the SoundCloud OAuth authorize page in Chrome Custom Tabs (with system browser fallback). */
+    fun launchAuthorization(context: Context): Boolean {
+        if (!isConfigured()) return false
+        val authorizeUrl = beginAuthorization()
+        val launched = CustomTabsLauncher.openUrl(context, authorizeUrl)
+        if (!launched) {
+            clearPendingSession()
+        }
+        return launched
+    }
+
+    /** True when an in-flight OAuth PKCE session exists and has not expired. */
+    @Synchronized
+    fun hasActivePendingSession(): Boolean = readValidPendingSession() != null
+
+    @Synchronized
+    fun clearPendingSession() {
+        pendingStorage.remove(PENDING_SESSION_KEY)
+    }
+
+    /**
+     * Validates an incoming OAuth redirect URL against the pending PKCE session and exchanges
+     * the authorization code at `https://secure.soundcloud.com/oauth/token`.
+     * Must be called off the main thread.
+     */
+    fun completeAuthorizationFromUrl(rawCallbackUrl: String): SoundCloudOAuthExchangeResult {
+        if (!isConfigured()) {
+            return SoundCloudOAuthExchangeResult.Failure("not-configured", "SoundCloud OAuth client is not configured")
+        }
+        if (!isCallbackUrl(rawCallbackUrl, config.redirectUri)) {
+            return SoundCloudOAuthExchangeResult.Failure("invalid-callback", "Callback URL does not match redirect_uri")
+        }
+        val params = parseCallbackUrl(rawCallbackUrl)
+        val pending = consumePendingSession()
+            ?: return SoundCloudOAuthExchangeResult.Failure("missing-session", "OAuth login session expired or not found")
+
+        if (!params.error.isNullOrBlank()) {
+            val cleanCode = params.error.trim()
+            val cleanMsg = params.errorDescription?.trim().orEmpty().ifEmpty { cleanCode }
+            return SoundCloudOAuthExchangeResult.Failure(cleanCode, cleanMsg)
+        }
+        if (params.state.isNullOrBlank() || params.state != pending.state) {
+            return SoundCloudOAuthExchangeResult.Failure("state-mismatch", "OAuth state mismatch")
+        }
+        val code = params.code?.trim().orEmpty()
+        if (code.isEmpty()) {
+            return SoundCloudOAuthExchangeResult.Failure("missing-code", "OAuth callback missing authorization code")
+        }
+
+        val form = FormBody.Builder()
+            .add("grant_type", "authorization_code")
+            .add("client_id", config.clientId.trim())
+            .apply {
+                val secret = config.clientSecret.trim()
+                if (secret.isNotEmpty()) {
+                    add("client_secret", secret)
+                }
+            }
+            .add("redirect_uri", pending.redirectUri)
+            .add("code", code)
+            .add("code_verifier", pending.codeVerifier)
+            .build()
+
+        val request = Request.Builder()
+            .url(TOKEN_ENDPOINT)
+            .header("Accept", "application/json; charset=utf-8")
+            .post(form)
+            .build()
+
+        return try {
+            httpClient.newCall(request).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    Log.w(TAG, "[SoundCloudOAuth] Token exchange failed with HTTP ${response.code}")
+                    return SoundCloudOAuthExchangeResult.Failure(
+                        code = "http-${response.code}",
+                        message = "SoundCloud token exchange failed (${response.code})",
+                    )
+                }
+                val parsed = parseTokenResponse(rawBody, clock())
+                    ?: return SoundCloudOAuthExchangeResult.Failure(
+                        code = "invalid-token-response",
+                        message = "SoundCloud token endpoint returned an invalid payload",
+                    )
+                persistTokens(parsed.accessToken, parsed.refreshToken, parsed.expiresAtMs)
+                SoundCloudOAuthExchangeResult.Success(
+                    expiresAtMs = parsed.expiresAtMs,
+                    hasRefreshToken = !parsed.refreshToken.isNullOrBlank(),
+                )
+            }
+        } catch (err: Exception) {
+            Log.w(TAG, "[SoundCloudOAuth] Token exchange network error: ${err.javaClass.simpleName}")
+            SoundCloudOAuthExchangeResult.Failure("network", "SoundCloud token exchange network error")
+        }
+    }
+
+    /**
+     * Refreshes the SoundCloud OAuth access token when near expiry (`failedToken == null`) or after
+     * an HTTP 401 (`failedToken != null`). Synchronized to protect single-use refresh token rotation.
+     */
+    @Synchronized
+    fun refreshTokenIfNeeded(failedToken: String? = null): Boolean {
+        if (!isConfigured()) return false
+        val meta = secretStore.readOAuthMetadata(SOURCE_ID) ?: return false
+        val refreshToken = meta.refreshToken?.trim().orEmpty()
+        if (refreshToken.isEmpty()) return false
+
+        val currentStored = AndroidSourceHttpProxy.extractAuthToken(
+            secretStore.readCookie(SOURCE_ID),
+            "oauth_token",
+        )
+        // If another concurrent request already rotated the token after `failedToken` failed, reuse it immediately.
+        if (!failedToken.isNullOrBlank() && !currentStored.isNullOrBlank() && currentStored != failedToken) {
+            return true
+        }
+        val now = clock()
+        if (failedToken.isNullOrBlank()) {
+            val expiresAt = meta.expiresAtMs ?: return false
+            if (expiresAt - now > REFRESH_SKEW_MS) {
+                return false
+            }
+        }
+
+        val form = FormBody.Builder()
+            .add("grant_type", "refresh_token")
+            .add("client_id", config.clientId.trim())
+            .apply {
+                val secret = config.clientSecret.trim()
+                if (secret.isNotEmpty()) {
+                    add("client_secret", secret)
+                }
+            }
+            .add("refresh_token", refreshToken)
+            .build()
+
+        val request = Request.Builder()
+            .url(TOKEN_ENDPOINT)
+            .header("Accept", "application/json; charset=utf-8")
+            .post(form)
+            .build()
+
+        return try {
+            httpClient.newCall(request).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    Log.w(TAG, "[SoundCloudOAuth] Token refresh failed with HTTP ${response.code}")
+                    if (response.code == 400 || response.code == 401) {
+                        secretStore.clearOAuthMetadata(SOURCE_ID)
+                    }
+                    return false
+                }
+                val parsed = parseTokenResponse(rawBody, clock()) ?: return false
+                persistTokens(parsed.accessToken, parsed.refreshToken ?: refreshToken, parsed.expiresAtMs)
+                true
+            }
+        } catch (err: Exception) {
+            Log.w(TAG, "[SoundCloudOAuth] Token refresh network error: ${err.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun persistTokens(accessToken: String, refreshToken: String?, expiresAtMs: Long?) {
+        secretStore.saveCookie(SOURCE_ID, "oauth_token=$accessToken")
+        secretStore.saveOAuthMetadata(SOURCE_ID, refreshToken, expiresAtMs)
+    }
+
+    @Synchronized
+    private fun savePendingSession(session: SoundCloudOAuthPendingSession) {
+        val json = JSONObject().apply {
+            put("state", session.state)
+            put("codeVerifier", session.codeVerifier)
+            put("redirectUri", session.redirectUri)
+            put("createdAtMs", session.createdAtMs)
+        }.toString()
+        pendingStorage.putString(PENDING_SESSION_KEY, json)
+    }
+
+    @Synchronized
+    private fun readValidPendingSession(): SoundCloudOAuthPendingSession? {
+        val raw = pendingStorage.getString(PENDING_SESSION_KEY) ?: return null
+        return try {
+            val json = JSONObject(raw)
+            val state = json.optString("state", "").trim()
+            val verifier = json.optString("codeVerifier", "").trim()
+            val redirectUri = json.optString("redirectUri", "").trim()
+            val createdAt = json.optLong("createdAtMs", 0L)
+            if (state.isEmpty() || verifier.isEmpty() || redirectUri.isEmpty() || createdAt <= 0L) {
+                pendingStorage.remove(PENDING_SESSION_KEY)
+                return null
+            }
+            if (clock() - createdAt > PENDING_SESSION_TTL_MS) {
+                pendingStorage.remove(PENDING_SESSION_KEY)
+                return null
+            }
+            SoundCloudOAuthPendingSession(state, verifier, redirectUri, createdAt)
+        } catch (_: Exception) {
+            pendingStorage.remove(PENDING_SESSION_KEY)
+            null
+        }
+    }
+
+    @Synchronized
+    private fun consumePendingSession(): SoundCloudOAuthPendingSession? {
+        val session = readValidPendingSession()
+        pendingStorage.remove(PENDING_SESSION_KEY)
+        return session
+    }
+
+    private data class ParsedTokenPayload(
+        val accessToken: String,
+        val refreshToken: String?,
+        val expiresAtMs: Long?,
+    )
+
+    companion object {
+        private const val TAG = "FoliaSoundCloudOAuth"
+        const val SOURCE_ID = "soundcloud"
+        const val AUTHORIZE_ENDPOINT = "https://secure.soundcloud.com/authorize"
+        const val TOKEN_ENDPOINT = "https://secure.soundcloud.com/oauth/token"
+        private const val PENDING_PREFS_NAME = "folia_soundcloud_oauth_pending"
+        private const val PENDING_SESSION_KEY = "pending_pkce_session"
+        private const val PENDING_SESSION_TTL_MS = 10 * 60 * 1000L
+        private const val REFRESH_SKEW_MS = 60 * 1000L
+
+        fun create(
+            context: Context,
+            config: SoundCloudOAuthConfig,
+            secretStore: AndroidSourceSecretStore,
+        ): SoundCloudOAuthManager {
+            val prefs = context.applicationContext.getSharedPreferences(PENDING_PREFS_NAME, Context.MODE_PRIVATE)
+            return SoundCloudOAuthManager(
+                config = config,
+                secretStore = secretStore,
+                pendingStorage = SharedPrefsKeyValueStorage(prefs),
+            )
+        }
+
+        private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
+        /** Generates a 43-char RFC 7636 PKCE `code_verifier` from 32 cryptographically random bytes. */
+        fun generateCodeVerifier(): String {
+            val bytes = ByteArray(32)
+            SecureRandom().nextBytes(bytes)
+            return Base64Compat.encodeUrlSafeToString(bytes, padding = false)
+        }
+
+        /** Computes the RFC 7636 S256 `code_challenge = BASE64URL-ENCODE(SHA256(ASCII(verifier)))`. */
+        fun computeCodeChallenge(codeVerifier: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(codeVerifier.toByteArray(Charsets.US_ASCII))
+            return Base64Compat.encodeUrlSafeToString(digest, padding = false)
+        }
+
+        /** Generates a cryptographically random CSRF `state` token. */
+        fun generateState(): String {
+            val bytes = ByteArray(24)
+            SecureRandom().nextBytes(bytes)
+            return Base64Compat.encodeUrlSafeToString(bytes, padding = false)
+        }
+
+        /** Builds the SoundCloud OAuth 2.1 + PKCE authorization URL. */
+        fun buildAuthorizeUrl(
+            clientId: String,
+            redirectUri: String,
+            codeChallenge: String,
+            state: String,
+        ): String {
+            val params = linkedMapOf(
+                "client_id" to clientId.trim(),
+                "redirect_uri" to redirectUri.trim(),
+                "response_type" to "code",
+                "code_challenge" to codeChallenge.trim(),
+                "code_challenge_method" to "S256",
+                "state" to state.trim(),
+                "display" to "popup",
+            )
+            val query = params.entries.joinToString("&") { (k, v) ->
+                "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+            }
+            return "$AUTHORIZE_ENDPOINT?$query"
+        }
+
+        /** Verifies that `rawCallbackUrl` matches the registered `expectedRedirectUri` scheme, host, and path. */
+        fun isCallbackUrl(rawCallbackUrl: String?, expectedRedirectUri: String): Boolean {
+            val actual = try {
+                URI(rawCallbackUrl?.trim().orEmpty())
+            } catch (_: Exception) {
+                return false
+            }
+            val expected = try {
+                URI(expectedRedirectUri.trim())
+            } catch (_: Exception) {
+                return false
+            }
+            val actualScheme = actual.scheme?.lowercase(Locale.US).orEmpty()
+            val expectedScheme = expected.scheme?.lowercase(Locale.US).orEmpty()
+            val actualHost = actual.host?.lowercase(Locale.US).orEmpty()
+            val expectedHost = expected.host?.lowercase(Locale.US).orEmpty()
+            if (actualScheme.isEmpty() || actualScheme != expectedScheme) return false
+            if (actualHost.isEmpty() || actualHost != expectedHost) return false
+            val actualPath = actual.path.orEmpty().trimEnd('/')
+            val expectedPath = expected.path.orEmpty().trimEnd('/')
+            return actualPath == expectedPath
+        }
+
+        /** Extracts `code`, `state`, `error`, and `error_description` from an OAuth callback URL. */
+        fun parseCallbackUrl(rawCallbackUrl: String): SoundCloudOAuthCallbackParams {
+            val query = try {
+                URI(rawCallbackUrl.trim()).rawQuery.orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            val map = LinkedHashMap<String, String>()
+            if (query.isNotEmpty()) {
+                for (pair in query.split('&')) {
+                    if (pair.isEmpty()) continue
+                    val idx = pair.indexOf('=')
+                    val rawKey = if (idx >= 0) pair.substring(0, idx) else pair
+                    val rawVal = if (idx >= 0) pair.substring(idx + 1) else ""
+                    val key = try {
+                        URLDecoder.decode(rawKey, "UTF-8")
+                    } catch (_: Exception) {
+                        rawKey
+                    }
+                    val value = try {
+                        URLDecoder.decode(rawVal, "UTF-8")
+                    } catch (_: Exception) {
+                        rawVal
+                    }
+                    if (key.isNotEmpty()) {
+                        map[key] = value
+                    }
+                }
+            }
+            return SoundCloudOAuthCallbackParams(
+                code = map["code"]?.trim()?.ifEmpty { null },
+                state = map["state"]?.trim()?.ifEmpty { null },
+                error = map["error"]?.trim()?.ifEmpty { null },
+                errorDescription = map["error_description"]?.trim()?.ifEmpty { null },
+            )
+        }
+
+        private fun parseTokenResponse(rawJson: String, nowMs: Long): ParsedTokenPayload? {
+            if (rawJson.isBlank()) return null
+            return try {
+                val json = JSONObject(rawJson)
+                val accessToken = json.optString("access_token", "").trim()
+                if (accessToken.length < 6) return null
+                val refreshToken = json.optString("refresh_token", "").trim().ifEmpty { null }
+                val expiresInSec = if (json.has("expires_in")) json.optLong("expires_in", 0L) else 0L
+                val expiresAtMs = if (expiresInSec > 0L) nowMs + expiresInSec * 1000L else null
+                ParsedTokenPayload(accessToken, refreshToken, expiresAtMs)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}

@@ -16,11 +16,17 @@ import top.izuna.foliamajor.android.ai.KeyValueStorage
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.LoginUrlAction
+import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
+import top.izuna.foliamajor.android.source.SoundCloudOAuthExchangeResult
+import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceExternalAppRegistry
 import top.izuna.foliamajor.android.source.SourceProxyPolicy
 import top.izuna.foliamajor.android.source.SourceProxyRegistry
 import top.izuna.foliamajor.android.source.SourceProxyRequest
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
+import java.net.URI
+import java.net.URLDecoder
+import java.util.Locale
 import javax.crypto.KeyGenerator
 
 class AndroidSourceProxyTest {
@@ -591,5 +597,228 @@ class AndroidSourceProxyTest {
         assertEquals("https://bandcamp.com/login", bcApp?.loginUrl)
         assertEquals("com.soundcloud.android", scApp?.packageName)
         assertEquals("https://soundcloud.com/signin", scApp?.loginUrl)
+
+        // 7. Google WebView block detection handles Chinese (SC/TC), English, Japanese, JSON-escaped JS output, and rejected URLs.
+        assertTrue(
+            SourceWebViewLoginDialog.isGoogleWebViewBlockedText(
+                "\"无法登录\\n此浏览器或应用可能不安全。了解详情\\n请尝试使用其他浏览器。\"",
+            ),
+        )
+        assertTrue(
+            SourceWebViewLoginDialog.isGoogleWebViewBlockedText(
+                "\"\\u6b64\\u6d4f\\u89c8\\u5668\\u6216\\u5e94\\u7528\\u53ef\\u80fd\\u4e0d\\u5b89\\u5168\"",
+            ),
+        )
+        assertTrue(SourceWebViewLoginDialog.isGoogleWebViewBlockedText("Couldn't sign you in. This browser or app may not be secure."))
+        assertTrue(SourceWebViewLoginDialog.isGoogleWebViewBlockedText("無法登入：這個瀏覽器或應用程式可能不安全"))
+        assertTrue(SourceWebViewLoginDialog.isGoogleWebViewBlockedText("このブラウザまたはアプリは安全でない可能性があります"))
+        assertFalse(SourceWebViewLoginDialog.isGoogleWebViewBlockedText("\"Sign in to SoundCloud\""))
+        assertTrue(SourceWebViewLoginDialog.isGoogleOAuthBlockedUrl("https://accounts.google.com/v3/signin/rejected?flowName=GlifWebSignIn"))
+        assertTrue(SourceWebViewLoginDialog.isGoogleOAuthBlockedUrl("https://accounts.google.com/o/oauth2/auth?error=disallowed_useragent"))
+        assertFalse(SourceWebViewLoginDialog.isGoogleOAuthBlockedUrl("https://accounts.google.com/o/oauth2/v2/auth"))
+
+        // 8. Accept-Language headers and external browser target avoid handing off broken Google OAuth popup URLs.
+        val zhHeaders = SourceWebViewLoginDialog.buildLoginRequestHeaders(Locale.SIMPLIFIED_CHINESE)
+        assertEquals("zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7", zhHeaders["Accept-Language"])
+        val enHeaders = SourceWebViewLoginDialog.buildLoginRequestHeaders(Locale.US)
+        assertEquals("en-US,en;q=0.9", enHeaders["Accept-Language"])
+        assertEquals(
+            scPolicy.loginUrl,
+            SourceWebViewLoginDialog.resolveExternalBrowserUrl("https://accounts.google.com/v3/signin/rejected", scPolicy),
+        )
+        assertEquals(
+            "https://soundcloud.com/signin",
+            SourceWebViewLoginDialog.resolveExternalBrowserUrl("https://soundcloud.com/signin", scPolicy),
+        )
+        assertEquals(
+            scPolicy.loginUrl,
+            SourceWebViewLoginDialog.resolveExternalBrowserUrl("about:blank", scPolicy),
+        )
+    }
+
+    @Test
+    fun soundCloudOAuthPkceExchangesCodeRotatesRefreshTokenAndAutoRefreshesInProxy() {
+        val (store, rawStorage) = createStore()
+        val pendingStorage = MapStorage()
+
+        // 1. Unconfigured client is cleanly detected (never fabricates credentials).
+        val unconfigured = SoundCloudOAuthManager(
+            config = SoundCloudOAuthConfig(clientId = "", clientSecret = ""),
+            secretStore = store,
+            pendingStorage = pendingStorage,
+        )
+        assertFalse(unconfigured.isConfigured())
+
+        // 2. RFC 7636 S256 test vector verification.
+        assertEquals(
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            SoundCloudOAuthManager.computeCodeChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+        )
+
+        // 3. Callback URI matching enforces exact scheme, host, and path.
+        assertTrue(
+            SoundCloudOAuthManager.isCallbackUrl(
+                "folia://auth/soundcloud/callback?code=abc123&state=xyz",
+                SoundCloudOAuthConfig.DEFAULT_REDIRECT_URI,
+            ),
+        )
+        assertFalse(
+            SoundCloudOAuthManager.isCallbackUrl(
+                "https://evil.example.com/soundcloud/callback?code=abc123",
+                SoundCloudOAuthConfig.DEFAULT_REDIRECT_URI,
+            ),
+        )
+        assertFalse(
+            SoundCloudOAuthManager.isCallbackUrl(
+                "folia://other/soundcloud/callback?code=abc123",
+                SoundCloudOAuthConfig.DEFAULT_REDIRECT_URI,
+            ),
+        )
+
+        // 4. Full PKCE authorize URL -> code exchange -> encrypted storage -> 401 refresh rotation.
+        var nowMs = 1_700_000_000_000L
+        val recordedTokenBodies = ArrayList<String>()
+        val tokenClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val buf = okio.Buffer()
+                req.body?.writeTo(buf)
+                val bodyStr = buf.readUtf8()
+                recordedTokenBodies.add(bodyStr)
+                if (bodyStr.contains("grant_type=authorization_code")) {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "application/json")
+                        .body(
+                            """{"access_token":"sc-access-token-initial-123456","refresh_token":"sc-refresh-token-one-123456","expires_in":3600}"""
+                                .toResponseBody("application/json".toMediaType()),
+                        )
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "application/json")
+                        .body(
+                            """{"access_token":"sc-access-token-rotated-789012","refresh_token":"sc-refresh-token-two-789012","expires_in":3600}"""
+                                .toResponseBody("application/json".toMediaType()),
+                        )
+                        .build()
+                }
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = SoundCloudOAuthConfig(
+                clientId = "test_sc_client_id",
+                clientSecret = "test_sc_client_secret",
+                redirectUri = SoundCloudOAuthConfig.DEFAULT_REDIRECT_URI,
+            ),
+            secretStore = store,
+            pendingStorage = pendingStorage,
+            httpClient = tokenClient,
+            clock = { nowMs },
+        )
+        assertTrue(manager.isConfigured())
+
+        val authorizeUrl = manager.beginAuthorization()
+        assertTrue(authorizeUrl.startsWith("${SoundCloudOAuthManager.AUTHORIZE_ENDPOINT}?"))
+        val queryMap = URI(authorizeUrl).rawQuery.split('&').associate { pair ->
+            val idx = pair.indexOf('=')
+            URLDecoder.decode(pair.substring(0, idx), "UTF-8") to URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+        }
+        assertEquals("test_sc_client_id", queryMap["client_id"])
+        assertEquals(SoundCloudOAuthConfig.DEFAULT_REDIRECT_URI, queryMap["redirect_uri"])
+        assertEquals("code", queryMap["response_type"])
+        assertEquals("S256", queryMap["code_challenge_method"])
+        val state = queryMap["state"]!!
+        assertTrue(state.length >= 20)
+        assertTrue(manager.hasActivePendingSession())
+
+        // Wrong state fails and consumes pending session (one-time protection).
+        val mismatch = manager.completeAuthorizationFromUrl(
+            "folia://auth/soundcloud/callback?code=auth_code_1&state=wrong_state",
+        )
+        assertTrue(mismatch is SoundCloudOAuthExchangeResult.Failure)
+        assertFalse(manager.hasActivePendingSession())
+
+        // Valid callback exchanges code for encrypted access + refresh tokens.
+        val authorizeUrl2 = manager.beginAuthorization()
+        val state2 = URI(authorizeUrl2).rawQuery.split('&')
+            .first { it.startsWith("state=") }
+            .substringAfter("state=")
+        val exchangeResult = manager.completeAuthorizationFromUrl(
+            "folia://auth/soundcloud/callback?code=auth_code_ok_99&state=$state2",
+        )
+        assertTrue(exchangeResult is SoundCloudOAuthExchangeResult.Success)
+        assertEquals("oauth_token=sc-access-token-initial-123456", store.readCookie("soundcloud"))
+        assertEquals("sc-refresh-token-one-123456", store.readOAuthMetadata("soundcloud")?.refreshToken)
+        assertTrue(recordedTokenBodies[0].contains("grant_type=authorization_code"))
+        assertTrue(recordedTokenBodies[0].contains("code=auth_code_ok_99"))
+        assertTrue(recordedTokenBodies[0].contains("code_verifier="))
+        for ((_, encryptedVal) in rawStorage.backing) {
+            assertFalse(encryptedVal.contains("sc-access-token-initial-123456"))
+            assertFalse(encryptedVal.contains("sc-refresh-token-one-123456"))
+        }
+
+        // 5. AndroidSourceHttpProxy transparently refreshes once on 401 and retries with the rotated token.
+        val apiAuthHeaders = ArrayList<String?>()
+        val apiClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val authHeader = req.header("Authorization")
+                apiAuthHeaders.add(authHeader)
+                if (authHeader == "OAuth sc-access-token-initial-123456") {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(401)
+                        .message("Unauthorized")
+                        .body("""{"error":"expired"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "application/json")
+                        .body("""{"id":42,"username":"RefreshedUser"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+            })
+            .build()
+
+        val proxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = SourceProxyRegistry(),
+            baseClient = apiClient,
+            oauthTokenRefresher = { sourceId, failedToken ->
+                sourceId == "soundcloud" && manager.refreshTokenIfNeeded(failedToken)
+            },
+        )
+        val meRes = proxy.execute(
+            SourceProxyRequest(
+                sourceId = "soundcloud",
+                method = "GET",
+                url = "https://api-v2.soundcloud.com/me?client_id=mock123",
+                includeAuth = true,
+            ),
+        )
+        assertTrue(meRes.ok)
+        assertEquals(200, meRes.status)
+        assertEquals(2, apiAuthHeaders.size)
+        assertEquals("OAuth sc-access-token-initial-123456", apiAuthHeaders[0])
+        assertEquals("OAuth sc-access-token-rotated-789012", apiAuthHeaders[1])
+        assertEquals("sc-refresh-token-two-789012", store.readOAuthMetadata("soundcloud")?.refreshToken)
+
+        // 6. Clearing cookie also clears encrypted OAuth refresh metadata.
+        store.clearCookie("soundcloud")
+        assertNull(store.readOAuthMetadata("soundcloud"))
     }
 }

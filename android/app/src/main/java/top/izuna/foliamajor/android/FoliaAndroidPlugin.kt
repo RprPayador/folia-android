@@ -25,6 +25,9 @@ import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
+import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
+import top.izuna.foliamajor.android.source.SoundCloudOAuthExchangeResult
+import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceCredentialStatus
 import top.izuna.foliamajor.android.source.SourceExternalAppRegistry
 import top.izuna.foliamajor.android.source.SourceProxyRequest
@@ -90,9 +93,33 @@ class FoliaAndroidPlugin : Plugin() {
     private val sourceSecretStore: AndroidSourceSecretStore by lazy {
         AndroidSourceSecretStore.create(context)
     }
-    private val sourceHttpProxy: AndroidSourceHttpProxy by lazy {
-        AndroidSourceHttpProxy(sourceSecretStore)
+    private val soundCloudOAuthManager: SoundCloudOAuthManager by lazy {
+        SoundCloudOAuthManager.create(
+            context = context,
+            config = SoundCloudOAuthConfig(
+                clientId = BuildConfig.SOUNDCLOUD_OAUTH_CLIENT_ID,
+                clientSecret = BuildConfig.SOUNDCLOUD_OAUTH_CLIENT_SECRET,
+                redirectUri = BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI,
+            ),
+            secretStore = sourceSecretStore,
+        )
     }
+    private val sourceHttpProxy: AndroidSourceHttpProxy by lazy {
+        AndroidSourceHttpProxy(
+            secretStore = sourceSecretStore,
+            oauthTokenRefresher = { sourceId, failedToken ->
+                if (sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+                    soundCloudOAuthManager.refreshTokenIfNeeded(failedToken)
+                } else {
+                    false
+                }
+            },
+        )
+    }
+    private val oauthLock = Any()
+    private var pendingSoundCloudOAuthCall: PluginCall? = null
+    private var soundCloudOAuthLaunchedAtMs: Long = 0L
+    private var oauthResumeCancelRunnable: Runnable? = null
 
     override fun load() {
         super.load()
@@ -100,12 +127,19 @@ class FoliaAndroidPlugin : Plugin() {
         MediaPlaybackService.actionListener = { action, positionMs ->
             dispatchMediaAction(action, positionMs)
         }
+        (activity as? MainActivity)?.consumePendingOAuthCallbackUrl()?.let { pendingUrl ->
+            handleIncomingSoundCloudOAuthCallback(pendingUrl)
+        }
         (activity as? MainActivity)?.consumePendingVerificationLink()?.let { pending ->
             handleIncomingVerificationLink(pending)
         }
     }
 
     override fun handleOnDestroy() {
+        cancelOAuthResumeTimeout()
+        synchronized(oauthLock) {
+            pendingSoundCloudOAuthCall = null
+        }
         if (activeInstance === this) {
             activeInstance = null
             MediaPlaybackService.actionListener = null
@@ -681,6 +715,9 @@ class FoliaAndroidPlugin : Plugin() {
         }
         try {
             val status = sourceSecretStore.clearCookie(sourceId)
+            if (sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+                soundCloudOAuthManager.clearPendingSession()
+            }
             activity?.runOnUiThread {
                 SourceWebViewLoginDialog.clearPolicyCookies(policy)
             }
@@ -707,6 +744,14 @@ class FoliaAndroidPlugin : Plugin() {
             call.reject("Android activity is not available for WebView login")
             return
         }
+        if (
+            sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true) &&
+            safeInitialUrl == null &&
+            soundCloudOAuthManager.isConfigured()
+        ) {
+            startSoundCloudCustomTabsOAuth(act, call)
+            return
+        }
         act.runOnUiThread {
             val loginDialog = SourceWebViewLoginDialog(
                 activity = act,
@@ -726,6 +771,103 @@ class FoliaAndroidPlugin : Plugin() {
                 call.resolve(payload)
             }
             loginDialog.show()
+        }
+    }
+
+    private fun startSoundCloudCustomTabsOAuth(act: android.app.Activity, call: PluginCall) {
+        cancelOAuthResumeTimeout()
+        val supersededCall = synchronized(oauthLock) {
+            val prev = pendingSoundCloudOAuthCall
+            pendingSoundCloudOAuthCall = call
+            soundCloudOAuthLaunchedAtMs = System.currentTimeMillis()
+            prev
+        }
+        supersededCall?.let { prev ->
+            resolveSoundCloudOAuthCall(prev, status = "cancelled")
+        }
+        act.runOnUiThread {
+            val launched = soundCloudOAuthManager.launchAuthorization(act)
+            if (!launched) {
+                val failedCall = synchronized(oauthLock) {
+                    if (pendingSoundCloudOAuthCall === call) {
+                        pendingSoundCloudOAuthCall = null
+                        call
+                    } else {
+                        null
+                    }
+                }
+                failedCall?.let { resolveSoundCloudOAuthCall(it, status = "failed") }
+            }
+        }
+    }
+
+    private fun resolveSoundCloudOAuthCall(call: PluginCall, status: String) {
+        val credStatus = sourceSecretStore.getStatus(SoundCloudOAuthManager.SOURCE_ID)
+        val payload = buildSourceAuthStatusPayload(credStatus).apply {
+            put("status", status)
+        }
+        call.resolve(payload)
+    }
+
+    private fun cancelOAuthResumeTimeout() {
+        oauthResumeCancelRunnable?.let { mainHandler.removeCallbacks(it) }
+        oauthResumeCancelRunnable = null
+    }
+
+    /**
+     * Called when MainActivity regains focus without an incoming OAuth redirect Intent.
+     * After a short grace period (allowing `onNewIntent` to win if arriving), cancels any
+     * abandoned Chrome Custom Tabs OAuth call so JS never stays stuck in a busy state.
+     */
+    fun onHostResumed() {
+        val shouldScheduleCancel = synchronized(oauthLock) {
+            pendingSoundCloudOAuthCall != null &&
+                (System.currentTimeMillis() - soundCloudOAuthLaunchedAtMs) >= 300L
+        }
+        if (!shouldScheduleCancel) return
+        cancelOAuthResumeTimeout()
+        val task = Runnable {
+            val abandoned = synchronized(oauthLock) {
+                val pending = pendingSoundCloudOAuthCall
+                pendingSoundCloudOAuthCall = null
+                pending
+            }
+            if (abandoned != null) {
+                soundCloudOAuthManager.clearPendingSession()
+                resolveSoundCloudOAuthCall(abandoned, status = "cancelled")
+            }
+        }
+        oauthResumeCancelRunnable = task
+        mainHandler.postDelayed(task, 650L)
+    }
+
+    /** Exchanges a SoundCloud OAuth redirect callback URI for an access/refresh token pair off the UI thread. */
+    fun handleIncomingSoundCloudOAuthCallback(rawCallbackUrl: String) {
+        cancelOAuthResumeTimeout()
+        val pendingCall = synchronized(oauthLock) {
+            val current = pendingSoundCloudOAuthCall
+            pendingSoundCloudOAuthCall = null
+            current
+        }
+        aiExecutor.execute {
+            val result = soundCloudOAuthManager.completeAuthorizationFromUrl(rawCallbackUrl)
+            when (result) {
+                is SoundCloudOAuthExchangeResult.Success -> {
+                    if (pendingCall != null) {
+                        resolveSoundCloudOAuthCall(pendingCall, status = "authenticated")
+                    } else {
+                        emitSourceAuthChanged(SoundCloudOAuthManager.SOURCE_ID, true)
+                    }
+                }
+                is SoundCloudOAuthExchangeResult.Failure -> {
+                    val outcome = if (result.code.equals("access_denied", ignoreCase = true)) {
+                        "cancelled"
+                    } else {
+                        "failed"
+                    }
+                    pendingCall?.let { resolveSoundCloudOAuthCall(it, status = outcome) }
+                }
+            }
         }
     }
 
