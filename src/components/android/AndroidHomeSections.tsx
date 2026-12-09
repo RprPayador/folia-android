@@ -19,11 +19,16 @@ import { type AndroidSectionThemeTokens } from './AndroidStreamingSectionList';
 export {
     AndroidStreamingSectionList,
     computeStreamingBottomPadding,
+    formatProviderAccordionHeading,
     formatStreamingSectionHeading,
+    formatStreamingSubSectionTitle,
+    groupStreamingSectionsByProvider,
     resolveAccordionExpandedId,
     resolveExpandedCarouselSection,
     resolveSectionDisplayCount,
+    resolveStreamingProviderAvatarSrc,
     toggleAccordionSectionId,
+    type StreamingProviderAccordionGroup,
 } from './AndroidStreamingSectionList';
 
 // Modular content views for the redesigned Android home shell: Folia cross-source playlists and Local library (Streaming sections live in AndroidStreamingSectionList.tsx).

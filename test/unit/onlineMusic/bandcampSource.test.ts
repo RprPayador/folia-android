@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
     bandcampArtUrl,
     bandcampCovers,
+    bandcampPhotoUrl,
     createSource,
     isBandcampFastlyChallengeHtml,
     parseBandcampElasticSearchJson,
@@ -11,6 +12,7 @@ import {
     parseDiscoverResponse,
     parseDiscoverV3Response,
     parseFanCollectionItems,
+    parseFanProfileAvatar,
     parseMusicFeedHtml,
     parseMusicFeedUpdates,
     parseTralbumHtml,
@@ -195,7 +197,7 @@ describe('Bandcamp HTML & JSON parsers', () => {
             fanId: '4242',
             username: 'foliafan',
             name: 'Folia Fan',
-            avatarUrl: 'https://f4.bcbits.com/img/a8080_9.jpg',
+            avatarUrl: 'https://f4.bcbits.com/img/0000008080_41.jpg',
             itemCount: 2,
         });
 
@@ -293,6 +295,65 @@ describe('Bandcamp HTML & JSON parsers', () => {
         const sized = bandcampCovers.sized(new URL('https://f4.bcbits.com/img/a101010_10.jpg'), 256);
         expect(sized).toBe('https://f4.bcbits.com/img/a101010_2.jpg');
         expect(bandcampCovers.identity(new URL('https://f4.bcbits.com/img/a101010_2.jpg'))).toBe('bandcamp:/img/a101010');
+
+        // Bandcamp fan/artist `00`-prefixed photos must NEVER be rewritten to album-art format codes.
+        expect(bandcampPhotoUrl(24936616)).toBe('https://f4.bcbits.com/img/0024936616_41.jpg');
+        expect(bandcampPhotoUrl(4745804)).toBe('https://f4.bcbits.com/img/0004745804_41.jpg');
+        const avatarUrl = new URL('https://f4.bcbits.com/img/0024936616_41.jpg');
+        expect(bandcampCovers.sized(new URL(avatarUrl.href), 96)).toBeNull();
+        expect(bandcampCovers.original?.(new URL(avatarUrl.href))).toBeNull();
+        expect(bandcampCovers.identity(new URL(avatarUrl.href))).toBe('bandcamp:/img/0024936616');
+    });
+
+    it('parses fan profile HTML fan_data.photo.image_id and populates cached avatarUrl in auth@1.getLoginStatus', async () => {
+        const fanProfileHtml = `<html><body><div id="pagedata" data-blob="${encodeAttr({
+            fan_data: {
+                fan_id: 4242,
+                username: 'pitchfork',
+                name: 'Pitchfork',
+                photo: { image_id: 24936616, width: 640, height: 640 },
+            },
+        })}"></div></body></html>`;
+        expect(parseFanProfileAvatar(fanProfileHtml)).toBe('https://f4.bcbits.com/img/0024936616_41.jpg');
+
+        let profileFetches = 0;
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/api/fan/2/collection_summary')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            collection_summary: { fan_id: 4242, username: 'pitchfork', name: 'Pitchfork' },
+                        }),
+                    };
+                }
+                if (req.url === 'https://bandcamp.com/pitchfork') {
+                    profileFetches += 1;
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: fanProfileHtml };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'authenticated', hasCookie: true, updatedAt: Date.now() }),
+        };
+
+        const def = createSource(createTestEnv(transport));
+        const user1 = await def.capabilities['auth@1']!.getLoginStatus();
+        expect(user1).toEqual({
+            id: '4242',
+            nickname: 'Pitchfork',
+            avatarUrl: 'https://f4.bcbits.com/img/0024936616_41.jpg',
+        });
+        expect(profileFetches).toBe(1);
+
+        // Second getLoginStatus reuses the cached fan avatar without refetching the fan page HTML.
+        const user2 = await def.capabilities['auth@1']!.getLoginStatus();
+        expect(user2?.avatarUrl).toBe('https://f4.bcbits.com/img/0024936616_41.jpg');
+        expect(profileFetches).toBe(1);
     });
 });
 

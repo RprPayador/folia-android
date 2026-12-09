@@ -117,6 +117,55 @@ const MINI_COVER_PX = 96;
 const LEFT_RAIL_WIDTH_PX = 204;
 const MINI_PLAYER_RAIL_GAP_PX = 24;
 
+interface SubmenuSourceAvatarProps {
+    providerId: OnlineProviderId;
+    avatarUrl?: string;
+    mark: { letter: string; color: string };
+    sizeClass: string;
+    textSizeClass: string;
+}
+
+/** Renders a signed-in source's user avatar with automatic HTTPS normalization and mark fallback on error. */
+const SubmenuSourceAvatar: React.FC<SubmenuSourceAvatarProps> = ({
+    providerId,
+    avatarUrl,
+    mark,
+    sizeClass,
+    textSizeClass,
+}) => {
+    const [failedUrl, setFailedUrl] = useState<string | null>(null);
+    const normalized = avatarUrl ? avatarUrl.trim().replace(/^http:/i, 'https:') : '';
+    const resolvedSrc = normalized ? (getSizedCoverUrl(normalized, 96) || normalized) : '';
+    const showImage = Boolean(resolvedSrc) && failedUrl !== resolvedSrc;
+
+    if (showImage) {
+        return (
+            <img
+                src={resolvedSrc}
+                alt=""
+                aria-hidden="true"
+                decoding="async"
+                data-testid={`android-submenu-avatar-${providerId}`}
+                data-avatar-kind="image"
+                onError={() => setFailedUrl(resolvedSrc)}
+                className={`${sizeClass} shrink-0 rounded-full bg-white/10 object-cover`}
+            />
+        );
+    }
+
+    return (
+        <span
+            aria-hidden="true"
+            data-testid={`android-submenu-avatar-${providerId}`}
+            data-avatar-kind="fallback"
+            style={{ backgroundColor: mark.color }}
+            className={`${sizeClass} ${textSizeClass} flex shrink-0 items-center justify-center rounded-full font-bold text-white`}
+        >
+            {mark.letter}
+        </span>
+    );
+};
+
 export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     account,
     homeResources,
@@ -519,6 +568,15 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             >
                                 {selected && <Check size={11} strokeWidth={3} />}
                             </span>
+                            {signedIn && (
+                                <SubmenuSourceAvatar
+                                    providerId={provider.providerId}
+                                    avatarUrl={provider.user?.avatarUrl}
+                                    mark={mark}
+                                    sizeClass={variant === 'rail' ? 'h-5 w-5' : 'h-8 w-8'}
+                                    textSizeClass={variant === 'rail' ? 'text-[10px]' : 'text-xs'}
+                                />
+                            )}
                             <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5">
                                     <span className={`truncate ${variant === 'rail' ? 'text-xs font-medium' : 'text-sm font-semibold'}`}>

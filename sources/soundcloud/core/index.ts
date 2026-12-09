@@ -35,6 +35,7 @@ export {
     buildSoundCloudPlaylistId,
     buildSoundCloudSystemPlaylistId,
     buildSoundCloudTrackId,
+    curateSoundCloudSelectionSections,
     extractSoundCloudNumericId,
     extractSoundCloudSystemPlaylistUrn,
     parseSoundCloudCharts,

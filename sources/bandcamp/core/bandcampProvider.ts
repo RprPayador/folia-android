@@ -21,6 +21,7 @@ import {
     parseDiscoverResponse,
     parseDiscoverV3Response,
     parseFanCollectionItems,
+    parseFanProfileAvatar,
     parseMusicFeedHtml,
     parseMusicFeedUpdates,
     parseTralbumHtml,
@@ -47,6 +48,7 @@ let cachedSummary: BandcampCollectionSummary | null = null;
 let cachedFeedCrumb: string | null = null;
 let cachedUserAlbums: { userId: string; fetchedAt: number; items: FoliumSourceCollection[] } | null = null;
 const collectionUrlIndex = new Map<string, string>();
+const fanAvatarCache = new Map<string, string | null>();
 const songCache = new Map<string, FoliumSourceSong>();
 const lyricsCache = new Map<string, string | null>();
 const loginSessions = new Map<string, LoginSessionRecord>();
@@ -57,6 +59,7 @@ export const resetBandcampRuntimeCache = (): void => {
     cachedFeedCrumb = null;
     cachedUserAlbums = null;
     collectionUrlIndex.clear();
+    fanAvatarCache.clear();
     songCache.clear();
     lyricsCache.clear();
     loginSessions.clear();
@@ -216,6 +219,38 @@ const resolveSongPageUrl = (song: FoliumSourceSong): string => {
     return '';
 };
 
+const fetchFanProfileAvatar = async (username: string): Promise<string | undefined> => {
+    const cleanUsername = username.trim();
+    if (!cleanUsername) return undefined;
+    const cacheKey = cleanUsername.toLowerCase();
+    if (fanAvatarCache.has(cacheKey)) {
+        return fanAvatarCache.get(cacheKey) ?? undefined;
+    }
+    try {
+        const transport = requireTransport();
+        const res = await transport.request({
+            method: 'GET',
+            url: `${BANDCAMP_ORIGIN}/${encodeURIComponent(cleanUsername)}`,
+            headers: {
+                Accept: 'text/html,application/xhtml+xml',
+                Referer: `${BANDCAMP_ORIGIN}/`,
+                'User-Agent': BANDCAMP_DESKTOP_USER_AGENT,
+            },
+            includeAuth: true,
+        });
+        if (!res.ok || isBandcampFastlyChallengeHtml(res.bodyText)) {
+            return undefined;
+        }
+        const avatarUrl = parseFanProfileAvatar(res.bodyText);
+        if (avatarUrl || res.bodyText.includes('data-blob')) {
+            fanAvatarCache.set(cacheKey, avatarUrl ?? null);
+        }
+        return avatarUrl;
+    } catch {
+        return undefined;
+    }
+};
+
 const fetchCollectionSummary = async (): Promise<BandcampCollectionSummary | null> => {
     const transport = requireTransport();
     const auth = await transport.getAuthStatus();
@@ -240,6 +275,12 @@ const fetchCollectionSummary = async (): Promise<BandcampCollectionSummary | nul
         throw bandcampError('network', res.errorMessage || `Bandcamp account request failed (${res.status})`, { httpStatus: res.status || undefined });
     }
     const summary = parseCollectionSummary(res.bodyText);
+    if (summary && !summary.avatarUrl && summary.username) {
+        const avatarUrl = await fetchFanProfileAvatar(summary.username);
+        if (avatarUrl) {
+            summary.avatarUrl = avatarUrl;
+        }
+    }
     cachedSummary = summary;
     return summary;
 };
@@ -858,12 +899,14 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 cachedSummary = null;
                 cachedFeedCrumb = null;
                 cachedUserAlbums = null;
+                fanAvatarCache.clear();
             },
 
             signInRanOut(): void {
                 cachedSummary = null;
                 cachedFeedCrumb = null;
                 cachedUserAlbums = null;
+                fanAvatarCache.clear();
             },
 
             getLoginTexts: () => ({

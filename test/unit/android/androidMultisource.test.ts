@@ -9,12 +9,18 @@ import {
     useAndroidUiStore,
 } from '../../../src/components/android/androidUiStore';
 import {
+    computeStreamingBottomPadding,
+    formatProviderAccordionHeading,
     formatStreamingSectionHeading,
+    formatStreamingSubSectionTitle,
+    groupStreamingSectionsByProvider,
     resolveAccordionExpandedId,
     resolveExpandedCarouselSection,
     resolveSectionDisplayCount,
+    resolveStreamingProviderAvatarSrc,
     toggleAccordionSectionId,
 } from '../../../src/components/android/AndroidHomeSections';
+import { resolveFullscreenTrackInfoLayout } from '../../../src/components/android/AndroidPlayerOverlay';
 import {
     mergeProviderAlbumPage,
     resolveProviderPlaylistCollections,
@@ -224,6 +230,131 @@ describe('Android multi-source streaming store & helpers', () => {
         useAndroidUiStore.getState().setExpandedCarouselSectionId('albums:bandcamp:collection');
         useAndroidUiStore.getState().setActiveTab('recommended');
         expect(useAndroidUiStore.getState().expandedCarouselSectionId).toBeNull();
+    });
+
+    it('aggregates Scheme 1 accordion bars strictly by platform (max 3 bars across 7+ multi-source sub-sections) and enforces safe mini-player clearance', () => {
+        const makeSection = (
+            id: string,
+            providerId: 'netease' | 'bandcamp' | 'soundcloud',
+            providerLabel: string,
+            title: string,
+            count: number,
+        ) => ({
+            id,
+            providerId,
+            providerLabel,
+            providerMark: { letter: providerLabel[0], color: '#ff5500' },
+            title,
+            items: Array.from({ length: count }, (_, idx) => ({
+                collection: { id: `${id}-${idx}`, providerId, type: 'album' as const, name: `${title} #${idx}` },
+                providerId,
+                providerLabel,
+                providerMark: { letter: providerLabel[0], color: '#ff5500' },
+                subtitle: '',
+            })),
+            totalCount: count,
+            isLoading: false,
+            needsSignIn: false,
+            signedIn: true,
+            error: false,
+        });
+
+        const sections = [
+            makeSection('rec:netease:recommended', 'netease', '网易云', '推荐内容', 18),
+            makeSection('rec:bandcamp:music-feed', 'bandcamp', 'Bandcamp', 'Music Feed', 12),
+            makeSection('rec:bandcamp:discover', 'bandcamp', 'Bandcamp', 'Bandcamp Discover', 24),
+            makeSection('rec:soundcloud:mix', 'soundcloud', 'SoundCloud', 'Mix', 6),
+            makeSection('rec:soundcloud:albums', 'soundcloud', 'SoundCloud', 'Albums for you', 8),
+            makeSection('rec:soundcloud:discoveries', 'soundcloud', 'SoundCloud', 'Your discoveries', 5),
+            makeSection('rec:soundcloud:more', 'soundcloud', 'SoundCloud', 'More of what you like', 10),
+        ];
+
+        const groups = groupStreamingSectionsByProvider(sections);
+        // 7 sub-sections across 3 platforms collapse into strictly 3 top-level accordion bars.
+        expect(groups).toHaveLength(3);
+        expect(groups.map(g => g.providerId)).toEqual(['netease', 'bandcamp', 'soundcloud']);
+        expect(groups.map(g => g.sections.length)).toEqual([1, 2, 4]);
+        expect(groups.map(g => g.totalCount)).toEqual([18, 36, 29]);
+
+        // Single-section platform bar preserves descriptive title; multi-section platform bars stay concise.
+        expect(formatProviderAccordionHeading(groups[0])).toBe('网易云 · 推荐内容');
+        expect(formatProviderAccordionHeading(groups[1])).toBe('Bandcamp');
+        expect(formatProviderAccordionHeading(groups[2])).toBe('SoundCloud');
+
+        // Sub-section titles inside an expanded platform strip redundant platform prefixes.
+        expect(formatStreamingSubSectionTitle('Bandcamp', 'Bandcamp Discover')).toBe('Discover');
+        expect(formatStreamingSubSectionTitle('SoundCloud', 'Mix')).toBe('Mix');
+
+        // Platform-level accordion expansion switches between platforms cleanly.
+        expect(resolveAccordionExpandedId(undefined, groups)).toBe('netease');
+        expect(toggleAccordionSectionId('netease', 'soundcloud')).toBe('soundcloud');
+        expect(resolveAccordionExpandedId('soundcloud', groups)).toBe('soundcloud');
+
+        // Docked bottom padding keeps safe clearance above the floating mini-player in both orientations.
+        expect(computeStreamingBottomPadding({ hasMiniPlayer: true, useLeftRail: false, mode: 'docked' }))
+            .toBe('calc(var(--folia-safe-bottom) + 160px)');
+        expect(computeStreamingBottomPadding({ hasMiniPlayer: true, useLeftRail: true, mode: 'docked' }))
+            .toBe('calc(var(--folia-safe-bottom) + 96px)');
+    });
+
+    it('carries user avatarUrl onto platform accordion headers and resolves Bandcamp 00 photos untouched', () => {
+        const groups = groupStreamingSectionsByProvider([
+            {
+                id: 'albums:bandcamp:collection',
+                providerId: 'bandcamp',
+                providerLabel: 'Bandcamp',
+                providerMark: { letter: 'B', color: '#1da0c3' },
+                providerAvatarUrl: 'http://f4.bcbits.com/img/0024936616_41.jpg',
+                title: '已购 Collection',
+                items: [],
+                totalCount: 12,
+                isLoading: false,
+                needsSignIn: false,
+                signedIn: true,
+                error: false,
+            },
+            {
+                id: 'albums:bandcamp:wishlist',
+                providerId: 'bandcamp',
+                providerLabel: 'Bandcamp',
+                providerMark: { letter: 'B', color: '#1da0c3' },
+                title: '心愿单 Wishlist',
+                items: [],
+                totalCount: 8,
+                isLoading: false,
+                needsSignIn: false,
+                signedIn: true,
+                error: false,
+            },
+        ]);
+        expect(groups).toHaveLength(1);
+        expect(groups[0].providerAvatarUrl).toBe('http://f4.bcbits.com/img/0024936616_41.jpg');
+        expect(resolveStreamingProviderAvatarSrc(groups[0].providerAvatarUrl)).toBe('https://f4.bcbits.com/img/0024936616_41.jpg');
+        expect(resolveStreamingProviderAvatarSrc('')).toBe('');
+    });
+
+    it('tucks fullscreen track info into the top-left corner when HUD hides and enlarges it on tablets without shifting expanded HUD', () => {
+        // Expanded HUD preserves original positioning across all form factors.
+        const phoneVisible = resolveFullscreenTrackInfoLayout({ isTablet: false, isPhoneLandscape: false, hudVisible: true });
+        const phoneHidden = resolveFullscreenTrackInfoLayout({ isTablet: false, isPhoneLandscape: false, hudVisible: false });
+        const tabletVisible = resolveFullscreenTrackInfoLayout({ isTablet: true, isPhoneLandscape: false, hudVisible: true });
+        const tabletHidden = resolveFullscreenTrackInfoLayout({ isTablet: true, isPhoneLandscape: false, hudVisible: false });
+
+        expect(phoneVisible.translateX).toBe(0);
+        expect(phoneVisible.translateY).toBe(0);
+        expect(tabletVisible.translateX).toBe(0);
+        expect(tabletVisible.translateY).toBe(0);
+
+        // Hidden HUD shifts left into the vacated top-left corner on both phone and tablet.
+        expect(phoneHidden.translateX).toBeLessThanOrEqual(-54);
+        expect(phoneHidden.translateY).toBeLessThan(0);
+        expect(tabletHidden.translateX).toBeLessThanOrEqual(-50);
+
+        // Tablet hidden HUD enlarges cover and typography noticeably compared to both tablet-visible and phone-hidden.
+        expect(tabletHidden.coverSizePx).toBeGreaterThan(tabletVisible.coverSizePx);
+        expect(tabletHidden.coverSizePx).toBeGreaterThan(phoneHidden.coverSizePx);
+        expect(tabletHidden.titleClass).toContain('22px');
+        expect(tabletHidden.artistClass).toContain('16px');
     });
 
     it('accumulates >100 albums across pages in mergeProviderAlbumPage while preserving total and deduplicating overlaps', () => {

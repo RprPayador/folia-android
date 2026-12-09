@@ -30,6 +30,7 @@ export interface StreamingSectionBlock {
     providerId: OnlineProviderId;
     providerLabel: string;
     providerMark: ProviderMark;
+    providerAvatarUrl?: string;
     title: string;
     subtitle?: string;
     items: StreamingCardItem[];
@@ -574,6 +575,7 @@ export const useAndroidStreamingFeeds = ({
                     providerId: provider.providerId,
                     providerLabel,
                     providerMark,
+                    ...(provider.user?.avatarUrl ? { providerAvatarUrl: provider.user.avatarUrl } : {}),
                     title: t('android.streaming.playlistsSectionTitle'),
                     items,
                     isLoading: provider.hydration === 'loading' && items.length === 0,
@@ -632,6 +634,7 @@ export const useAndroidStreamingFeeds = ({
                         providerId: provider.providerId,
                         providerLabel,
                         providerMark,
+                        ...(provider.user?.avatarUrl ? { providerAvatarUrl: provider.user.avatarUrl } : {}),
                         title: t('android.streaming.collectionGroupTitle'),
                         items: purchased.map(toCard),
                         ...(totalCount !== undefined ? { totalCount } : {}),
@@ -654,6 +657,7 @@ export const useAndroidStreamingFeeds = ({
                         providerId: provider.providerId,
                         providerLabel,
                         providerMark,
+                        ...(provider.user?.avatarUrl ? { providerAvatarUrl: provider.user.avatarUrl } : {}),
                         title: t('android.streaming.wishlistGroupTitle'),
                         items: wishlist.map(toCard),
                         ...(totalCount !== undefined ? { totalCount } : {}),
@@ -673,6 +677,7 @@ export const useAndroidStreamingFeeds = ({
                     providerId: provider.providerId,
                     providerLabel,
                     providerMark,
+                    ...(provider.user?.avatarUrl ? { providerAvatarUrl: provider.user.avatarUrl } : {}),
                     title: t('android.streaming.albumsSectionTitle'),
                     items: other.map(toCard),
                     ...(totalCount !== undefined ? { totalCount } : {}),
@@ -724,6 +729,7 @@ export const useAndroidStreamingFeeds = ({
                     providerId: provider.providerId,
                     providerLabel,
                     providerMark,
+                    ...(provider.user?.avatarUrl ? { providerAvatarUrl: provider.user.avatarUrl } : {}),
                     title: useExplorePrimary
                         ? (provider.user ? t('android.streaming.musicFeedSectionTitle') : t('android.streaming.discoverSectionTitle'))
                         : t('android.streaming.recommendedSectionTitle'),
@@ -741,6 +747,7 @@ export const useAndroidStreamingFeeds = ({
                     providerId: provider.providerId,
                     providerLabel,
                     providerMark,
+                    ...(provider.user?.avatarUrl ? { providerAvatarUrl: provider.user.avatarUrl } : {}),
                     title: sec.title,
                     items: sec.items,
                     hasMore: Boolean(sec.moreCursor),

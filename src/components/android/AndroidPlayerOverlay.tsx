@@ -110,6 +110,82 @@ const HEADER_ARTWORK_PX = 256;
 const BACKDROP_ARTWORK_PX = 96;
 const QUEUE_ROW_HEIGHT = 62;
 
+export interface FullscreenTrackInfoLayout {
+    translateX: number;
+    translateY: number;
+    coverSizePx: number;
+    containerClass: string;
+    coverClass: string;
+    titleClass: string;
+    artistClass: string;
+    discIconSize: number;
+}
+
+/**
+ * Computes fullscreen player top track-info positioning and sizing:
+ * - HUD visible: preserves original layout beside the Back button (`translateX: 0, translateY: 0`).
+ * - HUD hidden: slides smoothly into the top-left safe corner where the hidden Back button sat;
+ *   on tablets (e.g., Tab S8U) enlarges cover & typography for balanced large-screen proportion.
+ */
+export const resolveFullscreenTrackInfoLayout = ({
+    isTablet,
+    isPhoneLandscape,
+    hudVisible,
+}: {
+    isTablet: boolean;
+    isPhoneLandscape: boolean;
+    hudVisible: boolean;
+}): FullscreenTrackInfoLayout => {
+    if (isTablet) {
+        if (!hudVisible) {
+            return {
+                translateX: -54,
+                translateY: 2,
+                coverSizePx: 84,
+                containerClass: 'max-w-[560px] gap-4',
+                coverClass: 'h-[84px] w-[84px] rounded-2xl',
+                titleClass: 'text-[22px]',
+                artistClass: 'mt-1 text-[16px]',
+                discIconSize: 30,
+            };
+        }
+        return {
+            translateX: 0,
+            translateY: 0,
+            coverSizePx: 64,
+            containerClass: 'max-w-[460px] gap-3.5',
+            coverClass: 'h-16 w-16 rounded-xl',
+            titleClass: 'text-[18px]',
+            artistClass: 'mt-0.5 text-[14px]',
+            discIconSize: 24,
+        };
+    }
+
+    if (isPhoneLandscape) {
+        return {
+            translateX: hudVisible ? 0 : -58,
+            translateY: hudVisible ? 0 : -2,
+            coverSizePx: hudVisible ? 44 : 40,
+            containerClass: 'max-w-[420px] gap-2.5',
+            coverClass: hudVisible ? 'h-11 w-11 rounded-[8px]' : 'h-10 w-10 rounded-[8px]',
+            titleClass: hudVisible ? 'text-[14px]' : 'text-[13.5px]',
+            artistClass: 'mt-0.5 text-[11.5px]',
+            discIconSize: 18,
+        };
+    }
+
+    return {
+        translateX: hudVisible ? 0 : -58,
+        translateY: hudVisible ? 0 : -4,
+        coverSizePx: hudVisible ? 52 : 46,
+        containerClass: hudVisible ? 'gap-3' : 'max-w-[280px] gap-2.5',
+        coverClass: hudVisible ? 'h-[52px] w-[52px] rounded-[10px]' : 'h-[46px] w-[46px] rounded-[9px]',
+        titleClass: hudVisible ? 'text-[15.5px]' : 'text-[14.5px]',
+        artistClass: hudVisible ? 'mt-0.5 text-[12.5px]' : 'mt-0.5 text-[12px]',
+        discIconSize: 20,
+    };
+};
+
 interface QueueDrawerRowProps {
     playQueue: SongResult[];
     currentSongKey: string | null;
@@ -851,62 +927,51 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                             <ChevronLeft size={22} />
                         </button>
 
-                        {/* 左上角当前曲目信息：方形封面 + 右侧歌名/歌手（无胶囊底框），次要信息层级常驻、不抢歌词。 */}
-                        <div
-                            data-testid="android-fullscreen-track-info"
-                            className={`pointer-events-none relative z-10 mr-auto flex min-w-0 flex-1 items-center ${
-                                viewport.isTablet
-                                    ? 'max-w-[460px] gap-3.5'
-                                    : isPhoneLandscape
-                                        ? 'max-w-[420px] gap-2.5'
-                                        : 'gap-3'
-                            }`}
-                        >
-                            <div
-                                data-testid="android-fullscreen-track-cover"
-                                className={`shrink-0 overflow-hidden border border-white/15 bg-white/10 shadow-[0_6px_18px_rgba(0,0,0,0.38)] ${
-                                    viewport.isTablet
-                                        ? 'h-16 w-16 rounded-xl'
-                                        : isPhoneLandscape
-                                            ? 'h-11 w-11 rounded-[8px]'
-                                            : 'h-[52px] w-[52px] rounded-[10px]'
-                                }`}
-                            >
-                                {headerArtwork ? (
-                                    <img src={headerArtwork} alt="" decoding="async" className="h-full w-full object-cover" />
-                                ) : (
-                                    <div className="flex h-full w-full items-center justify-center opacity-60">
-                                        <Disc3 size={viewport.isTablet ? 24 : 20} />
+                        {/* 左上角当前曲目信息：UI 展开时紧贴返回键；UI 隐去时平滑移至左上安全区边角，平板端同步放大以匹配大屏比例。 */}
+                        {(() => {
+                            const trackInfoLayout = resolveFullscreenTrackInfoLayout({
+                                isTablet: viewport.isTablet,
+                                isPhoneLandscape,
+                                hudVisible,
+                            });
+                            return (
+                                <div
+                                    data-testid="android-fullscreen-track-info"
+                                    data-hud-hidden={hudVisible ? 'false' : 'true'}
+                                    className={`pointer-events-none relative z-10 mr-auto flex min-w-0 flex-1 items-center transition-transform duration-300 ease-out ${trackInfoLayout.containerClass}`}
+                                    style={{
+                                        transform: `translate3d(${trackInfoLayout.translateX}px, ${trackInfoLayout.translateY}px, 0)`,
+                                    }}
+                                >
+                                    <div
+                                        data-testid="android-fullscreen-track-cover"
+                                        className={`shrink-0 overflow-hidden border border-white/15 bg-white/10 shadow-[0_6px_18px_rgba(0,0,0,0.38)] transition-[width,height,border-radius] duration-300 ease-out ${trackInfoLayout.coverClass}`}
+                                    >
+                                        {headerArtwork ? (
+                                            <img src={headerArtwork} alt="" decoding="async" className="h-full w-full object-cover" />
+                                        ) : (
+                                            <div className="flex h-full w-full items-center justify-center opacity-60">
+                                                <Disc3 size={trackInfoLayout.discIconSize} />
+                                            </div>
+                                        )}
                                     </div>
-                                )}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                                <div
-                                    data-testid="android-fullscreen-track-title"
-                                    className={`truncate font-semibold leading-snug tracking-tight text-white [text-shadow:0_1px_10px_rgba(0,0,0,0.58)] ${
-                                        viewport.isTablet
-                                            ? 'text-[18px]'
-                                            : isPhoneLandscape
-                                                ? 'text-[14px]'
-                                                : 'text-[15.5px]'
-                                    }`}
-                                >
-                                    {currentSong?.name ?? ''}
+                                    <div className="min-w-0 flex-1">
+                                        <div
+                                            data-testid="android-fullscreen-track-title"
+                                            className={`truncate font-semibold leading-snug tracking-tight text-white [text-shadow:0_1px_10px_rgba(0,0,0,0.58)] transition-[font-size] duration-300 ease-out ${trackInfoLayout.titleClass}`}
+                                        >
+                                            {currentSong?.name ?? ''}
+                                        </div>
+                                        <div
+                                            data-testid="android-fullscreen-track-artist"
+                                            className={`truncate leading-snug text-white/75 [text-shadow:0_1px_8px_rgba(0,0,0,0.52)] transition-[font-size] duration-300 ease-out ${trackInfoLayout.artistClass}`}
+                                        >
+                                            {artistLabel}
+                                        </div>
+                                    </div>
                                 </div>
-                                <div
-                                    data-testid="android-fullscreen-track-artist"
-                                    className={`mt-0.5 truncate leading-snug text-white/75 [text-shadow:0_1px_8px_rgba(0,0,0,0.52)] ${
-                                        viewport.isTablet
-                                            ? 'text-[14px]'
-                                            : isPhoneLandscape
-                                                ? 'text-[11.5px]'
-                                                : 'text-[12.5px]'
-                                    }`}
-                                >
-                                    {artistLabel}
-                                </div>
-                            </div>
-                        </div>
+                            );
+                        })()}
 
                         {onOpenSettings && (
                             <button
