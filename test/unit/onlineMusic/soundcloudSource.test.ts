@@ -374,6 +374,7 @@ describe('SoundCloud authenticated library (Likes / Playlists / Albums) & Stream
                                 playlist: {
                                     id: 5002,
                                     title: 'Analog Horizons LP',
+                                    tracks: [likedTrack, { id: 12345 }, stubHydratedTrack],
                                     is_album: true,
                                     track_count: 8,
                                     artwork_url: 'https://i1.sndcdn.com/artworks-5002-large.jpg',
@@ -444,9 +445,15 @@ describe('SoundCloud authenticated library (Likes / Playlists / Albums) & Stream
         const plTracks = await source.capabilities['catalog@1']!.getPlaylistTracks!('sc:p:5001', 50, 0, playlists.items[1]);
         expect(plTracks.items.map(track => track.title)).toEqual(['Liked Neon Drift', 'Hydrated Second Track']);
 
-        // Explore feed serves curated Mixed Selections only (no /stream activity section).
+        // Both authenticated endpoints contribute independently.
         const feed = await source.capabilities['explore@1']!.getFeed();
-        expect(feed.sections.map(sec => sec.id)).toEqual(['sc-sel-mix']);
+        expect(feed.sections.map(sec => sec.id)).toEqual(['sc-sel-mix', 'soundcloud-feed']);
+        expect(feed.sections[1].items.map(item => item.kind)).toEqual(['song', 'song']);
+        const item = feed.sections[1].items[0];
+        if (item.kind !== 'song') throw new Error('expected activity song');
+        expect(await source.capabilities['songs@1']!.getSong(item.song.id)).toEqual(item.song);
+        expect(item.song).toMatchObject({ coverUrl: expect.any(String), artists: expect.any(Array), durationMs: expect.any(Number),
+            data: { trackAuthorization: 'ta_mock_valid_1', transcodings: expect.any(Array) } });
         expect(feed.sections[0].title).toBe('Mix');
         expect(feed.sections[0].items).toHaveLength(1);
     });
@@ -804,7 +811,7 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
         expect(fallbackCoverSp?.collection.coverUrl).toBe('https://i1.sndcdn.com/artworks-700001-t500x500.jpg');
     });
 
-    it('strictly whitelists the 4 curated sections, merges Made for you + Mix with dedup, drops Stream & misc sections, and never misclassifies Discover with Stations', async () => {
+    it('groups five curated categories and exposes the paginated authenticated song feed', async () => {
         const makeSysPl = (urn: string, title: string, trackIds: number[]) => ({
             kind: 'system-playlist',
             id: urn,
@@ -819,6 +826,7 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
 
         let authed = true;
         const requestedUrls: string[] = [];
+        let failedPath = '';
 
         const transport: SoundCloudTransport = {
             request: vi.fn(async (input) => {
@@ -830,15 +838,19 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
                     return okText('client_id:"MixesMockClientId1234567890abcdef"');
                 }
                 const pathname = new URL(input.url).pathname;
+                if (pathname === failedPath) return { ok: false, status: 503, statusText: 'Unavailable', bodyText: '' };
                 if (pathname === '/me') {
                     return authed
                         ? okJson({ id: 88, username: 'ThisisOuroboros', full_name: 'Folia Listener', likes_count: 10, playlist_count: 3 })
                         : { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
                 }
+                if (pathname === '/stream' && input.url.includes('page=2')) {
+                    return okJson({ collection: [{ track: makeTrack({ id: 800003 }) }] });
+                }
                 if (input.url.includes('/stream')) {
                     return okJson({
                         collection: [{ type: 'track', user: { id: 10, username: 'DJ Stream' }, track: makeTrack({ id: 800001, title: 'Stream Drop' }) }],
-                        next_href: null,
+                        next_href: 'https://api-v2.soundcloud.com/stream?page=2',
                     });
                 }
                 if (input.url.includes('/charts')) {
@@ -918,17 +930,21 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
 
         expect(requestedUrls.some(url => url.includes('/mixed-selections?limit=20&linked_partitioning=1'))).toBe(true);
         expect(requestedUrls.some(url => url.includes('page=2'))).toBe(true);
-        // Authenticated feed must never call `/stream`.
-        expect(requestedUrls.some(url => url.includes('/stream'))).toBe(false);
+        expect(requestedUrls.some(url => url.includes('/stream?limit=25&linked_partitioning=1'))).toBe(true);
 
-        // Strictly 4 whitelisted sections in fixed order; zero Stream and zero misc sections.
         expect(authFeed.sections.map(sec => ({ id: sec.id, title: sec.title }))).toEqual([
             { id: 'sc-sel-mix', title: 'Mix' },
             { id: 'sc-sel-albums-for-you', title: 'Albums for you' },
-            { id: 'sc-sel-your-discoveries', title: 'Your discoveries' },
             { id: 'sc-sel-more-of-what-you-like', title: 'More of what you like' },
+            { id: 'sc-sel-liked-by', title: 'Liked by' },
+            { id: 'sc-sel-your-discoveries', title: 'Your discoveries' },
+            { id: 'soundcloud-feed', title: { i18nKey: 'folium-mod/soundcloud:explore.streamFeed' } },
         ]);
 
+        const cursor = authFeed.sections.find(section => section.id === 'soundcloud-feed')?.moreCursor;
+        expect(cursor).toMatch(/^stream:/);
+        const second = await source.capabilities['explore@1']!.getSectionItems!(cursor!);
+        expect(second.items).toMatchObject([{ kind: 'song', song: { id: 'sc:t:800003' } }]);
         // Merged Mix puts Daily Drops & Weekly Wave FIRST, followed by Mixed for ... items, deduplicated by collection id.
         const mixNames = authFeed.sections[0].items.map(item => (item.kind === 'collection' ? item.collection.name : ''));
         expect(mixNames).toEqual(['Daily Drops', 'Weekly Wave', 'Mix 1', 'Mix 2']);
@@ -961,7 +977,7 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
                 items: [{ kind: 'collection', collection: { id: 'sc:p:614', type: 'playlist', name: 'Throwback' } }],
             },
         ]);
-        expect(stationsOnly).toEqual([]);
+        expect(stationsOnly.map(section => section.id)).toEqual(['sc-sel-liked-by']);
 
         // Verify rankSoundCloudSelectionSections backwards-compatible alias merges Made for you into Mix.
         const containerRanked = rankSoundCloudSelectionSections([
@@ -977,6 +993,13 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
         ]);
         expect(containerRanked.map(s => s.id)).toEqual(['sc-sel-mix']);
 
+        failedPath = '/stream';
+        const selectionsOnly = await source.capabilities['explore@1']!.getFeed();
+        expect(selectionsOnly.sections.map(section => section.id)).toEqual(authFeed.sections.slice(0, -1).map(section => section.id));
+        failedPath = '/mixed-selections';
+        const feedOnly = await source.capabilities['explore@1']!.getFeed();
+        expect(feedOnly.sections.map(section => section.id)).toEqual(['soundcloud-feed']);
+        failedPath = '';
         // Anonymous feed keeps public Charts + whitelisted public Mix only, dropping unrelated misc sections.
         await source.capabilities['auth@1']!.logout!();
         const anonFeed = await source.capabilities['explore@1']!.getFeed();

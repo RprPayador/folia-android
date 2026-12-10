@@ -19,6 +19,7 @@
     "likesDesc": "你在 SoundCloud 收藏的曲目"
   },
   "explore": {
+    "streamFeed": "SoundCloud 动态",
     "stream": "Stream 动态流",
     "selections": "推荐歌单",
     "discover": "发现热门",

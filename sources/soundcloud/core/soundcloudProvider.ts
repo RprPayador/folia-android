@@ -32,6 +32,7 @@ import {
     parseSoundCloudPlaylist,
     parseSoundCloudSearchCollections,
     parseSoundCloudSearchTracks,
+    parseSoundCloudStream,
     parseSoundCloudTrack,
     parseSoundCloudTrackLikes,
     parseSoundCloudUser,
@@ -141,8 +142,12 @@ const resolveSystemPlaylistUrn = (id: string, collection?: FoliumSourceCollectio
     return extractSoundCloudSystemPlaylistUrn(id);
 };
 
-const registerExploreCursor = (prefix: 'charts', nextHref: string | undefined): string | undefined => {
+const registerExploreCursor = (prefix: 'charts' | 'stream', nextHref: string | undefined): string | undefined => {
     if (!nextHref || !nextHref.startsWith('https://')) return undefined;
+    if (prefix === 'stream') {
+        const url = URL.canParse(nextHref) ? new URL(nextHref) : null;
+        if (url?.origin !== SOUNDCLOUD_API_ORIGIN || url.pathname !== '/stream' || url.username || url.password) return undefined;
+    }
     const key = `${prefix}:${++exploreCursorCounter}`;
     exploreCursorUrls.set(key, nextHref);
     // Keep cursor table bounded.
@@ -533,6 +538,26 @@ const fetchMixedSelectionSections = async (includeAuth: boolean): Promise<Folium
     return allSections;
 };
 
+const fetchStreamFeedSection = async (cursorUrl?: string) => {
+    const res = await requestSoundCloudApi(requireTransport(), cursorUrl ?? '/stream?limit=25&linked_partitioning=1', { includeAuth: true });
+    if (!res.ok) throw soundcloudError('network', `SoundCloud Feed request failed (${res.status})`);
+    const parsed = parseSoundCloudStream(res.bodyText, {
+        repost: user => soundcloudTranslate('explore.repost', { user }),
+        posted: user => soundcloudTranslate('explore.posted', { user }),
+    });
+    rememberSongs(parsed.tracks);
+    const nextCursor = registerExploreCursor('stream', parsed.nextHref);
+    return {
+        section: {
+            id: 'soundcloud-feed',
+            title: soundcloudTextKey('explore.streamFeed'),
+            items: parsed.items,
+            ...(nextCursor ? { moreCursor: nextCursor } : {}),
+        },
+        nextCursor,
+    };
+};
+
 const fetchChartsDiscoverSection = async (cursorUrl?: string): Promise<{ section: FoliumSourceExploreSection; nextCursor?: string }> => {
     const transport = requireTransport();
     const target = cursorUrl || '/charts?kind=trending&genre=soundcloud%3Agenres%3Aall-music&limit=24&linked_partitioning=1';
@@ -820,6 +845,7 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 cachedProfile = null;
                 cachedLibrary = null;
                 cachedLikes = null;
+                exploreCursorUrls.clear();
                 clearSystemPlaylistCache();
             },
 
@@ -827,6 +853,7 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 cachedProfile = null;
                 cachedLibrary = null;
                 cachedLikes = null;
+                exploreCursorUrls.clear();
                 clearSystemPlaylistCache();
             },
 
@@ -866,6 +893,7 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 }
                 cachedLibrary = null;
                 cachedLikes = null;
+                exploreCursorUrls.clear();
                 clearSystemPlaylistCache();
                 return {
                     id: profile.id,
@@ -1081,16 +1109,21 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
             async getFeed(cursor) {
                 if (cursor) {
                     const targetUrl = exploreCursorUrls.get(cursor);
-                    if (cursor.startsWith('charts:') && targetUrl) {
-                        const { section, nextCursor } = await fetchChartsDiscoverSection(targetUrl);
+                    if (targetUrl) {
+                        const fetchPage = cursor.startsWith('stream:') ? fetchStreamFeedSection : fetchChartsDiscoverSection;
+                        const { section, nextCursor } = await fetchPage(targetUrl);
                         return { sections: [section], ...(nextCursor ? { nextCursor } : {}), refreshReadsAnew: true };
                     }
                 }
 
                 const profile = cachedProfile ?? await fetchAccountProfile().catch(() => null);
                 if (profile) {
-                    const selections = await fetchMixedSelectionSections(true).catch(() => []);
+                    const [selections, stream] = await Promise.all([
+                        fetchMixedSelectionSections(true).catch(() => []),
+                        fetchStreamFeedSection().catch(() => null),
+                    ]);
                     const curated = curateSoundCloudSelectionSections(selections);
+                    if (stream) curated.push(stream.section);
                     if (curated.length > 0) {
                         return {
                             sections: curated,
@@ -1132,7 +1165,8 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
             async getSectionItems(cursor) {
                 const targetUrl = exploreCursorUrls.get(cursor);
                 if (!targetUrl) return { items: [] };
-                const { section, nextCursor } = await fetchChartsDiscoverSection(targetUrl);
+                const fetchPage = cursor.startsWith('stream:') ? fetchStreamFeedSection : fetchChartsDiscoverSection;
+                const { section, nextCursor } = await fetchPage(targetUrl);
                 return { items: section.items, ...(nextCursor ? { moreCursor: nextCursor } : {}) };
             },
         },

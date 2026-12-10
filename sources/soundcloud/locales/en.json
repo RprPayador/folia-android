@@ -19,6 +19,7 @@
     "likesDesc": "Tracks you liked on SoundCloud"
   },
   "explore": {
+    "streamFeed": "SoundCloud Feed",
     "stream": "Stream",
     "selections": "Recommended Sets",
     "discover": "Discover",
