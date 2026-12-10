@@ -13,7 +13,9 @@ import {
     playbackFade,
     registerPlaybackFadeGraph,
 } from '@/services/playbackFade';
+import { useAndroidUiStore } from '@/components/android/androidUiStore';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
+import { useSettingsModalStore } from '@/stores/useSettingsModalStore';
 import { useStatusMessageStore } from '@/stores/useStatusMessageStore';
 import { PlayerState, type SongResult } from '@/types';
 import {
@@ -324,6 +326,76 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
             positionMs: 48_000,
             isPlaying: true,
         }));
+    });
+
+    it('re-syncs setSystemBarAppearance in daylight mode when overlays close, immersive toggles, or app returns to foreground', async () => {
+        const { plugin } = installNativePlugin();
+        const timeSignal = motionValue(0);
+        useAndroidUiStore.setState({ useClassicGrid: false });
+        useSettingsModalStore.setState({
+            settingsModalState: { isOpen: true, initialTab: 'options' },
+        });
+
+        function Probe() {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PAUSED,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'home',
+                isDaylight: true,
+                backgroundColor: '#f7f5f0',
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+            await Promise.resolve();
+        });
+        expect(plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: true });
+
+        // Closing SettingsModal after switching to daylight must re-sync dark icons.
+        plugin.setSystemBarAppearance.mockClear();
+        await act(async () => {
+            useSettingsModalStore.setState({
+                settingsModalState: { isOpen: false, initialTab: 'options' },
+            });
+            await Promise.resolve();
+        });
+        expect(plugin.setSystemBarAppearance).toHaveBeenCalledWith({ light: true });
+
+        // Toggling immersive mode (classic grid) must also re-sync dark icons.
+        plugin.setSystemBarAppearance.mockClear();
+        await act(async () => {
+            useAndroidUiStore.setState({ useClassicGrid: true });
+            await Promise.resolve();
+        });
+        expect(plugin.setSystemBarAppearance).toHaveBeenCalledWith({ light: true });
+
+        // Returning from background must re-sync dark icons.
+        plugin.setSystemBarAppearance.mockClear();
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, { detail: { background: true } }));
+            window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, { detail: { background: false } }));
+            await Promise.resolve();
+        });
+        expect(plugin.setSystemBarAppearance).toHaveBeenCalledWith({ light: true });
+
+        await act(async () => {
+            useAndroidUiStore.setState({ useClassicGrid: false });
+            await Promise.resolve();
+        });
     });
 
     it('keeps native MediaPlaybackService isPlaying true while isLoadingToPlay bridges a track transition', async () => {

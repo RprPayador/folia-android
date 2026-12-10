@@ -29,8 +29,8 @@ const TRACKS = Array.from({ length: 14 }, (_, idx) => ({
 }));
 
 const PLAYLISTS = [
-    { id: 88001, name: '深夜书房 · 纯音乐', coverImgUrl: `${BASE}/__evidence_cover__/0.svg`, trackCount: 42, specialType: 5, updateTime: 1730000000000, creator: { userId: 99001, nickname: 'Folia 用户' }, description: '一个人的夜晚' },
-    { id: 88002, name: '通勤路上的华语独立', coverImgUrl: `${BASE}/__evidence_cover__/1.svg`, trackCount: 128, specialType: 0, updateTime: 1730000000000, creator: { userId: 99001, nickname: 'Folia 用户' }, description: '地铁上听' },
+    { id: 88001, name: '深夜书房 · 纯音乐', coverImgUrl: `${BASE}/__evidence_cover__/0.svg`, trackCount: 42, specialType: 5, updateTime: 1730000000000, creator: { userId: 99001, nickname: 'King Gizzard & The Lizard Wizard · Australia' }, description: '一个人的夜晚' },
+    { id: 88002, name: '通勤路上的华语独立', coverImgUrl: `${BASE}/__evidence_cover__/1.svg`, trackCount: 128, specialType: 0, updateTime: 1730000000000, creator: { userId: 99001, nickname: 'Godspeed You! Black Emperor · Montreal, Canada' }, description: '地铁上听' },
     { id: 88003, name: 'Lo-fi 雨天', coverImgUrl: `${BASE}/__evidence_cover__/2.svg`, trackCount: 66, specialType: 0, updateTime: 1730000000000, creator: { userId: 99001, nickname: 'Folia 用户' }, description: '' },
     { id: 88004, name: '2026 年度听歌报告', coverImgUrl: `${BASE}/__evidence_cover__/3.svg`, trackCount: 30, specialType: 0, updateTime: 1730000000000, creator: { userId: 99001, nickname: 'Folia 用户' }, description: '' },
     { id: 88005, name: '古典钢琴小品', coverImgUrl: `${BASE}/__evidence_cover__/4.svg`, trackCount: 54, specialType: 0, updateTime: 1730000000000, creator: { userId: 99001, nickname: 'Folia 用户' }, description: '' },
@@ -177,7 +177,36 @@ const measure = async (page: Page, label: string) => {
         const doc = document.documentElement;
         const hero = document.querySelector<HTMLElement>('[data-testid="android-collection-detail"] .android-detail-hero');
         const heroSlot = hero?.parentElement ?? null;
-        const subTabsRow = document.querySelector<HTMLElement>('.android-home-subtabs');
+        const subTabsRow = document.querySelector<HTMLElement>('.android-home-subtabs, .android-mobile-subtabs-strip');
+        const detailEl = document.querySelector<HTMLElement>('[data-testid="android-collection-detail"]');
+        const detailBg = detailEl ? getComputedStyle(detailEl).backgroundColor : null;
+        const cardOverflows: string[] = [];
+        document.querySelectorAll<HTMLElement>('.android-gallery-grid').forEach(grid => {
+            const cards = Array.from(grid.querySelectorAll<HTMLElement>('.android-gallery-card'));
+            const rects = cards.map(card => ({ card, rect: card.getBoundingClientRect() }));
+            for (const { card, rect } of rects) {
+                if (rect.width === 0) continue;
+                if (card.scrollWidth - card.clientWidth > 1) {
+                    cardOverflows.push(`scroll:${Math.round(card.scrollWidth)}>${Math.round(card.clientWidth)}`);
+                }
+            }
+            for (let i = 0; i < rects.length; i += 1) {
+                for (let j = i + 1; j < rects.length; j += 1) {
+                    const a = rects[i].rect;
+                    const b = rects[j].rect;
+                    const sameRow = a.top < b.bottom - 2 && b.top < a.bottom - 2;
+                    if (sameRow && a.left < b.left && a.right > b.left + 1) {
+                        cardOverflows.push(`overlap:${Math.round(a.right)}>${Math.round(b.left)}`);
+                    }
+                }
+            }
+        });
+        const truncatedSubTabs: string[] = [];
+        document.querySelectorAll<HTMLElement>('[data-testid="android-streaming-subtabs"] [role="tab"]').forEach(tab => {
+            if (tab.scrollWidth - tab.clientWidth > 1) {
+                truncatedSubTabs.push(`${tab.textContent?.trim() ?? ''} (${tab.scrollWidth}>${tab.clientWidth})`);
+            }
+        });
         const small: string[] = [];
         if (root) {
             root.querySelectorAll<HTMLElement>('button').forEach(button => {
@@ -196,6 +225,9 @@ const measure = async (page: Page, label: string) => {
             rootClientWidth: root?.clientWidth ?? 0,
             profile: root?.getAttribute('data-android-viewport') ?? '',
             small,
+            cardOverflows,
+            truncatedSubTabs,
+            detailBg,
             // 详情抬头在虚拟列表里占固定高度的一行：量它的自然高度有没有超出那一行。
             heroOverflow: hero && heroSlot ? Math.round(hero.offsetHeight - heroSlot.clientHeight) : null,
             header: {
@@ -203,8 +235,8 @@ const measure = async (page: Page, label: string) => {
                 subtabs: box('[data-testid="android-streaming-subtabs"]'),
                 search: box('[data-testid="android-header-search-btn"]'),
                 refresh: box('[data-testid="android-header-refresh-btn"]'),
-                // 换行后切换器那一行：比行宽时必须能自己横向滑。
-                subtabsRow: box('.android-home-subtabs'),
+                // 换行后切换器或手机横滑条：比行宽时必须能自己横向滑。
+                subtabsRow: box('.android-home-subtabs, .android-mobile-subtabs-strip'),
                 subtabsRowScroll: subTabsRow ? subTabsRow.scrollWidth - subTabsRow.clientWidth : null,
                 subtabsRowScrollLeft: subTabsRow ? Math.round(subTabsRow.scrollLeft) : null,
                 subtabsRowOverflowX: subTabsRow ? getComputedStyle(subTabsRow).overflowX : null,
@@ -236,6 +268,12 @@ const measure = async (page: Page, label: string) => {
         expect(leftmostReachable, `${label} 子标签最左侧被裁掉`).toBeGreaterThanOrEqual(result.header.subtabsRow.left);
     }
     expect(result.small, `${label} 有低于 40px 的触控目标`).toEqual([]);
+    expect(result.cardOverflows, `${label} 画廊卡片存在跨列溢出`).toEqual([]);
+    expect(result.truncatedSubTabs, `${label} 二级切换标签存在裁切`).toEqual([]);
+    if (result.detailBg) {
+        expect(result.detailBg, `${label} 详情页背景不应透明`).not.toBe('rgba(0, 0, 0, 0)');
+        expect(result.detailBg, `${label} 详情页背景不应透明`).not.toBe('transparent');
+    }
     expect(result.heroOverflow ?? 0, `${label} 详情抬头超出虚拟列表行高`).toBeLessThanOrEqual(0);
     expect(result.docScrollWidth, `${label} 整页横向溢出`).toBeLessThanOrEqual(result.docClientWidth);
     expect(result.rootScrollWidth, `${label} 根容器横向溢出`).toBeLessThanOrEqual(result.rootClientWidth);

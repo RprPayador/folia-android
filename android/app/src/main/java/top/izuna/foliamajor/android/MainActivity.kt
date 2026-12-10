@@ -3,6 +3,7 @@ package top.izuna.foliamajor.android
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -44,6 +45,9 @@ class MainActivity : BridgeActivity() {
     @Volatile
     var immersiveRequested: Boolean = false
         private set
+
+    val lightSystemBarsRequested: Boolean
+        get() = systemBarsTracker.isLightSystemBars()
 
     private val neteaseBridge = NeteaseBridge()
     private val coverSourceProxy: AndroidSourceHttpProxy by lazy {
@@ -98,8 +102,8 @@ class MainActivity : BridgeActivity() {
         }
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
+            isAppearanceLightStatusBars = lightSystemBarsRequested
+            isAppearanceLightNavigationBars = lightSystemBarsRequested
         }
 
         val root = window.decorView
@@ -200,6 +204,23 @@ class MainActivity : BridgeActivity() {
         }
     }
 
+    /**
+     * Updates and persists the desired system bar icon polarity (light bar = dark icons),
+     * so rotations, window focus changes, and immersive toggles never revert daylight icons back to white.
+     */
+    fun setSystemBarAppearance(light: Boolean) {
+        systemBarsTracker.setLightSystemBars(light)
+        runOnUiThread {
+            applySystemBarAppearanceToWindow(light)
+        }
+    }
+
+    private fun applySystemBarAppearanceToWindow(light: Boolean = lightSystemBarsRequested) {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = light
+        controller.isAppearanceLightNavigationBars = light
+    }
+
     private fun applyImmersiveToWindow(enabled: Boolean) {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -209,6 +230,8 @@ class MainActivity : BridgeActivity() {
         } else {
             controller.show(systemBarTypes)
         }
+        controller.isAppearanceLightStatusBars = lightSystemBarsRequested
+        controller.isAppearanceLightNavigationBars = lightSystemBarsRequested
     }
 
     private fun dispatchSystemBarsState(state: SystemBarsState) {
@@ -291,15 +314,34 @@ class MainActivity : BridgeActivity() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val reapply = Runnable {
+            if (immersiveRequested) {
+                applyImmersiveToWindow(true)
+            } else {
+                applySystemBarAppearanceToWindow()
+            }
+            ViewCompat.requestApplyInsets(window.decorView)
+        }
+        reapply.run()
+        window.decorView.post(reapply)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && immersiveRequested) {
-            applyImmersiveToWindow(true)
+        if (hasFocus) {
+            if (immersiveRequested) {
+                applyImmersiveToWindow(true)
+            } else {
+                applySystemBarAppearanceToWindow()
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
+        applySystemBarAppearanceToWindow()
         SourceWebViewLoginDialog.activeDialog?.onHostResumed()
         val pending = consumePendingVerificationLink()
         if (pending != null) {
@@ -313,6 +355,8 @@ class MainActivity : BridgeActivity() {
         FoliaAndroidPlugin.activeInstance?.emitBackgroundState(false)
         if (immersiveRequested) {
             applyImmersiveToWindow(true)
+        } else {
+            applySystemBarAppearanceToWindow()
         }
         systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
     }

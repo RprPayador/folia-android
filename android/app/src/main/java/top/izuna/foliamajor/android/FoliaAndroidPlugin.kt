@@ -280,11 +280,15 @@ class FoliaAndroidPlugin : Plugin() {
         val hasImmersive = call.data.has("immersive")
         val immersive = if (hasImmersive) (call.getBoolean("immersive", false) ?: false) else null
         val act = activity
-        act?.runOnUiThread {
-            val win = act.window ?: return@runOnUiThread
-            WindowInsetsControllerCompat(win, win.decorView).apply {
-                isAppearanceLightStatusBars = isLightPage
-                isAppearanceLightNavigationBars = isLightPage
+        if (act is MainActivity) {
+            act.setSystemBarAppearance(isLightPage)
+        } else {
+            act?.runOnUiThread {
+                val win = act.window ?: return@runOnUiThread
+                WindowInsetsControllerCompat(win, win.decorView).apply {
+                    isAppearanceLightStatusBars = isLightPage
+                    isAppearanceLightNavigationBars = isLightPage
+                }
             }
         }
         if (immersive != null && act is MainActivity) {

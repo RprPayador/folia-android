@@ -3,8 +3,9 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AndroidGalleryCard } from '../../../src/components/android/AndroidGalleryCard';
+import { settingsTokens } from '../../../src/components/modal/settings/kit/kitTheme';
 import { registerCoverUrlRule } from '../../../src/utils/coverUrl';
 
 // test/unit/android/touchLibraryGallery.test.ts
@@ -88,19 +89,85 @@ describe('touch library gallery card', () => {
 describe('touch library theme layer', () => {
     const css = readSource('android.css');
     const rootBlock = css.slice(css.indexOf('.android-touch-home {'), css.indexOf('.android-touch-home.is-daylight'));
-    const daylightBlock = css.slice(css.indexOf('.android-touch-home.is-daylight'), css.indexOf('@media (min-width: 640px)'));
+    const supportsStart = css.indexOf('@supports (color: color-mix(in srgb, #000, #fff)) {\n    .android-touch-home,');
+    const daylightBlock = css.slice(css.indexOf('.android-touch-home.is-daylight'), supportsStart);
+    const supportsBlock = css.slice(supportsStart, css.indexOf('@media (min-width: 640px)', supportsStart));
+    const detailBlock = css.slice(css.indexOf('.android-detail {'), css.indexOf('.android-detail.is-split'));
+    const ambientBlock = css.slice(css.indexOf('.android-detail-ambient {'), css.indexOf('.android-detail-hero'));
+    const galleryCardBlock = css.slice(css.indexOf('.android-gallery-card {'), css.indexOf('.android-carousel-row > .android-gallery-card'));
+    const gallerySubBlock = css.slice(css.indexOf('.android-gallery-sub {'), css.indexOf('.android-gallery-grid'));
+    const galleryGridBlock = css.slice(css.indexOf('.android-gallery-grid {'), css.indexOf('/* ---------- 分区标题'));
+    const mobileSubtabsBlock = css.slice(css.indexOf('.android-mobile-subtabs-strip {'), css.indexOf('.android-sheet-backdrop'));
 
-    it('derives every colour from the theme variables instead of fixed values', () => {
-        for (const token of ['--android-ink', '--android-ink-soft', '--android-paper', '--android-hairline', '--android-accent', '--android-wall']) {
-            expect(rootBlock, `${token} 应当从主题变量现算`).toContain(`${token}:`);
+    it('provides solid non-color-mix fallbacks for WebView <= 110 and dynamic color-mix tokens behind @supports', () => {
+        for (const token of [
+            '--android-ink',
+            '--android-ink-soft',
+            '--android-ink-faint',
+            '--android-paper',
+            '--android-hairline',
+            '--android-rule',
+            '--android-fill-soft',
+            '--android-fill-active',
+            '--android-fill-pressed',
+            '--android-accent',
+            '--android-wall',
+        ]) {
+            expect(rootBlock, `${token} 应当在基础层有不依赖 color-mix() 的回退`).toContain(`${token}:`);
         }
-        expect(rootBlock).toMatch(/--android-paper:\s*color-mix\(in srgb, var\(--bg-color[^)]*\) 90%, var\(--text-primary/);
-        expect(rootBlock).toMatch(/--android-ink-soft:\s*color-mix\(in srgb, var\(--text-primary[^)]*\) 55%, transparent\)/);
-        expect(rootBlock).toMatch(/--android-hairline:\s*color-mix\(in srgb, var\(--text-primary[^)]*\) 7%, transparent\)/);
-        // 墙面与海报视图同一身：两团主题光晕 + 底色。
-        expect(rootBlock.match(/radial-gradient/g)).toHaveLength(2);
-        // 纸色以外没有写死的背景色；日光下只换投影，不换颜色。
-        expect(daylightBlock).not.toMatch(/background|color:/);
+        // WebView <= 110 基础层不得出现 color-mix()，且必须声明实色 background-color 防透明穿透。
+        expect(rootBlock).not.toContain('color-mix(');
+        expect(daylightBlock).not.toContain('color-mix(');
+        expect(rootBlock).toMatch(/background-color:\s*var\(--bg-color,\s*#070707\);/);
+        expect(daylightBlock).toContain('--android-paper:');
+        expect(daylightBlock).toContain('--android-ink-soft:');
+        expect(daylightBlock).toContain('--android-fill-active:');
+
+        // Chromium 111+ 现代层用 @supports 恢复动态混色与两团主题光晕。
+        expect(supportsBlock).toMatch(/--android-paper:\s*color-mix\(in srgb, var\(--bg-color[^)]*\) 90%, var\(--text-primary/);
+        expect(supportsBlock).toMatch(/--android-ink-soft:\s*color-mix\(in srgb, var\(--text-primary[^)]*\) 55%, transparent\)/);
+        expect(supportsBlock).toMatch(/--android-hairline:\s*color-mix\(in srgb, var\(--text-primary[^)]*\) 7%, transparent\)/);
+        expect(supportsBlock.match(/radial-gradient/g)).toHaveLength(2);
+
+        // 全屏详情页必须具备非 color-mix() 的实色 background-color，氛围层不得依赖 color-mix()。
+        expect(detailBlock).toMatch(/background-color:\s*var\(--bg-color,\s*#070707\);/);
+        expect(ambientBlock).toContain('opacity: 0.30;');
+        expect(ambientBlock).not.toContain('color-mix(');
+    });
+
+    it('bounds gallery grid cards and metadata strictly within their grid column', () => {
+        for (const rule of ['width: 100%;', 'max-width: 100%;', 'min-width: 0;', 'overflow: hidden;']) {
+            expect(galleryCardBlock, `.android-gallery-card 缺少 ${rule}`).toContain(rule);
+            expect(gallerySubBlock, `.android-gallery-sub 缺少 ${rule}`).toContain(rule);
+        }
+        expect(galleryGridBlock).toContain('width: 100%;');
+        expect(galleryGridBlock).toContain('min-width: 0;');
+    });
+
+    it('makes compact mobile subtabs horizontally scrollable without hard clipping', () => {
+        expect(mobileSubtabsBlock).toContain('overflow-x: auto;');
+        expect(mobileSubtabsBlock).toContain('touch-action: pan-x;');
+        expect(mobileSubtabsBlock).toContain('width: max-content;');
+        expect(mobileSubtabsBlock).toContain('min-width: 100%;');
+        expect(mobileSubtabsBlock).toContain('.android-subtabs.is-compact .android-subtab');
+    });
+
+    it('falls back settingsTokens to rgba values when CSS.supports rejects color-mix()', () => {
+        const originalCss = globalThis.CSS;
+        const supports = vi.fn(() => false);
+        Object.defineProperty(globalThis, 'CSS', { value: { supports }, configurable: true });
+        try {
+            const daylight = settingsTokens(true) as Record<string, string>;
+            const dark = settingsTokens(false) as Record<string, string>;
+            for (const key of ['--st-t2', '--st-t3', '--st-line', '--st-line2', '--st-fill', '--st-fill2', '--st-track']) {
+                expect(daylight[key]).toMatch(/^rgba\(24, 24, 27,/);
+                expect(dark[key]).toMatch(/^rgba\(244, 244, 245,/);
+                expect(daylight[key]).not.toContain('color-mix(');
+                expect(dark[key]).not.toContain('color-mix(');
+            }
+        } finally {
+            Object.defineProperty(globalThis, 'CSS', { value: originalCss, configurable: true });
+        }
     });
 
     it('keeps the five touch library views free of hard-coded palette utilities', () => {

@@ -454,7 +454,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                 ref={ref}
                 data-testid="android-streaming-subtabs"
                 role="tablist"
-                className={`android-subtabs${compact ? ' w-full' : ''}`}
+                className={`android-subtabs${compact ? ' is-compact' : ''}`}
             >
                 {streamingSubTabs.map(tab => {
                     const active = effectiveSubTab === tab.id;
@@ -466,10 +466,10 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             aria-selected={active}
                             data-testid={`android-tab-${tab.id}`}
                             onClick={() => setActiveTab(tab.id)}
-                            className={`android-subtab${compact ? ' flex-1 px-2' : ''}${active ? ' is-active' : ''}`}
+                            className={`android-subtab${active ? ' is-active' : ''}`}
                         >
                             {tab.icon}
-                            <span className="truncate">{tab.label}</span>
+                            <span className={compact ? undefined : 'truncate'}>{tab.label}</span>
                         </button>
                     );
                 })}
@@ -954,11 +954,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     {/* Compact secondary view switcher for phone portrait only */}
                     {!useLeftRail && activeSection === 'streaming' && selectedSourceIds.length > 0 && (
                         <div
-                            className="shrink-0 pb-1"
-                            style={{
-                                paddingLeft: 'var(--android-gutter)',
-                                paddingRight: 'var(--android-gutter)',
-                            }}
+                            data-testid="android-mobile-subtabs-strip"
+                            className="android-mobile-subtabs-strip shrink-0 pb-1"
                         >
                             {renderSubTabs(true)}
                         </div>

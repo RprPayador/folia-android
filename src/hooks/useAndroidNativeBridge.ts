@@ -150,6 +150,7 @@ export const useAndroidNativeBridge = ({
     const [isNativeStateRead, setIsNativeStateRead] = useState(false);
 
     const pushMediaStateRef = useRef<((overridePositionSec?: number) => void) | null>(null);
+    const syncSystemBarAppearanceRef = useRef<(() => void) | null>(null);
     const handledMediaSeqsRef = useRef<Set<number>>(new Set());
     const lastBackgroundRef = useRef<boolean | null>(null);
 
@@ -304,6 +305,7 @@ export const useAndroidNativeBridge = ({
             }
             if (prev === true && !isBackground) {
                 pushMediaStateRef.current?.();
+                syncSystemBarAppearanceRef.current?.();
             }
         };
 
@@ -408,14 +410,29 @@ export const useAndroidNativeBridge = ({
     }, [isNativeStateRead, shouldImmerse]);
 
     // Sync Android system status/navigation bar icon brightness with current surface polarity.
-    // Android's light-bar appearance selects dark foreground icons for both system bars.
+    // Re-syncs when overlays close or immersive mode toggles so system bar rebuilds keep dark icons in daylight.
     useEffect(() => {
-        if (!isAndroidApp()) return;
+        if (!isAndroidApp()) {
+            syncSystemBarAppearanceRef.current = null;
+            return undefined;
+        }
         const plugin = getAndroidNativePlugin();
-        if (!plugin) return;
-        const darkIcons = shouldUseDarkAndroidBarIcons({ currentView, backgroundColor, isDaylight });
-        void plugin.setSystemBarAppearance({ light: darkIcons }).catch(() => undefined);
-    }, [currentView, backgroundColor, isDaylight]);
+        if (!plugin) {
+            syncSystemBarAppearanceRef.current = null;
+            return undefined;
+        }
+        const syncAppearance = () => {
+            const darkIcons = shouldUseDarkAndroidBarIcons({ currentView, backgroundColor, isDaylight });
+            void plugin.setSystemBarAppearance({ light: darkIcons }).catch(() => undefined);
+        };
+        syncSystemBarAppearanceRef.current = syncAppearance;
+        syncAppearance();
+        return () => {
+            if (syncSystemBarAppearanceRef.current === syncAppearance) {
+                syncSystemBarAppearanceRef.current = null;
+            }
+        };
+    }, [currentView, backgroundColor, isDaylight, isOverlayOpen, shouldImmerse]);
 
     // Keep screen awake whenever the Player toggle is on OR "Prevent display sleep during playback" is enabled while playing.
     const shouldKeepScreenOn = (currentView === 'player' && keepScreenOn)
