@@ -10,15 +10,21 @@ import {
     KeyRound,
     Loader2,
     LogIn,
+    Music2,
+    Play,
     QrCode,
     RefreshCw,
 } from 'lucide-react';
+import type { SongResult } from '../../types';
 import type { OnlineProviderId, ProviderCollection } from '../../types/onlineMusic';
 import { omni } from '../../services/onlineMusic/omni';
+import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
+import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
 import { AndroidGalleryCard } from './AndroidGalleryCard';
 import type { AndroidStreamingMultiSourceLayout } from './androidUiStore';
-import type { StreamingCardItem, StreamingSectionBlock } from './useAndroidStreamingFeeds';
+import { playBandcampFeedQueue } from './bandcampFeedQueue';
+import type { StreamingCardItem, StreamingSectionBlock, StreamingSongItem } from './useAndroidStreamingFeeds';
 
 // Multi-source Streaming section renderer supporting Scheme 1 (unified-scroll accordion), Scheme 3 (horizontal preview rows + full-grid drill-down), and auto-pagination.
 // 画法与 Bravais 海报视图同源：颜色全取自 .android-touch-home 的主题变量，卡片是画廊卡片（AndroidGalleryCard），
@@ -76,6 +82,22 @@ export const resolveSectionDisplayCount = (
         ? Math.max(section.totalCount, section.items.length)
         : section.items.length
 );
+
+/** Feed sections re-read on their own: SoundCloud's activity Feed and Bandcamp's Music Feed. */
+export const isProviderFeedSection = (section: Pick<StreamingSectionBlock, 'id'>): boolean => (
+    section.id.endsWith('-feed')
+);
+
+/** The Bandcamp Music Feed, whose header offers "play one song per album" as a queue. */
+export const isBandcampMusicFeedSection = (section: Pick<StreamingSectionBlock, 'id'>): boolean => (
+    section.id.endsWith(':bandcamp-music-feed')
+);
+
+const formatFeedDuration = (durationMs?: number): string => {
+    if (!durationMs || !Number.isFinite(durationMs) || durationMs <= 0) return '';
+    const totalSeconds = Math.floor(durationMs / 1000);
+    return `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, '0')}`;
+};
 
 export interface StreamingProviderAccordionGroup {
     id: OnlineProviderId;
@@ -299,6 +321,103 @@ const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
     );
 };
 
+interface FeedTrackRowProps {
+    item: StreamingSongItem;
+    index: number;
+    isActive: boolean;
+    onPlay: () => void;
+}
+
+/** One song of a feed section: thumbnail, title, artist/subtitle, duration, and the playing highlight. */
+const FeedTrackRow = React.memo(function FeedTrackRow({
+    item,
+    index,
+    isActive,
+    onPlay,
+}: FeedTrackRowProps) {
+    const { t } = useTranslation();
+    const { song, subtitle } = item;
+    const thumbUrl = getSongCoverUrl(song);
+    const sizedThumb = thumbUrl ? getSizedCoverUrl(thumbUrl, 96) : '';
+    const artistLabel = getSongArtistLabel(song) || t('player.unknownArtist');
+    // The provider's own subtitle often already names the poster/artist (SoundCloud's "X posted"):
+    // keep it alone then, and only prepend the artist when the subtitle does not mention it.
+    const secondaryLine = subtitle
+        ? (subtitle === artistLabel || subtitle.includes(artistLabel) ? subtitle : `${artistLabel} · ${subtitle}`)
+        : artistLabel;
+    const durationLabel = formatFeedDuration(song.durationMs);
+
+    return (
+        <button
+            type="button"
+            onClick={onPlay}
+            data-testid="android-feed-track-row"
+            data-song-id={String(song.id)}
+            aria-current={isActive ? 'true' : undefined}
+            className={`android-track-row${isActive ? ' is-active' : ''}`}
+        >
+            <span className="android-track-index">{index + 1}</span>
+            <div className="android-track-thumb">
+                {sizedThumb ? (
+                    <img src={sizedThumb} alt="" loading="lazy" decoding="async" />
+                ) : (
+                    <Music2 size={16} />
+                )}
+            </div>
+            <div className="min-w-0 flex-1">
+                <div className="android-track-title">{song.name}</div>
+                <div className="android-track-artist">{secondaryLine}</div>
+            </div>
+            {durationLabel && <span className="android-track-time">{durationLabel}</span>}
+        </button>
+    );
+});
+
+interface FeedSongListProps {
+    section: StreamingSectionBlock;
+    currentTrack?: SongResult | null;
+    onPlaySong?: (song: SongResult, queue?: SongResult[]) => void;
+    scrollRootRef: React.RefObject<HTMLDivElement | null>;
+    onLoadMoreSection: (section: StreamingSectionBlock) => void;
+}
+
+/**
+ * Renders a feed section's songs as a compact track list. Tapping song i starts the whole loaded feed
+ * as a queue at that song; the pagination footer keeps loading further pages through the section cursor.
+ */
+const FeedSongList: React.FC<FeedSongListProps> = ({
+    section,
+    currentTrack,
+    onPlaySong,
+    scrollRootRef,
+    onLoadMoreSection,
+}) => {
+    const songs = section.songs ?? [];
+    const queue = useMemo<SongResult[]>(() => songs.map(item => item.song), [songs]);
+    const currentKey = currentTrack ? getPlaybackSongKey(currentTrack) : null;
+
+    return (
+        <>
+            <div data-testid={`android-feed-track-list-${section.id}`} className="android-feed-track-list">
+                {songs.map((item, index) => (
+                    <FeedTrackRow
+                        key={`${item.song.id}:${index}`}
+                        item={item}
+                        index={index}
+                        isActive={currentKey !== null && getPlaybackSongKey(item.song) === currentKey}
+                        onPlay={() => onPlaySong?.(item.song, queue)}
+                    />
+                ))}
+            </div>
+            <SectionPaginationFooter
+                section={section}
+                scrollRootRef={scrollRootRef}
+                onLoadMoreSection={onLoadMoreSection}
+            />
+        </>
+    );
+};
+
 interface StreamingProviderBadgeProps {
     providerId: OnlineProviderId;
     providerMark: StreamingSectionBlock['providerMark'];
@@ -397,11 +516,14 @@ export interface AndroidStreamingSectionListProps {
     useLeftRail: boolean;
     showSourceBadges: boolean;
     selectedCollection: ProviderCollection | null;
+    currentTrack?: SongResult | null;
+    onPlaySong?: (song: SongResult, queue?: SongResult[]) => void;
     onSelectCollection: (collection: ProviderCollection) => void;
     onTriggerWebLogin: (providerId: OnlineProviderId) => void;
     onTriggerQrLogin: (providerId: OnlineProviderId, anchor?: HTMLElement | null) => void;
     onTriggerCookieLogin: (providerId: OnlineProviderId) => void;
     onRefresh: () => void;
+    onRefreshProvider?: (providerId: OnlineProviderId) => void;
     onLoadMoreExplore?: (providerId: OnlineProviderId, sectionId: string, cursor: string) => void;
     onLoadMoreAlbums?: (providerId: OnlineProviderId) => void;
 }
@@ -422,16 +544,20 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     useLeftRail,
     showSourceBadges,
     selectedCollection,
+    currentTrack,
+    onPlaySong,
     onSelectCollection,
     onTriggerWebLogin,
     onTriggerQrLogin,
     onTriggerCookieLogin,
     onRefresh,
+    onRefreshProvider,
     onLoadMoreExplore,
     onLoadMoreAlbums,
 }) => {
     const { t } = useTranslation();
     const [requestedAccordionId, setRequestedAccordionId] = useState<string | null | undefined>(undefined);
+    const [queueLoadingProvider, setQueueLoadingProvider] = useState<OnlineProviderId | null>(null);
     const accordionScrollRef = useRef<HTMLDivElement | null>(null);
     const singleScrollRef = useRef<HTMLDivElement | null>(null);
     const carouselExpandedScrollRef = useRef<HTMLDivElement | null>(null);
@@ -485,6 +611,63 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             return toggleAccordionSectionId(current, providerId);
         });
     }, [providerGroups]);
+
+    const handlePlayBandcampQueue = useCallback(async (section: StreamingSectionBlock) => {
+        if (queueLoadingProvider !== null) return;
+        setQueueLoadingProvider(section.providerId);
+        try {
+            await playBandcampFeedQueue(
+                section.items.map(item => item.collection),
+                (song, queue) => onPlaySong?.(song, queue),
+            );
+        } finally {
+            setQueueLoadingProvider(null);
+        }
+    }, [onPlaySong, queueLoadingProvider]);
+
+    /** Feed-header actions: Bandcamp's "one song per album" queue and the section's own refresh button. */
+    const renderFeedActions = (section: StreamingSectionBlock) => {
+        const queueBusy = queueLoadingProvider === section.providerId;
+        const refreshing = Boolean(section.isRefreshing);
+        const showQueue = isBandcampMusicFeedSection(section);
+        const showRefresh = Boolean(onRefreshProvider) && isProviderFeedSection(section);
+        if (!showQueue && !showRefresh) return null;
+        return (
+            <>
+                {showQueue && (
+                    <button
+                        type="button"
+                        data-testid="android-bandcamp-queue-btn"
+                        data-section-id={section.id}
+                        disabled={queueBusy || section.items.length === 0}
+                        onClick={() => { void handlePlayBandcampQueue(section); }}
+                        className="android-feed-action"
+                    >
+                        {queueBusy
+                            ? <Loader2 size={14} className="animate-spin" />
+                            : <Play size={14} fill="currentColor" />}
+                        <span>{queueBusy
+                            ? t('android.streaming.preparingQueue')
+                            : t('android.streaming.playQueueOnePerAlbum')}</span>
+                    </button>
+                )}
+                {showRefresh && (
+                    <button
+                        type="button"
+                        data-testid="android-feed-refresh-btn"
+                        data-section-id={section.id}
+                        disabled={refreshing}
+                        aria-label={t('android.actions.refresh')}
+                        title={t('android.actions.refresh')}
+                        onClick={() => onRefreshProvider?.(section.providerId)}
+                        className="android-feed-action is-icon"
+                    >
+                        <RefreshCw size={15} className={refreshing ? 'animate-spin' : undefined} />
+                    </button>
+                )}
+            </>
+        );
+    };
 
     const renderSectionStatusOrGrid = (
         section: StreamingSectionBlock,
@@ -571,7 +754,8 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             );
         }
 
-        if (section.items.length === 0) {
+        const hasSongs = (section.songs?.length ?? 0) > 0;
+        if (section.items.length === 0 && !hasSongs) {
             return (
                 <div className="android-notice android-body-text">
                     {t('android.streaming.sectionEmpty', { provider: section.providerLabel })}
@@ -581,31 +765,46 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
         return (
             <>
-                <div
-                    className="android-gallery-grid"
-                    style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
-                >
-                    {section.items.map((item, idx) => {
-                        const isSelected = selectedCollection !== null
-                            && selectedCollection.id === item.collection.id
-                            && selectedCollection.type === item.collection.type
-                            && selectedCollection.providerId === item.providerId;
-                        return (
-                            <AndroidStreamingCard
-                                key={`${item.providerId}:${item.collection.type}:${item.collection.id}:${idx}`}
-                                item={item}
-                                isSelected={isSelected}
-                                showSourceBadge={showSourceBadges}
-                                onSelect={onSelectCollection}
+                {hasSongs && (
+                    <FeedSongList
+                        section={section}
+                        currentTrack={currentTrack}
+                        onPlaySong={onPlaySong}
+                        scrollRootRef={scrollRootRef}
+                        onLoadMoreSection={handleLoadMoreSection}
+                    />
+                )}
+                {section.items.length > 0 && (
+                    <>
+                        <div
+                            className="android-gallery-grid"
+                            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+                        >
+                            {section.items.map((item, idx) => {
+                                const isSelected = selectedCollection !== null
+                                    && selectedCollection.id === item.collection.id
+                                    && selectedCollection.type === item.collection.type
+                                    && selectedCollection.providerId === item.providerId;
+                                return (
+                                    <AndroidStreamingCard
+                                        key={`${item.providerId}:${item.collection.type}:${item.collection.id}:${idx}`}
+                                        item={item}
+                                        isSelected={isSelected}
+                                        showSourceBadge={showSourceBadges}
+                                        onSelect={onSelectCollection}
+                                    />
+                                );
+                            })}
+                        </div>
+                        {!hasSongs && (
+                            <SectionPaginationFooter
+                                section={section}
+                                scrollRootRef={scrollRootRef}
+                                onLoadMoreSection={handleLoadMoreSection}
                             />
-                        );
-                    })}
-                </div>
-                <SectionPaginationFooter
-                    section={section}
-                    scrollRootRef={scrollRootRef}
-                    onLoadMoreSection={handleLoadMoreSection}
-                />
+                        )}
+                    </>
+                )}
             </>
         );
     };
@@ -661,20 +860,23 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                         </span>
                     )}
                 </div>
-                {options.viewAll
-                    ? (displayCount > 0 || section.items.length > 0) && (
-                        <button
-                            type="button"
-                            data-testid="android-carousel-all-btn"
-                            data-section-id={section.id}
-                            onClick={() => onExpandedCarouselSectionChange(section.id)}
-                            className="android-view-all"
-                        >
-                            <span>{t('android.streaming.viewAllCount', { count: displayCount })}</span>
-                            <ChevronRight size={14} />
-                        </button>
-                    )
-                    : renderOptionalFeedSignInButton(section)}
+                <div className="flex shrink-0 items-center gap-1">
+                    {renderFeedActions(section)}
+                    {options.viewAll
+                        ? (displayCount > 0 || section.items.length > 0) && (
+                            <button
+                                type="button"
+                                data-testid="android-carousel-all-btn"
+                                data-section-id={section.id}
+                                onClick={() => onExpandedCarouselSectionChange(section.id)}
+                                className="android-view-all"
+                            >
+                                <span>{t('android.streaming.viewAllCount', { count: displayCount })}</span>
+                                <ChevronRight size={14} />
+                            </button>
+                        )
+                        : renderOptionalFeedSignInButton(section)}
+                </div>
             </div>
         );
     };
@@ -749,7 +951,14 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                         </div>
                                     )}
                                     {group.sections.length === 1 ? (
-                                        renderSectionStatusOrGrid(group.sections[0], accordionScrollRef)
+                                        <>
+                                            {isProviderFeedSection(group.sections[0]) && (
+                                                <div className="flex items-center justify-end gap-1 pb-2">
+                                                    {renderFeedActions(group.sections[0])}
+                                                </div>
+                                            )}
+                                            {renderSectionStatusOrGrid(group.sections[0], accordionScrollRef)}
+                                        </>
                                     ) : (
                                         <div className="space-y-5">
                                             {group.sections.map(subSection => {
@@ -773,11 +982,14 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                                                     {formatStreamingSubSectionTitle(group.providerLabel, subSection.title)}
                                                                 </h3>
                                                             </div>
-                                                            {!subSection.needsSignIn && subCount > 0 && (
-                                                                <span data-testid="android-subsection-count" className="android-section-count">
-                                                                    {subCount}
-                                                                </span>
-                                                            )}
+                                                            <div className="flex shrink-0 items-center gap-1">
+                                                                {renderFeedActions(subSection)}
+                                                                {!subSection.needsSignIn && subCount > 0 && (
+                                                                    <span data-testid="android-subsection-count" className="android-section-count">
+                                                                        {subCount}
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                         </div>
                                                         {renderSectionStatusOrGrid(subSection, accordionScrollRef)}
                                                     </section>
@@ -837,7 +1049,10 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                             </span>
                         )}
                     </button>
-                    {renderOptionalFeedSignInButton(expandedCarouselSection)}
+                    <div className="flex shrink-0 items-center gap-1">
+                        {renderFeedActions(expandedCarouselSection)}
+                        {renderOptionalFeedSignInButton(expandedCarouselSection)}
+                    </div>
                 </div>
 
                 <div

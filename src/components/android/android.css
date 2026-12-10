@@ -1624,6 +1624,33 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-view-all svg { width: 14px; height: 14px; }
 .android-view-all:active { color: var(--android-ink); }
 
+/* Feed 分区标题行右侧的动作（队列播放 / 单独刷新）：与「全部 N ›」同一行的轻按钮，不带圆角盒子。 */
+.android-feed-action {
+    display: inline-flex;
+    min-height: 40px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 8px;
+    color: var(--android-ink-soft);
+    font-size: 12.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.android-feed-action svg { width: 15px; height: 15px; flex: none; }
+.android-feed-action:active { color: var(--android-ink); background: var(--android-fill-soft); }
+.android-feed-action:disabled { opacity: 0.55; cursor: default; }
+.android-feed-action.is-icon { width: 40px; padding: 0; }
+
+.android-feed-track-list { display: flex; flex-direction: column; }
+
 .android-accordion-bar {
     display: flex;
     width: 100%;
@@ -1642,11 +1669,41 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 }
 
 .android-accordion-bar.is-expanded {
+    /* 展开的平台栏吸在滚动容器顶部：往下浏览这个平台的专辑/单曲时它一直可见，随时一点就能收起。
+       未展开的栏不吸顶，仍旧排在滚动流里。 */
+    position: sticky;
+    top: 0;
+    z-index: 15;
     color: var(--android-ink);
-    background: var(--android-fill-soft);
+    /* 完全不透明的实底（WebView 110 没有 color-mix()，不能用 8% 的浅色，否则滑上来的封面会透出来叠字）。 */
+    background: #1c1b1a;
 }
 
-.android-accordion-bar:active { background: var(--android-fill-active); }
+/* 吸顶栏上方那道 4px 的滚动内边距也要盖住，封面才不会从栏顶的缝里露出来。 */
+.android-accordion-bar.is-expanded::before {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    height: 8px;
+    background: inherit;
+    pointer-events: none;
+}
+
+.android-touch-home.is-daylight .android-accordion-bar.is-expanded {
+    background: #e6e5e2;
+}
+
+@supports (color: color-mix(in srgb, #000, #fff)) {
+    .android-accordion-bar.is-expanded {
+        background: var(--android-paper);
+    }
+}
+
+.android-accordion-bar:not(.is-expanded):active { background: var(--android-fill-active); }
+/* 展开的那根吸顶栏按下时也保持实底，只用一点亮度变化给反馈，避免透出下面的封面。 */
+.android-accordion-bar.is-expanded:active { filter: brightness(1.07); }
 
 .android-accordion-heading {
     min-width: 0;

@@ -67,3 +67,11 @@
 
 /* 书脊上只留一个图标按钮：点它打开登录窗口。 */
 .bravais-account-switcher.is-compact { align-items: center; }
+/* WebView 110（Chromium 110）没有 color-mix()：账户入口的浅底会消失，这里换成中性灰（只在不支持的引擎里生效）。 */
+@supports not (color: color-mix(in srgb, #000, #fff)) {
+    .bravais-seam .bravais-account-entry:hover,
+    .bravais-seam .bravais-account-entry[aria-expanded='true'],
+    .bravais-account-avatar.is-connect {
+        background: rgba(128, 128, 128, 0.16);
+    }
+}

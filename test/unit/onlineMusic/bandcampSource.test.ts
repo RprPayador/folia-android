@@ -810,10 +810,13 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
         expect(feedRes.sections[0].id).toBe('bandcamp-music-feed');
         expect(feedRes.sections[0].items).toHaveLength(1);
         blocked = true;
+        const blockedAt = Math.floor(Date.now() / 1000);
         const challenged = await authedDef.capabilities['explore@1']!.getFeed();
+        // The HTML page is challenged, but the JSON endpoint still answers: the feed asks it once from "now".
         expect(challenged.sections.map(section => [section.id, section.items.length])).toEqual([
-            ['bandcamp-music-feed', 0], ['bandcamp-discover', 1],
+            ['bandcamp-music-feed', 1], ['bandcamp-discover', 1],
         ]);
+        expect(Number(lastParams.get('older_than'))).toBeGreaterThanOrEqual(blockedAt);
         blocked = false;
         profileCrumb = true;
         expect((await authedDef.capabilities['explore@1']!.getFeed()).sections[0].items).toHaveLength(1);

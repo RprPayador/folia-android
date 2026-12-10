@@ -444,3 +444,18 @@
     .bravais-seam .bravais-seam-home-row .bravais-seam-tools { gap: 2px; }
 }
 
+/* WebView 110（Chromium 110）没有 color-mix()：悬停框与页签浅底会消失，这里换成中性灰（只在不支持的引擎里生效）。 */
+@supports not (color: color-mix(in srgb, #000, #fff)) {
+    .bravais-seam .bravais-seam-home-row .bravais-seam-home-tab:hover:not(:disabled) {
+        border-color: rgba(128, 128, 128, 0.32);
+    }
+
+    .bravais-seam .bravais-seam-home-row .bravais-seam-home-tab.is-active {
+        background: rgba(128, 128, 128, 0.18);
+    }
+
+    .bravais-seam-home-row button.bravais-seam-section:hover,
+    .bravais-seam-home-row button.bravais-seam-shortcut:hover {
+        background: rgba(128, 128, 128, 0.10);
+    }
+}

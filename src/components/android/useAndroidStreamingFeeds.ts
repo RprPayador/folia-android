@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { UnifiedSong } from '../../types';
 import type {
     OnlineProviderId,
     ProviderAccountSummary,
     ProviderCollection,
+    ProviderExploreItem,
+    ProviderExploreSection,
     ProviderMark,
     ProviderPage,
 } from '../../types/onlineMusic';
@@ -25,6 +28,13 @@ export interface StreamingCardItem {
     groupTag?: 'collection' | 'wishlist' | 'album' | 'track' | 'playlist' | 'likes' | 'daily';
 }
 
+/** One song of an explore section (e.g. SoundCloud's `soundcloud-feed`), kept in feed order. */
+export interface StreamingSongItem {
+    song: UnifiedSong;
+    subtitle?: string;
+    wideCoverUrl?: string;
+}
+
 export interface StreamingSectionBlock {
     id: string;
     providerId: OnlineProviderId;
@@ -34,6 +44,8 @@ export interface StreamingSectionBlock {
     title: string;
     subtitle?: string;
     items: StreamingCardItem[];
+    /** Song entries of an explore section, rendered as a compact track list (never inside playlists/albums tabs). */
+    songs?: StreamingSongItem[];
     /** Authoritative total count when reported by the provider (falls back to items.length in UI). */
     totalCount?: number;
     /** Whether additional pages can be loaded for this section. */
@@ -46,6 +58,8 @@ export interface StreamingSectionBlock {
     error: boolean;
     moreCursor?: string;
     isLoadingMore?: boolean;
+    /** True while this platform's feed is being re-read from its own refresh button. */
+    isRefreshing?: boolean;
 }
 
 export interface ProviderAlbumFeedState {
@@ -65,6 +79,7 @@ interface ProviderRecFeedState {
         id: string;
         title: string;
         items: StreamingCardItem[];
+        songs: StreamingSongItem[];
         moreCursor?: string;
     }>;
     loadingMoreSectionId?: string | null;
@@ -163,6 +178,103 @@ const inferGroupTag = (collection: ProviderCollection): StreamingCardItem['group
 };
 
 /**
+ * The order the owner reads SoundCloud's recommendations in: one Mix row first (Daily Drops / Weekly Wave /
+ * Made for you merged by the source), then More of what you like, Albums for you, Liked by, Your discoveries,
+ * and the activity Feed last. The source returns the sections in its own order; the app fixes the reading order here.
+ */
+export const SOUNDCLOUD_EXPLORE_SECTION_ORDER = [
+    'sc-sel-mix',
+    'sc-sel-more-of-what-you-like',
+    'sc-sel-albums-for-you',
+    'sc-sel-liked-by',
+    'sc-sel-your-discoveries',
+    'soundcloud-feed',
+] as const;
+
+/** Sorts SoundCloud's curated sections into the reading order above; unknown sections keep their relative place at the end. */
+export const orderSoundCloudExploreSections = <T extends { id: string }>(sections: readonly T[]): T[] => {
+    const rank = (id: string): number => {
+        const index = (SOUNDCLOUD_EXPLORE_SECTION_ORDER as readonly string[]).indexOf(id);
+        return index === -1 ? SOUNDCLOUD_EXPLORE_SECTION_ORDER.length : index;
+    };
+    return sections
+        .map((section, index) => ({ section, index, rank: rank(section.id) }))
+        .sort((a, b) => (a.rank - b.rank) || (a.index - b.index))
+        .map(row => row.section);
+};
+
+/** Splits one explore section's entries into collection cards and song rows; neither kind is dropped. */
+export const splitExploreSectionEntries = (
+    entries: readonly ProviderExploreItem[],
+    providerId: OnlineProviderId,
+    providerLabel: string,
+    providerMark: ProviderMark,
+): { items: StreamingCardItem[]; songs: StreamingSongItem[] } => {
+    const items: StreamingCardItem[] = [];
+    const songs: StreamingSongItem[] = [];
+    for (const entry of entries) {
+        if (entry.kind === 'collection') {
+            items.push({
+                collection: entry.collection,
+                providerId,
+                providerLabel,
+                providerMark,
+                subtitle: entry.subtitle
+                    || entry.collection.description
+                    || entry.collection.artists?.map(a => a.name).filter(Boolean).join(', ')
+                    || '',
+                groupTag: inferGroupTag(entry.collection),
+            });
+            continue;
+        }
+        songs.push({
+            song: entry.song,
+            ...(entry.subtitle ? { subtitle: entry.subtitle } : {}),
+            ...(entry.wideCoverUrl ? { wideCoverUrl: entry.wideCoverUrl } : {}),
+        });
+    }
+    return { items, songs };
+};
+
+export interface ExploreSectionBlocksInput {
+    providerId: OnlineProviderId;
+    providerLabel: string;
+    providerMark: ProviderMark;
+    sections: readonly ProviderExploreSection[];
+    fallbackTitle: string;
+}
+
+/**
+ * Turns a provider's explore page into streaming section blocks: collection entries stay cards, song entries
+ * (SoundCloud's Feed) stay songs, and SoundCloud's curated sections are reordered for reading.
+ */
+export const buildExploreSectionBlocks = ({
+    providerId,
+    providerLabel,
+    providerMark,
+    sections,
+    fallbackTitle,
+}: ExploreSectionBlocksInput): Array<{
+    id: string;
+    title: string;
+    items: StreamingCardItem[];
+    songs: StreamingSongItem[];
+    moreCursor?: string;
+}> => {
+    const ordered = providerId === 'soundcloud' ? orderSoundCloudExploreSections(sections) : sections;
+    return ordered.map(section => {
+        const { items, songs } = splitExploreSectionEntries(section.items, providerId, providerLabel, providerMark);
+        return {
+            id: section.id,
+            title: section.title || fallbackTitle,
+            items,
+            songs,
+            ...(section.moreCursor ? { moreCursor: section.moreCursor } : {}),
+        };
+    });
+};
+
+/**
  * Resolves playlists belonging strictly to one streaming provider without leaking another provider's
  * fallback playlists into signed-out or empty sources.
  */
@@ -193,6 +305,7 @@ export const useAndroidStreamingFeeds = ({
     const { t } = useTranslation();
     const [albumStates, setAlbumStates] = useState<Record<string, ProviderAlbumFeedState>>({});
     const [recStates, setRecStates] = useState<Record<string, ProviderRecFeedState>>({});
+    const [refreshingProviders, setRefreshingProviders] = useState<Record<string, boolean>>({});
     const [refreshEpoch, setRefreshEpoch] = useState(0);
     const generationRef = useRef<Record<string, number>>({});
     const albumStatesRef = useRef<Record<string, ProviderAlbumFeedState>>({});
@@ -382,24 +495,13 @@ export const useAndroidStreamingFeeds = ({
             if (useExplorePrimary) {
                 const feed = await omni.getProviderExploreFeed(providerId);
                 if (generationRef.current[key] !== gen) return;
-                const sections = feed.sections.map(section => ({
-                    id: section.id,
-                    title: section.title || t('android.streaming.discoverSectionTitle'),
-                    moreCursor: section.moreCursor,
-                    items: section.items
-                        .filter((entry): entry is Extract<typeof entry, { kind: 'collection' }> => entry.kind === 'collection')
-                        .map(entry => ({
-                            collection: entry.collection,
-                            providerId,
-                            providerLabel,
-                            providerMark,
-                            subtitle: entry.subtitle
-                                || entry.collection.description
-                                || entry.collection.artists?.map(a => a.name).filter(Boolean).join(', ')
-                                || '',
-                            groupTag: inferGroupTag(entry.collection),
-                        })),
-                }));
+                const sections = buildExploreSectionBlocks({
+                    providerId,
+                    providerLabel,
+                    providerMark,
+                    sections: feed.sections,
+                    fallbackTitle: t('android.streaming.discoverSectionTitle'),
+                });
                 setRecStates(prev => ({
                     ...prev,
                     [providerId]: {
@@ -453,6 +555,7 @@ export const useAndroidStreamingFeeds = ({
                             id: `${providerId}-recommended`,
                             title: t('android.streaming.recommendedSectionTitle'),
                             items: cards,
+                            songs: [],
                         },
                     ],
                 },
@@ -499,19 +602,7 @@ export const useAndroidStreamingFeeds = ({
         });
         try {
             const page = await omni.getProviderExploreSectionItems(providerId, cursor);
-            const appended: StreamingCardItem[] = page.items
-                .filter((entry): entry is Extract<typeof entry, { kind: 'collection' }> => entry.kind === 'collection')
-                .map(entry => ({
-                    collection: entry.collection,
-                    providerId,
-                    providerLabel,
-                    providerMark,
-                    subtitle: entry.subtitle
-                        || entry.collection.description
-                        || entry.collection.artists?.map(a => a.name).filter(Boolean).join(', ')
-                        || '',
-                    groupTag: inferGroupTag(entry.collection),
-                }));
+            const appended = splitExploreSectionEntries(page.items, providerId, providerLabel, providerMark);
             setRecStates(prev => {
                 const cur = prev[providerId];
                 if (!cur) return prev;
@@ -524,7 +615,8 @@ export const useAndroidStreamingFeeds = ({
                             sec.id === normalizedSectionId
                                 ? {
                                     ...sec,
-                                    items: [...sec.items, ...appended],
+                                    items: [...sec.items, ...appended.items],
+                                    songs: [...sec.songs, ...appended.songs],
                                     moreCursor: page.moreCursor,
                                 }
                                 : sec
@@ -546,6 +638,29 @@ export const useAndroidStreamingFeeds = ({
         // Bumping refreshEpoch updates ownerKey and lets the activeSubTab effect trigger one clean reload.
         setRefreshEpoch(prev => prev + 1);
     }, []);
+
+    /**
+     * Re-reads one platform's recommendations / feed (or its saved albums on the albums tab) and leaves the
+     * other platforms' loaded pages untouched. The caller shows a spinner on that platform's feed header.
+     */
+    const refreshProvider = useCallback(async (providerId: OnlineProviderId) => {
+        const provider = selectedProviders.find(row => row.providerId === providerId);
+        if (!provider) return;
+        setRefreshingProviders(prev => ({ ...prev, [providerId]: true }));
+        try {
+            if (activeSubTab === 'recommended') {
+                await loadProviderRecommendations(provider, true);
+            } else if (activeSubTab === 'albums') {
+                await loadProviderAlbums(provider, true);
+            }
+        } finally {
+            setRefreshingProviders(prev => {
+                const next = { ...prev };
+                delete next[providerId];
+                return next;
+            });
+        }
+    }, [activeSubTab, loadProviderAlbums, loadProviderRecommendations, selectedProviders]);
 
     const playlistSections = useMemo<StreamingSectionBlock[]>(() => (
         selectedProviders
@@ -750,19 +865,21 @@ export const useAndroidStreamingFeeds = ({
                     ...(provider.user?.avatarUrl ? { providerAvatarUrl: provider.user.avatarUrl } : {}),
                     title: sec.title,
                     items: sec.items,
+                    songs: sec.songs,
                     hasMore: Boolean(sec.moreCursor),
                     ...(sec.moreCursor ? { paginationKind: 'explore' as const } : {}),
-                    isLoading: state?.status === 'loading' && sec.items.length === 0,
+                    isLoading: state?.status === 'loading' && sec.items.length === 0 && sec.songs.length === 0,
                     needsSignIn: false,
                     signedIn: Boolean(provider.user),
-                    error: state?.status === 'error' && sec.items.length === 0,
+                    error: state?.status === 'error' && sec.items.length === 0 && sec.songs.length === 0,
                     moreCursor: sec.moreCursor,
                     isLoadingMore: state?.loadingMoreSectionId === sec.id,
+                    isRefreshing: Boolean(refreshingProviders[provider.providerId]),
                 });
             }
         }
         return blocks;
-    }, [recStates, selectedProviders, t]);
+    }, [recStates, refreshingProviders, selectedProviders, t]);
 
     const isLoadingAny = useMemo(() => {
         const activeBlocks = activeSubTab === 'playlists'
@@ -781,6 +898,7 @@ export const useAndroidStreamingFeeds = ({
         recommendedSections,
         isLoadingAny,
         refresh,
+        refreshProvider,
         loadMoreProviderAlbums,
         loadMoreExploreSection,
     };

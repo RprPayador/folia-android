@@ -7669,6 +7669,8 @@ export default {
       "musicFeedSectionTitle": "Music Feed",
       "discoverSectionTitle": "Discover",
       "signInForFeed": "Sign in for Feed",
+      "playQueueOnePerAlbum": "Queue · one per album",
+      "preparingQueue": "Preparing queue…",
       "signOut": "Sign out",
       "loadMore": "Load More",
       "loadMoreProgress": "Load More ({{loaded}} / {{total}} loaded)",

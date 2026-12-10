@@ -1027,11 +1027,16 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             useLeftRail={useLeftRail}
                             showSourceBadges
                             selectedCollection={selectedCollection}
+                            currentTrack={currentTrack}
+                            onPlaySong={onPlaySong}
                             onSelectCollection={handleSelectCollection}
                             onTriggerWebLogin={id => { void handleTriggerWebLogin(id); }}
                             onTriggerQrLogin={handleTriggerQrLogin}
                             onTriggerCookieLogin={handleTriggerCookieLogin}
                             onRefresh={handleRefresh}
+                            onRefreshProvider={providerId => {
+                                void streamingFeeds.refreshProvider(providerId);
+                            }}
                             onLoadMoreExplore={(providerId, sectionId, cursor) => {
                                 void streamingFeeds.loadMoreExploreSection(providerId, sectionId, cursor);
                             }}

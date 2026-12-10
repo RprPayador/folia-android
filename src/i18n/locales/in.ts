@@ -7667,6 +7667,8 @@ export default {
       "musicFeedSectionTitle": "Music Feed",
       "discoverSectionTitle": "Discover",
       "signInForFeed": "Masuk untuk Feed",
+      "playQueueOnePerAlbum": "Antrean · satu per album",
+      "preparingQueue": "Menyiapkan antrean…",
       "signOut": "Keluar",
       "loadMore": "Muat Lebih Banyak",
       "loadMoreProgress": "Muat Lebih Banyak ({{loaded}} / {{total}} dimuat)",

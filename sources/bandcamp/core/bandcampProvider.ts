@@ -593,6 +593,9 @@ const fetchMusicFeedSection = async (
         const res = await transport.request({ method: 'GET', url: feedUrl, headers, includeAuth: true });
         if (isBandcampFastlyChallengeHtml(res.bodyText)) {
             console.warn('[Bandcamp] Music Feed requires browser verification', { status: res.status });
+            // The HTML page was stopped by Fastly's check; the JSON endpoint may still answer, so ask it once
+            // from "now" instead of giving up on the whole feed.
+            updatesBefore = String(Math.floor(Date.now() / 1000) + 1);
         } else if (!res.ok) {
             throw bandcampError(res.status === 401 || res.status === 403 ? 'auth-required' : 'network',
                 `Bandcamp Music Feed failed (${res.status})`, { httpStatus: res.status || undefined });

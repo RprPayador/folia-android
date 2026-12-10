@@ -68,8 +68,8 @@ const VIEWPORTS = [
     { key: 'tablet-portrait-924', width: 924, height: 1480 },
 ];
 
-async function setup(page: Page, options: { daylight?: boolean } = {}) {
-    await page.addInitScript(([version, guideKey, daylight, lang]) => {
+async function setup(page: Page, options: { daylight?: boolean; feedSources?: boolean } = {}) {
+    await page.addInitScript(([version, guideKey, daylight, lang, feedSources]) => {
         localStorage.clear();
         localStorage.setItem('library_suite_prompt_seen', 'true');
         localStorage.setItem('folia_app_language', lang);
@@ -81,10 +81,21 @@ async function setup(page: Page, options: { daylight?: boolean } = {}) {
         localStorage.setItem('online_provider:netease:cookie', 'MUSIC_U=probe_mock_session_only');
         localStorage.setItem('netease_cookie', 'MUSIC_U=probe_mock_session_only');
         localStorage.setItem(guideKey, version);
+        if (feedSources) {
+            // Bandcamp / SoundCloud 的预览登录态：探针里用假 cookie，真正的请求由下面 installFeedRoutes 接住。
+            sessionStorage.setItem('folia_preview_source_auth', JSON.stringify({
+                bandcamp: { cookie: 'identity=probe_bc_session', updatedAt: Date.now() },
+                soundcloud: { cookie: 'oauth_token=2-probe-mock-sc-token', updatedAt: Date.now() },
+            }));
+        }
         // 这个脚本每次导航都会跑并清空 localStorage；横滑布局偏好要跨重载保留，就从 sessionStorage 里带回来。
         const layout = sessionStorage.getItem('probe_streaming_layout');
         if (layout) localStorage.setItem('android_streaming_multi_source_layout', layout);
-    }, [APP_VERSION, GUIDE_VERSION_STORAGE_KEY, Boolean(options.daylight), LANG] as const);
+    }, [APP_VERSION, GUIDE_VERSION_STORAGE_KEY, Boolean(options.daylight), LANG, Boolean(options.feedSources)] as const);
+
+    if (options.feedSources) {
+        await installFeedRoutes(page);
+    }
 
     await page.route('**/__evidence_cover__/**', route => {
         const idx = Number(route.request().url().split('/').pop()?.replace('.svg', '') || '0');
@@ -150,6 +161,257 @@ async function setup(page: Page, options: { daylight?: boolean } = {}) {
         buf.writeUInt16LE(1, 22); buf.writeUInt32LE(8000, 24); buf.writeUInt32LE(16000, 28);
         buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34); buf.write('data', 36); buf.writeUInt32LE(dataSize, 40);
         return route.fulfill({ status: 200, contentType: 'audio/wav', body: buf });
+    });
+}
+
+const encodeAttr = (obj: unknown): string => (
+    JSON.stringify(obj).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+);
+
+const FEED_SC_TRACKS = [
+    ['Feed Track One', 801001, 'Kuro Dubs'],
+    ['Feed Track Two', 801002, 'Mizu Tape'],
+    ['Feed Track Three', 801003, 'Koto Circuit'],
+    ['Feed Track Four', 801004, 'Haruka Sato'],
+].map(([title, id, user], index) => ({
+    id: Number(id),
+    title: String(title),
+    duration: 180_000 + index * 5_000,
+    artwork_url: `${BASE}/__feed_cover__/sc_${index}.svg`,
+    permalink_url: `https://soundcloud.com/probe/feed-${index}`,
+    policy: 'ALLOW',
+    user: { id: 900 + index, username: user, avatar_url: `${BASE}/__feed_cover__/sc_${index}.svg` },
+    media: {
+        transcodings: [{
+            url: `https://api-v2.soundcloud.com/media/${id}/stream/progressive`,
+            format: { protocol: 'progressive', mime_type: 'audio/mpeg' },
+            quality: 'sq',
+        }],
+    },
+}));
+
+const FEED_BANDCAMP_FEED_HTML = `
+<html><body>
+<div id="js-crumbs-data" data-crumbs="${encodeAttr({ fan_dash_feed_updates: '|feed-probe-crumb' })}"></div>
+<div id="pagedata" data-blob="${encodeAttr({
+    fan_data: { fan_id: 4242, username: 'foliafan', name: 'Folia Fan' },
+    feed_data: {
+        stories: {
+            oldest_story_date: 1730000100,
+            entries: [
+                {
+                    story_type: 'nr',
+                    story_date: 1730000900,
+                    item_type: 'a',
+                    tralbum_id: 55001,
+                    band_id: 9001,
+                    band_name: 'Clara Vance',
+                    item_title: 'Glass Harbor',
+                    item_url: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
+                    item_art_url: `${BASE}/__feed_cover__/bc_0.svg`,
+                    num_streamable_tracks: 4,
+                    featured_track: {
+                        track_id: 66002,
+                        title: 'Foghorn Prelude',
+                        duration: 185,
+                        title_link: '/track/foghorn-prelude',
+                        file: { 'mp3-128': 'https://f4.bcbits.com/__feed_audio__/66002.mp3' },
+                    },
+                },
+                {
+                    story_type: 'nr',
+                    story_date: 1730000600,
+                    item_type: 'a',
+                    tralbum_id: 55003,
+                    band_id: 9003,
+                    band_name: 'Kino Polar',
+                    item_title: 'Slow Tramways',
+                    item_url: 'https://kinopolar.bandcamp.com/album/slow-tramways',
+                    item_art_url: `${BASE}/__feed_cover__/bc_1.svg`,
+                    num_streamable_tracks: 9,
+                    featured_track: {
+                        track_id: 66011,
+                        title: 'Tram at Dusk',
+                        duration: 201,
+                        title_link: '/track/tram-at-dusk',
+                        file: { 'mp3-128': 'https://f4.bcbits.com/__feed_audio__/66011.mp3' },
+                    },
+                },
+                {
+                    story_type: 'nr',
+                    story_date: 1730000300,
+                    item_type: 'a',
+                    tralbum_id: 55004,
+                    band_id: 9004,
+                    band_name: 'Koto Circuit',
+                    item_title: 'Midnight Tram',
+                    item_url: 'https://kotocircuit.bandcamp.com/album/midnight-tram',
+                    item_art_url: `${BASE}/__feed_cover__/bc_2.svg`,
+                    num_streamable_tracks: 2,
+                },
+            ],
+        },
+    },
+})}"></div>
+</body></html>
+`;
+
+const FEED_BANDCAMP_ALBUM_TRALBUM = {
+    item_type: 'album',
+    id: 55004,
+    band_id: 9004,
+    artist: 'Koto Circuit',
+    url: 'https://kotocircuit.bandcamp.com/album/midnight-tram',
+    current: { id: 55004, title: 'Midnight Tram' },
+    trackinfo: [
+        {
+            track_id: 67001,
+            title: 'Last Tram Home',
+            duration: 212,
+            title_link: '/track/last-tram-home',
+            file: { 'mp3-128': 'https://f4.bcbits.com/__feed_audio__/67001.mp3' },
+        },
+        {
+            track_id: 67002,
+            title: 'Depot Lights',
+            duration: 198,
+            title_link: '/track/depot-lights',
+            file: { 'mp3-128': 'https://f4.bcbits.com/__feed_audio__/67002.mp3' },
+        },
+    ],
+};
+
+const FEED_BANDCAMP_DISCOVER_JSON = JSON.stringify({
+    cursor: 'feed-disc-next',
+    result_count: 2,
+    results: [
+        {
+            id: 55001,
+            result_type: 'a',
+            title: 'Glass Harbor',
+            album_artist: 'Clara Vance',
+            band_genre_name: 'ambient',
+            item_url: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
+            art_url: `${BASE}/__feed_cover__/bc_0.svg`,
+            track_count: 4,
+        },
+        {
+            id: 55004,
+            result_type: 'a',
+            title: 'Midnight Tram',
+            album_artist: 'Koto Circuit',
+            band_genre_name: 'electronic',
+            item_url: 'https://kotocircuit.bandcamp.com/album/midnight-tram',
+            art_url: `${BASE}/__feed_cover__/bc_2.svg`,
+            track_count: 2,
+        },
+    ],
+});
+
+/** Bandcamp / SoundCloud 的推荐页与 Feed 假服务：Feed 单曲、每专代表曲、专辑页与音频都接住。 */
+async function installFeedRoutes(page: Page) {
+    await page.route('**/__feed_cover__/**', route => {
+        const name = route.request().url().split('/').pop() ?? 'sc_0.svg';
+        const index = Number(name.replace(/[^0-9]/g, '') || '0');
+        const hue = name.startsWith('bc') ? (196 + index * 24) % 360 : (18 + index * 22) % 360;
+        return route.fulfill({
+            status: 200,
+            contentType: 'image/svg+xml',
+            body: `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue} 70% 52%)"/><stop offset="1" stop-color="hsl(${(hue + 40) % 360} 60% 20%)"/></linearGradient></defs><rect width="400" height="400" fill="url(#g)"/><text x="200" y="230" font-size="96" font-family="sans-serif" font-weight="700" fill="rgba(255,255,255,.9)" text-anchor="middle">${name.startsWith('bc') ? 'BC' : 'SC'}</text></svg>`,
+        });
+    });
+    await page.route('**/__feed_audio__/**', route => {
+        const dataSize = 40 * 8000 * 2;
+        const buf = Buffer.alloc(44 + dataSize);
+        buf.write('RIFF', 0); buf.writeUInt32LE(36 + dataSize, 4); buf.write('WAVE', 8);
+        buf.write('fmt ', 12); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20);
+        buf.writeUInt16LE(1, 22); buf.writeUInt32LE(8000, 24); buf.writeUInt32LE(16000, 28);
+        buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34); buf.write('data', 36); buf.writeUInt32LE(dataSize, 40);
+        // SoundCloud 的音频地址是跨域的，播放器带 crossOrigin="anonymous"，这里补 CORS 头。
+        return route.fulfill({
+            status: 200,
+            contentType: 'audio/wav',
+            headers: {
+                'access-control-allow-origin': '*',
+                'access-control-expose-headers': 'Content-Length, Content-Range, Accept-Ranges',
+                'accept-ranges': 'bytes',
+            },
+            body: buf,
+        });
+    });
+
+    await page.route('**/__folia_source_proxy/bandcamp', async route => {
+        const body = route.request().postDataJSON() as { url?: string; hasPreviewAuth?: boolean };
+        const targetUrl = String(body?.url ?? '');
+        const html = (content: string) => route.fulfill({ status: 200, contentType: 'text/html', body: content });
+        const json = (payload: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
+
+        if (targetUrl.includes('/api/fan/2/collection_summary')) {
+            if (!body?.hasPreviewAuth) {
+                return route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
+            }
+            return json({
+                collection_summary: {
+                    fan_id: 4242,
+                    username: 'foliafan',
+                    name: 'Folia Fan',
+                    tralbum_lookup: {},
+                },
+            });
+        }
+        if (targetUrl.includes('/foliafan/feed')) {
+            return html(FEED_BANDCAMP_FEED_HTML);
+        }
+        if (targetUrl.includes('/api/discover/1/discover_web')) {
+            return json(JSON.parse(FEED_BANDCAMP_DISCOVER_JSON));
+        }
+        if (targetUrl.includes('/album/midnight-tram')) {
+            return html(`<html><body><script data-tralbum="${encodeAttr(FEED_BANDCAMP_ALBUM_TRALBUM)}"></script></body></html>`);
+        }
+        return json({ items: [], more_available: false });
+    });
+
+    await page.route('**/__folia_source_proxy/soundcloud', async route => {
+        const body = route.request().postDataJSON() as { url?: string; hasPreviewAuth?: boolean };
+        const targetUrl = String(body?.url ?? '');
+        const json = (payload: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
+
+        if (targetUrl === 'https://soundcloud.com/' || targetUrl === 'https://soundcloud.com') {
+            return route.fulfill({
+                status: 200,
+                contentType: 'text/html',
+                body: '<html><body><script src="https://a-v2.sndcdn.com/assets/49-probe.js"></script></body></html>',
+            });
+        }
+        if (targetUrl.includes('a-v2.sndcdn.com/assets/49-probe.js')) {
+            return route.fulfill({
+                status: 200,
+                contentType: 'application/javascript',
+                body: 'window.__sc={client_id:"ProbeRuntimeClientId1234567890ab"};',
+            });
+        }
+        if (/\/me(?:\?|$)/.test(targetUrl)) {
+            if (!body?.hasPreviewAuth) return route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
+            return json({ id: 8801, username: 'FoliaSC', full_name: 'Folia SC', likes_count: 4, playlist_count: 0 });
+        }
+        if (targetUrl.includes('/mixed-selections')) {
+            // 精选分区留空：这一段只验 Feed 单曲本身，分类顺序由单测覆盖。
+            return json({ collection: [], next_href: null });
+        }
+        if (targetUrl.includes('/media/')) {
+            // SoundCloud 只接受 https 的媒体地址；用假域名走 Playwright 路由，音频元素仍能取到字节。
+            return json({ url: 'https://api-v2.soundcloud.com/__feed_audio__/soundcloud.mp3' });
+        }
+        if (/\/stream(?:\?|$)/.test(targetUrl)) {
+            return json({
+                collection: FEED_SC_TRACKS.map(track => ({ type: 'track', user: track.user, track })),
+                next_href: null,
+            });
+        }
+        if (targetUrl.includes('/me/library/all')) {
+            return json({ collection: [] });
+        }
+        return json({ collection: [] });
     });
 }
 
@@ -293,8 +555,11 @@ const measure = async (page: Page, label: string) => {
     return result;
 };
 
-/** 手机竖屏的手风琴必须是单一滚动流：平台条不能固定在上下两端，滚动时随内容一起走。 */
-const assertAccordionScrollsWithContent = async (page: Page, label: string) => {
+/**
+ * 手机竖屏的手风琴仍是单一滚动流：没有上下钉死的整条 dock。展开的那根平台栏吸在滚动容器顶部，
+ * 向下浏览这个平台的专辑/单曲时一直可见（随时一点收起）；其余内容照常从它下面滚过去。
+ */
+const assertAccordionExpandedBarSticks = async (page: Page, label: string) => {
     const accordion = page.locator('[data-testid="android-streaming-sections"][data-layout-mode="accordion"]');
     await expect(accordion, `${label} 缺少手风琴滚动容器`).toHaveCount(1);
     await expect(page.getByTestId('android-accordion-top-dock'), `${label} 不应再有顶部钉死区`).toHaveCount(0);
@@ -302,16 +567,26 @@ const assertAccordionScrollsWithContent = async (page: Page, label: string) => {
     await expect(page.getByTestId('android-accordion-body'), `${label} 手风琴默认应展开一个平台`).toHaveCount(1);
 
     const scrollInfo = await accordion.evaluate(element => {
-        const header = element.querySelector<HTMLElement>('[data-testid^="android-accordion-header-"]');
+        const header = element.querySelector<HTMLElement>('[data-testid^="android-accordion-header-"][data-expanded="true"]');
+        const content = element.querySelector<HTMLElement>('.android-gallery-card, .android-track-row');
         const maxScroll = element.scrollHeight - element.clientHeight;
+        const containerTop = element.getBoundingClientRect().top;
+        const containerPaddingTop = parseFloat(getComputedStyle(element).paddingTop) || 0;
         const before = header?.getBoundingClientRect().top ?? 0;
-        element.scrollTop = Math.min(160, Math.max(0, maxScroll));
-        const after = header?.getBoundingClientRect().top ?? 0;
+        const contentBefore = content?.getBoundingClientRect().top ?? 0;
+        element.scrollTop = Math.min(240, Math.max(0, maxScroll));
+        const style = header ? getComputedStyle(header) : null;
         return {
             maxScroll,
             scrollTop: element.scrollTop,
             headerTopBefore: before,
-            headerTopAfter: after,
+            headerTopAfter: header?.getBoundingClientRect().top ?? 0,
+            contentTopBefore: contentBefore,
+            contentTopAfter: content?.getBoundingClientRect().top ?? 0,
+            containerTop,
+            containerPaddingTop,
+            position: style?.position ?? '',
+            background: style?.backgroundColor ?? '',
             overflowY: getComputedStyle(element).overflowY,
         };
     });
@@ -319,7 +594,18 @@ const assertAccordionScrollsWithContent = async (page: Page, label: string) => {
     expect(scrollInfo.maxScroll, `${label} 手风琴内容不足以验证滚动`).toBeGreaterThan(40);
     expect(scrollInfo.overflowY).toBe('auto');
     expect(scrollInfo.scrollTop).toBeGreaterThan(40);
-    expect(scrollInfo.headerTopAfter, `${label} 平台条没有随列表向上滚走`).toBeLessThan(scrollInfo.headerTopBefore - 40);
+    expect(scrollInfo.position, `${label} 展开的平台栏应吸顶`).toBe('sticky');
+    expect(
+        Math.abs(scrollInfo.headerTopAfter - (scrollInfo.containerTop + scrollInfo.containerPaddingTop)),
+        `${label} 展开的平台栏滚动后没有留在容器顶部`,
+    ).toBeLessThanOrEqual(2);
+    expect(
+        scrollInfo.contentTopBefore - scrollInfo.contentTopAfter,
+        `${label} 展开平台的内容没有从吸顶栏下面滚过去`,
+    ).toBeGreaterThanOrEqual(scrollInfo.scrollTop - 2);
+    // 吸顶栏必须完全不透明，滑上来的封面/单曲不能透出来叠字。
+    expect(scrollInfo.background, `${label} 吸顶平台栏背景透明`).not.toBe('transparent');
+    expect(scrollInfo.background, `${label} 吸顶平台栏背景透明`).not.toMatch(/rgba\([^)]*,\s*0(?:\.\d+)?\)$/);
     await accordion.evaluate(element => { element.scrollTop = 0; });
 };
 
@@ -381,7 +667,7 @@ for (const viewport of VIEWPORTS) {
             await measure(page, `${tag} home`);
             await shot(page, `${tag}-01-streaming-home`);
             if (viewport.height > viewport.width && viewport.width < 600) {
-                await assertAccordionScrollsWithContent(page, `${tag} home`);
+                await assertAccordionExpandedBarSticks(page, `${tag} home`);
             }
 
             // 2. 顶部子标签切到「专辑」与「推荐」
@@ -470,3 +756,124 @@ for (const viewport of VIEWPORTS) {
         });
     }
 }
+
+/**
+ * 验证「从第 i 首开始、整段 Feed 作为队列」：播放页标题是点的那首，队列抽屉里正好是这几首；
+ * 关掉播放页后迷你播放条也停在那一首。生产构建里读不到源码模块，所以只从界面上验。
+ */
+const assertPlaybackQueue = async (page: Page, expectedCurrent: string, expectedQueue: string[]) => {
+    const overlay = page.getByTestId('android-player-overlay');
+    if (await overlay.count() > 0 && await overlay.isVisible()) {
+        // 平板横屏是左侧分栏（标题是分栏里的 h2），其余是整屏 HUD（带 testid 的标题）。
+        const trackTitle = page.locator('[data-testid="android-fullscreen-track-title"]:visible, [data-testid="android-split-stage-left"] h2:visible').first();
+        await expect(trackTitle).toHaveText(expectedCurrent);
+        await page.getByTestId('android-queue-btn').click();
+        await expect(page.getByRole('heading', { name: `队列 (${expectedQueue.length})` })).toBeVisible({ timeout: 15_000 });
+        for (const name of expectedQueue) {
+            await expect(page.getByRole('button').filter({ hasText: name }).first()).toBeVisible();
+        }
+        await shot(page, `feed-queue-${expectedQueue.length}`);
+        // 点抽屉外的遮罩收起队列，再退回曲库。
+        await page.locator('div.fixed.inset-0.z-30').last().click({ position: { x: 6, y: 6 } });
+        await page.waitForTimeout(400);
+        const back = page.locator('[data-testid="android-player-back"]:visible');
+        if (await back.count() > 0) {
+            await back.first().click({ timeout: 15_000 });
+            await page.waitForTimeout(800);
+        }
+    }
+    await expect(page.getByTestId('android-mini-player')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-testid="android-mini-player"] .android-mini-title')).toHaveText(expectedCurrent);
+};
+
+/** 手风琴默认展开第一根平台栏；退出播放页后会重置，所以每一步先按 aria-expanded 确认目标平台是展开的。 */
+const ensureAccordionExpanded = async (page: Page, providerId: string) => {
+    const header = page.getByTestId(`android-accordion-header-${providerId}`);
+    await header.waitFor({ state: 'visible', timeout: 30_000 });
+    if ((await header.getAttribute('aria-expanded')) !== 'true') {
+        await header.click();
+    }
+    await expect(header).toHaveAttribute('aria-expanded', 'true');
+};
+
+test('feed sources: SoundCloud song list / refresh / queue start, Bandcamp one-per-album queue, Bravais menu opacity', async ({ page }) => {
+    test.setTimeout(240_000);
+    let soundCloudFeedRequests = 0;
+    page.on('request', request => {
+        if (!request.url().includes('/__folia_source_proxy/soundcloud')) return;
+        if ((request.postData() ?? '').includes('/stream?')) soundCloudFeedRequests += 1;
+    });
+    await page.setViewportSize({ width: 1480, height: 924 });
+    await setup(page, { feedSources: true });
+    await waitForHome(page);
+
+    // 只留 Bandcamp + SoundCloud：手风琴里就两根平台栏，Feed 分区不会混进歌单/专辑子页。
+    await page.getByTestId('android-streaming-submenu-toggle').click();
+    await expect(page.getByTestId('android-submenu-toggle-netease')).toBeVisible();
+    await page.getByTestId('android-submenu-toggle-netease').click();
+    await page.getByTestId('android-streaming-submenu-toggle').click();
+
+    await page.getByTestId('android-tab-recommended').first().click();
+    await expect(page.getByTestId('android-accordion-header-soundcloud')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('android-accordion-header-bandcamp')).toBeVisible();
+
+    // ---- SoundCloud Feed：主页直接是单曲列表 ----
+    await ensureAccordionExpanded(page, 'soundcloud');
+    const feedRows = page.getByTestId('android-feed-track-row');
+    await expect(feedRows).toHaveCount(4, { timeout: 30_000 });
+    await expect(feedRows.first().locator('.android-track-title')).toHaveText('Feed Track One');
+    await expect(feedRows.first().locator('.android-track-artist')).toContainText('Kuro Dubs');
+    await shot(page, 'feed-01-soundcloud-feed-list');
+
+    // 点第 3 首：从它开始，整段 Feed 作为队列。
+    const clickedTitle = await feedRows.nth(2).locator('.android-track-title').innerText();
+    await feedRows.nth(2).click();
+    await page.waitForTimeout(1800);
+    log(`soundcloud feed clicked: ${clickedTitle}`);
+    await assertPlaybackQueue(page, clickedTitle, [
+        'Feed Track One', 'Feed Track Two', 'Feed Track Three', 'Feed Track Four',
+    ]);
+
+    // 退出播放页回到曲库后，手风琴会回到默认展开的平台；先确认 SoundCloud 仍展开再刷新。
+    await ensureAccordionExpanded(page, 'soundcloud');
+    await expect(feedRows).toHaveCount(4, { timeout: 30_000 });
+    // 分区自己的刷新按钮：点一下仍回到同一段 Feed。
+    const refreshBtn = page.getByTestId('android-feed-refresh-btn').first();
+    await expect(refreshBtn).toBeVisible();
+    const feedRequestsBeforeRefresh = soundCloudFeedRequests;
+    await refreshBtn.click();
+    await expect.poll(() => soundCloudFeedRequests, { timeout: 30_000 }).toBeGreaterThan(feedRequestsBeforeRefresh);
+    await expect(feedRows).toHaveCount(4, { timeout: 30_000 });
+    await expect(feedRows.first().locator('.android-track-title')).toHaveText('Feed Track One');
+    await shot(page, 'feed-02-soundcloud-feed-refreshed');
+
+    // ---- Bandcamp Music Feed：每专一首队列 ----
+    await ensureAccordionExpanded(page, 'bandcamp');
+    const queueBtn = page.getByTestId('android-bandcamp-queue-btn').first();
+    await expect(queueBtn).toBeVisible({ timeout: 30_000 });
+    await expect(queueBtn).toContainText('每专一首');
+    await shot(page, 'feed-03-bandcamp-queue-button');
+    await queueBtn.click();
+    await page.waitForTimeout(2200);
+    await assertPlaybackQueue(page, 'Foghorn Prelude', [
+        'Foghorn Prelude', 'Tram at Dusk', 'Last Tram Home',
+    ]);
+    await shot(page, 'feed-04-bandcamp-queue-playing');
+
+    // ---- Bravais 3D 视图的「⋯」菜单：实底不透明 ----
+    await page.getByTestId('android-classic-grid-btn').first().click();
+    const moreButton = page.locator('[data-bravais-seam-action="more"]').first();
+    await expect(moreButton).toBeVisible({ timeout: 30_000 });
+    await moreButton.click();
+    const menu = page.locator('[data-bravais-seam-menu]').first();
+    await expect(menu).toBeVisible({ timeout: 15_000 });
+    const menuStyle = await menu.evaluate(element => {
+        const style = getComputedStyle(element);
+        return { background: style.backgroundColor, boxShadow: style.boxShadow };
+    });
+    log(`bravais seam menu style: ${JSON.stringify(menuStyle)}`);
+    expect(menuStyle.background, 'Bravais「⋯」菜单背景透明').not.toBe('transparent');
+    expect(menuStyle.background, 'Bravais「⋯」菜单背景透明').not.toMatch(/rgba\([^)]*,\s*0(?:\.\d+)?\)$/);
+    expect(menuStyle.boxShadow, 'Bravais「⋯」菜单缺少描边/投影').not.toBe('none');
+    await shot(page, 'feed-05-bravais-menu-opaque');
+});

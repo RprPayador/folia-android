@@ -7667,6 +7667,8 @@ export default {
       "musicFeedSectionTitle": "Music Feed",
       "discoverSectionTitle": "Discover",
       "signInForFeed": "登录查看动态",
+      "playQueueOnePerAlbum": "队列播放（每专一首）",
+      "preparingQueue": "正在准备队列…",
       "signOut": "退出",
       "loadMore": "加载更多",
       "loadMoreProgress": "加载更多（已加载 {{loaded}} / {{total}}）",

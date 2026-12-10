@@ -7669,6 +7669,8 @@ export default {
       "musicFeedSectionTitle": "Music Feed",
       "discoverSectionTitle": "Discover",
       "signInForFeed": "Đăng nhập xem Feed",
+      "playQueueOnePerAlbum": "Hàng đợi · mỗi album một bài",
+      "preparingQueue": "Đang chuẩn bị hàng đợi…",
       "signOut": "Đăng xuất",
       "loadMore": "Tải thêm",
       "loadMoreProgress": "Tải thêm (đã tải {{loaded}} / {{total}})",
