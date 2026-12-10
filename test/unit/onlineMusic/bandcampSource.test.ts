@@ -547,6 +547,55 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
         expect(authedExplore.sections[0].items).toHaveLength(2);
     });
 
+    it.each([
+        { mode: 'feed stream', hasStream: true },
+        { mode: 'album page', hasStream: false },
+    ])('plays the featured second track using the $mode', async ({ hasStream }) => {
+        const albumUrl = SAMPLE_TRALBUM_OBJECT.url;
+        const track = SAMPLE_TRALBUM_OBJECT.trackinfo[1];
+        const feedStream = 'https://t4.bcbits.com/stream/featured/mp3-128/66002';
+        const entry = {
+            item_url: albumUrl,
+            item_title: SAMPLE_TRALBUM_OBJECT.current.title,
+            tralbum_id: SAMPLE_TRALBUM_OBJECT.id,
+            featured_track_id: track.track_id,
+            featured_track_title: track.title,
+            ...(hasStream ? { streaming_url: feedStream } : {}),
+        };
+        const pages = new Map([
+            ['https://bandcamp.com/api/fan/2/collection_summary', JSON.stringify({ fan_id: 42, username: 'listener', photo_id: 7 })],
+            ['https://bandcamp.com/listener/feed', `<div data-blob="${encodeAttr({ feed_data: { stories: { entries: [entry] } } })}"></div>`],
+            ['https://bandcamp.com/api/discover/1/discover_web', JSON.stringify({ results: [] })],
+            [albumUrl, SAMPLE_TRALBUM_HTML],
+        ]);
+        const request = vi.fn(async ({ url }: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+            const bodyText = pages.get(url);
+            return bodyText === undefined
+                ? { ok: false, status: 404, statusText: 'Not Found', bodyText: '' }
+                : { ok: true, status: 200, statusText: 'OK', bodyText };
+        });
+        const source = createSource(createTestEnv({
+            request,
+            getAuthStatus: async () => ({ hasCookie: true, updatedAt: null }),
+            saveCookie: vi.fn(),
+            clearAuth: vi.fn(),
+            openWebLogin: vi.fn(),
+        }));
+        const feed = await source.capabilities['explore@1']!.getFeed();
+        const card = feed.sections.find(section => section.id === 'bandcamp-music-feed')?.items[0];
+        const hint = card?.kind === 'collection' && card.collection.data?.featuredTrack;
+        if (!hint || typeof hint !== 'object' || Array.isArray(hint) || typeof hint.id !== 'string') {
+            throw new Error('Expected a featured track ID on the feed card');
+        }
+        const song = await source.capabilities['songs@1']!.getSong(hint.id);
+        if (!song) throw new Error('Expected the feed to register its featured track');
+        expect(song.id).toBe('bc:t:66002');
+        request.mockClear();
+        const audio = await source.capabilities['playback.audio@1']!.getAudioSource(song, 'standard');
+        expect(audio?.url).toBe(hasStream ? feedStream : track.file['mp3-128']);
+        expect(request.mock.calls.map(([req]) => [req.method, req.url])).toEqual(hasStream ? [] : [['GET', albumUrl]]);
+    });
+
     it('parses camelCase discover_web payloads and falls back to fuzzysearch JSON when HTML search is empty', async () => {
         const camelDiscover = parseDiscoverResponse(JSON.stringify({
             resultCount: 120,
