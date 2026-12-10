@@ -14,6 +14,7 @@ import type { FoliaPlaylistSummary } from '../../types/foliaPlaylist';
 import type { ProviderCollection } from '../../types/onlineMusic';
 import { createFoliaPlaylist } from '../../services/foliaPlaylist/foliaPlaylistService';
 import { AndroidGalleryCard } from './AndroidGalleryCard';
+import { computeStreamingBottomPadding } from './AndroidStreamingSectionList';
 
 export {
     AndroidStreamingSectionList,
@@ -38,6 +39,8 @@ interface AndroidFoliaPlaylistsViewProps {
     localSongs: readonly LocalSong[];
     columns: number;
     selectedCollection: ProviderCollection | null;
+    hasMiniPlayer: boolean;
+    useLeftRail: boolean;
     onSelectCollection: (collection: ProviderCollection) => void;
     onRefreshPlaylists: () => Promise<void> | void;
 }
@@ -47,6 +50,8 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
     localSongs,
     columns,
     selectedCollection,
+    hasMiniPlayer,
+    useLeftRail,
     onSelectCollection,
     onRefreshPlaylists,
 }) => {
@@ -102,8 +107,12 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
     return (
         <div
             data-testid="android-folia-view"
-            className="android-scroll flex-1 overflow-y-auto pb-36 pt-1"
-            style={{ paddingLeft: 'var(--android-gutter)', paddingRight: 'var(--android-gutter)' }}
+            className="android-scroll flex-1 overflow-y-auto pt-1"
+            style={{
+                paddingLeft: 'var(--android-gutter)',
+                paddingRight: 'var(--android-gutter)',
+                paddingBottom: computeStreamingBottomPadding({ hasMiniPlayer, useLeftRail }),
+            }}
         >
             <div className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
                 <p className="android-body-text max-w-xl">
@@ -183,6 +192,8 @@ interface AndroidLocalLibraryViewProps {
     columns: number;
     selectedCollection: ProviderCollection | null;
     isBusy: boolean;
+    hasMiniPlayer: boolean;
+    useLeftRail: boolean;
     onSelectCollection: (collection: ProviderCollection) => void;
     onImportFolder: () => void;
     onRescanFolders: () => void;
@@ -193,6 +204,8 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
     columns,
     selectedCollection,
     isBusy,
+    hasMiniPlayer,
+    useLeftRail,
     onSelectCollection,
     onImportFolder,
     onRescanFolders,
@@ -252,8 +265,12 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
     return (
         <div
             data-testid="android-local-view"
-            className="android-scroll flex-1 overflow-y-auto pb-36 pt-1"
-            style={{ paddingLeft: 'var(--android-gutter)', paddingRight: 'var(--android-gutter)' }}
+            className="android-scroll flex-1 overflow-y-auto pt-1"
+            style={{
+                paddingLeft: 'var(--android-gutter)',
+                paddingRight: 'var(--android-gutter)',
+                paddingBottom: computeStreamingBottomPadding({ hasMiniPlayer, useLeftRail }),
+            }}
         >
             <div className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
                 <p className="android-body-text">

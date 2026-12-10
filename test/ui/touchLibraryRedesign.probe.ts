@@ -178,6 +178,7 @@ const measure = async (page: Page, label: string) => {
         const hero = document.querySelector<HTMLElement>('[data-testid="android-collection-detail"] .android-detail-hero');
         const heroSlot = hero?.parentElement ?? null;
         const subTabsRow = document.querySelector<HTMLElement>('.android-home-subtabs, .android-mobile-subtabs-strip');
+        const compactSubtab = document.querySelector<HTMLElement>('.android-subtabs.is-compact .android-subtab');
         const detailEl = document.querySelector<HTMLElement>('[data-testid="android-collection-detail"]');
         const detailBg = detailEl ? getComputedStyle(detailEl).backgroundColor : null;
         const cardOverflows: string[] = [];
@@ -212,7 +213,12 @@ const measure = async (page: Page, label: string) => {
             root.querySelectorAll<HTMLElement>('button').forEach(button => {
                 const rect = button.getBoundingClientRect();
                 if (rect.width === 0 || rect.height === 0) return;
-                if (rect.height < 40 || rect.width < 40) {
+                const minHeight = button.classList.contains('android-subtab')
+                    ? 34
+                    : button.classList.contains('android-home-trigger')
+                        ? 38
+                        : 40;
+                if (rect.height < minHeight || rect.width < 40) {
                     small.push(`${button.getAttribute('data-testid') ?? button.getAttribute('aria-label') ?? button.className.slice(0, 40)} ${Math.round(rect.width)}x${Math.round(rect.height)}`);
                 }
             });
@@ -227,6 +233,7 @@ const measure = async (page: Page, label: string) => {
             small,
             cardOverflows,
             truncatedSubTabs,
+            compactSubtabHeight: compactSubtab ? Math.round(compactSubtab.getBoundingClientRect().height) : null,
             detailBg,
             // 详情抬头在虚拟列表里占固定高度的一行：量它的自然高度有没有超出那一行。
             heroOverflow: hero && heroSlot ? Math.round(hero.offsetHeight - heroSlot.clientHeight) : null,
@@ -268,6 +275,12 @@ const measure = async (page: Page, label: string) => {
         expect(leftmostReachable, `${label} 子标签最左侧被裁掉`).toBeGreaterThanOrEqual(result.header.subtabsRow.left);
     }
     expect(result.small, `${label} 有低于 40px 的触控目标`).toEqual([]);
+    if (result.compactSubtabHeight !== null) {
+        expect(result.compactSubtabHeight, `${label} 手机二级切换标签高度应收紧到 34px`)
+            .toBeGreaterThanOrEqual(33);
+        expect(result.compactSubtabHeight, `${label} 手机二级切换标签高度应收紧到 34px`)
+            .toBeLessThanOrEqual(35);
+    }
     expect(result.cardOverflows, `${label} 画廊卡片存在跨列溢出`).toEqual([]);
     expect(result.truncatedSubTabs, `${label} 二级切换标签存在裁切`).toEqual([]);
     if (result.detailBg) {
@@ -278,6 +291,64 @@ const measure = async (page: Page, label: string) => {
     expect(result.docScrollWidth, `${label} 整页横向溢出`).toBeLessThanOrEqual(result.docClientWidth);
     expect(result.rootScrollWidth, `${label} 根容器横向溢出`).toBeLessThanOrEqual(result.rootClientWidth);
     return result;
+};
+
+/** 手机竖屏的手风琴必须是单一滚动流：平台条不能固定在上下两端，滚动时随内容一起走。 */
+const assertAccordionScrollsWithContent = async (page: Page, label: string) => {
+    const accordion = page.locator('[data-testid="android-streaming-sections"][data-layout-mode="accordion"]');
+    await expect(accordion, `${label} 缺少手风琴滚动容器`).toHaveCount(1);
+    await expect(page.getByTestId('android-accordion-top-dock'), `${label} 不应再有顶部钉死区`).toHaveCount(0);
+    await expect(page.getByTestId('android-accordion-bottom-dock'), `${label} 不应再有底部钉死区`).toHaveCount(0);
+    await expect(page.getByTestId('android-accordion-body'), `${label} 手风琴默认应展开一个平台`).toHaveCount(1);
+
+    const scrollInfo = await accordion.evaluate(element => {
+        const header = element.querySelector<HTMLElement>('[data-testid^="android-accordion-header-"]');
+        const maxScroll = element.scrollHeight - element.clientHeight;
+        const before = header?.getBoundingClientRect().top ?? 0;
+        element.scrollTop = Math.min(160, Math.max(0, maxScroll));
+        const after = header?.getBoundingClientRect().top ?? 0;
+        return {
+            maxScroll,
+            scrollTop: element.scrollTop,
+            headerTopBefore: before,
+            headerTopAfter: after,
+            overflowY: getComputedStyle(element).overflowY,
+        };
+    });
+    log(`${label} accordion scroll: ${JSON.stringify(scrollInfo)}`);
+    expect(scrollInfo.maxScroll, `${label} 手风琴内容不足以验证滚动`).toBeGreaterThan(40);
+    expect(scrollInfo.overflowY).toBe('auto');
+    expect(scrollInfo.scrollTop).toBeGreaterThan(40);
+    expect(scrollInfo.headerTopAfter, `${label} 平台条没有随列表向上滚走`).toBeLessThan(scrollInfo.headerTopBefore - 40);
+    await accordion.evaluate(element => { element.scrollTop = 0; });
+};
+
+/** 滚到最底时，最后一行卡片必须完整落在迷你播放条和底栏上方。 */
+const assertStreamingBottomClearance = async (page: Page, label: string) => {
+    const accordion = page.locator('[data-testid="android-streaming-sections"][data-layout-mode="accordion"]');
+    if (await accordion.count() === 0) return;
+    const info = await accordion.evaluate(element => {
+        element.scrollTop = element.scrollHeight;
+        const cards = element.querySelectorAll<HTMLElement>('.android-gallery-card');
+        const lastCard = cards[cards.length - 1];
+        const mini = document.querySelector<HTMLElement>('[data-testid="android-mini-player"]');
+        const nav = document.querySelector<HTMLElement>('[data-testid="android-home-surface"] nav');
+        return {
+            lastCardBottom: lastCard?.getBoundingClientRect().bottom ?? null,
+            miniTop: mini?.getBoundingClientRect().top ?? null,
+            navTop: nav?.getBoundingClientRect().top ?? null,
+        };
+    });
+    log(`${label} bottom clearance: ${JSON.stringify(info)}`);
+    expect(info.lastCardBottom, `${label} 没有可测量的卡片`).not.toBeNull();
+    const chromeTop = Math.min(
+        info.miniTop ?? Number.POSITIVE_INFINITY,
+        info.navTop ?? Number.POSITIVE_INFINITY,
+    );
+    if (Number.isFinite(chromeTop)) {
+        expect(info.lastCardBottom!, `${label} 最后一行卡片被迷你播放条或底栏挡住`)
+            .toBeLessThanOrEqual(chromeTop + 1);
+    }
 };
 
 const waitForHome = async (page: Page) => {
@@ -309,6 +380,9 @@ for (const viewport of VIEWPORTS) {
             // 1. 流媒体首页（默认手风琴布局）
             await measure(page, `${tag} home`);
             await shot(page, `${tag}-01-streaming-home`);
+            if (viewport.height > viewport.width && viewport.width < 600) {
+                await assertAccordionScrollsWithContent(page, `${tag} home`);
+            }
 
             // 2. 顶部子标签切到「专辑」与「推荐」
             await page.getByTestId('android-tab-albums').first().click({ timeout: 15_000 });
@@ -368,6 +442,9 @@ for (const viewport of VIEWPORTS) {
             await page.getByTestId('android-mini-player').waitFor({ state: 'visible', timeout: 15_000 });
             await measure(page, `${tag} mini player`);
             await shot(page, `${tag}-08-mini-player`);
+            if (viewport.height > viewport.width && viewport.width < 600) {
+                await assertStreamingBottomClearance(page, `${tag} mini player`);
+            }
 
             // 7. 多源横滑布局（carousel）：总览一行一个来源，点「全部」进该来源的多列网格。
             await page.evaluate(() => sessionStorage.setItem('probe_streaming_layout', 'carousel'));

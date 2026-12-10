@@ -98,6 +98,50 @@ describe('touch library theme layer', () => {
     const gallerySubBlock = css.slice(css.indexOf('.android-gallery-sub {'), css.indexOf('.android-gallery-grid'));
     const galleryGridBlock = css.slice(css.indexOf('.android-gallery-grid {'), css.indexOf('/* ---------- 分区标题'));
     const mobileSubtabsBlock = css.slice(css.indexOf('.android-mobile-subtabs-strip {'), css.indexOf('.android-sheet-backdrop'));
+    const compactHeaderBlock = css.slice(
+        css.indexOf('.android-home-header:not(.has-subtabs) {'),
+        css.indexOf('.android-home-title-group'),
+    );
+    const compactTriggerBlock = css.slice(
+        css.indexOf('.android-home-header:not(.has-subtabs) .android-home-trigger {'),
+        css.indexOf('.android-home-trigger.is-open'),
+    );
+    const compactSubtabBlock = css.slice(
+        css.indexOf('.android-subtabs.is-compact .android-subtab {'),
+        css.indexOf('.android-subtab svg'),
+    );
+    const accordionBarBlock = css.slice(
+        css.indexOf('.android-accordion-bar {'),
+        css.indexOf('.android-accordion-bar.is-expanded'),
+    );
+    const accordionHeadingBlock = css.slice(
+        css.indexOf('.android-accordion-heading {'),
+        css.indexOf('.android-accordion-count {'),
+    );
+    const accordionCountBlock = css.slice(
+        css.indexOf('.android-accordion-count {'),
+        css.indexOf('.android-accordion-bar > svg'),
+    );
+    const bottomNavItemBlock = css.slice(
+        css.indexOf('.android-bottom-nav-item {'),
+        css.indexOf('.android-bottom-nav-item > svg'),
+    );
+    const bottomNavIconBlock = css.slice(
+        css.indexOf('.android-bottom-nav-item > svg'),
+        css.indexOf('.android-bottom-nav-item::before'),
+    );
+    const miniPlayerBlock = css.slice(
+        css.indexOf('.android-mini-player {'),
+        css.indexOf('.android-mini-open {'),
+    );
+    const miniOpenBlock = css.slice(
+        css.indexOf('.android-mini-open {'),
+        css.indexOf('.android-mini-cover {'),
+    );
+    const miniCoverBlock = css.slice(
+        css.indexOf('.android-mini-cover {'),
+        css.indexOf('.android-mini-cover img'),
+    );
 
     it('provides solid non-color-mix fallbacks for WebView <= 110 and dynamic color-mix tokens behind @supports', () => {
         for (const token of [
@@ -150,6 +194,41 @@ describe('touch library theme layer', () => {
         expect(mobileSubtabsBlock).toContain('width: max-content;');
         expect(mobileSubtabsBlock).toContain('min-width: 100%;');
         expect(mobileSubtabsBlock).toContain('.android-subtabs.is-compact .android-subtab');
+    });
+
+    it('compacts the phone header, accordion bars, mini-player, and bottom nav into a thin chrome', () => {
+        expect(compactHeaderBlock).toContain('padding-top: 4px;');
+        expect(compactHeaderBlock).toContain('padding-bottom: 4px;');
+        expect(compactTriggerBlock).toContain('min-height: 38px;');
+        expect(compactSubtabBlock).toContain('min-height: 34px;');
+        expect(compactSubtabBlock).toContain('padding: 0 10px;');
+        expect(compactSubtabBlock).toContain('font-size: 12px;');
+
+        expect(accordionBarBlock).toContain('min-height: 44px;');
+        expect(accordionBarBlock).toContain('padding: 4px 4px;');
+        expect(accordionHeadingBlock).toContain('font-size: 14.5px;');
+        expect(accordionCountBlock).toContain('font-size: 18px;');
+
+        expect(bottomNavItemBlock).toContain('min-height: 44px;');
+        expect(bottomNavItemBlock).toContain('gap: 2px;');
+        expect(bottomNavItemBlock).toContain('padding: 3px 2px;');
+        expect(bottomNavItemBlock).toContain('font-size: 10.5px;');
+        expect(bottomNavIconBlock).toContain('width: 18px; height: 18px;');
+
+        expect(miniPlayerBlock).toContain('padding: 4px 6px 4px 4px;');
+        expect(miniOpenBlock).toContain('min-height: 42px;');
+        expect(miniCoverBlock).toContain('width: 38px;');
+        expect(miniCoverBlock).toContain('height: 38px;');
+    });
+
+    it('renders one unified accordion scroll flow instead of pinned top and bottom docks', () => {
+        const source = readSource('AndroidStreamingSectionList.tsx');
+        expect(source).not.toContain('android-accordion-top-dock');
+        expect(source).not.toContain('android-accordion-bottom-dock');
+        expect(source).toContain('className="android-scroll flex-1 overflow-y-auto pt-1"');
+        expect(source).toContain('data-testid="android-accordion-body"');
+        expect(source).toContain('className="pt-2 pb-3"');
+        expect(source).toContain('className="space-y-5"');
     });
 
     it('falls back settingsTokens to rgba values when CSS.supports rejects color-mix()', () => {

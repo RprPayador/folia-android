@@ -415,9 +415,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     }, [setSelectedCollection]);
 
     const topNavItems: Array<{ id: AndroidHomeSection; label: string; icon: React.ReactNode }> = [
-        { id: 'folia', label: t('android.nav.folia'), icon: <Library size={19} /> },
-        { id: 'local', label: t('android.nav.local'), icon: <HardDrive size={19} /> },
-        { id: 'streaming', label: t('android.nav.streaming'), icon: <Radio size={19} /> },
+        { id: 'folia', label: t('android.nav.folia'), icon: <Library size={18} /> },
+        { id: 'local', label: t('android.nav.local'), icon: <HardDrive size={18} /> },
+        { id: 'streaming', label: t('android.nav.streaming'), icon: <Radio size={18} /> },
     ];
 
     const streamingSubTabs = useMemo<Array<{ id: AndroidStreamingSubTab; label: string; icon: React.ReactNode }>>(() => {
@@ -646,7 +646,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     right: `calc(var(--folia-safe-right) + ${splitRightOffset}px)`,
                     bottom: useLeftRail
                         ? 'calc(var(--folia-safe-bottom) + 16px)'
-                        : 'calc(var(--folia-safe-bottom) + 80px)',
+                        : 'calc(var(--folia-safe-bottom) + 54px)',
                 }}
             >
                 <button
@@ -955,7 +955,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     {!useLeftRail && activeSection === 'streaming' && selectedSourceIds.length > 0 && (
                         <div
                             data-testid="android-mobile-subtabs-strip"
-                            className="android-mobile-subtabs-strip shrink-0 pb-1"
+                            className="android-mobile-subtabs-strip shrink-0"
                         >
                             {renderSubTabs(true)}
                         </div>
@@ -999,6 +999,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             localSongs={localSongs}
                             columns={columns}
                             selectedCollection={selectedCollection}
+                            hasMiniPlayer={Boolean(currentTrack)}
+                            useLeftRail={useLeftRail}
                             onSelectCollection={handleSelectCollection}
                             onRefreshPlaylists={onRefreshLocalPlaylists}
                         />
@@ -1008,6 +1010,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             columns={columns}
                             selectedCollection={selectedCollection}
                             isBusy={isLocalBusy}
+                            hasMiniPlayer={Boolean(currentTrack)}
+                            useLeftRail={useLeftRail}
                             onSelectCollection={handleSelectCollection}
                             onImportFolder={() => { void homeResources.actions.importFolder(); }}
                             onRescanFolders={() => { void homeResources.actions.refreshFolders(); }}
@@ -1077,7 +1081,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                 <nav
                     aria-label={t('home.navMenu')}
                     className="android-bottom-nav fixed inset-x-0 bottom-0 z-30 flex items-stretch justify-around px-1"
-                    style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 6px)' }}
+                    style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 2px)' }}
                 >
                     {topNavItems.map(item => {
                         const active = activeSection === item.id;
@@ -1103,7 +1107,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             aria-label={t('home.lattice')}
                             className="android-bottom-nav-item"
                         >
-                            <LayoutGrid size={20} />
+                            <LayoutGrid size={18} />
                             <span className="max-w-full truncate">{t('home.lattice')}</span>
                         </button>
                     )}
@@ -1114,7 +1118,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         title={t('android.actions.classicGrid')}
                         className="android-bottom-nav-item"
                     >
-                        <Grid3x3 size={20} />
+                        <Grid3x3 size={18} />
                         <span className="max-w-full truncate">{t('libraryBravais.homeTitle')}</span>
                     </button>
                 </nav>

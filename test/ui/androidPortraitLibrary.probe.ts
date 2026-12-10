@@ -287,15 +287,15 @@ test.describe('android portrait library entry regression', () => {
         expect(navAudit.classicGridTotalCount).toBe(1);
         expect(navAudit.headingTruncated).toBe(false);
         expect(navAudit.buttons.map(b => b.testId)).toEqual([
-            'android-tab-playlists',
-            'android-tab-albums',
-            'android-tab-recommended',
+            'android-nav-folia',
+            'android-nav-local',
+            'android-nav-streaming',
             'android-open-lattice-btn',
             'android-classic-grid-btn',
         ]);
         for (const btn of navAudit.buttons) {
             expect(btn.rect.w).toBeGreaterThanOrEqual(48);
-            expect(btn.rect.h).toBeGreaterThanOrEqual(48);
+            expect(btn.rect.h).toBeGreaterThanOrEqual(44);
             expect(btn.rect.right).toBeLessThanOrEqual(390);
             expect(btn.truncated).toBe(false);
             expect(btn.hitSelf).toBe(true);
@@ -304,13 +304,13 @@ test.describe('android portrait library entry regression', () => {
         // Verify tab switching across all three library tabs
         await page.getByTestId('android-tab-albums').click();
         await page.waitForTimeout(400);
-        await expect(page.locator('[data-testid="android-home-surface"] header h1')).toHaveText('收藏专辑');
+        await expect(page.getByTestId('android-tab-albums')).toHaveAttribute('aria-selected', 'true');
         await page.getByTestId('android-tab-recommended').click();
         await page.waitForTimeout(400);
-        await expect(page.locator('[data-testid="android-home-surface"] header h1')).toHaveText('个性推荐');
+        await expect(page.getByTestId('android-tab-recommended')).toHaveAttribute('aria-selected', 'true');
         await page.getByTestId('android-tab-playlists').click();
         await page.waitForTimeout(400);
-        await expect(page.locator('[data-testid="android-home-surface"] header h1')).toHaveText('收藏歌单');
+        await expect(page.getByTestId('android-tab-playlists')).toHaveAttribute('aria-selected', 'true');
 
         // 2. Enter Bravais「书库」directly from phone portrait bottom nav and return cleanly
         const classicBtnBox = await page.getByTestId('android-classic-grid-btn').boundingBox();
@@ -443,7 +443,7 @@ test.describe('android portrait library entry regression', () => {
         expect(narrowAudit.buttons).toHaveLength(5);
         for (const btn of narrowAudit.buttons) {
             expect(btn.rect.w).toBeGreaterThanOrEqual(48);
-            expect(btn.rect.h).toBeGreaterThanOrEqual(48);
+            expect(btn.rect.h).toBeGreaterThanOrEqual(44);
             expect(btn.rect.right).toBeLessThanOrEqual(360);
             expect(btn.truncated).toBe(false);
             expect(btn.hitSelf).toBe(true);

@@ -20,9 +20,9 @@ import { AndroidGalleryCard } from './AndroidGalleryCard';
 import type { AndroidStreamingMultiSourceLayout } from './androidUiStore';
 import type { StreamingCardItem, StreamingSectionBlock } from './useAndroidStreamingFeeds';
 
-// Multi-source Streaming section renderer supporting Scheme 1 (docked accordion), Scheme 3 (horizontal preview rows + full-grid drill-down), and auto-pagination.
+// Multi-source Streaming section renderer supporting Scheme 1 (unified-scroll accordion), Scheme 3 (horizontal preview rows + full-grid drill-down), and auto-pagination.
 // 画法与 Bravais 海报视图同源：颜色全取自 .android-touch-home 的主题变量，卡片是画廊卡片（AndroidGalleryCard），
-// 手风琴停靠栏 / 横滑预览的标题区只有发丝线与排版，没有圆角盒子。
+// 手风琴平台栏 / 横滑预览的标题区只有发丝线与排版，没有圆角盒子。
 
 const CAROUSEL_PREVIEW_LIMIT = 24;
 
@@ -98,7 +98,7 @@ export const resolveStreamingProviderAvatarSrc = (avatarUrl?: string): string =>
 };
 
 /**
- * Aggregates multi-source sections by `providerId` so Scheme 1 docked accordion bars never exceed
+ * Aggregates multi-source sections by `providerId` so Scheme 1 accordion bars never exceed
  * one bar per selected platform (e.g., three selected platforms give at most three bars).
  */
 export const groupStreamingSectionsByProvider = (
@@ -177,30 +177,20 @@ export const resolveExpandedCarouselSection = <T extends Pick<StreamingSectionBl
 export const computeStreamingBottomPadding = ({
     hasMiniPlayer,
     useLeftRail,
-    mode,
 }: {
     hasMiniPlayer: boolean;
     useLeftRail: boolean;
-    mode: 'docked' | 'scroll';
 }): string => {
-    if (mode === 'docked') {
-        if (useLeftRail) {
-            return hasMiniPlayer
-                ? 'calc(var(--folia-safe-bottom) + 96px)'
-                : 'calc(var(--folia-safe-bottom) + 16px)';
-        }
-        return hasMiniPlayer
-            ? 'calc(var(--folia-safe-bottom) + 160px)'
-            : 'calc(var(--folia-safe-bottom) + 82px)';
-    }
+    // 左栏（平板 / 横屏）没有底栏：只有迷你播放条（自身 52px，贴底 16px）。
     if (useLeftRail) {
         return hasMiniPlayer
-            ? 'calc(var(--folia-safe-bottom) + 104px)'
+            ? 'calc(var(--folia-safe-bottom) + 80px)'
             : 'calc(var(--folia-safe-bottom) + 28px)';
     }
+    // 手机竖屏：底栏 44px + 2px；有歌时迷你播放条再往上 54px + 自身 52px。两种情况都只多留 12px。
     return hasMiniPlayer
-        ? 'calc(var(--folia-safe-bottom) + 168px)'
-        : 'calc(var(--folia-safe-bottom) + 88px)';
+        ? 'calc(var(--folia-safe-bottom) + 118px)'
+        : 'calc(var(--folia-safe-bottom) + 58px)';
 };
 
 interface StreamingCardProps {
@@ -360,7 +350,7 @@ interface AccordionHeaderBarProps {
     onToggle: (providerId: OnlineProviderId) => void;
 }
 
-/** 平台级停靠栏：头像 + 平台名 + 大号数量 + 展开记号；展开的那一条是 8% 的柔和色块，其余只有发丝线。 */
+/** 平台级手风琴栏：头像 + 平台名 + 大号数量 + 展开记号；展开的那一条是 8% 的柔和色块，其余只有发丝线。 */
 const AccordionHeaderBar: React.FC<AccordionHeaderBarProps> = ({
     group,
     expanded,
@@ -462,10 +452,19 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         }
     }, [expandedCarouselSectionId, onExpandedCarouselSectionChange, sections]);
 
-    // Scroll back to top smoothly when switching active accordion platform.
+    // 统一滚动流里切换展开平台时，把刚展开的那根平台栏对齐到滚动容器顶部：点下面那根栏后，上方收起的
+    // 内容会把它顶走、内容落在视口外。收起全部时不动滚动位置。
     useEffect(() => {
-        if (accordionScrollRef.current) {
-            accordionScrollRef.current.scrollTop = 0;
+        const container = accordionScrollRef.current;
+        if (!container || !resolvedAccordionId) return;
+        const header = container.querySelector<HTMLElement>(
+            `[data-testid="android-accordion-header-${resolvedAccordionId}"]`,
+        );
+        if (!header) return;
+        const paddingTop = parseFloat(getComputedStyle(container).paddingTop) || 0;
+        const delta = header.getBoundingClientRect().top - container.getBoundingClientRect().top - paddingTop;
+        if (Math.abs(delta) > 1) {
+            container.scrollTop += delta;
         }
     }, [resolvedAccordionId]);
 
@@ -691,7 +690,6 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     const scrollBottomPadding = computeStreamingBottomPadding({
         hasMiniPlayer,
         useLeftRail,
-        mode: 'scroll',
     });
 
     // Single-section fast path: render full grid directly without redundant accordion bars or "All ›" detour.
@@ -717,114 +715,84 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         );
     }
 
-    // Scheme 1: Platform-Grouped Docked Accordion (at most 1 docked bar per selected platform;
-    // sub-sections render cleanly inside the expanded platform's spacious flex-1 scroll area).
+    // Scheme 1: Platform-Grouped Accordion in one unified vertical scroll flow.
+    // 平台栏不再上下钉死：每个平台一根栏，按顺序排在同一个滚动容器里，展开的那一个把内容紧跟在自己下面。
+    // 这样展开后往下滑，上面的栏和下面的栏都跟着滚出视口——接多少个流媒体都不会把中间的展示区夹扁。
     if (layoutMode === 'accordion') {
-        const expandedIndex = resolvedAccordionId
-            ? providerGroups.findIndex(group => group.id === resolvedAccordionId)
-            : -1;
-        const topGroups = expandedIndex >= 0 ? providerGroups.slice(0, expandedIndex + 1) : providerGroups;
-        const expandedGroup = expandedIndex >= 0 ? providerGroups[expandedIndex] : null;
-        const bottomGroups = expandedIndex >= 0 ? providerGroups.slice(expandedIndex + 1) : [];
-
         return (
             <div
+                ref={accordionScrollRef}
                 data-testid="android-streaming-sections"
                 data-layout-mode="accordion"
-                className="flex min-h-0 flex-1 flex-col overflow-hidden pt-1"
-                style={{
-                    ...GUTTER_STYLE,
-                    paddingBottom: computeStreamingBottomPadding({
-                        hasMiniPlayer,
-                        useLeftRail,
-                        mode: 'docked',
-                    }),
-                }}
+                className="android-scroll flex-1 overflow-y-auto pt-1"
+                style={{ ...GUTTER_STYLE, paddingBottom: scrollBottomPadding }}
             >
-                <div
-                    data-testid="android-accordion-top-dock"
-                    className="flex shrink-0 flex-col"
-                >
-                    {topGroups.map(group => (
-                        <AccordionHeaderBar
-                            key={group.providerId}
-                            group={group}
-                            expanded={expandedGroup?.providerId === group.providerId}
-                            onToggle={handleToggleAccordion}
-                        />
-                    ))}
-                </div>
-
-                {expandedGroup ? (
-                    <div
-                        ref={accordionScrollRef}
-                        data-testid="android-accordion-body"
-                        data-provider-id={expandedGroup.providerId}
-                        data-section-count={expandedGroup.sections.length}
-                        className="android-scroll min-h-0 flex-1 overflow-y-auto py-5"
-                    >
-                        {!expandedGroup.signedIn && !expandedGroup.needsSignIn && expandedGroup.sections[0] && (
-                            <div className="mb-3 flex justify-end">
-                                {renderOptionalFeedSignInButton(expandedGroup.sections[0])}
-                            </div>
-                        )}
-                        {expandedGroup.sections.length === 1 ? (
-                            renderSectionStatusOrGrid(expandedGroup.sections[0], accordionScrollRef)
-                        ) : (
-                            <div className="space-y-8">
-                                {expandedGroup.sections.map(subSection => {
-                                    const subCount = resolveSectionDisplayCount(subSection);
-                                    return (
-                                        <section
-                                            key={subSection.id}
-                                            data-testid={`android-accordion-subsection-${subSection.id}`}
-                                            data-section-id={subSection.id}
-                                            data-provider-id={subSection.providerId}
-                                            className="space-y-3.5"
-                                        >
-                                            <div className="android-section-head">
-                                                <div className="flex min-w-0 items-center gap-2.5">
-                                                    <i
-                                                        className="android-gallery-dot"
-                                                        style={{ backgroundColor: expandedGroup.providerMark.color }}
-                                                        aria-hidden="true"
-                                                    />
-                                                    <h3 className="android-section-title text-[15px]">
-                                                        {formatStreamingSubSectionTitle(expandedGroup.providerLabel, subSection.title)}
-                                                    </h3>
-                                                </div>
-                                                {!subSection.needsSignIn && subCount > 0 && (
-                                                    <span data-testid="android-subsection-count" className="android-section-count">
-                                                        {subCount}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            {renderSectionStatusOrGrid(subSection, accordionScrollRef)}
-                                        </section>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </div>
-                ) : (
-                    <div className="android-body-text flex flex-1 items-center justify-center px-4 text-center">
-                        {t('android.streaming.accordionCollapsedHint')}
-                    </div>
-                )}
-
-                {bottomGroups.length > 0 && (
-                    <div
-                        data-testid="android-accordion-bottom-dock"
-                        className="flex shrink-0 flex-col"
-                    >
-                        {bottomGroups.map(group => (
+                {providerGroups.map(group => {
+                    const isExpanded = resolvedAccordionId === group.id;
+                    return (
+                        <div key={group.providerId} data-testid={`android-accordion-group-${group.providerId}`}>
                             <AccordionHeaderBar
-                                key={group.providerId}
                                 group={group}
-                                expanded={false}
+                                expanded={isExpanded}
                                 onToggle={handleToggleAccordion}
                             />
-                        ))}
+                            {isExpanded && (
+                                <div
+                                    data-testid="android-accordion-body"
+                                    data-provider-id={group.providerId}
+                                    data-section-count={group.sections.length}
+                                    className="pt-2 pb-3"
+                                >
+                                    {!group.signedIn && !group.needsSignIn && group.sections[0] && (
+                                        <div className="mb-3 flex justify-end">
+                                            {renderOptionalFeedSignInButton(group.sections[0])}
+                                        </div>
+                                    )}
+                                    {group.sections.length === 1 ? (
+                                        renderSectionStatusOrGrid(group.sections[0], accordionScrollRef)
+                                    ) : (
+                                        <div className="space-y-5">
+                                            {group.sections.map(subSection => {
+                                                const subCount = resolveSectionDisplayCount(subSection);
+                                                return (
+                                                    <section
+                                                        key={subSection.id}
+                                                        data-testid={`android-accordion-subsection-${subSection.id}`}
+                                                        data-section-id={subSection.id}
+                                                        data-provider-id={subSection.providerId}
+                                                        className="space-y-3.5"
+                                                    >
+                                                        <div className="android-section-head">
+                                                            <div className="flex min-w-0 items-center gap-2.5">
+                                                                <i
+                                                                    className="android-gallery-dot"
+                                                                    style={{ backgroundColor: group.providerMark.color }}
+                                                                    aria-hidden="true"
+                                                                />
+                                                                <h3 className="android-section-title text-[15px]">
+                                                                    {formatStreamingSubSectionTitle(group.providerLabel, subSection.title)}
+                                                                </h3>
+                                                            </div>
+                                                            {!subSection.needsSignIn && subCount > 0 && (
+                                                                <span data-testid="android-subsection-count" className="android-section-count">
+                                                                    {subCount}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        {renderSectionStatusOrGrid(subSection, accordionScrollRef)}
+                                                    </section>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    );
+                })}
+                {resolvedAccordionId === null && (
+                    <div className="android-body-text flex items-center justify-center px-4 pt-10 text-center">
+                        {t('android.streaming.accordionCollapsedHint')}
                     </div>
                 )}
             </div>

@@ -1235,16 +1235,16 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     position: relative;
     display: flex;
     min-width: 0;
-    min-height: 52px;
+    min-height: 44px;
     flex: 1 1 0;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    padding: 6px 2px;
+    gap: 2px;
+    padding: 3px 2px;
     border: 0;
     color: var(--android-ink-soft);
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 500;
     line-height: 1.2;
     background: transparent;
@@ -1252,7 +1252,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     touch-action: manipulation;
 }
 
-.android-bottom-nav-item > svg { width: 20px; height: 20px; flex: none; }
+.android-bottom-nav-item > svg { width: 18px; height: 18px; flex: none; }
 
 .android-bottom-nav-item::before {
     position: absolute;
@@ -1293,6 +1293,12 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     gap: 0 8px;
     padding-top: 8px;
     padding-bottom: 8px;
+}
+
+/* 手机竖屏没有三级切换器：顶栏收紧成一条轻薄的栏，不占掉首屏卡片的高度。 */
+.android-home-header:not(.has-subtabs) {
+    padding-top: 4px;
+    padding-bottom: 4px;
 }
 
 .android-home-title-group { display: flex; min-width: 0; flex: none; align-items: center; gap: 8px; }
@@ -1379,6 +1385,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 }
 
 .android-subtabs.is-compact .android-subtab {
+    min-height: 34px;
     flex: 1 0 auto;
     padding: 0 10px;
     font-size: 12px;
@@ -1620,10 +1627,10 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-accordion-bar {
     display: flex;
     width: 100%;
-    min-height: 54px;
+    min-height: 44px;
     align-items: center;
     gap: 12px;
-    padding: 6px 4px;
+    padding: 4px 4px;
     border: 0;
     border-bottom: 1px solid var(--android-hairline);
     color: var(--android-ink-soft);
@@ -1645,7 +1652,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     min-width: 0;
     flex: 1 1 auto;
     overflow: hidden;
-    font-size: 15px;
+    font-size: 14.5px;
     font-weight: 700;
     letter-spacing: 0.01em;
     text-overflow: ellipsis;
@@ -1655,7 +1662,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-accordion-count {
     flex: none;
     color: var(--android-ink);
-    font-size: 21px;
+    font-size: 18px;
     font-weight: 800;
     letter-spacing: -0.01em;
     font-variant-numeric: tabular-nums;
@@ -1697,7 +1704,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 8px 6px 6px;
+    padding: 4px 6px 4px 4px;
     border: 0;
     border-radius: 14px;
     color: var(--android-ink);
@@ -1708,7 +1715,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-mini-open {
     display: flex;
     min-width: 0;
-    min-height: 48px;
+    min-height: 42px;
     flex: 1 1 auto;
     align-items: center;
     gap: 12px;
@@ -1723,8 +1730,8 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 
 .android-mini-cover {
     display: grid;
-    width: 44px;
-    height: 44px;
+    width: 38px;
+    height: 38px;
     flex: none;
     overflow: hidden;
     place-items: center;
@@ -1921,6 +1928,10 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     background: transparent;
     cursor: pointer;
     touch-action: manipulation;
+}
+
+.android-home-header:not(.has-subtabs) .android-home-trigger {
+    min-height: 38px;
 }
 
 .android-home-trigger.is-open { background: var(--android-fill-active); }

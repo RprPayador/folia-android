@@ -290,11 +290,15 @@ describe('Android multi-source streaming store & helpers', () => {
         expect(toggleAccordionSectionId('netease', 'soundcloud')).toBe('soundcloud');
         expect(resolveAccordionExpandedId('soundcloud', groups)).toBe('soundcloud');
 
-        // Docked bottom padding keeps safe clearance above the floating mini-player in both orientations.
-        expect(computeStreamingBottomPadding({ hasMiniPlayer: true, useLeftRail: false, mode: 'docked' }))
-            .toBe('calc(var(--folia-safe-bottom) + 160px)');
-        expect(computeStreamingBottomPadding({ hasMiniPlayer: true, useLeftRail: true, mode: 'docked' }))
-            .toBe('calc(var(--folia-safe-bottom) + 96px)');
+        // Unified scroll bottom padding keeps the last row clear of the mini-player and the 44px phone nav.
+        expect(computeStreamingBottomPadding({ hasMiniPlayer: true, useLeftRail: false }))
+            .toBe('calc(var(--folia-safe-bottom) + 118px)');
+        expect(computeStreamingBottomPadding({ hasMiniPlayer: false, useLeftRail: false }))
+            .toBe('calc(var(--folia-safe-bottom) + 58px)');
+        expect(computeStreamingBottomPadding({ hasMiniPlayer: true, useLeftRail: true }))
+            .toBe('calc(var(--folia-safe-bottom) + 80px)');
+        expect(computeStreamingBottomPadding({ hasMiniPlayer: false, useLeftRail: true }))
+            .toBe('calc(var(--folia-safe-bottom) + 28px)');
     });
 
     it('carries user avatarUrl onto platform accordion headers and resolves Bandcamp 00 photos untouched', () => {
