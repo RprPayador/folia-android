@@ -235,6 +235,7 @@ const measure = async (page: Page, label: string) => {
         const leftmostReachable = (result.header.subtabs?.left ?? 0) + (result.header.subtabsRowScrollLeft ?? 0);
         expect(leftmostReachable, `${label} 子标签最左侧被裁掉`).toBeGreaterThanOrEqual(result.header.subtabsRow.left);
     }
+    expect(result.small, `${label} 有低于 40px 的触控目标`).toEqual([]);
     expect(result.heroOverflow ?? 0, `${label} 详情抬头超出虚拟列表行高`).toBeLessThanOrEqual(0);
     expect(result.docScrollWidth, `${label} 整页横向溢出`).toBeLessThanOrEqual(result.docClientWidth);
     expect(result.rootScrollWidth, `${label} 根容器横向溢出`).toBeLessThanOrEqual(result.rootClientWidth);
