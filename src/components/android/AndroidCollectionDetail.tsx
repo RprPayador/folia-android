@@ -8,27 +8,31 @@ import { omni } from '../../services/onlineMusic/omni';
 import { getFoliaPlaylist } from '../../services/foliaPlaylist/foliaPlaylistService';
 import { buildLocalEntrySong } from '../../services/foliaPlaylist/foliaPlaylistRows';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
+import { loadImagePixels } from '../../utils/colorExtractor';
+import { extractRepresentativeColorsFromPixels } from '../../utils/colorPalette';
 import { getSongTag } from '../../services/onlineMusic/songAvailability';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
 
-// Responsive playlist and album track list pane for Tab S8 Ultra split view and mobile sheets.
+// 专辑 / 歌单详情：与海报视图同一种画廊语言——大封面抬头、封面取色的氛围底、发丝线曲目列表、正在播放的高亮。
+// 平板横屏是右侧分屏，手机竖屏是整屏；两边只差抬头那一行的返回键带不带文字。
 
 const TRACKS_PAGE_SIZE = 100;
 const HERO_COVER_PX = 256;
 const TRACK_THUMB_PX = 96;
 const TRACK_ROW_HEIGHT = 66;
-const HERO_ROW_HEIGHT_WIDE = 164;
-const HERO_ROW_HEIGHT_COMPACT = 188;
+const HERO_ROW_HEIGHT = 196;
+const HERO_ROW_DESCRIPTION_EXTRA = 24;
 const FOOTER_BASE_HEIGHT = 144;
 const FOOTER_LOAD_MORE_EXTRA = 56;
+const AMBIENT_SAMPLE_PX = 128;
+const AMBIENT_CACHE_LIMIT = 64;
 
 interface AndroidCollectionDetailProps {
     collection: ProviderCollection;
     providerId: string;
     localSongs?: readonly LocalSong[];
     currentTrack?: SongResult | null;
-    isDaylight: boolean;
     isSplitPane: boolean;
     onPlaySong: (song: SongResult, playlistCtx?: SongResult[]) => void;
     onClose: () => void;
@@ -42,6 +46,36 @@ const formatDuration = (durationMs?: number): string => {
     return `${minutes}:${String(seconds).padStart(2, '0')}`;
 };
 
+// 封面取出的第一个代表色，同一张封面只取一次；取不到（没有封面、跨源读不到像素）就是空串，CSS 里回退成没有底色。
+const ambientTintCache = new Map<string, string>();
+
+const useCoverAmbientTint = (coverUrl: string | undefined): string => {
+    const [tint, setTint] = useState('');
+    useEffect(() => {
+        const sampleUrl = coverUrl ? getSizedCoverUrl(coverUrl, AMBIENT_SAMPLE_PX) : '';
+        if (!sampleUrl) {
+            setTint('');
+            return undefined;
+        }
+        const cached = ambientTintCache.get(sampleUrl);
+        if (cached !== undefined) {
+            setTint(cached);
+            return undefined;
+        }
+        let cancelled = false;
+        const remember = (color: string) => {
+            if (ambientTintCache.size >= AMBIENT_CACHE_LIMIT) ambientTintCache.clear();
+            ambientTintCache.set(sampleUrl, color);
+            if (!cancelled) setTint(color);
+        };
+        void loadImagePixels(sampleUrl, { silent: true })
+            .then(pixels => remember(pixels ? extractRepresentativeColorsFromPixels(pixels, 1)[0] ?? '' : ''))
+            .catch(() => remember(''));
+        return () => { cancelled = true; };
+    }, [coverUrl]);
+    return tint;
+};
+
 interface DetailTrackRowProps {
     song: SongResult;
     index: number;
@@ -49,9 +83,6 @@ interface DetailTrackRowProps {
     unknownArtistLabel: string;
     sourceBadgeLabel?: string | null;
     statusTagLabel?: string | null;
-    subtleText: string;
-    activeRow: string;
-    rowHover: string;
     onPlay: (song: SongResult) => void;
 }
 
@@ -62,9 +93,6 @@ const DetailTrackRow = React.memo(function DetailTrackRow({
     unknownArtistLabel,
     sourceBadgeLabel,
     statusTagLabel,
-    subtleText,
-    activeRow,
-    rowHover,
     onPlay,
 }: DetailTrackRowProps) {
     const thumbUrl = getSongCoverUrl(song);
@@ -77,51 +105,47 @@ const DetailTrackRow = React.memo(function DetailTrackRow({
             type="button"
             onClick={() => onPlay(song)}
             data-testid="android-track-row"
-            className={`android-list-row flex h-[60px] w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors ${isActive ? activeRow : rowHover}`}
+            aria-current={isActive ? 'true' : undefined}
+            className={`android-track-row${isActive ? ' is-active' : ''}`}
         >
-            <span className={`w-7 shrink-0 text-center text-xs font-medium tabular-nums sm:text-sm ${isActive ? 'font-bold' : subtleText}`}>
-                {index + 1}
-            </span>
-            <div className="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-white/5">
+            <span className="android-track-index">{index + 1}</span>
+            <div className="android-track-thumb">
                 {sizedThumb ? (
                     <img
                         src={sizedThumb}
                         alt=""
                         loading="lazy"
                         decoding="async"
-                        className="h-full w-full object-cover"
                     />
                 ) : (
-                    <div className="flex h-full w-full items-center justify-center opacity-35">
-                        <Music2 size={16} />
-                    </div>
+                    <Music2 size={16} />
                 )}
             </div>
             <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate text-sm font-medium sm:text-[15px]">
+                    <span className="android-track-title">
                         {song.name}
                     </span>
                     {sourceBadgeLabel && (
-                        <span className="shrink-0 rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-medium opacity-80">
+                        <span className="android-track-tag">
                             {sourceBadgeLabel}
                         </span>
                     )}
                     {statusTagLabel && (
                         <span
                             data-testid="android-track-status-tag"
-                            className="shrink-0 rounded-md border border-amber-400/35 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
+                            className="android-track-tag is-warning"
                         >
                             {statusTagLabel}
                         </span>
                     )}
                 </div>
-                <div className={`truncate text-xs sm:text-[13px] ${subtleText}`}>
+                <div className="android-track-artist">
                     {artistLabel}
                 </div>
             </div>
             {durationLabel && (
-                <span className={`shrink-0 text-xs tabular-nums sm:text-[13px] ${subtleText}`}>
+                <span className="android-track-time">
                     {durationLabel}
                 </span>
             )}
@@ -137,9 +161,6 @@ interface DetailListRowProps {
     localSourceLabel: string;
     unavailableTagLabel: string;
     videoTagLabel: string;
-    subtleText: string;
-    activeRow: string;
-    rowHover: string;
     hasMore: boolean;
     isLoadingMore: boolean;
     refreshLabel: string;
@@ -166,9 +187,6 @@ const DetailListRow = ({
     localSourceLabel,
     unavailableTagLabel,
     videoTagLabel,
-    subtleText,
-    activeRow,
-    rowHover,
     hasMore,
     isLoadingMore,
     refreshLabel,
@@ -191,7 +209,7 @@ const DetailListRow = ({
         const sourceBadgeLabel = showTrackSourceBadges ? resolveTrackSourceBadge(song, localSourceLabel) : null;
         const statusTagLabel = getSongTag(song, { unavailable: unavailableTagLabel, video: videoTagLabel }) || null;
         return (
-            <div style={style} className="px-4 pb-1.5">
+            <div style={style} className="px-4">
                 <DetailTrackRow
                     song={song}
                     index={trackIndex}
@@ -199,9 +217,6 @@ const DetailListRow = ({
                     unknownArtistLabel={unknownArtistLabel}
                     sourceBadgeLabel={sourceBadgeLabel}
                     statusTagLabel={statusTagLabel}
-                    subtleText={subtleText}
-                    activeRow={activeRow}
-                    rowHover={rowHover}
                     onPlay={onPlayTrack}
                 />
             </div>
@@ -215,7 +230,7 @@ const DetailListRow = ({
                         type="button"
                         disabled={isLoadingMore}
                         onClick={onLoadMore}
-                        className="android-touch-target inline-flex items-center gap-2 rounded-full bg-white/10 px-5 text-sm font-medium"
+                        className="android-chrome-button is-primary"
                     >
                         {isLoadingMore && <Loader2 size={15} className="animate-spin" />}
                         <span>{refreshLabel}</span>
@@ -231,7 +246,6 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     providerId,
     localSongs = [],
     currentTrack,
-    isDaylight,
     isSplitPane,
     onPlaySong,
     onClose,
@@ -243,7 +257,6 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const [hasError, setHasError] = useState(false);
     const [hasMore, setHasMore] = useState(false);
     const [nextOffset, setNextOffset] = useState(0);
-    const [listWidth, setListWidth] = useState(436);
     const requestGenRef = useRef(0);
     const tracksRef = useRef(tracks);
     tracksRef.current = tracks;
@@ -342,15 +355,9 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         void loadMore();
     }, [loadMore]);
 
-    const handleListResize = useCallback((size: { width: number; height: number }) => {
-        const rounded = Math.round(size.width);
-        if (rounded > 0) {
-            setListWidth(prev => (prev === rounded ? prev : rounded));
-        }
-    }, []);
-
     const currentSongKey = currentTrack ? getPlaybackSongKey(currentTrack) : null;
     const coverSrc = collection.coverUrl ? getSizedCoverUrl(collection.coverUrl, HERO_COVER_PX) : '';
+    const ambientTint = useCoverAmbientTint(collection.coverUrl);
     const subtitle = collection.artists?.map(artist => artist.name).filter(Boolean).join(', ')
         || collection.creator?.nickname
         || collection.description
@@ -372,63 +379,42 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const unavailableTagLabel = t('status.songUnavailableTag');
     const videoTagLabel = t('status.songVideoTag');
 
-    const surfaceBg = isDaylight
-        ? 'bg-[#fafafa] text-zinc-900 border-black/10'
-        : 'bg-[#0c0c10] text-[#e4e4e7] border-white/10';
-    const subtleText = isDaylight ? 'text-zinc-600' : 'text-zinc-400';
-    const rowHover = isDaylight ? 'active:bg-black/8' : 'active:bg-white/10';
-    const activeRow = isDaylight ? 'bg-zinc-900/10 text-zinc-950' : 'bg-white/12 text-white';
-    const playBtnClass = isDaylight
-        ? 'bg-zinc-900 text-white shadow-lg shadow-black/15'
-        : 'bg-white text-zinc-950 shadow-lg shadow-black/30';
-
     const heroNode = useMemo(() => (
-        <div className="flex items-end gap-4 pb-5 pt-1">
-            <div className="relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl bg-white/5 shadow-xl sm:h-32 sm:w-32">
+        <div className="android-detail-hero">
+            <div className="android-detail-cover">
                 {coverSrc ? (
                     <img
                         src={coverSrc}
                         alt={collection.name}
-                        className="h-full w-full object-cover"
                         decoding="async"
                     />
                 ) : (
-                    <div className="flex h-full w-full items-center justify-center opacity-35">
-                        <Disc3 size={36} />
-                    </div>
+                    <Disc3 size={40} />
                 )}
             </div>
-            <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex items-center gap-1.5">
-                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${isDaylight ? 'border-black/10 bg-black/5 text-zinc-700' : 'border-white/12 bg-white/8 text-zinc-200'}`}>
-                        {sourceMark && (
-                            <span
-                                className="inline-block h-2 w-2 rounded-full"
-                                style={{ backgroundColor: sourceMark.color }}
-                                aria-hidden="true"
-                            />
-                        )}
-                        <span>{sourceLabel}</span>
-                    </span>
+            <div className="min-w-0 flex-1">
+                <div className="android-eyebrow flex items-center gap-2">
+                    {sourceMark && (
+                        <i
+                            className="android-gallery-dot"
+                            style={{ backgroundColor: sourceMark.color }}
+                            aria-hidden="true"
+                        />
+                    )}
+                    <span className="truncate">{sourceLabel}</span>
                 </div>
-                <h2 className="line-clamp-2 text-lg font-bold leading-snug sm:text-xl">
+                <h2 className="android-detail-title">
                     {collection.name}
                 </h2>
-                {subtitle && (
-                    <p className={`truncate text-xs font-medium sm:text-sm ${subtleText}`}>
-                        {subtitle}
-                    </p>
+                {(subtitle || extraDescription) && (
+                    <div className="android-detail-meta">
+                        {subtitle && <p>{subtitle}</p>}
+                        {extraDescription && <p>{extraDescription}</p>}
+                    </div>
                 )}
-                {extraDescription && (
-                    <p className={`line-clamp-2 text-xs leading-relaxed ${subtleText}`}>
-                        {extraDescription}
-                    </p>
-                )}
-                <div className="flex flex-wrap items-center gap-3 pt-1">
+                <div className="android-detail-facts">
                     {countLabel > 0 && (
-                        <span className={`text-xs sm:text-sm ${subtleText}`}>
-                            {t('android.meta.tracksCount', { count: countLabel })}
-                        </span>
+                        <span>{t('android.meta.tracksCount', { count: countLabel })}</span>
                     )}
                     <button
                         type="button"
@@ -439,7 +425,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                             }
                         }}
                         data-testid="android-collection-play-all"
-                        className={`android-touch-target inline-flex items-center gap-2 rounded-full px-5 text-sm font-semibold transition-transform active:scale-95 disabled:opacity-40 ${playBtnClass}`}
+                        className="android-chrome-button is-primary"
                     >
                         <Play size={16} fill="currentColor" />
                         <span>{t('android.actions.playAll')}</span>
@@ -447,9 +433,9 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                 </div>
             </div>
         </div>
-    ), [collection.name, countLabel, coverSrc, extraDescription, isDaylight, onPlaySong, playBtnClass, sourceLabel, sourceMark, subtitle, subtleText, t, tracks.length]);
+    ), [collection.name, countLabel, coverSrc, extraDescription, onPlaySong, sourceLabel, sourceMark, subtitle, t, tracks.length]);
 
-    const heroHeight = (listWidth < 400 ? HERO_ROW_HEIGHT_COMPACT : HERO_ROW_HEIGHT_WIDE) + (extraDescription ? 32 : 16);
+    const heroHeight = HERO_ROW_HEIGHT + (extraDescription ? HERO_ROW_DESCRIPTION_EXTRA : 0);
     const footerHeight = FOOTER_BASE_HEIGHT + (hasMore ? FOOTER_LOAD_MORE_EXTRA : 0);
     const getRowHeight = useCallback((index: number) => {
         if (index === 0) return heroHeight;
@@ -465,9 +451,6 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         localSourceLabel,
         unavailableTagLabel,
         videoTagLabel,
-        subtleText,
-        activeRow,
-        rowHover,
         hasMore,
         isLoadingMore,
         refreshLabel,
@@ -475,7 +458,6 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         onPlayTrack: handlePlayTrack,
         onLoadMore: handleLoadMoreClick,
     }), [
-        activeRow,
         currentSongKey,
         handleLoadMoreClick,
         handlePlayTrack,
@@ -484,9 +466,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         isLoadingMore,
         localSourceLabel,
         refreshLabel,
-        rowHover,
         showTrackSourceBadges,
-        subtleText,
         tracks,
         unavailableTagLabel,
         unknownArtistLabel,
@@ -496,16 +476,22 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     return (
         <section
             data-testid="android-collection-detail"
-            className={`android-detail-pane flex h-full min-h-0 flex-col overflow-hidden ${isSplitPane ? 'border-l' : ''} ${surfaceBg}`}
-            style={!isSplitPane ? { paddingTop: 'var(--folia-safe-top)' } : undefined}
+            className={`android-detail relative flex h-full min-h-0 flex-col overflow-hidden${isSplitPane ? ' is-split' : ''}`}
+            style={{
+                paddingTop: isSplitPane ? undefined : 'var(--folia-safe-top)',
+                ...(ambientTint ? { '--android-detail-tint': ambientTint } as React.CSSProperties : null),
+            }}
         >
-            {/* Header bar */}
-            <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2.5">
+            {ambientTint && <div className="android-detail-ambient" aria-hidden="true" />}
+
+            {/* 抬头一行：返回 + 刷新，都是无框按钮 */}
+            <div className="relative flex shrink-0 items-center justify-between gap-2 px-4 py-2">
                 <button
                     type="button"
                     onClick={onClose}
+                    data-testid="android-collection-detail-back"
                     aria-label={t('android.actions.backToLibrary')}
-                    className="android-touch-target inline-flex items-center gap-1.5 rounded-full px-3 text-sm font-medium opacity-85 transition-opacity hover:opacity-100"
+                    className="android-chrome-button"
                 >
                     <ArrowLeft size={20} />
                     {!isSplitPane && <span>{t('android.actions.backToLibrary')}</span>}
@@ -514,41 +500,45 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                     type="button"
                     onClick={() => { void loadInitial(); }}
                     aria-label={refreshLabel}
-                    className="android-touch-target flex items-center justify-center rounded-full opacity-75 transition-opacity hover:opacity-100"
+                    className="android-chrome-button is-icon"
                 >
                     <RefreshCw size={19} className={isLoading ? 'animate-spin' : ''} />
                 </button>
             </div>
 
-            {/* Hero & track list scroll area */}
+            {/* 抬头 + 曲目列表 */}
             {isLoading || hasError || tracks.length === 0 ? (
-                <div className="android-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-36">
+                <div className="android-scroll relative min-h-0 flex-1 overflow-y-auto px-4 pb-36">
                     {heroNode}
-                    {isLoading ? (
-                        <div className={`flex flex-col items-center justify-center gap-3 py-16 text-sm ${subtleText}`}>
-                            <Loader2 size={24} className="animate-spin" />
-                            <span>{t('android.meta.loadingTracks')}</span>
-                        </div>
-                    ) : hasError ? (
-                        <div className={`flex flex-col items-center justify-center gap-3 py-16 text-center text-sm ${subtleText}`}>
-                            <span>{t('android.meta.loadFailed')}</span>
-                            <button
-                                type="button"
-                                onClick={() => { void loadInitial(); }}
-                                className="android-touch-target rounded-full bg-white/10 px-5 text-sm font-medium text-current"
-                            >
-                                {t('android.actions.retry')}
-                            </button>
-                        </div>
-                    ) : (
-                        <div className={`flex flex-col items-center justify-center gap-2 py-16 text-sm ${subtleText}`}>
-                            <Music2 size={24} className="opacity-45" />
-                            <span>{t('android.empty.tracks')}</span>
-                        </div>
-                    )}
+                    <div className="android-notice android-body-text">
+                        {isLoading ? (
+                            <div className="flex items-center gap-3">
+                                <Loader2 size={20} className="animate-spin" />
+                                <span>{t('android.meta.loadingTracks')}</span>
+                            </div>
+                        ) : hasError ? (
+                            <>
+                                <div className="android-notice-title">{t('android.meta.loadFailed')}</div>
+                                <div className="android-notice-actions">
+                                    <button
+                                        type="button"
+                                        onClick={() => { void loadInitial(); }}
+                                        className="android-chrome-button is-primary"
+                                    >
+                                        {t('android.actions.retry')}
+                                    </button>
+                                </div>
+                            </>
+                        ) : (
+                            <div className="flex items-center gap-3">
+                                <Music2 size={20} />
+                                <span>{t('android.empty.tracks')}</span>
+                            </div>
+                        )}
+                    </div>
                 </div>
             ) : (
-                <div className="min-h-0 flex-1 overflow-hidden">
+                <div className="relative min-h-0 flex-1 overflow-hidden">
                     <List
                         className="android-scroll"
                         rowCount={tracks.length + 2}
@@ -557,7 +547,6 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                         rowProps={rowProps}
                         overscanCount={6}
                         defaultHeight={680}
-                        onResize={handleListResize}
                         style={{ height: '100%', width: '100%' }}
                     />
                 </div>

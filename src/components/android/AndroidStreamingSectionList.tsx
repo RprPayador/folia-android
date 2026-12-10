@@ -16,20 +16,14 @@ import {
 import type { OnlineProviderId, ProviderCollection } from '../../types/onlineMusic';
 import { omni } from '../../services/onlineMusic/omni';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
+import { AndroidGalleryCard } from './AndroidGalleryCard';
 import type { AndroidStreamingMultiSourceLayout } from './androidUiStore';
 import type { StreamingCardItem, StreamingSectionBlock } from './useAndroidStreamingFeeds';
 
 // Multi-source Streaming section renderer supporting Scheme 1 (docked accordion), Scheme 3 (horizontal preview rows + full-grid drill-down), and auto-pagination.
+// 画法与 Bravais 海报视图同源：颜色全取自 .android-touch-home 的主题变量，卡片是画廊卡片（AndroidGalleryCard），
+// 手风琴停靠栏 / 横滑预览的标题区只有发丝线与排版，没有圆角盒子。
 
-export interface AndroidSectionThemeTokens {
-    isDaylight: boolean;
-    cardTheme: string;
-    activeCardTheme: string;
-    primaryBtnTheme: string;
-    subtleText: string;
-}
-
-const CARD_COVER_PX = 256;
 const CAROUSEL_PREVIEW_LIMIT = 24;
 
 const resolveTypeBadgeLabel = (
@@ -213,7 +207,6 @@ interface StreamingCardProps {
     item: StreamingCardItem;
     isSelected: boolean;
     showSourceBadge: boolean;
-    theme: AndroidSectionThemeTokens;
     onSelect: (collection: ProviderCollection) => void;
     className?: string;
 }
@@ -222,95 +215,41 @@ const AndroidStreamingCard = React.memo(function AndroidStreamingCard({
     item,
     isSelected,
     showSourceBadge,
-    theme,
     onSelect,
     className = '',
 }: StreamingCardProps) {
     const { t } = useTranslation();
     const { collection, providerLabel, providerMark, subtitle, groupTag } = item;
-    const coverSrc = collection.coverUrl ? getSizedCoverUrl(collection.coverUrl, CARD_COVER_PX) : '';
     const tracksCountLabel = collection.trackCount !== undefined && collection.trackCount > 0
         ? t('android.meta.tracksCount', { count: collection.trackCount })
-        : null;
+        : '';
     const typeLabel = resolveTypeBadgeLabel(groupTag, t);
     const artistLine = collection.artists?.map(artist => artist.name).filter(Boolean).join(', ') || '';
     const secondaryLine = subtitle && subtitle !== artistLine ? subtitle : artistLine;
+    // 眉题：来源在前、类型在后（都是短词）；同一分区里来源已经写在标题上时，眉题只留类型。
+    const eyebrowLabel = [showSourceBadge ? providerLabel : '', typeLabel ?? ''].filter(Boolean).join(' · ');
 
     return (
-        <button
-            type="button"
-            onClick={() => onSelect(collection)}
-            data-testid="android-collection-card"
-            data-source-id={item.providerId}
-            data-collection-group={groupTag ?? 'album'}
-            className={`android-card-item group flex flex-col overflow-hidden rounded-2xl border p-2.5 text-left transition-transform duration-120 active:scale-[0.97] ${
-                isSelected ? theme.activeCardTheme : theme.cardTheme
-            } ${className}`}
-        >
-            <div className="relative aspect-square w-full shrink-0 overflow-hidden rounded-xl bg-white/5">
-                {coverSrc ? (
-                    <img
-                        src={coverSrc}
-                        alt={collection.name}
-                        loading="lazy"
-                        decoding="async"
-                        className="android-card-cover h-full w-full object-cover"
-                    />
-                ) : (
-                    <div className="flex h-full w-full items-center justify-center opacity-30">
-                        <Disc3 size={34} />
-                    </div>
-                )}
-
-                {showSourceBadge && (
-                    <span
-                        data-testid="android-card-source-badge"
-                        className="absolute left-2 top-2 inline-flex max-w-[82%] items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white"
-                    >
-                        <span
-                            className="inline-block h-2 w-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: providerMark.color }}
-                            aria-hidden="true"
-                        />
-                        <span className="truncate">{providerLabel}</span>
-                    </span>
-                )}
-
-                <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-1.5">
-                    {typeLabel ? (
-                        <span className="rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white">
-                            {typeLabel}
-                        </span>
-                    ) : <span />}
-                    {tracksCountLabel && (
-                        <span className="rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white">
-                            {tracksCountLabel}
-                        </span>
-                    )}
-                </div>
-            </div>
-
-            <div className="mt-2.5 line-clamp-2 text-sm font-semibold leading-snug sm:text-[15px]">
-                {collection.name}
-            </div>
-            {artistLine && secondaryLine !== artistLine && (
-                <div className={`mt-0.5 truncate text-xs font-medium ${theme.subtleText}`}>
-                    {artistLine}
-                </div>
-            )}
-            {secondaryLine && (
-                <div className={`mt-1 line-clamp-2 text-xs leading-snug ${theme.subtleText}`}>
-                    {secondaryLine}
-                </div>
-            )}
-        </button>
+        <AndroidGalleryCard
+            testId="android-collection-card"
+            className={className}
+            title={collection.name}
+            {...(collection.coverUrl ? { coverUrl: collection.coverUrl } : {})}
+            eyebrowColor={showSourceBadge ? providerMark.color : undefined}
+            {...(eyebrowLabel ? { eyebrowLabel } : {})}
+            {...(tracksCountLabel ? { countLabel: tracksCountLabel } : {})}
+            {...(secondaryLine ? { subtitle: secondaryLine } : {})}
+            isSelected={isSelected}
+            fallbackIcon={<Disc3 size={34} />}
+            dataAttributes={{ 'data-source-id': item.providerId, 'data-collection-group': groupTag ?? 'album' }}
+            onSelect={() => onSelect(collection)}
+        />
     );
 });
 
 interface SectionPaginationFooterProps {
     section: StreamingSectionBlock;
     scrollRootRef: React.RefObject<HTMLDivElement | null>;
-    theme: AndroidSectionThemeTokens;
     onLoadMoreSection: (section: StreamingSectionBlock) => void;
 }
 
@@ -318,7 +257,6 @@ interface SectionPaginationFooterProps {
 const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
     section,
     scrollRootRef,
-    theme,
     onLoadMoreSection,
 }) => {
     const { t } = useTranslation();
@@ -354,7 +292,7 @@ const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
         : t('android.streaming.loadMore');
 
     return (
-        <div className="flex flex-col items-center pt-4 pb-1">
+        <div className="flex flex-col items-center pt-5 pb-1">
             <div ref={sentinelRef} aria-hidden="true" className="h-1 w-full" />
             <button
                 type="button"
@@ -362,7 +300,7 @@ const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
                 data-section-id={section.id}
                 disabled={section.isLoadingMore}
                 onClick={() => onLoadMoreSection(section)}
-                className={`android-touch-target inline-flex items-center gap-2 rounded-full border px-5 text-xs font-semibold tabular-nums transition-transform active:scale-95 disabled:opacity-60 sm:text-sm ${theme.cardTheme}`}
+                className="android-chrome-button tabular-nums"
             >
                 {section.isLoadingMore && <Loader2 size={15} className="animate-spin" />}
                 <span>{buttonLabel}</span>
@@ -375,7 +313,6 @@ interface StreamingProviderBadgeProps {
     providerId: OnlineProviderId;
     providerMark: StreamingSectionBlock['providerMark'];
     avatarUrl?: string;
-    isDaylight: boolean;
     size?: 'sm' | 'md';
 }
 
@@ -384,37 +321,22 @@ const StreamingProviderBadge: React.FC<StreamingProviderBadgeProps> = ({
     providerId,
     providerMark,
     avatarUrl,
-    isDaylight,
     size = 'md',
 }) => {
     const [failedSrc, setFailedSrc] = useState<string | null>(null);
     const resolvedSrc = resolveStreamingProviderAvatarSrc(avatarUrl);
     const showAvatar = Boolean(resolvedSrc) && failedSrc !== resolvedSrc;
-    const isSmall = size === 'sm';
 
     if (showAvatar) {
         return (
             <span
                 data-testid={`android-header-avatar-${providerId}`}
                 data-avatar-kind="image"
-                className={`relative flex shrink-0 ${isSmall ? 'h-5 w-5' : 'h-[26px] w-[26px]'}`}
+                className={`android-provider-badge${size === 'sm' ? ' is-small' : ''}`}
                 aria-hidden="true"
             >
-                <img
-                    src={resolvedSrc}
-                    alt=""
-                    decoding="async"
-                    onError={() => setFailedSrc(resolvedSrc)}
-                    className={`h-full w-full rounded-full object-cover ${
-                        isDaylight ? 'ring-1 ring-black/10' : 'ring-1 ring-white/15'
-                    }`}
-                />
-                <span
-                    className={`absolute -bottom-0.5 -right-0.5 rounded-full ring-[1.5px] ${
-                        isSmall ? 'h-2 w-2' : 'h-2.5 w-2.5'
-                    } ${isDaylight ? 'ring-white' : 'ring-[#141418]'}`}
-                    style={{ backgroundColor: providerMark.color }}
-                />
+                <img src={resolvedSrc} alt="" decoding="async" onError={() => setFailedSrc(resolvedSrc)} />
+                <i className="android-provider-dot" style={{ backgroundColor: providerMark.color }} />
             </span>
         );
     }
@@ -423,9 +345,7 @@ const StreamingProviderBadge: React.FC<StreamingProviderBadgeProps> = ({
         <span
             data-testid={`android-header-avatar-${providerId}`}
             data-avatar-kind="fallback"
-            className={`flex shrink-0 items-center justify-center font-bold text-white ${
-                isSmall ? 'h-5 w-5 rounded-[6px] text-[11px]' : 'h-6 w-6 rounded-[7px] text-xs'
-            }`}
+            className={`android-provider-badge is-letter${size === 'sm' ? ' is-small' : ''}`}
             style={{ backgroundColor: providerMark.color }}
             aria-hidden="true"
         >
@@ -437,27 +357,16 @@ const StreamingProviderBadge: React.FC<StreamingProviderBadgeProps> = ({
 interface AccordionHeaderBarProps {
     group: StreamingProviderAccordionGroup;
     expanded: boolean;
-    theme: AndroidSectionThemeTokens;
     onToggle: (providerId: OnlineProviderId) => void;
 }
 
+/** 平台级停靠栏：头像 + 平台名 + 大号数量 + 展开记号；展开的那一条是 8% 的柔和色块，其余只有发丝线。 */
 const AccordionHeaderBar: React.FC<AccordionHeaderBarProps> = ({
     group,
     expanded,
-    theme,
     onToggle,
 }) => {
     const heading = formatProviderAccordionHeading(group);
-    const barTheme = theme.isDaylight
-        ? (expanded
-            ? 'border-black/14 bg-white text-zinc-950 shadow-xs'
-            : 'border-black/8 bg-white/90 text-zinc-800 active:bg-zinc-100')
-        : (expanded
-            ? 'border-white/[0.12] bg-[#18181d] text-white'
-            : 'border-white/[0.08] bg-[#141418]/96 text-[#e4e4e7] active:bg-white/[0.09]');
-    const badgeTheme = theme.isDaylight
-        ? 'bg-black/[0.06] text-zinc-600'
-        : 'bg-white/[0.09] text-zinc-300';
 
     return (
         <button
@@ -468,27 +377,19 @@ const AccordionHeaderBar: React.FC<AccordionHeaderBarProps> = ({
             data-expanded={expanded ? 'true' : 'false'}
             aria-expanded={expanded}
             onClick={() => onToggle(group.providerId)}
-            className={`flex min-h-[44px] w-full shrink-0 items-center justify-between gap-2.5 rounded-[14px] border px-3.5 py-2 text-left transition-colors ${barTheme}`}
+            className={`android-accordion-bar${expanded ? ' is-expanded' : ''}`}
         >
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <StreamingProviderBadge
-                    providerId={group.providerId}
-                    providerMark={group.providerMark}
-                    avatarUrl={group.providerAvatarUrl}
-                    isDaylight={theme.isDaylight}
-                />
-                <span className="truncate text-[14px] font-semibold tracking-tight sm:text-[15px]">
-                    {heading}
+            <StreamingProviderBadge
+                providerId={group.providerId}
+                providerMark={group.providerMark}
+                avatarUrl={group.providerAvatarUrl}
+            />
+            <span className="android-accordion-heading">{heading}</span>
+            {!group.needsSignIn && group.totalCount > 0 && (
+                <span data-testid="android-section-count" className="android-accordion-count">
+                    {group.totalCount}
                 </span>
-                {!group.needsSignIn && group.totalCount > 0 && (
-                    <span
-                        data-testid="android-section-count"
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${badgeTheme}`}
-                    >
-                        {group.totalCount}
-                    </span>
-                )}
-            </div>
+            )}
             <span className="flex shrink-0 items-center opacity-75" aria-hidden="true">
                 {expanded ? <ChevronDown size={16} /> : <ChevronLeft size={16} />}
             </span>
@@ -506,7 +407,6 @@ export interface AndroidStreamingSectionListProps {
     useLeftRail: boolean;
     showSourceBadges: boolean;
     selectedCollection: ProviderCollection | null;
-    theme: AndroidSectionThemeTokens;
     onSelectCollection: (collection: ProviderCollection) => void;
     onTriggerWebLogin: (providerId: OnlineProviderId) => void;
     onTriggerQrLogin: (providerId: OnlineProviderId, anchor?: HTMLElement | null) => void;
@@ -515,6 +415,12 @@ export interface AndroidStreamingSectionListProps {
     onLoadMoreExplore?: (providerId: OnlineProviderId, sectionId: string, cursor: string) => void;
     onLoadMoreAlbums?: (providerId: OnlineProviderId) => void;
 }
+
+/** 左右留白跟着触控曲库视图的 gutter 走（手机 16px、平板 28px）。 */
+const GUTTER_STYLE: React.CSSProperties = {
+    paddingLeft: 'var(--android-gutter)',
+    paddingRight: 'var(--android-gutter)',
+};
 
 export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListProps> = ({
     sections,
@@ -526,7 +432,6 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     useLeftRail,
     showSourceBadges,
     selectedCollection,
-    theme,
     onSelectCollection,
     onTriggerWebLogin,
     onTriggerQrLogin,
@@ -597,22 +502,20 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
         if (section.needsSignIn) {
             return (
-                <div className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-5 py-5 ${theme.cardTheme}`}>
-                    <div className="min-w-0 flex-1">
-                        <div className="text-sm font-semibold sm:text-[15px]">
-                            {t('android.streaming.sectionSignInTitle', { provider: section.providerLabel })}
-                        </div>
-                        <p className={`mt-1 text-xs leading-relaxed sm:text-sm ${theme.subtleText}`}>
-                            {t('android.streaming.sectionSignInHint', { provider: section.providerLabel })}
-                        </p>
+                <div className="android-notice">
+                    <div className="android-notice-title">
+                        {t('android.streaming.sectionSignInTitle', { provider: section.providerLabel })}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <p className="android-body-text mt-1">
+                        {t('android.streaming.sectionSignInHint', { provider: section.providerLabel })}
+                    </p>
+                    <div className="android-notice-actions">
                         {usesWebLogin ? (
                             <button
                                 type="button"
                                 data-testid={`android-signin-web-${section.providerId}`}
                                 onClick={() => onTriggerWebLogin(section.providerId)}
-                                className={`android-touch-target inline-flex items-center gap-2 rounded-2xl px-4 text-xs font-semibold sm:text-sm ${theme.primaryBtnTheme}`}
+                                className="android-chrome-button is-primary"
                             >
                                 <Globe size={16} />
                                 <span>{t('android.actions.webLogin')}</span>
@@ -622,7 +525,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                 type="button"
                                 data-testid="android-qr-login-btn"
                                 onClick={event => onTriggerQrLogin(section.providerId, event.currentTarget)}
-                                className={`android-touch-target inline-flex items-center gap-2 rounded-2xl px-4 text-xs font-semibold sm:text-sm ${theme.primaryBtnTheme}`}
+                                className="android-chrome-button is-primary"
                             >
                                 <QrCode size={16} />
                                 <span>{t('android.actions.qrLogin')}</span>
@@ -633,7 +536,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                 type="button"
                                 data-testid={`android-signin-cookie-${section.providerId}`}
                                 onClick={() => onTriggerCookieLogin(section.providerId)}
-                                className={`android-touch-target inline-flex items-center gap-2 rounded-2xl border px-4 text-xs font-semibold sm:text-sm ${theme.cardTheme}`}
+                                className="android-chrome-button"
                             >
                                 <KeyRound size={16} />
                                 <span>{t('android.actions.cookieLogin')}</span>
@@ -646,7 +549,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
         if (section.isLoading && section.items.length === 0) {
             return (
-                <div className={`flex items-center gap-2.5 rounded-2xl border px-5 py-8 text-sm ${theme.cardTheme} ${theme.subtleText}`}>
+                <div className="android-notice android-body-text flex items-center gap-2.5">
                     <Loader2 size={18} className="animate-spin" />
                     <span>{t('android.meta.loadingTracks')}</span>
                 </div>
@@ -655,12 +558,12 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
         if (section.error && section.items.length === 0) {
             return (
-                <div className={`flex items-center justify-between gap-3 rounded-2xl border px-5 py-5 text-sm ${theme.cardTheme} ${theme.subtleText}`}>
+                <div className="android-notice android-body-text flex items-center justify-between gap-3">
                     <span>{t('android.meta.loadFailed')}</span>
                     <button
                         type="button"
                         onClick={onRefresh}
-                        className={`android-touch-target inline-flex items-center gap-1.5 rounded-full border px-4 text-xs font-medium ${theme.cardTheme}`}
+                        className="android-chrome-button"
                     >
                         <RefreshCw size={14} />
                         <span>{t('android.actions.retry')}</span>
@@ -671,7 +574,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
         if (section.items.length === 0) {
             return (
-                <div className={`rounded-2xl border px-5 py-6 text-sm ${theme.cardTheme} ${theme.subtleText}`}>
+                <div className="android-notice android-body-text">
                     {t('android.streaming.sectionEmpty', { provider: section.providerLabel })}
                 </div>
             );
@@ -680,7 +583,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         return (
             <>
                 <div
-                    className="grid gap-3.5 sm:gap-4"
+                    className="android-gallery-grid"
                     style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
                 >
                     {section.items.map((item, idx) => {
@@ -694,7 +597,6 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                 item={item}
                                 isSelected={isSelected}
                                 showSourceBadge={showSourceBadges}
-                                theme={theme}
                                 onSelect={onSelectCollection}
                             />
                         );
@@ -703,7 +605,6 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 <SectionPaginationFooter
                     section={section}
                     scrollRootRef={scrollRootRef}
-                    theme={theme}
                     onLoadMoreSection={handleLoadMoreSection}
                 />
             </>
@@ -724,26 +625,64 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 type="button"
                 data-testid={`android-section-weblogin-${section.providerId}`}
                 onClick={() => onTriggerWebLogin(section.providerId)}
-                className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-transform active:scale-95 ${theme.cardTheme}`}
+                className="android-chrome-button shrink-0"
             >
-                <Globe size={13} />
+                <Globe size={14} />
                 <span>{t('android.streaming.signInForFeed')}</span>
             </button>
         ) : (
             <button
                 type="button"
                 onClick={event => onTriggerQrLogin(section.providerId, event.currentTarget)}
-                className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-transform active:scale-95 ${theme.cardTheme}`}
+                className="android-chrome-button shrink-0"
             >
-                <LogIn size={13} />
+                <LogIn size={14} />
                 <span>{t('android.actions.signInRequired')}</span>
             </button>
         );
     };
 
+    /** 分区标题行：平台头像 + 标题 + 数量；右边是「全部 N ›」或登录入口。 */
+    const renderSectionHead = (section: StreamingSectionBlock, options: { viewAll?: boolean } = {}) => {
+        const displayCount = resolveSectionDisplayCount(section);
+        return (
+            <div className="android-section-head">
+                <div className="flex min-w-0 items-center gap-2.5">
+                    <StreamingProviderBadge
+                        providerId={section.providerId}
+                        providerMark={section.providerMark}
+                        avatarUrl={section.providerAvatarUrl}
+                    />
+                    <h2 className="android-section-title">
+                        {formatStreamingSectionHeading(section.providerLabel, section.title)}
+                    </h2>
+                    {!section.needsSignIn && displayCount > 0 && (
+                        <span data-testid="android-section-count" className="android-section-count">
+                            {displayCount}
+                        </span>
+                    )}
+                </div>
+                {options.viewAll
+                    ? (displayCount > 0 || section.items.length > 0) && (
+                        <button
+                            type="button"
+                            data-testid="android-carousel-all-btn"
+                            data-section-id={section.id}
+                            onClick={() => onExpandedCarouselSectionChange(section.id)}
+                            className="android-view-all"
+                        >
+                            <span>{t('android.streaming.viewAllCount', { count: displayCount })}</span>
+                            <ChevronRight size={14} />
+                        </button>
+                    )
+                    : renderOptionalFeedSignInButton(section)}
+            </div>
+        );
+    };
+
     if (sections.length === 0) {
         return (
-            <div className={`flex flex-1 flex-col items-center justify-center gap-3 px-6 py-20 text-center text-sm ${theme.subtleText}`}>
+            <div className="android-body-text flex flex-1 flex-col items-center justify-center gap-3 px-6 py-20 text-center">
                 <span>{t('android.streaming.noSourceSelected')}</span>
             </div>
         );
@@ -758,44 +697,20 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     // Single-section fast path: render full grid directly without redundant accordion bars or "All ›" detour.
     if (sections.length === 1) {
         const onlySection = sections[0];
-        const displayCount = resolveSectionDisplayCount(onlySection);
         return (
             <div
                 ref={singleScrollRef}
                 data-testid="android-streaming-sections"
                 data-layout-mode="single"
-                className="android-scroll flex-1 overflow-y-auto px-4 pt-1 sm:px-7"
-                style={{ paddingBottom: scrollBottomPadding }}
+                className="android-scroll flex-1 overflow-y-auto pt-1"
+                style={{ ...GUTTER_STYLE, paddingBottom: scrollBottomPadding }}
             >
                 <section
                     data-testid={`android-source-section-${onlySection.providerId}`}
                     data-section-id={onlySection.id}
-                    className="space-y-3"
+                    className="space-y-4"
                 >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                            <StreamingProviderBadge
-                                providerId={onlySection.providerId}
-                                providerMark={onlySection.providerMark}
-                                avatarUrl={onlySection.providerAvatarUrl}
-                                isDaylight={theme.isDaylight}
-                            />
-                            <h2 className="truncate text-base font-bold tracking-tight sm:text-lg">
-                                {formatStreamingSectionHeading(onlySection.providerLabel, onlySection.title)}
-                            </h2>
-                            {!onlySection.needsSignIn && displayCount > 0 && (
-                                <span
-                                    data-testid="android-section-count"
-                                    className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums ${
-                                        theme.isDaylight ? 'bg-black/6 text-zinc-600' : 'bg-white/8 text-zinc-300'
-                                    }`}
-                                >
-                                    {displayCount}
-                                </span>
-                            )}
-                        </div>
-                        {renderOptionalFeedSignInButton(onlySection)}
-                    </div>
+                    {renderSectionHead(onlySection)}
                     {renderSectionStatusOrGrid(onlySection, singleScrollRef)}
                 </section>
             </div>
@@ -811,16 +726,14 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         const topGroups = expandedIndex >= 0 ? providerGroups.slice(0, expandedIndex + 1) : providerGroups;
         const expandedGroup = expandedIndex >= 0 ? providerGroups[expandedIndex] : null;
         const bottomGroups = expandedIndex >= 0 ? providerGroups.slice(expandedIndex + 1) : [];
-        const subBadgeTheme = theme.isDaylight
-            ? 'bg-black/[0.06] text-zinc-600'
-            : 'bg-white/[0.09] text-zinc-300';
 
         return (
             <div
                 data-testid="android-streaming-sections"
                 data-layout-mode="accordion"
-                className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-1 sm:px-7"
+                className="flex min-h-0 flex-1 flex-col overflow-hidden pt-1"
                 style={{
+                    ...GUTTER_STYLE,
                     paddingBottom: computeStreamingBottomPadding({
                         hasMiniPlayer,
                         useLeftRail,
@@ -830,14 +743,13 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             >
                 <div
                     data-testid="android-accordion-top-dock"
-                    className="flex shrink-0 flex-col gap-1.5"
+                    className="flex shrink-0 flex-col"
                 >
                     {topGroups.map(group => (
                         <AccordionHeaderBar
                             key={group.providerId}
                             group={group}
                             expanded={expandedGroup?.providerId === group.providerId}
-                            theme={theme}
                             onToggle={handleToggleAccordion}
                         />
                     ))}
@@ -849,17 +761,17 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                         data-testid="android-accordion-body"
                         data-provider-id={expandedGroup.providerId}
                         data-section-count={expandedGroup.sections.length}
-                        className="android-scroll min-h-0 flex-1 overflow-y-auto py-2.5"
+                        className="android-scroll min-h-0 flex-1 overflow-y-auto py-5"
                     >
                         {!expandedGroup.signedIn && !expandedGroup.needsSignIn && expandedGroup.sections[0] && (
-                            <div className="mb-2.5 flex justify-end">
+                            <div className="mb-3 flex justify-end">
                                 {renderOptionalFeedSignInButton(expandedGroup.sections[0])}
                             </div>
                         )}
                         {expandedGroup.sections.length === 1 ? (
                             renderSectionStatusOrGrid(expandedGroup.sections[0], accordionScrollRef)
                         ) : (
-                            <div className="space-y-5">
+                            <div className="space-y-8">
                                 {expandedGroup.sections.map(subSection => {
                                     const subCount = resolveSectionDisplayCount(subSection);
                                     return (
@@ -868,27 +780,24 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                             data-testid={`android-accordion-subsection-${subSection.id}`}
                                             data-section-id={subSection.id}
                                             data-provider-id={subSection.providerId}
-                                            className="space-y-2.5"
+                                            className="space-y-3.5"
                                         >
-                                            <div className="flex items-center justify-between gap-2">
-                                                <div className="flex min-w-0 items-center gap-2">
-                                                    <span
-                                                        className="inline-block h-3.5 w-1 shrink-0 rounded-full"
+                                            <div className="android-section-head">
+                                                <div className="flex min-w-0 items-center gap-2.5">
+                                                    <i
+                                                        className="android-gallery-dot"
                                                         style={{ backgroundColor: expandedGroup.providerMark.color }}
                                                         aria-hidden="true"
                                                     />
-                                                    <h3 className="truncate text-[13px] font-semibold tracking-tight sm:text-sm">
+                                                    <h3 className="android-section-title text-[15px]">
                                                         {formatStreamingSubSectionTitle(expandedGroup.providerLabel, subSection.title)}
                                                     </h3>
-                                                    {!subSection.needsSignIn && subCount > 0 && (
-                                                        <span
-                                                            data-testid="android-subsection-count"
-                                                            className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${subBadgeTheme}`}
-                                                        >
-                                                            {subCount}
-                                                        </span>
-                                                    )}
                                                 </div>
+                                                {!subSection.needsSignIn && subCount > 0 && (
+                                                    <span data-testid="android-subsection-count" className="android-section-count">
+                                                        {subCount}
+                                                    </span>
+                                                )}
                                             </div>
                                             {renderSectionStatusOrGrid(subSection, accordionScrollRef)}
                                         </section>
@@ -898,7 +807,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                         )}
                     </div>
                 ) : (
-                    <div className={`flex flex-1 items-center justify-center px-4 text-center text-xs sm:text-sm ${theme.subtleText}`}>
+                    <div className="android-body-text flex flex-1 items-center justify-center px-4 text-center">
                         {t('android.streaming.accordionCollapsedHint')}
                     </div>
                 )}
@@ -906,14 +815,13 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 {bottomGroups.length > 0 && (
                     <div
                         data-testid="android-accordion-bottom-dock"
-                        className="flex shrink-0 flex-col gap-1.5 pt-1.5"
+                        className="flex shrink-0 flex-col"
                     >
                         {bottomGroups.map(group => (
                             <AccordionHeaderBar
                                 key={group.providerId}
                                 group={group}
                                 expanded={false}
-                                theme={theme}
                                 onToggle={handleToggleAccordion}
                             />
                         ))}
@@ -934,38 +842,29 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             >
                 <div
                     data-testid="android-carousel-expanded-header"
-                    className={`flex shrink-0 items-center justify-between gap-2.5 border-b px-4 py-2 sm:px-7 ${
-                        theme.isDaylight ? 'border-black/8' : 'border-white/8'
-                    }`}
+                    className="flex shrink-0 items-center justify-between gap-2.5"
+                    style={{ ...GUTTER_STYLE, borderBottom: '1px solid var(--android-hairline)' }}
                 >
                     <button
                         type="button"
                         data-testid="android-carousel-back-btn"
                         onClick={() => onExpandedCarouselSectionChange(null)}
-                        className="inline-flex min-h-[38px] min-w-0 items-center gap-2 rounded-full pr-2 text-left transition-opacity active:opacity-70"
+                        className="android-chrome-button min-w-0 !justify-start !px-0"
                     >
-                        <ArrowLeft size={17} className="shrink-0" />
-                        <span className="shrink-0 text-sm font-semibold">
-                            {t('android.streaming.carouselBack')}
-                        </span>
+                        <ArrowLeft size={18} className="shrink-0" />
+                        <span className="shrink-0">{t('android.streaming.carouselBack')}</span>
                         <span className="opacity-35" aria-hidden="true">·</span>
                         <StreamingProviderBadge
                             providerId={expandedCarouselSection.providerId}
                             providerMark={expandedCarouselSection.providerMark}
                             avatarUrl={expandedCarouselSection.providerAvatarUrl}
-                            isDaylight={theme.isDaylight}
                             size="sm"
                         />
-                        <span className="truncate text-sm font-bold tracking-tight sm:text-base">
+                        <span className="truncate">
                             {formatStreamingSectionHeading(expandedCarouselSection.providerLabel, expandedCarouselSection.title)}
                         </span>
                         {displayCount > 0 && (
-                            <span
-                                data-testid="android-section-count"
-                                className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums ${
-                                    theme.isDaylight ? 'bg-black/6 text-zinc-600' : 'bg-white/10 text-zinc-300'
-                                }`}
-                            >
+                            <span data-testid="android-section-count" className="android-section-count">
                                 {displayCount}
                             </span>
                         )}
@@ -977,8 +876,8 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                     ref={carouselExpandedScrollRef}
                     data-testid="android-carousel-expanded-body"
                     data-section-id={expandedCarouselSection.id}
-                    className="android-scroll min-h-0 flex-1 overflow-y-auto px-4 pt-3 sm:px-7"
-                    style={{ paddingBottom: scrollBottomPadding }}
+                    className="android-scroll min-h-0 flex-1 overflow-y-auto pt-5"
+                    style={{ ...GUTTER_STYLE, paddingBottom: scrollBottomPadding }}
                 >
                     {renderSectionStatusOrGrid(expandedCarouselSection, carouselExpandedScrollRef)}
                 </div>
@@ -986,66 +885,41 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         );
     }
 
-    // Scheme 3 Overview: multi-source horizontal preview rows with "All N ›" pill buttons.
-    const viewAllPillTheme = theme.isDaylight
-        ? 'border-black/10 bg-black/[0.04] text-zinc-700 hover:bg-black/[0.08]'
-        : 'border-white/[0.11] bg-white/[0.06] text-zinc-200 hover:bg-white/[0.11]';
-
+    // Scheme 3 Overview: multi-source horizontal preview rows with "All N ›" buttons.
     return (
         <div
             data-testid="android-streaming-sections"
             data-layout-mode="carousel"
-            className="android-scroll flex-1 overflow-y-auto px-4 pt-1 sm:px-7"
-            style={{ paddingBottom: scrollBottomPadding }}
+            className="android-scroll flex-1 overflow-y-auto pt-1"
+            style={{ ...GUTTER_STYLE, paddingBottom: scrollBottomPadding }}
         >
-            <div className="space-y-6">
+            <div className="space-y-9">
                 {sections.map(section => {
-                    const displayCount = resolveSectionDisplayCount(section);
                     const previewItems = section.items.slice(0, CAROUSEL_PREVIEW_LIMIT);
-                    const showViewAll = !section.needsSignIn && (section.items.length > 0 || displayCount > 0);
+                    const showRow = !section.needsSignIn
+                        && !(section.isLoading && section.items.length === 0)
+                        && !(section.error && section.items.length === 0)
+                        && section.items.length > 0;
 
                     return (
                         <section
                             key={section.id}
                             data-testid={`android-source-section-${section.providerId}`}
                             data-section-id={section.id}
-                            className="space-y-3"
+                            className="space-y-3.5"
                         >
-                            <div className="flex items-center justify-between gap-2.5">
-                                <div className="flex min-w-0 items-center gap-2.5">
-                                    <StreamingProviderBadge
-                                        providerId={section.providerId}
-                                        providerMark={section.providerMark}
-                                        avatarUrl={section.providerAvatarUrl}
-                                        isDaylight={theme.isDaylight}
-                                    />
-                                    <h2 className="truncate text-[15px] font-bold tracking-tight sm:text-[17px]">
-                                        {formatStreamingSectionHeading(section.providerLabel, section.title)}
-                                    </h2>
-                                </div>
+                            {renderSectionHead(section, { viewAll: true })}
 
-                                <div className="flex shrink-0 items-center gap-2">
-                                    {showViewAll ? (
-                                        <button
-                                            type="button"
-                                            data-testid="android-carousel-all-btn"
-                                            data-section-id={section.id}
-                                            onClick={() => onExpandedCarouselSectionChange(section.id)}
-                                            className={`inline-flex min-h-[30px] shrink-0 items-center gap-0.5 rounded-full border px-3 py-1 text-xs font-medium tabular-nums transition-colors active:scale-95 ${viewAllPillTheme}`}
-                                        >
-                                            <span>{t('android.streaming.viewAllCount', { count: displayCount })}</span>
-                                            <ChevronRight size={13} />
-                                        </button>
-                                    ) : renderOptionalFeedSignInButton(section)}
-                                </div>
-                            </div>
-
-                            {section.needsSignIn || (section.isLoading && section.items.length === 0) || (section.error && section.items.length === 0) || section.items.length === 0 ? (
-                                renderSectionStatusOrGrid(section, singleScrollRef)
-                            ) : (
+                            {showRow ? (
                                 <div
                                     data-testid={`android-carousel-row-${section.id}`}
-                                    className="android-carousel-row -mx-4 flex gap-3 overflow-x-auto px-4 pb-1 snap-x snap-mandatory sm:-mx-7 sm:gap-3.5 sm:px-7"
+                                    className="android-carousel-row flex gap-4 pb-1 snap-x snap-mandatory"
+                                    style={{
+                                        marginLeft: 'calc(-1 * var(--android-gutter))',
+                                        marginRight: 'calc(-1 * var(--android-gutter))',
+                                        paddingLeft: 'var(--android-gutter)',
+                                        paddingRight: 'var(--android-gutter)',
+                                    }}
                                 >
                                     {previewItems.map((item, idx) => {
                                         const isSelected = selectedCollection !== null
@@ -1058,14 +932,13 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                                 item={item}
                                                 isSelected={isSelected}
                                                 showSourceBadge={showSourceBadges}
-                                                theme={theme}
                                                 onSelect={onSelectCollection}
-                                                className="w-[164px] shrink-0 snap-start sm:w-[212px] lg:w-[224px]"
+                                                className="w-[158px] shrink-0 snap-start sm:w-[204px] lg:w-[216px]"
                                             />
                                         );
                                     })}
                                 </div>
-                            )}
+                            ) : renderSectionStatusOrGrid(section, singleScrollRef)}
                         </section>
                     );
                 })}
