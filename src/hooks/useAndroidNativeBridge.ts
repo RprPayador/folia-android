@@ -54,7 +54,7 @@ const MAX_TRACKED_MEDIA_ACTION_SEQS = 64;
 export const shouldUseDarkAndroidBarIcons = ({
     currentView, backgroundColor, isDaylight,
 }: Pick<UseAndroidNativeBridgeOptions, 'currentView' | 'backgroundColor' | 'isDaylight'>): boolean => (
-    currentView === 'player' || (backgroundColor
+    currentView !== 'player' && (backgroundColor
         ? getContrastRatio('#000', backgroundColor) >= getContrastRatio('#fff', backgroundColor)
         : isDaylight)
 );

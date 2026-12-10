@@ -381,7 +381,7 @@ describe('Item 7: unified immersive mode predicate', () => {
             expect(shouldUseDarkAndroidBarIcons({ currentView, backgroundColor: '#0000ff', isDaylight: true })).toBe(false);
         }
         for (const backgroundColor of ['#000', '#fff']) {
-            expect(shouldUseDarkAndroidBarIcons({ currentView: 'player', backgroundColor, isDaylight: false })).toBe(true);
+            expect(shouldUseDarkAndroidBarIcons({ currentView: 'player', backgroundColor, isDaylight: false })).toBe(false);
         }
     });
 
