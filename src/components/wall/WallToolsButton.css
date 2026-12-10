@@ -492,3 +492,57 @@ button.lattice-tools-slider-icon[aria-pressed="true"] { color: var(--text-accent
 @media (max-width: 640px) {
     .lattice-tools { right: 16px; bottom: 16px; }
 }
+
+/* WebView 110（Chromium 110）不认识 color-mix()：描边整条失效、文字色落回继承。这里只在这样的引擎里换成
+   同明度的白/黑半透明；支持 color-mix() 的桌面端不走这一段，观感不变。 */
+@supports not (color: color-mix(in srgb, #000, #fff)) {
+    .lattice-tools-lights-toggle {
+        border: 1px solid rgba(255, 255, 255, 0.18);
+    }
+
+    .lattice-tools.is-daylight .lattice-tools-lights-toggle {
+        border-color: rgba(0, 0, 0, 0.18);
+    }
+
+    .lattice-tools-lights-toggle span {
+        color: rgba(255, 255, 255, 0.58);
+    }
+
+    .lattice-tools.is-daylight .lattice-tools-lights-toggle span {
+        color: rgba(28, 25, 23, 0.58);
+    }
+
+    .lattice-tools-help li {
+        color: rgba(255, 255, 255, 0.76);
+    }
+
+    .lattice-tools.is-daylight .lattice-tools-help li {
+        color: rgba(28, 25, 23, 0.76);
+    }
+
+    .lattice-tools-help li > kbd,
+    .lattice-tools-help-key kbd {
+        border: 1px solid rgba(255, 255, 255, 0.36);
+    }
+
+    .lattice-tools.is-daylight .lattice-tools-help li > kbd,
+    .lattice-tools.is-daylight .lattice-tools-help-key kbd {
+        border-color: rgba(28, 25, 23, 0.36);
+    }
+
+    .lattice-tools-slider input[type="range"] {
+        --wall-tools-slider-track: rgba(255, 255, 255, 0.18);
+    }
+
+    .lattice-tools.is-daylight .lattice-tools-slider input[type="range"] {
+        --wall-tools-slider-track: rgba(28, 25, 23, 0.18);
+    }
+
+    .lattice-tools-heading {
+        color: rgba(255, 255, 255, 0.52);
+    }
+
+    .lattice-tools.is-daylight .lattice-tools-heading {
+        color: rgba(28, 25, 23, 0.52);
+    }
+}

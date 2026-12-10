@@ -24,6 +24,7 @@
 }
 
 .android-carousel-row {
+    overflow-x: auto;
     scrollbar-width: none;
     -ms-overflow-style: none;
     -webkit-overflow-scrolling: touch;
@@ -48,7 +49,7 @@
 }
 
 .android-rail-item:active {
-    background: color-mix(in srgb, currentColor 8%, transparent);
+    background: var(--android-fill-soft, rgba(128, 128, 128, 0.12));
 }
 
 /* Unlayered taller hit targets for the bottom rail AI & Settings entries so `.android-touch-target`
@@ -74,7 +75,7 @@
 
 /* 手机竖屏底部导航：选中项只有顶上一道线 + 高亮文字。 */
 .android-bottom-nav-item:active {
-    background: color-mix(in srgb, currentColor 8%, transparent);
+    background: var(--android-fill-soft, rgba(128, 128, 128, 0.12));
 }
 
 @media (hover: hover) {
@@ -107,6 +108,7 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
     transition: left 420ms cubic-bezier(0.22, 1, 0.36, 1), width 420ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
+.android-detail,
 .android-detail-pane,
 .android-list-row,
 .android-card-item {
@@ -217,18 +219,20 @@ html[data-android-app='true'] .lattice-poster-tint {
     z-index: auto;
 }
 
-html[data-android-app='true'] .lattice-root.has-poster-tint:not(.is-lights-out) .lattice-poster:not(.is-current):not(.is-focused):not(.is-expanded):not(.is-linked):not(.is-selected) .lattice-poster-tint {
-    opacity: 1;
-    background: linear-gradient(
-        145deg,
-        color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 78%, var(--text-accent, #fd5c47)) calc(var(--lattice-poster-tint-effective-opacity) * 100%), transparent),
-        color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 84%, var(--text-secondary, #6a48ff)) calc(var(--lattice-poster-tint-effective-opacity) * 100%), transparent)
-    );
-}
+@supports (color: color-mix(in srgb, #000, #fff)) {
+    html[data-android-app='true'] .lattice-root.has-poster-tint:not(.is-lights-out) .lattice-poster:not(.is-current):not(.is-focused):not(.is-expanded):not(.is-linked):not(.is-selected) .lattice-poster-tint {
+        opacity: 1;
+        background: linear-gradient(
+            145deg,
+            color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 78%, var(--text-accent, #fd5c47)) calc(var(--lattice-poster-tint-effective-opacity) * 100%), transparent),
+            color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 84%, var(--text-secondary, #6a48ff)) calc(var(--lattice-poster-tint-effective-opacity) * 100%), transparent)
+        );
+    }
 
-html[data-android-app='true'] .lattice-root.has-poster-tint.uses-custom-poster-tint:not(.is-lights-out) .lattice-poster:not(.is-current):not(.is-focused):not(.is-expanded):not(.is-linked):not(.is-selected) .lattice-poster-tint {
-    opacity: 1;
-    background: color-mix(in srgb, var(--lattice-poster-tint-color) calc(var(--lattice-poster-tint-effective-opacity) * 100%), transparent);
+    html[data-android-app='true'] .lattice-root.has-poster-tint.uses-custom-poster-tint:not(.is-lights-out) .lattice-poster:not(.is-current):not(.is-focused):not(.is-expanded):not(.is-linked):not(.is-selected) .lattice-poster-tint {
+        opacity: 1;
+        background: color-mix(in srgb, var(--lattice-poster-tint-color) calc(var(--lattice-poster-tint-effective-opacity) * 100%), transparent);
+    }
 }
 
 html[data-android-app='true'] .lattice-root.has-poster-tint .lattice-poster:is(.is-current, .is-focused, .is-expanded, .is-linked, .is-selected) .lattice-poster-tint {
@@ -496,6 +500,7 @@ html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .l
 html[data-android-app='true'] .lattice-root .lattice-chrome button {
     border: 0;
     border-radius: 999px !important;
+    background: rgba(255, 255, 255, 0.14);
     background: color-mix(in srgb, currentColor 12%, transparent);
     transition: background-color 140ms ease, transform 140ms ease;
 }
@@ -505,6 +510,7 @@ html[data-android-app='true'] .lattice-root .lattice-chrome button:active {
 }
 
 html[data-android-app='true'] .lattice-root .lattice-chrome button.is-active {
+    background: rgba(255, 255, 255, 0.28);
     background: color-mix(in srgb, currentColor 26%, transparent);
 }
 
@@ -752,6 +758,7 @@ html[data-android-app='true'] .bravais-seam-home-row button.bravais-seam-section
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-home-tab:active,
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-section:active,
 html[data-android-app='true'] .bravais-seam-home-row .bravais-seam-home-tab:active {
+    background: rgba(128, 128, 128, 0.12);
     background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
@@ -928,6 +935,17 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     }
 }
 
+@supports not (color: color-mix(in srgb, #000, #fff)) {
+    html[data-android-app='true'] .st-window [role='combobox'] {
+        background-color: var(--st-fill, rgba(128, 128, 128, 0.12));
+        color: var(--st-t1, var(--text-primary));
+    }
+
+    html[data-android-app='true'] .st-window [role='combobox'][aria-expanded='true'] {
+        background-color: var(--st-fill2, rgba(128, 128, 128, 0.18));
+    }
+}
+
 @media (hover: none) {
     html[data-android-app='true'] .st-window button:hover {
         filter: none;
@@ -943,3 +961,1035 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     }
 }
 
+
+/* ---------- 触控曲库视图：与 Bravais 海报视图同源的主题变量与画廊组件 ----------
+   颜色不写死：底色、正文、强调都取 AppShell 注入的 --bg-color / --text-primary / --text-accent，
+   纸色、55% 次级墨色、7% 发丝线、无描边投影按 bravais.css 的 color-mix 推导方式现算，
+   所以深色、日光、自定义与 AI 主题下都与海报视图、播放舞台是同一套颜色。
+   这些规则都不在 @layer 里：未分层的规则才压得过 Tailwind 工具类，同一元素上不要再写同属性的工具类。
+   海报视图自己的文件（src/library/suites/bravais/）这里一行都不改。 */
+
+.android-touch-home {
+    --android-ink: var(--text-primary, #f7f4ee);
+    --android-ink-soft: rgba(247, 244, 238, 0.58);
+    --android-ink-faint: rgba(247, 244, 238, 0.38);
+    --android-paper: #17171a;
+    --android-hairline: rgba(247, 244, 238, 0.08);
+    --android-rule: rgba(247, 244, 238, 0.14);
+    --android-fill-cover: rgba(247, 244, 238, 0.07);
+    --android-fill-soft: rgba(247, 244, 238, 0.08);
+    --android-fill-active: rgba(247, 244, 238, 0.14);
+    --android-fill-primary: rgba(247, 244, 238, 0.16);
+    --android-fill-pressed: rgba(247, 244, 238, 0.18);
+    --android-check-border: rgba(247, 244, 238, 0.30);
+    --android-status-muted: rgba(247, 244, 238, 0.24);
+    --android-tag-border: rgba(247, 244, 238, 0.18);
+    --android-warning-border: rgba(245, 158, 11, 0.45);
+    --android-accent: var(--text-accent, var(--text-primary, #f7f4ee));
+    --android-shadow: 0 24px 64px rgb(0 0 0 / 42%);
+    --android-rail-shadow: 14px 0 44px rgb(0 0 0 / 26%);
+    --android-cover-shadow: 0 18px 40px rgb(0 0 0 / 34%);
+    --android-wall: var(--bg-color, #070707);
+    --android-gutter: 16px;
+    color: var(--android-ink);
+    background-color: var(--bg-color, #070707);
+    -webkit-tap-highlight-color: transparent;
+}
+
+.android-touch-home.is-daylight {
+    --android-ink-soft: rgba(28, 25, 23, 0.58);
+    --android-ink-faint: rgba(28, 25, 23, 0.38);
+    --android-paper: #eeece8;
+    --android-hairline: rgba(28, 25, 23, 0.08);
+    --android-rule: rgba(28, 25, 23, 0.14);
+    --android-fill-cover: rgba(28, 25, 23, 0.06);
+    --android-fill-soft: rgba(28, 25, 23, 0.08);
+    --android-fill-active: rgba(28, 25, 23, 0.14);
+    --android-fill-primary: rgba(28, 25, 23, 0.16);
+    --android-fill-pressed: rgba(28, 25, 23, 0.18);
+    --android-check-border: rgba(28, 25, 23, 0.30);
+    --android-status-muted: rgba(28, 25, 23, 0.24);
+    --android-tag-border: rgba(28, 25, 23, 0.18);
+    --android-shadow: 0 24px 64px rgb(42 35 27 / 18%);
+    --android-rail-shadow: 14px 0 44px rgb(42 35 27 / 10%);
+    --android-cover-shadow: 0 18px 40px rgb(42 35 27 / 16%);
+}
+
+@supports (color: color-mix(in srgb, #000, #fff)) {
+    .android-touch-home,
+    .android-touch-home.is-daylight {
+        --android-ink-soft: color-mix(in srgb, var(--text-primary, #f7f4ee) 55%, transparent);
+        --android-ink-faint: color-mix(in srgb, var(--text-primary, #f7f4ee) 36%, transparent);
+        --android-paper: color-mix(in srgb, var(--bg-color, #070707) 90%, var(--text-primary, #f7f4ee));
+        --android-hairline: color-mix(in srgb, var(--text-primary, #f7f4ee) 7%, transparent);
+        --android-rule: color-mix(in srgb, var(--text-primary, #f7f4ee) 12%, transparent);
+        --android-fill-cover: color-mix(in srgb, var(--android-ink) 6%, transparent);
+        --android-fill-soft: color-mix(in srgb, var(--android-ink) 8%, transparent);
+        --android-fill-active: color-mix(in srgb, var(--android-ink) 14%, transparent);
+        --android-fill-primary: color-mix(in srgb, var(--android-ink) 16%, transparent);
+        --android-fill-pressed: color-mix(in srgb, var(--android-ink) 18%, transparent);
+        --android-check-border: color-mix(in srgb, var(--android-ink) 30%, transparent);
+        --android-status-muted: color-mix(in srgb, var(--android-ink) 24%, transparent);
+        --android-tag-border: color-mix(in srgb, var(--android-ink) 18%, transparent);
+        --android-warning-border: color-mix(in srgb, #f59e0b 45%, transparent);
+        /* 墙面：与 wall.css 的 .lattice-root 同一身（两团主题光晕 + 底色）。 */
+        --android-wall:
+            radial-gradient(circle at 14% 12%, color-mix(in srgb, var(--text-accent, #fd5c47) 16%, transparent), transparent 29%),
+            radial-gradient(circle at 86% 82%, color-mix(in srgb, var(--text-secondary, #6a48ff) 20%, transparent), transparent 32%),
+            var(--bg-color, #070707);
+        background: var(--android-wall);
+    }
+}
+
+@media (min-width: 640px) {
+    .android-touch-home { --android-gutter: 28px; }
+}
+
+/* 极简无框按钮（bravais-chrome-button 的触控版）：静止时没有底也没有描边，按下去才出现 14% 的浅底。 */
+.android-chrome-button {
+    display: inline-flex;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 12px;
+    color: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: normal;
+    line-height: 1.2;
+    text-align: center;
+    text-decoration: none;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background-color 160ms ease, transform 140ms ease;
+}
+
+.android-chrome-button svg { width: 18px; height: 18px; flex: none; }
+
+.android-chrome-button:active:not(:disabled) {
+    background: var(--android-fill-active);
+    transform: scale(0.96);
+}
+
+.android-chrome-button.is-primary { background: var(--android-fill-primary); }
+.android-chrome-button:disabled { opacity: 0.35; cursor: default; }
+.android-chrome-button:focus-visible { outline: 2px solid var(--android-accent); outline-offset: 2px; }
+
+.android-touch-home .android-eyebrow {
+    color: var(--android-ink-soft);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0.12em;
+}
+
+.android-touch-home .android-body-text {
+    color: var(--android-ink-soft);
+    font-size: 13px;
+    line-height: 1.55;
+}
+
+/* ---------- 左栏（平板 / 横屏）与手机底栏：书脊的秩序，没有卡片框 ---------- */
+
+.android-rail {
+    color: var(--android-ink);
+    background: var(--android-paper);
+    box-shadow: var(--android-rail-shadow);
+}
+
+.android-rail-item {
+    position: relative;
+    display: flex;
+    width: 100%;
+    min-height: 48px;
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px 0 20px;
+    border: 0;
+    color: var(--android-ink-soft);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.25;
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: color 160ms ease;
+}
+
+.android-rail-item > svg { width: 19px; height: 19px; flex: none; }
+
+/* 选中态：前景变实 + 左缘一道竖线（与 Bravais 窄缝页签的左侧细线同一套）。 */
+.android-rail-item::before {
+    position: absolute;
+    top: 10px;
+    bottom: 10px;
+    left: 0;
+    width: 3px;
+    background: currentColor;
+    content: '';
+    opacity: 0;
+    transition: opacity 180ms ease;
+}
+
+.android-rail-item.is-active { color: var(--android-ink); font-weight: 700; }
+.android-rail-item.is-active::before { opacity: 1; }
+.android-rail-item:active { background: var(--android-fill-soft); }
+.android-rail-item:disabled { opacity: 0.35; cursor: default; }
+
+.android-rail-rule { height: 1px; margin: 12px 20px; background: var(--android-hairline); }
+
+.android-rail-count {
+    margin-left: auto;
+    color: var(--android-ink-soft);
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.android-source-row {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    gap: 4px;
+    padding: 0 4px 0 0;
+}
+
+.android-source-row.is-selected { color: var(--android-ink); }
+.android-source-row:not(.is-selected) { color: var(--android-ink-soft); }
+
+.android-source-toggle {
+    display: flex;
+    min-width: 0;
+    min-height: 44px;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 10px;
+    padding: 0 6px 0 20px;
+    border: 0;
+    color: inherit;
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.android-source-toggle:active { background: var(--android-fill-soft); }
+
+.android-source-check {
+    display: grid;
+    width: 16px;
+    height: 16px;
+    flex: none;
+    place-items: center;
+    border: 1px solid var(--android-check-border);
+    border-radius: 4px;
+    color: #fff;
+}
+
+.android-source-check svg { width: 11px; height: 11px; stroke-width: 3; }
+
+.android-source-name {
+    min-width: 0;
+    overflow: hidden;
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.android-source-status { width: 6px; height: 6px; flex: none; border-radius: 999px; }
+.android-source-status.is-signed-in { background: #34d399; }
+.android-source-status.is-signed-out { background: var(--android-status-muted); }
+
+.android-source-action {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    color: var(--android-ink-soft);
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.android-source-action svg { width: 15px; height: 15px; }
+.android-source-action:active { color: var(--android-ink); background: var(--android-fill-active); }
+
+.android-bottom-nav {
+    color: var(--android-ink);
+    background: var(--android-paper);
+    box-shadow: 0 -14px 44px rgb(0 0 0 / 22%);
+}
+
+.android-bottom-nav-item {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    min-height: 44px;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 3px 2px;
+    border: 0;
+    color: var(--android-ink-soft);
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1.2;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.android-bottom-nav-item > svg { width: 18px; height: 18px; flex: none; }
+
+.android-bottom-nav-item::before {
+    position: absolute;
+    top: 0;
+    right: 28%;
+    left: 28%;
+    height: 2px;
+    background: currentColor;
+    content: '';
+    opacity: 0;
+    transition: opacity 180ms ease;
+}
+
+.android-bottom-nav-item.is-active { color: var(--android-ink); font-weight: 700; }
+.android-bottom-nav-item.is-active::before { opacity: 1; }
+.android-bottom-nav-item:active { background: var(--android-fill-soft); }
+
+/* ---------- 顶栏、三级视图切换、弹层 ---------- */
+
+.android-home-title {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font-size: 21px;
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: 0.02em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 顶栏：标题组靠左、操作键组靠右，都不收缩（标题因此永远不会被截断）；三级视图切换夹在中间，
+   在标题与操作键之间的空当里居中。放不下时由组件按实测宽度给顶栏加 .is-stacked：标题与操作键留在
+   第一行两端，三级视图切换整块换到第二行居中。不按视口宽度写死断点——语言文案长短会改变宽度。 */
+.android-home-header {
+    display: flex;
+    align-items: center;
+    gap: 0 8px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+}
+
+/* 手机竖屏没有三级切换器：顶栏收紧成一条轻薄的栏，不占掉首屏卡片的高度。 */
+.android-home-header:not(.has-subtabs) {
+    padding-top: 4px;
+    padding-bottom: 4px;
+}
+
+.android-home-title-group { display: flex; min-width: 0; flex: none; align-items: center; gap: 8px; }
+
+/* 没有切换器的顶栏（手机竖屏）：标题组可以收缩，触发器文案太长时省略而不是把页面撑宽。 */
+.android-home-header:not(.has-subtabs) .android-home-title-group { flex: 0 1 auto; }
+
+.android-home-actions { display: flex; flex: none; align-items: center; gap: 2px; }
+
+.android-home-subtabs { display: flex; min-width: 0; flex: 1 1 0; align-items: center; justify-content: center; }
+
+/* 切换器自身不收缩：放不下时它整块溢出，组件量到的就是它的自然宽度。 */
+.android-home-subtabs .android-subtabs { flex: none; }
+
+/* 换行态：标题与操作键留在第一行两端，切换器独占第二行。DOM 顺序是「标题 → 切换器 → 操作键」，
+   切换器占满一行后排在它后面的操作键会被挤到第三行，所以这里用 order 把操作键提到切换器前面
+   （只影响换行态的视觉顺序；一行态不加 order，仍是居中夹在中间）。
+   切换器自己可能比这一行还宽（文案长的语言在窄的折叠屏上），所以这一行可以自己横向滑，
+   不许把两侧裁掉导致最边上那颗点不到。 */
+.android-home-header.is-stacked { flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; }
+
+.android-home-header.is-stacked .android-home-actions { order: 2; }
+
+.android-home-header.is-stacked .android-home-subtabs {
+    order: 3;
+    flex: 0 0 100%;
+    min-width: 0;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+}
+
+.android-home-header.is-stacked .android-home-subtabs::-webkit-scrollbar { display: none; }
+
+/* 有富余时居中，比这一行宽时贴左（自动外边距在放不下时按 0 处理），保证最左边那颗滚得到。 */
+.android-home-header.is-stacked .android-home-subtabs .android-subtabs { margin: 0 auto; }
+
+.android-mobile-subtabs-strip {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+}
+
+.android-mobile-subtabs-strip::-webkit-scrollbar { display: none; }
+
+.android-subtabs { display: flex; align-items: center; gap: 2px; }
+
+.android-subtabs.is-compact {
+    box-sizing: border-box;
+    width: max-content;
+    min-width: 100%;
+    justify-content: center;
+    padding: 0 var(--android-gutter);
+}
+
+.android-subtab {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 10px;
+    color: var(--android-ink-soft);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    white-space: nowrap;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: color 160ms ease, background-color 160ms ease;
+}
+
+.android-subtabs.is-compact .android-subtab {
+    min-height: 34px;
+    flex: 1 0 auto;
+    padding: 0 10px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+}
+
+.android-subtab svg { width: 14px; height: 14px; flex: none; }
+.android-subtab.is-active { color: var(--android-ink); background: var(--android-fill-active); }
+.android-subtab:active { background: var(--android-fill-pressed); }
+
+.android-sheet-backdrop { background: rgb(0 0 0 / 45%); }
+
+.android-sheet {
+    color: var(--android-ink);
+    background: var(--android-paper);
+    border-radius: 14px;
+    box-shadow: var(--android-shadow);
+}
+
+.android-sheet-row {
+    display: flex;
+    min-height: 52px;
+    align-items: center;
+    gap: 4px;
+    border-bottom: 1px solid var(--android-hairline);
+}
+
+.android-sheet-row:last-child { border-bottom: 0; }
+
+.android-sheet-row .android-source-toggle { padding-left: 4px; }
+.android-sheet-row .android-source-name { font-size: 15px; font-weight: 700; }
+.android-sheet-row .android-source-action { display: inline-flex; width: auto; align-items: center; gap: 6px; padding: 0 12px; font-size: 13px; font-weight: 700; }
+
+/* ---------- 画廊卡片：方正全出血封面，信息在封面下面 ---------- */
+
+.android-gallery-card {
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    color: inherit;
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.android-carousel-row > .android-gallery-card {
+    width: 158px;
+    flex: none;
+}
+
+@media (min-width: 640px) {
+    .android-carousel-row > .android-gallery-card {
+        width: 204px;
+    }
+}
+
+@media (min-width: 1024px) {
+    .android-carousel-row > .android-gallery-card {
+        width: 216px;
+    }
+}
+
+.android-gallery-cover {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    overflow: hidden;
+    background: var(--android-fill-cover);
+}
+
+.android-gallery-cover img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 按下去只有封面微缩一下（合成器 transform），卡片本身不动。 */
+.android-gallery-card:active .android-gallery-cover img { transform: scale(0.97); }
+
+/* 选中态：与 Lattice 正在播放的海报同一道强调色内描边。 */
+.android-gallery-card.is-selected .android-gallery-cover::after {
+    position: absolute;
+    inset: 0;
+    box-shadow: inset 0 0 0 2px var(--android-accent), inset 0 0 0 3px rgb(0 0 0 / 38%);
+    content: '';
+    pointer-events: none;
+}
+
+.android-gallery-empty {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    place-items: center;
+    color: var(--android-ink-faint);
+}
+
+.android-gallery-eyebrow {
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    align-items: center;
+    gap: 6px;
+    color: var(--android-ink-soft);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0.08em;
+    font-variant-numeric: tabular-nums;
+}
+
+.android-gallery-eyebrow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.android-gallery-dot { width: 6px; height: 6px; flex: none; border-radius: 999px; }
+
+.android-gallery-title {
+    display: -webkit-box;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.28;
+    letter-spacing: 0.005em;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.android-gallery-sub {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--android-ink-soft);
+    font-size: 12px;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.android-gallery-grid {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    gap: 22px 18px;
+}
+
+/* ---------- 分区标题、手风琴停靠栏、横滑预览 ---------- */
+
+.android-provider-badge {
+    position: relative;
+    display: grid;
+    width: 28px;
+    height: 28px;
+    flex: none;
+    place-items: center;
+    border-radius: 999px;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+.android-provider-badge.is-small { width: 22px; height: 22px; font-size: 10px; }
+.android-provider-badge img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.android-provider-badge.is-letter { border-radius: 7px; }
+
+.android-provider-badge > .android-provider-dot {
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    box-shadow: 0 0 0 1.5px var(--android-paper);
+}
+
+.android-section-head {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.android-section-title {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font-size: 17px;
+    font-weight: 800;
+    line-height: 1.25;
+    letter-spacing: 0.01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.android-section-count {
+    flex: none;
+    color: var(--android-ink-soft);
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.android-view-all {
+    display: inline-flex;
+    min-height: 44px;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    padding: 0 2px 0 12px;
+    border: 0;
+    color: var(--android-ink-soft);
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.android-view-all svg { width: 14px; height: 14px; }
+.android-view-all:active { color: var(--android-ink); }
+
+/* Feed 分区标题行右侧的动作（队列播放 / 单独刷新）：与「全部 N ›」同一行的轻按钮，不带圆角盒子。 */
+.android-feed-action {
+    display: inline-flex;
+    min-height: 40px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 8px;
+    color: var(--android-ink-soft);
+    font-size: 12.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.android-feed-action svg { width: 15px; height: 15px; flex: none; }
+.android-feed-action:active { color: var(--android-ink); background: var(--android-fill-soft); }
+.android-feed-action:disabled { opacity: 0.55; cursor: default; }
+.android-feed-action.is-icon { width: 40px; padding: 0; }
+
+.android-feed-track-list { display: flex; flex-direction: column; }
+
+.android-accordion-bar {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 4px;
+    border: 0;
+    border-bottom: 1px solid var(--android-hairline);
+    color: var(--android-ink-soft);
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: color 160ms ease, background-color 160ms ease;
+}
+
+.android-accordion-bar.is-expanded {
+    /* 展开的平台栏吸在滚动容器顶部：往下浏览这个平台的专辑/单曲时它一直可见，随时一点就能收起。
+       未展开的栏不吸顶，仍旧排在滚动流里。 */
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    color: var(--android-ink);
+    /* 完全不透明的实底（WebView 110 没有 color-mix()，不能用 8% 的浅色，否则滑上来的封面会透出来叠字）。 */
+    background: #1c1b1a;
+}
+
+/* 吸顶栏上方那道 4px 的滚动内边距也要盖住，封面才不会从栏顶的缝里露出来。 */
+.android-accordion-bar.is-expanded::before {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    height: 8px;
+    background: inherit;
+    pointer-events: none;
+}
+
+.android-touch-home.is-daylight .android-accordion-bar.is-expanded {
+    background: #e6e5e2;
+}
+
+@supports (color: color-mix(in srgb, #000, #fff)) {
+    .android-accordion-bar.is-expanded {
+        background: var(--android-paper);
+    }
+}
+
+.android-accordion-bar:not(.is-expanded):active { background: var(--android-fill-active); }
+/* 展开的那根吸顶栏按下时也保持实底，只用一点亮度变化给反馈，避免透出下面的封面。 */
+.android-accordion-bar.is-expanded:active { filter: brightness(1.07); }
+
+.android-accordion-heading {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    font-size: 14.5px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.android-accordion-count {
+    flex: none;
+    color: var(--android-ink);
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+}
+
+.android-accordion-bar > svg { width: 16px; height: 16px; flex: none; }
+
+/* 状态块（登录 / 加载 / 失败 / 空）：只有上下两道发丝线，没有圆角盒子。 */
+.android-notice {
+    padding: 22px 0;
+    border-top: 1px solid var(--android-hairline);
+    border-bottom: 1px solid var(--android-hairline);
+}
+
+.android-notice-title { font-size: 15px; font-weight: 700; line-height: 1.35; }
+.android-notice-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+
+/* 下划线输入位（与 Bravais 缝里的过滤输入位同一种）。 */
+.android-underline-input {
+    min-width: 0;
+    min-height: 44px;
+    flex: 1 1 200px;
+    padding: 0 2px;
+    border: 0;
+    border-bottom: 1px solid var(--android-rule);
+    border-radius: 0;
+    color: var(--android-ink);
+    font-size: 16px;
+    background: transparent;
+    outline: none;
+}
+
+.android-underline-input:focus { border-bottom-color: var(--android-accent); }
+.android-underline-input::placeholder { color: var(--android-ink-faint); }
+
+/* ---------- 悬浮迷你播放器：纯投影的纸，没有 1px 描边 ---------- */
+
+.android-mini-player {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px 4px 4px;
+    border: 0;
+    border-radius: 14px;
+    color: var(--android-ink);
+    background: var(--android-paper);
+    box-shadow: var(--android-shadow);
+}
+
+.android-mini-open {
+    display: flex;
+    min-width: 0;
+    min-height: 42px;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 12px;
+    padding: 0;
+    border: 0;
+    color: inherit;
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.android-mini-cover {
+    display: grid;
+    width: 38px;
+    height: 38px;
+    flex: none;
+    overflow: hidden;
+    place-items: center;
+    border-radius: 4px;
+    color: var(--android-ink-faint);
+    background: var(--android-fill-soft);
+}
+
+.android-mini-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.android-mini-title { overflow: hidden; font-size: 14px; font-weight: 700; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.android-mini-artist { overflow: hidden; color: var(--android-ink-soft); font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- 专辑 / 歌单详情：大封面抬头 + 氛围底色 + 发丝线曲目列表 ---------- */
+
+.android-detail {
+    color: var(--android-ink);
+    background-color: var(--bg-color, #070707);
+}
+
+@supports (color: color-mix(in srgb, #000, #fff)) {
+    .android-detail {
+        background: var(--android-wall);
+    }
+}
+
+.android-detail.is-split { box-shadow: -14px 0 44px rgb(0 0 0 / 22%); }
+
+.android-detail-ambient {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 360px;
+    opacity: 0.30;
+    background: linear-gradient(180deg, var(--android-detail-tint, transparent), transparent);
+    pointer-events: none;
+}
+
+.android-detail-hero {
+    display: flex;
+    align-items: flex-end;
+    gap: 20px;
+    padding: 4px 0 24px;
+}
+
+.android-detail-cover {
+    display: grid;
+    width: 128px;
+    height: 128px;
+    flex: none;
+    overflow: hidden;
+    place-items: center;
+    color: var(--android-ink-faint);
+    background: var(--android-fill-soft);
+    box-shadow: var(--android-cover-shadow);
+}
+
+.android-detail-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.android-detail-title {
+    margin: 6px 0 0;
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 1.18;
+    letter-spacing: -0.005em;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.android-detail-meta { margin-top: 8px; color: var(--android-ink-soft); font-size: 13px; line-height: 1.5; }
+.android-detail-meta > p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.android-detail-facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 14px;
+    margin-top: 12px;
+    color: var(--android-ink-soft);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    font-variant-numeric: tabular-nums;
+}
+
+.android-track-row {
+    display: flex;
+    width: 100%;
+    height: 66px;
+    align-items: center;
+    gap: 12px;
+    padding: 0 4px;
+    border: 0;
+    border-bottom: 1px solid var(--android-hairline);
+    color: inherit;
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.android-track-row:active { background: var(--android-fill-soft); }
+.android-track-row.is-active { background: var(--android-fill-cover); }
+
+.android-track-index {
+    width: 26px;
+    flex: none;
+    color: var(--android-ink-soft);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+.android-track-row.is-active .android-track-index,
+.android-track-row.is-active .android-track-title { color: var(--android-accent); font-weight: 700; }
+
+.android-track-thumb {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    overflow: hidden;
+    place-items: center;
+    border-radius: 3px;
+    color: var(--android-ink-faint);
+    background: var(--android-fill-soft);
+}
+
+.android-track-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.android-track-title { overflow: hidden; font-size: 15px; font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.android-track-artist { overflow: hidden; color: var(--android-ink-soft); font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.android-track-time { flex: none; color: var(--android-ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.android-track-tag {
+    flex: none;
+    padding: 1px 6px;
+    border: 1px solid var(--android-tag-border);
+    border-radius: 4px;
+    color: var(--android-ink-soft);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.5;
+    white-space: nowrap;
+}
+
+.android-track-tag.is-warning { border-color: var(--android-warning-border); color: #f59e0b; }
+
+@media (prefers-reduced-motion: reduce) {
+    .android-touch-home :is(.android-chrome-button, .android-gallery-cover img, .android-rail-item, .android-rail-item::before, .android-subtab, .android-accordion-bar) {
+        transition: none;
+    }
+}
+
+/* 眉题右侧的数量：贴到行的右端（眉题本身靠左）。 */
+.android-gallery-eyebrow > .android-gallery-count { flex: none; margin-left: auto; }
+
+@media (hover: hover) {
+    .android-gallery-card:hover .android-gallery-cover img { transform: scale(1.03); }
+}
+
+/* ---------- 主界面里几处补完（跟着上面的变量层走） ---------- */
+
+/* 图标按钮：44px 方格、无内边距；宽屏上带文字的那颗（搜索）放开宽度。 */
+.android-chrome-button.is-icon { width: 44px; padding: 0; }
+
+@media (min-width: 640px) {
+    .android-chrome-button.is-icon.is-wide-sm { width: auto; padding: 0 12px; }
+}
+
+/* 带展开箭头的导航项：右内边距让给箭头那颗按钮。 */
+.android-rail-item.is-group { padding-right: 0; }
+
+/* 左栏里展开的音源列表：左缘一道发丝线，勾选框与导航图标对齐。 */
+.android-source-list { display: flex; flex-direction: column; margin-left: 20px; border-left: 1px solid var(--android-hairline); }
+.android-source-list .android-source-toggle { padding-left: 4px; }
+
+/* 手机顶栏里展开音源面板的标题（大号粗体，按下 / 展开时才有浅底）。 */
+.android-home-trigger {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 10px;
+    color: inherit;
+    font-size: 19px;
+    font-weight: 800;
+    letter-spacing: 0.01em;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.android-home-header:not(.has-subtabs) .android-home-trigger {
+    min-height: 38px;
+}
+
+.android-home-trigger.is-open { background: var(--android-fill-active); }
+.android-home-trigger:active { background: var(--android-fill-pressed); }

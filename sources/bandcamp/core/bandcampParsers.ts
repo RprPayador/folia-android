@@ -39,6 +39,7 @@ export interface BandcampCollectionSummary {
     fanId: string;
     username: string;
     name: string;
+    profileUrl?: string;
     avatarUrl?: string;
     itemCount: number;
     collectionCount?: number;
@@ -53,6 +54,7 @@ export interface BandcampFanItemsPage {
 }
 
 export interface BandcampFeedStoryItem {
+    featuredSong?: FoliumSourceSong;
     collection: FoliumSourceCollection;
     subtitle: string;
     storyType: 'nr' | 'np' | 'fp' | string;
@@ -281,6 +283,7 @@ export const parseTralbumData = (
         const songData: Record<string, FoliumJsonValue> = {
             pageUrl: trackPageUrl || canonicalUrl,
             albumUrl: canonicalUrl,
+            streamable: Boolean(mp3Url),
             bandUrl: bandOrigin,
             itemType,
             ...(trackNumId !== undefined ? { trackId: String(trackNumId) } : {}),
@@ -665,7 +668,8 @@ export const parseCollectionSummary = (jsonText: string): BandcampCollectionSumm
     if (parsed.error === true) return null;
     const summary = safeRecord(parsed.collection_summary ?? parsed);
     const fanId = safeNumber(summary.fan_id ?? parsed.fan_id);
-    const username = safeString(summary.username ?? parsed.username);
+    const profileMatch = /^https:\/\/bandcamp\.com\/([a-z\d_-]+)\/?$/i.exec(safeString(summary.url || parsed.url));
+    const username = safeString(summary.username || parsed.username) || profileMatch?.[1];
     if (!fanId || !username) return null;
     const name = safeString(summary.name) || username;
     const tralbumLookup = safeRecord(summary.tralbum_lookup);
@@ -678,6 +682,7 @@ export const parseCollectionSummary = (jsonText: string): BandcampCollectionSumm
     return {
         fanId: String(fanId),
         username,
+        ...(profileMatch ? { profileUrl: `https://bandcamp.com/${profileMatch[1]}` } : {}),
         name,
         ...(photoId ? { avatarUrl: bandcampPhotoUrl(photoId, 41) } : {}),
         itemCount: lookupCount,
@@ -777,25 +782,56 @@ export interface BandcampFeedSubtitleBuilder {
     featured(artist: string): string;
 }
 
+/** Indexes the album metadata carried alongside the activity records on both feed endpoints. */
+const feedTralbums = (sources: unknown[]): Map<string, Record<string, unknown>> => {
+    const lookup = new Map<string, Record<string, unknown>>();
+    for (const source of sources) {
+        for (const [key, raw] of Object.entries(safeRecord(source))) {
+            const album = safeRecord(raw);
+            if (!Array.isArray(source)) lookup.set(key, album);
+            const id = safeNumber(album.tralbum_id ?? album.item_id ?? album.id);
+            if (id !== undefined) {
+                const type = safeString(album.tralbum_type || album.item_type).toLowerCase();
+                if (type) lookup.set(`${type[0]}${id}`, album);
+                lookup.set(String(id), album);
+            }
+        }
+    }
+    return lookup;
+};
+
 const normalizeFeedStories = (
-    rawEntries: unknown[],
+    feed: Record<string, unknown>,
+    root: Record<string, unknown>,
     subtitles: BandcampFeedSubtitleBuilder,
 ): BandcampFeedStoryItem[] => {
+    const stories = safeRecord(feed.stories ?? root.stories);
+    const lists = [stories.entries, stories.story_list, feed.story_list, root.story_list];
+    const entries = lists.find(list => Array.isArray(list) && list.length);
+    if (!Array.isArray(entries)) return [];
+    const lookup = feedTralbums([root.tralbum_lookup, feed.tralbum_lookup, stories.tralbum_lookup, stories.tralbums]);
     const items: BandcampFeedStoryItem[] = [];
-    for (const raw of rawEntries) {
-        const entry = safeRecord(raw);
-        const itemUrl = normalizeBandcampUrl(safeString(entry.item_url || entry.tralbum_url));
-        const title = safeString(entry.item_title || entry.album_title);
+    for (const raw of entries) {
+        const story = safeRecord(raw);
+        const rawKey = story.tralbum_id ?? story.item_id;
+        const key = typeof rawKey === 'number' || typeof rawKey === 'string' ? String(rawKey) : '';
+        const type = safeString(story.tralbum_type || story.item_type).toLowerCase();
+        const metadata = lookup.get(safeString(story.tralbum_key)) ?? lookup.get(`${type.charAt(0) || 'a'}${key}`) ?? lookup.get(key);
+        const entry: Record<string, unknown> = { ...metadata, ...Object.fromEntries(Object.entries(story).filter(([, value]) => value != null && value !== '')) };
+        const hints = safeRecord(entry.url_hints);
+        const rawType = safeString(entry.tralbum_type || entry.item_type || hints.item_type).toLowerCase();
+        const itemType = rawType === 't' || rawType === 'track' ? 'track' : 'album';
+        const subdomain = safeString(hints.subdomain);
+        const slug = safeString(hints.slug);
+        const hintedUrl = /^[a-z0-9-]+$/i.test(subdomain) && slug ? `https://${subdomain}.bandcamp.com/${itemType}/${encodeURIComponent(slug)}` : '';
+        const itemUrl = normalizeBandcampUrl(safeString(entry.item_url || entry.tralbum_url || entry.album_url || entry.url) || hintedUrl);
+        const title = safeString(entry.item_title || entry.album_title || entry.track_title || entry.title);
         if (!itemUrl || !title) continue;
-
-        const rawType = safeString(entry.tralbum_type || entry.item_type).toLowerCase();
-        const itemType: 'album' | 'track' = rawType === 't' || rawType === 'track' ? 'track' : 'album';
-        const tralbumId = safeNumber(entry.tralbum_id ?? entry.item_id);
+        const tralbumId = safeNumber(entry.tralbum_id ?? entry.item_id ?? entry.id);
         const bandId = safeNumber(entry.band_id);
-        const artistName = safeString(entry.band_name) || extractBandSlug(itemUrl) || 'Bandcamp Artist';
-        const coverUrl = bandcampArtUrl(entry.item_art_id as string | number | undefined, 10)
-            ?? normalizeBandcampUrl(safeString(entry.item_art_url))
-            ?? undefined;
+        const artistName = safeString(entry.band_name || entry.artist_name || entry.artist) || extractBandSlug(itemUrl) || 'Bandcamp Artist';
+        const coverUrl = bandcampArtUrl((entry.item_art_id ?? entry.art_id) as string | number | undefined, 10)
+            ?? normalizeBandcampUrl(safeString(entry.item_art_url));
         const numTracks = safeNumber(entry.num_streamable_tracks ?? entry.num_tracks);
         const storyType = safeString(entry.story_type).toLowerCase() || 'nr';
         const storyDate = safeNumber(entry.story_date) ?? 0;
@@ -813,7 +849,35 @@ const normalizeFeedStories = (
         }
 
         const collectionId = buildBandcampCollectionId(itemType, tralbumId, itemUrl);
+        const track = safeRecord(entry.featured_track);
+        const trackId = safeNumber(entry.featured_track_id ?? track.track_id ?? track.id ?? (itemType === 'track' ? tralbumId : undefined));
+        const trackTitle = safeString(entry.featured_track_title || track.track_title || track.title) || (itemType === 'track' ? title : '');
+        const trackUrl = normalizeBandcampUrl(safeString(entry.featured_track_url || track.title_link || track.track_url || track.url), itemUrl);
+        const songId = trackId || trackUrl ? buildBandcampSongId(trackId, trackUrl) : '';
+        const pageUrl = trackUrl || itemUrl;
+        const seconds = safeNumber(entry.featured_track_duration ?? track.duration);
+        const durationMs = seconds !== undefined && seconds > 0 ? Math.round(seconds * 1000) : undefined;
+        const number = safeNumber(entry.featured_track_number ?? track.track_number ?? track.track_num);
+        const encodingsId = entry.featured_track_encodings_id ?? track.encodings_id;
+        const streamValue = entry.streaming_url || track.streaming_url;
+        const stream = safeString(streamValue) || safeString(safeRecord(streamValue)['mp3-128'] || safeRecord(track.file)['mp3-128']);
+        const streamUrl = /^https:\/\/(?:[\w-]+\.)*bcbits\.com\//i.test(stream) ? stream : '';
+        const artists = [makeArtistRef(artistName, bandId !== undefined ? `bc:b:${bandId}` : '')];
+        const featuredTrack: Record<string, FoliumJsonValue> | undefined = songId ? {
+            id: songId, title: trackTitle, pageUrl, albumId: collectionId, albumName: title, artistName,
+            ...(durationMs !== undefined ? { durationMs } : {}),
+            ...(number ? { trackNumber: number } : {}),
+            ...(typeof encodingsId === 'string' || typeof encodingsId === 'number' ? { encodingsId: String(encodingsId) } : {}),
+            ...(coverUrl ? { coverUrl } : {}),
+        } : undefined;
+        const featuredSong = featuredTrack && trackTitle ? {
+            id: songId, title: trackTitle, artists, album: { id: collectionId, name: title, ref: true },
+            ...(durationMs !== undefined ? { durationMs } : {}),
+            ...(coverUrl ? { coverUrl } : {}),
+            data: { pageUrl, albumUrl: itemUrl, ...(trackId ? { trackId: String(trackId) } : {}), ...(streamUrl ? { streamUrl } : {}) },
+        } : undefined;
         items.push({
+            ...(featuredSong ? { featuredSong } : {}),
             storyType,
             storyDate,
             ...(fanName ? { fanName } : {}),
@@ -825,12 +889,13 @@ const normalizeFeedStories = (
                 type: 'album',
                 name: title,
                 ...(coverUrl ? { coverUrl } : {}),
-                artists: [makeArtistRef(artistName, bandId !== undefined ? `bc:b:${bandId}` : '')],
+                artists,
                 description: subtitle,
                 ...(numTracks !== undefined && numTracks > 0 ? { trackCount: numTracks } : {}),
                 ...(storyDate > 0 ? { publishedAt: storyDate * 1000 } : {}),
                 data: {
                     feedKind: 'music_feed',
+                    ...(featuredTrack ? { featuredTrack } : {}),
                     storyType,
                     storyDate,
                     itemUrl,
@@ -870,10 +935,7 @@ export const parseMusicFeedHtml = (html: string, subtitles: BandcampFeedSubtitle
     const feedData = safeRecord(blob.feed_data);
     const stories = safeRecord(feedData.stories ?? blob.stories);
     const fanData = safeRecord(blob.fan_data);
-    const rawEntries = Array.isArray(stories.entries)
-        ? stories.entries
-        : (Array.isArray(feedData.story_list) ? feedData.story_list : []);
-    const items = normalizeFeedStories(rawEntries, subtitles);
+    const items = normalizeFeedStories(feedData, blob, subtitles);
     const oldestStoryDate = safeNumber(stories.oldest_story_date);
     const queryTimes = safeRecord(stories.query_times);
     const fanId = safeNumber(fanData.fan_id);
@@ -895,9 +957,9 @@ export const parseMusicFeedUpdates = (jsonText: string, subtitles: BandcampFeedS
     } catch {
         return { items: [], hasMore: false };
     }
-    const stories = safeRecord(parsed.stories);
-    const rawEntries = Array.isArray(stories.entries) ? stories.entries : [];
-    const items = normalizeFeedStories(rawEntries, subtitles);
+    const feedData = safeRecord(parsed.feed_data ?? parsed);
+    const stories = safeRecord(feedData.stories ?? parsed.stories);
+    const items = normalizeFeedStories(feedData, parsed, subtitles);
     const oldestStoryDate = safeNumber(stories.oldest_story_date);
     return {
         items,

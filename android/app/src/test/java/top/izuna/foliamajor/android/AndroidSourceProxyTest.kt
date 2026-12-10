@@ -13,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
+import top.izuna.foliamajor.android.netease.NeteaseBridge
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.LoginUrlAction
@@ -215,6 +216,52 @@ class AndroidSourceProxyTest {
         val forbiddenStream = proxy.fetchStreamMedia("https://evil.example.com/stream.m3u8")
         assertFalse(forbiddenStream.ok)
         assertEquals(403, forbiddenStream.status)
+    }
+
+    @Test
+    fun neteaseArtworkReturnsAnonymousCacheableCorsImagesOnly() {
+        val registry = SourceProxyRegistry()
+        val (store, _) = createStore()
+        store.saveCookie("netease", "MUSIC_U=test-session")
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertNull(request.header("Cookie"))
+            assertNull(request.header("Authorization"))
+            assertTrue(request.url.host.endsWith(".music.126.net"))
+            val type = if (request.url.encodedPath == "/html") "text/html" else "image/jpg"
+            val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .message("Artwork").header("Content-Type", type)
+                .body(byteArrayOf(1, 2, 3).toResponseBody(type.toMediaType()))
+            when (request.url.encodedPath) {
+                "/redirect" -> response.code(302).header("Location", "https://p4.music.126.net/a.jpg")
+                "/outside" -> response.code(302).header("Location", "https://unrelated.example/a.jpg")
+                else -> response.code(200)
+            }.build()
+        }.build()
+        val proxy = AndroidSourceHttpProxy(store, registry, client)
+        for (host in listOf("music.126.net", "p1.music.126.net", "p2.music.126.net", "p3.music.126.net", "p4.music.126.net")) {
+            assertTrue(registry.isCoverUrlAllowed("https://$host/a.jpg"))
+            assertFalse(registry.isMediaUrlAllowed("https://$host/a.jpg"))
+        }
+        for (url in listOf("http://p1.music.126.net/a", "https://other.126.net/a", "https://p1.music.126.net.example/a",
+            "https://fake-music.126.net/a", "https://user@p1.music.126.net/a", "https://p1.music.126.net:8443/a")) {
+            assertFalse(url, registry.isCoverUrlAllowed(url))
+        }
+        fun intercept(path: String, method: String = "GET") = FoliaBridgeWebViewClient.interceptLocalRequest(
+            host = "localhost", path = FoliaBridgeWebViewClient.LYRIC_PROXY_PATH, method = method,
+            encodedQuery = null, targetUrlParam = "https://p1.music.126.net/$path",
+            requestHeaders = mapOf("Origin" to "https://localhost", "Cookie" to "private=value"),
+            neteaseBridge = NeteaseBridge(), sourceHttpProxy = proxy,
+        )!!
+        val image = intercept("redirect")
+        assertEquals(200, image.statusCode)
+        assertEquals("https://localhost", image.headers["Access-Control-Allow-Origin"])
+        assertEquals("public, max-age=86400", image.headers["Cache-Control"])
+        assertEquals("image/jpg", image.mimeType)
+        assertTrue(image.body.contentEquals(byteArrayOf(1, 2, 3)))
+        assertEquals(405, intercept("a.jpg", "POST").statusCode)
+        assertEquals(403, intercept("outside").statusCode)
+        assertEquals(415, intercept("html").statusCode)
     }
 
     @Test

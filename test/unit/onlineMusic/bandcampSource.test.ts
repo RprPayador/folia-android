@@ -111,6 +111,11 @@ const SAMPLE_FEED_HTML = `
                     item_title: 'Glass Harbor',
                     item_url: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
                     item_art_id: 101010,
+                    featured_track_id: 66002,
+                    featured_track_title: 'Foghorn Prelude',
+                    featured_track_duration: 185,
+                    featured_track_number: 2,
+                    streaming_url: 'https://t4.bcbits.com/stream/feed/mp3-128/66002',
                     num_streamable_tracks: 8,
                 },
                 {
@@ -235,6 +240,23 @@ describe('Bandcamp HTML & JSON parsers', () => {
         expect(wishlist.hasMore).toBe(true);
         expect(wishlist.items[0].data?.collectionGroup).toBe('wishlist');
         expect(wishlist.items[0].data?.itemType).toBe('track');
+    });
+
+    it('joins story_list to tralbum metadata and resolves feed URL hints on both endpoints', () => {
+        const payload = { stories: { story_list: [{ tralbum_id: 91, item_type: 'a' }], tralbums: {
+            a91: { title: 'Glass Harbor', url_hints: { subdomain: 'midnightlabel', slug: 'glass-harbor' },
+                featured_track: { id: 42, title: 'Harbor Lights', duration: 30.25, title_link: '/track/lights' } },
+        } } };
+        const subtitles = { newRelease: (x: string) => x, fanPurchase: (x: string) => x, featured: (x: string) => x };
+        const html = `<div data-blob="${encodeAttr({ feed_data: payload })}"></div>`;
+        const page = parseMusicFeedUpdates(JSON.stringify(payload), subtitles);
+        expect(parseMusicFeedHtml(html, subtitles).items).toEqual(page.items);
+        expect(page.items[0].collection.data).toMatchObject({ tralbumId: '91',
+            itemUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor', featuredTrack: {
+                id: 'bc:t:42', durationMs: 30250, pageUrl: 'https://midnightlabel.bandcamp.com/track/lights',
+            } });
+        expect(parseCollectionSummary(JSON.stringify({ fan_id: 5, url: 'https://bandcamp.com/foliafan/' })))
+            .toMatchObject({ username: 'foliafan', profileUrl: 'https://bandcamp.com/foliafan' });
     });
 
     it('parses Music Feed HTML & updates while preserving new-release and supporter recommendation context', () => {
@@ -510,8 +532,68 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
         expect(userAlbums.items.map(item => item.data?.collectionGroup)).toEqual(['collection', 'wishlist']);
 
         const authedExplore = await def.capabilities['explore@1']!.getFeed();
-        expect(authedExplore.sections[0].id).toBe('bandcamp-music-feed');
+        expect(authedExplore.sections.map(section => section.id)).toEqual(['bandcamp-music-feed', 'bandcamp-discover']);
+        const card = authedExplore.sections[0].items[0];
+        if (card.kind !== 'collection') throw new Error('expected album');
+        expect(card.collection.data?.featuredTrack).toMatchObject({ id: 'bc:t:66002', durationMs: 185000, trackNumber: 2 });
+        const featured = await def.capabilities['songs@1']!.getSong('bc:t:66002');
+        expect(featured?.title).toBe('Foghorn Prelude');
+        expect((await def.capabilities['playback.audio@1']!.getAudioSource(featured!, 'standard'))?.url).toContain('/feed/mp3-128/66002');
+        const catalog = def.capabilities['catalog@1']!;
+        const detail = await catalog.getAlbumDetail!(card.collection.id, card.collection);
+        expect(detail?.data?.featuredTrack).toMatchObject({ id: 'bc:t:66002' });
+        const fallback = await catalog.getAlbumDetail!(card.collection.id, { ...card.collection, data: { itemUrl: card.collection.data!.itemUrl } });
+        expect(fallback?.data?.featuredTrack).toMatchObject({ id: 'bc:t:66001' });
         expect(authedExplore.sections[0].items).toHaveLength(2);
+    });
+
+    it.each([
+        { mode: 'feed stream', hasStream: true },
+        { mode: 'album page', hasStream: false },
+    ])('plays the featured second track using the $mode', async ({ hasStream }) => {
+        const albumUrl = SAMPLE_TRALBUM_OBJECT.url;
+        const track = SAMPLE_TRALBUM_OBJECT.trackinfo[1];
+        const feedStream = 'https://t4.bcbits.com/stream/featured/mp3-128/66002';
+        const entry = {
+            item_url: albumUrl,
+            item_title: SAMPLE_TRALBUM_OBJECT.current.title,
+            tralbum_id: SAMPLE_TRALBUM_OBJECT.id,
+            featured_track_id: track.track_id,
+            featured_track_title: track.title,
+            ...(hasStream ? { streaming_url: feedStream } : {}),
+        };
+        const pages = new Map([
+            ['https://bandcamp.com/api/fan/2/collection_summary', JSON.stringify({ fan_id: 42, username: 'listener', photo_id: 7 })],
+            ['https://bandcamp.com/listener/feed', `<div data-blob="${encodeAttr({ feed_data: { stories: { entries: [entry] } } })}"></div>`],
+            ['https://bandcamp.com/api/discover/1/discover_web', JSON.stringify({ results: [] })],
+            [albumUrl, SAMPLE_TRALBUM_HTML],
+        ]);
+        const request = vi.fn(async ({ url }: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+            const bodyText = pages.get(url);
+            return bodyText === undefined
+                ? { ok: false, status: 404, statusText: 'Not Found', bodyText: '' }
+                : { ok: true, status: 200, statusText: 'OK', bodyText };
+        });
+        const source = createSource(createTestEnv({
+            request,
+            getAuthStatus: async () => ({ hasCookie: true, updatedAt: null }),
+            saveCookie: vi.fn(),
+            clearAuth: vi.fn(),
+            openWebLogin: vi.fn(),
+        }));
+        const feed = await source.capabilities['explore@1']!.getFeed();
+        const card = feed.sections.find(section => section.id === 'bandcamp-music-feed')?.items[0];
+        const hint = card?.kind === 'collection' && card.collection.data?.featuredTrack;
+        if (!hint || typeof hint !== 'object' || Array.isArray(hint) || typeof hint.id !== 'string') {
+            throw new Error('Expected a featured track ID on the feed card');
+        }
+        const song = await source.capabilities['songs@1']!.getSong(hint.id);
+        if (!song) throw new Error('Expected the feed to register its featured track');
+        expect(song.id).toBe('bc:t:66002');
+        request.mockClear();
+        const audio = await source.capabilities['playback.audio@1']!.getAudioSource(song, 'standard');
+        expect(audio?.url).toBe(hasStream ? feedStream : track.file['mp3-128']);
+        expect(request.mock.calls.map(([req]) => [req.method, req.url])).toEqual(hasStream ? [] : [['GET', albumUrl]]);
     });
 
     it('parses camelCase discover_web payloads and falls back to fuzzysearch JSON when HTML search is empty', async () => {
@@ -641,6 +723,9 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
         expect(parsedV3.nextCursor).toBe('1');
 
         let feedUserAgent = '';
+        let blocked = false;
+        let profileCrumb = false;
+        let lastParams = new URLSearchParams();
         const transport: BandcampTransport = {
             request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
                 if (req.url.includes('/api/discover/1/discover_web')) {
@@ -659,8 +744,14 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
                         }),
                     };
                 }
+                if (req.url.endsWith('/foliafan') && profileCrumb) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText:
+                        `<div data-crumbs="${encodeAttr({ fan_dash_feed_updates: '|profile-crumb' })}"></div>` };
+                }
                 if (req.url.endsWith('/foliafan/feed')) {
                     feedUserAgent = req.headers?.['User-Agent'] ?? '';
+                    if (profileCrumb) return { ok: true, status: 200, statusText: 'OK', bodyText: '<html></html>' };
+                    if (blocked) return { ok: false, status: 403, statusText: 'Forbidden', bodyText: fastlyHtml };
                     return {
                         ok: true,
                         status: 200,
@@ -669,6 +760,7 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
                     };
                 }
                 if (req.url.endsWith('/fan_dash_feed_updates')) {
+                    lastParams = new URLSearchParams(req.body);
                     return {
                         ok: true,
                         status: 200,
@@ -717,6 +809,19 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
         expect(feedUserAgent).toContain('Windows NT');
         expect(feedRes.sections[0].id).toBe('bandcamp-music-feed');
         expect(feedRes.sections[0].items).toHaveLength(1);
+        blocked = true;
+        const blockedAt = Math.floor(Date.now() / 1000);
+        const challenged = await authedDef.capabilities['explore@1']!.getFeed();
+        // The HTML page is challenged, but the JSON endpoint still answers: the feed asks it once from "now".
+        expect(challenged.sections.map(section => [section.id, section.items.length])).toEqual([
+            ['bandcamp-music-feed', 1], ['bandcamp-discover', 1],
+        ]);
+        expect(Number(lastParams.get('older_than'))).toBeGreaterThanOrEqual(blockedAt);
+        blocked = false;
+        profileCrumb = true;
+        expect((await authedDef.capabilities['explore@1']!.getFeed()).sections[0].items).toHaveLength(1);
+        expect(lastParams.get('fan_id')).toBe('4242');
+        expect(lastParams.get('crumb')).toBe('|profile-crumb');
     });
 
     it('resolves anonymous Bandcamp track search via autocomplete_elastic and falls back to matched album tralbum hydration when elastic is Fastly-blocked', async () => {

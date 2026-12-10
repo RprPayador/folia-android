@@ -19,6 +19,7 @@
     "likesDesc": "Các bài hát bạn đã thích trên SoundCloud"
   },
   "explore": {
+    "streamFeed": "Bảng tin SoundCloud",
     "stream": "Stream",
     "selections": "Danh sách đề xuất",
     "discover": "Khám phá",

@@ -78,4 +78,26 @@ class SystemBarsStateTest {
         assertTrue(script.contains("statusBarVisible: false"))
         assertTrue(script.contains("navigationBarVisible: false"))
     }
+
+    @Test
+    fun trackerPersistsLightSystemBarsPolarityAcrossUpdatesAndReloads() {
+        val tracker = SystemBarsStateTracker()
+        assertFalse(tracker.isLightSystemBars())
+
+        tracker.setLightSystemBars(true)
+        assertTrue(tracker.isLightSystemBars())
+
+        val landscape = SystemBarsState(
+            insets = SafeInsetsDp(24, 0, 16, 0),
+            immersive = false,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+        )
+        assertTrue(tracker.update(landscape))
+        tracker.markPageReloaded()
+        assertTrue(tracker.isLightSystemBars())
+
+        tracker.setLightSystemBars(false)
+        assertFalse(tracker.isLightSystemBars())
+    }
 }

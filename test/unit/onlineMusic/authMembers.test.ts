@@ -8,7 +8,14 @@ import { getOnlineMusicProvider, listOnlineMusicProviders } from '@/services/onl
 // Omni then answers as if the platform never had it (no QR picture, no page to open, no timer).
 // A member added or removed on purpose changes its row here.
 
+const webLoginWithForm = [
+    'cancelLogin', 'checkLogin', 'getLoginForm', 'getLoginStatus', 'getLoginTexts', 'logout', 'openLoginPage',
+    'opensLoginPageItself', 'signInRanOut', 'startLogin', 'submitLoginForm',
+];
+
 const AUTH_MEMBERS: Record<string, string[]> = {
+    bandcamp: webLoginWithForm,
+    soundcloud: webLoginWithForm,
     // A source mod since 2026-11-20: the account older builds kept in their own caches is no longer read
     // (no oldKeptAccount / forgetOldKeptAccount); `localService` is the API in its main entry.
     netease: [

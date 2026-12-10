@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     Check,
@@ -114,15 +114,15 @@ const FoliaBrandMark: React.FC<{ isDaylight: boolean; compact?: boolean }> = ({ 
 );
 
 const MINI_COVER_PX = 96;
-const LEFT_RAIL_WIDTH_PX = 204;
+const LEFT_RAIL_WIDTH_PX = 216;
 const MINI_PLAYER_RAIL_GAP_PX = 24;
+const HEADER_GROUP_GAP_PX = 8;
 
 interface SubmenuSourceAvatarProps {
     providerId: OnlineProviderId;
     avatarUrl?: string;
     mark: { letter: string; color: string };
-    sizeClass: string;
-    textSizeClass: string;
+    size: 'sm' | 'md';
 }
 
 /** Renders a signed-in source's user avatar with automatic HTTPS normalization and mark fallback on error. */
@@ -130,13 +130,13 @@ const SubmenuSourceAvatar: React.FC<SubmenuSourceAvatarProps> = ({
     providerId,
     avatarUrl,
     mark,
-    sizeClass,
-    textSizeClass,
+    size,
 }) => {
     const [failedUrl, setFailedUrl] = useState<string | null>(null);
     const normalized = avatarUrl ? avatarUrl.trim().replace(/^http:/i, 'https:') : '';
     const resolvedSrc = normalized ? (getSizedCoverUrl(normalized, 96) || normalized) : '';
     const showImage = Boolean(resolvedSrc) && failedUrl !== resolvedSrc;
+    const sizeClass = size === 'sm' ? 'h-5 w-5 text-[10px]' : 'h-8 w-8 text-xs';
 
     if (showImage) {
         return (
@@ -148,7 +148,7 @@ const SubmenuSourceAvatar: React.FC<SubmenuSourceAvatarProps> = ({
                 data-testid={`android-submenu-avatar-${providerId}`}
                 data-avatar-kind="image"
                 onError={() => setFailedUrl(resolvedSrc)}
-                className={`${sizeClass} shrink-0 rounded-full bg-white/10 object-cover`}
+                className={`${sizeClass} shrink-0 rounded-full object-cover`}
             />
         );
     }
@@ -159,7 +159,7 @@ const SubmenuSourceAvatar: React.FC<SubmenuSourceAvatarProps> = ({
             data-testid={`android-submenu-avatar-${providerId}`}
             data-avatar-kind="fallback"
             style={{ backgroundColor: mark.color }}
-            className={`${sizeClass} ${textSizeClass} flex shrink-0 items-center justify-center rounded-full font-bold text-white`}
+            className={`${sizeClass} flex shrink-0 items-center justify-center rounded-full font-bold text-white`}
         >
             {mark.letter}
         </span>
@@ -415,9 +415,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     }, [setSelectedCollection]);
 
     const topNavItems: Array<{ id: AndroidHomeSection; label: string; icon: React.ReactNode }> = [
-        { id: 'folia', label: t('android.nav.folia'), icon: <Library size={19} /> },
-        { id: 'local', label: t('android.nav.local'), icon: <HardDrive size={19} /> },
-        { id: 'streaming', label: t('android.nav.streaming'), icon: <Radio size={19} /> },
+        { id: 'folia', label: t('android.nav.folia'), icon: <Library size={18} /> },
+        { id: 'local', label: t('android.nav.local'), icon: <HardDrive size={18} /> },
+        { id: 'streaming', label: t('android.nav.streaming'), icon: <Radio size={18} /> },
     ];
 
     const streamingSubTabs = useMemo<Array<{ id: AndroidStreamingSubTab; label: string; icon: React.ReactNode }>>(() => {
@@ -430,36 +430,6 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         return tabs;
     }, [supportsPlaylists, t]);
 
-    const rootTheme = isDaylight
-        ? 'bg-[#f5f5f7] text-zinc-900'
-        : 'bg-[#09090b] text-[#e4e4e7]';
-    const railTheme = isDaylight
-        ? 'bg-white/95 border-black/10'
-        : 'bg-[#0e0e12]/96 border-white/10';
-    const cardTheme = isDaylight
-        ? 'bg-white border-black/8 active:bg-zinc-100'
-        : 'bg-white/[0.04] border-white/[0.08] active:bg-white/[0.09]';
-    const activeCardTheme = isDaylight
-        ? 'border-zinc-900/50 bg-zinc-900/[0.07]'
-        : 'border-white/40 bg-white/[0.12]';
-    const activeNavTheme = isDaylight
-        ? 'text-zinc-950 font-semibold'
-        : 'text-white font-semibold';
-    const navMarkTheme = isDaylight ? 'bg-zinc-950' : 'bg-white';
-    const navIdleTheme = isDaylight ? 'text-zinc-500 font-medium' : 'text-zinc-400 font-medium';
-    const primaryBtnTheme = isDaylight
-        ? 'bg-zinc-900 text-white shadow-lg shadow-black/15'
-        : 'bg-white text-zinc-950 shadow-lg shadow-black/35';
-    const subtleText = isDaylight ? 'text-zinc-600' : 'text-zinc-400';
-
-    const themeTokens = useMemo(() => ({
-        isDaylight,
-        cardTheme,
-        activeCardTheme,
-        primaryBtnTheme,
-        subtleText,
-    }), [activeCardTheme, cardTheme, isDaylight, primaryBtnTheme, subtleText]);
-
     const currentCover = currentTrack ? getSongCoverUrl(currentTrack) : null;
     const sizedMiniCover = currentCover ? getSizedCoverUrl(currentCover, MINI_COVER_PX) : '';
     const isPlaying = playerState === PlayerState.PLAYING;
@@ -468,6 +438,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         || (activeSection === 'local' && isLocalBusy);
 
     const headerTitle = t(`android.nav.${activeSection}`);
+    // 顶栏里有没有三级视图切换：只有左栏布局（平板 / 横屏）的流媒体页才有。
+    const hasHeaderSubTabs = useLeftRail && activeSection === 'streaming' && selectedSourceIds.length > 0;
 
     const activeStreamingSections = effectiveSubTab === 'playlists'
         ? streamingFeeds.playlistSections
@@ -475,15 +447,14 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             ? streamingFeeds.albumSections
             : streamingFeeds.recommendedSections;
 
-    const renderSubTabs = (compact: boolean) => {
+    const renderSubTabs = (compact: boolean, ref?: React.Ref<HTMLDivElement>) => {
         if (activeSection !== 'streaming' || selectedSourceIds.length === 0) return null;
         return (
             <div
+                ref={ref}
                 data-testid="android-streaming-subtabs"
                 role="tablist"
-                className={`inline-flex items-center gap-0.5 rounded-full border p-0.5 ${cardTheme} ${
-                    compact ? 'w-full justify-between' : ''
-                }`}
+                className={`android-subtabs${compact ? ' is-compact' : ''}`}
             >
                 {streamingSubTabs.map(tab => {
                     const active = effectiveSubTab === tab.id;
@@ -495,16 +466,10 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             aria-selected={active}
                             data-testid={`android-tab-${tab.id}`}
                             onClick={() => setActiveTab(tab.id)}
-                            className={`inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors ${
-                                compact ? 'flex-1' : ''
-                            } ${
-                                active
-                                    ? (isDaylight ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-950')
-                                    : subtleText
-                            }`}
+                            className={`android-subtab${active ? ' is-active' : ''}`}
                         >
                             {tab.icon}
-                            <span className="truncate">{tab.label}</span>
+                            <span className={compact ? undefined : 'truncate'}>{tab.label}</span>
                         </button>
                     );
                 })}
@@ -512,14 +477,72 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         );
     };
 
+    /**
+     * 顶栏三组（标题 / 三级视图切换 / 操作键）能不能排在一行，按实测宽度决定，不按视口宽度写死断点：
+     * 语言文案长短、是否有子标签都会改变宽度，任何固定断点都会在某些语言下误判。
+     * 放得下就一行、切换器居中夹在中间；放不下就把切换器整块挪到第二行（比第二行还宽时那一行自己横向滑），
+     * 标题和操作键留在第一行。
+     */
+    const headerRef = useRef<HTMLElement | null>(null);
+    const headerTitleGroupRef = useRef<HTMLDivElement | null>(null);
+    const headerSubTabsRef = useRef<HTMLDivElement | null>(null);
+    const headerActionsRef = useRef<HTMLDivElement | null>(null);
+    const [isSubTabsStacked, setIsSubTabsStacked] = useState(false);
+
+    useLayoutEffect(() => {
+        const header = headerRef.current;
+        if (!header || typeof ResizeObserver === 'undefined') {
+            return;
+        }
+
+        const measure = () => {
+            const titleGroup = headerTitleGroupRef.current;
+            const subTabs = headerSubTabsRef.current;
+            const actions = headerActionsRef.current;
+            if (!titleGroup || !actions) {
+                return;
+            }
+            // 没有切换器的顶栏（手机竖屏）不参与换行：标题组自己收缩、触发器文案省略。
+            if (!subTabs) {
+                setIsSubTabsStacked(false);
+                return;
+            }
+            const headerStyle = getComputedStyle(header);
+            const available = header.clientWidth
+                - parseFloat(headerStyle.paddingLeft)
+                - parseFloat(headerStyle.paddingRight);
+            // 三组都不收缩，所以这里量到的都是自然宽度：标题组与操作键组取自身宽度，
+            // 切换器取内层（不收缩的那颗）的宽度，而不是外层容器的宽度。
+            const needed = titleGroup.offsetWidth
+                + actions.offsetWidth
+                + subTabs.offsetWidth
+                + 2 * HEADER_GROUP_GAP_PX;
+            // 留 1px 容差，避免亚像素舍入让一行在「放得下 / 放不下」之间来回抖动。
+            setIsSubTabsStacked(current => {
+                const next = needed > available + 1;
+                return current === next ? current : next;
+            });
+        };
+
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(header);
+        // 切换器自己的宽度也会变（切语言、子标签增减）：不收缩时宽度变，但换行态下外层会跟着行宽变，
+        // 所以只在它自身上再挂一个观察者，保证文案变化后一定重量一次。
+        if (headerSubTabsRef.current) observer.observe(headerSubTabsRef.current);
+        return () => observer.disconnect();
+    }, [
+        hasHeaderSubTabs,
+        headerTitle,
+        streamingSubTabs,
+    ]);
+
     const renderSubmenuSourceRows = (variant: 'rail' | 'mobile') => (
         <div
             data-testid={variant === 'rail' ? 'android-streaming-submenu' : 'android-mobile-streaming-list'}
             role="group"
             aria-label={t('android.streaming.sourceSelectorLabel')}
-            className={variant === 'rail'
-                ? `ml-3.5 mt-0.5 flex flex-col gap-0.5 border-l pl-2 pr-1.5 ${isDaylight ? 'border-black/10' : 'border-white/10'}`
-                : 'flex flex-col gap-1.5'}
+            className={variant === 'rail' ? 'android-source-list' : 'flex flex-col'}
         >
             {providers.map(provider => {
                 const selected = selectedSourceIds.includes(provider.providerId);
@@ -538,14 +561,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         key={provider.providerId}
                         data-testid={`android-submenu-row-${provider.providerId}`}
                         className={variant === 'rail'
-                            ? `flex min-h-[38px] items-center justify-between gap-1 rounded-xl px-1.5 transition-colors ${
-                                selected
-                                    ? (isDaylight ? 'bg-zinc-900/[0.06]' : 'bg-white/[0.07]')
-                                    : 'opacity-70 hover:opacity-100'
-                            }`
-                            : `flex min-h-[46px] items-center justify-between gap-2 rounded-xl border px-3 py-1.5 ${
-                                selected ? activeCardTheme : cardTheme
-                            }`}
+                            ? `android-source-row${selected ? ' is-selected' : ''}`
+                            : `android-sheet-row${selected ? ' is-selected' : ''}`}
                     >
                         <button
                             type="button"
@@ -555,15 +572,11 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 if (activeSection !== 'streaming') setActiveSection('streaming');
                                 toggleStreamingSource(provider.providerId, availableProviderIds);
                             }}
-                            className="flex min-h-[36px] min-w-0 flex-1 items-center gap-2 text-left"
+                            className="android-source-toggle"
                         >
                             <span
-                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
-                                    selected
-                                        ? 'border-transparent text-white'
-                                        : (isDaylight ? 'border-zinc-400/70 bg-transparent' : 'border-white/25 bg-transparent')
-                                }`}
-                                style={selected ? { backgroundColor: mark.color } : undefined}
+                                className="android-source-check"
+                                style={selected ? { backgroundColor: mark.color, borderColor: mark.color } : undefined}
                                 aria-hidden="true"
                             >
                                 {selected && <Check size={11} strokeWidth={3} />}
@@ -573,32 +586,21 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     providerId={provider.providerId}
                                     avatarUrl={provider.user?.avatarUrl}
                                     mark={mark}
-                                    sizeClass={variant === 'rail' ? 'h-5 w-5' : 'h-8 w-8'}
-                                    textSizeClass={variant === 'rail' ? 'text-[10px]' : 'text-xs'}
+                                    size={variant === 'rail' ? 'sm' : 'md'}
                                 />
                             )}
-                            <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                    <span className={`truncate ${variant === 'rail' ? 'text-xs font-medium' : 'text-sm font-semibold'}`}>
-                                        {label}
-                                    </span>
-                                    <span
-                                        data-testid={`android-submenu-status-${provider.providerId}`}
-                                        data-signed-in={signedIn ? 'true' : 'false'}
-                                        className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
-                                            signedIn ? 'bg-emerald-400' : (isDaylight ? 'bg-zinc-300' : 'bg-zinc-600')
-                                        }`}
-                                        title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
-                                    />
-                                </div>
-                                {variant === 'mobile' && (
-                                    <div className={`truncate text-[11px] ${subtleText}`}>
-                                        {signedIn
-                                            ? provider.user!.nickname
-                                            : t('android.sources.statusSignedOut')}
-                                    </div>
-                                )}
-                            </div>
+                            <span className="android-source-name">{label}</span>
+                            <span
+                                data-testid={`android-submenu-status-${provider.providerId}`}
+                                data-signed-in={signedIn ? 'true' : 'false'}
+                                className={`android-source-status ${signedIn ? 'is-signed-in' : 'is-signed-out'}`}
+                                title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
+                            />
+                            {variant === 'mobile' && (
+                                <span className="android-body-text ml-auto min-w-0 truncate text-xs">
+                                    {signedIn ? provider.user!.nickname : t('android.sources.statusSignedOut')}
+                                </span>
+                            )}
                         </button>
 
                         {signedIn ? (
@@ -608,13 +610,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 onClick={() => { void handleLogoutSource(provider.providerId); }}
                                 title={accountTooltip}
                                 aria-label={accountTooltip}
-                                className={variant === 'rail'
-                                    ? `flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                                        isDaylight ? 'text-zinc-500 hover:bg-black/8 hover:text-zinc-900' : 'text-zinc-400 hover:bg-white/10 hover:text-white'
-                                    }`
-                                    : `inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium ${cardTheme}`}
+                                className="android-source-action"
                             >
-                                <LogOut size={13} />
+                                <LogOut size={14} />
                                 {variant === 'mobile' && <span>{t('android.streaming.signOut')}</span>}
                             </button>
                         ) : (
@@ -624,13 +622,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 onClick={event => handleOpenSourceSignIn(provider.providerId, event.currentTarget)}
                                 title={accountTooltip}
                                 aria-label={accountTooltip}
-                                className={variant === 'rail'
-                                    ? `flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                                        isDaylight ? 'text-zinc-600 hover:bg-black/8 hover:text-zinc-950' : 'text-zinc-300 hover:bg-white/10 hover:text-white'
-                                    }`
-                                    : `inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full px-3 text-xs font-semibold ${primaryBtnTheme}`}
+                                className="android-source-action"
                             >
-                                <LogIn size={13} />
+                                <LogIn size={14} />
                                 {variant === 'mobile' && <span>{t('android.sources.signIn')}</span>}
                             </button>
                         )}
@@ -646,36 +640,30 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         return (
             <div
                 data-testid="android-mini-player"
-                className={`pointer-events-auto fixed z-40 flex items-center gap-3 rounded-full border py-1.5 pl-2 pr-3 shadow-2xl ${
-                    isDaylight
-                        ? 'border-black/10 bg-white/96 text-zinc-900'
-                        : 'border-white/12 bg-[#14141a]/96 text-white'
-                }`}
+                className="android-mini-player pointer-events-auto fixed z-40"
                 style={{
                     left: useLeftRail ? `calc(var(--folia-safe-left) + ${LEFT_RAIL_WIDTH_PX + MINI_PLAYER_RAIL_GAP_PX}px)` : 'calc(var(--folia-safe-left) + 12px)',
                     right: `calc(var(--folia-safe-right) + ${splitRightOffset}px)`,
                     bottom: useLeftRail
                         ? 'calc(var(--folia-safe-bottom) + 16px)'
-                        : 'calc(var(--folia-safe-bottom) + 80px)',
+                        : 'calc(var(--folia-safe-bottom) + 54px)',
                 }}
             >
                 <button
                     type="button"
                     onClick={onBackToPlayer}
-                    className="flex min-h-[48px] min-w-0 flex-1 items-center gap-3 text-left"
+                    className="android-mini-open"
                 >
-                    <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full bg-white/10">
+                    <div className="android-mini-cover">
                         {sizedMiniCover ? (
-                            <img src={sizedMiniCover} alt="" decoding="async" className="h-full w-full object-cover" />
+                            <img src={sizedMiniCover} alt="" decoding="async" />
                         ) : (
-                            <div className="flex h-full w-full items-center justify-center opacity-50">
-                                <Disc3 size={20} />
-                            </div>
+                            <Disc3 size={18} />
                         )}
                     </div>
                     <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-semibold sm:text-[15px]">{currentTrack.name}</div>
-                        <div className={`truncate text-xs sm:text-[13px] ${subtleText}`}>
+                        <div className="android-mini-title">{currentTrack.name}</div>
+                        <div className="android-mini-artist">
                             {getSongArtistLabel(currentTrack) || t('player.unknownArtist')}
                         </div>
                     </div>
@@ -687,7 +675,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         data-testid="android-mini-lattice-btn"
                         aria-label={t('home.lattice')}
                         title={t('home.lattice')}
-                        className={`android-touch-target flex items-center justify-center rounded-full border transition-transform active:scale-95 ${cardTheme}`}
+                        className="android-chrome-button is-icon"
                     >
                         <LayoutGrid size={19} />
                     </button>
@@ -697,7 +685,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         type="button"
                         onClick={onTogglePlayback}
                         aria-label={isPlaying ? t('android.meta.paused') : t('android.meta.nowPlaying')}
-                        className={`android-touch-target flex items-center justify-center rounded-full transition-transform active:scale-95 ${primaryBtnTheme}`}
+                        className="android-chrome-button is-icon is-primary"
                     >
                         {isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
                     </button>
@@ -711,48 +699,42 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             data-testid="android-home-surface"
             data-android-viewport={viewport.profile}
             data-android-section={activeSection}
-            className={`relative flex h-full w-full overflow-hidden ${rootTheme}`}
+            className={`android-touch-home relative flex h-full w-full overflow-hidden${isDaylight ? ' is-daylight' : ''}`}
         >
             {/* Tablet (Portrait & Landscape) / Phone Landscape Left Navigation Rail */}
             {useLeftRail && (
                 <aside
                     data-testid="android-left-rail"
-                    className={`android-rail-scroll relative z-50 flex shrink-0 flex-col items-stretch justify-between overflow-y-auto border-r ${railTheme}`}
+                    className="android-rail android-rail-scroll relative z-50 flex shrink-0 flex-col items-stretch justify-between overflow-y-auto"
                     style={{
                         width: `calc(${LEFT_RAIL_WIDTH_PX}px + var(--folia-safe-left))`,
-                        paddingTop: 'calc(var(--folia-safe-top) + 16px)',
+                        paddingTop: 'calc(var(--folia-safe-top) + 18px)',
                         paddingLeft: 'var(--folia-safe-left)',
                     }}
                 >
-                    <div className="flex shrink-0 flex-col items-stretch gap-5">
-                        <div className="flex flex-col items-center gap-1.5">
+                    <div className="flex shrink-0 flex-col items-stretch gap-6">
+                        <div className="flex flex-col items-center gap-2">
                             <FoliaBrandMark isDaylight={isDaylight} />
                             <span
                                 data-testid="android-rail-version"
-                                className={`max-w-[152px] truncate text-center text-xs font-medium ${subtleText}`}
+                                className="android-eyebrow max-w-[152px] truncate text-center"
                             >
                                 {versionInfo.isPreview
                                     ? t('android.versionPreviewShort', { version: versionInfo.version })
                                     : `v${versionInfo.version}`}
                             </span>
                         </div>
-                        <nav className="flex flex-col items-stretch gap-0.5" aria-label={t('home.navMenu')}>
+                        <nav className="flex flex-col items-stretch" aria-label={t('home.navMenu')}>
                             {topNavItems.map(item => {
                                 const active = activeSection === item.id;
                                 if (item.id === 'streaming') {
                                     return (
                                         <div key={item.id} data-testid="android-nav-streaming-group" className="flex flex-col">
-                                            <div className="relative flex items-center">
-                                                {active && (
-                                                    <span
-                                                        aria-hidden="true"
-                                                        data-android-rail-indicator="active"
-                                                        className={`pointer-events-none absolute inset-y-2 left-0 w-[3px] rounded-r-full ${navMarkTheme}`}
-                                                    />
-                                                )}
+                                            <div className="flex items-center">
                                                 <button
                                                     type="button"
                                                     data-testid="android-nav-streaming"
+                                                    data-android-rail-indicator={active ? 'active' : undefined}
                                                     aria-current={active ? 'page' : undefined}
                                                     onClick={() => {
                                                         if (activeSection === 'streaming') {
@@ -761,18 +743,14 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                                             setActiveSection('streaming');
                                                         }
                                                     }}
-                                                    className={`android-rail-item android-touch-target flex min-w-0 flex-1 flex-row items-center gap-2.5 py-2.5 pl-4 pr-1 text-[13px] leading-5 transition-colors ${
-                                                        active ? activeNavTheme : navIdleTheme
-                                                    }`}
+                                                    className={`android-rail-item is-group min-w-0 flex-1${active ? ' is-active' : ''}`}
                                                 >
-                                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center">{item.icon}</span>
+                                                    {item.icon}
                                                     <span className="truncate whitespace-nowrap">{item.label}</span>
                                                     {!isStreamingMenuExpanded && (
                                                         <span
                                                             data-testid="android-streaming-count-badge"
-                                                            className={`ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                                                                isDaylight ? 'bg-black/6 text-zinc-600' : 'bg-white/10 text-zinc-300'
-                                                            }`}
+                                                            className="android-rail-count"
                                                         >
                                                             {selectedSourceIds.length}
                                                         </span>
@@ -785,13 +763,11 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                                     aria-label={t('android.streaming.toggleMenu')}
                                                     title={t('android.streaming.toggleMenu')}
                                                     onClick={toggleStreamingMenuExpanded}
-                                                    className={`flex h-10 w-9 shrink-0 items-center justify-center pr-2 transition-colors ${
-                                                        active ? activeNavTheme : navIdleTheme
-                                                    }`}
+                                                    className="android-chrome-button is-icon shrink-0"
                                                 >
                                                     {isStreamingMenuExpanded
-                                                        ? <ChevronDown size={15} />
-                                                        : <ChevronRight size={15} />}
+                                                        ? <ChevronDown size={16} />
+                                                        : <ChevronRight size={16} />}
                                                 </button>
                                             </div>
                                             {isStreamingMenuExpanded && renderSubmenuSourceRows('rail')}
@@ -803,24 +779,17 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                         key={item.id}
                                         type="button"
                                         data-testid={`android-nav-${item.id}`}
+                                        data-android-rail-indicator={active ? 'active' : undefined}
                                         aria-current={active ? 'page' : undefined}
                                         onClick={() => setActiveSection(item.id)}
-                                        className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-2.5 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors ${
-                                            active ? activeNavTheme : navIdleTheme
-                                        }`}
+                                        className={`android-rail-item${active ? ' is-active' : ''}`}
                                     >
-                                        {active && (
-                                            <span
-                                                aria-hidden="true"
-                                                data-android-rail-indicator="active"
-                                                className={`pointer-events-none absolute inset-y-2 left-0 w-[3px] rounded-r-full ${navMarkTheme}`}
-                                            />
-                                        )}
-                                        <span className="flex h-5 w-5 shrink-0 items-center justify-center">{item.icon}</span>
+                                        {item.icon}
                                         <span className="truncate whitespace-nowrap">{item.label}</span>
                                     </button>
                                 );
                             })}
+                            <div className="android-rail-rule" aria-hidden="true" />
                             {onOpenLattice && (
                                 <button
                                     type="button"
@@ -828,9 +797,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={onOpenLattice}
                                     title={t('home.lattice')}
                                     aria-label={t('home.lattice')}
-                                    className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-2.5 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors active:scale-95 ${navIdleTheme}`}
+                                    className="android-rail-item"
                                 >
-                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center"><LayoutGrid size={19} /></span>
+                                    <LayoutGrid size={19} />
                                     <span className="truncate whitespace-nowrap">{t('home.lattice')}</span>
                                 </button>
                             )}
@@ -840,9 +809,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 data-testid="android-classic-grid-btn"
                                 title={t('android.actions.classicGrid')}
                                 aria-label={t('android.actions.classicGrid')}
-                                className={`android-rail-item android-touch-target relative flex w-full flex-row items-center gap-2.5 py-2.5 pl-4 pr-3 text-[13px] leading-5 transition-colors active:scale-95 ${navIdleTheme}`}
+                                className="android-rail-item"
                             >
-                                <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Grid3x3 size={19} /></span>
+                                <Grid3x3 size={19} />
                                 <span className="truncate whitespace-nowrap">{t('android.actions.classicGrid')}</span>
                             </button>
                         </nav>
@@ -853,20 +822,17 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         className="mt-4 flex shrink-0 flex-col items-stretch"
                     >
                         {onOpenSettings && (
-                            <div
-                                className={`flex shrink-0 flex-col items-stretch gap-1 border-t pt-3 ${
-                                    isDaylight ? 'border-black/10' : 'border-white/10'
-                                }`}
-                            >
+                            <div className="flex shrink-0 flex-col items-stretch">
+                                <div className="android-rail-rule" aria-hidden="true" />
                                 <button
                                     type="button"
                                     data-testid="android-rail-ai-btn"
                                     onClick={() => openSettings('options', 'ai')}
                                     title={t('options.settingsPageAi')}
                                     aria-label={t('options.settingsPageAi')}
-                                    className={`android-rail-item android-touch-target android-rail-ai-btn flex w-full shrink-0 flex-row items-center gap-2.5 py-2.5 pl-4 pr-3 text-left text-[13px] leading-5 transition-colors ${navIdleTheme}`}
+                                    className="android-rail-item android-rail-ai-btn"
                                 >
-                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Sparkles size={18} /></span>
+                                    <Sparkles size={18} />
                                     <span className="min-w-0 flex-1 truncate">{t('options.settingsPageAi')}</span>
                                 </button>
                                 <button
@@ -875,11 +841,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={() => onOpenSettings('options')}
                                     title={t('android.actions.settings')}
                                     aria-label={t('android.actions.settings')}
-                                    className={`android-rail-item android-touch-target android-rail-settings-btn flex w-full shrink-0 flex-row items-center gap-2.5 py-2.5 pl-4 pr-3 text-left text-[13px] font-medium leading-5 transition-colors ${
-                                        isDaylight ? 'text-zinc-900' : 'text-white'
-                                    }`}
+                                    className="android-rail-item android-rail-settings-btn"
                                 >
-                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center"><Settings size={18} /></span>
+                                    <Settings size={18} />
                                     <span className="min-w-0 flex-1 truncate">{t('android.actions.settings')}</span>
                                 </button>
                             </div>
@@ -907,9 +871,14 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     {/* Ultra-clean single-row top header */}
                     <header
                         data-testid="android-home-header"
-                        className="flex shrink-0 items-center justify-between gap-2.5 px-4 py-2.5 sm:px-7"
+                        ref={headerRef}
+                        className={`android-home-header shrink-0${hasHeaderSubTabs ? ' has-subtabs' : ''}${isSubTabsStacked ? ' is-stacked' : ''}`}
+                        style={{
+                            paddingLeft: 'var(--android-gutter)',
+                            paddingRight: 'var(--android-gutter)',
+                        }}
                     >
-                        <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="android-home-title-group" ref={headerTitleGroupRef}>
                             {!useLeftRail && <FoliaBrandMark isDaylight={isDaylight} compact />}
                             {!useLeftRail && activeSection === 'streaming' ? (
                                 <button
@@ -917,34 +886,30 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     data-testid="android-mobile-streaming-menu-trigger"
                                     aria-expanded={isMobileStreamingMenuOpen}
                                     onClick={toggleMobileStreamingMenuOpen}
-                                    className={`inline-flex h-10 items-center gap-1.5 rounded-full border px-3 text-sm font-bold tracking-tight touch-manipulation [-webkit-tap-highlight-color:transparent] transition-colors ${
-                                        isMobileStreamingMenuOpen ? activeCardTheme : cardTheme
-                                    }`}
+                                    className={`android-home-trigger${isMobileStreamingMenuOpen ? ' is-open' : ''}`}
                                 >
                                     <span className="truncate">
                                         {t('android.streaming.mobileTrigger', { count: selectedSourceIds.length })}
                                     </span>
                                     <ChevronDown
-                                        size={15}
+                                        size={16}
                                         className={`shrink-0 transition-transform duration-150 ${
                                             isMobileStreamingMenuOpen ? 'rotate-180' : ''
                                         }`}
                                     />
                                 </button>
                             ) : (
-                                <h1 className="min-w-0 truncate text-lg font-bold tracking-tight sm:text-xl">
-                                    {headerTitle}
-                                </h1>
+                                <h1 className="android-home-title">{headerTitle}</h1>
                             )}
                         </div>
 
-                        {useLeftRail && (
-                            <div className="flex min-w-0 items-center justify-center">
-                                {renderSubTabs(false)}
+                        {hasHeaderSubTabs && (
+                            <div className="android-home-subtabs">
+                                {renderSubTabs(false, headerSubTabsRef)}
                             </div>
                         )}
 
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="android-home-actions" ref={headerActionsRef}>
                             <button
                                 type="button"
                                 onClick={() => {
@@ -956,9 +921,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 data-testid="android-header-search-btn"
                                 aria-label={t('home.searchButton')}
                                 title={t('home.searchButton')}
-                                className={`relative inline-flex h-10 w-10 items-center justify-center rounded-full border px-0 text-xs font-semibold touch-manipulation [-webkit-tap-highlight-color:transparent] transition-transform active:scale-95 before:absolute before:-inset-1 before:content-[''] sm:w-auto sm:gap-1.5 sm:px-3.5 sm:text-sm ${cardTheme}`}
+                                className="android-chrome-button is-icon is-wide-sm"
                             >
-                                <Search size={18} className="shrink-0" />
+                                <Search size={18} />
                                 <span className="hidden sm:inline">{t('home.searchButton')}</span>
                             </button>
                             <button
@@ -967,9 +932,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 onClick={handleRefresh}
                                 aria-label={t('android.actions.refresh')}
                                 title={t('android.actions.refresh')}
-                                className={`relative inline-flex h-10 w-10 items-center justify-center rounded-full border touch-manipulation [-webkit-tap-highlight-color:transparent] transition-transform active:scale-95 before:absolute before:-inset-1 before:content-[''] ${cardTheme}`}
+                                className="android-chrome-button is-icon"
                             >
-                                <RefreshCw size={18} className={isRefreshing ? 'shrink-0 animate-spin' : 'shrink-0'} />
+                                <RefreshCw size={18} className={isRefreshing ? 'animate-spin' : ''} />
                             </button>
                             {!useLeftRail && onOpenSettings && (
                                 <button
@@ -978,9 +943,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     onClick={() => onOpenSettings('options')}
                                     aria-label={t('android.actions.settings')}
                                     title={t('android.actions.settings')}
-                                    className={`relative inline-flex h-10 w-10 items-center justify-center rounded-full border touch-manipulation [-webkit-tap-highlight-color:transparent] transition-transform active:scale-95 before:absolute before:-inset-1 before:content-[''] ${cardTheme}`}
+                                    className="android-chrome-button is-icon"
                                 >
-                                    <Settings size={18} className="shrink-0" />
+                                    <Settings size={18} />
                                 </button>
                             )}
                         </div>
@@ -988,7 +953,10 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
 
                     {/* Compact secondary view switcher for phone portrait only */}
                     {!useLeftRail && activeSection === 'streaming' && selectedSourceIds.length > 0 && (
-                        <div className="shrink-0 px-4 pb-2">
+                        <div
+                            data-testid="android-mobile-subtabs-strip"
+                            className="android-mobile-subtabs-strip shrink-0"
+                        >
                             {renderSubTabs(true)}
                         </div>
                     )}
@@ -998,27 +966,23 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         <>
                             <div
                                 data-testid="android-mobile-streaming-backdrop"
-                                className="fixed inset-0 z-40 bg-black/45"
+                                className="android-sheet-backdrop fixed inset-0 z-40"
                                 onClick={() => setMobileStreamingMenuOpen(false)}
                             />
                             <div
                                 data-testid="android-mobile-streaming-panel"
                                 style={{ top: 'calc(var(--folia-safe-top) + 60px)' }}
-                                className={`absolute left-3 right-3 z-50 rounded-2xl border p-3 shadow-2xl ${
-                                    isDaylight
-                                        ? 'border-black/10 bg-white/98 text-zinc-900'
-                                        : 'border-white/12 bg-[#14141b]/98 text-[#e4e4e7]'
-                                }`}
+                                className="android-sheet absolute left-3 right-3 z-50 px-4 pb-2 pt-1"
                             >
-                                <div className="mb-2.5 flex items-center justify-between px-1">
-                                    <span className="text-xs font-semibold tracking-tight">
+                                <div className="flex items-center justify-between">
+                                    <span className="android-eyebrow">
                                         {t('android.streaming.mobileDrawerTitle')}
                                     </span>
                                     <button
                                         type="button"
                                         onClick={() => setMobileStreamingMenuOpen(false)}
                                         aria-label={t('android.actions.close')}
-                                        className="flex h-7 w-7 items-center justify-center rounded-full opacity-75 hover:opacity-100"
+                                        className="android-chrome-button is-icon"
                                     >
                                         <X size={16} />
                                     </button>
@@ -1035,7 +999,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             localSongs={localSongs}
                             columns={columns}
                             selectedCollection={selectedCollection}
-                            theme={themeTokens}
+                            hasMiniPlayer={Boolean(currentTrack)}
+                            useLeftRail={useLeftRail}
                             onSelectCollection={handleSelectCollection}
                             onRefreshPlaylists={onRefreshLocalPlaylists}
                         />
@@ -1044,8 +1009,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             localSongs={localSongs}
                             columns={columns}
                             selectedCollection={selectedCollection}
-                            theme={themeTokens}
                             isBusy={isLocalBusy}
+                            hasMiniPlayer={Boolean(currentTrack)}
+                            useLeftRail={useLeftRail}
                             onSelectCollection={handleSelectCollection}
                             onImportFolder={() => { void homeResources.actions.importFolder(); }}
                             onRescanFolders={() => { void homeResources.actions.refreshFolders(); }}
@@ -1061,12 +1027,16 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             useLeftRail={useLeftRail}
                             showSourceBadges
                             selectedCollection={selectedCollection}
-                            theme={themeTokens}
+                            currentTrack={currentTrack}
+                            onPlaySong={onPlaySong}
                             onSelectCollection={handleSelectCollection}
                             onTriggerWebLogin={id => { void handleTriggerWebLogin(id); }}
                             onTriggerQrLogin={handleTriggerQrLogin}
                             onTriggerCookieLogin={handleTriggerCookieLogin}
                             onRefresh={handleRefresh}
+                            onRefreshProvider={providerId => {
+                                void streamingFeeds.refreshProvider(providerId);
+                            }}
                             onLoadMoreExplore={(providerId, sectionId, cursor) => {
                                 void streamingFeeds.loadMoreExploreSection(providerId, sectionId, cursor);
                             }}
@@ -1088,7 +1058,6 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             providerId={selectedCollection.providerId || primaryProviderId}
                             localSongs={localSongs}
                             currentTrack={currentTrack}
-                            isDaylight={isDaylight}
                             isSplitPane
                             onPlaySong={onPlaySong}
                             onClose={handleCloseDetail}
@@ -1105,7 +1074,6 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         providerId={selectedCollection.providerId || primaryProviderId}
                         localSongs={localSongs}
                         currentTrack={currentTrack}
-                        isDaylight={isDaylight}
                         isSplitPane={false}
                         onPlaySong={onPlaySong}
                         onClose={handleCloseDetail}
@@ -1117,8 +1085,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             {!useLeftRail && (
                 <nav
                     aria-label={t('home.navMenu')}
-                    className={`fixed inset-x-0 bottom-0 z-30 flex items-center justify-around gap-1 border-t px-1.5 pt-1.5 ${railTheme}`}
-                    style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 8px)' }}
+                    className="android-bottom-nav fixed inset-x-0 bottom-0 z-30 flex items-stretch justify-around px-1"
+                    style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 2px)' }}
                 >
                     {topNavItems.map(item => {
                         const active = activeSection === item.id;
@@ -1129,16 +1097,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 data-testid={`android-nav-${item.id}`}
                                 aria-current={active ? 'page' : undefined}
                                 onClick={() => setActiveSection(item.id)}
-                                className={`android-bottom-nav-item android-touch-target relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 py-1.5 text-[11px] transition-colors ${
-                                    active ? activeNavTheme : navIdleTheme
-                                }`}
+                                className={`android-bottom-nav-item${active ? ' is-active' : ''}`}
                             >
-                                <span
-                                    aria-hidden="true"
-                                    className={`absolute inset-x-3 top-0 h-[2px] rounded-b-full transition-opacity ${navMarkTheme} ${
-                                        active ? 'opacity-100' : 'opacity-0'
-                                    }`}
-                                />
                                 {item.icon}
                                 <span className="max-w-full truncate">{item.label}</span>
                             </button>
@@ -1150,9 +1110,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             data-testid="android-open-lattice-btn"
                             onClick={onOpenLattice}
                             aria-label={t('home.lattice')}
-                            className={`android-bottom-nav-item android-touch-target flex min-w-0 flex-1 flex-col items-center justify-center gap-1 py-1.5 text-[11px] transition-colors ${navIdleTheme}`}
+                            className="android-bottom-nav-item"
                         >
-                            <LayoutGrid size={21} />
+                            <LayoutGrid size={18} />
                             <span className="max-w-full truncate">{t('home.lattice')}</span>
                         </button>
                     )}
@@ -1161,9 +1121,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         data-testid="android-classic-grid-btn"
                         onClick={() => setUseClassicGrid(true)}
                         title={t('android.actions.classicGrid')}
-                        className={`android-bottom-nav-item android-touch-target flex min-w-0 flex-1 flex-col items-center justify-center gap-1 py-1.5 text-[11px] transition-colors ${navIdleTheme}`}
+                        className="android-bottom-nav-item"
                     >
-                        <Grid3x3 size={21} />
+                        <Grid3x3 size={18} />
                         <span className="max-w-full truncate">{t('libraryBravais.homeTitle')}</span>
                     </button>
                 </nav>

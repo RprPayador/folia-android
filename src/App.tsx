@@ -1529,6 +1529,15 @@ export default function App() {
         isNowPlayingControlDisabledRef,
     };
     useMediaSessionBridge(mediaSessionOptions);
+    const isPlayerPageTransparent = transparentPlayerBackground || enablePlayerPageNativeBlur;
+    const appStyle = useMemo(() => buildAppStyle({
+        bgMode,
+        isDaylight,
+        theme,
+        daylightTheme: DAYLIGHT_THEME,
+        defaultTheme: DEFAULT_THEME,
+        transparentBackground: isPlayerPageTransparent,
+    }), [bgMode, isDaylight, isPlayerPageTransparent, theme]);
     // Android Capacitor container: syncs Foreground MediaPlaybackService, lockscreen controls, safe areas, and back presses.
     useAndroidNativeBridge({
         currentSong: displaySong,
@@ -1540,6 +1549,7 @@ export default function App() {
         unknownArtistLabel: t('player.unknownArtist'),
         currentView,
         isDaylight,
+        backgroundColor: appStyle['--bg-color'],
         onNavigateHome: navigateToHome,
         onNavigateBackFromLattice: navigateBackFromLattice,
         onCloseOverlay: () => {
@@ -1697,16 +1707,6 @@ export default function App() {
     // Wallpaper mode removes normal window semantics (no minimize/maximize/close, no dragging, and
     // click-through is managed by the main process), so the whole custom titlebar strip stays off.
     const usesCustomWindowChrome = isElectronWindow && !wallpaperMode;
-    const isPlayerPageTransparent = transparentPlayerBackground || enablePlayerPageNativeBlur;
-    const shouldUseTransparentAppBackground = isPlayerPageTransparent;
-    const appStyle = useMemo(() => buildAppStyle({
-        bgMode,
-        isDaylight,
-        theme,
-        daylightTheme: DAYLIGHT_THEME,
-        defaultTheme: DEFAULT_THEME,
-        transparentBackground: shouldUseTransparentAppBackground,
-    }), [bgMode, isDaylight, shouldUseTransparentAppBackground, theme]);
     const { visualizerTheme, visualizerSubtitleTheme, visualizerGeometrySeed } = useMemo(() => buildVisualizerTheme({
         appStyle,
         theme,

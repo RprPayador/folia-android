@@ -13,6 +13,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
+import { fetchPublicCover } from './api-ts/_lib/publicCover.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -95,6 +96,13 @@ function devLyricProxyPlugin() {
 
         try {
           const targetUrl = new URL(targetUrlStr);
+          const cover = await fetchPublicCover(targetUrl, req.method ?? 'GET');
+          if (cover) {
+            cover.headers.forEach((value, key) => res.setHeader(key, value));
+            res.statusCode = cover.status;
+            res.end(Buffer.from(await cover.arrayBuffer()));
+            return;
+          }
           if (!isAllowedLyricProxyHost(targetUrl.hostname)) {
             sendLyricProxyJson(res, 403, { error: 'Forbidden: Domain not allowed' });
             return;

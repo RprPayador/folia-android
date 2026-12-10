@@ -24,7 +24,7 @@ import {
     resolveAndroidQualityPickerState,
     shouldReplaceCloudLikeWithAddToPlaylist,
 } from '../../../src/components/android/androidLikeState';
-import { resolveAndroidShouldImmerse } from '../../../src/hooks/useAndroidNativeBridge';
+import { resolveAndroidShouldImmerse, shouldUseDarkAndroidBarIcons } from '../../../src/hooks/useAndroidNativeBridge';
 import { resolveAndroidVersionSnapshot } from '../../../src/utils/androidRuntime';
 import type { OnlineProviderAccountState } from '../../../src/stores/useOnlineProviderAccountStore';
 import type { SongResult } from '../../../src/types';
@@ -373,6 +373,18 @@ describe('Item 6: separate Cloud Heart and Local Favorite state resolution', () 
 });
 
 describe('Item 7: unified immersive mode predicate', () => {
+    it('uses the rendered theme contrast on Home and Lattice and keeps the Player icon polarity fixed', () => {
+        for (const currentView of ['home', 'lattice'] as const) {
+            expect(shouldUseDarkAndroidBarIcons({ currentView, backgroundColor: '#eee', isDaylight: false })).toBe(true);
+            expect(shouldUseDarkAndroidBarIcons({ currentView, backgroundColor: '#121212', isDaylight: true })).toBe(false);
+            expect(shouldUseDarkAndroidBarIcons({ currentView, backgroundColor: '#00ff00', isDaylight: false })).toBe(true);
+            expect(shouldUseDarkAndroidBarIcons({ currentView, backgroundColor: '#0000ff', isDaylight: true })).toBe(false);
+        }
+        for (const backgroundColor of ['#000', '#fff']) {
+            expect(shouldUseDarkAndroidBarIcons({ currentView: 'player', backgroundColor, isDaylight: false })).toBe(false);
+        }
+    });
+
     it('immerses Player, Lattice, and Bravais classic grid, while restoring bars on Touch Home or open overlays', () => {
         expect(resolveAndroidShouldImmerse({ currentView: 'player', useClassicGrid: false, isOverlayOpen: false })).toBe(true);
         expect(resolveAndroidShouldImmerse({ currentView: 'lattice', useClassicGrid: false, isOverlayOpen: false })).toBe(true);

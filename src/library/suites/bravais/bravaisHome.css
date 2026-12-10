@@ -393,8 +393,14 @@
     padding: 4px;
     border-radius: 12px;
     color: var(--text-primary, #f7f4ee);
-    background: color-mix(in srgb, var(--bg-color, #070707) 92%, var(--text-primary, #f7f4ee));
-    box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent), 0 12px 32px rgb(0 0 0 / 34%);
+    /* 实底回退：WebView 110 丢弃 color-mix() 时工具格菜单仍是完全不透明的纸色，后面的账户入口不会透上来叠字。 */
+    background: #1c1b1a;
+    box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.28), 0 12px 32px rgb(0 0 0 / 34%);
+}
+
+.bravais-root.is-daylight .bravais-seam-menu.is-home {
+    background: #f4f2ee;
+    box-shadow: 0 0 0 1px rgba(28, 25, 23, 0.16), 0 12px 32px rgb(42 35 27 / 18%);
 }
 
 .bravais-seam .bravais-seam-menu.is-home button {
@@ -410,8 +416,29 @@
 }
 
 .bravais-seam-menu.is-home button svg { width: 14px; height: 14px; flex: none; opacity: 0.75; }
-.bravais-seam-menu.is-home button.is-pressed { color: var(--text-accent, currentColor); background: color-mix(in srgb, currentColor 12%, transparent); }
-.bravais-seam-menu-rule { height: 1px; margin: 3px 6px; background: color-mix(in srgb, currentColor 14%, transparent); }
+.bravais-seam-menu.is-home button.is-pressed { color: var(--text-accent, currentColor); background: rgba(128, 128, 128, 0.16); }
+.bravais-seam-menu-rule { height: 1px; margin: 3px 6px; background: rgba(128, 128, 128, 0.28); }
+
+/* color-mix() 只在 Chromium 111+ 生效；这一段保住桌面端现在的观感，WebView 110 用上面的实色回退。 */
+@supports (color: color-mix(in srgb, #000, #fff)) {
+    .bravais-seam-menu.is-home {
+        background: color-mix(in srgb, var(--bg-color, #070707) 92%, var(--text-primary, #f7f4ee));
+        box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent), 0 12px 32px rgb(0 0 0 / 34%);
+    }
+
+    .bravais-root.is-daylight .bravais-seam-menu.is-home {
+        background: color-mix(in srgb, var(--bg-color, #fafaf9) 92%, var(--text-primary, #1c1917));
+        box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent), 0 12px 32px rgb(0 0 0 / 34%);
+    }
+
+    .bravais-seam-menu.is-home button.is-pressed {
+        background: color-mix(in srgb, currentColor 12%, transparent);
+    }
+
+    .bravais-seam-menu-rule {
+        background: color-mix(in srgb, currentColor 14%, transparent);
+    }
+}
 
 /* ---------- 全局搜索框 ---------- */
 
@@ -781,3 +808,77 @@
 .bravais-seam-section:disabled { opacity: 0.35; cursor: default; pointer-events: auto; }
 .bravais-seam-home button.bravais-seam-section:disabled:hover,
 .bravais-seam-home-row button.bravais-seam-section:disabled:hover { color: inherit; background: none; }
+
+/* ---------- WebView 110（Chromium 110）的 color-mix() 回退 ----------
+   旧 WebView 不认识 color-mix()，声明整条失效：底色变透明、边框消失。这一段只在「不支持 color-mix()」的引擎里
+   生效，换成同明度的中性灰；支持 color-mix() 的桌面端完全不走这里，观感不变。 */
+@supports not (color: color-mix(in srgb, #000, #fff)) {
+    .bravais-seam-home .bravais-seam-tabs .bravais-seam-home-tab::before,
+    .bravais-seam-tools.is-page::after {
+        background: rgba(128, 128, 128, 0.18);
+    }
+
+    .bravais-seam-home button.bravais-seam-section:hover,
+    .bravais-seam-home button.bravais-seam-shortcut:hover,
+    .bravais-seam-home-row button.bravais-seam-section:hover,
+    .bravais-seam-home-row button.bravais-seam-shortcut:hover {
+        background: rgba(128, 128, 128, 0.10);
+    }
+
+    .bravais-seam-manage {
+        background: rgba(128, 128, 128, 0.12);
+    }
+
+    .bravais-seam .bravais-seam-manage button {
+        border: 1px solid rgba(128, 128, 128, 0.34);
+    }
+
+    .bravais-seam .bravais-seam-manage button.is-active,
+    .bravais-seam-tools .bravais-seam-icon.is-pressed {
+        background: rgba(128, 128, 128, 0.18);
+    }
+
+    .bravais-seam .bravais-seam-notice {
+        background: rgba(128, 128, 128, 0.10);
+    }
+
+    .bravais-seam .bravais-seam-notice:hover {
+        border-color: rgba(128, 128, 128, 0.32);
+        background: rgba(128, 128, 128, 0.18);
+    }
+
+    .bravais-search-form {
+        border: 1px solid rgba(128, 128, 128, 0.28);
+        background: rgba(128, 128, 128, 0.07);
+    }
+
+    .bravais-search-history-tag {
+        border: 1px solid rgba(128, 128, 128, 0.28);
+        background: rgba(128, 128, 128, 0.08);
+    }
+
+    .bravais-search-history-tag:hover {
+        background: rgba(128, 128, 128, 0.14);
+    }
+
+    .bravais-dir-check {
+        border: 1px solid rgba(128, 128, 128, 0.34);
+    }
+
+    .bravais-dir-check.is-direct {
+        background: rgba(128, 128, 128, 0.22);
+    }
+
+    .bravais-dir-row:hover {
+        background: rgba(128, 128, 128, 0.12);
+    }
+
+    .bravais-dir-ops .bravais-seam-icon.is-danger,
+    .bravais-seam-actions.is-directory .bravais-chrome-button.is-danger {
+        color: #f87171;
+    }
+
+    .bravais-seam-shortcuts-rule {
+        background: rgba(128, 128, 128, 0.26);
+    }
+}

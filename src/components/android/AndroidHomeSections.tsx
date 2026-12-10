@@ -13,8 +13,8 @@ import type { LocalSong } from '../../types';
 import type { FoliaPlaylistSummary } from '../../types/foliaPlaylist';
 import type { ProviderCollection } from '../../types/onlineMusic';
 import { createFoliaPlaylist } from '../../services/foliaPlaylist/foliaPlaylistService';
-import { getSizedCoverUrl } from '../../utils/coverUrl';
-import { type AndroidSectionThemeTokens } from './AndroidStreamingSectionList';
+import { AndroidGalleryCard } from './AndroidGalleryCard';
+import { computeStreamingBottomPadding } from './AndroidStreamingSectionList';
 
 export {
     AndroidStreamingSectionList,
@@ -32,17 +32,15 @@ export {
 } from './AndroidStreamingSectionList';
 
 // Modular content views for the redesigned Android home shell: Folia cross-source playlists and Local library (Streaming sections live in AndroidStreamingSectionList.tsx).
-
-type ThemeTokens = AndroidSectionThemeTokens;
-
-const CARD_COVER_PX = 256;
+// 两个视图都用画廊卡片（AndroidGalleryCard）：方正封面 + 封面下的眉题 / 标题 / 副信息，没有圆角盒子，颜色全部取自 .android-touch-home 的主题变量。
 
 interface AndroidFoliaPlaylistsViewProps {
     playlists: readonly FoliaPlaylistSummary[];
     localSongs: readonly LocalSong[];
     columns: number;
     selectedCollection: ProviderCollection | null;
-    theme: ThemeTokens;
+    hasMiniPlayer: boolean;
+    useLeftRail: boolean;
     onSelectCollection: (collection: ProviderCollection) => void;
     onRefreshPlaylists: () => Promise<void> | void;
 }
@@ -52,7 +50,8 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
     localSongs,
     columns,
     selectedCollection,
-    theme,
+    hasMiniPlayer,
+    useLeftRail,
     onSelectCollection,
     onRefreshPlaylists,
 }) => {
@@ -108,45 +107,44 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
     return (
         <div
             data-testid="android-folia-view"
-            className="android-scroll flex-1 overflow-y-auto px-4 pb-36 pt-1 sm:px-7"
+            className="android-scroll flex-1 overflow-y-auto pt-1"
+            style={{
+                paddingLeft: 'var(--android-gutter)',
+                paddingRight: 'var(--android-gutter)',
+                paddingBottom: computeStreamingBottomPadding({ hasMiniPlayer, useLeftRail }),
+            }}
         >
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <p className={`text-xs sm:text-sm ${theme.subtleText}`}>
+            <div className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                <p className="android-body-text max-w-xl">
                     {t('android.folia.hint')}
                 </p>
-                <div className="flex items-center gap-2">
-                    <button
-                        type="button"
-                        data-testid="android-folia-create-btn"
-                        onClick={() => setCreating(prev => !prev)}
-                        className={`android-touch-target inline-flex items-center gap-1.5 rounded-full px-4 text-xs font-semibold sm:text-sm ${theme.primaryBtnTheme}`}
-                    >
-                        <Plus size={16} />
-                        <span>{t('android.folia.newPlaylist')}</span>
-                    </button>
-                </div>
+                <button
+                    type="button"
+                    data-testid="android-folia-create-btn"
+                    onClick={() => setCreating(prev => !prev)}
+                    className="android-chrome-button is-primary"
+                >
+                    <Plus size={16} />
+                    <span>{t('android.folia.newPlaylist')}</span>
+                </button>
             </div>
 
             {creating && (
                 <form
                     onSubmit={event => { void handleCreate(event); }}
-                    className={`mb-5 flex flex-wrap items-center gap-2.5 rounded-2xl border p-3.5 ${theme.cardTheme}`}
+                    className="mb-6 flex flex-wrap items-center gap-3"
                 >
                     <input
                         type="text"
                         value={newName}
                         onChange={event => setNewName(event.target.value)}
                         placeholder={t('android.folia.newPlaylistPlaceholder')}
-                        className={`min-h-[44px] min-w-[200px] flex-1 rounded-xl border px-3.5 text-sm outline-none ${
-                            theme.isDaylight
-                                ? 'border-black/15 bg-white text-zinc-900'
-                                : 'border-white/15 bg-black/40 text-white'
-                        }`}
+                        className="android-underline-input"
                     />
                     <button
                         type="submit"
                         disabled={!newName.trim() || submitting}
-                        className={`android-touch-target rounded-xl px-4 text-xs font-semibold disabled:opacity-40 sm:text-sm ${theme.primaryBtnTheme}`}
+                        className="android-chrome-button is-primary"
                     >
                         {t('android.folia.createConfirm')}
                     </button>
@@ -154,59 +152,33 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
             )}
 
             {playlists.length === 0 ? (
-                <div className={`flex flex-col items-center justify-center gap-3 py-16 text-center text-sm ${theme.subtleText}`}>
+                <div className="android-body-text flex flex-col items-center justify-center gap-3 py-20 text-center">
                     <Library size={30} className="opacity-40" />
                     <span>{t('android.folia.empty')}</span>
                 </div>
             ) : (
                 <div
-                    className="grid gap-4 sm:gap-5"
+                    className="android-gallery-grid"
                     style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
                 >
                     {playlists.map(playlist => {
                         const col = toCollection(playlist);
-                        const coverSrc = col.coverUrl ? getSizedCoverUrl(col.coverUrl, CARD_COVER_PX) : '';
                         const isSelected = selectedCollection?.id === col.id && selectedCollection?.type === 'folia_playlist';
                         return (
-                            <button
+                            <AndroidGalleryCard
                                 key={playlist.id}
-                                type="button"
-                                data-testid="android-folia-playlist-card"
-                                onClick={() => onSelectCollection(col)}
-                                className={`android-card-item group flex flex-col overflow-hidden rounded-2xl border p-2.5 text-left transition-transform duration-120 active:scale-[0.97] ${
-                                    isSelected ? theme.activeCardTheme : theme.cardTheme
-                                }`}
-                            >
-                                <div className="relative aspect-square w-full shrink-0 overflow-hidden rounded-xl bg-white/5">
-                                    {coverSrc ? (
-                                        <img
-                                            src={coverSrc}
-                                            alt={col.name}
-                                            loading="lazy"
-                                            decoding="async"
-                                            className="h-full w-full object-cover"
-                                        />
-                                    ) : (
-                                        <div className="flex h-full w-full items-center justify-center opacity-40">
-                                            {playlist.isFavorite ? <Heart size={36} /> : <Library size={34} />}
-                                        </div>
-                                    )}
-                                    <span className="absolute left-2 top-2 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white">
-                                        {playlist.isFavorite ? t('android.folia.favoritesBadge') : t('android.folia.crossSourceBadge')}
-                                    </span>
-                                    <span className="absolute bottom-2 right-2 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white">
-                                        {t('android.meta.tracksCount', { count: playlist.entryCount })}
-                                    </span>
-                                </div>
-                                <div className="mt-2.5 line-clamp-2 text-sm font-semibold leading-snug sm:text-[15px]">
-                                    {col.name}
-                                </div>
-                                {col.description && (
-                                    <div className={`mt-1 truncate text-xs ${theme.subtleText}`}>
-                                        {col.description}
-                                    </div>
-                                )}
-                            </button>
+                                testId="android-folia-playlist-card"
+                                title={col.name}
+                                {...(col.coverUrl ? { coverUrl: col.coverUrl } : {})}
+                                eyebrowLabel={playlist.isFavorite
+                                    ? t('android.folia.favoritesBadge')
+                                    : t('android.folia.crossSourceBadge')}
+                                countLabel={t('android.meta.tracksCount', { count: playlist.entryCount })}
+                                {...(col.description ? { subtitle: col.description } : {})}
+                                isSelected={isSelected}
+                                fallbackIcon={playlist.isFavorite ? <Heart size={36} /> : <Library size={34} />}
+                                onSelect={() => onSelectCollection(col)}
+                            />
                         );
                     })}
                 </div>
@@ -219,8 +191,9 @@ interface AndroidLocalLibraryViewProps {
     localSongs: readonly LocalSong[];
     columns: number;
     selectedCollection: ProviderCollection | null;
-    theme: ThemeTokens;
     isBusy: boolean;
+    hasMiniPlayer: boolean;
+    useLeftRail: boolean;
     onSelectCollection: (collection: ProviderCollection) => void;
     onImportFolder: () => void;
     onRescanFolders: () => void;
@@ -230,8 +203,9 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
     localSongs,
     columns,
     selectedCollection,
-    theme,
     isBusy,
+    hasMiniPlayer,
+    useLeftRail,
     onSelectCollection,
     onImportFolder,
     onRescanFolders,
@@ -291,19 +265,24 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
     return (
         <div
             data-testid="android-local-view"
-            className="android-scroll flex-1 overflow-y-auto px-4 pb-36 pt-1 sm:px-7"
+            className="android-scroll flex-1 overflow-y-auto pt-1"
+            style={{
+                paddingLeft: 'var(--android-gutter)',
+                paddingRight: 'var(--android-gutter)',
+                paddingBottom: computeStreamingBottomPadding({ hasMiniPlayer, useLeftRail }),
+            }}
         >
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <p className={`text-xs sm:text-sm ${theme.subtleText}`}>
+            <div className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                <p className="android-body-text">
                     {t('android.local.summary', { count: localSongs.length })}
                 </p>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1">
                     <button
                         type="button"
                         data-testid="android-local-import-btn"
                         disabled={isBusy}
                         onClick={onImportFolder}
-                        className={`android-touch-target inline-flex items-center gap-1.5 rounded-full px-4 text-xs font-semibold disabled:opacity-50 sm:text-sm ${theme.primaryBtnTheme}`}
+                        className="android-chrome-button is-primary"
                     >
                         <FolderOpen size={15} />
                         <span>{t('android.local.importFolder')}</span>
@@ -313,7 +292,7 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
                         data-testid="android-local-rescan-btn"
                         disabled={isBusy}
                         onClick={onRescanFolders}
-                        className={`android-touch-target inline-flex items-center gap-1.5 rounded-full border px-4 text-xs font-semibold disabled:opacity-50 sm:text-sm ${theme.cardTheme}`}
+                        className="android-chrome-button"
                     >
                         <RefreshCw size={15} className={isBusy ? 'animate-spin' : ''} />
                         <span>{t('android.local.rescan')}</span>
@@ -322,68 +301,38 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
             </div>
 
             {localCards.length === 0 ? (
-                <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
-                    <div className={`flex h-16 w-16 items-center justify-center rounded-3xl ${theme.isDaylight ? 'bg-zinc-900/8 text-zinc-900' : 'bg-white/10 text-white'}`}>
-                        <Music2 size={28} />
-                    </div>
+                <div className="flex flex-col items-center justify-center px-4 py-20 text-center">
+                    <Music2 size={30} className="opacity-40" />
                     <h2 className="mt-4 text-lg font-bold tracking-tight sm:text-xl">
                         {t('android.local.emptyTitle')}
                     </h2>
-                    <p className={`mt-1.5 max-w-md text-xs leading-relaxed sm:text-sm ${theme.subtleText}`}>
+                    <p className="android-body-text mt-1.5 max-w-md">
                         {t('android.local.emptyHint')}
                     </p>
                 </div>
             ) : (
                 <div
-                    className="grid gap-4 sm:gap-5"
+                    className="android-gallery-grid"
                     style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
                 >
                     {localCards.map(col => {
-                        const coverSrc = col.coverUrl ? getSizedCoverUrl(col.coverUrl, CARD_COVER_PX) : '';
                         const isSelected = selectedCollection?.id === col.id && selectedCollection?.type === col.type;
                         const subtitle = col.artists?.map(a => a.name).filter(Boolean).join(', ') || col.description || '';
                         return (
-                            <button
+                            <AndroidGalleryCard
                                 key={col.id}
-                                type="button"
-                                data-testid="android-local-card"
-                                onClick={() => onSelectCollection(col)}
-                                className={`android-card-item group flex flex-col overflow-hidden rounded-2xl border p-2.5 text-left transition-transform duration-120 active:scale-[0.97] ${
-                                    isSelected ? theme.activeCardTheme : theme.cardTheme
-                                }`}
-                            >
-                                <div className="relative aspect-square w-full shrink-0 overflow-hidden rounded-xl bg-white/5">
-                                    {coverSrc ? (
-                                        <img
-                                            src={coverSrc}
-                                            alt={col.name}
-                                            loading="lazy"
-                                            decoding="async"
-                                            className="h-full w-full object-cover"
-                                        />
-                                    ) : (
-                                        <div className="flex h-full w-full items-center justify-center opacity-35">
-                                            {col.type === 'local_all' ? <Music2 size={34} /> : <Disc3 size={34} />}
-                                        </div>
-                                    )}
-                                    <span className="absolute left-2 top-2 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white">
-                                        {col.type === 'local_all' ? t('android.nav.local') : t('android.badges.album')}
-                                    </span>
-                                    {col.trackCount !== undefined && (
-                                        <span className="absolute bottom-2 right-2 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white">
-                                            {t('android.meta.tracksCount', { count: col.trackCount })}
-                                        </span>
-                                    )}
-                                </div>
-                                <div className="mt-2.5 line-clamp-2 text-sm font-semibold leading-snug sm:text-[15px]">
-                                    {col.name}
-                                </div>
-                                {subtitle && (
-                                    <div className={`mt-1 truncate text-xs ${theme.subtleText}`}>
-                                        {subtitle}
-                                    </div>
-                                )}
-                            </button>
+                                testId="android-local-card"
+                                title={col.name}
+                                {...(col.coverUrl ? { coverUrl: col.coverUrl } : {})}
+                                eyebrowLabel={col.type === 'local_all' ? t('android.nav.local') : t('android.badges.album')}
+                                {...(col.trackCount !== undefined
+                                    ? { countLabel: t('android.meta.tracksCount', { count: col.trackCount }) }
+                                    : {})}
+                                {...(subtitle ? { subtitle } : {})}
+                                isSelected={isSelected}
+                                fallbackIcon={col.type === 'local_all' ? <Music2 size={34} /> : <Disc3 size={34} />}
+                                onSelect={() => onSelectCollection(col)}
+                            />
                         );
                     })}
                 </div>

@@ -114,9 +114,18 @@ class SystemBarsStateTracker(initial: SystemBarsState = SystemBarsState.DEFAULT)
     @Volatile
     private var current: SystemBarsState = initial
 
+    @Volatile
+    private var lightSystemBars: Boolean = false
+
     private var lastDispatched: SystemBarsState? = null
 
     fun snapshot(): SystemBarsState = current
+
+    fun isLightSystemBars(): Boolean = lightSystemBars
+
+    fun setLightSystemBars(light: Boolean) {
+        lightSystemBars = light
+    }
 
     @Synchronized
     fun update(next: SystemBarsState): Boolean {

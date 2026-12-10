@@ -19,6 +19,7 @@
     "likesDesc": "Lagu yang Anda sukai di SoundCloud"
   },
   "explore": {
+    "streamFeed": "Feed SoundCloud",
     "stream": "Stream",
     "selections": "Pilihan Rekomendasi",
     "discover": "Jelajahi",

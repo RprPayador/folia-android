@@ -19,4 +19,5 @@ const getWebApiBase = (): string => (
 export const registerWebSource = (): string[] => registerFoliumWebSource({
     package: source,
     create: env => createSource({ ...env, web: { apiBase: getWebApiBase() } }),
+    proxiedCoverHosts: ['music.126.net', '*.music.126.net'],
 });

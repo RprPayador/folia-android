@@ -1,4 +1,6 @@
 import { URL } from 'url';
+import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
+import { fetchPublicCover } from './_lib/publicCover.js';
 
 // 当前文件：Vercel 歌词请求代理函数的 TypeScript 源文件。
 
@@ -41,7 +43,20 @@ function isAllowedLyricProxyHost(hostname: string): boolean {
     hostname === 'kugou.com' || hostname.endsWith('.kugou.com');
 }
 
-export default async function handler(req: any, res: any) {
+interface RelayRequest {
+  method: string;
+  query: { url?: string };
+  headers: IncomingHttpHeaders;
+  body?: string | object | null;
+}
+
+interface RelayResponse extends ServerResponse {
+  status(code: number): this;
+  json(value: unknown): void;
+  send(value: Buffer): void;
+}
+
+export default async function handler(req: RelayRequest, res: RelayResponse) {
   // Allow CORS for the proxy
   Object.entries(CORS_HEADERS).forEach(([key, value]) => {
     res.setHeader(key, value);
@@ -59,6 +74,12 @@ export default async function handler(req: any, res: any) {
   try {
     const targetUrl = new URL(targetUrlStr);
     const hostname = targetUrl.hostname;
+    const cover = await fetchPublicCover(targetUrl, req.method);
+    if (cover) {
+      cover.headers.forEach((value, key) => { res.setHeader(key, value); });
+      res.status(cover.status).end(Buffer.from(await cover.arrayBuffer()));
+      return;
+    }
 
     // Security check: only allow proxying to known lyric provider domains
     const isAllowed = isAllowedLyricProxyHost(hostname);
