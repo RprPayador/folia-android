@@ -48,8 +48,8 @@ android {
         applicationId "top.izuna.foliamajor.android"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 12
-        versionName "0.0.12"
+        versionCode 13
+        versionName "0.0.13"
         buildConfigField "String", "SOUNDCLOUD_OAUTH_CLIENT_ID", quoteBuildConfigString(soundCloudOAuthClientId)
         buildConfigField "String", "SOUNDCLOUD_OAUTH_CLIENT_SECRET", quoteBuildConfigString(soundCloudOAuthClientSecret)
         buildConfigField "String", "SOUNDCLOUD_OAUTH_REDIRECT_URI", quoteBuildConfigString(soundCloudOAuthRedirectUri)
