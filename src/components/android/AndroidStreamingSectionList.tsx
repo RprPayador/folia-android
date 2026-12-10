@@ -99,7 +99,7 @@ export const resolveStreamingProviderAvatarSrc = (avatarUrl?: string): string =>
 
 /**
  * Aggregates multi-source sections by `providerId` so Scheme 1 docked accordion bars never exceed
- * one bar per selected platform (e.g., at most NetEase / Bandcamp / SoundCloud = 3 bars total).
+ * one bar per selected platform (e.g., three selected platforms give at most three bars).
  */
 export const groupStreamingSectionsByProvider = (
     sections: readonly StreamingSectionBlock[],

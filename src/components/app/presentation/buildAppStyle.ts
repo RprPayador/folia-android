@@ -40,5 +40,5 @@ export const buildAppStyle = ({
         '--text-on-accent': resolveTextOnAccent(theme.accentColor, backgroundColor, theme.primaryColor),
         backgroundColor: transparentBackground ? 'transparent' : 'var(--bg-color)',
         color: 'var(--text-primary)',
-    } as CSSProperties;
+    } satisfies CSSProperties & Record<`--${string}`, string>;
 };

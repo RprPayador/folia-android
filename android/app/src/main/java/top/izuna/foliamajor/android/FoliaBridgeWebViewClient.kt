@@ -286,7 +286,15 @@ class FoliaBridgeWebViewClient(
                         )
                     }
 
-                    val cover = sourceHttpProxy.fetchCoverMedia(targetUrl)
+                    val isHead = method.equals("HEAD", ignoreCase = true)
+                    if (!isHead && !method.equals("GET", ignoreCase = true)) {
+                        return@runLocalInterceptSafely LocalInterceptResponse(
+                            mimeType = "text/plain", encoding = null, statusCode = 405, reasonPhrase = "Method Not Allowed",
+                            headers = mapOf("Allow" to "GET, HEAD, OPTIONS", "Access-Control-Allow-Origin" to corsOrigin),
+                            body = ByteArray(0),
+                        )
+                    }
+                    val cover = sourceHttpProxy.fetchCoverMedia(targetUrl, isHead)
                     val headers = buildMediaCorsHeaders(
                         ok = cover.ok,
                         isPlaylist = false,

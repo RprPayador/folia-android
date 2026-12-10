@@ -1,3 +1,5 @@
+import { fetchPublicCover } from '../api-ts/_lib/publicCover';
+
 // worker/lyric-proxy.ts
 
 /**
@@ -48,6 +50,8 @@ export async function handleLyricProxy(request: Request): Promise<Response> {
   try {
     const targetUrl = new URL(targetUrlStr);
     const hostname = targetUrl.hostname;
+    const cover = await fetchPublicCover(targetUrl, request.method);
+    if (cover) return cover;
 
     // Security check: only allow proxying to known lyric provider domains
     const isAllowed = isAllowedLyricProxyHost(hostname);

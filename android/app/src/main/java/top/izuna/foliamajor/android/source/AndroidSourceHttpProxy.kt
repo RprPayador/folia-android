@@ -144,10 +144,18 @@ class SourceProxyRegistry(
 
     fun get(sourceId: String): SourceProxyPolicy? = policies[sourceId.trim()]
 
+    // Public artwork only. The independent NetEase API bridge owns its login and API requests.
+    internal fun isNeteaseArtwork(uri: URI): Boolean {
+        val host = uri.host?.lowercase() ?: return false
+        return (host == "music.126.net" || host.endsWith(".music.126.net")) &&
+            uri.scheme.equals("https", ignoreCase = true) && uri.rawUserInfo == null &&
+            (uri.port == -1 || uri.port == 443)
+    }
+
     fun isCoverUrlAllowed(rawUrl: String): Boolean {
         val uri = parseHttpsUri(rawUrl) ?: return false
         val host = uri.host?.lowercase() ?: return false
-        return policies.values.any { it.isCoverHostAllowed(host) }
+        return isNeteaseArtwork(uri) || policies.values.any { it.isCoverHostAllowed(host) }
     }
 
     fun isMediaUrlAllowed(rawUrl: String): Boolean {
@@ -305,6 +313,7 @@ class AndroidSourceHttpProxy(
         private const val MAX_BODY_CHARS = 2_000_000
         private const val MAX_BINARY_BYTES = 16 * 1024 * 1024
         private const val MAX_REDIRECTS = 5
+        private val RASTER_CONTENT_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp")
         private val CONTENT_RANGE_START_REGEX = Regex("^bytes\\s+(\\d+)-", RegexOption.IGNORE_CASE)
         private val REQUEST_RANGE_START_REGEX = Regex("^bytes=(\\d+)-", RegexOption.IGNORE_CASE)
 
@@ -605,13 +614,13 @@ class AndroidSourceHttpProxy(
     }
 
     /** Fetches whitelisted cover/image media bytes without auth cookies for same-origin CORS-safe WebView rendering. */
-    fun fetchCoverMedia(rawUrl: String): SourceBinaryResponse {
+    fun fetchCoverMedia(rawUrl: String, isHead: Boolean = false): SourceBinaryResponse {
         val uri = registry.parseHttpsUri(rawUrl)
             ?: return SourceBinaryResponse(false, 403, "text/plain", ByteArray(0))
         if (!registry.isCoverUrlAllowed(rawUrl)) {
             return SourceBinaryResponse(false, 403, "text/plain", ByteArray(0))
         }
-        return fetchBinaryResource(uri, acceptHeader = "image/*,*/*;q=0.8", rangeHeader = null, defaultContentType = "image/jpeg")
+        return fetchBinaryResource(uri, acceptHeader = "image/*,*/*;q=0.8", rangeHeader = null, defaultContentType = "image/jpeg", isHead = isHead)
     }
 
     /**
@@ -796,12 +805,14 @@ class AndroidSourceHttpProxy(
         acceptHeader: String,
         rangeHeader: String?,
         defaultContentType: String,
+        isHead: Boolean = false,
     ): SourceBinaryResponse {
         var currentUri = initialUri
+        val artworkOnly = registry.isNeteaseArtwork(initialUri)
         return try {
             var hops = 0
             while (hops <= MAX_REDIRECTS) {
-                val reqBuilder = buildMediaRequestBuilder(currentUri, acceptHeader = acceptHeader, rangeHeader = rangeHeader)
+                val reqBuilder = buildMediaRequestBuilder(currentUri, acceptHeader = acceptHeader, rangeHeader = rangeHeader, isHead = isHead)
                 baseClient.newCall(reqBuilder.build()).execute().use { res ->
                     if (res.code in setOf(301, 302, 303, 307, 308)) {
                         val location = res.header("Location")?.trim()
@@ -811,7 +822,9 @@ class AndroidSourceHttpProxy(
                             } catch (_: Exception) {
                                 null
                             }
-                            if (resolved == null || !registry.isMediaUrlAllowed(resolved.toString())) {
+                            val allowed = resolved != null && if (artworkOnly) registry.isNeteaseArtwork(resolved)
+                                else registry.isMediaUrlAllowed(resolved.toString())
+                            if (resolved == null || !allowed) {
                                 return SourceBinaryResponse(false, 403, "text/plain", ByteArray(0))
                             }
                             currentUri = resolved
@@ -819,12 +832,18 @@ class AndroidSourceHttpProxy(
                             return@use
                         }
                     }
-                    val rawBytes = res.body?.bytes() ?: ByteArray(0)
-                    if (rawBytes.size > MAX_BINARY_BYTES) {
+                    val rawType = res.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
+                    if (artworkOnly && (res.code != 200 || rawType !in RASTER_CONTENT_TYPES)) {
+                        val status = if (res.code in 400..599) res.code else 415
+                        return SourceBinaryResponse(false, status, "text/plain", ByteArray(0))
+                    }
+                    val body = res.body
+                    if (!isHead && body?.source()?.request(MAX_BINARY_BYTES + 1L) == true) {
                         return SourceBinaryResponse(false, 413, "text/plain", ByteArray(0))
                     }
+                    val rawBytes = if (isHead) ByteArray(0) else body?.bytes() ?: ByteArray(0)
                     val contentType = resolveMediaContentType(res.header("Content-Type"), defaultContentType)
-                    val contentLength = rawBytes.size.toLong()
+                    val contentLength = if (isHead) res.header("Content-Length")?.toLongOrNull() else rawBytes.size.toLong()
                     val acceptRanges = res.header("Accept-Ranges")?.trim()?.takeIf { it.isNotEmpty() }
                         ?: if (res.code == 206) "bytes" else null
                     if (!(res.isSuccessful || res.code == 206)) {

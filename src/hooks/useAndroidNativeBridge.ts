@@ -23,6 +23,7 @@ import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { logPlaybackFailure } from '../utils/playbackFailure';
+import { getContrastRatio } from '../utils/themeColorMath';
 
 // Bridges Folia playback, safe areas, background lifecycle, and hardware back presses with native Android.
 
@@ -36,6 +37,7 @@ export interface UseAndroidNativeBridgeOptions {
     unknownArtistLabel: string;
     currentView: 'home' | 'player' | 'lattice';
     isDaylight: boolean;
+    backgroundColor?: string;
     onNavigateHome: () => void;
     onNavigateBackFromLattice?: () => void;
     onCloseOverlay: () => boolean;
@@ -48,6 +50,14 @@ export interface UseAndroidNativeBridgeOptions {
 
 const POSITION_SYNC_INTERVAL_MS = 10000;
 const MAX_TRACKED_MEDIA_ACTION_SEQS = 64;
+
+export const shouldUseDarkAndroidBarIcons = ({
+    currentView, backgroundColor, isDaylight,
+}: Pick<UseAndroidNativeBridgeOptions, 'currentView' | 'backgroundColor' | 'isDaylight'>): boolean => (
+    currentView === 'player' || (backgroundColor
+        ? getContrastRatio('#000', backgroundColor) >= getContrastRatio('#fff', backgroundColor)
+        : isDaylight)
+);
 
 /**
  * Mirrors a native system-bar snapshot onto the document root: the four `--android-safe-*` insets and
@@ -108,6 +118,7 @@ export const useAndroidNativeBridge = ({
     unknownArtistLabel,
     currentView,
     isDaylight,
+    backgroundColor,
     onNavigateHome,
     onNavigateBackFromLattice,
     onCloseOverlay,
@@ -397,14 +408,14 @@ export const useAndroidNativeBridge = ({
     }, [isNativeStateRead, shouldImmerse]);
 
     // Sync Android system status/navigation bar icon brightness with current surface polarity.
-    // Home and Lattice follow user daylight theme; Player stage is always dark so system icons stay light.
+    // Android's light-bar appearance selects dark foreground icons for both system bars.
     useEffect(() => {
         if (!isAndroidApp()) return;
         const plugin = getAndroidNativePlugin();
         if (!plugin) return;
-        const isLightPage = (currentView === 'home' || currentView === 'lattice') && isDaylight;
-        void plugin.setSystemBarAppearance({ light: isLightPage }).catch(() => undefined);
-    }, [currentView, isDaylight]);
+        const darkIcons = shouldUseDarkAndroidBarIcons({ currentView, backgroundColor, isDaylight });
+        void plugin.setSystemBarAppearance({ light: darkIcons }).catch(() => undefined);
+    }, [currentView, backgroundColor, isDaylight]);
 
     // Keep screen awake whenever the Player toggle is on OR "Prevent display sleep during playback" is enabled while playing.
     const shouldKeepScreenOn = (currentView === 'player' && keepScreenOn)

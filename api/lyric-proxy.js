@@ -1,4 +1,5 @@
 import { URL } from 'url';
+import { fetchPublicCover } from './_lib/publicCover.js';
 // 当前文件：Vercel 歌词请求代理函数的 TypeScript 源文件。
 const CORS_HEADERS = {
     'Access-Control-Allow-Origin': '*',
@@ -51,6 +52,12 @@ export default async function handler(req, res) {
     try {
         const targetUrl = new URL(targetUrlStr);
         const hostname = targetUrl.hostname;
+        const cover = await fetchPublicCover(targetUrl, req.method);
+        if (cover) {
+            cover.headers.forEach((value, key) => { res.setHeader(key, value); });
+            res.status(cover.status).end(Buffer.from(await cover.arrayBuffer()));
+            return;
+        }
         // Security check: only allow proxying to known lyric provider domains
         const isAllowed = isAllowedLyricProxyHost(hostname);
         if (!isAllowed) {

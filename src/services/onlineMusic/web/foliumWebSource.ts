@@ -80,7 +80,10 @@ const registered = new Map<string, () => void>();
 const hostMatcher = (hosts: readonly string[]): ((url: URL) => boolean) => {
     const exact = new Set(hosts.filter((host) => !host.startsWith('*.')).map((host) => host.toLowerCase()));
     const suffixes = hosts.filter((host) => host.startsWith('*.')).map((host) => host.slice(1).toLowerCase());
-    return (url) => exact.has(url.hostname) || suffixes.some((suffix) => url.hostname.endsWith(suffix));
+    // Legacy http artwork is upgraded to HTTPS by both byte-reading callers.
+    return (url) => (url.protocol === 'https:' || url.protocol === 'http:')
+        && !url.username && !url.password && !url.port
+        && (exact.has(url.hostname) || suffixes.some((suffix) => url.hostname.endsWith(suffix)));
 };
 
 /** The mod as the adapter is told of it: a built-in source mod, loaded, every source of its manifest enabled. */
