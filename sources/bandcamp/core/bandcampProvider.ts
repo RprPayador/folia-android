@@ -46,7 +46,7 @@ interface LoginSessionRecord {
 }
 
 let cachedSummary: BandcampCollectionSummary | null = null;
-let cachedFeedCrumb: string | null = null;
+let cachedFeedCrumb: { fanId: string; value: string } | null = null;
 let cachedUserAlbums: { userId: string; fetchedAt: number; items: FoliumSourceCollection[] } | null = null;
 const collectionUrlIndex = new Map<string, string>();
 const fanAvatarCache = new Map<string, string | null>();
@@ -588,8 +588,9 @@ const fetchMusicFeedSection = async (
     };
     let parsed: BandcampMusicFeedPage = { items: [], hasMore: false };
     let updatesBefore = olderThan;
+    let crumb = cachedFeedCrumb?.fanId === summary.fanId ? cachedFeedCrumb.value : undefined;
     if (!olderThan) {
-        cachedFeedCrumb = null;
+        crumb = undefined;
         const res = await transport.request({ method: 'GET', url: feedUrl, headers, includeAuth: true });
         if (isBandcampFastlyChallengeHtml(res.bodyText)) {
             console.warn('[Bandcamp] Music Feed requires browser verification', { status: res.status });
@@ -601,19 +602,23 @@ const fetchMusicFeedSection = async (
                 `Bandcamp Music Feed failed (${res.status})`, { httpStatus: res.status || undefined });
         } else {
             parsed = parseMusicFeedHtml(res.bodyText, feedSubtitles());
+            if (parsed.fanId && parsed.fanId !== summary.fanId) {
+                throw bandcampError('auth-required', 'Bandcamp Music Feed account changed');
+            }
             if (!parsed.crumb && !parsed.items.length) {
                 const profile = await transport.request({ method: 'GET', url: profileUrl, headers, includeAuth: true }).catch(() => null);
                 if (profile?.ok && !isBandcampFastlyChallengeHtml(profile.bodyText)) {
                     parsed.crumb = parseMusicFeedHtml(profile.bodyText, feedSubtitles()).crumb;
                 }
             }
-            cachedFeedCrumb = parsed.crumb ?? null;
+            crumb = parsed.crumb;
             if (!parsed.items.length) updatesBefore = String(Math.floor(Date.now() / 1000) + 1);
         }
     }
     if (updatesBefore) {
         const params = new URLSearchParams({ fan_id: summary.fanId, older_than: updatesBefore });
-        if (cachedFeedCrumb) params.set('crumb', cachedFeedCrumb);
+        if (cachedSummary?.fanId !== summary.fanId) throw bandcampError('auth-required', 'Bandcamp Music Feed account changed');
+        if (crumb) params.set('crumb', crumb);
         const res = await transport.request({
             method: 'POST', url: `${BANDCAMP_ORIGIN}/fan_dash_feed_updates`, includeAuth: true,
             headers: {
@@ -625,10 +630,12 @@ const fetchMusicFeedSection = async (
         });
         if (res.ok && !isBandcampFastlyChallengeHtml(res.bodyText)) {
             parsed = parseMusicFeedUpdates(res.bodyText, feedSubtitles());
-        } else if (olderThan) {
+        } else {
             throw bandcampError('network', `Bandcamp Music Feed page failed (${res.status})`, { httpStatus: res.status || undefined });
         }
     }
+    if (cachedSummary?.fanId !== summary.fanId) throw bandcampError('auth-required', 'Bandcamp Music Feed account changed');
+    if (!olderThan) cachedFeedCrumb = crumb ? { fanId: summary.fanId, value: crumb } : null;
     rememberCollections(parsed.items.map(entry => entry.collection));
     for (const { featuredSong } of parsed.items) {
         if (featuredSong) {
@@ -1072,7 +1079,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
             async getSectionItems(cursor) {
                 if (cursor.startsWith('mf:')) {
                     const summary = cachedSummary ?? await fetchCollectionSummary();
-                    if (!summary) return { items: [] };
+                    if (!summary) throw bandcampError('auth-required', 'Bandcamp Music Feed requires sign-in');
                     const { section, nextCursor } = await fetchMusicFeedSection(summary, cursor.slice(3));
                     return { items: section.items, ...(nextCursor ? { moreCursor: nextCursor } : {}) };
                 }

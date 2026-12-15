@@ -13,6 +13,7 @@ import type {
 import { omni } from '../../services/onlineMusic/omni';
 import { getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import type { AndroidStreamingSubTab } from './androidUiStore';
+import { DISCOVER_SECTION, DISCOVER_START, MUSIC_FEED_SECTION, refreshMusicFeed, useBandcampMusicFeed } from './useBandcampMusicFeed';
 
 // Multi-source data loader for the Android Streaming view: fetches playlists, saved albums/Collection/Wishlist,
 // and per-source recommended / Music Feed / Discover sections concurrently without mutating activeProviderId.
@@ -60,6 +61,10 @@ export interface StreamingSectionBlock {
     isLoadingMore?: boolean;
     /** True while this platform's feed is being re-read from its own refresh button. */
     isRefreshing?: boolean;
+    batchAction?: 'retry';
+    reachedEnd?: boolean;
+    refreshNotice?: 'new' | 'unchanged' | null;
+    moreError?: boolean;
 }
 
 export interface ProviderAlbumFeedState {
@@ -304,10 +309,11 @@ export const useAndroidStreamingFeeds = ({
 }: UseAndroidStreamingFeedsOptions) => {
     const { t } = useTranslation();
     const [albumStates, setAlbumStates] = useState<Record<string, ProviderAlbumFeedState>>({});
-    const [recStates, setRecStates] = useState<Record<string, ProviderRecFeedState>>({});
+    const [recStates, setRecStates] = useState<Partial<Record<string, ProviderRecFeedState>>>({});
     const [refreshingProviders, setRefreshingProviders] = useState<Record<string, boolean>>({});
     const [refreshEpoch, setRefreshEpoch] = useState(0);
     const generationRef = useRef<Record<string, number>>({});
+    const recommendationKeys = useRef(new Map<OnlineProviderId, string>());
     const albumStatesRef = useRef<Record<string, ProviderAlbumFeedState>>({});
     const loadingMoreAlbumsRef = useRef<Set<string>>(new Set());
 
@@ -318,6 +324,10 @@ export const useAndroidStreamingFeeds = ({
             .map(id => providers.find(row => row.providerId === id))
             .filter((row): row is ProviderAccountSummary => Boolean(row))
     ), [providers, selectedSourceIds]);
+
+    const fanId = providers.find(row => row.providerId === 'bandcamp')?.user?.id;
+    const readingMusicFeed = enabled && activeSubTab === 'recommended' && selectedSourceIds.includes('bandcamp');
+    const musicFeed = useBandcampMusicFeed(fanId == null ? null : String(fanId), readingMusicFeed);
 
     const supportsPlaylists = useMemo(() => (
         selectedProviders.some(row => {
@@ -458,6 +468,11 @@ export const useAndroidStreamingFeeds = ({
         // Personalized recommendation sources need sign-in for daily/recommended feeds;
         // explore-native sources serve public discovery anonymously and account feeds when signed in.
         const useExplorePrimary = Boolean(caps.explore && !caps.recommendations);
+        if (!force && recommendationKeys.current.get(providerId) === ownerKey) return;
+        recommendationKeys.current.set(providerId, ownerKey);
+        const key = `rec:${providerId}`;
+        const gen = (generationRef.current[key] ?? 0) + 1;
+        generationRef.current[key] = gen;
         if (!useExplorePrimary && !provider.user) {
             setRecStates(prev => ({
                 ...prev,
@@ -466,13 +481,8 @@ export const useAndroidStreamingFeeds = ({
             return;
         }
 
-        let shouldSkip = false;
         setRecStates(prev => {
             const existing = prev[providerId];
-            if (!force && existing && existing.ownerKey === ownerKey && (existing.status === 'loading' || existing.status === 'ready')) {
-                shouldSkip = true;
-                return prev;
-            }
             return {
                 ...prev,
                 [providerId]: {
@@ -482,18 +492,13 @@ export const useAndroidStreamingFeeds = ({
                 },
             };
         });
-        if (shouldSkip) return;
-
-        const key = `rec:${providerId}`;
-        const gen = (generationRef.current[key] ?? 0) + 1;
-        generationRef.current[key] = gen;
 
         const providerLabel = labelForProvider(provider);
         const providerMark = markForProvider(providerId, providerLabel);
 
         try {
             if (useExplorePrimary) {
-                const feed = await omni.getProviderExploreFeed(providerId);
+                const feed = await omni.getProviderExploreFeed(providerId, providerId === 'bandcamp' ? DISCOVER_START : undefined);
                 if (generationRef.current[key] !== gen) return;
                 const sections = buildExploreSectionBlocks({
                     providerId,
@@ -563,6 +568,7 @@ export const useAndroidStreamingFeeds = ({
         } catch (error) {
             console.warn('[AndroidStreaming] Failed to load provider recommendations', { providerId }, error);
             if (generationRef.current[key] !== gen) return;
+            recommendationKeys.current.delete(providerId);
             setRecStates(prev => ({
                 ...prev,
                 [providerId]: {
@@ -595,6 +601,9 @@ export const useAndroidStreamingFeeds = ({
         const normalizedSectionId = sectionId.startsWith(`rec:${providerId}:`)
             ? sectionId.slice(`rec:${providerId}:`.length)
             : sectionId;
+        if (normalizedSectionId === MUSIC_FEED_SECTION) return;
+        const key = `rec:${providerId}`;
+        const generation = generationRef.current[key];
         setRecStates(prev => {
             const cur = prev[providerId];
             if (!cur) return prev;
@@ -602,6 +611,7 @@ export const useAndroidStreamingFeeds = ({
         });
         try {
             const page = await omni.getProviderExploreSectionItems(providerId, cursor);
+            if (generationRef.current[key] !== generation) return;
             const appended = splitExploreSectionEntries(page.items, providerId, providerLabel, providerMark);
             setRecStates(prev => {
                 const cur = prev[providerId];
@@ -612,12 +622,12 @@ export const useAndroidStreamingFeeds = ({
                         ...cur,
                         loadingMoreSectionId: null,
                         recommendedSections: cur.recommendedSections.map(sec => (
-                            sec.id === normalizedSectionId
+                            sec.id === normalizedSectionId && sec.moreCursor === cursor
                                 ? {
                                     ...sec,
                                     items: [...sec.items, ...appended.items],
                                     songs: [...sec.songs, ...appended.songs],
-                                    moreCursor: page.moreCursor,
+                                    moreCursor: sec.id === DISCOVER_SECTION && page.moreCursor === cursor ? undefined : page.moreCursor,
                                 }
                                 : sec
                         )),
@@ -625,6 +635,7 @@ export const useAndroidStreamingFeeds = ({
                 };
             });
         } catch (error) {
+            if (generationRef.current[key] !== generation) return;
             console.warn('[AndroidStreaming] Failed to load more explore items', { providerId, sectionId }, error);
             setRecStates(prev => {
                 const cur = prev[providerId];
@@ -638,6 +649,11 @@ export const useAndroidStreamingFeeds = ({
         // Bumping refreshEpoch updates ownerKey and lets the activeSubTab effect trigger one clean reload.
         setRefreshEpoch(prev => prev + 1);
     }, []);
+
+    const refreshFromStart = useCallback(() => {
+        if (readingMusicFeed && musicFeed) void refreshMusicFeed();
+        refresh();
+    }, [musicFeed, readingMusicFeed, refresh]);
 
     /**
      * Re-reads one platform's recommendations / feed (or its saved albums on the albums tab) and leaves the
@@ -837,16 +853,43 @@ export const useAndroidStreamingFeeds = ({
                 });
                 continue;
             }
+            if (provider.providerId === 'bandcamp' && provider.user) {
+                const { items } = splitExploreSectionEntries(musicFeed?.items ?? [], provider.providerId, providerLabel, providerMark);
+                const pending = !musicFeed || musicFeed.status === 'idle' || musicFeed.status === 'loading';
+                const failed = musicFeed?.status === 'error' || musicFeed?.failedRead === 'latest';
+                blocks.push({
+                    id: `rec:${provider.providerId}:${MUSIC_FEED_SECTION}`,
+                    providerId: provider.providerId,
+                    providerLabel,
+                    providerMark,
+                    providerAvatarUrl: provider.user.avatarUrl,
+                    title: t('android.streaming.musicFeedSectionTitle'),
+                    items,
+                    hasMore: Boolean(musicFeed?.cursor),
+                    paginationKind: 'explore',
+                    isLoading: pending && items.length === 0,
+                    isRefreshing: Boolean(musicFeed?.isRefreshing),
+                    isLoadingMore: Boolean(musicFeed?.isLoadingMore),
+                    needsSignIn: false,
+                    signedIn: true,
+                    error: failed,
+                    batchAction: failed ? 'retry' : undefined,
+                    reachedEnd: musicFeed?.reachedEnd,
+                    refreshNotice: musicFeed?.refreshNotice,
+                    moreError: musicFeed?.moreError,
+                });
+            }
             const loadedSections = state?.recommendedSections ?? [];
             if (loadedSections.length === 0) {
+                const discover = provider.providerId === 'bandcamp';
                 blocks.push({
-                    id: `rec:${provider.providerId}:pending`,
+                    id: `rec:${provider.providerId}:${discover ? DISCOVER_SECTION : 'pending'}`,
                     providerId: provider.providerId,
                     providerLabel,
                     providerMark,
                     ...(provider.user?.avatarUrl ? { providerAvatarUrl: provider.user.avatarUrl } : {}),
                     title: useExplorePrimary
-                        ? (provider.user ? t('android.streaming.musicFeedSectionTitle') : t('android.streaming.discoverSectionTitle'))
+                        ? (provider.user && !discover ? t('android.streaming.musicFeedSectionTitle') : t('android.streaming.discoverSectionTitle'))
                         : t('android.streaming.recommendedSectionTitle'),
                     items: [],
                     isLoading: state?.status === 'loading' || !state,
@@ -879,7 +922,7 @@ export const useAndroidStreamingFeeds = ({
             }
         }
         return blocks;
-    }, [recStates, refreshingProviders, selectedProviders, t]);
+    }, [musicFeed, recStates, refreshingProviders, selectedProviders, t]);
 
     const isLoadingAny = useMemo(() => {
         const activeBlocks = activeSubTab === 'playlists'
@@ -898,6 +941,7 @@ export const useAndroidStreamingFeeds = ({
         recommendedSections,
         isLoadingAny,
         refresh,
+        refreshFromStart,
         refreshProvider,
         loadMoreProviderAlbums,
         loadMoreExploreSection,

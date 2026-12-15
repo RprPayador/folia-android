@@ -291,6 +291,8 @@ describe('Bandcamp HTML & JSON parsers', () => {
         }), subtitles);
         expect(next.items).toHaveLength(1);
         expect(next.items[0].collection.name).toBe('Blue Signal');
+        expect(() => parseMusicFeedUpdates('<html>offline</html>', subtitles)).toThrow();
+        expect(() => parseMusicFeedUpdates('{"error":"unavailable"}', subtitles)).toThrow();
     });
 
     it('parses Bandcamp Discover JSON and handles bcbits cover sizing', () => {

@@ -2755,10 +2755,12 @@ export default {
     "aiModelChoose": "Pilih model",
     "aiModelManual": "Masukkan manual",
     "aiModelPlaceholder": "ID Model",
+    "aiModelManualHint": "Masukkan ID model yang didukung endpoint ini. Ini juga berfungsi saat daftar model gagal diambil.",
     "aiModelsAuthError": "Kunci tidak valid atau tidak ada izin untuk melihat model",
     "aiModelsTimeout": "Permintaan model habis waktu. Coba lagi.",
     "aiModelsEmpty": "Tidak ada model. Anda dapat memasukkan model secara manual.",
     "aiModelsError": "Gagal mengambil model. Periksa URL API dan kunci.",
+    "aiModelsManualFallback": "Gagal mengambil daftar model; menggunakan model yang dimasukkan manual {{model}}.",
     "aiModelDefault": "Bawaan: {{model}}",
     "aiModelRetired": "{{model}} sudah dihentikan. Beralihlah ke {{replacement}}.",
     "aiModelAlwaysThinks": "Model ini tidak bisa mematikan mode berpikir, jadi segmentasi lirik akan lebih lambat.",
@@ -4270,6 +4272,7 @@ export default {
     "aiTestConnection": "Uji koneksi",
     "aiTestRunning": "Menguji...",
     "aiTestConnectionDesc": "Mengirim \"hello\" ke endpoint dengan nilai yang ada di formulir saat ini (tidak perlu disimpan dulu). Jika kolom kunci kosong, kunci yang tersimpan akan dipakai.",
+    "aiTestConnectionAndroidDesc": "Menguji nilai yang ada di formulir saat ini (tidak perlu disimpan dulu); jika berhasil, pengaturan AI saat ini disimpan otomatis.",
     "aiTestSuccess": "Terhubung",
     "aiTestFailed": "Koneksi gagal",
     "aiTestDuration": "Waktu",
@@ -7610,7 +7613,8 @@ export default {
     "nav": {
       "folia": "Folia",
       "local": "Lokal",
-      "streaming": "Streaming"
+      "streaming": "Streaming",
+      "collage": "Kolase"
     },
     "navSubtitle": {
       "folia": "Daftar putar lintas sumber & favorit",
@@ -7659,6 +7663,19 @@ export default {
         "albums": "Album / Koleksi",
         "recommended": "Rekomendasi / Feed"
       },
+      "shortTabs": {
+        "playlists": "Daftar Putar",
+        "albums": "Album",
+        "recommended": "Untukmu"
+      },
+      "batch": {
+        "next": "Muat entri Music Feed yang lebih lama",
+        "latest": "Muat ulang Music Feed dari rilisan terbaru",
+        "retry": "Coba lagi memuat Music Feed",
+        "end": "Akhir Music Feed. Muat ulang untuk melihat rilisan terbaru."
+      },
+      "refreshNew": "Rilisan Music Feed baru ditambahkan di atas.",
+      "refreshUnchanged": "Music Feed sudah yang terbaru.",
       "playlistsSectionTitle": "Daftar Putar",
       "albumsSectionTitle": "Album Tersimpan",
       "collectionGroupTitle": "Collection",

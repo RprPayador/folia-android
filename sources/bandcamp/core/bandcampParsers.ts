@@ -955,8 +955,9 @@ export const parseMusicFeedUpdates = (jsonText: string, subtitles: BandcampFeedS
     try {
         parsed = safeRecord(JSON.parse(jsonText));
     } catch {
-        return { items: [], hasMore: false };
+        throw new Error('Invalid Bandcamp Music Feed update');
     }
+    if (parsed.error || parsed.ok === false) throw new Error('Bandcamp Music Feed update failed');
     const feedData = safeRecord(parsed.feed_data ?? parsed);
     const stories = safeRecord(feedData.stories ?? parsed.stories);
     const items = normalizeFeedStories(feedData, parsed, subtitles);

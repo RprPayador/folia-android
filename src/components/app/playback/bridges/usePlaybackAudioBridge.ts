@@ -211,7 +211,12 @@ export function usePlaybackAudioBridge({
                 if (nav.audioSession) nav.audioSession.type = 'playback';
             } catch { /* audioSession unsupported */ }
             const AudioContextClass = window.AudioContext || (window as Window & typeof globalThis & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-            const ctx = new AudioContextClass();
+            let ctx: AudioContext;
+            try {
+                ctx = new AudioContextClass({ latencyHint: 'playback' });
+            } catch {
+                ctx = new AudioContextClass();
+            }
             audioContextRef.current = ctx;
             void applySavedAudioOutputToContext(ctx, useAudioSettingsStore.getState().audioOutputDeviceId);
 

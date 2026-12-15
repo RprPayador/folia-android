@@ -1,0 +1,467 @@
+/* 触控曲库的目录、平台栏与导航。详情、登录面板和迷你播放器继续使用各自的主题层。 */
+.android-touch-home {
+    --library-page: var(--bg-color, #101011);
+    --library-edge: var(--android-paper);
+    --library-label: rgba(247, 244, 238, 0.76);
+    --library-note: rgba(247, 244, 238, 0.67);
+    --library-mark: #f7c918;
+}
+
+.android-touch-home.is-daylight {
+    --library-page: var(--bg-color, #f7f5f1);
+    --library-label: rgba(28, 25, 23, 0.76);
+    --library-note: rgba(28, 25, 23, 0.67);
+    --library-mark: #1f5bc6;
+}
+
+@supports (color: color-mix(in srgb, black, white)) {
+    .android-touch-home,
+    .android-touch-home.is-daylight {
+        --library-page: color-mix(in srgb, var(--bg-color, #070707) 96%, #827c71);
+        --library-edge: color-mix(in srgb, var(--library-page) 95%, var(--android-ink));
+        --library-label: color-mix(in srgb, var(--android-ink) 76%, var(--library-page));
+        --library-note: color-mix(in srgb, var(--android-ink) 67%, var(--library-page));
+    }
+
+    .android-touch-home.is-daylight {
+        --library-page: color-mix(in srgb, var(--bg-color, #f5f5f4) 80%, #fff6e5);
+        --library-edge: color-mix(in srgb, var(--library-page) 97%, var(--android-ink));
+    }
+}
+
+.android-touch-home > div > .android-catalog {
+    --android-gutter: clamp(14px, 3vw, 42px);
+    background: var(--library-page);
+}
+
+.android-touch-home > .android-rail {
+    background: var(--library-edge);
+    box-shadow: inset -1px 0 var(--android-hairline);
+}
+
+.android-touch-home > .android-rail .android-library-brand {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 1px 12px;
+    padding: 2px 18px 4px 22px;
+}
+
+.android-touch-home > .android-rail .android-library-brand > svg {
+    grid-row: span 2;
+}
+
+.android-touch-home > .android-rail .android-library-brand > strong {
+    font-size: 23px;
+    line-height: 1.1;
+    letter-spacing: -0.04em;
+}
+
+.android-touch-home > .android-rail .android-library-brand > .android-eyebrow {
+    color: var(--library-note);
+    font-weight: 500;
+    letter-spacing: 0.025em;
+}
+
+.android-touch-home > .android-rail .android-rail-item {
+    gap: 13px;
+    color: var(--library-label);
+}
+
+.android-touch-home > .android-rail .android-rail-item.is-active {
+    color: var(--android-ink);
+    font-weight: 650;
+}
+
+.android-touch-home > .android-rail .android-rail-item::before,
+.android-touch-home > .android-bottom-nav .android-bottom-nav-item::before {
+    background: var(--library-mark);
+}
+
+.android-touch-home > .android-rail .android-rail-rule {
+    margin-block: 18px;
+    background: var(--android-rule);
+}
+
+.android-touch-home > .android-rail .android-source-list {
+    margin: 1px 0 0 20px;
+    border: 0;
+}
+
+.android-touch-home > .android-rail .android-source-row {
+    padding-right: 0;
+    gap: 0;
+}
+
+.android-touch-home > .android-rail .android-source-row:not(.is-selected) {
+    color: var(--library-note);
+}
+
+.android-touch-home > .android-rail .android-source-toggle {
+    position: relative;
+    gap: 10px;
+    padding: 0;
+}
+
+.android-touch-home > .android-rail .android-source-name {
+    font-weight: 500;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.android-touch-home > .android-rail .android-source-check {
+    order: 1;
+    margin-left: auto;
+    color: var(--android-ink);
+    border-radius: 3px;
+}
+
+.android-touch-home > .android-rail .is-selected .android-source-check {
+    border-color: transparent;
+}
+
+.android-touch-home > .android-rail .android-source-status {
+    order: -1;
+    margin-inline: 7px;
+}
+
+.android-touch-home > .android-rail .android-source-status.is-signed-in {
+    position: absolute;
+    left: 14px;
+    top: calc(50% + 4px);
+    margin: 0;
+    box-shadow: 0 0 0 2px var(--library-edge);
+}
+
+.android-touch-home > .android-rail .android-source-action {
+    width: 44px;
+    height: 44px;
+    color: var(--library-note);
+}
+
+.android-touch-home > .android-bottom-nav {
+    padding-inline: calc(4px + var(--folia-safe-left)) calc(4px + var(--folia-safe-right));
+    background: var(--library-page);
+    box-shadow: 0 -1px var(--android-rule);
+}
+
+.android-touch-home > .android-bottom-nav > .android-bottom-nav-item {
+    min-width: 44px;
+    min-height: 48px;
+    max-height: 50px;
+    gap: 2px;
+    padding-block: 2px;
+    color: var(--library-note);
+    font-size: 11px;
+    line-height: 1.1;
+}
+
+.android-touch-home > .android-bottom-nav > .android-bottom-nav-item > span {
+    min-width: 0;
+    width: 100%;
+    padding-block: 3px;
+    margin-block: -3px;
+    overflow: hidden;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.android-touch-home > .android-bottom-nav > .android-bottom-nav-item.is-active {
+    font-weight: 650;
+    color: var(--android-ink);
+}
+
+.android-touch-home > .android-bottom-nav > .android-bottom-nav-item::before {
+    left: calc(50% - 12px);
+    width: 24px;
+}
+
+.android-touch-home .android-catalog > .android-home-header {
+    justify-content: space-between;
+    box-shadow: inset 0 -1px var(--android-rule);
+}
+
+.android-touch-home[data-android-viewport="phone-portrait"][data-android-section="streaming"] .android-catalog > .android-home-header {
+    padding-block: 2px 0;
+    box-shadow: none;
+}
+
+.android-touch-home .android-catalog > .android-home-header .android-home-title,
+.android-touch-home .android-catalog > .android-home-header .android-home-trigger {
+    min-width: 0;
+    padding: 0;
+    font-size: clamp(19px, 2vw, 26px);
+    font-weight: 650;
+    letter-spacing: -0.025em;
+}
+
+.android-touch-home .android-catalog > .android-home-header .android-home-trigger {
+    min-height: 44px;
+    border-radius: 4px;
+}
+
+.android-touch-home .android-catalog > .android-home-header .android-home-title-group {
+    gap: 11px;
+}
+
+.android-touch-home .android-catalog > .android-home-header .android-home-actions {
+    gap: 0;
+    color: var(--library-label);
+}
+
+.android-touch-home .android-catalog > .android-home-header .android-chrome-button {
+    font-weight: 500;
+}
+
+.android-touch-home .android-catalog > .android-mobile-subtabs-strip {
+    box-shadow: inset 0 -1px var(--android-rule);
+}
+
+.android-touch-home .android-catalog > :is(.android-home-header, .android-mobile-subtabs-strip) .android-subtab {
+    position: relative;
+    color: var(--library-note);
+    border-radius: 0;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: normal;
+}
+
+.android-touch-home .android-catalog > :is(.android-home-header, .android-mobile-subtabs-strip) .android-subtab.is-active {
+    color: var(--android-ink);
+    font-weight: 650;
+    background: transparent;
+}
+
+.android-touch-home .android-catalog > :is(.android-home-header, .android-mobile-subtabs-strip) .android-subtab.is-active::after {
+    position: absolute;
+    inset: auto 12px 0;
+    height: 2px;
+    background: var(--library-mark);
+    content: '';
+}
+
+.android-touch-home .android-catalog > .android-sheet {
+    background: var(--library-page);
+    border-radius: 6px;
+}
+
+.android-touch-home .android-catalog > .android-sheet .android-sheet-row .android-source-toggle {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: 0 8px;
+    padding-block: 6px;
+}
+
+.android-touch-home .android-catalog > .android-sheet .android-source-toggle > :is(.android-source-check, [data-avatar-kind]) {
+    grid-row: span 2;
+}
+
+.android-touch-home .android-catalog > .android-sheet .android-source-name {
+    grid-column: 3;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.android-touch-home .android-catalog > .android-sheet .android-source-toggle > .android-body-text {
+    grid-column: 3 / -1;
+    margin: 0;
+    color: var(--library-note);
+}
+
+.android-touch-home .android-catalog > .android-sheet .android-source-action {
+    padding-inline: 8px;
+    min-height: 44px;
+    color: var(--library-label);
+    font-weight: 500;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-accordion-bar {
+    padding-inline: 0 14px;
+    gap: 9px;
+    color: var(--library-label);
+    border-color: var(--android-rule);
+    transition-property: color;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-accordion-bar.is-expanded {
+    color: var(--android-ink);
+    background: var(--library-page);
+    border-color: transparent;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-provider-badge {
+    width: 21px;
+    height: 21px;
+    font-size: 11px;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-provider-badge.is-letter {
+    border-radius: 4px;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-accordion-heading {
+    flex: 0 1 auto;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.015em;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-accordion-bar.is-expanded::after {
+    content: '';
+    height: 1px;
+    min-width: 0;
+    flex: 1;
+    margin-left: 6px;
+    background: var(--android-rule);
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-accordion-bar:not(.is-expanded) > span:last-child {
+    margin-left: auto;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-music-bar {
+    padding-left: 0;
+    background: var(--library-page);
+    border-color: transparent;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-music-toggle,
+.android-touch-home .android-catalog > .android-scroll .android-section-title,
+.android-touch-home .android-catalog > .android-scroll .android-notice-title,
+.android-touch-home .android-catalog > .android-scroll .android-library-empty h2 {
+    font-family: var(--font-serif, serif);
+    font-size: clamp(20px, 1.85vw, 26px);
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-section-title {
+    font-size: clamp(17px, 1.6vw, 22px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.android-touch-home .android-catalog > .android-scroll :is(.android-accordion-count, .android-section-count) {
+    color: var(--library-note);
+    font-family: var(--font-sans, sans-serif);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: normal;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-music-toggle .android-section-count {
+    align-self: flex-start;
+    margin-top: 8px;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-music-section > [aria-busy] {
+    padding-block: 4px 18px;
+}
+
+.android-touch-home .android-catalog > .android-scroll .android-music-bar .android-chrome-button {
+    color: var(--library-label);
+    font-weight: 500;
+}
+
+.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-grid {
+    gap: clamp(20px, 1.8vw, 28px) clamp(12px, 1.4vw, 24px);
+}
+
+.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-card {
+    gap: 2px;
+    justify-content: flex-start;
+}
+
+.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-cover {
+    margin-bottom: 6px;
+}
+
+.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-title {
+    display: block;
+    font-size: clamp(14px, 1.1vw, 16px);
+    font-weight: 650;
+    letter-spacing: -0.012em;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-sub {
+    color: var(--library-label);
+    font-size: clamp(12px, 1vw, 13px);
+    line-height: 1.35;
+}
+
+.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow {
+    order: 1;
+    margin-top: auto;
+    padding-top: 2px;
+    gap: 5px;
+    color: var(--library-note);
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: normal;
+}
+
+.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow > .android-gallery-dot {
+    width: 4px;
+    height: 4px;
+}
+
+.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow > .android-gallery-count {
+    margin-left: 0;
+}
+
+.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow > span + .android-gallery-count::before {
+    content: '·';
+    margin-right: 5px;
+}
+
+.android-touch-home .android-catalog > .android-scroll > .android-library-intro {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    margin-block: 14px 20px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--android-rule);
+}
+
+.android-touch-home .android-catalog > .android-scroll > .android-library-intro > p {
+    flex: 1 1 280px;
+    color: var(--library-label);
+    font-size: 14px;
+    text-wrap: pretty;
+}
+
+.android-touch-home .android-catalog > .android-scroll :is(.android-library-intro, form, .android-notice-actions) .android-chrome-button {
+    border-radius: 4px;
+    font-weight: 550;
+}
+
+.android-touch-home .android-catalog > .android-scroll :is(.android-library-intro, form, .android-notice-actions) .android-chrome-button.is-primary {
+    color: var(--library-page);
+    background: var(--android-ink);
+}
+
+.android-touch-home .android-catalog > .android-scroll > .android-library-empty {
+    margin-inline: auto;
+    max-width: 390px;
+    padding-block: clamp(32px, 10vh, 118px);
+    text-wrap: balance;
+}
+
+.android-touch-home .android-catalog > .android-scroll > .android-library-empty > .android-body-text,
+.android-touch-home .android-catalog > .android-scroll > .android-library-empty.android-body-text {
+    color: var(--library-note);
+}
+
+.android-touch-home .android-catalog > .android-scroll > .android-library-empty > svg {
+    color: var(--library-mark);
+    opacity: 1;
+    stroke-width: 1.5;
+}

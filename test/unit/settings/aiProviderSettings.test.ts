@@ -91,6 +91,15 @@ describe('AI provider form connection guards', () => {
             apiUrl: 'http://203.0.113.10:7863/v1',
         }));
     });
+    it('requires an explicit model for a custom endpoint instead of assuming an OpenAI default', async () => {
+        (window as any).electron = { testAiConnection };
+        await render({ OPENAI_API_URL: 'https://custom.example/v1', OPENAI_API_MODEL: '' });
+        expect(button('options.aiTestConnection').disabled).toBe(true);
+        expect(button('options.save').disabled).toBe(true);
+        expect(combobox('options.aiModel').textContent).toBe('options.aiModelChoose');
+        expect(host.textContent).toContain('options.aiModelManualHint');
+        expect(host.querySelector<HTMLInputElement>('input[placeholder="options.aiModelPlaceholder"]')).not.toBeNull();
+    });
     it('keeps built-in provider defaults usable without a custom URL', async () => {
         (window as any).electron = { testAiConnection };
         await render({ AI_PROVIDER_PRESET: 'openai' });
@@ -240,6 +249,6 @@ describe('AI model picker', () => {
         await act(async () => { button('options.aiModelsFetch').click(); });
         expect(listAiModels).toHaveBeenCalledTimes(1);
         expect(await optionsOf('options.aiModel')).toEqual(['qwen3.8-flash', 'qwen3.7-plus', 'options.aiModelManual']);
-        expect(host.textContent).toContain('options.aiModelsAuthError');
+        expect(host.textContent).toContain('options.aiModelsManualFallback');
     });
 });

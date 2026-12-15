@@ -1,5 +1,6 @@
 import {
     DEFAULT_AUDIO_EFFECT_SETTINGS,
+    isNeutralAudioEffects,
     normalizeAudioEffects,
     type AudioEffectSettings,
 } from '../../utils/audioEffects';
@@ -35,23 +36,59 @@ export const createAudioEffectChain = ({
     effects,
     enabled,
 }: CreateAudioEffectChainParams): AudioEffectChain => {
-    const nodes = createAudioEffectNodes(context);
-    connectAudioEffectNodes(nodes, input, output);
-
-    const reverb = createReverbBranch(context, nodes);
-    const noise = createNoiseBranch(context, nodes);
-    const wow = createWowBranch(context, nodes);
+    let engine: {
+        nodes: ReturnType<typeof createAudioEffectNodes>;
+        reverb: ReturnType<typeof createReverbBranch>;
+        noise: ReturnType<typeof createNoiseBranch>;
+        wow: ReturnType<typeof createWowBranch>;
+    } | null = null;
+    let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
     let lastDrive = -1;
     let lastCrush = -1;
 
-    // Maps normalized settings onto every stage; a disabled chain falls back to the neutral set.
-    const apply = (nextEffects: AudioEffectSettings, nextEnabled: boolean) => {
-        const active = nextEnabled ? normalizeAudioEffects(nextEffects) : DEFAULT_AUDIO_EFFECT_SETTINGS;
+    const bypass = context.createGain();
+    const activeOutput = context.createGain();
+    activeOutput.gain.value = 0;
+    input.connect(bypass);
+    bypass.connect(output);
+    activeOutput.connect(output);
 
+    const teardownEngine = () => {
+        if (!engine) return;
+        engine.wow.dispose();
+        engine.noise.dispose();
+        engine.reverb.dispose();
+        disconnectAudioEffectNodes(engine.nodes, input);
+        engine = null;
+        lastDrive = -1;
+        lastCrush = -1;
+    };
+
+    const cancelRelease = () => {
+        if (releaseTimer === null) return;
+        clearTimeout(releaseTimer);
+        releaseTimer = null;
+    };
+
+    const ensureEngine = () => {
+        cancelRelease();
+        if (engine) return engine;
+        const nodes = createAudioEffectNodes(context);
+        connectAudioEffectNodes(nodes, input, activeOutput);
+        engine = {
+            nodes,
+            reverb: createReverbBranch(context, nodes),
+            noise: createNoiseBranch(context, nodes),
+            wow: createWowBranch(context, nodes),
+        };
+        return engine;
+    };
+
+    const applyEngine = (active: AudioEffectSettings) => {
+        const { nodes, reverb, noise, wow } = ensureEngine();
         rampParam(context, nodes.highpass.frequency, active.highpass);
         rampParam(context, nodes.lowpass.frequency, Math.min(active.lowpass, context.sampleRate * 0.475));
-        // Both cutoffs at their neutral ends take the bypass (see connectAudioEffectNodes); moving
-        // either one crossfades over to the filtered branch, so the switch itself makes no click.
         const filtersNeutral = active.highpass <= DEFAULT_AUDIO_EFFECT_SETTINGS.highpass
             && active.lowpass >= DEFAULT_AUDIO_EFFECT_SETTINGS.lowpass;
         rampParam(context, nodes.filterBypass.gain, filtersNeutral ? 1 : 0);
@@ -60,6 +97,7 @@ export const createAudioEffectChain = ({
         if (active.drive !== lastDrive) {
             lastDrive = active.drive;
             nodes.drive.curve = createSaturationCurve(active.drive);
+            nodes.drive.oversample = active.drive > 0 ? '4x' : 'none';
         }
         if (active.crush !== lastCrush) {
             lastCrush = active.crush;
@@ -85,15 +123,62 @@ export const createAudioEffectChain = ({
         rampParam(context, nodes.makeup.gain, dbToLinear(active.punch * 3));
     };
 
+    let hasApplied = false;
+
+    // Maps normalized settings onto every stage; neutral or disabled playback bypasses the graph.
+    const apply = (nextEffects: AudioEffectSettings, nextEnabled: boolean) => {
+        if (disposed) return;
+        const active = nextEnabled ? normalizeAudioEffects(nextEffects) : DEFAULT_AUDIO_EFFECT_SETTINGS;
+        const bypassed = isNeutralAudioEffects(active);
+
+        if (bypassed) {
+            if (engine) {
+                applyEngine(active);
+            }
+            if (hasApplied) {
+                rampParam(context, bypass.gain, 1, 0.02);
+                rampParam(context, activeOutput.gain, 0, 0.02);
+            } else {
+                bypass.gain.value = 1;
+                activeOutput.gain.value = 0;
+            }
+            if (engine) {
+                cancelRelease();
+                releaseTimer = setTimeout(() => {
+                    releaseTimer = null;
+                    teardownEngine();
+                }, 80);
+            }
+            hasApplied = true;
+            return;
+        }
+
+        applyEngine(active);
+        if (hasApplied) {
+            rampParam(context, bypass.gain, 0, 0.02);
+            rampParam(context, activeOutput.gain, 1, 0.02);
+        } else {
+            bypass.gain.value = 0;
+            activeOutput.gain.value = 1;
+        }
+        hasApplied = true;
+    };
+
     apply(effects, enabled);
 
     return {
         apply,
         dispose: () => {
-            wow.dispose();
-            noise.dispose();
-            reverb.dispose();
-            disconnectAudioEffectNodes(nodes, input);
+            disposed = true;
+            cancelRelease();
+            teardownEngine();
+            try {
+                input.disconnect(bypass);
+            } catch {
+                // The source may already be torn down with the audio context.
+            }
+            bypass.disconnect();
+            activeOutput.disconnect();
         },
     };
 };
