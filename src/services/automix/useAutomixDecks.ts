@@ -12,7 +12,7 @@ import { onPlayWrapped } from '../volumeBalance/balanceMeter';
 import { learnPlayedSong } from '../volumeBalance/balanceRecords';
 import { refreshModelAvailability } from '../analysis/modelAvailability';
 import { canSeparateStems, clearStemDeadlines, ensureStems, getStemsByKey, setWantedStems, stemWindowKey } from './stems';
-import { connectAutomixDeck, type AutomixDeckChain } from './crossfadeGraph';
+import { connectAutomixDeck, type AutomixDeckChain, type ConnectedAutomixDeckChain } from './crossfadeGraph';
 import {
     createAutomixSession,
     AUTOMIX_ARM_LEAD_SEC,
@@ -241,7 +241,9 @@ export function useAutomixDecks({
     const [autoplayHeld, setAutoplayHeld] = useState(false);
 
     const elementsRef = useRef<Record<AutomixDeckId, HTMLAudioElement | null>>({ A: null, B: null });
-    const chainsRef = useRef<Partial<Record<AutomixDeckId, AutomixDeckChain>>>({});
+    const chainsRef = useRef<Partial<Record<AutomixDeckId, ConnectedAutomixDeckChain>>>({});
+    const deckFeaturesRef = useRef({ automix: isEnabled, balance: balancing });
+    deckFeaturesRef.current = { automix: isEnabled, balance: balancing };
     /**
      * Which song each deck is holding, so a deck that has finished can say what it just played.
      *
@@ -385,7 +387,11 @@ export function useAutomixDecks({
         sessionRef.current = createAutomixSession({
             getContext: () => audioContextRef.current,
             getElement: deck => elementsRef.current[deck],
-            getChain: deck => chainsRef.current[deck] ?? null,
+            getChain: deck => {
+                const chain = chainsRef.current[deck] ?? null;
+                chain?.configure(deckFeaturesRef.current);
+                return chain;
+            },
             onActiveDeckChange: deck => {
                 audioRef.current = elementsRef.current[deck];
                 setActiveDeck(deck);
@@ -514,7 +520,11 @@ export function useAutomixDecks({
     }, [session]);
 
     const getActiveChain = useCallback(
-        () => chainsRef.current[session.getActiveDeck()] ?? null,
+        () => {
+            const chain = chainsRef.current[session.getActiveDeck()] ?? null;
+            chain?.configure(deckFeaturesRef.current);
+            return chain;
+        },
         [session],
     );
 
@@ -525,7 +535,7 @@ export function useAutomixDecks({
         (['A', 'B'] as const).forEach(deck => {
             const element = elementsRef.current[deck];
             if (!element || chainsRef.current[deck]) return;
-            chainsRef.current[deck] = connectAutomixDeck(context, element, output);
+            chainsRef.current[deck] = connectAutomixDeck(context, element, output, deckFeaturesRef.current);
             // The song changes no blend was ever scheduled for. The analyser is only reset by
             // whatever starts the next track on this deck, so the readings are still the finished
             // track's when this fires.
@@ -533,6 +543,12 @@ export function useAutomixDecks({
         });
         return Boolean(chainsRef.current.A && chainsRef.current.B);
     }, []);
+
+    useEffect(() => {
+        (['A', 'B'] as const).forEach(deck => {
+            chainsRef.current[deck]?.configure({ automix: isEnabled, balance: balancing });
+        });
+    }, [balancing, isEnabled]);
 
     /**
      * One console line per song, whichever way the decision went.

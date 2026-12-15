@@ -17,22 +17,41 @@ export const useAiConnectionTest = (payload: AiConnectionTestPayload, keySaved?:
     // Each click gets a number; a reply is only shown if it is still the latest one. Unmounting
     // (settings closed) bumps it too, so a late reply cannot land on a stale form.
     const requestSeqRef = React.useRef(0);
+    const previousRef = React.useRef<{ payload: AiConnectionTestPayload; keySaved?: boolean } | null>(null);
 
     React.useEffect(() => () => {
         requestSeqRef.current += 1;
     }, []);
 
-    // Editing the connection fields, switching provider, or saving or clearing the key makes an old
-    // result misleading, so drop it (and any reply still in flight) when they change.
+    // Editing the connection fields, switching provider, or clearing the key makes an old result
+    // misleading, so drop it (and any reply still in flight) when they change. Saving the tested
+    // draft does not change the connection, so keep the successful result visible.
     React.useEffect(() => {
-        requestSeqRef.current += 1;
-        setRunning(false);
-        setResult(null);
+        const previous = previousRef.current;
+        previousRef.current = { payload, keySaved };
+        const connectionChanged = !previous
+            || previous.payload.provider !== payload.provider
+            || previous.payload.presetId !== payload.presetId
+            || previous.payload.apiUrl !== payload.apiUrl
+            || previous.payload.model !== payload.model
+            || previous.payload.stream !== payload.stream
+            || previous.payload.useSystemProxy !== payload.useSystemProxy;
+        const draftWasSaved = Boolean(previous)
+            && Boolean(previous!.payload.apiKey.trim())
+            && !previous!.keySaved
+            && !payload.apiKey.trim()
+            && Boolean(keySaved);
+        const keyChanged = !previous || previous.payload.apiKey !== payload.apiKey || previous.keySaved !== keySaved;
+        if (connectionChanged || (keyChanged && !draftWasSaved)) {
+            requestSeqRef.current += 1;
+            setRunning(false);
+            setResult(null);
+        }
     }, [payload.provider, payload.presetId, payload.apiKey, payload.apiUrl, payload.model, payload.stream, payload.useSystemProxy, keySaved]);
 
     const run = async () => {
         if (running || !canRunAiConnectionTest()) {
-            return;
+            return null;
         }
         const seq = requestSeqRef.current + 1;
         requestSeqRef.current = seq;
@@ -50,10 +69,11 @@ export const useAiConnectionTest = (payload: AiConnectionTestPayload, keySaved?:
             };
         }
         if (requestSeqRef.current !== seq) {
-            return;
+            return null;
         }
         setResult(next);
         setRunning(false);
+        return next;
     };
 
     return { running, result, run };

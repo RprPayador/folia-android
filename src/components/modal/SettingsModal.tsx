@@ -628,6 +628,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             // Only a newly typed key is sent; an empty field keeps the saved one (clearing is its own action).
             const geminiKeyDraft = electronSettings.GEMINI_API_KEY.trim();
             const openaiKeyDraft = electronSettings.OPENAI_API_KEY.trim();
+            const geminiModel = electronSettings.GEMINI_API_MODEL.trim();
+            const openaiModel = electronSettings.OPENAI_API_MODEL.trim();
             if (geminiKeyDraft) {
                 await (window as any).electron.saveSettings('GEMINI_API_KEY', geminiKeyDraft);
             }
@@ -636,10 +638,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             if (openaiKeyDraft) {
                 await (window as any).electron.saveSettings('OPENAI_API_KEY', openaiKeyDraft);
             }
-            await (window as any).electron.saveSettings('OPENAI_API_MODEL', electronSettings.OPENAI_API_MODEL);
+            await (window as any).electron.saveSettings('OPENAI_API_MODEL', openaiModel);
             await (window as any).electron.saveSettings('OPENAI_API_TEMPERATURE', temperature);
             await (window as any).electron.saveSettings('OPENAI_API_STREAM', electronSettings.OPENAI_API_STREAM === true);
-            await (window as any).electron.saveSettings('GEMINI_API_MODEL', electronSettings.GEMINI_API_MODEL);
+            await (window as any).electron.saveSettings('GEMINI_API_MODEL', geminiModel);
             await (window as any).electron.saveSettings('AI_PROVIDER_PRESET', electronSettings.AI_PROVIDER_PRESET);
             await (window as any).electron.saveSettings('AI_PROVIDER', electronSettings.AI_PROVIDER);
             await (window as any).electron.saveSettings('USE_SYSTEM_PROXY_FOR_AI', electronSettings.USE_SYSTEM_PROXY_FOR_AI);
@@ -676,13 +678,15 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             setElectronSettings(prev => ({ ...prev, OPENAI_API_TEMPERATURE: temperature }));
             const geminiKeyDraft = electronSettings.GEMINI_API_KEY.trim();
             const openaiKeyDraft = electronSettings.OPENAI_API_KEY.trim();
+            const geminiModel = electronSettings.GEMINI_API_MODEL.trim();
+            const openaiModel = electronSettings.OPENAI_API_MODEL.trim();
             try {
                 writeAndroidAiSettings({
                     AI_PROVIDER: electronSettings.AI_PROVIDER === 'openai' ? 'openai' : 'gemini',
                     AI_PROVIDER_PRESET: electronSettings.AI_PROVIDER_PRESET,
-                    GEMINI_API_MODEL: electronSettings.GEMINI_API_MODEL,
+                    GEMINI_API_MODEL: geminiModel,
                     OPENAI_API_URL: electronSettings.OPENAI_API_URL,
-                    OPENAI_API_MODEL: electronSettings.OPENAI_API_MODEL,
+                    OPENAI_API_MODEL: openaiModel,
                     OPENAI_API_TEMPERATURE: temperature,
                     OPENAI_API_STREAM: electronSettings.OPENAI_API_STREAM === true,
                 });

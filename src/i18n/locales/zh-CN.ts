@@ -2755,10 +2755,12 @@ export default {
     "aiModelChoose": "请选择模型",
     "aiModelManual": "手动填写",
     "aiModelPlaceholder": "模型 ID",
+    "aiModelManualHint": "可直接填写接口支持的模型 ID；获取模型失败时也能用。",
     "aiModelsAuthError": "密钥无效或无权读取模型",
     "aiModelsTimeout": "获取模型超时，请重试",
     "aiModelsEmpty": "未找到可用模型，可手动填写",
     "aiModelsError": "无法获取模型，请检查接口地址和密钥",
+    "aiModelsManualFallback": "模型列表获取失败，将使用手动填写的模型 {{model}}。",
     "aiModelDefault": "默认：{{model}}",
     "aiModelRetired": "{{model}} 已停用，建议改用 {{replacement}}。",
     "aiModelAlwaysThinks": "这个模型无法关闭思考，歌词分词会慢一些。",
@@ -4270,6 +4272,7 @@ export default {
     "aiTestConnection": "测试连接",
     "aiTestRunning": "测试中...",
     "aiTestConnectionDesc": "用当前表单中的值（无需先保存）向终结点发送一条 hello；密钥留空时使用已保存的密钥。",
+    "aiTestConnectionAndroidDesc": "用当前表单中的值测试连接（无需先保存）；测试成功后会自动保存当前 AI 设置。",
     "aiTestSuccess": "连接成功",
     "aiTestFailed": "连接失败",
     "aiTestDuration": "耗时",
@@ -7610,7 +7613,8 @@ export default {
     "nav": {
       "folia": "Folia",
       "local": "本地",
-      "streaming": "流媒体"
+      "streaming": "流媒体",
+      "collage": "队列拼贴"
     },
     "navSubtitle": {
       "folia": "跨来源聚合歌单与收藏",
@@ -7659,6 +7663,19 @@ export default {
         "albums": "专辑 / 收藏",
         "recommended": "推荐 / 动态"
       },
+      "shortTabs": {
+        "playlists": "歌单",
+        "albums": "专辑",
+        "recommended": "推荐"
+      },
+      "batch": {
+        "next": "加载更早的 Music Feed 条目",
+        "latest": "刷新 Music Feed，查看最新专辑",
+        "retry": "重试加载 Music Feed",
+        "end": "已到动态末尾，刷新可查看最新专辑。"
+      },
+      "refreshNew": "已在顶部加入 Music Feed 的新内容。",
+      "refreshUnchanged": "Music Feed 已是最新。",
       "playlistsSectionTitle": "收藏歌单",
       "albumsSectionTitle": "收藏专辑",
       "collectionGroupTitle": "已购 Collection",

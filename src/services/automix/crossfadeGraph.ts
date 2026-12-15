@@ -52,6 +52,15 @@ export interface AutomixDeckChain {
     output: AudioNode;
 }
 
+export interface AutomixDeckFeatures {
+    automix: boolean;
+    balance: boolean;
+}
+
+export interface ConnectedAutomixDeckChain extends AutomixDeckChain {
+    configure: (features: AutomixDeckFeatures) => void;
+}
+
 /**
  * Bell width for the middle band.
  *
@@ -104,7 +113,8 @@ export const connectAutomixDeck = (
     context: AudioContext,
     element: HTMLAudioElement,
     output: AudioNode,
-): AutomixDeckChain => {
+    initialFeatures: AutomixDeckFeatures = { automix: true, balance: true },
+): ConnectedAutomixDeckChain => {
     const source = context.createMediaElementSource(element);
     const replayGain = context.createGain();
     const trim = context.createGain();
@@ -128,30 +138,63 @@ export const connectAutomixDeck = (
         .connect(tone.low).connect(tone.mid).connect(tone.high)
         .connect(fade).connect(output);
 
-    // Fed from BEFORE the fade on purpose. The whole point of a throw is that the outgoing track
-    // scatters instead of stopping, so what is thrown has to survive the curve that is removing it.
     const send = context.createGain();
     send.gain.value = 0;
     const delay = context.createDelay(2);
     delay.delayTime.value = DEFAULT_THROW_DELAY_SEC;
     const feedback = context.createGain();
     feedback.gain.value = THROW_FEEDBACK;
-    tone.high.connect(send).connect(delay).connect(output);
-    delay.connect(feedback).connect(delay);
 
-    // Tapped off replayGain: the reading has to include the track's own loudness compensation and
-    // exclude our trim, or the balance correction would be measuring its own effect.
-    return {
+    const idleAnalyser: DeckAnalyser = {
+        tick: () => { },
+        loudnessDb: () => null,
+        levelHistory: () => null,
+        tempo: () => null,
+        nextBeatIn: () => null,
+        reset: () => { },
+    };
+    const idleBalanceMeter: BalanceMeter = {
+        tick: () => { },
+        heardSec: () => 0,
+        plays: () => 0,
+        wraps: () => 0,
+        liveLoudness: () => null,
+        play: () => null,
+    };
+
+    const chain: ConnectedAutomixDeckChain = {
         source,
         replayGain,
         trim,
         tone,
         fade,
         throw: { send, delay, feedback },
-        analyser: createDeckAnalyser(context, replayGain, output),
-        balanceMeter: createBalanceMeter(context, source, output, element),
+        analyser: idleAnalyser,
+        balanceMeter: idleBalanceMeter,
         output,
+        configure: () => { },
     };
+
+    let automixReady = false;
+    let balanceReady = false;
+    chain.configure = (features) => {
+        if (features.automix && !automixReady) {
+            automixReady = true;
+            tone.high.connect(send);
+            send.connect(delay);
+            delay.connect(output);
+            delay.connect(feedback);
+            feedback.connect(delay);
+            chain.analyser = createDeckAnalyser(context, replayGain, output);
+        }
+        if (features.balance && !balanceReady) {
+            balanceReady = true;
+            chain.balanceMeter = createBalanceMeter(context, source, output, element);
+        }
+    };
+    chain.configure(initialFeatures);
+
+    return chain;
 };
 
 /**

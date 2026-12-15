@@ -63,6 +63,7 @@ import { useAndroidStreamingFeeds } from './useAndroidStreamingFeeds';
 import { useAndroidVersionInfo } from './androidVersionStore';
 import { useAndroidViewport } from './useAndroidViewport';
 import './android.css';
+import './androidLibrary.css';
 
 // Touch-first adaptive Android home library with a single compact top header and collapsible
 // Streaming submenu (Left Rail on tablets/landscape, dropdown drawer on portrait phones).
@@ -388,7 +389,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             if (!activeProviderId || !selectedSourceIds.includes(activeProviderId)) {
                 onRefreshUser();
             }
-            streamingFeeds.refresh();
+            streamingFeeds.refreshFromStart();
         }
     }, [
         activeProviderId,
@@ -464,12 +465,14 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             type="button"
                             role="tab"
                             aria-selected={active}
+                            title={tab.label}
                             data-testid={`android-tab-${tab.id}`}
                             onClick={() => setActiveTab(tab.id)}
                             className={`android-subtab${active ? ' is-active' : ''}`}
                         >
                             {tab.icon}
-                            <span className={compact ? undefined : 'truncate'}>{tab.label}</span>
+                            <span className={compact ? 'android-tab-full' : 'truncate'}>{tab.label}</span>
+                            {compact && <span className="android-tab-short">{t(`android.streaming.shortTabs.${tab.id}`)}</span>}
                         </button>
                     );
                 })}
@@ -576,7 +579,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         >
                             <span
                                 className="android-source-check"
-                                style={selected ? { backgroundColor: mark.color, borderColor: mark.color } : undefined}
+                                style={selected && variant === 'mobile' ? { backgroundColor: mark.color, borderColor: mark.color } : undefined}
                                 aria-hidden="true"
                             >
                                 {selected && <Check size={11} strokeWidth={3} />}
@@ -713,11 +716,12 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     }}
                 >
                     <div className="flex shrink-0 flex-col items-stretch gap-6">
-                        <div className="flex flex-col items-center gap-2">
+                        <div className="android-library-brand">
                             <FoliaBrandMark isDaylight={isDaylight} />
+                            <strong>{t('android.nav.folia')}</strong>
                             <span
                                 data-testid="android-rail-version"
-                                className="android-eyebrow max-w-[152px] truncate text-center"
+                                className="android-eyebrow"
                             >
                                 {versionInfo.isPreview
                                     ? t('android.versionPreviewShort', { version: versionInfo.version })
@@ -861,7 +865,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             {/* Main content column */}
             <div className="flex min-w-0 flex-1 overflow-hidden">
                 <main
-                    className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+                    className="android-catalog relative flex min-w-0 flex-1 flex-col overflow-hidden"
                     style={{
                         paddingTop: 'var(--folia-safe-top)',
                         paddingRight: useSplitPane && selectedCollection ? '0px' : 'var(--folia-safe-right)',
@@ -1100,7 +1104,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 className={`android-bottom-nav-item${active ? ' is-active' : ''}`}
                             >
                                 {item.icon}
-                                <span className="max-w-full truncate">{item.label}</span>
+                                <span>{item.label}</span>
                             </button>
                         );
                     })}
@@ -1113,7 +1117,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             className="android-bottom-nav-item"
                         >
                             <LayoutGrid size={18} />
-                            <span className="max-w-full truncate">{t('home.lattice')}</span>
+                            <span>{t('android.nav.collage')}</span>
                         </button>
                     )}
                     <button
@@ -1124,7 +1128,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         className="android-bottom-nav-item"
                     >
                         <Grid3x3 size={18} />
-                        <span className="max-w-full truncate">{t('libraryBravais.homeTitle')}</span>
+                        <span>{t('libraryBravais.homeTitle')}</span>
                     </button>
                 </nav>
             )}

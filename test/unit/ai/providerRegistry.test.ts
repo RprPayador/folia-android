@@ -146,6 +146,18 @@ describe('resolving stored settings', () => {
             .toMatchObject({ adapterId: 'deepseek' });
     });
 
+    it('keeps the legacy custom default for serverless envs but requires an explicit model in app settings', () => {
+        const custom = {
+            AI_PROVIDER: 'openai',
+            AI_PROVIDER_PRESET: 'custom',
+            OPENAI_API_URL: 'https://maas.whu.edu.cn/v1',
+        };
+        expect(resolveAiConnection(custom)).toMatchObject({ adapterId: 'custom', model: DEFAULT_OPENAI_MODEL });
+        expect(resolveAiConnection(custom, { allowCustomDefault: false })).toMatchObject({ adapterId: 'custom', model: '' });
+        expect(resolveAiConnection({ ...custom, OPENAI_API_MODEL: ' deepseek-flash ' }, { allowCustomDefault: false }))
+            .toMatchObject({ adapterId: 'custom', model: 'deepseek-flash' });
+    });
+
     it('resolves the preset the form shows', () => {
         expect(resolveAiProviderPreset({ AI_PROVIDER: 'openai', OPENAI_API_URL: 'https://api.anthropic.com/v1' })).toMatchObject({ id: 'anthropic', protocol: 'anthropic' });
         expect(resolveAiProviderPreset({}).id).toBe('gemini');

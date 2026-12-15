@@ -68,8 +68,8 @@ const VIEWPORTS = [
     { key: 'tablet-portrait-924', width: 924, height: 1480 },
 ];
 
-async function setup(page: Page, options: { daylight?: boolean; feedSources?: boolean } = {}) {
-    await page.addInitScript(([version, guideKey, daylight, lang, feedSources]) => {
+async function setup(page: Page, options: { daylight?: boolean; feedSources?: boolean; language?: string; guest?: boolean } = {}) {
+    await page.addInitScript(([version, guideKey, daylight, lang, feedSources, guest]) => {
         localStorage.clear();
         localStorage.setItem('library_suite_prompt_seen', 'true');
         localStorage.setItem('folia_app_language', lang);
@@ -84,14 +84,14 @@ async function setup(page: Page, options: { daylight?: boolean; feedSources?: bo
         if (feedSources) {
             // Bandcamp / SoundCloud 的预览登录态：探针里用假 cookie，真正的请求由下面 installFeedRoutes 接住。
             sessionStorage.setItem('folia_preview_source_auth', JSON.stringify({
-                bandcamp: { cookie: 'identity=probe_bc_session', updatedAt: Date.now() },
+                ...(!guest && { bandcamp: { cookie: 'identity=probe_bc_session', updatedAt: Date.now() } }),
                 soundcloud: { cookie: 'oauth_token=2-probe-mock-sc-token', updatedAt: Date.now() },
             }));
         }
         // 这个脚本每次导航都会跑并清空 localStorage；横滑布局偏好要跨重载保留，就从 sessionStorage 里带回来。
         const layout = sessionStorage.getItem('probe_streaming_layout');
         if (layout) localStorage.setItem('android_streaming_multi_source_layout', layout);
-    }, [APP_VERSION, GUIDE_VERSION_STORAGE_KEY, Boolean(options.daylight), LANG, Boolean(options.feedSources)] as const);
+    }, [APP_VERSION, GUIDE_VERSION_STORAGE_KEY, Boolean(options.daylight), options.language ?? LANG, Boolean(options.feedSources), Boolean(options.guest)] as const);
 
     if (options.feedSources) {
         await installFeedRoutes(page);
@@ -538,10 +538,9 @@ const measure = async (page: Page, label: string) => {
     }
     expect(result.small, `${label} 有低于 40px 的触控目标`).toEqual([]);
     if (result.compactSubtabHeight !== null) {
-        expect(result.compactSubtabHeight, `${label} 手机二级切换标签高度应收紧到 34px`)
-            .toBeGreaterThanOrEqual(33);
-        expect(result.compactSubtabHeight, `${label} 手机二级切换标签高度应收紧到 34px`)
-            .toBeLessThanOrEqual(35);
+        const height = result.viewport.w <= 519 ? 40 : 34;
+        expect(Math.abs(result.compactSubtabHeight - height), `${label} 手机二级切换标签高度应为 ${height}px`)
+            .toBeLessThanOrEqual(1);
     }
     expect(result.cardOverflows, `${label} 画廊卡片存在跨列溢出`).toEqual([]);
     expect(result.truncatedSubTabs, `${label} 二级切换标签存在裁切`).toEqual([]);
@@ -796,6 +795,228 @@ const ensureAccordionExpanded = async (page: Page, providerId: string) => {
     await expect(header).toHaveAttribute('aria-expanded', 'true');
 };
 
+const musicPreview = async (page: Page, name: string) => {
+    await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.all(Array.from(document.images)
+            .filter(image => image.getBoundingClientRect().top < window.innerHeight)
+            .map(image => image.decode().catch(() => undefined)));
+    });
+    await page.screenshot({ path: path.resolve('android-artifacts', 'bandcamp-manual-20261214', `${name}.png`) });
+};
+
+const installMusicBatches = async (page: Page) => {
+    const reads = { latest: 0, updates: [] as string[], discover: 0 };
+    const feedState = { latestIds: Array.from({ length: 15 }, (_, index) => index), failNextRefresh: false };
+    const releases = (start: number, count: number) => Array.from({ length: count }, (_, index) => {
+        const number = start + index;
+        const album = ['Glass Harbor', 'Slow Tramways', 'Sunrise Over the Western Ridge', 'Low Tide', 'The Amber Room', 'Open Circuit', 'Shoreline', 'On Paper', 'Past Midnight', 'New Ground'][number % 10];
+        return {
+            story_type: 'nr', item_type: 'a', tralbum_id: 55000 + number, band_id: 9000 + number,
+            item_title: `${album} · ${number + 1}`,
+            band_name: ['Clara Vance', 'Kino Polar', 'Koto Circuit', 'Ocean Crossing Quartet', 'The Pines'][number % 5],
+            item_url: `https://midnightlabel.bandcamp.com/album/record-${number}`,
+            item_art_url: `https://f4.bcbits.com/__feed_cover__/bc_${number}.svg`,
+            num_streamable_tracks: number % 2 ? 1 : number % 12 + 8,
+            featured_track: {
+                track_id: 66000 + number, title: `Prelude ${number + 1}`, duration: 180,
+                file: { 'mp3-128': `https://f4.bcbits.com/__feed_audio__/${number}.mp3` },
+            },
+        };
+    });
+    await page.route('**/__folia_source_proxy/bandcamp', async route => {
+        const request = route.request().postDataJSON() as { url: string; body: string };
+        if (request.url.endsWith('/foliafan/feed')) {
+            reads.latest++;
+            if (feedState.failNextRefresh) {
+                feedState.failNextRefresh = false;
+                return route.fulfill({ status: 503, body: 'offline' });
+            }
+            const entries = feedState.latestIds.map(id => releases(id, 1)[0]);
+            const stories = { oldest_story_date: 985, entries };
+            return route.fulfill({
+                contentType: 'text/html',
+                body: `<div data-blob="${encodeAttr({ fan_data: { fan_id: 4242 }, feed_data: { stories } })}"></div>`,
+            });
+        }
+        if (request.url.endsWith('/fan_dash_feed_updates')) {
+            const cursor = new URLSearchParams(request.body).get('older_than') ?? '';
+            reads.updates.push(cursor);
+            return route.fulfill({ json: { stories: {
+                oldest_story_date: cursor === '985' ? 960 : 0,
+                entries: cursor === '985' ? [...releases(13, 2), ...releases(15, 12)] : [],
+            } } });
+        }
+        if (request.url.endsWith('/discover_web')) {
+            reads.discover++;
+            const initial = (JSON.parse(request.body) as { cursor: string }).cursor === '*';
+            const results = releases(initial ? 40 : 64, 24).map(entry => ({
+                id: entry.tralbum_id, result_type: 'a', title: entry.item_title, album_artist: entry.band_name,
+                item_url: entry.item_url, art_url: entry.item_art_url, track_count: entry.num_streamable_tracks,
+            }));
+            return route.fulfill({ json: { results, result_count: 48, cursor: initial ? 'next' : '' } });
+        }
+        return route.fallback();
+    });
+    return { reads, feedState };
+};
+
+for (const device of ['phone', 'tablet', 'guest'] as const) {
+    test(`manual Music Feed ${device}`, async ({ page }) => {
+        test.setTimeout(120_000);
+        const guest = device === 'guest';
+        await page.setViewportSize(device === 'tablet' ? { width: 1480, height: 924 } : { width: 384, height: 832 });
+        await setup(page, { feedSources: true, daylight: !guest, language: 'en', guest });
+        const { reads, feedState } = await installMusicBatches(page);
+        await waitForHome(page);
+        if (device === 'tablet') await page.getByTestId('android-streaming-submenu-toggle').click();
+        await page.getByTestId('android-tab-recommended').first().click();
+        await ensureAccordionExpanded(page, 'bandcamp');
+        const root = page.getByTestId('android-streaming-sections');
+        const header = page.getByTestId('android-accordion-header-bandcamp');
+        const feed = page.getByTestId('android-accordion-subsection-rec:bandcamp:bandcamp-music-feed');
+        const discover = page.getByTestId('android-accordion-subsection-rec:bandcamp:bandcamp-discover');
+        const albums = feed.getByTestId('android-collection-card');
+        const feedToggle = feed.locator('button[aria-expanded]');
+        const discoverToggle = discover.locator('button[aria-expanded]');
+        const refresh = feed.getByTestId('android-feed-refresh-btn');
+        const pin = async (id: string, distance: number) => {
+            const result = await root.evaluate((container, args) => {
+                const section = container.querySelector<HTMLElement>(`[data-section-id="rec:bandcamp:bandcamp-${args.id}"]`)!;
+                const provider = container.querySelector<HTMLElement>('[data-testid="android-accordion-header-bandcamp"]')!;
+                container.scrollTop += section.getBoundingClientRect().top - container.getBoundingClientRect().top + args.distance;
+                const first = provider.getBoundingClientRect();
+                const second = section.firstElementChild!.getBoundingClientRect();
+                return [first.top - container.getBoundingClientRect().top, second.top - first.bottom];
+            }, { id, distance });
+            expect(result.map(value => Math.round(value))).toEqual([0, 0]);
+        };
+        await expect(discover.getByTestId('android-collection-card')).toHaveCount(24, { timeout: 25_000 });
+        await expect(header.locator('.android-accordion-heading')).toHaveText('Bandcamp');
+        await expect(root.locator('button button')).toHaveCount(0);
+        expect(await page.getByTestId('android-streaming-subtabs').first().evaluate(element =>
+            element.getBoundingClientRect().right <= innerWidth + 1)).toBe(true);
+        if (guest) {
+            await expect(feed).toHaveCount(0);
+            await expect(discover.getByTestId('android-section-weblogin-bandcamp')).toBeVisible();
+            await pin('discover', -44);
+            await musicPreview(page, 'phone-guest-dark');
+            expect(reads.latest).toBe(0);
+            return;
+        }
+        const albumNames = async () => albums.locator('.android-gallery-title').allTextContents();
+        const releaseName = (id: number) => {
+            const album = ['Glass Harbor', 'Slow Tramways', 'Sunrise Over the Western Ridge', 'Low Tide', 'The Amber Room', 'Open Circuit', 'Shoreline', 'On Paper', 'Past Midnight', 'New Ground'][id % 10];
+            return `${album} · ${id + 1}`;
+        };
+        if (device === 'phone') {
+            await expect(albums).toHaveCount(15);
+            expect(reads.latest).toBe(1);
+            expect(reads.updates).toEqual([]);
+            // 触底（加载更多按钮进入视口）才触发真实更早页请求；不触发最新查新。
+            await feed.getByTestId('android-load-more-btn').scrollIntoViewIfNeeded();
+        }
+        await expect.poll(() => reads.updates.length).toBeGreaterThan(0);
+        await expect(albums).toHaveCount(27);
+        // 追加后页脚被新卡片推离视口，再次滑到底部才请求下一页，直到真实到底干净停止。
+        await root.evaluate(container => {
+            const section = container.querySelector<HTMLElement>('[data-section-id="rec:bandcamp:bandcamp-music-feed"]')!;
+            container.scrollTop += section.getBoundingClientRect().bottom - container.getBoundingClientRect().bottom;
+        });
+        await expect(feed.getByRole('status')).toContainText('End of Music Feed');
+        await expect(albums).toHaveCount(27);
+        const initialAlbumNames = Array.from({ length: 27 }, (_, id) => releaseName(id));
+        expect(await albumNames()).toEqual(initialAlbumNames);
+        expect(reads).toEqual({ latest: 1, updates: ['985', '960'], discover: 1 });
+        await expect(albums.nth(1).locator('.android-gallery-count')).toHaveText('1 track');
+        await expect(albums.first().getByTestId('android-card-source-badge')).toHaveText('Album');
+        await expect(feedToggle).toHaveAttribute('aria-expanded', 'true');
+        await musicPreview(page, `${device}-feed`);
+        await pin('music-feed', 110);
+        await pin('discover', 145);
+        await pin('discover', -44);
+        await musicPreview(page, `${device}-discover`);
+        await root.evaluate(element => { element.scrollTop = element.scrollHeight; });
+        await expect(discover.getByTestId('android-collection-card')).toHaveCount(48);
+        expect(reads).toEqual({ latest: 1, updates: ['985', '960'], discover: 2 });
+        await musicPreview(page, `${device}-older-page`);
+        await discoverToggle.click();
+        await expect(discoverToggle).toBeInViewport();
+        await expect(discoverToggle).toHaveAttribute('aria-expanded', 'false');
+        await discoverToggle.click();
+        await pin('music-feed', 130);
+        await feedToggle.click();
+        await expect(feedToggle).toBeInViewport();
+        await expect(feedToggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(discoverToggle).toBeInViewport();
+        await musicPreview(page, `${device}-collapsed`);
+        await header.click();
+        await expect(header).toBeInViewport();
+        await header.click();
+        await expect(feedToggle).toHaveAttribute('aria-expanded', 'false');
+        await feedToggle.click();
+        await ensureAccordionExpanded(page, 'soundcloud');
+        await expect(page.getByTestId('android-feed-track-row')).toHaveCount(4);
+        await ensureAccordionExpanded(page, 'bandcamp');
+        await page.getByTestId('android-tab-playlists').first().click();
+        await page.getByTestId('android-tab-recommended').first().click();
+        await ensureAccordionExpanded(page, 'bandcamp');
+        await expect(albums).toHaveCount(27);
+        expect(reads.latest).toBe(1);
+        expect(reads.updates).toEqual(['985', '960']);
+        if (device === 'tablet') return;
+
+        const beforeNoChange = await albumNames();
+        await refresh.click();
+        await expect(feed.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
+        expect(await albumNames()).toEqual(beforeNoChange);
+        expect(reads.latest).toBe(2);
+        expect(reads.updates).toEqual(['985', '960']);
+
+        // 顶部全局刷新按钮同样走真实查新，无新条目时不得换批或轮换旧条目。
+        await page.getByTestId('android-header-refresh-btn').click();
+        await expect.poll(() => reads.latest).toBe(3);
+        await expect(feed.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
+        expect(await albumNames()).toEqual(beforeNoChange);
+        expect(reads.updates).toEqual(['985', '960']);
+
+        feedState.latestIds = [30, 27, ...feedState.latestIds];
+        await refresh.click();
+        await expect(albums).toHaveCount(29);
+        expect(await albumNames()).toEqual([releaseName(30), releaseName(27), ...beforeNoChange]);
+        expect(reads.latest).toBe(4);
+        expect(reads.updates).toEqual(['985', '960']);
+        await musicPreview(page, 'phone-latest-prepended');
+
+        feedState.failNextRefresh = true;
+        const beforeFailure = await albumNames();
+        await refresh.click();
+        await expect(feed.getByRole('alert')).toBeVisible();
+        expect(await albumNames()).toEqual(beforeFailure);
+        await musicPreview(page, 'phone-retry');
+        await feed.getByRole('alert').getByRole('button').click();
+        await expect(feed.getByRole('alert')).toHaveCount(0);
+        expect(await albumNames()).toEqual(beforeFailure);
+        expect(reads.latest).toBe(6);
+
+        await feed.getByTestId('android-bandcamp-queue-btn').click();
+        await page.getByTestId('android-queue-btn').click({ timeout: 20_000 });
+        await expect(page.getByRole('heading', { name: /Queue \(29\)/ })).toBeVisible();
+        await expect(page.getByRole('button').filter({ hasText: 'Prelude 31' }).first()).toBeVisible();
+        await musicPreview(page, 'phone-queue');
+        await page.locator('div.fixed.inset-0.z-30').last().click({ position: { x: 5, y: 5 } });
+        await page.getByTestId('android-player-back').first().click();
+        await ensureAccordionExpanded(page, 'bandcamp');
+        await expect(albums).toHaveCount(29);
+        await expect(page.locator('.android-mini-title')).toHaveText('Prelude 31');
+        await refresh.click();
+        await expect(feed.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
+        expect(await albumNames()).toEqual(beforeFailure);
+        await expect(page.locator('.android-mini-title')).toHaveText('Prelude 31');
+        expect(reads.latest).toBe(7);
+    });
+}
+
 test('feed sources: SoundCloud song list / refresh / queue start, Bandcamp one-per-album queue, Bravais menu opacity', async ({ page }) => {
     test.setTimeout(240_000);
     let soundCloudFeedRequests = 0;
@@ -851,7 +1072,7 @@ test('feed sources: SoundCloud song list / refresh / queue start, Bandcamp one-p
     await ensureAccordionExpanded(page, 'bandcamp');
     const queueBtn = page.getByTestId('android-bandcamp-queue-btn').first();
     await expect(queueBtn).toBeVisible({ timeout: 30_000 });
-    await expect(queueBtn).toContainText('每专一首');
+    await expect(queueBtn).toHaveAccessibleName(/每专一首/);
     await shot(page, 'feed-03-bandcamp-queue-button');
     await queueBtn.click();
     await page.waitForTimeout(2200);

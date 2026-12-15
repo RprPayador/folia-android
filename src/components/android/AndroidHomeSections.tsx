@@ -114,7 +114,7 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
                 paddingBottom: computeStreamingBottomPadding({ hasMiniPlayer, useLeftRail }),
             }}
         >
-            <div className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+            <div className="android-library-intro">
                 <p className="android-body-text max-w-xl">
                     {t('android.folia.hint')}
                 </p>
@@ -152,7 +152,7 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
             )}
 
             {playlists.length === 0 ? (
-                <div className="android-body-text flex flex-col items-center justify-center gap-3 py-20 text-center">
+                <div className="android-library-empty android-body-text flex flex-col items-center justify-center gap-3 text-center">
                     <Library size={30} className="opacity-40" />
                     <span>{t('android.folia.empty')}</span>
                 </div>
@@ -272,7 +272,7 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
                 paddingBottom: computeStreamingBottomPadding({ hasMiniPlayer, useLeftRail }),
             }}
         >
-            <div className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+            <div className="android-library-intro">
                 <p className="android-body-text">
                     {t('android.local.summary', { count: localSongs.length })}
                 </p>
@@ -301,7 +301,7 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
             </div>
 
             {localCards.length === 0 ? (
-                <div className="flex flex-col items-center justify-center px-4 py-20 text-center">
+                <div className="android-library-empty flex flex-col items-center justify-center px-4 text-center">
                     <Music2 size={30} className="opacity-40" />
                     <h2 className="mt-4 text-lg font-bold tracking-tight sm:text-xl">
                         {t('android.local.emptyTitle')}

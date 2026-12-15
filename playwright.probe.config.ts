@@ -15,6 +15,13 @@ export default defineConfig({
       name: 'render-probe',
       testDir: './test/ui',
       testMatch: '**/*.probe.ts',
+    use: {
+      ...baseConfig.use,
+      ...(process.env.FOLIA_PROBE_BASE_URL ? {
+        baseURL: process.env.FOLIA_PROBE_BASE_URL,
+        serviceWorkers: 'block',
+      } : {}),
+    },
     },
   ],
   workers: 1,

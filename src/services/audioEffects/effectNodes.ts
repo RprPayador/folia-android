@@ -1,5 +1,5 @@
 // src/services/audioEffects/effectNodes.ts
-// Creates and wires the always-on part of the effect chain; every stage stays neutral until settings ask for it.
+// Creates and wires the effect chain when processing is actually requested.
 
 export type AudioEffectNodes = {
     highpass: BiquadFilterNode;
@@ -41,9 +41,8 @@ export const createAudioEffectNodes = (context: AudioContext): AudioEffectNodes 
     lowpass.frequency.value = Math.min(20000, context.sampleRate * 0.475);
 
     const drive = context.createWaveShaper();
-    // Harmonics from soft clipping reach past Nyquist, and aliased ones are what make waveshaping
-    // sound harsh rather than warm, so this stage runs at the highest oversampling available.
-    drive.oversample = '4x';
+    // Oversampling is enabled by the chain only while saturation is in use; neutral playback bypasses it.
+    drive.oversample = 'none';
 
     const crush = context.createWaveShaper();
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+    connectAutomixDeck,
     rampGain,
     rampGainDb,
     scheduleBandBlend,
@@ -299,6 +300,92 @@ describe('scheduleEchoThrow', () => {
         scheduleEchoThrow(context, handle, 5.02, null);
 
         for (const event of send.events) expect(event.time).toBeGreaterThanOrEqual(5);
+    });
+});
+
+describe('connectAutomixDeck', () => {
+    const createDeckContext = () => {
+        const created = {
+            analysers: 0,
+            splitterCount: 0,
+            delays: [] as Array<{ connect: ReturnType<typeof vi.fn>; delayTime: { value: number } }>,
+        };
+        const param = (value = 0) => ({
+            value,
+            cancelScheduledValues: vi.fn(),
+            setTargetAtTime: vi.fn(),
+            setValueAtTime: vi.fn(),
+            linearRampToValueAtTime: vi.fn(),
+        });
+        const node = <T extends object>(extra = {} as T) => {
+            const self = {
+                connect: vi.fn(() => self),
+                disconnect: vi.fn(),
+                ...extra,
+            };
+            return self;
+        };
+        const context = {
+            createMediaElementSource: () => node(),
+            createGain: () => node({
+                gain: param(1),
+                channelCount: 2,
+                channelCountMode: 'max',
+                channelInterpretation: 'speakers',
+            }),
+            createBiquadFilter: () => node({
+                type: 'peaking',
+                frequency: param(),
+                Q: param(),
+                gain: param(),
+            }),
+            createDelay: () => {
+                const delay = node({ delayTime: param() });
+                created.delays.push(delay);
+                return delay;
+            },
+            createChannelSplitter: () => {
+                created.splitterCount += 1;
+                return node();
+            },
+            createAnalyser: () => {
+                created.analysers += 1;
+                return node({
+                    fftSize: 2048,
+                    smoothingTimeConstant: 0,
+                    frequencyBinCount: 1024,
+                    getFloatTimeDomainData: vi.fn(),
+                    getFloatFrequencyData: vi.fn(),
+                });
+            },
+        } as unknown as AudioContext;
+        return { context, created };
+    };
+
+    it('keeps analysis and echo nodes idle until automix or balance needs them', () => {
+        const { context, created } = createDeckContext();
+        const element = { addEventListener: vi.fn() } as unknown as HTMLAudioElement;
+        const output = { connect: vi.fn(), disconnect: vi.fn() } as unknown as AudioNode;
+
+        const chain = connectAutomixDeck(context, element, output, { automix: false, balance: false });
+
+        expect(created.analysers).toBe(0);
+        expect(created.splitterCount).toBe(0);
+        expect(created.delays[0].connect).not.toHaveBeenCalled();
+        expect(chain.analyser.levelHistory()).toBeNull();
+        expect(chain.balanceMeter.play()).toBeNull();
+
+        chain.configure({ automix: true, balance: false });
+        expect(created.analysers).toBe(1);
+        expect(created.delays[0].connect).toHaveBeenCalled();
+
+        chain.configure({ automix: true, balance: true });
+        expect(created.analysers).toBe(3);
+        expect(created.splitterCount).toBe(1);
+
+        chain.configure({ automix: true, balance: true });
+        expect(created.analysers).toBe(3);
+        expect(created.splitterCount).toBe(1);
     });
 });
 

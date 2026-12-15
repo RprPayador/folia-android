@@ -258,6 +258,25 @@ describe('Android AI client credential isolation & end-to-end execution', () => 
         expect(status.OPENAI_API_KEY_ENDPOINT).toBe('https://api.deepseek.com');
     });
 
+    it('does not assume an OpenAI default model for a custom endpoint with no model', async () => {
+        const aiHttpRequest = vi.fn();
+        (window as Window & { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: { FoliaAndroid: { aiHttpRequest } },
+        };
+        const result = await testAndroidAiConnection({
+            provider: 'openai',
+            presetId: 'custom',
+            apiKey: 'sk-custom-draft',
+            apiUrl: 'https://maas.whu.edu.cn/v1',
+            model: '',
+        });
+        expect(result.ok).toBe(false);
+        expect(result.errorKind).toBe('config');
+        expect(aiHttpRequest).not.toHaveBeenCalled();
+    });
+
     it('preserves public http:// endpoints and ports across normalization, native chat/test, and model listing', async () => {
         expect(openAIEndpointOf('http://203.0.113.10:7863/v1')).toBe('http://203.0.113.10:7863');
         expect(openAIEndpointOf('http://ai-proxy.example.com:8080/v1/chat/completions')).toBe('http://ai-proxy.example.com:8080');

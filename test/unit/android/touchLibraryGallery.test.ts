@@ -227,7 +227,8 @@ describe('touch library theme layer', () => {
         expect(source).not.toContain('android-accordion-bottom-dock');
         expect(source).toContain('className="android-scroll flex-1 overflow-y-auto pt-1"');
         expect(source).toContain('data-testid="android-accordion-body"');
-        expect(source).toContain('className="pt-2 pb-3"');
+        expect(source).toContain("musicSections ? 'android-music-sections' : 'pt-2 pb-3'");
+        expect(css).toContain('top: var(--android-provider-height, 44px)');
         expect(source).toContain('className="space-y-5"');
     });
 

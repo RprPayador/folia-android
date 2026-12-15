@@ -27,14 +27,25 @@ const createFakeContext = () => {
         bufferSources: [] as Array<{ start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }>,
         oscillators: [] as Array<{ start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }>,
         gains: [] as Array<{ gain: ReturnType<typeof createParam> }>,
+        waveshapers: [] as Array<{ curve: Float32Array | null; oversample: string }>,
+        compressors: [] as unknown[],
+        delays: [] as unknown[],
     };
 
     const context = {
         sampleRate: 48_000,
         currentTime: 0,
         createBiquadFilter: () => createNode({ type: 'peaking', frequency: createParam(), Q: createParam() }),
-        createWaveShaper: () => createNode({ curve: null as Float32Array | null, oversample: 'none' }),
-        createDelay: () => createNode({ delayTime: createParam() }),
+        createWaveShaper: () => {
+            const node = createNode({ curve: null as Float32Array | null, oversample: 'none' });
+            created.waveshapers.push(node);
+            return node;
+        },
+        createDelay: () => {
+            const node = createNode({ delayTime: createParam() });
+            created.delays.push(node);
+            return node;
+        },
         createGain: () => {
             const node = createNode({ gain: createParam(1), channelCount: 2, channelCountMode: 'max', channelInterpretation: 'speakers' });
             created.gains.push(node);
@@ -42,13 +53,17 @@ const createFakeContext = () => {
         },
         createChannelSplitter: () => createNode({}),
         createChannelMerger: () => createNode({}),
-        createDynamicsCompressor: () => createNode({
-            threshold: createParam(),
-            knee: createParam(),
-            ratio: createParam(),
-            attack: createParam(),
-            release: createParam(),
-        }),
+        createDynamicsCompressor: () => {
+            const node = createNode({
+                threshold: createParam(),
+                knee: createParam(),
+                ratio: createParam(),
+                attack: createParam(),
+                release: createParam(),
+            });
+            created.compressors.push(node);
+            return node;
+        },
         createConvolver: () => {
             const node = createNode({ normalize: true, buffer: null as unknown });
             created.convolvers.push(node);
@@ -88,6 +103,20 @@ describe('audio effect chain', () => {
         expect(created.convolvers).toHaveLength(0);
         expect(created.bufferSources).toHaveLength(0);
         expect(created.oscillators).toHaveLength(0);
+        expect(created.waveshapers).toHaveLength(0);
+        expect(created.compressors).toHaveLength(0);
+        expect(created.delays).toHaveLength(0);
+    });
+
+    it('does not build the serial effects graph for neutral or disabled playback', () => {
+        const neutral = createChain(createNeutralAudioEffects(), true);
+        const disabled = createChain(AUDIO_SOUND_PRESETS.lofi.effects, false);
+
+        for (const { created } of [neutral, disabled]) {
+            expect(created.waveshapers).toHaveLength(0);
+            expect(created.compressors).toHaveLength(0);
+            expect(created.delays).toHaveLength(0);
+        }
     });
 
     it('allocates reverb, noise and modulation only once the preset asks for them', () => {
@@ -123,8 +152,11 @@ describe('audio effect chain', () => {
         const { chain, input } = createChain();
         type FakeGain = { gain: { value: number } };
         type FakeNode = { connect: ReturnType<typeof vi.fn> };
+
+        chain.apply({ ...createNeutralAudioEffects(), noise: 0.2 }, true);
         const fromInput = vi.mocked(input.connect).mock.calls.map(([node]) => node as unknown);
-        const bypass = fromInput.find(node => 'gain' in (node as object)) as FakeGain;
+        const gains = fromInput.filter(node => 'gain' in (node as object)) as FakeGain[];
+        const bypass = gains.find(node => node.gain.value === 1)!;
         const highpass = fromInput.find(node => 'frequency' in (node as object)) as FakeNode;
         const lowpass = highpass.connect.mock.calls[0][0] as FakeNode;
         const filterReturn = lowpass.connect.mock.calls[0][0] as FakeGain;
@@ -145,6 +177,19 @@ describe('audio effect chain', () => {
         chain.apply({ ...createNeutralAudioEffects(), highpass: 120 }, false);
         expect(bypass.gain.value).toBe(1);
         expect(filterReturn.gain.value).toBe(0);
+    });
+
+    it('runs saturation oversampling only while drive is active', () => {
+        const { chain, created } = createChain();
+
+        chain.apply(AUDIO_SOUND_PRESETS.lofi.effects, true);
+        const drive = created.waveshapers[0];
+        expect(drive.oversample).toBe('4x');
+        expect(drive.curve).not.toBeNull();
+
+        chain.apply(createNeutralAudioEffects(), true);
+        expect(drive.oversample).toBe('none');
+        expect(drive.curve).toBeNull();
     });
 
     it('releases the noise source and oscillators on dispose', () => {

@@ -77,7 +77,7 @@ const AiProviderSettings: React.FC = () => {
     const storedUrl = settings.OPENAI_API_URL || '';
     const apiUrl = preset.id === 'custom' ? storedUrl : storedUrl.trim() || preset.baseUrl;
     // What the requests would use: the adapter the address's host picks, and the model with its default.
-    const resolved = resolveAiConnection({ ...settings, OPENAI_API_URL: gemini ? storedUrl : apiUrl });
+    const resolved = resolveAiConnection({ ...settings, OPENAI_API_URL: gemini ? storedUrl : apiUrl }, { allowCustomDefault: false });
     const adapter = AI_PROVIDER_PRESETS.find(value => value.id === resolved.adapterId) ?? preset;
     const mismatchedEndpoint = !gemini && savedOpenAIKeyEndpoint && savedOpenAIKeyEndpoint !== openAIEndpointOf(apiUrl)
         ? savedOpenAIKeyEndpoint : null;
@@ -86,6 +86,7 @@ const AiProviderSettings: React.FC = () => {
     // Blank stands for the provider's default, Gemini's too: it is what is saved, so a later change of
     // default reaches settings that never picked a model.
     const model = (gemini ? settings.GEMINI_API_MODEL : settings.OPENAI_API_MODEL) || '';
+    const normalizedModel = model.trim();
     // A blank model is fine where the provider has a default one (old settings rely on it).
     const connectionReady = Boolean(resolved.model) && (preset.id !== 'custom' || Boolean(apiUrl.trim()));
     const payload: AiConnectionTestPayload = {
@@ -93,11 +94,17 @@ const AiProviderSettings: React.FC = () => {
         presetId: preset.id,
         apiKey: key,
         apiUrl: gemini ? undefined : apiUrl,
-        model,
+        model: normalizedModel,
         stream: adapter.stream && settings.OPENAI_API_STREAM,
         useSystemProxy: settings.USE_SYSTEM_PROXY_FOR_AI,
     };
     const connection = useAiConnectionTest(payload, usableSavedKey);
+    const runConnectionTest = async () => {
+        const result = await connection.run();
+        if (result?.ok && isAndroid) {
+            await onSaveElectronSettings();
+        }
+    };
     const selectProvider = (id: string) => {
         const next = AI_PROVIDER_PRESETS.find(value => value.id === id);
         if (!next || next.id === preset.id) return;
@@ -168,7 +175,7 @@ const AiProviderSettings: React.FC = () => {
             </Row>
             <AiModelPicker option={gemini ? O.geminiModel : O.model} payload={payload} keySaved={usableSavedKey} presetId={preset.id}
                 suggestedModels={preset.suggestedModels} listsModels={preset.listsModels}
-                defaultModel={model ? undefined : resolved.model || undefined}
+                defaultModel={normalizedModel ? undefined : resolved.model || undefined}
                 onChange={value => setAi({ [gemini ? 'GEMINI_API_MODEL' : 'OPENAI_API_MODEL']: value })} />
             {retired && <Row notice={t('options.aiModelRetired', { model: retired.model, replacement: retired.replacement })} />}
             {alwaysThinks && <Row notice={t('options.aiModelAlwaysThinks')} />}
@@ -196,7 +203,7 @@ const AiProviderSettings: React.FC = () => {
                 below={connection.result && <AiConnectionTestReply result={connection.result} />}
             >
                 {electronSaveStatus === 'saved' && <Value>{t('options.settingsSaved')}</Value>}
-                <Button testId="ai-test-connection-btn" icon={Zap} tip={t('options.aiTestConnectionDesc')} onClick={() => void connection.run()} disabled={connection.running || !connectionReady}>
+                <Button testId="ai-test-connection-btn" icon={Zap} tip={t(isAndroid ? 'options.aiTestConnectionAndroidDesc' : 'options.aiTestConnectionDesc')} onClick={() => void runConnectionTest()} disabled={connection.running || !connectionReady}>
                     {t(connection.running ? 'options.aiTestRunning' : 'options.aiTestConnection')}
                 </Button>
                 <Button testId="ai-save-settings-btn" variant="primary" onClick={() => void onSaveElectronSettings()} disabled={electronSaveStatus === 'saving' || !connectionReady}>

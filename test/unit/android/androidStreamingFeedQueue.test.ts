@@ -17,6 +17,7 @@ import {
     orderSoundCloudExploreSections,
     splitExploreSectionEntries,
 } from '../../../src/components/android/useAndroidStreamingFeeds';
+import { readLatestMusicFeed, readOlderMusicFeedPage } from '../../../src/components/android/useBandcampMusicFeed';
 
 // Unit tests for the Stage 2 feed work: WebView 110 solid CSS fallbacks, the sticky expanded accordion bar,
 // SoundCloud's Feed songs / reading order, and Bandcamp's one-song-per-album queue extraction.
@@ -52,6 +53,53 @@ const album = (id: string, featuredTrackId?: string): ProviderCollection => ({
     ...(featuredTrackId
         ? { providerData: { featuredTrack: { id: featuredTrackId } } }
         : {}),
+});
+
+describe('Music Feed latest and older page merging', () => {
+    const releases = (start: number, count: number) => Array.from({ length: count }, (_, index) => ({
+        kind: 'collection' as const, collection: album(`bc:a:${start + index}`),
+    }));
+
+    it('returns every genuinely new latest entry and deduplicates overlap without remainder rotation', async () => {
+        const previous = { items: releases(10, 12), cursor: 'mf:500' };
+        const read = vi.fn(async (cursor: string) => cursor === 'mf:'
+            ? { items: [...releases(30, 3), ...releases(20, 2)], moreCursor: 'mf:900' }
+            : { items: releases(10, 12), moreCursor: 'mf:500' });
+        const latest = await readLatestMusicFeed(previous, read);
+        expect(latest).toEqual(releases(30, 3));
+        expect(read.mock.calls).toEqual([['mf:']]);
+        expect(previous.cursor).toBe('mf:500');
+    });
+
+    it('returns no replacements when latest has no new entries', async () => {
+        const previous = { items: releases(10, 4), cursor: 'mf:500' };
+        const read = vi.fn(async () => ({ items: releases(10, 4), moreCursor: 'mf:500' }));
+        await expect(readLatestMusicFeed(previous, read)).resolves.toEqual([]);
+        expect(read).toHaveBeenCalledExactlyOnceWith('mf:');
+    });
+
+    it('appends a real older page, preserves order and stops on a repeated cursor', async () => {
+        const previous = { items: releases(10, 4), cursor: 'mf:500' };
+        const read = vi.fn(async () => ({
+            items: [...releases(12, 2), ...releases(5, 5)],
+            moreCursor: 'mf:500',
+        }));
+        const next = await readOlderMusicFeedPage(previous, read);
+        expect(next.items).toEqual([...releases(10, 4), ...releases(5, 5)]);
+        expect(next.cursor).toBeUndefined();
+        expect(previous.items).toEqual(releases(10, 4));
+        expect(read).toHaveBeenCalledExactlyOnceWith('mf:500');
+        const stopped = vi.fn();
+        await expect(readOlderMusicFeedPage(next, stopped)).resolves.toEqual(next);
+        expect(stopped).not.toHaveBeenCalled();
+    });
+
+    it('does not hide a failed page read', async () => {
+        await expect(readOlderMusicFeedPage(
+            { items: releases(10, 4), cursor: 'mf:500' },
+            () => Promise.reject(new Error('offline')),
+        )).rejects.toThrow('offline');
+    });
 });
 
 describe('Bravais seam menu and accordion bar CSS (WebView 110)', () => {

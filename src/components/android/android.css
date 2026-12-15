@@ -1395,6 +1395,17 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-subtab svg { width: 14px; height: 14px; flex: none; }
 .android-subtab.is-active { color: var(--android-ink); background: var(--android-fill-active); }
 .android-subtab:active { background: var(--android-fill-pressed); }
+.android-tab-short { display: none; }
+
+@media (max-width: 519px) {
+    .android-subtabs.is-compact .android-tab-full { display: none; }
+    .android-subtabs.is-compact .android-tab-short { display: inline; }
+    .android-subtabs.is-compact .android-subtab {
+        min-height: 40px;
+        padding: 0 6px;
+        letter-spacing: normal;
+    }
+}
 
 .android-sheet-backdrop { background: rgb(0 0 0 / 45%); }
 
@@ -1726,6 +1737,53 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 }
 
 .android-accordion-bar > svg { width: 16px; height: 16px; flex: none; }
+
+.android-music-sections { overflow-anchor: none; }
+
+.android-music-bar {
+    position: sticky;
+    top: var(--android-provider-height, 44px);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 44px 0 6px;
+    background: var(--bg-color, #070707);
+    color: var(--android-ink);
+    border-bottom: 1px solid var(--android-hairline);
+}
+
+.android-music-toggle {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 43px;
+    gap: 7px;
+    font-size: 16px;
+    font-weight: 750;
+    text-align: left;
+    touch-action: manipulation;
+}
+
+.android-music-toggle::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+
+.android-music-toggle:active::after { background: var(--android-fill-soft); }
+.android-music-toggle .android-section-count { font-size: 14px; color: var(--android-ink-soft); }
+.android-music-chevron {
+    position: absolute;
+    inset: 0 0 0 auto;
+    display: grid;
+    width: 44px;
+    place-items: center;
+}
+
+.android-music-bar .android-feed-action { width: 44px; min-height: 43px; color: var(--android-ink); }
+.android-music-bar .android-feed-action svg { width: 18px; height: 18px; }
+.android-music-bar .android-chrome-button { font-size: 12px; padding: 0 6px; }
 
 /* 状态块（登录 / 加载 / 失败 / 空）：只有上下两道发丝线，没有圆角盒子。 */
 .android-notice {

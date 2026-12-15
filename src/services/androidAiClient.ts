@@ -491,13 +491,13 @@ const runAndroidAiCompletion = async ({
     draftApiKey?: string;
     timeoutMs: number;
 }): Promise<{ text: string; response: AndroidAiProxyResponse; protocol: 'openai' | 'anthropic' | 'gemini'; model: string }> => {
-    const connection = resolveAiConnection(settings);
+    const connection = resolveAiConnection(settings, { allowCustomDefault: false });
     const adapter = getAiAdapter(connection.adapterId);
     if (!adapter) {
         throw new Error('Unknown AI provider configuration');
     }
     if (!connection.model) {
-        throw new Error('Select a model in AI settings before continuing');
+        throw Object.assign(new Error('Select a model in AI settings before continuing'), { errorCode: 'invalid-model', durationMs: 0 });
     }
     if (connection.presetId === 'custom' && !connection.apiUrl) {
         throw new Error('API URL is required for a custom AI provider');
@@ -670,7 +670,7 @@ export const testAndroidAiConnection = async (
         const err = error as Error & { status?: number; errorCode?: string; durationMs?: number };
         const status = typeof err.status === 'number' && err.status > 0 ? err.status : undefined;
         let errorKind: AiConnectionTestResult['errorKind'] = 'network';
-        if (err.errorCode === 'missing-key' || err.errorCode === 'endpoint-mismatch' || err.errorCode === 'invalid-url') {
+        if (err.errorCode === 'missing-key' || err.errorCode === 'endpoint-mismatch' || err.errorCode === 'invalid-url' || err.errorCode === 'invalid-model') {
             errorKind = 'config';
         } else if (err.errorCode === 'timeout') {
             errorKind = 'timeout';
@@ -702,7 +702,7 @@ export const listAndroidAiModels = async (
         OPENAI_API_URL: payload.apiUrl,
         OPENAI_API_MODEL: payload.model,
         GEMINI_API_MODEL: payload.model,
-    });
+    }, { allowCustomDefault: false });
     const adapter = getAiAdapter(connection.adapterId);
     const suggestedModels = Array.isArray(preset.suggestedModels) ? [...preset.suggestedModels] : [];
     const catalogue = adapter?.models;

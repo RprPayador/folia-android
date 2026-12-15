@@ -25,6 +25,10 @@ export const AiModelPicker: React.FC<{
     const [manual, setManual] = useState(false);
     useEffect(() => setManual(false), [presetId]);
     const model = payload.model || '';
+    const hasModel = Boolean(model.trim());
+    const showManual = manual || presetId === 'custom' || Boolean(list.error);
+    const showListError = Boolean(list.error) && !hasModel;
+    const showListFallback = Boolean(list.error) && hasModel;
     const options = list.models.map(value => ({
         value: value.id,
         label: value.name === value.id ? value.id : value.name + ' · ' + value.id,
@@ -60,12 +64,20 @@ export const AiModelPicker: React.FC<{
                     </Button>
                 )}
             </Row>
-            {manual && (
-                <Row sub label={t('options.aiModelManual')}>
-                    <TextField value={model} onChange={onChange} placeholder={defaultModel || t('options.aiModelPlaceholder')} />
+            {showManual && (
+                <Row sub label={t('options.aiModelManual')} hint={presetId === 'custom' ? t('options.aiModelManualHint') : undefined}>
+                    <TextField
+                        value={model}
+                        onChange={value => {
+                            setManual(true);
+                            onChange(value);
+                        }}
+                        placeholder={defaultModel || t('options.aiModelPlaceholder')}
+                    />
                 </Row>
             )}
-            {list.error && <Row notice={t('options.' + errorKey)} />}
+            {showListError && <Row notice={t('options.' + errorKey)} />}
+            {showListFallback && <Row notice={t('options.aiModelsManualFallback', { model: model.trim() })} />}
         </>
     );
 };

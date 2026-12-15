@@ -2755,10 +2755,12 @@ export default {
     "aiModelChoose": "Select a model",
     "aiModelManual": "Enter manually",
     "aiModelPlaceholder": "Model ID",
+    "aiModelManualHint": "Enter a model ID supported by this endpoint. This also works when listing models fails.",
     "aiModelsAuthError": "Invalid key or no permission to list models",
     "aiModelsTimeout": "Model request timed out. Try again.",
     "aiModelsEmpty": "No models found. You can enter a model manually.",
     "aiModelsError": "Could not fetch models. Check the API URL and key.",
+    "aiModelsManualFallback": "Could not list models; using the manually entered model {{model}}.",
     "aiModelDefault": "Default: {{model}}",
     "aiModelRetired": "{{model}} has been retired. Switch to {{replacement}}.",
     "aiModelAlwaysThinks": "This model cannot turn thinking off, so lyric segmentation will be slower.",
@@ -4270,6 +4272,7 @@ export default {
     "aiTestConnection": "Test connection",
     "aiTestRunning": "Testing...",
     "aiTestConnectionDesc": "Sends a \"hello\" to the endpoint using the values currently in the form (no need to save first). A blank key field uses the saved key.",
+    "aiTestConnectionAndroidDesc": "Tests the values currently in the form (no need to save first); a successful test saves the current AI settings automatically.",
     "aiTestSuccess": "Connected",
     "aiTestFailed": "Connection failed",
     "aiTestDuration": "Time",
@@ -7612,7 +7615,8 @@ export default {
     "nav": {
       "folia": "Folia",
       "local": "Local",
-      "streaming": "Streaming"
+      "streaming": "Streaming",
+      "collage": "Collage"
     },
     "navSubtitle": {
       "folia": "Cross-source playlists & favorites",
@@ -7661,6 +7665,19 @@ export default {
         "albums": "Albums / Collection",
         "recommended": "Recommended / Feed"
       },
+      "shortTabs": {
+        "playlists": "Playlists",
+        "albums": "Albums",
+        "recommended": "For You"
+      },
+      "batch": {
+        "next": "Load older Music Feed entries",
+        "latest": "Refresh Music Feed from the latest releases",
+        "retry": "Retry Music Feed",
+        "end": "End of Music Feed. Refresh to see the latest releases."
+      },
+      "refreshNew": "New Music Feed releases added above.",
+      "refreshUnchanged": "Music Feed is up to date.",
       "playlistsSectionTitle": "Playlists",
       "albumsSectionTitle": "Saved Albums",
       "collectionGroupTitle": "Collection",
@@ -7768,6 +7785,7 @@ export default {
     },
     "meta": {
       "tracksCount": "{{count}} tracks",
+      "tracksCount_one": "{{count}} track",
       "nowPlaying": "Now Playing",
       "paused": "Paused",
       "tapStageHint": "Tap stage to toggle controls",

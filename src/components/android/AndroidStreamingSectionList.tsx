@@ -1,9 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     ArrowLeft,
     ChevronDown,
-    ChevronLeft,
     ChevronRight,
     Disc3,
     Globe,
@@ -11,7 +10,7 @@ import {
     Loader2,
     LogIn,
     Music2,
-    Play,
+    ListVideo,
     QrCode,
     RefreshCw,
 } from 'lucide-react';
@@ -24,6 +23,7 @@ import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
 import { AndroidGalleryCard } from './AndroidGalleryCard';
 import type { AndroidStreamingMultiSourceLayout } from './androidUiStore';
 import { playBandcampFeedQueue } from './bandcampFeedQueue';
+import { currentMusicFeedOwner, DISCOVER_SECTION, loadMoreMusicFeed, MUSIC_FEED_SECTION, refreshMusicFeed, retryMusicFeed } from './useBandcampMusicFeed';
 import type { StreamingCardItem, StreamingSectionBlock, StreamingSongItem } from './useAndroidStreamingFeeds';
 
 // Multi-source Streaming section renderer supporting Scheme 1 (unified-scroll accordion), Scheme 3 (horizontal preview rows + full-grid drill-down), and auto-pagination.
@@ -90,7 +90,11 @@ export const isProviderFeedSection = (section: Pick<StreamingSectionBlock, 'id'>
 
 /** The Bandcamp Music Feed, whose header offers "play one song per album" as a queue. */
 export const isBandcampMusicFeedSection = (section: Pick<StreamingSectionBlock, 'id'>): boolean => (
-    section.id.endsWith(':bandcamp-music-feed')
+    section.id.endsWith(`:${MUSIC_FEED_SECTION}`)
+);
+
+const isMusicSubsection = (section: StreamingSectionBlock) => (
+    isBandcampMusicFeedSection(section) || section.id.endsWith(`:${DISCOVER_SECTION}`)
 );
 
 const formatFeedDuration = (durationMs?: number): string => {
@@ -164,7 +168,7 @@ export const groupStreamingSectionsByProvider = (
 export const formatProviderAccordionHeading = (
     group: Pick<StreamingProviderAccordionGroup, 'providerLabel' | 'sections'>,
 ): string => {
-    if (group.sections.length === 1) {
+    if (group.sections.length === 1 && !isMusicSubsection(group.sections[0])) {
         return formatStreamingSectionHeading(group.providerLabel, group.sections[0].title);
     }
     return group.providerLabel;
@@ -247,7 +251,7 @@ const AndroidStreamingCard = React.memo(function AndroidStreamingCard({
             className={className}
             title={collection.name}
             {...(collection.coverUrl ? { coverUrl: collection.coverUrl } : {})}
-            eyebrowColor={showSourceBadge ? providerMark.color : undefined}
+            eyebrowColor={providerMark.color}
             {...(eyebrowLabel ? { eyebrowLabel } : {})}
             {...(tracksCountLabel ? { countLabel: tracksCountLabel } : {})}
             {...(secondaryLine ? { subtitle: secondaryLine } : {})}
@@ -273,7 +277,7 @@ const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
 }) => {
     const { t } = useTranslation();
     const sentinelRef = useRef<HTMLDivElement | null>(null);
-    const hasMore = Boolean(section.hasMore || section.moreCursor);
+    const hasMore = Boolean(section.hasMore || section.moreCursor) && !section.moreError;
     const displayTotal = resolveSectionDisplayCount(section);
     const loadedCount = section.items.length;
 
@@ -297,7 +301,20 @@ const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
         return () => observer.disconnect();
     }, [hasMore, onLoadMoreSection, scrollRootRef, section]);
 
-    if (!hasMore) return null;
+    if (!hasMore) return section.moreError ? (
+        <div role="alert" className="android-notice android-body-text flex items-center justify-between gap-3">
+            <span>{t('android.meta.loadFailed')}</span>
+            <button
+                type="button"
+                data-testid="android-feed-more-retry-btn"
+                onClick={() => { void retryMusicFeed(); }}
+                className="android-chrome-button"
+            >
+                <RefreshCw size={14} />
+                <span>{t('android.actions.retry')}</span>
+            </button>
+        </div>
+    ) : null;
 
     const buttonLabel = displayTotal > loadedCount
         ? t('android.streaming.loadMoreProgress', { loaded: loadedCount, total: displayTotal })
@@ -476,9 +493,23 @@ const AccordionHeaderBar: React.FC<AccordionHeaderBarProps> = ({
     onToggle,
 }) => {
     const heading = formatProviderAccordionHeading(group);
+    const headerRef = useRef<HTMLButtonElement>(null);
+    const hasSubsections = group.sections.some(isMusicSubsection);
+
+    useLayoutEffect(() => {
+        const header = headerRef.current;
+        const container = header?.parentElement;
+        if (!header || !container || !expanded || !hasSubsections) return;
+        const updateOffset = () => container.style.setProperty('--android-provider-height', `${header.getBoundingClientRect().height}px`);
+        updateOffset();
+        const observer = new ResizeObserver(updateOffset);
+        observer.observe(header);
+        return () => observer.disconnect();
+    }, [expanded, hasSubsections]);
 
     return (
         <button
+            ref={headerRef}
             type="button"
             data-testid={`android-accordion-header-${group.providerId}`}
             data-provider-id={group.providerId}
@@ -494,13 +525,13 @@ const AccordionHeaderBar: React.FC<AccordionHeaderBarProps> = ({
                 avatarUrl={group.providerAvatarUrl}
             />
             <span className="android-accordion-heading">{heading}</span>
-            {!group.needsSignIn && group.totalCount > 0 && (
+            {!hasSubsections && !group.needsSignIn && group.totalCount > 0 && (
                 <span data-testid="android-section-count" className="android-accordion-count">
                     {group.totalCount}
                 </span>
             )}
             <span className="flex shrink-0 items-center opacity-75" aria-hidden="true">
-                {expanded ? <ChevronDown size={16} /> : <ChevronLeft size={16} />}
+                {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
             </span>
         </button>
     );
@@ -557,6 +588,8 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 }) => {
     const { t } = useTranslation();
     const [requestedAccordionId, setRequestedAccordionId] = useState<string | null | undefined>(undefined);
+    const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+    const pendingAnchor = useRef<HTMLElement | null>(null);
     const [queueLoadingProvider, setQueueLoadingProvider] = useState<OnlineProviderId | null>(null);
     const accordionScrollRef = useRef<HTMLDivElement | null>(null);
     const singleScrollRef = useRef<HTMLDivElement | null>(null);
@@ -580,7 +613,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
     // 统一滚动流里切换展开平台时，把刚展开的那根平台栏对齐到滚动容器顶部：点下面那根栏后，上方收起的
     // 内容会把它顶走、内容落在视口外。收起全部时不动滚动位置。
-    useEffect(() => {
+    useLayoutEffect(() => {
         const container = accordionScrollRef.current;
         if (!container || !resolvedAccordionId) return;
         const header = container.querySelector<HTMLElement>(
@@ -588,14 +621,30 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         );
         if (!header) return;
         const paddingTop = parseFloat(getComputedStyle(container).paddingTop) || 0;
-        const delta = header.getBoundingClientRect().top - container.getBoundingClientRect().top - paddingTop;
+        const delta = (header.parentElement ?? header).getBoundingClientRect().top - container.getBoundingClientRect().top - paddingTop;
         if (Math.abs(delta) > 1) {
             container.scrollTop += delta;
         }
     }, [resolvedAccordionId]);
 
+    const alignSubsection = (subsection: HTMLElement | null) => {
+        const container = accordionScrollRef.current;
+        if (!subsection || !container?.contains(subsection)) return;
+        const offset = parseFloat(getComputedStyle(subsection).getPropertyValue('--android-provider-height')) || 0;
+        container.scrollTop += subsection.getBoundingClientRect().top - container.getBoundingClientRect().top - offset;
+    };
+
+    useLayoutEffect(() => {
+        alignSubsection(pendingAnchor.current);
+        pendingAnchor.current = null;
+    }, [collapsed]);
+
     const handleLoadMoreSection = useCallback((section: StreamingSectionBlock) => {
         if (section.isLoadingMore || section.isLoading) return;
+        if (isBandcampMusicFeedSection(section)) {
+            void loadMoreMusicFeed();
+            return;
+        }
         if (section.paginationKind === 'albums') {
             onLoadMoreAlbums?.(section.providerId);
             return;
@@ -614,11 +663,14 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
     const handlePlayBandcampQueue = useCallback(async (section: StreamingSectionBlock) => {
         if (queueLoadingProvider !== null) return;
+        const owner = currentMusicFeedOwner();
         setQueueLoadingProvider(section.providerId);
         try {
             await playBandcampFeedQueue(
                 section.items.map(item => item.collection),
-                (song, queue) => onPlaySong?.(song, queue),
+                (song, queue) => {
+                    if (currentMusicFeedOwner() === owner) onPlaySong?.(song, queue);
+                },
             );
         } finally {
             setQueueLoadingProvider(null);
@@ -631,6 +683,10 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         const refreshing = Boolean(section.isRefreshing);
         const showQueue = isBandcampMusicFeedSection(section);
         const showRefresh = Boolean(onRefreshProvider) && isProviderFeedSection(section);
+        const queueLabel = t(queueBusy ? 'android.streaming.preparingQueue' : 'android.streaming.playQueueOnePerAlbum');
+        const refreshLabel = section.batchAction
+            ? t(`android.streaming.batch.${section.batchAction}`)
+            : t('android.actions.refresh');
         if (!showQueue && !showRefresh) return null;
         return (
             <>
@@ -639,16 +695,15 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                         type="button"
                         data-testid="android-bandcamp-queue-btn"
                         data-section-id={section.id}
-                        disabled={queueBusy || section.items.length === 0}
+                        disabled={queueBusy || refreshing || section.items.length === 0}
+                        aria-label={queueLabel}
+                        title={queueLabel}
                         onClick={() => { void handlePlayBandcampQueue(section); }}
-                        className="android-feed-action"
+                        className="android-feed-action is-icon"
                     >
                         {queueBusy
                             ? <Loader2 size={14} className="animate-spin" />
-                            : <Play size={14} fill="currentColor" />}
-                        <span>{queueBusy
-                            ? t('android.streaming.preparingQueue')
-                            : t('android.streaming.playQueueOnePerAlbum')}</span>
+                            : <ListVideo size={18} />}
                     </button>
                 )}
                 {showRefresh && (
@@ -656,10 +711,17 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                         type="button"
                         data-testid="android-feed-refresh-btn"
                         data-section-id={section.id}
-                        disabled={refreshing}
-                        aria-label={t('android.actions.refresh')}
-                        title={t('android.actions.refresh')}
-                        onClick={() => onRefreshProvider?.(section.providerId)}
+                        disabled={refreshing || queueBusy}
+                        aria-label={refreshLabel}
+                        title={refreshLabel}
+                        onClick={event => {
+                            if (showQueue) {
+                                alignSubsection(event.currentTarget.closest('section'));
+                                void refreshMusicFeed();
+                            } else {
+                                onRefreshProvider?.(section.providerId);
+                            }
+                        }}
                         className="android-feed-action is-icon"
                     >
                         <RefreshCw size={15} className={refreshing ? 'animate-spin' : undefined} />
@@ -738,21 +800,24 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             );
         }
 
-        if (section.error && section.items.length === 0) {
-            return (
-                <div className="android-notice android-body-text flex items-center justify-between gap-3">
-                    <span>{t('android.meta.loadFailed')}</span>
-                    <button
-                        type="button"
-                        onClick={onRefresh}
-                        className="android-chrome-button"
-                    >
-                        <RefreshCw size={14} />
-                        <span>{t('android.actions.retry')}</span>
-                    </button>
-                </div>
-            );
-        }
+        const failure = section.error && (
+            <div role="alert" className="android-notice android-body-text flex items-center justify-between gap-3">
+                <span>{t('android.meta.loadFailed')}</span>
+                <button
+                    type="button"
+                    onClick={() => {
+                        if (isBandcampMusicFeedSection(section)) void retryMusicFeed();
+                        else if (onRefreshProvider && isMusicSubsection(section)) onRefreshProvider(section.providerId);
+                        else onRefresh();
+                    }}
+                    className="android-chrome-button"
+                >
+                    <RefreshCw size={14} />
+                    <span>{t('android.actions.retry')}</span>
+                </button>
+            </div>
+        );
+        if (failure && section.items.length === 0) return failure;
 
         const hasSongs = (section.songs?.length ?? 0) > 0;
         if (section.items.length === 0 && !hasSongs) {
@@ -763,8 +828,18 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             );
         }
 
+        const gridColumns = isBandcampMusicFeedSection(section) ? Math.min(columns, 5) : columns;
         return (
             <>
+                {failure}
+                {section.refreshNotice && !failure && (
+                    <div role="status" data-testid="android-feed-refresh-notice" className="android-body-text">
+                        {t(`android.streaming.refresh${section.refreshNotice === 'new' ? 'New' : 'Unchanged'}`)}
+                    </div>
+                )}
+                {section.reachedEnd && !failure && (
+                    <div role="status" className="android-body-text">{t('android.streaming.batch.end')}</div>
+                )}
                 {hasSongs && (
                     <FeedSongList
                         section={section}
@@ -778,7 +853,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                     <>
                         <div
                             className="android-gallery-grid"
-                            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+                            style={{ gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))` }}
                         >
                             {section.items.map((item, idx) => {
                                 const isSelected = selectedCollection !== null
@@ -790,7 +865,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                         key={`${item.providerId}:${item.collection.type}:${item.collection.id}:${idx}`}
                                         item={item}
                                         isSelected={isSelected}
-                                        showSourceBadge={showSourceBadges}
+                                        showSourceBadge={showSourceBadges && scrollRootRef !== accordionScrollRef}
                                         onSelect={onSelectCollection}
                                     />
                                 );
@@ -837,6 +912,60 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 <LogIn size={14} />
                 <span>{t('android.actions.signInRequired')}</span>
             </button>
+        );
+    };
+
+    const renderMusicSubsection = (section: StreamingSectionBlock) => {
+        const open = !collapsed.has(section.id);
+        const contentId = `android-content-${section.id}`;
+        return (
+            <section
+                key={section.id}
+                data-testid={`android-accordion-subsection-${section.id}`}
+                data-section-id={section.id}
+                data-provider-id={section.providerId}
+                className="android-music-section"
+            >
+                <div className="android-music-bar">
+                    <h3 className="min-w-0 flex-1">
+                        <button
+                            type="button"
+                            className="android-music-toggle"
+                            data-testid={`android-subsection-toggle-${section.id}`}
+                            aria-controls={contentId}
+                            aria-expanded={open}
+                            onClick={event => {
+                                pendingAnchor.current = event.currentTarget.closest('section');
+                                setCollapsed(previous => {
+                                    const next = new Set(previous);
+                                    if (open) next.add(section.id);
+                                    else next.delete(section.id);
+                                    return next;
+                                });
+                            }}
+                        >
+                            <span className="truncate">{formatStreamingSubSectionTitle(section.providerLabel, section.title)}</span>
+                            {!section.isLoading && (
+                                <span data-testid="android-subsection-count" className="android-section-count">
+                                    {section.items.length}
+                                </span>
+                            )}
+                            <span aria-hidden="true" className="android-music-chevron">
+                                {open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+                            </span>
+                        </button>
+                    </h3>
+                    {open && (
+                        <div className="relative flex shrink-0 items-center">
+                            {renderFeedActions(section)}
+                            {renderOptionalFeedSignInButton(section)}
+                        </div>
+                    )}
+                </div>
+                <div id={contentId} hidden={!open} aria-busy={section.isLoading || section.isRefreshing} className="space-y-3 py-3">
+                    {open && renderSectionStatusOrGrid(section, accordionScrollRef)}
+                </div>
+            </section>
         );
     };
 
@@ -895,7 +1024,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     });
 
     // Single-section fast path: render full grid directly without redundant accordion bars or "All ›" detour.
-    if (sections.length === 1) {
+    if (sections.length === 1 && !(layoutMode === 'accordion' && isMusicSubsection(sections[0]))) {
         const onlySection = sections[0];
         return (
             <div
@@ -926,11 +1055,12 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 ref={accordionScrollRef}
                 data-testid="android-streaming-sections"
                 data-layout-mode="accordion"
-                className="android-scroll flex-1 overflow-y-auto pt-1"
+                className="android-scroll flex-1 overflow-y-auto"
                 style={{ ...GUTTER_STYLE, paddingBottom: scrollBottomPadding }}
             >
                 {providerGroups.map(group => {
                     const isExpanded = resolvedAccordionId === group.id;
+                    const musicSections = group.sections.some(isMusicSubsection);
                     return (
                         <div key={group.providerId} data-testid={`android-accordion-group-${group.providerId}`}>
                             <AccordionHeaderBar
@@ -943,14 +1073,14 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                     data-testid="android-accordion-body"
                                     data-provider-id={group.providerId}
                                     data-section-count={group.sections.length}
-                                    className="pt-2 pb-3"
+                                    className={musicSections ? 'android-music-sections' : 'pt-2 pb-3'}
                                 >
-                                    {!group.signedIn && !group.needsSignIn && group.sections[0] && (
+                                    {!musicSections && !group.signedIn && !group.needsSignIn && group.sections[0] && (
                                         <div className="mb-3 flex justify-end">
                                             {renderOptionalFeedSignInButton(group.sections[0])}
                                         </div>
                                     )}
-                                    {group.sections.length === 1 ? (
+                                    {musicSections ? group.sections.map(renderMusicSubsection) : group.sections.length === 1 ? (
                                         <>
                                             {isProviderFeedSection(group.sections[0]) && (
                                                 <div className="flex items-center justify-end gap-1 pb-2">
@@ -1018,7 +1148,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             <div
                 data-testid="android-streaming-sections"
                 data-layout-mode="carousel-expanded"
-                className="flex min-h-0 flex-1 flex-col overflow-hidden"
+                className="android-carousel-expanded flex min-h-0 flex-1 flex-col overflow-hidden"
             >
                 <div
                     data-testid="android-carousel-expanded-header"

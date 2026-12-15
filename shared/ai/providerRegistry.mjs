@@ -197,10 +197,13 @@ const trimmed = (value) => (typeof value === 'string' ? value.trim() : '');
  *
  * @param {{ AI_PROVIDER?: string, AI_PROVIDER_PRESET?: string, OPENAI_API_URL?: string,
  *   OPENAI_API_MODEL?: string, GEMINI_API_MODEL?: string }} settings
- * @param {{ protocols?: string[] }} [options]
+ * @param {{ protocols?: string[], allowCustomDefault?: boolean }} [options]
+ *   `allowCustomDefault` keeps the legacy serverless fallback for custom addresses (OpenAI's
+ *   default model); the interactive settings form disables it so an unknown endpoint never
+ *   silently receives an OpenAI model name.
  * @returns {AiConnection}
  */
-export const resolveAiConnection = (settings = {}, { protocols } = {}) => {
+export const resolveAiConnection = (settings = {}, { protocols, allowCustomDefault = true } = {}) => {
     if (settings.AI_PROVIDER !== 'openai') {
         return {
             presetId: 'gemini',
@@ -221,12 +224,13 @@ export const resolveAiConnection = (settings = {}, { protocols } = {}) => {
     if (protocols && !protocols.includes(adapter.protocol)) {
         adapter = customAdapter;
     }
+    const fallbackModel = adapter.id === 'custom' && !allowCustomDefault ? null : adapter.defaultModel;
     return {
         presetId,
         adapterId: adapter.id,
         protocol: adapter.protocol,
         apiUrl,
-        model: trimmed(settings.OPENAI_API_MODEL) || (adapter.defaultModel ?? ''),
+        model: trimmed(settings.OPENAI_API_MODEL) || (fallbackModel ?? ''),
     };
 };
 

@@ -57,6 +57,14 @@ describe('runAiConnectionTest (OpenAI compatible)', () => {
         expect(typeof result.durationMs).toBe('number');
     });
 
+    it('refuses a custom endpoint with no model instead of sending an OpenAI default', async () => {
+        const { calls, customFetch } = makeFetch(() => json({}));
+        const result = await client.runAiConnectionTest(openai({ model: '' }), { customFetch });
+        expect(result.ok).toBe(false);
+        expect(result.errorKind).toBe('config');
+        expect(calls).toHaveLength(0);
+    });
+
     it('redacts the key from a successful reply that echoes it', async () => {
         const { customFetch } = makeFetch(() => json({
             choices: [{ message: { content: 'You sent Bearer sk-secret, key sk-secret' }, finish_reason: 'stop' }],

@@ -100,7 +100,7 @@ const connectionSettingsOf = (store) => ({
 /** The configured connection (see resolveAiConnection) and its adapter. */
 async function resolveStoredConnection(store) {
   const ai = await loadAiModules();
-  const connection = ai.resolveAiConnection(connectionSettingsOf(store));
+  const connection = ai.resolveAiConnection(connectionSettingsOf(store), { allowCustomDefault: false });
   return { ai, connection, adapter: ai.getAiAdapter(connection.adapterId) };
 }
 
@@ -697,6 +697,9 @@ async function runAiJsonCompletion({ store, task, systemPrompt, sourcePrompt, sc
   if (connection.presetId === 'custom' && !connection.apiUrl) {
     throw new Error('API URL is required for a custom AI provider');
   }
+  if (!connection.model) {
+    throw new Error('Select a model in AI settings');
+  }
   const apiKey = store.get('OPENAI_API_KEY');
   if (!apiKey) {
     throw new Error('OPENAI_API_KEY is not configured in settings');
@@ -811,7 +814,7 @@ function resolveFormConnection(ai, config) {
     OPENAI_API_URL: config.apiUrl,
     OPENAI_API_MODEL: config.model,
     GEMINI_API_MODEL: config.model,
-  });
+  }, { allowCustomDefault: false });
 }
 
 /** The adapter the unsaved form values would use (model discovery shares this with the test). */
@@ -859,6 +862,9 @@ async function runAiConnectionTest(rawInput, { customFetch, timeoutMs = AI_TEST_
   }
 
   const { ai, connection, adapter } = await resolveFormAdapter(validated.config);
+  if (!connection.model) {
+    return finish({ ok: false, errorKind: 'config', error: 'Select a model in AI settings.' });
+  }
 
   if (connection.protocol === 'anthropic') {
     const outcome = await runAnthropicConnectionTest({

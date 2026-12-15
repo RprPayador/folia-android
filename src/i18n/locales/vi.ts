@@ -2755,10 +2755,12 @@ export default {
     "aiModelChoose": "Chọn một mô hình",
     "aiModelManual": "Nhập thủ công",
     "aiModelPlaceholder": "Mã ID mô hình",
+    "aiModelManualHint": "Nhập mã ID mô hình được điểm cuối này hỗ trợ. Cách này cũng hoạt động khi không lấy được danh sách mô hình.",
     "aiModelsAuthError": "Khóa không hợp lệ hoặc không có quyền liệt kê danh sách mô hình",
     "aiModelsTimeout": "Yêu cầu danh sách mô hình đã hết thời gian. Vui lòng thử lại.",
     "aiModelsEmpty": "Không tìm thấy mô hình nào. Bạn có thể nhập mô hình thủ công.",
     "aiModelsError": "Không thể lấy danh sách mô hình. Vui lòng kiểm tra URL API và khóa API.",
+    "aiModelsManualFallback": "Không thể lấy danh sách mô hình; đang dùng mô hình nhập thủ công {{model}}.",
     "aiModelDefault": "Mặc định: {{model}}",
     "aiModelRetired": "{{model}} đã ngừng hoạt động. Vui lòng chuyển sang {{replacement}}.",
     "aiModelAlwaysThinks": "Mô hình này không thể tắt suy nghĩ (thinking), do đó việc phân tách câu lời bài hát sẽ chậm hơn.",
@@ -4270,6 +4272,7 @@ export default {
     "aiTestConnection": "Kiểm tra kết nối",
     "aiTestRunning": "Đang kiểm tra...",
     "aiTestConnectionDesc": "Gửi \"hello\" đến endpoint bằng các giá trị hiện tại trong biểu mẫu (không cần lưu trước).",
+    "aiTestConnectionAndroidDesc": "Kiểm tra các giá trị hiện tại trong biểu mẫu (không cần lưu trước); nếu thành công, cài đặt AI hiện tại sẽ được lưu tự động.",
     "aiTestSuccess": "Đã kết nối",
     "aiTestFailed": "Kết nối thất bại",
     "aiTestDuration": "Thời gian",
@@ -7612,7 +7615,8 @@ export default {
     "nav": {
       "folia": "Folia",
       "local": "Cục bộ",
-      "streaming": "Trực tuyến"
+      "streaming": "Trực tuyến",
+      "collage": "Lattice"
     },
     "navSubtitle": {
       "folia": "Danh sách phát đa nguồn và yêu thích",
@@ -7661,6 +7665,19 @@ export default {
         "albums": "Album / Bộ sưu tập",
         "recommended": "Đề xuất / Feed"
       },
+      "shortTabs": {
+        "playlists": "Danh sách",
+        "albums": "Album",
+        "recommended": "Đề xuất"
+      },
+      "batch": {
+        "next": "Tải thêm các mục Music Feed cũ hơn",
+        "latest": "Tải lại Music Feed từ các bản phát hành mới nhất",
+        "retry": "Thử tải lại Music Feed",
+        "end": "Đã hết Music Feed. Tải lại để xem các bản phát hành mới nhất."
+      },
+      "refreshNew": "Đã thêm các bản phát hành Music Feed mới lên trên.",
+      "refreshUnchanged": "Music Feed đã được cập nhật.",
       "playlistsSectionTitle": "Danh sách phát",
       "albumsSectionTitle": "Album đã lưu",
       "collectionGroupTitle": "Collection",
