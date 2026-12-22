@@ -757,33 +757,47 @@ for (const viewport of VIEWPORTS) {
 
 /**
  * AndroidPlayerOverlay 的控件由 useWallChromeIdle 在播放 3.5s 空闲后自动淡出并加 pointer-events-none；
- * Playwright 的 click() 在命中测试阶段不会先发 pointermove 唤醒 HUD，会一直被底层 AppShell 拦截。
- * 先移动鼠标唤醒 HUD 并等到目标恢复可接收指针事件后再点击。
+ * Playwright 的 click() 在命中测试阶段不会先发 pointermove 唤醒 HUD，且在软件 WebGL 渲染下
+ * 单次 click() 的稳定性与命中检查本身可能需要 2–3s，容易撞上 3.5s 空闲阈值。
+ * 点击期间在页内保持低频 pointermove 心跳并在目标恢复可接收指针事件后执行单次真实点击。
  */
 const wakePlayerHudAndClick = async (page: Page, target: Locator, timeout = 15_000) => {
     const deadline = Date.now() + timeout;
     await target.waitFor({ state: 'visible', timeout });
-    let lastError: unknown;
-    let nudge = 0;
-    while (Date.now() < deadline) {
-        nudge = (nudge + 1) % 2;
-        await page.mouse.move(16 + nudge * 16, 16 + nudge * 16);
-        await page.mouse.move(32 + nudge * 16, 32 + nudge * 16);
-        const remaining = Math.max(500, deadline - Date.now());
-        try {
-            const pointerEvents = await target.evaluate(element => getComputedStyle(element).pointerEvents);
-            if (pointerEvents === 'none') {
-                await page.waitForTimeout(150);
-                continue;
+    const keepAliveId = await page.evaluate((maxDurationMs) => {
+        const stopAt = Date.now() + maxDurationMs;
+        const wake = () => window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+        wake();
+        const timer = window.setInterval(() => {
+            if (Date.now() >= stopAt) {
+                window.clearInterval(timer);
+                return;
             }
-            await target.click({ trial: true, timeout: Math.min(2500, remaining) });
-            await target.click({ timeout: Math.max(2500, deadline - Date.now()) });
-            return;
-        } catch (error) {
-            lastError = error;
+            wake();
+        }, 1000);
+        return timer;
+    }, timeout + 1000);
+
+    try {
+        let lastError: unknown;
+        while (Date.now() < deadline) {
+            const remaining = Math.max(1000, deadline - Date.now());
+            try {
+                const isClickable = await target.evaluate(element => getComputedStyle(element).pointerEvents !== 'none');
+                if (!isClickable) {
+                    await page.waitForTimeout(150);
+                    continue;
+                }
+                await target.click({ timeout: Math.min(8_000, remaining) });
+                return;
+            } catch (error) {
+                lastError = error;
+            }
         }
+        throw lastError instanceof Error ? lastError : new Error('Timed out waiting to click player HUD control');
+    } finally {
+        await page.evaluate((timer) => window.clearInterval(timer), keepAliveId).catch(() => undefined);
     }
-    throw lastError instanceof Error ? lastError : new Error('Timed out waiting to click player HUD control');
 };
 
 /**
