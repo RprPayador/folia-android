@@ -9,6 +9,7 @@ vi.mock('react-i18next', async importOriginal => ({
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { SkipLink } from '@/components/shared/SkipLink';
+import { shouldYieldTabToSkipLink } from '@/utils/keyboardTargets';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,5 +56,50 @@ describe('SkipLink', () => {
         });
 
         expect(document.activeElement).toBe(activeMain);
+        expect(link.className).toContain('focus:z-[10000]');
+    });
+
+    it('yields bare Tab at document root and on SkipLink, but not on other focused controls', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        const makeTabEvent = (target: EventTarget | null, shiftKey = false) => ({
+            key: 'Tab',
+            shiftKey,
+            ctrlKey: false,
+            altKey: false,
+            metaKey: false,
+            target,
+        });
+
+        // Without SkipLink mounted, Tab at document.body is not yielded.
+        expect(shouldYieldTabToSkipLink(makeTabEvent(document.body))).toBe(false);
+
+        act(() => {
+            root!.render(
+                React.createElement(
+                    'div',
+                    null,
+                    React.createElement(SkipLink, { targetId: 'main-content' }),
+                    React.createElement('button', { type: 'button', 'data-testid': 'other-btn' }, 'Other'),
+                ),
+            );
+        });
+
+        const link = container.querySelector<HTMLAnchorElement>('[data-testid="skip-to-main-content"]')!;
+        const button = container.querySelector<HTMLButtonElement>('[data-testid="other-btn"]')!;
+
+        // At document root on initial load, forward Tab yields to SkipLink.
+        expect(shouldYieldTabToSkipLink(makeTabEvent(document.body, false))).toBe(true);
+        // Shift+Tab from document root does not yield to SkipLink.
+        expect(shouldYieldTabToSkipLink(makeTabEvent(document.body, true))).toBe(false);
+        // While focused on SkipLink, both Tab and Shift+Tab yield to browser focus movement.
+        link.focus();
+        expect(shouldYieldTabToSkipLink(makeTabEvent(link, false))).toBe(true);
+        expect(shouldYieldTabToSkipLink(makeTabEvent(link, true))).toBe(true);
+        // Once focus is on another control, suite Tab handlers can run normally.
+        button.focus();
+        expect(shouldYieldTabToSkipLink(makeTabEvent(button, false))).toBe(false);
     });
 });

@@ -126,4 +126,43 @@ describe('useDialogA11y', () => {
         expect(onCloseTop).not.toHaveBeenCalled();
         expect(onCloseBottom).not.toHaveBeenCalled();
     });
+
+    it('yields Escape to another keyboard-owning window (e.g. CommandPalette) opened over the dialog', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        const onCloseDialog = vi.fn();
+        const onWindowEscape = vi.fn();
+        const handleWindowKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                onWindowEscape();
+            }
+        };
+        window.addEventListener('keydown', handleWindowKeyDown);
+
+        try {
+            act(() => {
+                root!.render(React.createElement(DialogHarness, { open: true, onClose: onCloseDialog, label: 'underlying' }));
+            });
+
+            // Simulate CommandPalette opening over the dialog with its own data-folia-keyboard-window="true" and focused input.
+            const palette = document.createElement('div');
+            palette.setAttribute('data-folia-keyboard-window', 'true');
+            const paletteInput = document.createElement('input');
+            palette.appendChild(paletteInput);
+            document.body.appendChild(palette);
+            paletteInput.focus();
+            expect(document.activeElement).toBe(paletteInput);
+
+            act(() => {
+                paletteInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            });
+
+            expect(onCloseDialog).not.toHaveBeenCalled();
+            expect(onWindowEscape).toHaveBeenCalledTimes(1);
+        } finally {
+            window.removeEventListener('keydown', handleWindowKeyDown);
+        }
+    });
 });

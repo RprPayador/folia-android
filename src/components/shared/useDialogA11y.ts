@@ -58,11 +58,26 @@ export const useDialogA11y = ({
 
         // On the document, so the parts inside the dialog see a key first (an open pick list closes
         // on Escape and stops the key) and the windows listening on `window` never see it.
+        const isOwnedByOtherKeyboardWindow = (event: KeyboardEvent) => {
+            const activeOwner = document.activeElement?.closest('[data-folia-keyboard-window="true"]');
+            if (activeOwner && !activeOwner.contains(panel) && !panel.contains(activeOwner)) {
+                return true;
+            }
+            const targetOwner = event.target instanceof Element
+                ? event.target.closest('[data-folia-keyboard-window="true"]')
+                : null;
+            return Boolean(targetOwner && !targetOwner.contains(panel) && !panel.contains(targetOwner));
+        };
+
         const handleKeyDown = (event: KeyboardEvent) => {
             if (openDialogs[openDialogs.length - 1] !== token) {
                 return;
             }
             if (event.key === 'Escape') {
+                // Another keyboard-owning window (e.g. CommandPalette or Ponder stage opened over this modal) owns Escape.
+                if (isOwnedByOtherKeyboardWindow(event)) {
+                    return;
+                }
                 event.stopPropagation();
                 const closes = escapeCloses({
                     taken: event.defaultPrevented,
@@ -79,8 +94,7 @@ export const useDialogA11y = ({
             }
             if (event.key === 'Tab') {
                 // Focus is in another window that has the keyboard (e.g. Ponder stage opened over the dialog): Tab is that window's.
-                const owner = document.activeElement?.closest('[data-folia-keyboard-window="true"]');
-                if (owner && !owner.contains(panel) && !panel.contains(owner)) {
+                if (isOwnedByOtherKeyboardWindow(event)) {
                     return;
                 }
                 const stops = tabStops(panel);

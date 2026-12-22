@@ -33,7 +33,7 @@ export const SkipLink: React.FC<SkipLinkProps> = ({ targetId = 'main-content' })
             href={`#${targetId}`}
             onClick={handleClick}
             data-testid="skip-to-main-content"
-            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[300] focus:rounded-xl focus:border focus:border-white/20 focus:bg-zinc-950/95 focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-white focus:shadow-2xl"
+            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[10000] focus:rounded-xl focus:border focus:border-white/20 focus:bg-zinc-950/95 focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-white focus:shadow-2xl"
         >
             {t('a11y.skipToContent', { defaultValue: 'Skip to main content' })}
         </a>
