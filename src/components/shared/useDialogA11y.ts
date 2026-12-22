@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
 import { escapeCloses, tabTarget } from './sheetKeys';
 import { tabStops } from './useDialogFocusTrap';
 
@@ -107,7 +108,19 @@ export const useDialogA11y = ({
         };
 
         document.addEventListener('keydown', handleKeyDown);
+        const unregisterAndroidBack = isAndroidApp()
+            ? registerAndroidBackHandler(() => {
+                if (openDialogs[openDialogs.length - 1] !== token) {
+                    return false;
+                }
+                if (!closeDisabledRef.current) {
+                    onCloseRef.current();
+                }
+                return true;
+            })
+            : null;
         return () => {
+            unregisterAndroidBack?.();
             const index = openDialogs.lastIndexOf(token);
             if (index >= 0) {
                 openDialogs.splice(index, 1);

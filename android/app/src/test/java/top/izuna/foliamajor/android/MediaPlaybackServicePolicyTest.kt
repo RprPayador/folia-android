@@ -1,5 +1,8 @@
 package top.izuna.foliamajor.android
 
+import android.app.Notification
+import android.content.Intent
+import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.view.KeyEvent
 import org.json.JSONObject
@@ -11,6 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.izuna.foliamajor.android.media.MediaNotificationVisualKey
 import top.izuna.foliamajor.android.media.MediaPlaybackService
+import java.io.File
 
 class MediaPlaybackServicePolicyTest {
 
@@ -172,5 +176,348 @@ class MediaPlaybackServicePolicyTest {
             FoliaAndroidPlugin.activeInstance = previousActive
             MediaPlaybackService.actionListener = previousListener
         }
+    }
+
+    private class TestMediaPlaybackService : MediaPlaybackService() {
+        var onMainThread: Boolean = true
+        val postedRunnables = mutableListOf<Runnable>()
+        val events = mutableListOf<String>()
+        var startForegroundFailure: Exception? = null
+        var startForegroundCount: Int = 0
+        var stopForegroundCount: Int = 0
+        var notifyCount: Int = 0
+        var cancelNotificationCount: Int = 0
+        var stopSelfCount: Int = 0
+        var acquireLocksCount: Int = 0
+        var releaseLocksCount: Int = 0
+        var clearMainCallbacksCount: Int = 0
+        var setMetadataCount: Int = 0
+        var onStopSelfCallback: (() -> Unit)? = null
+
+        override fun isOnMainThread(): Boolean = onMainThread
+
+        override fun postToMain(runnable: Runnable) {
+            postedRunnables.add(runnable)
+        }
+
+        override fun clearMainCallbacks() {
+            clearMainCallbacksCount++
+            postedRunnables.clear()
+            events.add("clearMainCallbacks")
+        }
+
+        override fun performBuildNotification(): Notification = Notification()
+
+        override fun performStartForeground(notification: Notification) {
+            startForegroundFailure?.let { throw it }
+            startForegroundCount++
+            events.add("startForeground")
+        }
+
+        override fun performStopForeground() {
+            stopForegroundCount++
+            events.add("stopForeground")
+        }
+
+        override fun performNotify(notification: Notification) {
+            notifyCount++
+            events.add("notify")
+        }
+
+        override fun performCancelNotification() {
+            cancelNotificationCount++
+            events.add("cancelNotification")
+        }
+
+        override fun performStopSelf() {
+            stopSelfCount++
+            events.add("stopSelf")
+            onStopSelfCallback?.invoke()
+        }
+
+        override fun acquireLocks() {
+            acquireLocksCount++
+            events.add("acquireLocks")
+        }
+
+        override fun releaseLocks() {
+            releaseLocksCount++
+            events.add("releaseLocks")
+        }
+
+        override fun performSetMetadata(metadata: MediaMetadataCompat) {
+            setMetadataCount++
+            events.add("setMetadata")
+        }
+
+        override fun performSetPlaybackState(state: PlaybackStateCompat) {
+            events.add("setPlaybackState")
+        }
+    }
+
+    @Test
+    fun manifestDeclaresStopWithTaskForMediaPlaybackService() {
+        val manifestFile = listOf(
+            File("src/main/AndroidManifest.xml"),
+            File("app/src/main/AndroidManifest.xml"),
+            File("android/app/src/main/AndroidManifest.xml"),
+        ).firstOrNull { it.exists() }
+        assertNotNull("Expected AndroidManifest.xml to exist", manifestFile)
+        val content = manifestFile!!.readText()
+        val serviceBlock = Regex("<service[\\s\\S]*?/>")
+            .findAll(content)
+            .map { it.value }
+            .firstOrNull { it.contains(".media.MediaPlaybackService") }
+        assertNotNull("Expected MediaPlaybackService declaration in AndroidManifest.xml", serviceBlock)
+        assertTrue(
+            "Expected android:stopWithTask=\"true\" on MediaPlaybackService",
+            serviceBlock!!.contains("android:stopWithTask=\"true\""),
+        )
+    }
+
+    @Test
+    fun onTaskRemovedClearsForegroundStateLocksCallbacksAndStopsSelf() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.pendingForegroundStart = false
+            val service = TestMediaPlaybackService().apply {
+                isPlaying = true
+                isForeground = true
+                currentCoverUrl = "https://p1.music.126.net/cover.jpg"
+            }
+
+            service.onTaskRemoved(null)
+
+            assertFalse(service.isPlaying)
+            assertFalse(service.isForeground)
+            assertEquals("", service.currentCoverUrl)
+            assertNull(service.currentArtwork)
+            assertEquals(1, service.clearMainCallbacksCount)
+            assertEquals(1, service.releaseLocksCount)
+            assertEquals(1, service.stopForegroundCount)
+            assertEquals(1, service.stopSelfCount)
+        } finally {
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun activePluginDestroyDispatchesClearBeforeClearingActionListener() {
+        val previousPlugin = FoliaAndroidPlugin.activeInstance
+        val previousService = MediaPlaybackService.activeInstance
+        val previousListener = MediaPlaybackService.actionListener
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.pendingForegroundStart = false
+            val plugin = FoliaAndroidPlugin()
+            val service = TestMediaPlaybackService().apply {
+                isPlaying = true
+                isForeground = true
+            }
+            var listenerWasNonNullDuringClear = false
+            service.onStopSelfCallback = {
+                listenerWasNonNullDuringClear = MediaPlaybackService.actionListener != null
+            }
+
+            FoliaAndroidPlugin.activeInstance = plugin
+            MediaPlaybackService.activeInstance = service
+            MediaPlaybackService.actionListener = { _, _ -> }
+
+            val destroyMethod = FoliaAndroidPlugin::class.java.getDeclaredMethod("handleOnDestroy")
+            destroyMethod.isAccessible = true
+            destroyMethod.invoke(plugin)
+
+            assertTrue(
+                "Expected dispatchClear to run before actionListener is nulled",
+                listenerWasNonNullDuringClear,
+            )
+            assertEquals(1, service.stopForegroundCount)
+            assertEquals(1, service.releaseLocksCount)
+            assertEquals(1, service.stopSelfCount)
+            assertNull(FoliaAndroidPlugin.activeInstance)
+            assertNull(MediaPlaybackService.actionListener)
+        } finally {
+            FoliaAndroidPlugin.activeInstance = previousPlugin
+            MediaPlaybackService.activeInstance = previousService
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun detachedControlsStopServiceWithoutMutatingIsPlayingOrAcquiringLocks() {
+        val previousListener = MediaPlaybackService.actionListener
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.actionListener = null
+            MediaPlaybackService.pendingForegroundStart = false
+            val service = TestMediaPlaybackService().apply {
+                isPlaying = false
+                isForeground = true
+            }
+
+            service.handleControlAction("play")
+
+            assertFalse(service.isPlaying)
+            assertFalse(service.isForeground)
+            assertEquals(0, service.acquireLocksCount)
+            assertEquals(0, service.notifyCount)
+            assertEquals(1, service.releaseLocksCount)
+            assertEquals(1, service.stopForegroundCount)
+            assertEquals(1, service.stopSelfCount)
+        } finally {
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun ensureForegroundForBackgroundPromotesSynchronouslyOnMainThreadAndPostsOffMainThread() {
+        val previousService = MediaPlaybackService.activeInstance
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.pendingForegroundStart = false
+            val mainThreadService = TestMediaPlaybackService().apply {
+                onMainThread = true
+                isPlaying = true
+                isForeground = false
+            }
+            MediaPlaybackService.activeInstance = mainThreadService
+
+            MediaPlaybackService.ensureForegroundForBackground()
+
+            assertTrue(mainThreadService.isForeground)
+            assertEquals(1, mainThreadService.startForegroundCount)
+            assertTrue(mainThreadService.postedRunnables.isEmpty())
+
+            val bgThreadService = TestMediaPlaybackService().apply {
+                onMainThread = false
+                isPlaying = true
+                isForeground = false
+            }
+            MediaPlaybackService.activeInstance = bgThreadService
+
+            MediaPlaybackService.ensureForegroundForBackground()
+
+            assertFalse(bgThreadService.isForeground)
+            assertEquals(0, bgThreadService.startForegroundCount)
+            assertEquals(1, bgThreadService.postedRunnables.size)
+
+            bgThreadService.postedRunnables.removeAt(0).run()
+            assertTrue(bgThreadService.isForeground)
+            assertEquals(1, bgThreadService.startForegroundCount)
+        } finally {
+            MediaPlaybackService.activeInstance = previousService
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun actionClearAfterForegroundServiceStartSatisfiesStartForegroundBeforeStopping() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.pendingForegroundStart = true
+            val service = TestMediaPlaybackService().apply {
+                isPlaying = false
+                isForeground = false
+            }
+            val clearIntent = object : Intent() {
+                override fun getAction(): String = MediaPlaybackService.ACTION_CLEAR
+                override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean = defaultValue
+            }
+
+            service.onStartCommand(clearIntent, 0, 1)
+
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertFalse(service.isForeground)
+            assertEquals(1, service.startForegroundCount)
+            assertEquals(1, service.stopForegroundCount)
+            assertEquals(1, service.stopSelfCount)
+            val startIdx = service.events.indexOf("startForeground")
+            val stopFgIdx = service.events.indexOf("stopForeground")
+            val stopSelfIdx = service.events.indexOf("stopSelf")
+            assertTrue("Expected startForeground before stopForeground", startIdx in 0 until stopFgIdx)
+            assertTrue("Expected stopForeground before stopSelf", stopFgIdx < stopSelfIdx)
+        } finally {
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun mandatoryStartForegroundFailureReleasesLocksAndStopsSelfWithoutNotifyFallback() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.pendingForegroundStart = true
+            val mandatoryService = TestMediaPlaybackService().apply {
+                isPlaying = true
+                isForeground = false
+                startForegroundFailure = IllegalStateException("ForegroundServiceStartNotAllowedException")
+            }
+
+            mandatoryService.publishNotification()
+
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertFalse(mandatoryService.isForeground)
+            assertFalse(mandatoryService.isPlaying)
+            assertEquals(0, mandatoryService.notifyCount)
+            assertEquals(1, mandatoryService.releaseLocksCount)
+            assertEquals(1, mandatoryService.stopSelfCount)
+
+            val nonMandatoryService = TestMediaPlaybackService().apply {
+                isPlaying = false
+                isForeground = false
+                startForegroundFailure = IllegalStateException("ForegroundServiceStartNotAllowedException")
+            }
+
+            nonMandatoryService.publishNotification(force = false)
+
+            assertEquals(1, nonMandatoryService.notifyCount)
+            assertEquals(0, nonMandatoryService.stopSelfCount)
+        } finally {
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun artworkCallbacksAfterStopOrDestroyDoNotTouchMediaSessionOrRepostNotifications() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.pendingForegroundStart = false
+            val coverUrl = "https://p1.music.126.net/cover.jpg"
+
+            val stoppedService = TestMediaPlaybackService().apply {
+                isPlaying = true
+                isForeground = true
+                currentCoverUrl = coverUrl
+            }
+            stoppedService.stopForegroundAndRelease()
+            stoppedService.applyFetchedArtwork(coverUrl, null)
+            stoppedService.applyFetchedArtwork("", null)
+
+            assertEquals(0, stoppedService.setMetadataCount)
+            assertEquals(0, stoppedService.startForegroundCount)
+            assertEquals(0, stoppedService.notifyCount)
+
+            val destroyedService = TestMediaPlaybackService().apply {
+                isPlaying = true
+                isForeground = true
+                currentCoverUrl = coverUrl
+            }
+            destroyedService.onDestroy()
+            destroyedService.applyFetchedArtwork(coverUrl, null)
+
+            assertTrue(destroyedService.isDestroyed)
+            assertEquals(0, destroyedService.setMetadataCount)
+            assertEquals(0, destroyedService.startForegroundCount)
+            assertEquals(0, destroyedService.notifyCount)
+        } finally {
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun notificationSmallIconReflectsActivePlayPauseState() {
+        assertEquals(android.R.drawable.ic_media_play, MediaPlaybackService.resolveNotificationSmallIcon(isPlaying = true))
+        assertEquals(android.R.drawable.ic_media_pause, MediaPlaybackService.resolveNotificationSmallIcon(isPlaying = false))
     }
 }

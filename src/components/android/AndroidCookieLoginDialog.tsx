@@ -16,6 +16,7 @@ import type { OnlineProviderId } from '../../types/onlineMusic';
 import { omni } from '../../services/onlineMusic/omni';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { useDialogA11y } from '../shared/useDialogA11y';
+import { readText } from '../../utils/system/clipboard';
 import {
     extractSourceVerificationUrl,
     getExternalSourceLoginUrl,
@@ -141,7 +142,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         setVerifyLinkError(false);
         setHasError(false);
         try {
-            const text = await navigator.clipboard?.readText?.();
+            const text = await readText();
             if (!text || !text.trim()) {
                 setClipboardFeedback(t('android.cookieDialog.clipboardEmpty'));
                 return;

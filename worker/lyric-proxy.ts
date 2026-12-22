@@ -1,4 +1,10 @@
 import { fetchPublicCover } from '../api-ts/_lib/publicCover';
+import {
+  fetchLyricProxyWithRedirects,
+  isValidLyricProxyUrl,
+  LYRIC_PROXY_ALLOWED_RESPONSE_HEADERS,
+  LYRIC_PROXY_IGNORED_FORWARD_HEADERS,
+} from '../api-ts/_lib/lyricProxySecurity';
 
 // worker/lyric-proxy.ts
 
@@ -28,7 +34,6 @@ export async function handleLyricProxy(request: Request): Promise<Response> {
       'x-router',
     ].join(', '),
   };
-  const ignoredForwardHeaders = ['host', 'connection', 'content-length', 'origin', 'referer'];
   const isAllowedLyricProxyHost = (hostname: string): boolean =>
     hostname === 'qq.com' || hostname.endsWith('.qq.com') ||
     hostname === 'kugou.com' || hostname.endsWith('.kugou.com');
@@ -43,48 +48,62 @@ export async function handleLyricProxy(request: Request): Promise<Response> {
   if (!targetUrlStr) {
     return new Response(JSON.stringify({ error: 'Missing url parameter' }), {
       status: 400,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' },
     });
   }
 
   try {
     const targetUrl = new URL(targetUrlStr);
-    const hostname = targetUrl.hostname;
     const cover = await fetchPublicCover(targetUrl, request.method);
     if (cover) return cover;
 
-    // Security check: only allow proxying to known lyric provider domains
-    const isAllowed = isAllowedLyricProxyHost(hostname);
-
-    if (!isAllowed) {
+    // Security check: only allow proxying to known lyric provider domains over http/https without credentials or custom ports.
+    if (!isValidLyricProxyUrl(targetUrl, isAllowedLyricProxyHost)) {
       return new Response(JSON.stringify({ error: 'Forbidden: Domain not allowed' }), {
         status: 403,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' },
       });
     }
 
     // Filter headers to forward
     const headers = new Headers();
     request.headers.forEach((value, key) => {
-      if (!ignoredForwardHeaders.includes(key.toLowerCase())) {
+      if (!LYRIC_PROXY_IGNORED_FORWARD_HEADERS.has(key.toLowerCase())) {
         headers.set(key, value);
       }
     });
 
     const hasBody = ['POST', 'PUT', 'PATCH'].includes(request.method);
-    const fetchOptions: RequestInit = {
+    const body = hasBody ? await request.clone().arrayBuffer() : undefined;
+
+    const result = await fetchLyricProxyWithRedirects({
+      initialUrl: targetUrl,
       method: request.method,
       headers,
-    };
+      body,
+      isAllowedHost: isAllowedLyricProxyHost,
+    });
 
-    if (hasBody) {
-      fetchOptions.body = await request.clone().arrayBuffer();
+    if (!result.ok) {
+      return new Response(JSON.stringify({ error: result.error }), {
+        status: result.status,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' },
+      });
     }
 
-    const response = await fetch(targetUrl.toString(), fetchOptions);
+    const { response } = result;
+    const responseHeaders = new Headers();
+    for (const allowedHeader of LYRIC_PROXY_ALLOWED_RESPONSE_HEADERS) {
+      const value = response.headers.get(allowedHeader);
+      if (value) {
+        responseHeaders.set(allowedHeader, value);
+      }
+    }
+    if (!responseHeaders.has('content-type')) {
+      responseHeaders.set('Content-Type', 'application/octet-stream');
+    }
+    responseHeaders.set('X-Content-Type-Options', 'nosniff');
 
-    const responseHeaders = new Headers(response.headers);
-    
     // Add CORS headers to the response
     Object.entries(corsHeaders).forEach(([key, val]) => {
       responseHeaders.set(key, val);
@@ -99,7 +118,7 @@ export async function handleLyricProxy(request: Request): Promise<Response> {
     console.error('Cloudflare Worker Proxy request failed:', error);
     return new Response(JSON.stringify({ error: 'Proxy request failed', details: String(error) }), {
       status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' },
     });
   }
 }

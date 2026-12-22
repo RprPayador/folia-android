@@ -185,6 +185,31 @@ export interface AndroidStorageInfo {
     filesPath: string;
 }
 
+export interface AndroidClipboardReadResult {
+    text: string;
+}
+
+export interface AndroidClipboardWriteOptions {
+    text: string;
+    label?: string;
+    sensitive?: boolean;
+}
+
+export interface AndroidFileExportRequest {
+    fileName: string;
+    mimeType: string;
+    encoding: 'utf8' | 'base64';
+    data: string;
+}
+
+export interface AndroidFileExportResult {
+    status: 'saved' | 'cancelled' | 'failed';
+    uri?: string;
+    bytesWritten?: number;
+    reason?: string;
+    message?: string;
+}
+
 export interface AndroidVersionSnapshot {
     /** Real installed APK versionName (native) or build target versionName from build.gradle (web preview). */
     version: string;
@@ -238,6 +263,12 @@ export interface FoliaAndroidNativePlugin {
     openAppSettings?: (options: { target: 'notifications' | 'battery' | 'app' }) => Promise<void>;
     /** Opens the native Android Share Sheet with plain text content. */
     shareText?: (options: { title?: string; text: string }) => Promise<void>;
+    /** Reads plain text from Android's ClipboardManager on the main thread. */
+    readClipboardText?: () => Promise<AndroidClipboardReadResult>;
+    /** Writes plain text to Android's ClipboardManager on the main thread (supports Android 13+ sensitive flag). */
+    writeClipboardText?: (options: AndroidClipboardWriteOptions) => Promise<void>;
+    /** Exports a UTF-8 text or base64 binary file via Android Storage Access Framework (ACTION_CREATE_DOCUMENT). */
+    exportFile?: (options: AndroidFileExportRequest) => Promise<AndroidFileExportResult>;
     /** Inspects Android app-scoped cache and files directory usage. */
     getStorageInfo?: () => Promise<AndroidStorageInfo>;
     /** Clears the native Android cacheDir safely. */

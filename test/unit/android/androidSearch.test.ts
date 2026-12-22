@@ -18,8 +18,14 @@ vi.hoisted(() => {
 
 import { resolveSearchSources } from '../../../src/components/app/search/searchSources';
 import { formatSearchTrackDuration } from '../../../src/components/app/search/SearchResultRow';
+import { toAndroidTouchArtistCollection } from '../../../src/components/app/search/searchCollectionAdapters';
+import { shouldSearchYieldToCollection } from '../../../src/components/app/search/SearchWorkspace';
+import { matchesLocalSongArtist } from '../../../src/components/android/AndroidCollectionDetail';
+import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
+import { useCollectionNavigationStore } from '../../../src/stores/useCollectionNavigationStore';
 import { useSearchNavigationStore } from '../../../src/stores/useSearchNavigationStore';
 import { createSource as createNeteaseSource } from '../../../sources/netease/core';
+import type { LocalSong } from '../../../src/types';
 
 // Unit tests covering the Android search root causes:
 // 1. NetEase search propagates non-200 / 404 bridge failures instead of silently returning 0 items.
@@ -36,6 +42,11 @@ describe('Android search pipeline regression tests', () => {
             collectionResults: null,
             searchError: null,
         });
+        useAndroidUiStore.setState({
+            selectedCollection: null,
+            useClassicGrid: false,
+        });
+        useCollectionNavigationStore.getState().clear();
         vi.restoreAllMocks();
     });
 
@@ -159,5 +170,98 @@ describe('Android search pipeline regression tests', () => {
         expect(formatSearchTrackDuration(Number.NaN)).toBeNull();
         expect(formatSearchTrackDuration(212_000)).toBe('3:32');
         expect(formatSearchTrackDuration(65_000)).toBe('1:05');
+    });
+
+    it('routes online and local artist taps to Android Touch Home selectedCollection without pushing to Classic Grid stack', () => {
+        const onlineTouch = toAndroidTouchArtistCollection({
+            source: 'online',
+            providerId: 'netease',
+            id: 6452,
+            name: '周杰伦',
+            type: 'artist',
+            coverUrl: 'https://example.com/jay.jpg',
+        }, '周杰伦');
+
+        expect(onlineTouch).toEqual({
+            id: 6452,
+            providerId: 'netease',
+            type: 'artist',
+            name: '周杰伦',
+            coverUrl: 'https://example.com/jay.jpg',
+        });
+
+        useAndroidUiStore.getState().setSelectedCollection(onlineTouch);
+        expect(useAndroidUiStore.getState().selectedCollection?.type).toBe('artist');
+        expect(useCollectionNavigationStore.getState().snapshot).toBeNull();
+
+        const localTouch = toAndroidTouchArtistCollection({
+            source: 'local',
+            id: 'artist-entity-1',
+            entityId: 'artist-entity-1',
+            name: 'Aimer',
+            type: 'artist',
+            coverUrl: 'https://example.com/aimer.jpg',
+            songIds: ['song-1'],
+        }, 'Aimer');
+
+        expect(localTouch).toEqual({
+            id: 'local_artist:Aimer',
+            providerId: 'local',
+            type: 'local_artist',
+            name: 'Aimer',
+            coverUrl: 'https://example.com/aimer.jpg',
+            providerData: { localArtistName: 'Aimer' },
+        });
+
+        useAndroidUiStore.getState().setSelectedCollection(localTouch);
+        expect(useAndroidUiStore.getState().selectedCollection?.type).toBe('local_artist');
+        expect(useCollectionNavigationStore.getState().snapshot).toBeNull();
+
+        // Unsupported sources on Touch Home (such as navidrome) return null instead of pushing to collection stack.
+        const navidromeTouch = toAndroidTouchArtistCollection({
+            source: 'navidrome',
+            id: 'nd-artist-1',
+            name: 'Navidrome Artist',
+            type: 'artist',
+        }, 'Navidrome Artist');
+        expect(navidromeTouch).toBeNull();
+        expect(useCollectionNavigationStore.getState().snapshot).toBeNull();
+    });
+
+    it('matches local songs against multi-artist onlineMetadata and importedMetadata lists', () => {
+        const songWithBoth = {
+            id: 'local-1',
+            importedMetadata: {
+                title: 'Duet',
+                titleSource: 'embedded',
+                artistNames: ['Artist A', 'Artist B'],
+            },
+            onlineMetadata: {
+                source: 'netease',
+                artists: [{ id: 1, name: 'Online Artist' }, { id: 2, name: 'Featured Artist' }],
+                matchMode: 'auto',
+                matchedAt: 1,
+            },
+        } as unknown as LocalSong;
+
+        expect(matchesLocalSongArtist(songWithBoth, 'Online Artist')).toBe(true);
+        expect(matchesLocalSongArtist(songWithBoth, 'Featured Artist')).toBe(true);
+        expect(matchesLocalSongArtist(songWithBoth, 'Artist B')).toBe(true);
+        expect(matchesLocalSongArtist(songWithBoth, 'Other Artist')).toBe(false);
+        expect(matchesLocalSongArtist(songWithBoth, '   ')).toBe(false);
+    });
+
+    it('keeps SearchWorkspace at z-[140] on Android Touch Home even if collection navigation stack is non-empty', () => {
+        // Android Touch Home: never yields to GridViewOverlayHost stack
+        expect(shouldSearchYieldToCollection(true, true, false)).toBe(false);
+        expect(shouldSearchYieldToCollection(false, true, false)).toBe(false);
+
+        // Android Classic Grid: yields when collection stack is non-empty
+        expect(shouldSearchYieldToCollection(true, true, true)).toBe(true);
+        expect(shouldSearchYieldToCollection(false, true, true)).toBe(false);
+
+        // Desktop / Web: yields when collection stack is non-empty
+        expect(shouldSearchYieldToCollection(true, false, false)).toBe(true);
+        expect(shouldSearchYieldToCollection(false, false, false)).toBe(false);
     });
 });

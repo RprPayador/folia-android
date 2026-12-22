@@ -66,7 +66,7 @@ export const UserGuideModal: React.FC<{ theme?: Theme | null }> = ({ theme }) =>
                         {supportsFinePointer && (
                             <div className="mt-7 flex items-center justify-center gap-2" aria-label={t('ponder.onboarding.shortcut', { mod: PRIMARY_MODIFIER_LABEL })}>
                                 <kbd className="rounded-lg border px-3 py-2 font-mono text-sm">{PRIMARY_MODIFIER_LABEL}</kbd>
-                                <span className="opacity-40">+</span>
+                                <span className="text-[color:var(--text-tertiary)]">+</span>
                                 <kbd className="rounded-lg border px-3 py-2 font-mono text-sm">G</kbd>
                             </div>
                         )}
@@ -83,7 +83,7 @@ export const UserGuideModal: React.FC<{ theme?: Theme | null }> = ({ theme }) =>
                             {t('ponder.openPage')}
                         </button>
 
-                        <p className="mt-6 text-xs opacity-45">{t('ponder.onboarding.required')}</p>
+                        <p className="mt-6 text-xs text-[color:var(--text-tertiary)]">{t('ponder.onboarding.required')}</p>
                     </motion.div>
                 </motion.div>
             )}

@@ -81,7 +81,17 @@ export default function LyricExportSurfaceView({
             });
             if (controller.signal.aborted) return;
             if (result.archive) {
-                triggerBlobDownload(result.archive.blob, result.archive.fileName);
+                const exportResult = await triggerBlobDownload(result.archive.blob, result.archive.fileName);
+                if (controller.signal.aborted) return;
+                if (exportResult.status === 'cancelled') {
+                    setRunState({ kind: 'idle' });
+                    return;
+                }
+                if (exportResult.status !== 'saved') {
+                    setRunState({ kind: 'idle' });
+                    setStatusMessage({ type: 'error', text: t('lyricExport.failed') });
+                    return;
+                }
             }
             setRunState({ kind: 'done', exported: result.exportedCount, skipped: result.skippedCount });
             setStatusMessage({

@@ -123,21 +123,31 @@ export const FoliaPlaylistExportDialog: React.FC<{
             ? t('foliaPlaylistFile.formatM3uNoteSkips', { count: counts.m3u.exported, skipped: counts.m3u.skipped })
             : t('foliaPlaylistFile.formatM3uNoteAll', { count: counts.m3u.exported });
 
-    const run = () => {
+    const [exporting, setExporting] = useState(false);
+
+    const run = async () => {
+        if (exporting) return;
+        setExporting(true);
         try {
             const exported = format === 'json'
-                ? downloadFoliaPlaylistJson(playlist, localSongs, name)
-                : downloadFoliaPlaylistM3u(playlist, localSongs, name);
-            setStatusMessage({
-                type: 'success',
-                text: t('localMusic.playlistExportSuccess', { name }),
-                note: exported.skippedCount > 0
-                    ? t(format === 'json' ? 'foliaPlaylistFile.exportSkippedNote' : 'localMusic.playlistExportSkipped', { count: exported.skippedCount })
-                    : undefined,
-            });
+                ? await downloadFoliaPlaylistJson(playlist, localSongs, name)
+                : await downloadFoliaPlaylistM3u(playlist, localSongs, name);
+            if (exported.status === 'saved') {
+                setStatusMessage({
+                    type: 'success',
+                    text: t('localMusic.playlistExportSuccess', { name }),
+                    note: exported.skippedCount > 0
+                        ? t(format === 'json' ? 'foliaPlaylistFile.exportSkippedNote' : 'localMusic.playlistExportSkipped', { count: exported.skippedCount })
+                        : undefined,
+                });
+            } else if (exported.status === 'failed') {
+                setStatusMessage({ type: 'error', text: t('foliaPlaylistFile.exportFailed') });
+            }
         } catch (error) {
             console.warn('[FoliaPlaylist] Failed to export a playlist', error);
             setStatusMessage({ type: 'error', text: t('foliaPlaylistFile.exportFailed') });
+        } finally {
+            setExporting(false);
         }
         onClose();
     };
@@ -152,9 +162,9 @@ export const FoliaPlaylistExportDialog: React.FC<{
             size="m"
             footer={(
                 <>
-                    <SheetButton onClick={onClose} data-folia-file-action="cancel">{t('localMusic.cancel')}</SheetButton>
+                    <SheetButton onClick={onClose} disabled={exporting} data-folia-file-action="cancel">{t('localMusic.cancel')}</SheetButton>
                     {/* 打开时焦点落在「导出」上：默认的格式不用改时按一下回车就行。 */}
-                    <SheetButton variant="primary" onClick={run} data-folia-file-action="confirm" data-autofocus>
+                    <SheetButton variant="primary" onClick={() => { void run(); }} disabled={exporting} data-folia-file-action="confirm" data-autofocus>
                         {t('foliaPlaylistFile.exportConfirm')}
                     </SheetButton>
                 </>

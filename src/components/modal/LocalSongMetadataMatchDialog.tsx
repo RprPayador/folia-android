@@ -164,7 +164,7 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
                     <span className="flex flex-col gap-1">
                         <span className="truncate">{song.title || song.importedMetadata.title}</span>
                         <span className="flex min-w-0 items-center gap-2">
-                            <span title={song.fileName} className="flex min-w-0 items-center gap-1 text-[11px] opacity-75">
+                            <span title={song.fileName} className="flex min-w-0 items-center gap-1 text-[11px] text-[color:var(--text-tertiary)]">
                                 <FileAudio size={12} className="shrink-0" />
                                 <span className="shrink-0">{t('localMusic.filename')}:</span>
                                 <span className="truncate">{song.fileName}</span>
@@ -209,17 +209,17 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
                                 </span>
                                 <span className="flex shrink-0 items-center gap-2">
                                     <DurationMatchBadge matched={candidate.durationMatched} />
-                                    <span className="text-xs font-bold opacity-50">{candidate.score}%</span>
+                                    <span className="text-xs font-bold text-[color:var(--text-tertiary)]">{candidate.score}%</span>
                                 </span>
                                 {selected === candidate && <Check size={17} className="text-blue-500" />}
                             </button>
                         ))}
-                        {!searching && results.length === 0 && <div className="flex h-48 items-center justify-center text-sm opacity-40">{t('localMusic.enterMetadataSearch')}</div>}
+                        {!searching && results.length === 0 && <div className="flex h-48 items-center justify-center text-sm text-[color:var(--text-tertiary)]">{t('localMusic.enterMetadataSearch')}</div>}
                     </div>
                     {selected && (
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="rounded-xl border border-current/10 p-3">
-                                <div className="mb-2 text-[11px] font-bold uppercase tracking-wider opacity-45">{t('localMusic.currentSongInfo')}</div>
+                                <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[color:var(--text-tertiary)]">{t('localMusic.currentSongInfo')}</div>
                                 <div className="flex gap-3">
                                     <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-current/10">
                                         {currentCoverUrl && <img src={getSizedCoverUrl(currentCoverUrl, 512)} alt="" decoding="async" className="h-full w-full object-cover" />}
@@ -227,7 +227,7 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
                                     <div className="min-w-0 text-xs">
                                         <div className="truncate font-bold">{currentTitle}</div>
                                         <div className="truncate opacity-65">{currentArtist}</div>
-                                        <div className="truncate opacity-45">{currentAlbum}</div>
+                                        <div className="truncate text-[color:var(--text-tertiary)]">{currentAlbum}</div>
                                     </div>
                                 </div>
                             </div>
@@ -240,21 +240,21 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
                                     <div className="min-w-0 text-xs">
                                         <div className="truncate font-bold">{previewTitle}</div>
                                         <div className="truncate opacity-65">{previewArtist}</div>
-                                        <div className="truncate opacity-45">{previewAlbum}</div>
+                                        <div className="truncate text-[color:var(--text-tertiary)]">{previewAlbum}</div>
                                     </div>
                                 </div>
                             </div>
                             <button type="button" role="switch" aria-checked={useOnlineMetadata} onClick={() => setUseOnlineMetadata(value => !value)} className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left ${useOnlineMetadata ? 'border-blue-500 bg-blue-500/10' : 'border-current/10'}`}>
                                 <span>
                                     <span className="block text-sm font-bold">{t('localMusic.useOnlineMetadataResult')}</span>
-                                    <span className="block text-xs opacity-50">{t('localMusic.metadataBundleHint')}</span>
+                                    <span className="block text-xs text-[color:var(--text-tertiary)]">{t('localMusic.metadataBundleHint')}</span>
                                 </span>
                                 {useOnlineMetadata && <Check size={18} className="text-blue-500" />}
                             </button>
                             <button type="button" role="switch" aria-checked={useOnlineCover} disabled={!selected.coverUrl} onClick={() => setUseOnlineCover(value => !value)} className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left disabled:opacity-35 ${useOnlineCover ? 'border-blue-500 bg-blue-500/10' : 'border-current/10'}`}>
                                 <span>
                                     <span className="block text-sm font-bold">{t('localMusic.useOnlineCoverResult')}</span>
-                                    {!selected.coverUrl && <span className="block text-xs opacity-50">{t('localMusic.candidateHasNoCover')}</span>}
+                                    {!selected.coverUrl && <span className="block text-xs text-[color:var(--text-tertiary)]">{t('localMusic.candidateHasNoCover')}</span>}
                                 </span>
                                 {useOnlineCover && selected.coverUrl && <Check size={18} className="text-blue-500" />}
                             </button>

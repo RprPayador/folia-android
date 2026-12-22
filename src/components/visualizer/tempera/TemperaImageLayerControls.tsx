@@ -15,9 +15,9 @@ import {
     readTemperaImageArchiveFile,
     TemperaArchiveTooLargeError,
 } from '../../../services/temperaImageArchive';
-import { createSafeObjectUrl } from '../../../utils/blobGuards';
 import { setStatusMessage } from '../../../stores/useStatusMessageStore';
 import { formatLocalDateStamp, sanitizeDownloadFileName } from '../../../utils/downloadFileName';
+import { exportBlobFile } from '../../../utils/system/fileExport';
 import TemperaImageLayerDialog, {
     isTemperaPoolWriteLocked,
     type TemperaPoolBusyAction,
@@ -281,19 +281,18 @@ const TemperaImageLayerControls: React.FC<TemperaImageLayerControlsProps> = ({
         try {
             const archive = await createTemperaImageArchive({ layerImages: draft.layerImages });
             if (archive.exported === 0) throw new Error('Tempera pool export held no image');
-            const url = createSafeObjectUrl(archive.blob);
-            if (!url) throw new TypeError('Tempera pool export must produce a Blob');
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `${sanitizeDownloadFileName(
+            const fileName = `${sanitizeDownloadFileName(
                 // Falls back to the shipped Chinese name: the key is new and a stale locale
                 // file would otherwise name the file after the raw key.
                 t('options.temperaExportBaseName') || '凝彩参数-画布图片备份',
             )}-${formatLocalDateStamp()}.zip`;
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            window.setTimeout(() => URL.revokeObjectURL(url), 0);
+            const exportResult = await exportBlobFile(archive.blob, fileName, 'application/zip');
+            if (exportResult.status === 'cancelled') {
+                return;
+            }
+            if (exportResult.status !== 'saved') {
+                throw new Error(exportResult.message || 'Tempera pool export failed');
+            }
 
             // A picture whose file has gone missing is left out of the zip, so the count the
             // pool shows and the one the backup holds can differ; say so instead of letting the

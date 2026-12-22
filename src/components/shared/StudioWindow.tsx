@@ -2,7 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion, useIsPresent } from 'framer-motion';
 import { ChevronLeft } from 'lucide-react';
 import type { Theme } from '../../types';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
 import { Tooltip } from '../modal/settings/kit';
 import { SettingsKitThemeContext, settingsTokens } from '../modal/settings/kit/kitTheme';
 import { kitMotionTokens, kitTransition, useKitReducedMotion } from '../modal/settings/kit/motion';
@@ -134,6 +134,20 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
         document.addEventListener('keydown', onKey);
         return () => document.removeEventListener('keydown', onKey);
     }, [hasOver]);
+
+    // Android hardware/gesture Back closes the picker layer before parent Settings handlers run.
+    useEffect(() => {
+        if (!isAndroid || !hasOver || !isPresent) {
+            return undefined;
+        }
+        return registerAndroidBackHandler(() => {
+            if (!overCloseRef.current) {
+                return false;
+            }
+            overCloseRef.current();
+            return true;
+        });
+    }, [isAndroid, hasOver, isPresent]);
 
     // Tab goes round inside the window. A key from a dialog opened over it is that dialog's.
     const keepTabInside = (event: React.KeyboardEvent<HTMLDivElement>) => {
