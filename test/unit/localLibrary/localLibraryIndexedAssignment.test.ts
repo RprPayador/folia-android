@@ -9,7 +9,8 @@ import {
     splitEntity,
 } from '../../../src/services/localLibraryCatalogService';
 import type { LocalSong } from '../../../src/types';
-import type { LocalLibraryEntity } from '../../../src/types/localLibrary';
+import type { LocalLibraryAssignment, LocalLibraryEntity } from '../../../src/types/localLibrary';
+import { computeImportedAssignments, type ImportAssignmentLookup } from '../../../src/utils/localLibraryImportAssignment';
 
 // test/unit/localLibrary/localLibraryIndexedAssignment.test.ts
 // Covers import assignment reading by index: the stored album context key, merge redirect chains, the three
@@ -163,5 +164,120 @@ describe('indexed import assignment', () => {
 
         expect((await assignmentOf('lost'))?.albumEntityId).toBe((await assignmentOf('kept'))?.albumEntityId);
         expect((await assignmentOf('lost'))?.artistEntityIds).toEqual((await assignmentOf('kept'))?.artistEntityIds);
+    });
+
+    it('assigns batches with no album context keys without premature transaction commit', async () => {
+        await assignImportedSongs([
+            song('Lib/Singles', 'Solo A', undefined, 'single-1'),
+            song('Lib/Singles', 'Solo B', undefined, 'single-2'),
+        ]);
+
+        expect((await assignmentOf('single-1'))?.albumEntityId).toBeUndefined();
+        expect((await assignmentOf('single-1'))?.artistEntityIds).toHaveLength(1);
+        expect((await assignmentOf('single-2'))?.albumEntityId).toBeUndefined();
+        expect((await assignmentOf('single-2'))?.artistEntityIds).toHaveLength(1);
+    });
+
+    it('disambiguates ambiguous artists across multi-album batches without mutating lookup.albumMembers', () => {
+        const artistA: LocalLibraryEntity = {
+            id: 'artist-a',
+            kind: 'artist',
+            displayName: 'Mika',
+            aliases: ['Mika'],
+            normalizedAliases: ['mika'],
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const artistB: LocalLibraryEntity = {
+            id: 'artist-b',
+            kind: 'artist',
+            displayName: 'Mika',
+            aliases: ['Mika'],
+            normalizedAliases: ['mika'],
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const albumA: LocalLibraryEntity = {
+            id: 'album-a',
+            kind: 'album',
+            displayName: 'First',
+            aliases: ['First'],
+            normalizedAliases: ['first'],
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const albumB: LocalLibraryEntity = {
+            id: 'album-b',
+            kind: 'album',
+            displayName: 'Second',
+            aliases: ['Second'],
+            normalizedAliases: ['second'],
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const existingMemberA: LocalLibraryAssignment = {
+            songId: 'existing-a',
+            artistEntityIds: ['artist-a'],
+            artistOrigin: 'import',
+            albumEntityId: 'album-a',
+            albumOrigin: 'import',
+            updatedAt: 1,
+        };
+        const existingMemberB: LocalLibraryAssignment = {
+            songId: 'existing-b',
+            artistEntityIds: ['artist-b'],
+            artistOrigin: 'import',
+            albumEntityId: 'album-b',
+            albumOrigin: 'import',
+            updatedAt: 1,
+        };
+        const albumMembers = new Map<string, LocalLibraryAssignment[]>([
+            ['album-a', [existingMemberA]],
+            ['album-b', [existingMemberB]],
+        ]);
+        const lookup: ImportAssignmentLookup = {
+            index: {
+                entitiesById: new Map([
+                    [artistA.id, artistA],
+                    [artistB.id, artistB],
+                    [albumA.id, albumA],
+                    [albumB.id, albumB],
+                ]),
+                entityIdsByAlias: new Map([
+                    ['artist:mika', ['artist-a', 'artist-b']],
+                    ['album:first', ['album-a']],
+                    ['album:second', ['album-b']],
+                ]),
+                assignmentsBySongId: new Map(),
+            },
+            currentAssignments: new Map(),
+            contextAlbumIds: new Map(),
+            artistAliasEntityIds: new Map([['mika', ['artist-a', 'artist-b']]]),
+            albumIdsByArtistEntity: new Map(),
+            albumMembers,
+        };
+
+        let nextId = 0;
+        const { assignments, created } = computeImportedAssignments(
+            [
+                song('Lib/Mika/Second', 'Mika', 'Second', 'batch-b-1'),
+                song('Lib/Mika/First', 'Mika', 'First', 'batch-a-1'),
+                song('Lib/Mika/Second', 'Mika', 'Second', 'batch-b-2'),
+                song('Lib/Mika/First', 'Mika', 'First', 'batch-a-2'),
+            ],
+            lookup,
+            true,
+            () => `created-${nextId++}`,
+        );
+
+        expect(created).toHaveLength(0);
+        expect(assignments.map(item => [item.songId, item.artistEntityIds, item.albumEntityId])).toEqual([
+            ['batch-b-1', ['artist-b'], 'album-b'],
+            ['batch-a-1', ['artist-a'], 'album-a'],
+            ['batch-b-2', ['artist-b'], 'album-b'],
+            ['batch-a-2', ['artist-a'], 'album-a'],
+        ]);
+        expect(albumMembers.get('album-a')).toEqual([existingMemberA]);
+        expect(albumMembers.get('album-b')).toEqual([existingMemberB]);
     });
 });

@@ -10,6 +10,7 @@ import {
     ensureLocalLibraryInitialized,
     mergeEntities,
     moveEntityMembersToExistingEntity,
+    restoreImportedMetadata,
     splitArtistEntityToTargets,
     splitEntity,
 } from '../../../src/services/localLibraryCatalogService';
@@ -419,5 +420,95 @@ describe('localLibraryCatalogService', () => {
         await expect(assignImportedSongs([song('rollback')])).rejects.toThrow('forced failure');
         expect(await appDatabase.local_music.get('rollback')).toBeUndefined();
         expect(await appDatabase.local_library_entities.count()).toBe(0);
+    });
+
+    it('edits and restores metadata using indexed lookups without scanning or rewriting the full entity table', async () => {
+        await assignImportedSongs([
+            song('target', { artist: 'Artist One', album: 'Album One' }),
+            song('other-1', { artist: 'Artist Two', album: 'Album Two' }),
+            song('other-2', { artist: 'Artist Three', album: 'Album Three' }),
+        ]);
+
+        const entitiesToArray = vi.spyOn(appDatabase.local_library_entities, 'toArray');
+        const entitiesBulkPut = vi.spyOn(appDatabase.local_library_entities, 'bulkPut');
+
+        // Matching to already-existing entities should not scan all entities or write anything to local_library_entities.
+        await applyMatchedMetadata('target', {
+            source: 'netease',
+            songId: 42,
+            artists: [{ id: 2, name: 'Artist Two' }],
+            album: { id: 20, name: 'Album Two' },
+        });
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(entitiesBulkPut).not.toHaveBeenCalled();
+
+        // Manual edit with duplicate new artist names should reuse the created entity and write only newly created rows.
+        await applyManualMetadata('target', ['Brand New Artist', 'Brand New Artist'], 'Brand New Album');
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(entitiesBulkPut).toHaveBeenCalledTimes(1);
+        expect(entitiesBulkPut.mock.calls[0]?.[0]).toHaveLength(2);
+        const manualAssignment = await appDatabase.local_library_assignments.get('target');
+        expect(manualAssignment?.artistEntityIds).toHaveLength(1);
+
+        // Restoring imported metadata resolves back to existing imported entities without scanning or rewriting entities.
+        entitiesBulkPut.mockClear();
+        await restoreImportedMetadata('target');
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(entitiesBulkPut).not.toHaveBeenCalled();
+        const restoredAssignment = await appDatabase.local_library_assignments.get('target');
+        const restoredArtists = await appDatabase.local_library_entities.bulkGet(restoredAssignment?.artistEntityIds || []);
+        expect(restoredArtists.map(entity => entity?.displayName)).toEqual(['Artist One']);
+    });
+
+    it('follows multi-hop mergedInto redirect chains during single-song metadata edits', async () => {
+        await assignImportedSongs([
+            song('s1', { artist: 'Alpha', album: 'Alb' }),
+            song('s2', { artist: 'Beta', album: 'Alb' }),
+            song('s3', { artist: 'Gamma', album: 'Alb' }),
+        ]);
+        const a1 = (await appDatabase.local_library_assignments.get('s1'))!.artistEntityIds[0];
+        const a2 = (await appDatabase.local_library_assignments.get('s2'))!.artistEntityIds[0];
+        const a3 = (await appDatabase.local_library_assignments.get('s3'))!.artistEntityIds[0];
+        await mergeEntities(a2, [a1]);
+        await mergeEntities(a3, [a2]);
+
+        const entitiesToArray = vi.spyOn(appDatabase.local_library_entities, 'toArray');
+        const entitiesBulkPut = vi.spyOn(appDatabase.local_library_entities, 'bulkPut');
+
+        await applyManualMetadata('s3', ['Alpha'], 'Alb');
+
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(entitiesBulkPut).not.toHaveBeenCalled();
+        expect((await appDatabase.local_library_assignments.get('s3'))?.artistEntityIds).toEqual([a3]);
+    });
+
+    it('deletes songs and cleans up orphaned redirect families without full table scans', async () => {
+        await assignImportedSongs([
+            song('one', { artist: 'First', album: 'Shared' }),
+            song('two', { artist: 'Second', album: 'Shared' }),
+            song('three', { artist: 'Third', album: 'Other' }),
+        ]);
+        const oneAssign = (await appDatabase.local_library_assignments.get('one'))!;
+        const twoAssign = (await appDatabase.local_library_assignments.get('two'))!;
+        await mergeEntities(oneAssign.artistEntityIds[0], [twoAssign.artistEntityIds[0]]);
+
+        const assignmentsToArray = vi.spyOn(appDatabase.local_library_assignments, 'toArray');
+        const entitiesToArray = vi.spyOn(appDatabase.local_library_entities, 'toArray');
+
+        // Deleting only 'one' keeps the merged family alive because 'two' still references the root.
+        await deleteSongAssignment('one');
+        expect(assignmentsToArray).not.toHaveBeenCalled();
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(await appDatabase.local_library_entities.get(oneAssign.artistEntityIds[0])).toBeTruthy();
+        expect(await appDatabase.local_library_entities.get(twoAssign.artistEntityIds[0])).toBeTruthy();
+
+        // Deleting 'two' orphans the entire merged artist family and shared album, while keeping 'three' intact.
+        await deleteSongAssignments(['two']);
+        expect(assignmentsToArray).not.toHaveBeenCalled();
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(await appDatabase.local_library_entities.get(oneAssign.artistEntityIds[0])).toBeUndefined();
+        expect(await appDatabase.local_library_entities.get(twoAssign.artistEntityIds[0])).toBeUndefined();
+        expect(await appDatabase.local_library_entities.get(oneAssign.albumEntityId!)).toBeUndefined();
+        expect(await appDatabase.local_library_entities.count()).toBe(2);
     });
 });

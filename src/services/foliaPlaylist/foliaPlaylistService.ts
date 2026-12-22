@@ -45,7 +45,7 @@ import {
     writeFoliaPlaylists,
     type FoliaWrite,
 } from './foliaPlaylistStorage';
-import { resolveCanonicalLocalSongId } from './localSongDuplicates';
+import { buildCanonicalLocalSongIdIndex, resolveCanonicalLocalSongId } from './localSongDuplicates';
 
 // src/services/foliaPlaylist/foliaPlaylistService.ts
 // Folia 聚合歌单的读写。存在 FoliaPlaylistsDB 里，按条目存（foliaPlaylistDatabase.ts、foliaPlaylistStorage.ts）：
@@ -465,6 +465,7 @@ const prepareSongsForFoliaPlaylist = async (songs: readonly SongResult[]): Promi
     if (!songs.some(localIdOf)) return { prepared: [...songs], missing: 0 };
     const localSongs = await appDatabase.local_music.toArray();
     const byId = new Map(localSongs.map(song => [song.id, song]));
+    const canonicalIdBySongId = buildCanonicalLocalSongIdIndex(localSongs);
     const prepared: SongResult[] = [];
     let missing = 0;
     for (const song of songs) {
@@ -473,7 +474,8 @@ const prepareSongsForFoliaPlaylist = async (songs: readonly SongResult[]): Promi
             prepared.push(song);
             continue;
         }
-        const record = byId.get(resolveCanonicalLocalSongId(localId, localSongs)) ?? byId.get(localId);
+        const canonicalId = canonicalIdBySongId.get(localId) ?? localId;
+        const record = byId.get(canonicalId) ?? byId.get(localId);
         if (record) prepared.push(buildLocalEntrySong(record));
         else missing += 1;
     }

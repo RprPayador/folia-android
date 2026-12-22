@@ -1439,12 +1439,11 @@ async function importFolderContents(
         );
 
         if (diffPlan.removedSongs.length > 0) {
-            for (const song of diffPlan.removedSongs) {
-                fileHandleMap.delete(song.id);
-                await dbDeleteLocalSong(song.id);
-            }
+            const removedIds = diffPlan.removedSongs.map(song => song.id);
+            removedIds.forEach(id => fileHandleMap.delete(id));
+            await dbDeleteLocalSongs(removedIds);
             // 文件确实不在了：歌单里那一行跟着删（读歌单时的修补也会删，这里不等到那时候）。
-            await dropDeletedSongsFromPlaylists(diffPlan.removedSongs.map(song => song.id));
+            await dropDeletedSongsFromPlaylists(removedIds);
         }
 
         const importedSongs = [...diffPlan.reusedSongs];
