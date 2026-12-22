@@ -1,5 +1,5 @@
 import type { UnifiedSong } from '../../../types';
-import type { MediaId, OmniCollection } from '../../../types/onlineMusic';
+import type { MediaId, OmniCollection, ProviderCollection } from '../../../types/onlineMusic';
 import { createOnlineGridViewCollection, type GridViewCollectionDescriptor } from '../home/gridViewCollectionAdapters';
 import { getPlaybackSourceRef } from '../../../utils/appPlaybackGuards';
 import { resolveSongCatalogRef } from '../../../services/onlineMusic/catalogRefs';
@@ -57,6 +57,37 @@ export const createSearchArtistCollection = (
         type: 'artist',
         coverUrl,
     }) : null);
+};
+
+/** Maps a resolved search artist descriptor into an Android Touch Home collection, or null if unsupported on Touch Home. */
+export const toAndroidTouchArtistCollection = (
+    collection: GridViewCollectionDescriptor,
+    artistName: string,
+): ProviderCollection | null => {
+    if (collection.source === 'online') {
+        return {
+            id: collection.id,
+            providerId: collection.providerId,
+            type: collection.type,
+            name: collection.name,
+            ...(collection.coverUrl ? { coverUrl: collection.coverUrl } : {}),
+            ...(collection.description ? { description: collection.description } : {}),
+            ...(collection.artists ? { artists: collection.artists } : {}),
+            ...(collection.trackCount !== undefined ? { trackCount: collection.trackCount } : {}),
+            ...(collection.providerData ? { providerData: collection.providerData } : {}),
+        };
+    }
+    if (collection.source === 'local') {
+        return {
+            id: `local_artist:${artistName}`,
+            providerId: 'local',
+            type: 'local_artist',
+            name: artistName,
+            ...(collection.coverUrl ? { coverUrl: collection.coverUrl } : {}),
+            providerData: { localArtistName: artistName },
+        };
+    }
+    return null;
 };
 
 export const createSearchAlbumCollection = (
