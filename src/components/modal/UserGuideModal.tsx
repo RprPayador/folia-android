@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Lightbulb } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -7,6 +8,7 @@ import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { openCurrentPagePonder } from '../../services/ponder/pagePonderTarget';
 import type { Theme } from '../../types';
 import { PRIMARY_MODIFIER_LABEL } from '../../utils/platform';
+import { useDialogA11y } from '../shared/useDialogA11y';
 
 // src/components/modal/UserGuideModal.tsx
 // 版本后的旧帮助轮播已由 Ponder 取代。这个门只教入口；真正的页面说明在 Ponder 里完成。
@@ -17,6 +19,14 @@ export const UserGuideModal: React.FC<{ theme?: Theme | null }> = ({ theme }) =>
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
     const supportsFinePointer = useSupportsFinePointer();
     const accent = theme?.accentColor || (isDaylight ? '#18181b' : '#f4f4f5');
+    const panelRef = useRef<HTMLDivElement>(null);
+
+    useDialogA11y({
+        isOpen,
+        panelRef,
+        onClose: () => {},
+        closeDisabled: true,
+    });
 
     return (
         <AnimatePresence>
@@ -33,6 +43,9 @@ export const UserGuideModal: React.FC<{ theme?: Theme | null }> = ({ theme }) =>
                     aria-labelledby="ponder-onboarding-title"
                 >
                     <motion.div
+                        ref={panelRef}
+                        tabIndex={-1}
+                        style={{ outline: 'none' }}
                         initial={{ scale: 0.96, opacity: 0, y: 16 }}
                         animate={{ scale: 1, opacity: 1, y: 0 }}
                         exit={{ scale: 0.96, opacity: 0 }}

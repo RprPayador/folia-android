@@ -1,4 +1,5 @@
 import React, { useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { LibraryHomeSurfaceProps } from '../../core/suite/suite.contract';
 import type { LibraryHomeTabKey } from '../../core/home/homeModel.contract';
 import { isOnlineHomeTab } from '../../core/home/homeSources';
@@ -25,6 +26,7 @@ import BravaisHomeFolia from './BravaisHomeFolia';
 // 页签条交给首页 surface 句柄（useLibraryHomeTabsRegistration），命令面板的「打开歌单 / 本地…」写的是同一个页签。
 
 const BravaisHome: React.FC<LibraryHomeSurfaceProps> = (props) => {
+    const { t } = useTranslation();
     const {
         account,
         user,
@@ -89,13 +91,15 @@ const BravaisHome: React.FC<LibraryHomeSurfaceProps> = (props) => {
     };
 
     return (
-        <div
+        <main
+            id="main-content"
+            tabIndex={-1}
             data-library-home="bravais"
             data-library-surface="home"
             data-ponder-page-scope="bravais-wall"
-            aria-hidden
             className="pointer-events-none absolute inset-0"
         >
+            <h1 className="sr-only">{t('a11y.homeViewHeading', { defaultValue: 'Music Library' })}</h1>
             {tab === 'folia' ? (
                 <BravaisHomeFolia {...common} meta={tabLabel('folia')} playlists={props.localPlaylists} localSongs={props.localSongs} />
             ) : isOnlineHomeTab(tab) && chrome.noSources ? (
@@ -127,7 +131,7 @@ const BravaisHome: React.FC<LibraryHomeSurfaceProps> = (props) => {
             ) : (
                 <BravaisHomeNavidrome {...common} meta={tabLabel('navidrome')} overview={homeResources.navidromeOverview} />
             )}
-        </div>
+        </main>
     );
 };
 

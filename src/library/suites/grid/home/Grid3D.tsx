@@ -41,6 +41,7 @@ import { buildOnlineGridTabs, OnlineGridTabsRow } from './OnlineGridTabs';
 import { openSettings } from '../../../../stores/useSettingsModalStore';
 import { useUpdateIndicator } from '../../../../hooks/useUpdateIndicator';
 import { useIsBottomLayoutCompact } from '../../../../stores/useBottomDockStore';
+import { useComboboxAria } from '../../../../components/shared/useComboboxAria';
 
 // src/library/suites/grid/home/Grid3D.tsx
 // Glassmorphic interactive desktop home view replacing the legacy 3D carousel.
@@ -209,6 +210,25 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
     const [scanDetailsExpanded, setScanDetailsExpanded] = useState(false);
     // 点开搜索框时贴在它下面的历史：数据是 useSearchNavigationStore 的 searchHistory，由 submitSearch 记。
     const [isSearchHistoryOpen, setIsSearchHistoryOpen] = useState(false);
+    const [searchHistoryActiveIndex, setSearchHistoryActiveIndex] = useState(-1);
+
+    useEffect(() => {
+        if (!isSearchHistoryOpen) {
+            setSearchHistoryActiveIndex(-1);
+        }
+    }, [isSearchHistoryOpen, searchHistory.length]);
+
+    const searchCombobox = useComboboxAria({
+        isExpanded: isSearchHistoryOpen && searchHistory.length > 0,
+        optionCount: searchHistory.length,
+        activeIndex: searchHistoryActiveIndex,
+        listboxId: 'home-search-history-list',
+    });
+    const searchPlaceholder = homeViewTab === 'local'
+        ? t('home.searchLocal')
+        : homeViewTab === 'navidrome'
+            ? t('home.searchNavidrome')
+            : t('home.searchDatabase');
 
     const showUpdateIndicator = useUpdateIndicator();
     // 紧凑档（窗口窄于 960，progress-bar v3，见 useBottomLayoutTracking）：页头一行放不下标题加五颗
@@ -352,6 +372,45 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
         void runSearch(searchQuery);
     };
 
+    const handleSearchInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>, compact: boolean) => {
+        const hasHistory = isSearchHistoryOpen && searchHistory.length > 0;
+        if (hasHistory && event.key === 'ArrowDown') {
+            event.preventDefault();
+            setSearchHistoryActiveIndex(index => (index + 1) % searchHistory.length);
+            return;
+        }
+        if (hasHistory && event.key === 'ArrowUp') {
+            event.preventDefault();
+            setSearchHistoryActiveIndex(index => (index <= 0 ? searchHistory.length - 1 : index - 1));
+            return;
+        }
+        if (hasHistory && event.key === 'Enter' && searchHistoryActiveIndex >= 0 && searchHistoryActiveIndex < searchHistory.length) {
+            event.preventDefault();
+            const picked = searchHistory[searchHistoryActiveIndex];
+            setSearchQuery(picked);
+            setSearchHistoryActiveIndex(-1);
+            void runSearch(picked);
+            return;
+        }
+        if (event.key !== 'Escape') return;
+        if (compact) {
+            // Esc 先收搜索历史（没有历史可收就不用先按一下）；历史收着时才收起整条
+            // 搜索层。输入框里的字留着，下次展开接着改。
+            event.stopPropagation();
+            if (hasHistory) {
+                setIsSearchHistoryOpen(false);
+                return;
+            }
+            setIsCompactSearchOpen(false);
+            searchInputRef.current?.blur();
+            return;
+        }
+        if (isSearchHistoryOpen) {
+            event.stopPropagation();
+            setIsSearchHistoryOpen(false);
+        }
+    };
+
     const isSearchingActive = isSearching;
 
     // Background style mappings
@@ -413,7 +472,7 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
         >
 
             {/* Main Header Container (Fades out when sliding/interacting) */}
-            <div className="transition-opacity duration-300 ease-in-out z-20 opacity-100 select-none">
+            <header className="transition-opacity duration-300 ease-in-out z-20 opacity-100 select-none">
                 {/* 页头是道推拉门：紧凑档点开搜索时，整排按钮向左滑出，搜索框从右边滑进来占满整条页头；
                     收起时两边各自滑回。进出都只做 transform——不给祖先加 opacity 或 filter，那会把
                     backdrop-filter 的取样根截断在容器里。这一层横着裁切：滑出去的两层由它收掉，
@@ -689,19 +748,20 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                             <input
                                 ref={searchInputRef}
                                 type="text"
-                                placeholder={homeViewTab === 'local' ? t('home.searchLocal') : homeViewTab === 'navidrome' ? t('home.searchNavidrome') : t('home.searchDatabase')}
+                                placeholder={searchPlaceholder}
+                                aria-label={searchPlaceholder}
                                 value={searchQuery}
-                                onChange={e => setSearchQuery(e.target.value)}
-                                onFocus={() => setIsSearchHistoryOpen(true)}
-                                onKeyDown={event => {
-                                    if (event.key === 'Escape' && isSearchHistoryOpen) {
-                                        event.stopPropagation();
-                                        setIsSearchHistoryOpen(false);
-                                    }
+                                onChange={e => {
+                                    setSearchQuery(e.target.value);
+                                    setSearchHistoryActiveIndex(-1);
                                 }}
-                                aria-expanded={isSearchHistoryOpen && searchHistory.length > 0}
-                                aria-controls="home-search-history"
-                                className={`w-full ${inputBg} border border-white/10 rounded-full py-2 pl-10 pr-4 text-sm focus:outline-none focus:border-white/20 transition-all placeholder:text-current placeholder:opacity-40 select-text`}
+                                onFocus={() => {
+                                    setIsSearchHistoryOpen(true);
+                                    setSearchHistoryActiveIndex(-1);
+                                }}
+                                onKeyDown={event => handleSearchInputKeyDown(event, false)}
+                                {...searchCombobox.inputProps}
+                                className={`w-full ${inputBg} border border-white/10 rounded-full py-2 pl-10 pr-4 text-sm focus:border-white/20 transition-all placeholder:text-current placeholder:opacity-40 select-text`}
                                 style={{ color: 'var(--text-primary)' }}
                             />
                             <AnimatePresence>
@@ -715,6 +775,10 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                                     >
                                         <HomeSearchHistory
                                             items={searchHistory}
+                                            activeIndex={searchHistoryActiveIndex}
+                                            onHover={setSearchHistoryActiveIndex}
+                                            listboxProps={searchCombobox.listboxProps}
+                                            getOptionProps={searchCombobox.getOptionProps}
                                             onPick={item => {
                                                 setSearchQuery(item);
                                                 void runSearch(item);
@@ -760,25 +824,20 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                             <input
                                 ref={searchInputRef}
                                 type="text"
-                                placeholder={homeViewTab === 'local' ? t('home.searchLocal') : homeViewTab === 'navidrome' ? t('home.searchNavidrome') : t('home.searchDatabase')}
+                                placeholder={searchPlaceholder}
+                                aria-label={searchPlaceholder}
                                 value={searchQuery}
-                                onChange={e => setSearchQuery(e.target.value)}
-                                onFocus={() => setIsSearchHistoryOpen(true)}
-                                onKeyDown={event => {
-                                    // Esc 先收搜索历史（没有历史可收就不用先按一下）；历史收着时才收起整条
-                                    // 搜索层。输入框里的字留着，下次展开接着改。
-                                    if (event.key !== 'Escape') return;
-                                    event.stopPropagation();
-                                    if (isSearchHistoryOpen && searchHistory.length > 0) {
-                                        setIsSearchHistoryOpen(false);
-                                        return;
-                                    }
-                                    setIsCompactSearchOpen(false);
-                                    searchInputRef.current?.blur();
+                                onChange={e => {
+                                    setSearchQuery(e.target.value);
+                                    setSearchHistoryActiveIndex(-1);
                                 }}
-                                aria-expanded={isSearchHistoryOpen && searchHistory.length > 0}
-                                aria-controls="home-search-history"
-                                className="h-10 w-full rounded-full py-2 pl-10 pr-10 text-sm focus:outline-none transition-all placeholder:text-current placeholder:opacity-40 select-text"
+                                onFocus={() => {
+                                    setIsSearchHistoryOpen(true);
+                                    setSearchHistoryActiveIndex(-1);
+                                }}
+                                onKeyDown={event => handleSearchInputKeyDown(event, true)}
+                                {...searchCombobox.inputProps}
+                                className="h-10 w-full rounded-full py-2 pl-10 pr-10 text-sm transition-all placeholder:text-current placeholder:opacity-40 select-text"
                                 style={{ color: 'var(--text-primary)' }}
                             />
                             {/* 收起：打完字（或改到一半）不想搜了就按这个，输入框跟着滑回右边。 */}
@@ -806,6 +865,10 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                                     >
                                         <HomeSearchHistory
                                             items={searchHistory}
+                                            activeIndex={searchHistoryActiveIndex}
+                                            onHover={setSearchHistoryActiveIndex}
+                                            listboxProps={searchCombobox.listboxProps}
+                                            getOptionProps={searchCombobox.getOptionProps}
                                             onPick={item => {
                                                 setSearchQuery(item);
                                                 void runSearch(item);
@@ -822,10 +885,10 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                     </div>
                 )}
                 </div>
-            </div>
+            </header>
 
             {/* Desktop Canvas Surface */}
-            <div className="flex-1 min-h-0 flex flex-col items-center justify-center relative">
+            <main id="main-content" tabIndex={-1} className="flex-1 min-h-0 flex flex-col items-center justify-center relative">
                 {/* 没有卡片列表的在线页（探索、未登录、无账户、没有音源）：二级页签单独画在同一个位置。 */}
                 {isOnlineTab && !showOnlineList && (
                     <OnlineGridTabsRow tabs={onlineTabs} isDaylight={isDaylight} label={onlineTabsLabel} />
@@ -954,7 +1017,7 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                         />
                     </div>
                 )}
-            </div>
+            </main>
 
             {/* The active account and the way back to the player; the sign-in window opens from it. */}
             <SwitcherPill account={account} onBackToPlayer={onBackToPlayer} />

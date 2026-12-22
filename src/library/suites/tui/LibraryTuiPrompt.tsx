@@ -80,7 +80,7 @@ const LibraryTuiPrompt: React.FC<LibraryTuiPromptProps> = ({ request, pending, a
                     onKeyDown={handleKeyDown}
                     spellCheck={false}
                     autoComplete="off"
-                    className="min-w-0 flex-1 bg-transparent font-mono outline-none disabled:opacity-50"
+                    className="min-w-0 flex-1 bg-transparent font-mono disabled:opacity-50"
                     style={{ color: 'var(--text-primary)', caretColor: accentColor }}
                 />
                 <span className="shrink-0 opacity-50">{t('libraryTui.promptHint')}</span>

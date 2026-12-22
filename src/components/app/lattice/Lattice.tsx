@@ -228,7 +228,9 @@ export default function Lattice({
             currentTime={currentTime} lyricCurrentTime={lyricCurrentTime} duration={playbackDuration} onSeek={onSeek} isDaylight={isDaylight}>
         <LatticeLyricsProvider source={lyricSource} songKey={currentSong ? getPlaybackSongKey(currentSong) : ''}
             keywordColoringEnabled={lyricKeywordColoringEnabled}>
-        <section
+        <main
+            id="main-content"
+            tabIndex={-1}
             className={`lattice-root lattice-queue-root ${isDaylight ? 'is-daylight' : ''} ${vignette ? 'has-vignette' : ''} ${lightsOn ? '' : 'is-lights-out'} ${posterTintEnabled ? 'has-poster-tint' : ''} ${posterTintUseCustomColor ? 'uses-custom-poster-tint' : ''} ${badgeCurrentOnly ? 'has-badge-current-only' : ''} ${surfaceOff ? 'is-handoff-surface-off' : ''} ${fadesIn && !reducedMotion ? 'is-returning' : ''} ${isRadio ? 'is-radio' : ''}`}
             data-wall-handoff={handoffRole ?? undefined}
             data-wall-handoff-phase={handoffPhase}
@@ -243,6 +245,7 @@ export default function Lattice({
             aria-label={t(isExplore ? 'home.latticeExplore' : isRadio ? (isFm ? 'home.latticeRadioLabel' : 'home.latticeRadioQueueLabel') : 'home.latticeLabel')}
             {...{ [LATTICE_WALL_ATTR]: '' }}
         >
+            <h1 className="sr-only">{t('a11y.latticeViewHeading', { defaultValue: 'Queue Wall' })}</h1>
             {isRadio ? (
                 <RadioWall
                     tiles={queueTiles}
@@ -296,7 +299,7 @@ export default function Lattice({
                     <span>{t('home.latticeEmptyText')}</span>
                 </div>
             ))}
-        </section>
+        </main>
         </LatticeLyricsProvider>
         </LatticePlaybackProvider>
         </LatticeTransportContext.Provider>

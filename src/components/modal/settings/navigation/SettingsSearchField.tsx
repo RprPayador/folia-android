@@ -39,7 +39,7 @@ export const SettingsSearchField: React.FC<SettingsSearchFieldProps> = ({
     };
 
     return (
-        <div className={`flex items-center gap-2 border border-transparent bg-[var(--st-fill)] text-[color:var(--st-t3)] transition-colors focus-within:border-[var(--st-line2)] ${isAndroid ? 'h-11 rounded-xl px-3' : 'h-8 rounded-lg px-2.5'} ${className}`}>
+        <div className={`focus-ring-within flex items-center gap-2 border border-transparent bg-[var(--st-fill)] text-[color:var(--st-t3)] transition-colors focus-within:border-[var(--st-line2)] ${isAndroid ? 'h-11 rounded-xl px-3' : 'h-8 rounded-lg px-2.5'} ${className}`}>
             <Search size={isAndroid ? 16 : 14} className="shrink-0" />
             <input
                 type="search"
@@ -48,7 +48,7 @@ export const SettingsSearchField: React.FC<SettingsSearchFieldProps> = ({
                 onKeyDown={handleSearchKeyDown}
                 placeholder={t('options.settingsSearchPlaceholder')}
                 aria-label={t('options.settingsSearchPlaceholder')}
-                className={`min-w-0 flex-1 bg-transparent text-[color:var(--st-t1)] outline-none placeholder:text-[color:var(--st-t3)] [&::-webkit-search-cancel-button]:hidden ${isAndroid ? 'text-[14px]' : 'text-[13px]'}`}
+                className={`min-w-0 flex-1 bg-transparent text-[color:var(--st-t1)] placeholder:text-[color:var(--st-t3)] [&::-webkit-search-cancel-button]:hidden ${isAndroid ? 'text-[14px]' : 'text-[13px]'}`}
             />
             {query && (
                 <button

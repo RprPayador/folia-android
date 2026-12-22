@@ -962,6 +962,9 @@ export default {
       "Coba ketik: fitur atau perintah"
     ],
     "destination": "Perintah",
+    "dialogLabel": "Palette perintah",
+    "inputLabel": "Palette perintah",
+    "resultsLabel": "Hasil perintah",
     "close": "Tutup palette perintah",
     "runPinnedCommand": "Jalankan perintah favorit: {{command}}",
     "empty": "Tidak ada perintah yang cocok",
@@ -7919,5 +7922,13 @@ export default {
     "integration": {
       "desktopOnlyNote": "Discord Rich Presence, server OBS Browser Source lokal, dan Lyric HTTP API lokal hanya tersedia di desktop. Navidrome, Sync Server, Scrobble, dan Web Stage Mode berfungsi penuh di Android."
     }
+  },
+  "a11y": {
+    "skipToContent": "Lompat ke konten utama",
+    "playerPanel": "Panel pemutar",
+    "playbackControls": "Kontrol pemutaran",
+    "playerViewHeading": "Sedang Diputar",
+    "latticeViewHeading": "Dinding Antrean",
+    "homeViewHeading": "Pustaka Musik"
   }
 } as const;

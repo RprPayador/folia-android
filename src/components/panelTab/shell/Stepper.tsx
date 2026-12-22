@@ -42,7 +42,7 @@ export const Stepper: React.FC<StepperProps> = ({ value, onChange, step, label, 
     };
 
     return (
-        <span className="st-t-fast inline-flex h-8 shrink-0 items-center rounded-lg border border-transparent bg-[var(--st-fill)] transition-colors has-[input:focus]:border-[var(--st-accent)]">
+        <span className="focus-ring-within st-t-fast inline-flex h-8 shrink-0 items-center rounded-lg border border-transparent bg-[var(--st-fill)] transition-colors has-[input:focus]:border-[var(--st-accent)]">
             {stepButton(-1)}
             <input
                 type="text"
@@ -66,7 +66,7 @@ export const Stepper: React.FC<StepperProps> = ({ value, onChange, step, label, 
                         stepBy(event.key === 'ArrowUp' ? 1 : -1);
                     }
                 }}
-                className="h-full w-12 min-w-0 bg-transparent text-right font-mono text-[13px] text-[color:var(--st-t1)] outline-none"
+                className="h-full w-12 min-w-0 bg-transparent text-right font-mono text-[13px] text-[color:var(--st-t1)]"
             />
             {unit && <span className="pl-[3px] pr-1 font-mono text-xs text-[color:var(--st-t3)]">{unit}</span>}
             {stepButton(1)}

@@ -1,6 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, FileAudio, Music, Search, X } from 'lucide-react';
+import { Check, FileAudio, Music, Search } from 'lucide-react';
 import type { SongResult } from '../../../types';
 import { getSizedCoverUrl } from '../../../utils/coverUrl';
 import { calculateMatchScoreDetails } from '../../../utils/lyrics/matchScore';
@@ -15,6 +15,7 @@ import { DurationMatchBadge } from '../DurationMatchBadge';
 import { LyricPreviewPanel } from './LyricPreviewPanel';
 import type { LyricMatchSearch } from './useLyricMatchSearch';
 import { LoadingBars } from '../../shared/LoadingBars';
+import { Sheet } from '../../shared/Sheet';
 
 // src/components/modal/lyric-match/LyricMatchWindow.tsx
 // The window for matching lyrics to a song by hand: source tabs, a search box, the results, and
@@ -81,19 +82,16 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
 }) => {
     const { t } = useTranslation();
     const [isSaving, setIsSaving] = useState(false);
-    const isMouseDownOnOverlayRef = useRef(false);
     const { songInfo, source, sources, query, results, isSearching, selectedResult } = search;
 
     // Dynamic theme classes
-    const bgClass = isDaylight ? 'bg-white/90 border-white/20' : 'bg-zinc-900/95 border-white/10';
     const textPrimary = isDaylight ? 'text-zinc-900' : 'text-white';
     const textSecondary = isDaylight ? 'text-zinc-500' : 'text-zinc-400';
     const borderColor = isDaylight ? 'border-black/5' : 'border-white/10';
-    const inputBg = isDaylight ? 'bg-black/5 focus:bg-black/10 border-black/10 focus:border-black/20' : 'bg-white/5 focus:bg-white/10 border-white/10 focus:border-white/20';
+    const inputBg = isDaylight ? 'bg-black/5 focus-within:bg-black/10 border-black/10 focus-within:border-black/20' : 'bg-white/5 focus-within:bg-white/10 border-white/10 focus-within:border-white/20';
     const searchBtnBg = isDaylight ? 'bg-blue-500/10 hover:bg-blue-500/20 text-blue-600' : 'bg-blue-500/20 hover:bg-blue-500/30 text-blue-300';
     const resultItemBg = isDaylight ? 'bg-black/5 hover:bg-black/10 border-black/5' : 'bg-white/5 hover:bg-white/10 border-white/5';
     const resultItemSelected = isDaylight ? 'bg-blue-500/10 border-blue-500/30' : 'bg-blue-500/20 border-blue-500/50';
-    const closeBtnHover = isDaylight ? 'hover:bg-zinc-200/50' : 'hover:bg-white/10';
     const cancelBtnBg = isDaylight ? 'bg-zinc-100/80 hover:bg-zinc-200' : 'bg-white/5 hover:bg-white/10';
     const noMatchBtnBg = isDaylight ? 'bg-red-500/5 hover:bg-red-500/10 border-red-500/10' : 'bg-red-500/10 hover:bg-red-500/20 border-red-500/20';
     const statusTone = {
@@ -114,40 +112,75 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
 
     const resultKeyOf = (result: SongResult) => `${source}-${result.amllDbPlatform ?? 'base'}-${result.id}`;
     const selectedKey = selectedResult ? resultKeyOf(selectedResult) : null;
+    void overAllLayers;
+
+    const subtitleContent = (songLine !== undefined || fileName !== undefined) ? (
+        <span className="flex flex-col gap-0.5">
+            {songLine !== undefined && <span className="truncate">{songLine}</span>}
+            {fileName !== undefined && (
+                <span title={fileName} className="flex min-w-0 items-center gap-1 text-[11px] opacity-75">
+                    <FileAudio size={12} className="shrink-0" />
+                    <span className="shrink-0">{t('localMusic.filename')}:</span>
+                    <span className="truncate">{fileName}</span>
+                </span>
+            )}
+        </span>
+    ) : undefined;
 
     return (
-        <div
-            data-folia-keyboard-window={keepsHotkeys ? undefined : 'true'}
-            className={`fixed inset-0 ${overAllLayers ? 'z-[200]' : 'z-50'} bg-black/60 backdrop-blur-xl flex items-center justify-center p-6`}
-            onMouseDown={closesOnBackdropClick ? event => { isMouseDownOnOverlayRef.current = event.target === event.currentTarget; } : undefined}
-            onClick={closesOnBackdropClick ? event => { if (event.target === event.currentTarget && isMouseDownOnOverlayRef.current) onClose(); } : undefined}
-        >
-            <div
-                data-ponder="lyric-match"
-                className={`${bgClass} border rounded-2xl max-w-5xl w-full max-h-[80vh] flex flex-col shadow-2xl backdrop-blur-md`}
-                onClick={closesOnBackdropClick ? event => event.stopPropagation() : undefined}
-            >
-                {/* Header */}
-                <div className={`px-6 py-4 border-b ${borderColor} flex items-center justify-between`}>
-                    <div className="min-w-0">
-                        <h2 className={`text-lg font-bold ${textPrimary}`}>{t('localMusic.matchLyrics')}{titleNote ? ` ${titleNote}` : ''}</h2>
-                        {songLine !== undefined && <p className={`mt-1 truncate text-xs ${textSecondary}`}>{songLine}</p>}
-                        {fileName !== undefined && (
-                            <div title={fileName} className={`mt-1 flex min-w-0 items-center gap-1 text-[11px] opacity-55 ${textSecondary}`}>
-                                <FileAudio size={12} className="shrink-0" />
-                                <span className="shrink-0">{t('localMusic.filename')}:</span>
-                                <span className="truncate">{fileName}</span>
-                            </div>
+        <>
+            <Sheet
+                isOpen
+                onClose={onClose}
+                isDaylight={isDaylight}
+                size="xl"
+                body="panes"
+                ponderId="lyric-match"
+                closesOnBackdropClick={Boolean(closesOnBackdropClick)}
+                keepsHotkeys={Boolean(keepsHotkeys)}
+                title={`${t('localMusic.matchLyrics')}${titleNote ? ` ${titleNote}` : ''}`}
+                subtitle={subtitleContent}
+                footerNote={(noMatch || footerActions) ? (
+                    <div className="flex flex-wrap gap-3">
+                        {noMatch && (
+                            <button
+                                type="button"
+                                onClick={() => void whileSaving(noMatch.run)}
+                                className={`px-5 py-2 ${noMatchBtnBg} text-red-400 border rounded-lg transition-colors text-sm whitespace-nowrap`}
+                            >
+                                {noMatch.label}
+                            </button>
                         )}
+                        {footerActions}
                     </div>
-                    <button
-                        onClick={onClose}
-                        className={`p-2 ${closeBtnHover} rounded-lg transition-colors ${textPrimary}`}
-                    >
-                        <X size={20} />
-                    </button>
-                </div>
-
+                ) : undefined}
+                footer={(
+                    <>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className={`px-5 py-2 ${cancelBtnBg} rounded-lg transition-colors ${textPrimary} text-sm whitespace-nowrap`}
+                        >
+                            {t('localMusic.cancel')}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => { if (selectedResult) void whileSaving(() => onSave(selectedResult)); }}
+                            disabled={!selectedResult || isSaving}
+                            className="px-5 py-2 bg-blue-500 hover:bg-blue-600 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 text-sm text-white whitespace-nowrap"
+                        >
+                            {isSaving ? (
+                                <>
+                                    <LoadingBars size={22} />
+                                    <span>{savingLabel}</span>
+                                </>
+                            ) : (
+                                t('localMusic.save')
+                            )}
+                        </button>
+                    </>
+                )}
+            >
                 {/* Body: Two-panel layout */}
                 <div className="flex-1 flex min-h-0 overflow-hidden">
                     {/* LEFT PANEL: Search + Results (wider) */}
@@ -180,14 +213,15 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                 }}
                                 className="flex gap-3"
                             >
-                                <div className={`flex-1 flex items-center gap-3 rounded-2xl border px-4 py-3 ${inputBg}`}>
+                                <div className={`focus-ring-within flex-1 flex items-center gap-3 rounded-2xl border px-4 py-3 ${inputBg}`}>
                                     <Search size={18} className={`opacity-40 ${textSecondary}`} />
                                     <input
                                         type="text"
                                         value={query}
                                         onChange={(e) => search.setQuery(e.target.value)}
                                         placeholder={t('localMusic.searchForSong')}
-                                        className={`flex-1 bg-transparent outline-none text-sm ${textPrimary}`}
+                                        aria-label={t('localMusic.searchForSong')}
+                                        className={`flex-1 bg-transparent text-sm ${textPrimary}`}
                                         autoFocus
                                     />
                                 </div>
@@ -319,45 +353,8 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                         </div>
                     </div>
                 </div>
-
-                {/* Footer */}
-                <div className={`px-6 py-4 border-t ${borderColor} flex flex-wrap justify-end gap-3`}>
-                    {(noMatch || footerActions) && (
-                        <div className="mr-auto flex flex-wrap gap-3">
-                            {noMatch && (
-                                <button
-                                    onClick={() => void whileSaving(noMatch.run)}
-                                    className={`px-5 py-2 ${noMatchBtnBg} text-red-400 border rounded-lg transition-colors text-sm whitespace-nowrap`}
-                                >
-                                    {noMatch.label}
-                                </button>
-                            )}
-                            {footerActions}
-                        </div>
-                    )}
-                    <button
-                        onClick={onClose}
-                        className={`px-5 py-2 ${cancelBtnBg} rounded-lg transition-colors ${textPrimary} text-sm whitespace-nowrap`}
-                    >
-                        {t('localMusic.cancel')}
-                    </button>
-                    <button
-                        onClick={() => { if (selectedResult) void whileSaving(() => onSave(selectedResult)); }}
-                        disabled={!selectedResult || isSaving}
-                        className="px-5 py-2 bg-blue-500 hover:bg-blue-600 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 text-sm text-white whitespace-nowrap"
-                    >
-                        {isSaving ? (
-                            <>
-                                <LoadingBars size={22} />
-                                <span>{savingLabel}</span>
-                            </>
-                        ) : (
-                            t('localMusic.save')
-                        )}
-                    </button>
-                </div>
-            </div>
+            </Sheet>
             {children}
-        </div>
+        </>
     );
 };

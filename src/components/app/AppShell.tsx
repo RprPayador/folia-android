@@ -5,6 +5,7 @@ import { Lock, LockOpen } from 'lucide-react';
 import type { Theme } from '../../types';
 import { SettingsKitThemeContext } from '../modal/settings/kit/kitTheme';
 import { SheetLayerContext } from '../shared/Sheet';
+import { SkipLink } from '../shared/SkipLink';
 import TitlebarDragZone from '../TitlebarDragZone';
 import WindowControls from '../WindowControls';
 import ClickThroughMediaControls from './ClickThroughMediaControls';
@@ -224,6 +225,7 @@ const AppShell: React.FC<AppShellProps> = ({
                 boxShadow: showTransparentWindowBorder ? 'inset 0 0 0 1px rgba(255,255,255,0.24)' : undefined,
             }}
         >
+            <SkipLink targetId="main-content" />
             {usesCustomWindowChrome && (
                 <div className="absolute top-0 left-0 right-0 z-[9999] h-8 pointer-events-none">
                     {shouldRenderTitlebarBackdrop && (

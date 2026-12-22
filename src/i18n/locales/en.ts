@@ -962,6 +962,9 @@ export default {
       "Give it a try: type a feature or command"
     ],
     "destination": "Command",
+    "dialogLabel": "Command palette",
+    "inputLabel": "Command palette",
+    "resultsLabel": "Command results",
     "close": "Close command palette",
     "runPinnedCommand": "Run pinned command: {{command}}",
     "empty": "No matching command",
@@ -7922,5 +7925,13 @@ export default {
     "integration": {
       "desktopOnlyNote": "Discord Rich Presence, local OBS Browser Source server, and local Lyric HTTP API require desktop background servers and are desktop-only. Navidrome, Sync Server, Scrobble, and Web Stage Mode all work on Android."
     }
+  },
+  "a11y": {
+    "skipToContent": "Skip to main content",
+    "playerPanel": "Player panel",
+    "playbackControls": "Playback controls",
+    "playerViewHeading": "Now Playing",
+    "latticeViewHeading": "Queue Wall",
+    "homeViewHeading": "Music Library"
   }
 } as const;

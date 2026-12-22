@@ -3,11 +3,11 @@
    row's hairline, the focus mark) or that are a move between two states (unfolding, a page coming
    in). Every duration and easing is a variable of kit/motion.ts, set on the settings window. */
 
-/* ---- the focus mark: one ring in the accent colour, for whatever the keyboard reaches. Text fields
-   mark focus with their border and are left out. */
-.st-window :focus-visible:not(input, textarea, select) {
+/* ---- the focus mark: one ring in the accent colour, for whatever the keyboard reaches. */
+.st-window :focus-visible {
     outline: 2px solid var(--st-accent);
     outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--st-card, var(--focus-ring-halo));
 }
 
 /* A part that fills its card to the edge draws the ring inside itself: the card clips. */

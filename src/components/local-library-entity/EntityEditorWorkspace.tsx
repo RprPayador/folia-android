@@ -195,7 +195,7 @@ export const EntityEditorWorkspace = ({
                         }
                     </p>
                 </div>
-                <div className={`flex items-center gap-3 rounded-2xl border px-5 py-4 transition-all duration-200 ${inputTheme}`}>
+                <div className={`focus-ring-within flex items-center gap-3 rounded-2xl border px-5 py-4 transition-all duration-200 ${inputTheme}`}>
                     {splitMode ? <Scissors size={20} className="text-blue-500 opacity-80" /> : <Pencil size={20} className="text-blue-500 opacity-80" />}
                     <input
                         value={inputValue}
@@ -218,7 +218,7 @@ export const EntityEditorWorkspace = ({
                         placeholder={splitMode ? t('localMusic.newOrExistingEntity', { kind: entityKindLabel }) : t('localMusic.searchEntity', { kind: entityKindLabel })}
                         aria-label={splitMode ? t('localMusic.newOrExistingEntity', { kind: entityKindLabel }) : t('localMusic.entityDisplayName')}
                         autoFocus
-                        className="min-w-0 flex-1 bg-transparent text-base font-semibold outline-none"
+                        className="min-w-0 flex-1 bg-transparent text-base font-semibold"
                     />
                     {splitMode && entity.kind === 'artist' && (
                         <button

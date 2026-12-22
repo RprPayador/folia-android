@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { Check, FolderOpen, Loader2, TriangleAlert } from 'lucide-react';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import type { Theme } from '../../types';
+import { useDialogA11y } from '../shared/useDialogA11y';
 import {
     closeLocalFolderAccessPrompt,
     reauthorizeFolder,
@@ -21,6 +22,7 @@ export const LocalFolderAccessPrompt: React.FC<{ theme?: Theme | null }> = ({ th
         <AnimatePresence>
             {isOpen && (
                 <motion.div
+                    data-folia-keyboard-window="true"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
@@ -40,6 +42,14 @@ const PromptPanel: React.FC<{ theme?: Theme | null }> = ({ theme }) => {
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
     const busy = rows.some(row => row.result === 'scanning');
     const allRestored = rows.every(row => row.result === 'restored');
+    const panelRef = useRef<HTMLDivElement>(null);
+
+    useDialogA11y({
+        isOpen: true,
+        panelRef,
+        onClose: closeLocalFolderAccessPrompt,
+        closeDisabled: busy,
+    });
 
     const accentColor = theme?.accentColor || (isDaylight ? '#3b82f6' : '#60a5fa');
     const bgClass = isDaylight ? 'bg-white border-zinc-200' : 'bg-[#18181b] border-zinc-800';
@@ -55,6 +65,9 @@ const PromptPanel: React.FC<{ theme?: Theme | null }> = ({ theme }) => {
 
     return (
         <motion.div
+            ref={panelRef}
+            tabIndex={-1}
+            style={{ outline: 'none' }}
             initial={{ scale: 0.95, opacity: 0, y: 20 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.95, opacity: 0, y: 10 }}

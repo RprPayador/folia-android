@@ -144,7 +144,7 @@ export const ModsSidebar: React.FC<ModsSidebarProps> = ({
     return (
         <div className="flex min-h-0 flex-col gap-2">
             <div className="flex items-center gap-1">
-                <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg bg-[var(--st-fill)] px-2.5 focus-within:shadow-[0_0_0_1px_var(--st-accent)]">
+                <label className="focus-ring-within flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg bg-[var(--st-fill)] px-2.5 focus-within:shadow-[0_0_0_1px_var(--st-accent)]">
                     <Search size={13} className="shrink-0 text-[color:var(--st-t3)]" />
                     <input
                         value={query}
@@ -152,7 +152,7 @@ export const ModsSidebar: React.FC<ModsSidebarProps> = ({
                         placeholder={t('mods.view.searchPlaceholder')}
                         aria-label={t('mods.view.searchPlaceholder')}
                         spellCheck={false}
-                        className="min-w-0 flex-1 bg-transparent text-[13px] text-[color:var(--st-t1)] outline-none placeholder:text-[color:var(--st-t3)]"
+                        className="min-w-0 flex-1 bg-transparent text-[13px] text-[color:var(--st-t1)] placeholder:text-[color:var(--st-t3)]"
                     />
                     {query ? (
                         <button type="button" onClick={() => onQueryChange('')} className="shrink-0 text-[color:var(--st-t3)] hover:text-[color:var(--st-t1)]" aria-label={t('mods.view.clearSearch')}>

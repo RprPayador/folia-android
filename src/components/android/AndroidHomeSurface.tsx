@@ -865,6 +865,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             {/* Main content column */}
             <div className="flex min-w-0 flex-1 overflow-hidden">
                 <main
+                    id="main-content"
+                    tabIndex={-1}
                     className="android-catalog relative flex min-w-0 flex-1 flex-col overflow-hidden"
                     style={{
                         paddingTop: 'var(--folia-safe-top)',

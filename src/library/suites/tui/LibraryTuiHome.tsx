@@ -228,33 +228,36 @@ const LibraryTuiHome: React.FC<LibraryHomeSurfaceProps> = (props) => {
                 </div>
             </header>
 
-            {activeSource === 'online' ? (
-                <LibraryTuiOnlineList
-                    {...common}
-                    tab={tab}
-                    online={online}
-                    list={onlineList}
-                    account={account}
-                    accountsOpen={accountsOpen}
-                    onCloseAccounts={() => setAccountsOpen(false)}
-                />
-            ) : activeSource === 'local' ? (
-                <LibraryTuiLocalList
-                    {...common}
-                    localSongs={props.localSongs}
-                    catalog={props.localLibraryCatalog}
-                    activeRow={localMusicState.activeRow}
-                    setActiveRow={row => setLocalMusicState(previous => ({ ...previous, activeRow: row }))}
-                    treesResource={homeResources.localDirectoryTrees}
-                    directoryActions={directoryActions}
-                />
-            ) : (
-                <LibraryTuiNavidromeList
-                    {...common}
-                    overview={homeResources.navidromeOverview}
-                    onOpenSettings={props.onOpenSettings ? () => props.onOpenSettings?.('help') : undefined}
-                />
-            )}
+            <main id="main-content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <h1 className="sr-only">{t('a11y.homeViewHeading', { defaultValue: 'Music Library' })}</h1>
+                {activeSource === 'online' ? (
+                    <LibraryTuiOnlineList
+                        {...common}
+                        tab={tab}
+                        online={online}
+                        list={onlineList}
+                        account={account}
+                        accountsOpen={accountsOpen}
+                        onCloseAccounts={() => setAccountsOpen(false)}
+                    />
+                ) : activeSource === 'local' ? (
+                    <LibraryTuiLocalList
+                        {...common}
+                        localSongs={props.localSongs}
+                        catalog={props.localLibraryCatalog}
+                        activeRow={localMusicState.activeRow}
+                        setActiveRow={row => setLocalMusicState(previous => ({ ...previous, activeRow: row }))}
+                        treesResource={homeResources.localDirectoryTrees}
+                        directoryActions={directoryActions}
+                    />
+                ) : (
+                    <LibraryTuiNavidromeList
+                        {...common}
+                        overview={homeResources.navidromeOverview}
+                        onOpenSettings={props.onOpenSettings ? () => props.onOpenSettings?.('help') : undefined}
+                    />
+                )}
+            </main>
 
             <footer className="shrink-0 border-t border-current/10 px-4 py-1.5 text-[11px] opacity-50" data-tui-home-hints>
                 {t('libraryTui.homeHints')}
