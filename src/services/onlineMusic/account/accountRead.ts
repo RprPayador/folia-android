@@ -368,44 +368,72 @@ export const createAccountReads = <R>(deps: AccountReadsDeps<R>) => {
             }
 
             reads.playlistsBeganAt = deps.now();
-            const collections = await playlistsOf(provider, user.id, current);
-            if (!current()) return 'unknown';
-            if (provider.library?.getCloudCollection) {
-                let cloud = store().accounts[providerId]?.collections.find(collection => collection.type === 'cloud') ?? null;
+            type SettledOptional<T> = { ok: true; value: T } | { ok: false; error: unknown };
+            const settleOptional = <T>(call: () => Promise<T>): Promise<SettledOptional<T>> => {
                 try {
-                    cloud = await provider.library.getCloudCollection(user);
+                    return Promise.resolve(call()).then(
+                        value => ({ ok: true as const, value }),
+                        error => ({ ok: false as const, error }),
+                    );
                 } catch (error) {
-                    console.warn(`[Account] ${said}: the cloud entry could not be read, the one held stays: ${messageOf(error)}`);
+                    return Promise.resolve({ ok: false as const, error });
                 }
-                if (!current()) return 'unknown';
+            };
+
+            const playlistsPromise = playlistsOf(provider, user.id, current);
+            const cloudPromise = provider.library?.getCloudCollection
+                ? settleOptional(() => provider.library!.getCloudCollection!(user))
+                : null;
+            const ranksPromise = provider.library?.getListeningRankCollections
+                ? settleOptional(() => provider.library!.getListeningRankCollections!(user))
+                : null;
+            let likedRead: R | undefined;
+            let likedPromise: Promise<SettledOptional<ProviderLikedSongIds>> | null = null;
+            if (provider.library?.getLikedSongIds) {
+                whole.likedBegun = true;
+                likedRead = deps.beginLikedRead(providerId, user.id);
+                likedPromise = settleOptional(() => provider.library!.getLikedSongIds!(user.id));
+            }
+
+            const collections = await playlistsPromise;
+            if (!current()) return 'unknown';
+            const [cloudResult, ranksResult] = await Promise.all([
+                cloudPromise ?? Promise.resolve(null),
+                ranksPromise ?? Promise.resolve(null),
+            ]);
+            if (!current()) return 'unknown';
+
+            if (cloudResult) {
+                let cloud = store().accounts[providerId]?.collections.find(collection => collection.type === 'cloud') ?? null;
+                if (cloudResult.ok) {
+                    cloud = cloudResult.value;
+                } else {
+                    console.warn(`[Account] ${said}: the cloud entry could not be read, the one held stays: ${messageOf(cloudResult.error)}`);
+                }
                 if (cloud) collections.push(cloud);
             }
-            if (provider.library?.getListeningRankCollections) {
+            if (ranksResult) {
                 let ranks = store().accounts[providerId]?.collections.filter(collection => collection.type === 'listening_rank') ?? [];
-                try {
-                    ranks = await provider.library.getListeningRankCollections(user);
-                } catch (error) {
-                    console.warn(`[Account] ${said}: the listening ranking could not be read, the entries held stay: ${messageOf(error)}`, error);
+                if (ranksResult.ok) {
+                    ranks = ranksResult.value;
+                } else {
+                    console.warn(`[Account] ${said}: the listening ranking could not be read, the entries held stay: ${messageOf(ranksResult.error)}`, ranksResult.error);
                 }
-                if (!current()) return 'unknown';
                 collections.push(...ranks);
             }
             // The playlists show before the liked songs are read: that list may take many requests.
             store().updateAccount(providerId, { status: 'authenticated', user, collections, hydration: 'ready', error: undefined });
 
             let likedSaid = 'its liked songs are not read on this platform';
-            if (provider.library?.getLikedSongIds) {
-                whole.likedBegun = true;
-                try {
-                    const likedRead = deps.beginLikedRead(providerId, user.id);
-                    const answer = await provider.library.getLikedSongIds(user.id);
-                    if (!current()) return 'unknown';
+            if (likedPromise && likedRead !== undefined) {
+                const likedResult = await likedPromise;
+                if (!current()) return 'unknown';
+                if (likedResult.ok) {
                     // What was read meets the hearts pressed meanwhile by the one rule.
-                    likedEnded(deps.applyLikedRead(likedRead, answer).alike);
-                    likedSaid = `${answer.ids.length} liked songs read${answer.whole ? '' : ', not to the end'}`;
-                } catch (error) {
-                    if (!current()) return 'unknown';
-                    console.warn(`[Account] ${said}: the liked songs could not be read, the hearts stay as they were: ${messageOf(error)}`);
+                    likedEnded(deps.applyLikedRead(likedRead, likedResult.value).alike);
+                    likedSaid = `${likedResult.value.ids.length} liked songs read${likedResult.value.whole ? '' : ', not to the end'}`;
+                } else {
+                    console.warn(`[Account] ${said}: the liked songs could not be read, the hearts stay as they were: ${messageOf(likedResult.error)}`);
                     likedSaid = 'the liked songs were not read';
                 }
             }
