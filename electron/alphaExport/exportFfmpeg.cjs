@@ -6,6 +6,7 @@ const { execFile } = require('child_process');
 const { listRuntimeSlotCandidates, pathExists, MODS_RUNTIME_DIR } = require('../ffmpeg.cjs');
 const { listSystemFfmpegCandidates } = require('./systemFfmpegLocator.cjs');
 const { parseFfmpegVersion, parseCodecList, describeExportCapabilities } = require('./ffmpegCapabilities.cjs');
+const { LEGACY_MANUAL_PATH_SETTING_KEY } = require('./approvedFfmpegPath.cjs');
 
 // electron/alphaExport/exportFfmpeg.cjs
 // Which ffmpeg the transparent video export uses, and what it can write. A file the user chose in
@@ -15,8 +16,8 @@ const { parseFfmpegVersion, parseCodecList, describeExportCapabilities } = requi
 // pipe and has an encoder with alpha is used, so an audio-only or stripped build on PATH is passed
 // over instead of failing on the first frame. The bundled transcode runtime is never a candidate.
 
-/** electron-store key of the file the user chose (registered in dev/dedicatus/storageKeys.mjs). */
-const MANUAL_PATH_STORE_KEY = 'video_export_ffmpeg_path';
+/** Legacy electron-store key retained for reference and save-settings blocking (registered in dev/dedicatus/storageKeys.mjs). */
+const MANUAL_PATH_STORE_KEY = LEGACY_MANUAL_PATH_SETTING_KEY;
 const PROBE_TIMEOUT_MS = 8000;
 
 const runFfmpeg = (execFileImpl, ffmpegPath, args) => new Promise((resolve) => {
@@ -55,11 +56,11 @@ const probeFfmpegBinary = async (ffmpegPath, { execFileImpl = execFile, exists =
 };
 
 /**
- * createExportFfmpegResolver({ store, appGetAppPath }) -> { resolve, chooseManual, clearManual, getStatus }.
+ * createExportFfmpegResolver({ approvedPathStore, appGetAppPath }) -> { resolve, chooseManual, clearManual, getStatus }.
  * The status is cached; `resolve({ refresh: true })` searches again. The other options exist for tests.
  */
 const createExportFfmpegResolver = ({
-    store,
+    approvedPathStore = null,
     appGetAppPath,
     platform = process.platform,
     env = process.env,
@@ -76,8 +77,14 @@ const createExportFfmpegResolver = ({
     let latest = 0;
 
     const readManualPath = () => {
-        const value = store?.get?.(MANUAL_PATH_STORE_KEY);
-        return typeof value === 'string' && value.trim() ? value.trim() : null;
+        if (!approvedPathStore?.get) return null;
+        try {
+            const value = approvedPathStore.get();
+            return typeof value === 'string' && value.trim() ? value.trim() : null;
+        } catch (error) {
+            logger.warn?.('[VideoExportFfmpeg] ignoring unreadable approved ffmpeg path store', error);
+            return null;
+        }
     };
 
     const listAutoCandidates = () => {
@@ -169,12 +176,12 @@ const createExportFfmpegResolver = ({
         if (!result.ok) {
             return { ok: false, problem: result.problem, version: result.version, status: await resolve() };
         }
-        store.set(MANUAL_PATH_STORE_KEY, filePath);
+        approvedPathStore?.set?.(filePath);
         return { ok: true, problem: null, version: result.version, status: await resolve({ refresh: true }) };
     };
 
     const clearManual = async () => {
-        store.delete(MANUAL_PATH_STORE_KEY);
+        approvedPathStore?.set?.(null);
         return resolve({ refresh: true });
     };
 

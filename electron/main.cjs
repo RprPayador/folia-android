@@ -82,7 +82,13 @@ const { createDisplaySleepBlocker } = require('./displaySleepBlocker.cjs');
 const { createVideoExportFileWriter } = require('./videoExportFileWriter.cjs');
 const { finalizeVideoExportFile } = require('./videoExportMp4.cjs');
 const { createExportFfmpegResolver } = require('./alphaExport/exportFfmpeg.cjs');
+const { createApprovedFfmpegPathStore, isReservedExportFfmpegSettingKey } = require('./alphaExport/approvedFfmpegPath.cjs');
 const { registerAlphaExportIpc } = require('./alphaExport/alphaExportIpc.cjs');
+const {
+  buildObsBrowserSourceHealth: formatObsBrowserSourceHealth,
+  resolveObsCorsHeaders,
+  timingSafeTokenEquals,
+} = require('./obsBrowserSourceSecurity.cjs');
 const { createLyricApi } = require('./lyricApi.cjs');
 const { createLocalCoverAssetStore, getLocalCoverAssetDirectory } = require('./localCoverAssets.cjs');
 const {
@@ -2604,7 +2610,8 @@ const backgroundThrottling = createBackgroundThrottling({
 const videoExportFileWriter = createVideoExportFileWriter({ finalizeFile: finalizeVideoExportFile });
 // The ffmpeg of the transparent export (the user's choice in Settings, else a checked search), shared by
 // the host's own export and the mods' api.render.exportVideo.
-const exportFfmpegResolver = createExportFfmpegResolver({ store, appGetAppPath: () => app.getAppPath() });
+const exportApprovedFfmpegPath = createApprovedFfmpegPathStore({ getUserDataPath: () => app.getPath('userData') });
+const exportFfmpegResolver = createExportFfmpegResolver({ approvedPathStore: exportApprovedFfmpegPath, appGetAppPath: () => app.getAppPath() });
 let autoUpdater = null;
 // The updater's own check of GitHub is running: its failure is handled where it was started (the
 // mirrors get asked), so the updater's 'error' event leaves the state alone meanwhile.
@@ -2867,6 +2874,14 @@ function buildObsBrowserSourceStatus() {
     url: token ? buildObsBrowserSourceUrl() : null,
     clientCount: obsBrowserSourceClients.size,
   };
+}
+
+function buildObsBrowserSourceHealth() {
+  return formatObsBrowserSourceHealth({
+    enabled: isObsBrowserSourceEnabled(),
+    port: getConfiguredObsBrowserSourcePort(),
+    clientCount: obsBrowserSourceClients.size,
+  });
 }
 
 function broadcastObsBrowserSourceStatus() {
@@ -3836,17 +3851,29 @@ function isAmllDbHost(hostname) {
   return hostname === 'api.amll.dev';
 }
 
-async function proxyLyricRequest(targetUrlStr, init = {}) {
-  const targetUrl = new URL(targetUrlStr);
-  const hostname = targetUrl.hostname;
-  const isAmllDbRequest = isAmllDbHost(hostname);
+function isValidDesktopLyricProxyUrl(targetUrl) {
+  if (targetUrl.protocol !== 'https:' && targetUrl.protocol !== 'http:') {
+    return false;
+  }
+  if (targetUrl.username || targetUrl.password || targetUrl.port) {
+    return false;
+  }
+  return isAllowedLyricProxyHost(targetUrl.hostname.toLowerCase());
+}
 
-  if (!isAllowedLyricProxyHost(hostname)) {
-    throw new Error(`Forbidden lyric proxy host: ${hostname}`);
+async function proxyLyricRequest(targetUrlStr, init = {}) {
+  let targetUrl = new URL(targetUrlStr);
+  const isAmllDbRequest = isAmllDbHost(targetUrl.hostname);
+
+  if (!isValidDesktopLyricProxyUrl(targetUrl)) {
+    throw new Error(`Forbidden lyric proxy host: ${targetUrl.hostname}`);
   }
 
+  let currentMethod = typeof init?.method === 'string' ? init.method : 'GET';
+  let currentBody = init?.body;
+
   if (isAmllDbRequest) {
-    console.log(`[AMLL Proxy] ${typeof init?.method === 'string' ? init.method : 'GET'} ${targetUrl.toString()}`);
+    console.log(`[AMLL Proxy] ${currentMethod} ${targetUrl.toString()}`);
   }
 
   const headers = new Headers(init?.headers || {});
@@ -3856,12 +3883,38 @@ async function proxyLyricRequest(targetUrlStr, init = {}) {
   headers.delete('origin');
   headers.delete('referer');
 
-  const response = await fetch(targetUrl.toString(), {
-    method: typeof init?.method === 'string' ? init.method : 'GET',
-    headers,
-    body: init?.body,
-    ...(isAmllDbRequest ? { signal: AbortSignal.timeout(AMLL_API_TIMEOUT_MS) } : {}),
-  });
+  let response = null;
+  for (let hop = 0; hop <= 5; hop++) {
+    if (!isValidDesktopLyricProxyUrl(targetUrl)) {
+      throw new Error(`Forbidden lyric proxy redirect host: ${targetUrl.hostname}`);
+    }
+    response = await fetch(targetUrl.toString(), {
+      method: currentMethod,
+      headers,
+      body: currentBody,
+      credentials: 'omit',
+      redirect: 'manual',
+      ...(isAmllDbRequest ? { signal: AbortSignal.timeout(AMLL_API_TIMEOUT_MS) } : {}),
+    });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel();
+      const location = response.headers.get('location');
+      if (!location) {
+        throw new Error('Invalid redirect response from lyric proxy upstream');
+      }
+      targetUrl = new URL(location, targetUrl);
+      if (response.status === 303 || ((response.status === 301 || response.status === 302) && !['GET', 'HEAD'].includes(currentMethod.toUpperCase()))) {
+        currentMethod = 'GET';
+        currentBody = undefined;
+      }
+      continue;
+    }
+    break;
+  }
+
+  if (!response || [301, 302, 303, 307, 308].includes(response.status)) {
+    throw new Error('Too many redirects from lyric proxy upstream');
+  }
 
   if (isAmllDbRequest) {
     console.log(`[AMLL Proxy] Response ${response.status} ${targetUrl.toString()}`);
@@ -5034,20 +5087,20 @@ function getStaticContentType(filePath) {
   return 'application/octet-stream';
 }
 
-function sendObsJson(res, statusCode, payload) {
+function sendObsJson(res, statusCode, payload, corsHeaders = {}) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
+    ...corsHeaders,
   });
   res.end(JSON.stringify(payload));
 }
 
-function sendObsText(res, statusCode, text, contentType = 'text/plain; charset=utf-8') {
+function sendObsText(res, statusCode, text, contentType = 'text/plain; charset=utf-8', corsHeaders = {}) {
   res.writeHead(statusCode, {
     'Content-Type': contentType,
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
+    ...corsHeaders,
   });
   res.end(text);
 }
@@ -5057,7 +5110,7 @@ function matchesObsBrowserSourceToken(requestUrl) {
   if (!expectedToken) {
     return false;
   }
-  return requestUrl.searchParams.get('token') === expectedToken;
+  return timingSafeTokenEquals(requestUrl.searchParams.get('token'), expectedToken);
 }
 
 function sendObsEvent(res, eventName, payload) {
@@ -5119,22 +5172,28 @@ async function serveObsStaticFile(req, res, pathname) {
 }
 
 async function handleObsBrowserSourceHttpRequest(req, res) {
-  const requestUrl = new URL(req.url || '/', `http://127.0.0.1:${getConfiguredObsBrowserSourcePort()}`);
+  const configuredPort = getConfiguredObsBrowserSourcePort();
+  const requestUrl = new URL(req.url || '/', `http://127.0.0.1:${configuredPort}`);
   const pathname = requestUrl.pathname;
+  const corsHeaders = resolveObsCorsHeaders(req.headers.origin, {
+    port: configuredPort,
+    isDevRuntime: isElectronDevRuntime(),
+    devServerOrigin: getDevServerOrigin(),
+  });
 
   if (pathname === '/obs/health' && req.method === 'GET') {
-    sendObsJson(res, 200, buildObsBrowserSourceStatus());
+    sendObsJson(res, 200, buildObsBrowserSourceHealth(), corsHeaders);
     return;
   }
 
   if (!isObsBrowserSourceEnabled()) {
-    sendObsJson(res, 503, { error: 'OBS browser source is disabled.' });
+    sendObsJson(res, 503, { error: 'OBS browser source is disabled.' }, corsHeaders);
     return;
   }
 
   if (pathname === '/obs/events' && req.method === 'GET') {
     if (!matchesObsBrowserSourceToken(requestUrl)) {
-      sendObsJson(res, 401, { error: 'Unauthorized.' });
+      sendObsJson(res, 401, { error: 'Unauthorized.' }, corsHeaders);
       return;
     }
 
@@ -5143,7 +5202,7 @@ async function handleObsBrowserSourceHttpRequest(req, res) {
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
-      'Access-Control-Allow-Origin': '*',
+      ...corsHeaders,
     });
     res.write(': connected\n\n');
     obsBrowserSourceClients.add(res);
@@ -5159,7 +5218,7 @@ async function handleObsBrowserSourceHttpRequest(req, res) {
 
   if (pathname === '/obs' && req.method === 'GET') {
     if (!matchesObsBrowserSourceToken(requestUrl)) {
-      sendObsJson(res, 401, { error: 'Unauthorized.' });
+      sendObsJson(res, 401, { error: 'Unauthorized.' }, corsHeaders);
       return;
     }
 
@@ -6834,7 +6893,13 @@ ipcMain.handle('save-settings', firstParty('save-settings', (event, key, value) 
   // reads it any more, and the renderer has no business writing it.
   // The community mods switch lets third-party code run: only the mod system writes it, after the user confirmed
   // in a native dialog (folia-mods:set-community). A page in the window (a mod among them) cannot set it here.
-  if (key === 'DISCORD_RICH_PRESENCE_APPLICATION_ID' || key === COMMUNITY_MODS_SETTING_KEY || isReservedAiCredentialKey(key) || isReservedHifiSettingKey(key)) {
+  if (
+    key === 'DISCORD_RICH_PRESENCE_APPLICATION_ID' ||
+    key === COMMUNITY_MODS_SETTING_KEY ||
+    key === LEGACY_MODELS_DIRECTORY_SETTING_KEY ||
+    key === CACHE_DIRECTORY_SETTING_KEY ||
+    isReservedAiCredentialKey(key) ||
+    isReservedExportFfmpegSettingKey(key) || isReservedHifiSettingKey(key)) {
     return getPublicSettings();
   }
   if (isAiCredentialKey(key)) {
