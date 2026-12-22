@@ -33,8 +33,11 @@ import top.izuna.foliamajor.android.source.SourceExternalAppRegistry
 import top.izuna.foliamajor.android.source.SourceProxyRequest
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.io.File
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -54,6 +57,32 @@ class FoliaAndroidPlugin : Plugin() {
         var activeInstance: FoliaAndroidPlugin? = null
 
         private val mediaActionSeq = AtomicLong(0L)
+
+        private val CHROMIUM_WEBVIEW_CACHE_DIRS = setOf(
+            "webview",
+            "org.chromium.android_webview",
+            "cache",
+            "code cache",
+            "gpucache",
+            "grshadercache",
+            "graphitedawncache",
+            "shadercache",
+        )
+
+        internal fun isChromiumWebViewCacheDirectory(entry: File): Boolean {
+            if (!entry.isDirectory) return false
+            val normalized = entry.name.trim().lowercase(Locale.US)
+            return normalized in CHROMIUM_WEBVIEW_CACHE_DIRS || normalized.startsWith("org.chromium.")
+        }
+
+        internal fun clearAppOwnedCacheDirectory(cacheDir: File?) {
+            if (cacheDir == null || !cacheDir.exists()) return
+            cacheDir.listFiles()?.forEach { child ->
+                if (!isChromiumWebViewCacheDirectory(child)) {
+                    child.deleteRecursively()
+                }
+            }
+        }
 
         internal fun nextMediaActionSeq(): Long = mediaActionSeq.incrementAndGet()
 
@@ -136,6 +165,7 @@ class FoliaAndroidPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        SourceWebViewLoginDialog.dismissForHost(bridge?.activity)
         cancelOAuthResumeTimeout()
         synchronized(oauthLock) {
             pendingSoundCloudOAuthCall = null
@@ -586,9 +616,25 @@ class FoliaAndroidPlugin : Plugin() {
     fun clearNativeCache(call: PluginCall) {
         aiExecutor.execute {
             try {
-                context.cacheDir?.listFiles()?.forEach { child ->
-                    child.deleteRecursively()
+                val act = bridge?.activity
+                if (act != null && !act.isFinishing && !act.isDestroyed && bridge?.webView != null) {
+                    val latch = CountDownLatch(1)
+                    act.runOnUiThread {
+                        try {
+                            bridge?.webView?.clearCache(true)
+                        } catch (_: Exception) {
+                            // Best-effort WebView disk and memory cache clear.
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                    try {
+                        latch.await(1_500L, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
                 }
+                clearAppOwnedCacheDirectory(context.cacheDir)
                 call.resolve(buildStorageInfoPayload())
             } catch (err: Exception) {
                 call.reject("Failed to clear Android cache directory", err)
@@ -744,7 +790,7 @@ class FoliaAndroidPlugin : Plugin() {
             SourceWebViewLoginDialog.isVerificationUrlForSource(sourceId, it, sourceHttpProxy.registry)
         }
         val act = activity
-        if (act == null || act.isFinishing) {
+        if (act == null || act.isFinishing || act.isDestroyed) {
             call.reject("Android activity is not available for WebView login")
             return
         }
@@ -757,6 +803,11 @@ class FoliaAndroidPlugin : Plugin() {
             return
         }
         act.runOnUiThread {
+            if (act.isFinishing || act.isDestroyed) {
+                call.reject("Android activity is not available for WebView login")
+                return@runOnUiThread
+            }
+            SourceWebViewLoginDialog.dismissActive()
             val loginDialog = SourceWebViewLoginDialog(
                 activity = act,
                 policy = policy,
@@ -878,13 +929,17 @@ class FoliaAndroidPlugin : Plugin() {
     /** Routes a verification link shared to Folia via Android ACTION_SEND into the active or fresh login dialog. */
     fun handleIncomingVerificationLink(link: DetectedVerificationLink) {
         val act = activity
-        if (act == null || act.isFinishing) return
+        if (act == null || act.isFinishing || act.isDestroyed) return
         val policy = sourceHttpProxy.registry.get(link.sourceId) ?: return
         act.runOnUiThread {
+            if (act.isFinishing || act.isDestroyed) return@runOnUiThread
             val current = SourceWebViewLoginDialog.activeDialog
-            if (current != null && current.sourceId == link.sourceId) {
+            if (current != null && current.isAttachedTo(act) && current.isHostAlive() && current.sourceId == link.sourceId) {
                 current.loadVerificationUrl(link.url)
                 return@runOnUiThread
+            }
+            if (current != null) {
+                current.dismiss()
             }
             val loginDialog = SourceWebViewLoginDialog(
                 activity = act,
