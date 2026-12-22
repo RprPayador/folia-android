@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { Theme } from '../../../../types';
 import { useFoliaHexViewport } from '../shared/useFoliaHexViewport';
 import { SidePanelList, CollectionListItem } from '../../../../components/shared/SidePanelList';
+import { IconButton } from '../../../../components/shared/IconButton';
+import { InteractiveSurface } from '../../../../components/shared/InteractiveSurface';
 import { GridListSearchButton } from '../../../../components/shared/GridListSearchButton';
 import { useGridCommandFilter } from '../../../../hooks/useGridCommandFilter';
 import GridMapBatchPanel from './GridMapBatchPanel';
@@ -117,7 +119,10 @@ const MapCard = React.memo<{
         const displayName = resolveGridMapCardTitle(item);
 
         return (
-            <div
+            <InteractiveSurface
+                aria-label={displayName}
+                aria-pressed={isBatchMode ? isBatchSelected : undefined}
+                disabled={isPlaylistSelectionDisabled}
                 className={`rounded-xl p-3 flex flex-col items-center border backdrop-blur-md transition-all duration-300 shadow-lg theme-polaroid-card ${
                     isPlaylistSelectionDisabled ? 'cursor-default' : 'cursor-pointer hover:shadow-2xl'
                 } ${isBatchMode && !isBatchSelected ? 'opacity-35 grayscale' : ''}`}
@@ -173,8 +178,9 @@ const MapCard = React.memo<{
                         </div>
                     )}
                     {isPlaylistEditMode && isHideableDirectoryItem(item) && onTogglePlaylistHidden && (
-                        <button
-                            type="button"
+                        <IconButton
+                            aria-label={t(isHidden ? 'home.showPlaylist' : 'home.hidePlaylist')}
+                            mirrorTitle
                             onClick={(event) => {
                                 event.stopPropagation();
                                 onTogglePlaylistHidden();
@@ -182,10 +188,9 @@ const MapCard = React.memo<{
                             className={`absolute right-2 top-2 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 shadow-lg backdrop-blur-md transition-transform hover:scale-105 active:scale-95 ${
                                 isHidden ? 'bg-red-500/80 text-white' : 'bg-black/45 text-white'
                             }`}
-                            title={t(isHidden ? 'home.showPlaylist' : 'home.hidePlaylist')}
                         >
-                            {isHidden ? <EyeOff size={17} /> : <Eye size={17} />}
-                        </button>
+                            {isHidden ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
+                        </IconButton>
                     )}
                     {isBatchMode && (
                         <span className={`absolute left-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-full border shadow-lg backdrop-blur-md ${
@@ -222,7 +227,7 @@ const MapCard = React.memo<{
                         )}
                     </div>
                 </div>
-            </div>
+            </InteractiveSurface>
         );
     },
     (prev, next) => {
@@ -993,16 +998,17 @@ export const GridMap: React.FC<GridMapProps> = ({
         >
             {/* Top Floating Glass Header */}
             <div className="absolute top-0 left-0 right-0 flex items-center justify-between px-6 py-5 z-[70] bg-gradient-to-b from-black/10 to-transparent">
-                <button
+                <IconButton
                     onClick={onBack}
+                    aria-label={t('ui.back')}
                     className={`relative ${lowerBackButton ? 'top-7' : ''} w-10 h-10 rounded-full flex items-center justify-center transition-all pointer-events-auto shadow-lg hover:scale-105 active:scale-95`}
                     style={{
                         backgroundColor: isDaylight ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.08)',
                         backdropFilter: 'blur(8px)',
                     }}
                 >
-                    <ChevronLeft size={20} />
-                </button>
+                    <ChevronLeft size={20} aria-hidden="true" />
+                </IconButton>
 
                 <button
                     type="button"

@@ -144,22 +144,29 @@ export const PolaroidCardArtists: React.FC<{
                         || canResolveSongCatalogRef(item.rawTrack as UnifiedSong, 'artist', artist)
                     )
                 );
+                if (!canOpenArtist || artistTargetId === undefined) {
+                    return (
+                        <span
+                            key={`${artist.id}-${idx}-${artist.name}`}
+                            className="text-current font-semibold"
+                        >
+                            {artist.name}{idx < artists.length - 1 ? ',' : ''}
+                        </span>
+                    );
+                }
                 return (
-                    <span
-                        key={`${artist.id ?? 'artist'}-${idx}-${artist.name}`}
+                    <button
+                        key={`${artist.id}-${idx}-${artist.name}`}
+                        type="button"
                         onClick={(e) => {
                             e.stopPropagation();
-                            if (canOpenArtist && artistTargetId !== undefined) {
-                                onBeforeNestedNavigate?.();
-                                onSelectArtist(artistTargetId, artist, item.rawTrack);
-                            }
+                            onBeforeNestedNavigate?.();
+                            onSelectArtist(artistTargetId, artist, item.rawTrack);
                         }}
-                        className={canOpenArtist
-                            ? 'hover:underline hover:opacity-100 cursor-pointer text-current font-semibold'
-                            : 'text-current font-semibold'}
+                        className="relative z-10 inline border-0 bg-transparent p-0 text-left font-inherit text-inherit hover:underline hover:opacity-100 cursor-pointer text-current font-semibold focus-visible:outline-none focus-visible:underline"
                     >
                         {artist.name}{idx < artists.length - 1 ? ',' : ''}
-                    </span>
+                    </button>
                 );
             })}
         </span>

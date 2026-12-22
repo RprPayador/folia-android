@@ -5,6 +5,7 @@ import type { LocalSong } from '../../types';
 import type { LocalLibraryAssignment } from '../../types/localLibrary';
 import { FolderAutoMatchEditor } from '../local-library-entity/FolderAutoMatchEditor';
 import { LocalSongMetadataMatchDialog } from './LocalSongMetadataMatchDialog';
+import { IconButton } from '../shared/IconButton';
 
 // src/components/modal/LocalFolderSongInfoPanel.tsx
 // Hosts explicit folder-scoped automatic and per-song online matching workflows.
@@ -33,7 +34,7 @@ export const LocalFolderSongInfoPanel = ({ folderName, songs, assignments, isDay
                         <h2 className="mt-1 truncate text-xl font-bold">{folderName}</h2>
                         <p className="mt-1 text-xs opacity-50">{t('localMusic.folderSongInfoHint', { count: songs.length })}</p>
                     </div>
-                    <button type="button" onClick={onClose} className="rounded-full p-2.5 hover:bg-current/10"><X size={21} /></button>
+                    <IconButton aria-label={t('ui.close')} onClick={onClose} className="rounded-full p-2.5 hover:bg-current/10"><X size={21} aria-hidden="true" /></IconButton>
                 </header>
                 <main className="min-h-0 flex-1 overflow-y-auto p-6 custom-scrollbar">
                     <FolderAutoMatchEditor

@@ -78,8 +78,19 @@ const UrlBackgroundSettingsCard: React.FC<UrlBackgroundSettingsCardProps> = ({
         <Row
             below={(
                 <div className="flex flex-col gap-2 [&>input]:w-full">
-                    <TextField type="url" value={draftUrl} onChange={setDraftUrl} placeholder="https://example.com" />
-                    <TextField value={draftNote} onChange={setDraftNote} placeholder={t('options.urlBackgroundNotePlaceholder')} />
+                    <TextField
+                        type="url"
+                        value={draftUrl}
+                        onChange={setDraftUrl}
+                        placeholder="https://example.com"
+                        ariaLabel={t('options.urlBackgroundUrlLabel')}
+                    />
+                    <TextField
+                        value={draftNote}
+                        onChange={setDraftNote}
+                        placeholder={t('options.urlBackgroundNotePlaceholder')}
+                        ariaLabel={t('options.urlBackgroundNotePlaceholder')}
+                    />
                     <div className="flex justify-end gap-2">
                         <Button onClick={resetDraft}>{t('ui.cancel')}</Button>
                         <Button variant="primary" onClick={onSave} disabled={!draftUrl.trim()}>{t('options.save')}</Button>

@@ -4,6 +4,7 @@ import { Loader2, Disc, Map as MapIcon, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getSizedCoverUrl } from '../utils/coverUrl';
 import { hasBlockingWindow } from '../utils/keyboardTargets';
+import { IconButton } from './shared/IconButton';
 
 // Convert HTTP to HTTPS only for Netease CDN URLs
 const toSafeUrl = (url?: string): string | undefined => {
@@ -46,8 +47,12 @@ const CarouselItem: React.FC<{
     }, [blurTarget, blurMotion]);
 
     return (
-        <motion.div
-            className="absolute cursor-pointer"
+        <motion.button
+            type="button"
+            tabIndex={isActive ? 0 : -1}
+            aria-label={item.name}
+            aria-current={isActive ? 'true' : undefined}
+            className="absolute cursor-pointer border-0 bg-transparent p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 rounded-2xl"
             initial={false}
             animate={{
                 x: xOffset,
@@ -78,7 +83,7 @@ const CarouselItem: React.FC<{
                 )}
                 <div className="absolute inset-0 bg-gradient-to-tr from-white/10 to-transparent opacity-0 hover:opacity-100 transition-opacity" />
             </div>
-        </motion.div>
+        </motion.button>
     );
 };
 
@@ -246,12 +251,19 @@ const Carousel3D: React.FC<Carousel3DProps> = ({
                 } else if (e.key === 'ArrowRight') {
                     setFocusedIndex(prev => prev < items.length - 1 ? prev + 1 : prev);
                 }
+            } else if ((e.key === 'Enter' || e.key === ' ') && !showMap) {
+                if (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement) return;
+                const active = items[focusedIndex];
+                if (active) {
+                    e.preventDefault();
+                    onSelect(active);
+                }
             }
         };
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [items.length]);
+    }, [focusedIndex, items, onSelect, showMap]);
 
     const isDesktopWidth = containerSize.width >= 768;
     const isNarrowLayout = containerSize.width > 0 && containerSize.width < 768;
@@ -406,19 +418,22 @@ const Carousel3D: React.FC<Carousel3DProps> = ({
                     >
                         <div className="flex justify-between items-center mb-6">
                             <h3 className={`text-xl font-bold ${isDaylight ? 'text-black/90' : 'text-white/90'}`}>{t('home.allAlbums') || 'All Albums'}</h3>
-                            <button
+                            <IconButton
+                                aria-label={t('ui.close')}
                                 onClick={() => setShowMap(false)}
                                 className={`p-2 rounded-full transition-colors ${isDaylight ? 'bg-black/10 hover:bg-black/20' : 'bg-white/10 hover:bg-white/20'}`}
                             >
-                                <X className={isDaylight ? 'text-black' : 'text-white'} size={24} />
-                            </button>
+                                <X className={isDaylight ? 'text-black' : 'text-white'} size={24} aria-hidden="true" />
+                            </IconButton>
                         </div>
 
                         <div className="flex-1 overflow-y-auto custom-scrollbar p-4">
                             <div className="flex flex-wrap gap-6 justify-center content-start pb-12">
                                 {items.map((item, index) => (
-                                    <div
+                                    <button
                                         key={item.id}
+                                        type="button"
+                                        aria-current={focusedIndex === index ? 'true' : undefined}
                                         onClick={() => {
                                             if (focusedIndex === index) {
                                                 onSelect(item);
@@ -427,7 +442,7 @@ const Carousel3D: React.FC<Carousel3DProps> = ({
                                             }
                                             setShowMap(false);
                                         }}
-                                        className="group cursor-pointer flex flex-col items-center gap-3 w-28 md:w-32 transition-transform duration-300 hover:scale-105"
+                                        className="group cursor-pointer flex flex-col items-center gap-3 w-28 md:w-32 border-0 bg-transparent p-0 text-center transition-transform duration-300 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/70 rounded-xl"
                                     >
                                         <div className={`relative w-28 h-28 md:w-32 md:h-32 rounded-xl overflow-hidden shadow-2xl transition-all duration-300 ${focusedIndex === index
                                             ? isDaylight ? 'ring-4 ring-black/80 scale-105' : 'ring-4 ring-white/80 scale-105'
@@ -454,7 +469,7 @@ const Carousel3D: React.FC<Carousel3DProps> = ({
                                                 {item.name}
                                             </div>
                                         </div>
-                                    </div>
+                                    </button>
                                 ))}
                             </div>
                         </div>

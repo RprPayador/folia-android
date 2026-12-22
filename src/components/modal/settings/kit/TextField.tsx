@@ -46,15 +46,22 @@ type TextFieldProps = {
     type?: 'password' | 'url';
     placeholder?: string;
     disabled?: boolean;
+    ariaLabel?: string;
+    id?: string;
 };
 
-export const TextField: React.FC<TextFieldProps> = ({ value, onChange, onCommit, type, placeholder, disabled }) => {
+export const TextField: React.FC<TextFieldProps> = ({ value, onChange, onCommit, type, placeholder, disabled, ariaLabel, id }) => {
     const commit = useFieldCommit(value, onCommit);
+    const rowAria = useRowAria();
+    const ariaProps = ariaLabel
+        ? { 'aria-label': ariaLabel, 'aria-describedby': rowAria['aria-describedby'] }
+        : rowAria;
 
     return (
         <input
+            id={id}
             type={type ?? 'text'}
-            {...useRowAria()}
+            {...ariaProps}
             value={value}
             placeholder={placeholder}
             disabled={disabled}

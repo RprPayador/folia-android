@@ -48,7 +48,7 @@ interface PendoloRotatingLineProps {
     fontFamily: string;
     fontWeight: number;
     canSeek: boolean;
-    onClick: React.MouseEventHandler<HTMLDivElement>;
+    onClick: React.MouseEventHandler<HTMLElement>;
     children: React.ReactNode;
 }
 
@@ -107,25 +107,39 @@ const PendoloRotatingLine: React.FC<PendoloRotatingLineProps> = ({
     const x = useTransform(lensInputs ?? [wheelRotationDeg], (values: number[]) => (lensInputs ? resolveLens(values).x : 0));
     const y = useTransform(lensInputs ?? [wheelRotationDeg], (values: number[]) => (lensInputs ? resolveLens(values).y : 0));
 
+    const motionStyle = {
+        ...(mirrored ? { right: railWidth - left } : { left }),
+        top,
+        // 立起来时绕锚点那条线转（盒子顶边就是锚点所在的高度），句子才正对刻度针，不往一侧偏半行字高
+        transformOrigin: `${mirrored ? 'right' : 'left'} ${standUp ? 'top' : 'center'}`,
+        x,
+        y,
+        // 先绕 X 轴立起来（字的上方朝离开表盘、略向后仰到正对相机），再在平面内转向相机
+        ...(standUp ? { rotate: standUp.rotationDeg, rotateX: standUp.tiltDeg } : null),
+        // 总是写这一项：从轮心视角切回平放时 motion 不会清掉去掉的样式键，留着 none 就点不到了
+        pointerEvents: standUp ? standPointerEvents : ('auto' as const),
+        opacity,
+        fontFamily,
+        fontWeight,
+    };
+
+    if (canSeek) {
+        return (
+            <motion.button
+                type="button"
+                className="absolute pointer-events-auto cursor-pointer border-0 bg-transparent p-0 text-left focus-visible:outline-none focus-visible:underline"
+                style={motionStyle}
+                onClick={onClick}
+            >
+                {children}
+            </motion.button>
+        );
+    }
+
     return (
         <motion.div
-            className={`absolute pointer-events-auto ${canSeek ? 'cursor-pointer' : ''}`}
-            style={{
-                ...(mirrored ? { right: railWidth - left } : { left }),
-                top,
-                // 立起来时绕锚点那条线转（盒子顶边就是锚点所在的高度），句子才正对刻度针，不往一侧偏半行字高
-                transformOrigin: `${mirrored ? 'right' : 'left'} ${standUp ? 'top' : 'center'}`,
-                x,
-                y,
-                // 先绕 X 轴立起来（字的上方朝离开表盘、略向后仰到正对相机），再在平面内转向相机
-                ...(standUp ? { rotate: standUp.rotationDeg, rotateX: standUp.tiltDeg } : null),
-                // 总是写这一项：从轮心视角切回平放时 motion 不会清掉去掉的样式键，留着 none 就点不到了
-                pointerEvents: standUp ? standPointerEvents : 'auto',
-                opacity,
-                fontFamily,
-                fontWeight,
-            }}
-            onClick={onClick}
+            className="absolute pointer-events-auto"
+            style={motionStyle}
         >
             {children}
         </motion.div>

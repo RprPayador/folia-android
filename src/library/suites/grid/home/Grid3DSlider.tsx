@@ -819,10 +819,12 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
                             const summaryText = getGrid3DSliderSummaryText(item);
 
                             return (
-                                <div
+                                <button
                                     key={item.id}
+                                    type="button"
+                                    aria-current={isFocused ? 'true' : undefined}
                                     data-grid3d-index={index}
-                                    className="shrink-0 cursor-pointer pointer-events-auto select-none"
+                                    className="shrink-0 cursor-pointer pointer-events-auto select-none border-0 bg-transparent p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/60 rounded-2xl"
                                     style={{ marginRight: index < items.length - 1 ? cardGap : 0 }}
                                     onClick={() => {
                                         if (!isInteractive || dragDistanceRef.current >= 8) return;
@@ -832,7 +834,7 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
                                             scrollToIndex(index);
                                         }
                                     }}
-                                	>
+                                >
                                     {grid3dCardStyle === 'image' ? (
                                         <div
                                             className={`aspect-square rounded-2xl overflow-hidden shadow-2xl relative border border-white/10 ${
@@ -883,7 +885,7 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
                                             </div>
                                         </div>
                                     )}
-                                </div>
+                                </button>
                             );
                         })}
                         {trailingSpacerWidth > 0 && (

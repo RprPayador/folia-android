@@ -17,6 +17,7 @@ import {
 import { DurationMatchBadge } from './DurationMatchBadge';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { useConfirmDialog } from '../shared/useConfirmDialog';
+import { IconButton } from '../shared/IconButton';
 import { useCrossSourceParticipants } from '../../hooks/useCrossSourceParticipants';
 import { omni } from '../../services/onlineMusic/omni';
 
@@ -176,7 +177,7 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
                             )}
                         </div>
                     </div>
-                    <button type="button" onClick={onClose} className="rounded-full p-2 hover:bg-current/10"><X size={19} /></button>
+                    <IconButton aria-label={t('ui.close')} onClick={onClose} className="rounded-full p-2 hover:bg-current/10"><X size={19} aria-hidden="true" /></IconButton>
                 </header>
                 <div className="flex min-h-0 flex-1 flex-col gap-4 p-5">
                     <div className="flex gap-2">
@@ -188,7 +189,8 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
                     </div>
                     <form onSubmit={event => { event.preventDefault(); void search(); }} className="flex gap-2">
                         <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-current/10 px-3">
-                            <Search size={15} className="opacity-45" />
+                            <span className="sr-only">{t('localMusic.searchMetadataLabel')}</span>
+                            <Search size={15} className="opacity-45" aria-hidden="true" />
                             <input value={query} onChange={event => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent py-3 text-sm outline-none" />
                         </label>
                         <button type="submit" disabled={searching || !query.trim()} className="rounded-xl bg-blue-500 px-4 text-sm font-bold text-white disabled:opacity-40">

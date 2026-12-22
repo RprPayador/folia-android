@@ -107,25 +107,27 @@ const SongCredits: React.FC<SongCreditsProps> = ({
                         return (
                             <React.Fragment key={`${a.entityId || a.id}-${i}`}>
                                 {i > 0 && <span className="mx-1.5 text-[color:var(--st-t3)]">/</span>}
-                                <span
-                                    className={canOpenArtist ? LINK_CLASS : undefined}
-                                    onClick={() => {
-                                        if (!canOpenArtist) {
-                                            return;
-                                        }
-                                        if (isLocalSong) {
-                                            onOpenCurrentLocalArtist(a.entityId);
-                                            return;
-                                        }
-                                        if (isNavidromeSong) {
-                                            onOpenCurrentNavidromeArtist();
-                                            return;
-                                        }
-                                        if (currentSong) onSelectArtist(currentSong, a);
-                                    }}
-                                >
-                                    {a.name}
-                                </span>
+                                {canOpenArtist ? (
+                                    <button
+                                        type="button"
+                                        className={`inline border-0 bg-transparent p-0 text-left font-inherit text-inherit focus-visible:outline-none focus-visible:underline ${LINK_CLASS}`}
+                                        onClick={() => {
+                                            if (isLocalSong) {
+                                                onOpenCurrentLocalArtist(a.entityId);
+                                                return;
+                                            }
+                                            if (isNavidromeSong) {
+                                                onOpenCurrentNavidromeArtist();
+                                                return;
+                                            }
+                                            if (currentSong) onSelectArtist(currentSong, a);
+                                        }}
+                                    >
+                                        {a.name}
+                                    </button>
+                                ) : (
+                                    <span>{a.name}</span>
+                                )}
                             </React.Fragment>
                         );
                     })}
@@ -133,26 +135,28 @@ const SongCredits: React.FC<SongCreditsProps> = ({
             )}
             {displayAlbumName && (
                 <p className="truncate text-xs leading-[18px] text-[color:var(--st-t3)]">
-                    <span
-                        className={canOpenAlbum ? LINK_CLASS : undefined}
-                        onClick={() => {
-                            if (!canOpenAlbum) {
-                                return;
-                            }
-                            if (isLocalSong) {
-                                onOpenCurrentLocalAlbum();
-                                return;
-                            }
-                            if (isNavidromeSong) {
-                                onOpenCurrentNavidromeAlbum();
-                                return;
-                            }
-                            const album = currentSong?.album;
-                            if (currentSong && album) onAlbumSelect(currentSong, album);
-                        }}
-                    >
-                        {displayAlbumName}
-                    </span>
+                    {canOpenAlbum ? (
+                        <button
+                            type="button"
+                            className={`inline border-0 bg-transparent p-0 text-left font-inherit text-inherit focus-visible:outline-none focus-visible:underline ${LINK_CLASS}`}
+                            onClick={() => {
+                                if (isLocalSong) {
+                                    onOpenCurrentLocalAlbum();
+                                    return;
+                                }
+                                if (isNavidromeSong) {
+                                    onOpenCurrentNavidromeAlbum();
+                                    return;
+                                }
+                                const album = currentSong?.album;
+                                if (currentSong && album) onAlbumSelect(currentSong, album);
+                            }}
+                        >
+                            {displayAlbumName}
+                        </button>
+                    ) : (
+                        <span>{displayAlbumName}</span>
+                    )}
                 </p>
             )}
         </div>

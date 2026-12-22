@@ -283,4 +283,27 @@ describeWithLintRuntime('dedicatus eslint rules', async () => {
             },
         ],
     });
+
+    const jsxTester = new RuleTester({
+        languageOptions: {
+            ecmaVersion: 'latest',
+            sourceType: 'module',
+            parserOptions: { ecmaFeatures: { jsx: true } },
+        },
+    });
+
+    jsxTester.run('dedicatus/no-static-element-interactions', plugin.rules['no-static-element-interactions'], {
+        valid: [
+            '<button type="button" onClick={handleClick}>Play</button>',
+            '<InteractiveSurface onClick={handleClick}><span>Row</span></InteractiveSurface>',
+            '<div onClick={(e) => e.stopPropagation()} />',
+            '<div aria-hidden="true" onClick={onClose} />',
+            '<div role="button" tabIndex={0} onClick={handleClick} onKeyDown={handleKeyDown} />',
+        ],
+        invalid: [
+            { code: '<div onClick={handleClick}>Card</div>', errors: [{ messageId: 'staticClick' }] },
+            { code: '<span onClick={openArtist}>Artist</span>', errors: [{ messageId: 'staticClick' }] },
+            { code: '<motion.div onClick={selectItem}>Tile</motion.div>', errors: [{ messageId: 'staticClick' }] },
+        ],
+    });
 });
