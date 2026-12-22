@@ -141,6 +141,12 @@ class FoliaAndroidPlugin : Plugin() {
             pendingSoundCloudOAuthCall = null
         }
         if (activeInstance === this) {
+            val safeContext = try {
+                bridge?.context
+            } catch (_: Exception) {
+                null
+            }
+            MediaPlaybackService.dispatchClear(safeContext)
             activeInstance = null
             MediaPlaybackService.actionListener = null
         }
