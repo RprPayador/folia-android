@@ -4,7 +4,20 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InteractiveSurface } from '../../../src/components/shared/InteractiveSurface';
 import SongCredits from '../../../src/components/panelTab/shell/SongCredits';
+import Carousel3D from '../../../src/components/Carousel3D';
+import { Grid3DSlider } from '../../../src/library/suites/grid/home/Grid3DSlider';
+import { PolaroidCardQuickActions } from '../../../src/library/suites/grid/shared/polaroidCardParts';
 import type { SongResult } from '../../../src/types';
+
+vi.mock('react-i18next', async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...(actual as Record<string, unknown>),
+        useTranslation: () => ({
+            t: (key: string) => key,
+        }),
+    };
+});
 
 // test/unit/components/interactiveSurface.test.ts
 // Verifies InteractiveSurface sibling overlay button behavior, nested control isolation, and native SongCredits buttons.
@@ -175,5 +188,102 @@ describe('InteractiveSurface and native interactive controls', () => {
         });
         expect(onOpenCurrentLocalArtist).toHaveBeenCalledTimes(1);
         expect(onOpenCurrentLocalAlbum).toHaveBeenCalledTimes(1);
+    });
+
+    it('reveals PolaroidCardQuickActions when any descendant of group/card receives focus', async () => {
+        await act(async () => {
+            root.render(
+                React.createElement(PolaroidCardQuickActions, {
+                    onCollect: vi.fn(),
+                    onSaveToPlaylist: vi.fn(),
+                    isFocused: false,
+                    t: (key: string) => key,
+                }),
+            );
+        });
+
+        const wrapper = container.firstElementChild as HTMLElement | null;
+        expect(wrapper).not.toBeNull();
+        expect(wrapper?.className).toContain('group-focus-within/card:opacity-100');
+        expect(wrapper?.className).toContain('group-focus-within/card:pointer-events-auto');
+    });
+
+    it('supports Space activation and card-focus arrow navigation in Grid3DSlider', async () => {
+        Element.prototype.scrollTo = () => {};
+        const onSelect = vi.fn();
+        const onFocusedIndexChange = vi.fn();
+
+        await act(async () => {
+            root.render(
+                React.createElement(Grid3DSlider, {
+                    items: [
+                        { id: 'a', name: 'Album A' },
+                        { id: 'b', name: 'Album B' },
+                    ],
+                    focusedIndex: 0,
+                    onFocusedIndexChange,
+                    onSelect,
+                    isInteractive: true,
+                    isDaylight: false,
+                }),
+            );
+        });
+
+        await act(async () => {
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+        });
+        expect(onSelect).toHaveBeenCalledTimes(1);
+        expect(onSelect.mock.calls[0]?.[0]?.id).toBe('a');
+
+        const firstCardButton = container.querySelector('button[data-grid3d-index="0"]') as HTMLButtonElement | null;
+        expect(firstCardButton).not.toBeNull();
+        firstCardButton?.focus();
+
+        await act(async () => {
+            firstCardButton?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        });
+        expect(onFocusedIndexChange).toHaveBeenCalledWith(1);
+    });
+
+    it('blocks Carousel3D background arrow navigation while the map overlay is open and closes it on Escape', async () => {
+        const onFocusedIndexChange = vi.fn();
+
+        await act(async () => {
+            root.render(
+                React.createElement(Carousel3D, {
+                    items: [
+                        { id: '1', name: 'First' },
+                        { id: '2', name: 'Second' },
+                    ],
+                    onSelect: vi.fn(),
+                    onFocusedIndexChange,
+                }),
+            );
+        });
+
+        onFocusedIndexChange.mockClear();
+
+        const openMapButton = container.querySelector('button[aria-label="home.allAlbums"]') as HTMLButtonElement | null;
+        expect(openMapButton).not.toBeNull();
+
+        await act(async () => {
+            openMapButton?.click();
+        });
+        expect(container.querySelector('button[aria-label="ui.close"]')).not.toBeNull();
+
+        await act(async () => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        });
+        expect(onFocusedIndexChange).not.toHaveBeenCalled();
+
+        await act(async () => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        expect(container.querySelector('button[aria-label="home.allAlbums"]')).not.toBeNull();
+
+        await act(async () => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        });
+        expect(onFocusedIndexChange).toHaveBeenCalledWith(1);
     });
 });

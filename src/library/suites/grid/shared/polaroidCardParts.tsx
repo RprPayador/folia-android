@@ -247,7 +247,7 @@ export const PolaroidCardQuickActions: React.FC<{
         ...(onSaveToPlaylist ? [{ id: 'save-to-playlist', label: t('playlist.saveToPlaylist'), icon: Star, run: onSaveToPlaylist }] : []),
     ];
     return (
-        <div className={`absolute right-2 top-2 z-20 flex gap-1.5 opacity-0 pointer-events-none transition-opacity duration-150 group-hover/card:opacity-100 group-hover/card:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto${isFocused ? ' [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto' : ''}`}>
+        <div className={`absolute right-2 top-2 z-20 flex gap-1.5 opacity-0 pointer-events-none transition-opacity duration-150 group-hover/card:opacity-100 group-hover/card:pointer-events-auto group-focus-within/card:opacity-100 group-focus-within/card:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto${isFocused ? ' [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto' : ''}`}>
             {buttons.map(({ id, label, icon: Icon, run }) => (
                 <button
                     key={id}

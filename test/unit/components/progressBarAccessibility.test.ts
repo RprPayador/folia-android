@@ -76,6 +76,7 @@ describe('ProgressBar and AndroidScrubber accessibility', () => {
         expect(input?.getAttribute('aria-label')).toBe('Playback progress');
         expect(input?.getAttribute('aria-valuetext')).toBe('01:05 / 03:20');
         expect(input?.className).toContain('peer');
+        expect(input?.className).not.toMatch(/\bz-10\b/);
         expect(track?.innerHTML).toContain('peer-focus-visible:');
     });
 

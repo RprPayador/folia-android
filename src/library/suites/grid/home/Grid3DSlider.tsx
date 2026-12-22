@@ -671,18 +671,19 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
             // A window or a dialog over the page has the keyboard.
             if (hasBlockingWindow()) return;
             const target = event.target;
-            if (
-                target instanceof HTMLElement
-                && (target.isContentEditable || Boolean(target.closest('button, input, select, textarea, a[href]')))
-            ) {
-                return;
-            }
+            const isSliderCardTarget = target instanceof HTMLElement && Boolean(target.closest('[data-grid3d-index]'));
+            const isInteractiveTarget = target instanceof HTMLElement
+                && (target.isContentEditable || Boolean(target.closest('button, input, select, textarea, a[href]')));
 
-            if (event.key === 'Enter') {
-                if (event.repeat || items.length === 0) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+                if (isInteractiveTarget || event.repeat || items.length === 0) return;
                 event.preventDefault();
                 const focusedItem = items[safeFocusedIndex];
                 if (focusedItem) onSelect(focusedItem, safeFocusedIndex);
+                return;
+            }
+
+            if (isInteractiveTarget && !isSliderCardTarget) {
                 return;
             }
 

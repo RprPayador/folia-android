@@ -238,10 +238,17 @@ const Carousel3D: React.FC<Carousel3DProps> = ({
         const handleKeyDown = (e: KeyboardEvent) => {
             if (hasBlockingWindow()) return;
             if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-            
+            if (showMap) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setShowMap(false);
+                }
+                return;
+            }
+
             if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                 e.preventDefault();
-                
+
                 const now = Date.now();
                 if (now - lastTime < THROTTLE_MS) return;
                 lastTime = now;
@@ -251,7 +258,7 @@ const Carousel3D: React.FC<Carousel3DProps> = ({
                 } else if (e.key === 'ArrowRight') {
                     setFocusedIndex(prev => prev < items.length - 1 ? prev + 1 : prev);
                 }
-            } else if ((e.key === 'Enter' || e.key === ' ') && !showMap) {
+            } else if (e.key === 'Enter' || e.key === ' ') {
                 if (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement) return;
                 const active = items[focusedIndex];
                 if (active) {
@@ -316,14 +323,16 @@ const Carousel3D: React.FC<Carousel3DProps> = ({
                 <div className={`relative z-10 flex h-full w-full flex-col items-center justify-center ${useCompactMetrics ? 'gap-3' : 'gap-5'}`}>
                     {!showMap && items.length > 0 && (
                         <motion.button
+                            type="button"
                             initial={{ opacity: 0, scale: 0.8 }}
                             animate={{ opacity: 1, scale: 1 }}
                             className={`shrink-0 rounded-full transition-all ${isDaylight ? 'hover:bg-black/10 text-black/50 hover:text-black' : 'hover:bg-white/10 text-white/50 hover:text-white'}`}
                             style={{ padding: mapButtonPadding }}
                             onClick={() => setShowMap(true)}
                             title={t('home.allAlbums') || 'Show All'}
+                            aria-label={t('home.allAlbums') || 'Show All'}
                         >
-                            <MapIcon size={mapButtonIconSize} />
+                            <MapIcon size={mapButtonIconSize} aria-hidden="true" />
                         </motion.button>
                     )}
 
