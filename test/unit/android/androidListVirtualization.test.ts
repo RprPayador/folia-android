@@ -253,6 +253,73 @@ describe('Android library virtualization and memoization', () => {
         expect(mountedTracks).toBeLessThan(60);
     });
 
+    it('virtualizes AndroidStreamingSectionList in accordion mode while preserving android-accordion-body', () => {
+        const bandcampSection: StreamingSectionBlock = {
+            id: 'rec:bandcamp:bandcamp-music-feed',
+            providerId: 'bandcamp',
+            providerLabel: 'Bandcamp',
+            providerMark: { color: '#1da0c3', letter: 'B' },
+            title: 'Music Feed',
+            items: Array.from({ length: 500 }, (_, i) => ({
+                collection: makeCollection(i),
+                providerId: 'bandcamp',
+                providerLabel: 'Bandcamp',
+                providerMark: { color: '#1da0c3', letter: 'B' },
+                subtitle: `Artist ${i + 1}`,
+                groupTag: 'album',
+            })),
+            totalCount: 500,
+            isLoading: false,
+            error: false,
+            signedIn: true,
+            needsSignIn: false,
+        };
+        const soundcloudSection: StreamingSectionBlock = {
+            id: 'rec:soundcloud:soundcloud-feed',
+            providerId: 'soundcloud',
+            providerLabel: 'SoundCloud',
+            providerMark: { color: '#ff5500', letter: 'S' },
+            title: 'Feed',
+            items: [],
+            songs: Array.from({ length: 500 }, (_, i) => ({
+                song: makeSong(i),
+                providerId: 'soundcloud',
+                providerLabel: 'SoundCloud',
+            })),
+            totalCount: 500,
+            isLoading: false,
+            error: false,
+            signedIn: true,
+            needsSignIn: false,
+        };
+
+        act(() => {
+            root.render(
+                React.createElement(AndroidStreamingSectionList, {
+                    sections: [bandcampSection, soundcloudSection],
+                    columns: 2,
+                    layoutMode: 'accordion',
+                    expandedCarouselSectionId: null,
+                    onExpandedCarouselSectionChange: vi.fn(),
+                    hasMiniPlayer: false,
+                    useLeftRail: false,
+                    showSourceBadges: true,
+                    selectedCollection: null,
+                    onSelectCollection: vi.fn(),
+                    onTriggerWebLogin: vi.fn(),
+                    onTriggerQrLogin: vi.fn(),
+                    onTriggerCookieLogin: vi.fn(),
+                    onRefresh: vi.fn(),
+                }),
+            );
+        });
+
+        expect(container.querySelectorAll('[data-testid="android-accordion-body"]')).toHaveLength(1);
+        const mountedCards = container.querySelectorAll('.android-gallery-card').length;
+        expect(mountedCards).toBeGreaterThan(0);
+        expect(mountedCards).toBeLessThan(60);
+    });
+
     it('stabilizes useAndroidStreamingFeeds return object and auth listener dependencies', () => {
         const feedsSource = readFileSync(
             resolve(process.cwd(), 'src/components/android/useAndroidStreamingFeeds.ts'),

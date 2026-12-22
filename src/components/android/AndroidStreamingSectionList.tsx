@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { List, useListRef, type RowComponentProps } from 'react-window';
+import { List, type RowComponentProps } from 'react-window';
 import {
     ArrowLeft,
     ChevronDown,
@@ -31,6 +31,7 @@ import {
     computeGalleryGridRowHeight,
     computeStreamingBottomPaddingPx,
     useElementContentWidth,
+    useWindowedRange,
 } from './androidVirtualLayout';
 
 // Multi-source Streaming section renderer supporting Scheme 1 (unified-scroll accordion), Scheme 3 (horizontal preview rows + full-grid drill-down), and auto-pagination.
@@ -413,10 +414,11 @@ interface FeedSongListProps {
     onPlaySong?: (song: SongResult, queue?: SongResult[]) => void;
     scrollRootRef: React.RefObject<HTMLDivElement | null>;
     onLoadMoreSection: (section: StreamingSectionBlock) => void;
+    layoutSignal: string;
 }
 
 /**
- * Renders a feed section's songs as a compact track list. Tapping song i starts the whole loaded feed
+ * Renders a feed section's songs as a windowed compact track list. Tapping song i starts the whole loaded feed
  * as a queue at that song; the pagination footer keeps loading further pages through the section cursor.
  */
 const FeedSongList: React.FC<FeedSongListProps> = ({
@@ -425,8 +427,10 @@ const FeedSongList: React.FC<FeedSongListProps> = ({
     onPlaySong,
     scrollRootRef,
     onLoadMoreSection,
+    layoutSignal,
 }) => {
     const songs = section.songs ?? [];
+    const listRef = useRef<HTMLDivElement | null>(null);
     const queue = useMemo<SongResult[]>(() => songs.map(item => item.song), [songs]);
     const queueRef = useRef<SongResult[]>(queue);
     queueRef.current = queue;
@@ -434,19 +438,48 @@ const FeedSongList: React.FC<FeedSongListProps> = ({
         onPlaySong?.(song, queueRef.current);
     }, [onPlaySong]);
     const currentKey = currentTrack ? getPlaybackSongKey(currentTrack) : null;
+    const { startRow, endRow } = useWindowedRange(
+        listRef,
+        scrollRootRef,
+        songs.length,
+        TRACK_ROW_HEIGHT_PX,
+        layoutSignal,
+    );
+    const totalHeight = songs.length * TRACK_ROW_HEIGHT_PX;
+    const visibleSongs: React.ReactNode[] = [];
+    for (let index = startRow; index <= endRow; index += 1) {
+        const item = songs[index];
+        if (!item) continue;
+        visibleSongs.push(
+            <div
+                key={`${item.song.id}:${index}`}
+                style={{
+                    position: 'absolute',
+                    top: index * TRACK_ROW_HEIGHT_PX,
+                    left: 0,
+                    right: 0,
+                    height: TRACK_ROW_HEIGHT_PX,
+                }}
+            >
+                <FeedTrackRow
+                    item={item}
+                    index={index}
+                    isActive={currentKey !== null && getPlaybackSongKey(item.song) === currentKey}
+                    onPlay={handlePlay}
+                />
+            </div>,
+        );
+    }
 
     return (
         <>
-            <div data-testid={`android-feed-track-list-${section.id}`} className="android-feed-track-list">
-                {songs.map((item, index) => (
-                    <FeedTrackRow
-                        key={`${item.song.id}:${index}`}
-                        item={item}
-                        index={index}
-                        isActive={currentKey !== null && getPlaybackSongKey(item.song) === currentKey}
-                        onPlay={handlePlay}
-                    />
-                ))}
+            <div
+                ref={listRef}
+                data-testid={`android-feed-track-list-${section.id}`}
+                className="android-feed-track-list"
+                style={{ position: 'relative', height: totalHeight, width: '100%' }}
+            >
+                {visibleSongs}
             </div>
             <SectionPaginationFooter
                 section={section}
@@ -454,6 +487,86 @@ const FeedSongList: React.FC<FeedSongListProps> = ({
                 onLoadMoreSection={onLoadMoreSection}
             />
         </>
+    );
+};
+
+interface WindowedSectionGridProps {
+    items: readonly StreamingCardItem[];
+    gridColumns: number;
+    gridInnerWidth: number;
+    showSourceBadge: boolean;
+    selectedCollection: ProviderCollection | null;
+    onSelectCollection: (collection: ProviderCollection) => void;
+    scrollRootRef: React.RefObject<HTMLDivElement | null>;
+    layoutSignal: string;
+}
+
+/** Virtualized multi-column card grid inside an ancestor scroll container (preserves native sticky headers). */
+const WindowedSectionGrid: React.FC<WindowedSectionGridProps> = ({
+    items,
+    gridColumns,
+    gridInnerWidth,
+    showSourceBadge,
+    selectedCollection,
+    onSelectCollection,
+    scrollRootRef,
+    layoutSignal,
+}) => {
+    const gridRef = useRef<HTMLDivElement | null>(null);
+    const rows = useMemo(() => chunkItemsIntoRows(items, gridColumns), [gridColumns, items]);
+    const rowHeight = useMemo(
+        () => computeGalleryGridRowHeight(gridInnerWidth, gridColumns),
+        [gridColumns, gridInnerWidth],
+    );
+    const { startRow, endRow } = useWindowedRange(
+        gridRef,
+        scrollRootRef,
+        rows.length,
+        rowHeight,
+        layoutSignal,
+    );
+    const totalHeight = rows.length * rowHeight;
+    const visibleRowNodes: React.ReactNode[] = [];
+    for (let rowIdx = startRow; rowIdx <= endRow; rowIdx += 1) {
+        const rowItems = rows[rowIdx];
+        if (!rowItems) continue;
+        const startIndex = rowIdx * gridColumns;
+        visibleRowNodes.push(
+            <div
+                key={rowIdx}
+                className="android-gallery-grid"
+                style={{
+                    position: 'absolute',
+                    top: rowIdx * rowHeight,
+                    left: 0,
+                    right: 0,
+                    height: rowHeight,
+                    gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))`,
+                }}
+            >
+                {rowItems.map((item, colIdx) => {
+                    const isSelected = selectedCollection !== null
+                        && selectedCollection.id === item.collection.id
+                        && selectedCollection.type === item.collection.type
+                        && selectedCollection.providerId === item.providerId;
+                    return (
+                        <AndroidStreamingCard
+                            key={`${item.providerId}:${item.collection.type}:${item.collection.id}:${startIndex + colIdx}`}
+                            item={item}
+                            isSelected={isSelected}
+                            showSourceBadge={showSourceBadge}
+                            onSelect={onSelectCollection}
+                        />
+                    );
+                })}
+            </div>,
+        );
+    }
+
+    return (
+        <div ref={gridRef} style={{ position: 'relative', height: totalHeight, width: '100%' }}>
+            {visibleRowNodes}
+        </div>
     );
 };
 
@@ -616,12 +729,6 @@ const VirtualTrackRow = React.memo(function VirtualTrackRow({
 
 type StreamingVirtualRow =
     | { kind: 'section-head'; section: StreamingSectionBlock; height: number }
-    | { kind: 'accordion-header'; group: StreamingProviderAccordionGroup; expanded: boolean; height: number }
-    | { kind: 'accordion-collapsed-hint'; height: number }
-    | { kind: 'optional-signin-row'; section: StreamingSectionBlock; height: number }
-    | { kind: 'feed-actions-row'; section: StreamingSectionBlock; height: number }
-    | { kind: 'subsection-header'; group: StreamingProviderAccordionGroup; section: StreamingSectionBlock; height: number }
-    | { kind: 'music-subsection-header'; section: StreamingSectionBlock; open: boolean; height: number }
     | { kind: 'notice-signin'; section: StreamingSectionBlock; height: number }
     | { kind: 'notice-loading'; section: StreamingSectionBlock; height: number }
     | { kind: 'notice-error'; section: StreamingSectionBlock; height: number }
@@ -710,12 +817,8 @@ interface VirtualStreamingRowProps {
     selectedCollection: ProviderCollection | null;
     onPlaySectionSong: (sectionId: string, song: SongResult) => void;
     onSelectCollection: (collection: ProviderCollection) => void;
-    onToggleAccordion: (providerId: OnlineProviderId) => void;
-    onToggleMusicSubsection: (sectionId: string) => void;
     onLoadMoreSection: (section: StreamingSectionBlock) => void;
     renderSectionHead: (section: StreamingSectionBlock, options?: { viewAll?: boolean }) => React.ReactNode;
-    renderFeedActions: (section: StreamingSectionBlock) => React.ReactNode;
-    renderOptionalFeedSignInButton: (section: StreamingSectionBlock) => React.ReactNode;
     onTriggerWebLogin: (providerId: OnlineProviderId) => void;
     onTriggerQrLogin: (providerId: OnlineProviderId, anchor?: HTMLElement | null) => void;
     onTriggerCookieLogin: (providerId: OnlineProviderId) => void;
@@ -731,12 +834,8 @@ function StreamingVirtualListRow({
     selectedCollection,
     onPlaySectionSong,
     onSelectCollection,
-    onToggleAccordion,
-    onToggleMusicSubsection,
     onLoadMoreSection,
     renderSectionHead,
-    renderFeedActions,
-    renderOptionalFeedSignInButton,
     onTriggerWebLogin,
     onTriggerQrLogin,
     onTriggerCookieLogin,
@@ -767,117 +866,6 @@ function StreamingVirtualListRow({
                     {renderSectionHead(row.section)}
                 </div>
             );
-
-        case 'accordion-header':
-            return (
-                <div
-                    style={rowStyle}
-                    data-testid={`android-accordion-group-${row.group.providerId}`}
-                >
-                    <AccordionHeaderBar
-                        group={row.group}
-                        expanded={row.expanded}
-                        onToggle={onToggleAccordion}
-                    />
-                </div>
-            );
-
-        case 'accordion-collapsed-hint':
-            return (
-                <div style={rowStyle} className="android-body-text flex items-center justify-center px-4 pt-6 text-center">
-                    {t('android.streaming.accordionCollapsedHint')}
-                </div>
-            );
-
-        case 'optional-signin-row':
-            return (
-                <div style={rowStyle} className="flex items-center justify-end py-1">
-                    {renderOptionalFeedSignInButton(row.section)}
-                </div>
-            );
-
-        case 'feed-actions-row':
-            return (
-                <div style={rowStyle} className="flex items-center justify-end gap-1 py-1">
-                    {renderFeedActions(row.section)}
-                </div>
-            );
-
-        case 'subsection-header': {
-            const subCount = resolveSectionDisplayCount(row.section);
-            return (
-                <div
-                    style={rowStyle}
-                    data-testid={`android-accordion-subsection-${row.section.id}`}
-                    data-section-id={row.section.id}
-                    data-provider-id={row.section.providerId}
-                    className="flex items-center"
-                >
-                    <div className="android-section-head w-full">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                            <i
-                                className="android-gallery-dot"
-                                style={{ backgroundColor: row.group.providerMark.color }}
-                                aria-hidden="true"
-                            />
-                            <h3 className="android-section-title text-[15px]">
-                                {formatStreamingSubSectionTitle(row.group.providerLabel, row.section.title)}
-                            </h3>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                            {renderFeedActions(row.section)}
-                            {!row.section.needsSignIn && subCount > 0 && (
-                                <span data-testid="android-subsection-count" className="android-section-count">
-                                    {subCount}
-                                </span>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            );
-        }
-
-        case 'music-subsection-header': {
-            const contentId = `android-content-${row.section.id}`;
-            return (
-                <div
-                    style={rowStyle}
-                    data-testid={`android-accordion-subsection-${row.section.id}`}
-                    data-section-id={row.section.id}
-                    data-provider-id={row.section.providerId}
-                    className="android-music-section"
-                >
-                    <div className="android-music-bar">
-                        <h3 className="min-w-0 flex-1">
-                            <button
-                                type="button"
-                                className="android-music-toggle"
-                                data-testid={`android-subsection-toggle-${row.section.id}`}
-                                aria-controls={contentId}
-                                aria-expanded={row.open}
-                                onClick={() => onToggleMusicSubsection(row.section.id)}
-                            >
-                                <span className="truncate">{formatStreamingSubSectionTitle(row.section.providerLabel, row.section.title)}</span>
-                                {!row.section.isLoading && (
-                                    <span data-testid="android-subsection-count" className="android-section-count">
-                                        {row.section.items.length}
-                                    </span>
-                                )}
-                                <span aria-hidden="true" className="android-music-chevron">
-                                    {row.open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
-                                </span>
-                            </button>
-                        </h3>
-                        {row.open && (
-                            <div className="relative flex shrink-0 items-center">
-                                {renderFeedActions(row.section)}
-                                {renderOptionalFeedSignInButton(row.section)}
-                            </div>
-                        )}
-                    </div>
-                </div>
-            );
-        }
 
         case 'notice-signin': {
             const usesWebLogin = (() => {
@@ -1101,12 +1089,13 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     const { t } = useTranslation();
     const [requestedAccordionId, setRequestedAccordionId] = useState<string | null | undefined>(undefined);
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-    const pendingScrollSectionIdRef = useRef<string | null>(null);
+    const pendingAnchor = useRef<HTMLElement | null>(null);
     const [queueLoadingProvider, setQueueLoadingProvider] = useState<OnlineProviderId | null>(null);
     const virtualContainerRef = useRef<HTMLDivElement | null>(null);
+    const accordionScrollRef = useRef<HTMLDivElement | null>(null);
     const singleScrollRef = useRef<HTMLDivElement | null>(null);
-    const accordionListRef = useListRef(null);
     const containerWidth = useElementContentWidth(virtualContainerRef);
+    const accordionInnerWidth = useElementContentWidth(accordionScrollRef);
     const gridInnerWidth = useMemo(() => {
         const gutter = containerWidth >= 640 ? 28 : 16;
         return Math.max(120, containerWidth - gutter * 2);
@@ -1145,15 +1134,33 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         }
     }, [expandedCarouselSectionId, onExpandedCarouselSectionChange, sections]);
 
-    const handleToggleMusicSubsection = useCallback((sectionId: string) => {
-        pendingScrollSectionIdRef.current = sectionId;
-        setCollapsed(previous => {
-            const next = new Set(previous);
-            if (next.has(sectionId)) next.delete(sectionId);
-            else next.add(sectionId);
-            return next;
-        });
+    // 统一滚动流里切换展开平台时，把刚展开的那根平台栏对齐到滚动容器顶部：点下面那根栏后，上方收起的
+    // 内容会把它顶走、内容落在视口外。收起全部时不动滚动位置。
+    useLayoutEffect(() => {
+        const container = accordionScrollRef.current;
+        if (!container || !resolvedAccordionId) return;
+        const header = container.querySelector<HTMLElement>(
+            `[data-testid="android-accordion-header-${resolvedAccordionId}"]`,
+        );
+        if (!header) return;
+        const paddingTop = parseFloat(getComputedStyle(container).paddingTop) || 0;
+        const delta = (header.parentElement ?? header).getBoundingClientRect().top - container.getBoundingClientRect().top - paddingTop;
+        if (Math.abs(delta) > 1) {
+            container.scrollTop += delta;
+        }
+    }, [resolvedAccordionId]);
+
+    const alignSubsection = useCallback((subsection: HTMLElement | null) => {
+        const container = accordionScrollRef.current;
+        if (!subsection || !container?.contains(subsection)) return;
+        const offset = parseFloat(getComputedStyle(subsection).getPropertyValue('--android-provider-height')) || 0;
+        container.scrollTop += subsection.getBoundingClientRect().top - container.getBoundingClientRect().top - offset;
     }, []);
+
+    useLayoutEffect(() => {
+        alignSubsection(pendingAnchor.current);
+        pendingAnchor.current = null;
+    }, [alignSubsection, collapsed]);
 
     const handleLoadMoreSection = useCallback((section: StreamingSectionBlock) => {
         if (section.isLoadingMore || section.isLoading) return;
@@ -1230,9 +1237,9 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                         disabled={refreshing || queueBusy}
                         aria-label={refreshLabel}
                         title={refreshLabel}
-                        onClick={() => {
+                        onClick={event => {
                             if (showQueue) {
-                                pendingScrollSectionIdRef.current = section.id;
+                                alignSubsection(event.currentTarget.closest('section'));
                                 void refreshMusicFeed();
                             } else {
                                 onRefreshProvider?.(section.providerId);
@@ -1245,7 +1252,12 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 )}
             </>
         );
-    }, [handlePlayBandcampQueue, onRefreshProvider, queueLoadingProvider, t]);
+    }, [alignSubsection, handlePlayBandcampQueue, onRefreshProvider, queueLoadingProvider, t]);
+
+    const accordionLayoutSignal = useMemo(
+        () => `${resolvedAccordionId ?? ''}:${collapsed.size}:${sections.map(s => `${s.id}:${s.items.length}:${s.songs?.length ?? 0}`).join(',')}`,
+        [collapsed.size, resolvedAccordionId, sections],
+    );
 
     const renderSectionStatusOrGrid = (
         section: StreamingSectionBlock,
@@ -1363,30 +1375,21 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                         onPlaySong={onPlaySong}
                         scrollRootRef={scrollRootRef}
                         onLoadMoreSection={handleLoadMoreSection}
+                        layoutSignal={accordionLayoutSignal}
                     />
                 )}
                 {section.items.length > 0 && (
                     <>
-                        <div
-                            className="android-gallery-grid"
-                            style={{ gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))` }}
-                        >
-                            {section.items.map((item, idx) => {
-                                const isSelected = selectedCollection !== null
-                                    && selectedCollection.id === item.collection.id
-                                    && selectedCollection.type === item.collection.type
-                                    && selectedCollection.providerId === item.providerId;
-                                return (
-                                    <AndroidStreamingCard
-                                        key={`${item.providerId}:${item.collection.type}:${item.collection.id}:${idx}`}
-                                        item={item}
-                                        isSelected={isSelected}
-                                        showSourceBadge={showSourceBadges}
-                                        onSelect={onSelectCollection}
-                                    />
-                                );
-                            })}
-                        </div>
+                        <WindowedSectionGrid
+                            items={section.items}
+                            gridColumns={gridColumns}
+                            gridInnerWidth={scrollRootRef === accordionScrollRef ? accordionInnerWidth : gridInnerWidth}
+                            showSourceBadge={showSourceBadges && scrollRootRef !== accordionScrollRef}
+                            selectedCollection={selectedCollection}
+                            onSelectCollection={onSelectCollection}
+                            scrollRootRef={scrollRootRef}
+                            layoutSignal={accordionLayoutSignal}
+                        />
                         {!hasSongs && (
                             <SectionPaginationFooter
                                 section={section}
@@ -1497,44 +1500,6 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             return rows;
         }
 
-        if (isAccordionMode) {
-            for (const group of providerGroups) {
-                const isExpanded = resolvedAccordionId === group.id;
-                rows.push({ kind: 'accordion-header', group, expanded: isExpanded, height: 56 });
-                if (!isExpanded) continue;
-
-                const musicSections = group.sections.some(isMusicSubsection);
-                if (!musicSections && !group.signedIn && !group.needsSignIn && group.sections[0]) {
-                    rows.push({ kind: 'optional-signin-row', section: group.sections[0], height: 48 });
-                }
-
-                if (musicSections) {
-                    for (const subSection of group.sections) {
-                        const open = !collapsed.has(subSection.id);
-                        rows.push({ kind: 'music-subsection-header', section: subSection, open, height: 52 });
-                        if (open) {
-                            rows.push(...buildSectionContentVirtualRows(subSection, columns, gridInnerWidth, showSourceBadges));
-                        }
-                    }
-                } else if (group.sections.length === 1) {
-                    if (isProviderFeedSection(group.sections[0])) {
-                        rows.push({ kind: 'feed-actions-row', section: group.sections[0], height: 42 });
-                    }
-                    rows.push(...buildSectionContentVirtualRows(group.sections[0], columns, gridInnerWidth, showSourceBadges));
-                } else {
-                    for (const subSection of group.sections) {
-                        rows.push({ kind: 'subsection-header', group, section: subSection, height: 48 });
-                        rows.push(...buildSectionContentVirtualRows(subSection, columns, gridInnerWidth, showSourceBadges));
-                    }
-                }
-            }
-            if (resolvedAccordionId === null) {
-                rows.push({ kind: 'accordion-collapsed-hint', height: 80 });
-            }
-            rows.push({ kind: 'spacer', height: scrollBottomPaddingPx });
-            return rows;
-        }
-
         if (isCarouselExpandedMode && expandedCarouselSection) {
             rows.push(...buildSectionContentVirtualRows(expandedCarouselSection, columns, gridInnerWidth, showSourceBadges));
             rows.push({ kind: 'spacer', height: scrollBottomPaddingPx });
@@ -1543,15 +1508,11 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
         return rows;
     }, [
-        collapsed,
         columns,
         expandedCarouselSection,
         gridInnerWidth,
-        isAccordionMode,
         isCarouselExpandedMode,
         isSingleMode,
-        providerGroups,
-        resolvedAccordionId,
         scrollBottomPaddingPx,
         sections,
         showSourceBadges,
@@ -1577,32 +1538,59 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         }
     }, [handleLoadMoreSection, virtualRows]);
 
-    // Align the toggled music subsection header into view after collapsing/expanding or refreshing.
-    useLayoutEffect(() => {
-        if (!isAccordionMode) return;
-        const targetSectionId = pendingScrollSectionIdRef.current;
-        if (!targetSectionId) return;
-        pendingScrollSectionIdRef.current = null;
-        const rowIndex = virtualRows.findIndex(
-            row => row.kind === 'music-subsection-header' && row.section.id === targetSectionId,
+    const renderMusicSubsection = (section: StreamingSectionBlock) => {
+        const open = !collapsed.has(section.id);
+        const contentId = `android-content-${section.id}`;
+        return (
+            <section
+                key={section.id}
+                data-testid={`android-accordion-subsection-${section.id}`}
+                data-section-id={section.id}
+                data-provider-id={section.providerId}
+                className="android-music-section"
+            >
+                <div className="android-music-bar">
+                    <h3 className="min-w-0 flex-1">
+                        <button
+                            type="button"
+                            className="android-music-toggle"
+                            data-testid={`android-subsection-toggle-${section.id}`}
+                            aria-controls={contentId}
+                            aria-expanded={open}
+                            onClick={event => {
+                                pendingAnchor.current = event.currentTarget.closest('section');
+                                setCollapsed(previous => {
+                                    const next = new Set(previous);
+                                    if (open) next.add(section.id);
+                                    else next.delete(section.id);
+                                    return next;
+                                });
+                            }}
+                        >
+                            <span className="truncate">{formatStreamingSubSectionTitle(section.providerLabel, section.title)}</span>
+                            {!section.isLoading && (
+                                <span data-testid="android-subsection-count" className="android-section-count">
+                                    {section.items.length}
+                                </span>
+                            )}
+                            <span aria-hidden="true" className="android-music-chevron">
+                                {open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+                            </span>
+                        </button>
+                    </h3>
+                    {open && (
+                        <div className="relative flex shrink-0 items-center">
+                            {renderFeedActions(section)}
+                            {renderOptionalFeedSignInButton(section)}
+                        </div>
+                    )}
+                </div>
+                <div id={contentId} hidden={!open} aria-busy={section.isLoading || section.isRefreshing} className="space-y-3 py-3">
+                    {open && renderSectionStatusOrGrid(section, accordionScrollRef)}
+                </div>
+            </section>
         );
-        if (rowIndex >= 0) {
-            accordionListRef.current?.scrollToRow({ index: rowIndex, align: 'start' });
-        }
-    }, [collapsed, isAccordionMode, virtualRows, accordionListRef]);
-
-    const prevAccordionIdRef = useRef<string | null | undefined>(resolvedAccordionId);
-    useLayoutEffect(() => {
-        const prev = prevAccordionIdRef.current;
-        prevAccordionIdRef.current = resolvedAccordionId;
-        if (!isAccordionMode || prev === resolvedAccordionId || resolvedAccordionId === null) return;
-        const rowIndex = virtualRows.findIndex(
-            row => row.kind === 'accordion-header' && row.group.id === resolvedAccordionId,
-        );
-        if (rowIndex >= 0) {
-            accordionListRef.current?.scrollToRow({ index: rowIndex, align: 'start' });
-        }
-    }, [isAccordionMode, resolvedAccordionId, virtualRows, accordionListRef]);
+    };
 
     const virtualRowProps = useMemo<VirtualStreamingRowProps>(() => ({
         rows: virtualRows,
@@ -1610,12 +1598,8 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         selectedCollection,
         onPlaySectionSong: handlePlaySectionSong,
         onSelectCollection,
-        onToggleAccordion: handleToggleAccordion,
-        onToggleMusicSubsection: handleToggleMusicSubsection,
         onLoadMoreSection: handleLoadMoreSection,
         renderSectionHead,
-        renderFeedActions,
-        renderOptionalFeedSignInButton,
         onTriggerWebLogin,
         onTriggerQrLogin,
         onTriggerCookieLogin,
@@ -1625,16 +1609,12 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         currentTrackKey,
         handleLoadMoreSection,
         handlePlaySectionSong,
-        handleToggleAccordion,
-        handleToggleMusicSubsection,
         onRefresh,
         onRefreshProvider,
         onSelectCollection,
         onTriggerCookieLogin,
         onTriggerQrLogin,
         onTriggerWebLogin,
-        renderFeedActions,
-        renderOptionalFeedSignInButton,
         renderSectionHead,
         selectedCollection,
         virtualRows,
@@ -1672,27 +1652,97 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         );
     }
 
-    // Scheme 1: Platform-Grouped Accordion in one unified virtualized vertical scroll flow.
+    // Scheme 1: Platform-Grouped Accordion in one unified vertical scroll flow with windowed section grids/lists.
     // 平台栏不再上下钉死：每个平台一根栏，按顺序排在同一个滚动容器里，展开的那一个把内容紧跟在自己下面。
     // 这样展开后往下滑，上面的栏和下面的栏都跟着滚出视口——接多少个流媒体都不会把中间的展示区夹扁。
     if (isAccordionMode) {
         return (
             <div
-                ref={virtualContainerRef}
+                ref={accordionScrollRef}
                 data-testid="android-streaming-sections"
                 data-layout-mode="accordion"
-                className="android-scroll flex min-h-0 flex-1 flex-col overflow-hidden"
+                className="android-scroll flex-1 overflow-y-auto"
+                style={{ ...GUTTER_STYLE, paddingBottom: scrollBottomPadding }}
             >
-                <List
-                    listRef={accordionListRef}
-                    className="flex-1"
-                    rowComponent={StreamingVirtualListRow}
-                    rowCount={virtualRows.length}
-                    rowHeight={getRowHeight}
-                    rowProps={virtualRowProps}
-                    overscanCount={4}
-                    onRowsRendered={handleRowsRendered}
-                />
+                {providerGroups.map(group => {
+                    const isExpanded = resolvedAccordionId === group.id;
+                    const musicSections = group.sections.some(isMusicSubsection);
+                    return (
+                        <div key={group.providerId} data-testid={`android-accordion-group-${group.providerId}`}>
+                            <AccordionHeaderBar
+                                group={group}
+                                expanded={isExpanded}
+                                onToggle={handleToggleAccordion}
+                            />
+                            {isExpanded && (
+                                <div
+                                    data-testid="android-accordion-body"
+                                    data-provider-id={group.providerId}
+                                    data-section-count={group.sections.length}
+                                    className={musicSections ? 'android-music-sections' : 'pt-2 pb-3'}
+                                >
+                                    {!musicSections && !group.signedIn && !group.needsSignIn && group.sections[0] && (
+                                        <div className="mb-3 flex justify-end">
+                                            {renderOptionalFeedSignInButton(group.sections[0])}
+                                        </div>
+                                    )}
+                                    {musicSections ? group.sections.map(renderMusicSubsection) : group.sections.length === 1 ? (
+                                        <>
+                                            {isProviderFeedSection(group.sections[0]) && (
+                                                <div className="flex items-center justify-end gap-1 pb-2">
+                                                    {renderFeedActions(group.sections[0])}
+                                                </div>
+                                            )}
+                                            {renderSectionStatusOrGrid(group.sections[0], accordionScrollRef)}
+                                        </>
+                                    ) : (
+                                        <div className="space-y-5">
+                                            {group.sections.map(subSection => {
+                                                const subCount = resolveSectionDisplayCount(subSection);
+                                                return (
+                                                    <section
+                                                        key={subSection.id}
+                                                        data-testid={`android-accordion-subsection-${subSection.id}`}
+                                                        data-section-id={subSection.id}
+                                                        data-provider-id={subSection.providerId}
+                                                        className="space-y-3.5"
+                                                    >
+                                                        <div className="android-section-head">
+                                                            <div className="flex min-w-0 items-center gap-2.5">
+                                                                <i
+                                                                    className="android-gallery-dot"
+                                                                    style={{ backgroundColor: group.providerMark.color }}
+                                                                    aria-hidden="true"
+                                                                />
+                                                                <h3 className="android-section-title text-[15px]">
+                                                                    {formatStreamingSubSectionTitle(group.providerLabel, subSection.title)}
+                                                                </h3>
+                                                            </div>
+                                                            <div className="flex shrink-0 items-center gap-1">
+                                                                {renderFeedActions(subSection)}
+                                                                {!subSection.needsSignIn && subCount > 0 && (
+                                                                    <span data-testid="android-subsection-count" className="android-section-count">
+                                                                        {subCount}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                        {renderSectionStatusOrGrid(subSection, accordionScrollRef)}
+                                                    </section>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    );
+                })}
+                {resolvedAccordionId === null && (
+                    <div className="android-body-text flex items-center justify-center px-4 pt-10 text-center">
+                        {t('android.streaming.accordionCollapsedHint')}
+                    </div>
+                )}
             </div>
         );
     }

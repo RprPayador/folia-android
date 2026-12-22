@@ -717,9 +717,15 @@ for (const viewport of VIEWPORTS) {
             await page.getByTestId('android-collection-card').first().click({ timeout: 15_000 });
             await page.getByTestId('android-track-row').first().waitFor({ state: 'visible', timeout: 15_000 });
             await page.locator('[data-testid="android-collection-detail"] [data-testid="android-track-row"]').first().click({ timeout: 15_000 });
-            await page.waitForTimeout(1500);
-            if (await page.locator('[data-testid="android-player-back"]:visible').count() > 0) {
-                await page.locator('[data-testid="android-player-back"]:visible').first().click({ timeout: 15_000 });
+            await page.locator('[data-testid="android-player-overlay"], [data-testid="android-mini-player"]').first().waitFor({ state: 'visible', timeout: 15_000 });
+            await page.waitForTimeout(600);
+            const playerOverlay = page.getByTestId('android-player-overlay');
+            if (await playerOverlay.count() > 0 && await playerOverlay.isVisible()) {
+                await page.mouse.move(10, 10);
+                await page.mouse.move(24, 24);
+                const playerBack = page.locator('[data-testid="android-player-back"]:visible').first();
+                await playerBack.waitFor({ state: 'visible', timeout: 15_000 });
+                await playerBack.click({ timeout: 15_000 });
                 await page.waitForTimeout(1000);
             }
             // 关掉详情（平板横屏是分屏，其余是整屏盖在上面），让迷你播放条真的露出来再截。
@@ -876,26 +882,23 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
         const header = page.getByTestId('android-accordion-header-bandcamp');
         const feed = page.getByTestId('android-accordion-subsection-rec:bandcamp:bandcamp-music-feed');
         const discover = page.getByTestId('android-accordion-subsection-rec:bandcamp:bandcamp-discover');
-        const feedRows = root.locator('[data-section-id="rec:bandcamp:bandcamp-music-feed"]');
-        const discoverRows = root.locator('[data-section-id="rec:bandcamp:bandcamp-discover"]');
-        const albums = feedRows.getByTestId('android-collection-card');
-        const discoverCards = discoverRows.getByTestId('android-collection-card');
+        const albums = feed.getByTestId('android-collection-card');
+        const discoverCards = discover.getByTestId('android-collection-card');
         const feedCount = feed.getByTestId('android-subsection-count');
         const discoverCount = discover.getByTestId('android-subsection-count');
         const feedToggle = feed.locator('button[aria-expanded]');
         const discoverToggle = discover.locator('button[aria-expanded]');
         const refresh = feed.getByTestId('android-feed-refresh-btn');
-        const scrollListTo = async (scrollTop: number) => {
-            await root.evaluate((container, top) => {
-                const scroller = container.firstElementChild as HTMLElement | null;
-                if (scroller) scroller.scrollTop = top;
-            }, scrollTop);
-        };
-        const scrollListToBottom = async () => {
-            await root.evaluate(container => {
-                const scroller = container.firstElementChild as HTMLElement | null;
-                if (scroller) scroller.scrollTop = scroller.scrollHeight;
-            });
+        const pin = async (id: string, distance: number) => {
+            const result = await root.evaluate((container, args) => {
+                const section = container.querySelector<HTMLElement>(`[data-section-id="rec:bandcamp:bandcamp-${args.id}"]`)!;
+                const provider = container.querySelector<HTMLElement>('[data-testid="android-accordion-header-bandcamp"]')!;
+                container.scrollTop += section.getBoundingClientRect().top - container.getBoundingClientRect().top + args.distance;
+                const first = provider.getBoundingClientRect();
+                const second = section.firstElementChild!.getBoundingClientRect();
+                return [first.top - container.getBoundingClientRect().top, second.top - first.bottom];
+            }, { id, distance });
+            expect(result.map(value => Math.round(value))).toEqual([0, 0]);
         };
         const visibleAlbumNames = async () => albums.locator('.android-gallery-title').allTextContents();
         await expect(discoverCount).toHaveText('24', { timeout: 25_000 });
@@ -906,6 +909,7 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
         if (guest) {
             await expect(feed).toHaveCount(0);
             await expect(discover.getByTestId('android-section-weblogin-bandcamp')).toBeVisible();
+            await pin('discover', -44);
             await musicPreview(page, 'phone-guest-dark');
             expect(reads.latest).toBe(0);
             return;
@@ -920,27 +924,34 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
             expect(await albums.count()).toBeLessThanOrEqual(15);
             expect(reads.latest).toBe(1);
             expect(reads.updates).toEqual([]);
-            // 虚拟化滚动接近分页页脚时触发真实更早页请求；不触发最新查新。
-            await scrollListToBottom();
+            // 触底（加载更多按钮进入视口）才触发真实更早页请求；不触发最新查新。
+            await feed.getByTestId('android-load-more-btn').scrollIntoViewIfNeeded();
         }
         await expect.poll(() => reads.updates.length).toBeGreaterThan(0);
         await expect(feedCount).toHaveText('27');
-        // 继续向下滚动到 Music Feed 尾部，直到真实到底干净停止。
-        await scrollListToBottom();
-        await expect(feedRows.getByRole('status')).toContainText('End of Music Feed');
+        // 追加后页脚被新卡片推离视口，再次滑到底部才请求下一页，直到真实到底干净停止。
+        await root.evaluate(container => {
+            const section = container.querySelector<HTMLElement>('[data-section-id="rec:bandcamp:bandcamp-music-feed"]')!;
+            container.scrollTop += section.getBoundingClientRect().bottom - container.getBoundingClientRect().bottom;
+        });
+        await expect(feed.getByRole('status')).toContainText('End of Music Feed');
         await expect(feedCount).toHaveText('27');
         expect(await albums.count()).toBeGreaterThan(0);
         expect(await albums.count()).toBeLessThanOrEqual(27);
-        await scrollListTo(0);
-        expect(await visibleAlbumNames()).toContain(releaseName(0));
+        await root.evaluate(element => { element.scrollTop = 0; });
+        await expect.poll(visibleAlbumNames).toContain(releaseName(0));
         expect(reads).toEqual({ latest: 1, updates: ['985', '960'], discover: 1 });
         await expect(albums.nth(1).locator('.android-gallery-count')).toHaveText('1 track');
         await expect(albums.first().getByTestId('android-card-source-badge')).toHaveText('Album');
         await expect(feedToggle).toHaveAttribute('aria-expanded', 'true');
         await musicPreview(page, `${device}-feed`);
-        await scrollListToBottom();
+        await pin('music-feed', 110);
+        await pin('discover', 145);
+        await pin('discover', -44);
+        await musicPreview(page, `${device}-discover`);
+        await root.evaluate(element => { element.scrollTop = element.scrollHeight; });
         await expect(discoverCount).toHaveText('48');
-        expect(await discoverCards.count()).toBeGreaterThan(0);
+        await expect.poll(() => discoverCards.count()).toBeGreaterThan(0);
         expect(await discoverCards.count()).toBeLessThanOrEqual(48);
         expect(reads).toEqual({ latest: 1, updates: ['985', '960'], discover: 2 });
         await musicPreview(page, `${device}-older-page`);
@@ -948,7 +959,7 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
         await expect(discoverToggle).toBeInViewport();
         await expect(discoverToggle).toHaveAttribute('aria-expanded', 'false');
         await discoverToggle.click();
-        await scrollListTo(0);
+        await pin('music-feed', 130);
         await feedToggle.click();
         await expect(feedToggle).toBeInViewport();
         await expect(feedToggle).toHaveAttribute('aria-expanded', 'false');
@@ -972,7 +983,7 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
 
         const beforeNoChange = await visibleAlbumNames();
         await refresh.click();
-        await expect(feedRows.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
+        await expect(feed.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
         expect(await visibleAlbumNames()).toEqual(beforeNoChange);
         expect(reads.latest).toBe(2);
         expect(reads.updates).toEqual(['985', '960']);
@@ -980,7 +991,7 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
         // 顶部全局刷新按钮同样走真实查新，无新条目时不得换批或轮换旧条目。
         await page.getByTestId('android-header-refresh-btn').click();
         await expect.poll(() => reads.latest).toBe(3);
-        await expect(feedRows.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
+        await expect(feed.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
         expect(await visibleAlbumNames()).toEqual(beforeNoChange);
         expect(reads.updates).toEqual(['985', '960']);
 
@@ -997,11 +1008,11 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
         feedState.failNextRefresh = true;
         const beforeFailure = await visibleAlbumNames();
         await refresh.click();
-        await expect(feedRows.getByRole('alert')).toBeVisible();
+        await expect(feed.getByRole('alert')).toBeVisible();
         expect(await visibleAlbumNames()).toEqual(beforeFailure);
         await musicPreview(page, 'phone-retry');
-        await feedRows.getByRole('alert').getByRole('button').click();
-        await expect(feedRows.getByRole('alert')).toHaveCount(0);
+        await feed.getByRole('alert').getByRole('button').click();
+        await expect(feed.getByRole('alert')).toHaveCount(0);
         expect(await visibleAlbumNames()).toEqual(beforeFailure);
         expect(reads.latest).toBe(6);
 
@@ -1016,7 +1027,7 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
         await expect(feedCount).toHaveText('29');
         await expect(page.locator('.android-mini-title')).toHaveText('Prelude 31');
         await refresh.click();
-        await expect(feedRows.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
+        await expect(feed.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
         expect(await visibleAlbumNames()).toEqual(beforeFailure);
         await expect(page.locator('.android-mini-title')).toHaveText('Prelude 31');
         expect(reads.latest).toBe(7);
