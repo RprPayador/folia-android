@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { AnimatePresence, motion, MotionValue, useSpring, useTransform } from 'framer-motion';
 import { AudioBands, Theme } from '../../../../types';
 import { useLucideIcons } from '../../../../hooks/useLucideIcons';
+import { useReducedMotionFor } from '../../../../hooks/useReducedMotionFor';
 import { getLucideIconStatus, resolveLucideIcon } from '../../../../services/lucideIconResolver';
 import './GeometricBackground.css';
 
@@ -133,6 +134,9 @@ const GeometricScene: React.FC<{
   disableVignette: boolean;
   paused: boolean;
 }> = ({ theme, audioPower, audioBands, shapes, particles, hideShapes, disableVignette, paused }) => {
+  const reduceMotion = useReducedMotionFor('monetBackground');
+  const isPaused = paused || reduceMotion;
+
   const useBandScale = (value: MotionValue<number> | undefined) => {
     const source = value || audioPower;
     const spring = useSpring(source, { stiffness: 300, damping: 30 }) as unknown as MotionValue<number>;
@@ -150,7 +154,7 @@ const GeometricScene: React.FC<{
   const icons = theme.lyricsIcons || [];
 
   return (
-    <div className={paused ? 'absolute inset-0 geometric-paused' : 'absolute inset-0'}>
+    <div className={isPaused ? 'absolute inset-0 geometric-paused' : 'absolute inset-0'}>
       {!hideShapes && (
         <>
           {shapes.map((shape) => {
@@ -166,7 +170,7 @@ const GeometricScene: React.FC<{
                   style={{
                     ...getShapeFaceStyle(shape, theme),
                     ...(icon !== null ? { opacity: 0 } : {}),
-                    scale: scales[getShapeScaleKey(shape)],
+                    scale: reduceMotion ? 1 : scales[getShapeScaleKey(shape)],
                   }}
                 />
                 {/* An icon slot keeps its pulse running whether the theme has icons or not, so
@@ -177,7 +181,7 @@ const GeometricScene: React.FC<{
                       className="w-full h-full flex items-center justify-center geometric-pulse transition-colors duration-1000"
                       style={{
                         color: theme.secondaryColor,
-                        scale: scales.vocal,
+                        scale: reduceMotion ? 1 : scales.vocal,
                         animationDuration: `${shape.duration * 0.5}s`,
                         animationDelay: `${shape.delay}s`,
                         '--geometric-peak': shape.opacity * 3,
@@ -268,13 +272,15 @@ const GeometricLayer: React.FC<GeometricBackgroundProps> = ({
     }))
   ), [seed]);
 
+  const reduceMotion = useReducedMotionFor('monetBackground');
+
   return (
     <motion.div
       className="absolute inset-0"
       initial={false}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.6, ease: 'easeInOut' }}
+      transition={reduceMotion ? { duration: 0 } : { duration: 0.6, ease: 'easeInOut' }}
     >
       <GeometricScene
         theme={theme}

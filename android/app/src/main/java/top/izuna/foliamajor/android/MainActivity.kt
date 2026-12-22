@@ -371,7 +371,12 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         applySystemBarAppearanceToWindow()
-        SourceWebViewLoginDialog.activeDialog?.onHostResumed()
+        if (!isFinishing && !isDestroyed) {
+            val activeLoginDialog = SourceWebViewLoginDialog.activeDialog
+            if (activeLoginDialog != null && activeLoginDialog.isAttachedTo(this)) {
+                activeLoginDialog.onHostResumed()
+            }
+        }
         val pendingOAuth = consumePendingOAuthCallbackUrl()
         if (pendingOAuth != null) {
             FoliaAndroidPlugin.activeInstance?.handleIncomingSoundCloudOAuthCallback(pendingOAuth)
@@ -404,6 +409,7 @@ class MainActivity : BridgeActivity() {
 
     override fun onDestroy() {
         neteaseBridge.close()
+        SourceWebViewLoginDialog.dismissForHost(this)
         super.onDestroy()
     }
 }

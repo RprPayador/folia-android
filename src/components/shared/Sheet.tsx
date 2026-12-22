@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Theme } from '../../types';
+import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
 import { SettingsKitThemeContext, settingsTokens, useSettingsKitTheme } from '../modal/settings/kit/kitTheme';
 import { KIT_EASE, KIT_MOTION, kitMotionTokens, kitTransition, useKitReducedMotion } from '../modal/settings/kit/motion';
 import { Tooltip } from '../modal/settings/kit';
@@ -253,7 +254,19 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
         };
 
         document.addEventListener('keydown', handleKeyDown);
+        const unregisterAndroidBack = isAndroidApp()
+            ? registerAndroidBackHandler(() => {
+                if (openSheets[openSheets.length - 1] !== token) {
+                    return false;
+                }
+                if (!closeDisabledRef.current) {
+                    requestCloseRef.current();
+                }
+                return true;
+            })
+            : null;
         return () => {
+            unregisterAndroidBack?.();
             document.removeEventListener('keydown', handleKeyDown);
             openSheets.splice(openSheets.indexOf(token), 1);
             // Back to what opened the sheet, unless focus has since been put somewhere else.

@@ -37,12 +37,19 @@ const BANDCAMP_ORIGIN = 'https://bandcamp.com';
 const BANDCAMP_DESKTOP_USER_AGENT =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const STREAM_TTL_MS = 25 * 60 * 1000;
+const TRALBUM_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_TRALBUM_CACHE = 64;
 const COLLECTION_CACHE_TTL_MS = 5 * 60 * 1000;
 const BANDCAMP_FAN_ITEMS_PAGE_SIZE = 100;
 const BANDCAMP_FAN_ITEMS_MAX_PAGES = 20;
 
 interface LoginSessionRecord {
     state: FoliumSourceLoginState;
+}
+
+interface CachedTralbumPage {
+    fetchedAt: number;
+    parsed: BandcampParsedTralbum;
 }
 
 let cachedSummary: BandcampCollectionSummary | null = null;
@@ -52,8 +59,30 @@ const collectionUrlIndex = new Map<string, string>();
 const fanAvatarCache = new Map<string, string | null>();
 const songCache = new Map<string, FoliumSourceSong>();
 const lyricsCache = new Map<string, string | null>();
+const tralbumPageCache = new Map<string, CachedTralbumPage>();
+const inflightTralbumPages = new Map<string, Promise<BandcampParsedTralbum | null>>();
+let tralbumCacheEpoch = 0;
 const loginSessions = new Map<string, LoginSessionRecord>();
 let loginSessionCounter = 0;
+
+const clearTralbumPageCache = (): void => {
+    tralbumCacheEpoch += 1;
+    tralbumPageCache.clear();
+    inflightTralbumPages.clear();
+};
+
+const cacheTralbumPage = (urlKey: string, parsed: BandcampParsedTralbum, fetchedAt: number): void => {
+    if (!urlKey) return;
+    if (tralbumPageCache.has(urlKey)) {
+        tralbumPageCache.delete(urlKey);
+    }
+    tralbumPageCache.set(urlKey, { fetchedAt, parsed });
+    while (tralbumPageCache.size > MAX_TRALBUM_CACHE) {
+        const oldest = tralbumPageCache.keys().next().value;
+        if (oldest === undefined) break;
+        tralbumPageCache.delete(oldest);
+    }
+};
 
 export const resetBandcampRuntimeCache = (): void => {
     cachedSummary = null;
@@ -63,6 +92,7 @@ export const resetBandcampRuntimeCache = (): void => {
     fanAvatarCache.clear();
     songCache.clear();
     lyricsCache.clear();
+    clearTralbumPageCache();
     loginSessions.clear();
 };
 
@@ -124,27 +154,57 @@ const rememberParsedTralbum = (parsed: BandcampParsedTralbum): void => {
 const fetchTralbumPage = async (rawUrl: string): Promise<BandcampParsedTralbum | null> => {
     const url = normalizeBandcampUrl(rawUrl);
     if (!url) return null;
-    const transport = requireTransport();
-    const res = await transport.request({
-        method: 'GET',
-        url,
-        headers: {
-            Accept: 'text/html,application/xhtml+xml',
-            Referer: `${BANDCAMP_ORIGIN}/`,
-        },
-        includeAuth: true,
-    });
-    if (!res.ok) {
-        if (res.status === 401 || res.status === 403) {
-            throw bandcampError('auth-required', `Bandcamp rejected request (${res.status})`, { httpStatus: res.status });
+
+    const cached = tralbumPageCache.get(url);
+    if (cached) {
+        if (Date.now() - cached.fetchedAt < TRALBUM_CACHE_TTL_MS) {
+            return cached.parsed;
         }
-        throw bandcampError('network', res.errorMessage || `Bandcamp page request failed (${res.status})`, { httpStatus: res.status || undefined });
+        tralbumPageCache.delete(url);
     }
-    const parsed = parseTralbumHtml(res.bodyText, res.finalUrl || url);
-    if (parsed) {
-        rememberParsedTralbum(parsed);
+
+    const existing = inflightTralbumPages.get(url);
+    if (existing) return await existing;
+
+    const epoch = tralbumCacheEpoch;
+    const run = (async (): Promise<BandcampParsedTralbum | null> => {
+        const transport = requireTransport();
+        const res = await transport.request({
+            method: 'GET',
+            url,
+            headers: {
+                Accept: 'text/html,application/xhtml+xml',
+                Referer: `${BANDCAMP_ORIGIN}/`,
+            },
+            includeAuth: true,
+        });
+        if (!res.ok) {
+            if (res.status === 401 || res.status === 403) {
+                throw bandcampError('auth-required', `Bandcamp rejected request (${res.status})`, { httpStatus: res.status });
+            }
+            throw bandcampError('network', res.errorMessage || `Bandcamp page request failed (${res.status})`, { httpStatus: res.status || undefined });
+        }
+        const parsed = parseTralbumHtml(res.bodyText, res.finalUrl || url);
+        if (parsed && epoch === tralbumCacheEpoch) {
+            rememberParsedTralbum(parsed);
+            const fetchedAt = Date.now();
+            cacheTralbumPage(url, parsed, fetchedAt);
+            const finalUrl = res.finalUrl ? normalizeBandcampUrl(res.finalUrl) : '';
+            if (finalUrl && finalUrl !== url) {
+                cacheTralbumPage(finalUrl, parsed, fetchedAt);
+            }
+        }
+        return parsed;
+    })();
+
+    inflightTralbumPages.set(url, run);
+    try {
+        return await run;
+    } finally {
+        if (inflightTralbumPages.get(url) === run) {
+            inflightTralbumPages.delete(url);
+        }
     }
-    return parsed;
 };
 
 const resolveCollectionUrl = (id: string, collection?: FoliumSourceCollection): string => {
@@ -864,6 +924,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 cachedFeedCrumb = null;
                 cachedUserAlbums = null;
                 fanAvatarCache.clear();
+                clearTralbumPageCache();
             },
 
             signInRanOut(): void {
@@ -871,6 +932,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 cachedFeedCrumb = null;
                 cachedUserAlbums = null;
                 fanAvatarCache.clear();
+                clearTralbumPageCache();
             },
 
             getLoginTexts: () => ({
@@ -908,6 +970,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                     throw bandcampError('auth-required', 'Bandcamp cookie could not be verified');
                 }
                 cachedUserAlbums = null;
+                clearTralbumPageCache();
                 return {
                     id: summary.fanId,
                     nickname: summary.name || summary.username,
@@ -928,6 +991,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 const result = await transport.openWebLogin();
                 if (result.status === 'authenticated' && result.hasCookie) {
                     cachedUserAlbums = null;
+                    clearTralbumPageCache();
                     loginSessions.set(key, { state: { state: 'confirmed' } });
                 } else if (result.status === 'cancelled') {
                     loginSessions.set(key, { state: { state: 'expired', failure: { case: 'browser-closed-early' } } });

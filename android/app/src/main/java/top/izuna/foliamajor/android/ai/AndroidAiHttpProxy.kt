@@ -222,11 +222,30 @@ class AndroidAiHttpProxy(
         }
         if (slot == AndroidKeystoreSecretStore.KEY_OPENAI) {
             val boundEndpoint = secretStore.readOpenAiBoundEndpoint()
-            val targetEndpoint = AndroidKeystoreSecretStore.normalizeEndpoint(req.endpointUrl ?: req.url)
-            if (boundEndpoint != null && targetEndpoint != null && boundEndpoint != targetEndpoint) {
+            val targetEndpoint = AndroidKeystoreSecretStore.normalizeEndpoint(req.url)
+            if (boundEndpoint == null || targetEndpoint == null || boundEndpoint != targetEndpoint) {
+                val message = if (boundEndpoint != null) {
+                    "Saved API key is bound to another endpoint ($boundEndpoint). Re-enter your API key for this endpoint."
+                } else {
+                    "Saved API key is not bound to an endpoint. Re-enter your API key for this endpoint."
+                }
                 return ResolvedKey(
                     errorCode = "endpoint-mismatch",
-                    errorMessage = "Saved API key is bound to another endpoint ($boundEndpoint). Re-enter your API key for this endpoint.",
+                    errorMessage = message,
+                )
+            }
+        }
+        if (slot == AndroidKeystoreSecretStore.KEY_GEMINI) {
+            val httpUrl = req.url.trim().toHttpUrlOrNull()
+            if (
+                httpUrl == null ||
+                httpUrl.scheme != "https" ||
+                httpUrl.host.lowercase() != "generativelanguage.googleapis.com" ||
+                httpUrl.port != 443
+            ) {
+                return ResolvedKey(
+                    errorCode = "endpoint-mismatch",
+                    errorMessage = "Gemini API key can only be sent over HTTPS to generativelanguage.googleapis.com.",
                 )
             }
         }
