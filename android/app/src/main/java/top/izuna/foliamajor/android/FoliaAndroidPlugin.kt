@@ -88,7 +88,7 @@ class FoliaAndroidPlugin : Plugin() {
         AndroidKeystoreSecretStore.create(context)
     }
     private val aiHttpProxy: AndroidAiHttpProxy by lazy {
-        AndroidAiHttpProxy(aiSecretStore)
+        AndroidAiHttpProxy(aiSecretStore, baseClient = FoliaHttpClients.aiProxyClient())
     }
     private val sourceSecretStore: AndroidSourceSecretStore by lazy {
         AndroidSourceSecretStore.create(context)
@@ -102,11 +102,13 @@ class FoliaAndroidPlugin : Plugin() {
                 redirectUri = BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI,
             ),
             secretStore = sourceSecretStore,
+            httpClient = FoliaHttpClients.soundCloudOAuthClient(),
         )
     }
     private val sourceHttpProxy: AndroidSourceHttpProxy by lazy {
         AndroidSourceHttpProxy(
             secretStore = sourceSecretStore,
+            baseClient = FoliaHttpClients.sourceApiClient(),
             oauthTokenRefresher = { sourceId, failedToken ->
                 if (sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
                     soundCloudOAuthManager.refreshTokenIfNeeded(failedToken)
@@ -586,6 +588,7 @@ class FoliaAndroidPlugin : Plugin() {
     fun clearNativeCache(call: PluginCall) {
         aiExecutor.execute {
             try {
+                FoliaHttpClients.evictCoverCache()
                 context.cacheDir?.listFiles()?.forEach { child ->
                     child.deleteRecursively()
                 }

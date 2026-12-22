@@ -5,13 +5,16 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import top.izuna.foliamajor.android.FoliaHttpClients
 import java.io.ByteArrayInputStream
 import java.io.Closeable
 import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.net.URI
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 /**
@@ -299,6 +302,64 @@ internal class RangeAwareProxyInputStream(
 }
 
 /**
+ * Streaming InputStream wrapper for cover art responses that enforces a strict upper byte limit
+ * (16 MiB) on chunked/unknown-length bodies and closes the underlying OkHttp Response when WebView
+ * closes, abandons, or overflows the stream.
+ */
+internal class BoundedProxyInputStream(
+    delegate: InputStream,
+    private val resource: Closeable?,
+    private val maxBytes: Long,
+) : FilterInputStream(delegate) {
+    @Volatile
+    private var closed = false
+    private var bytesRead = 0L
+
+    override fun read(): Int {
+        if (closed) return -1
+        val b = super.read()
+        if (b >= 0) {
+            bytesRead += 1L
+            if (bytesRead > maxBytes) {
+                close()
+                throw IOException("Cover response exceeded maximum size of $maxBytes bytes")
+            }
+        }
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (closed) return -1
+        if (len <= 0) return 0
+        val remainingAllowed = maxBytes - bytesRead
+        val toRead = minOf(len.toLong(), remainingAllowed + 1L).toInt()
+        val count = super.read(b, off, toRead)
+        if (count > 0) {
+            bytesRead += count.toLong()
+            if (bytesRead > maxBytes) {
+                close()
+                throw IOException("Cover response exceeded maximum size of $maxBytes bytes")
+            }
+        }
+        return count
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        try {
+            super.close()
+        } finally {
+            try {
+                resource?.close()
+            } catch (_: Exception) {
+                // Best-effort OkHttp response close.
+            }
+        }
+    }
+}
+
+/**
  * Generic OkHttp proxy for Android streaming sources.
  * Enforces per-source HTTPS domain allowlists (including redirect targets), injects Keystore-stored cookies
  * strictly onto authenticated hosts, allows only safe request headers, and redacts cookie tokens from all outputs.
@@ -308,12 +369,23 @@ class AndroidSourceHttpProxy(
     val registry: SourceProxyRegistry = SourceProxyRegistry(),
     private val baseClient: OkHttpClient = defaultClient(),
     private val oauthTokenRefresher: ((sourceId: String, failedToken: String?) -> Boolean)? = null,
+    private val coverClient: OkHttpClient? = null,
+    maxConcurrentCoverFetches: Int = DEFAULT_MAX_CONCURRENT_COVER_FETCHES,
+    private val coverAcquireTimeoutMs: Long = DEFAULT_COVER_ACQUIRE_TIMEOUT_MS,
+    private val streamRedirectHopTimeoutMs: Long = DEFAULT_STREAM_REDIRECT_HOP_TIMEOUT_MS,
+    private val streamNegotiationDeadlineMs: Long = DEFAULT_STREAM_NEGOTIATION_DEADLINE_MS,
 ) {
+    private val coverSemaphore = Semaphore(maxConcurrentCoverFetches.coerceAtLeast(1), true)
+
     companion object {
         private const val TAG = "FoliaSourceHttpProxy"
         private const val MAX_BODY_CHARS = 2_000_000
-        private const val MAX_BINARY_BYTES = 16 * 1024 * 1024
+        internal const val MAX_BINARY_BYTES = 16 * 1024 * 1024
         private const val MAX_REDIRECTS = 5
+        internal const val DEFAULT_MAX_CONCURRENT_COVER_FETCHES = 4
+        internal const val DEFAULT_COVER_ACQUIRE_TIMEOUT_MS = 5_000L
+        internal const val DEFAULT_STREAM_REDIRECT_HOP_TIMEOUT_MS = 10_000L
+        internal const val DEFAULT_STREAM_NEGOTIATION_DEADLINE_MS = 20_000L
         private val RASTER_CONTENT_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp")
         private val CONTENT_RANGE_START_REGEX = Regex("^bytes\\s+(\\d+)-", RegexOption.IGNORE_CASE)
         private val REQUEST_RANGE_START_REGEX = Regex("^bytes=(\\d+)-", RegexOption.IGNORE_CASE)
@@ -338,13 +410,7 @@ class AndroidSourceHttpProxy(
             "x-requested-with",
         )
 
-        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
+        internal fun defaultClient(): OkHttpClient = FoliaHttpClients.sourceApiClient()
 
         fun extractCookieValue(cookieHeader: String?, cookieName: String): String? {
             if (cookieHeader.isNullOrBlank() || cookieName.isBlank()) return null
@@ -651,15 +717,121 @@ class AndroidSourceHttpProxy(
         }
     }
 
-    /** Fetches whitelisted cover/image media bytes without auth cookies for same-origin CORS-safe WebView rendering. */
-    fun fetchCoverMedia(rawUrl: String, isHead: Boolean = false): SourceBinaryResponse {
-        val uri = registry.parseHttpsUri(rawUrl)
-            ?: return SourceBinaryResponse(false, 403, "text/plain", ByteArray(0))
+    /**
+     * Opens a streaming cover/image response without auth cookies or 16 MiB heap buffering.
+     * Enforces cover allowlists on every redirect hop, NetEase raster MIME validation, 16 MiB size cap
+     * on both known-length and chunked bodies, and a concurrency cap so cover grids cannot starve audio streams.
+     */
+    fun openCoverMedia(rawUrl: String, isHead: Boolean = false): SourceStreamResponse {
+        val initialUri = registry.parseHttpsUri(rawUrl)
+            ?: return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
         if (!registry.isCoverUrlAllowed(rawUrl)) {
-            return SourceBinaryResponse(false, 403, "text/plain", ByteArray(0))
+            return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
         }
-        return fetchBinaryResource(uri, acceptHeader = "image/*,*/*;q=0.8", rangeHeader = null, defaultContentType = "image/jpeg", isHead = isHead)
+
+        val acquired = try {
+            coverSemaphore.tryAcquire(coverAcquireTimeoutMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (!acquired) {
+            Log.w(TAG, "[openCoverMedia] Shedding excess cover request host=${initialUri.host} due to concurrency cap")
+            return SourceStreamResponse(false, 503, "text/plain", ByteArrayInputStream(ByteArray(0)))
+        }
+
+        val effectiveClient = (coverClient ?: baseClient).newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        val artworkOnly = registry.isNeteaseArtwork(initialUri)
+        var currentUri = initialUri
+
+        return try {
+            var hops = 0
+            while (hops <= MAX_REDIRECTS) {
+                val reqBuilder = buildMediaRequestBuilder(
+                    currentUri,
+                    acceptHeader = "image/*,*/*;q=0.8",
+                    rangeHeader = null,
+                    isHead = isHead,
+                )
+                val res = effectiveClient.newCall(reqBuilder.build()).execute()
+                if (res.code in setOf(301, 302, 303, 307, 308)) {
+                    val location = res.header("Location")?.trim()
+                    res.close()
+                    if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
+                        val resolved = try {
+                            currentUri.resolve(location)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        val allowed = resolved != null && if (artworkOnly) {
+                            registry.isNeteaseArtwork(resolved)
+                        } else {
+                            registry.isCoverUrlAllowed(resolved.toString())
+                        }
+                        if (resolved == null || !allowed) {
+                            return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
+                        }
+                        currentUri = resolved
+                        hops += 1
+                        continue
+                    }
+                    return SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
+                }
+
+                val rawType = res.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
+                if (artworkOnly && (res.code != 200 || rawType !in RASTER_CONTENT_TYPES)) {
+                    val status = if (res.code in 400..599) res.code else 415
+                    res.close()
+                    return SourceStreamResponse(false, status, "text/plain", ByteArrayInputStream(ByteArray(0)))
+                }
+
+                val body = res.body
+                val headerLength = res.header("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it >= 0L }
+                val bodyLength = body?.contentLength()?.takeIf { it >= 0L }
+                val declaredLength = headerLength ?: bodyLength
+                if (declaredLength != null && declaredLength > MAX_BINARY_BYTES) {
+                    res.close()
+                    return SourceStreamResponse(false, 413, "text/plain", ByteArrayInputStream(ByteArray(0)))
+                }
+
+                val contentType = resolveMediaContentType(res.header("Content-Type"), "image/jpeg")
+                val acceptRanges = res.header("Accept-Ranges")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: if (res.code == 206) "bytes" else null
+                if (!(res.isSuccessful || res.code == 206)) {
+                    Log.w(TAG, "[openCoverMedia] Non-OK upstream host=${currentUri.host} status=${res.code} contentType=$contentType")
+                }
+
+                val stream: InputStream = if (isHead || body == null) {
+                    res.close()
+                    ByteArrayInputStream(ByteArray(0))
+                } else {
+                    BoundedProxyInputStream(body.byteStream(), res, MAX_BINARY_BYTES.toLong())
+                }
+                return SourceStreamResponse(
+                    ok = res.isSuccessful || res.code == 206,
+                    status = res.code,
+                    contentType = contentType,
+                    stream = stream,
+                    contentLength = declaredLength,
+                    contentRange = res.header("Content-Range"),
+                    acceptRanges = acceptRanges,
+                )
+            }
+            SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
+        } catch (err: Exception) {
+            Log.w(TAG, "[openCoverMedia] Proxy exception host=${currentUri.host}: ${err.javaClass.simpleName}")
+            SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
+        } finally {
+            coverSemaphore.release()
+        }
     }
+
+    /** Streams whitelisted cover/image media without auth cookies for same-origin CORS-safe WebView rendering. */
+    fun fetchCoverMedia(rawUrl: String, isHead: Boolean = false): SourceStreamResponse =
+        openCoverMedia(rawUrl, isHead = isHead)
 
     /**
      * Fetches whitelisted streaming media into a bounded byte array (used for small manifests/tests).
@@ -678,9 +850,11 @@ class AndroidSourceHttpProxy(
 
     /**
      * Opens a true streaming binary response for whitelisted audio/HLS/cover media without buffering
-     * the full body in memory. Follows allowed HTTPS redirects, forwards Range headers for 206 seeking,
-     * attaches source-appropriate Referer, normalizes audio MIME types (e.g. Bandcamp mp3-128), and
-     * wraps 206 streams in [RangeAwareProxyInputStream] so Chromium WebView never double-skips past EOF.
+     * the full body in memory. Follows allowed HTTPS redirects within a bounded per-hop and total
+     * negotiation deadline while keeping total playback duration unbounded (`callTimeout = 0`),
+     * forwards Range headers for 206 seeking, attaches source-appropriate Referer, normalizes audio
+     * MIME types (e.g. Bandcamp mp3-128), and wraps 206 streams in [RangeAwareProxyInputStream] so
+     * Chromium WebView never double-skips past EOF.
      */
     fun openStreamMedia(rawUrl: String, rangeHeader: String? = null, isHead: Boolean = false): SourceStreamResponse {
         val initialUri = registry.parseHttpsUri(rawUrl)
@@ -688,18 +862,26 @@ class AndroidSourceHttpProxy(
         if (!registry.isMediaUrlAllowed(rawUrl)) {
             return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
         }
-        val streamClient = baseClient.newBuilder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .callTimeout(0, TimeUnit.MILLISECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
 
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(streamNegotiationDeadlineMs)
         var currentUri = initialUri
         return try {
             var hops = 0
             while (hops <= MAX_REDIRECTS) {
+                val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+                if (remainingMs <= 0L) {
+                    Log.w(TAG, "[openStreamMedia] Redirect negotiation deadline exceeded host=${currentUri.host}")
+                    return SourceStreamResponse(false, 504, "text/plain", ByteArrayInputStream(ByteArray(0)))
+                }
+                val hopTimeoutMs = minOf(streamRedirectHopTimeoutMs, remainingMs).coerceAtLeast(1L)
+                val streamClient = baseClient.newBuilder()
+                    .connectTimeout(hopTimeoutMs, TimeUnit.MILLISECONDS)
+                    .readTimeout(hopTimeoutMs, TimeUnit.MILLISECONDS)
+                    .callTimeout(0, TimeUnit.MILLISECONDS)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .build()
+
                 val reqBuilder = buildMediaRequestBuilder(
                     currentUri,
                     acceptHeader = "*/*",

@@ -7,10 +7,23 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import top.izuna.foliamajor.android.FoliaHttpClients
+import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Future
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Self-contained Android native bridge for scoped NetEase Cloud Music API endpoints:
@@ -25,6 +38,9 @@ import java.util.concurrent.TimeUnit
 class NeteaseBridge(
     private val httpClient: OkHttpClient = defaultClient(),
     private val bridgeCache: NeteaseBridgeCache = NeteaseBridgeCache(),
+    private val songUrlDeadlineMs: Long = DEFAULT_SONG_URL_DEADLINE_MS,
+    private val playlistChunkDeadlineMs: Long = DEFAULT_PLAYLIST_CHUNK_DEADLINE_MS,
+    private val keyRefreshWaitTimeoutMs: Long = DEFAULT_KEY_REFRESH_WAIT_TIMEOUT_MS,
 ) {
     companion object {
         private const val TAG = "NeteaseBridge"
@@ -34,6 +50,11 @@ class NeteaseBridge(
         private const val XEAPI_DOMAIN = "https://interface3.music.163.com"
 
         private const val SONG_DETAIL_CHUNK_SIZE = 400
+        private const val MAX_CHUNK_WORKERS = 4
+        internal const val DEFAULT_SONG_URL_DEADLINE_MS = 15_000L
+        internal const val DEFAULT_SONG_URL_PROBE_TIMEOUT_MS = 8_000L
+        internal const val DEFAULT_PLAYLIST_CHUNK_DEADLINE_MS = 20_000L
+        internal const val DEFAULT_KEY_REFRESH_WAIT_TIMEOUT_MS = 8_000L
         private const val PLAYLIST_TRACK_IDS_TTL_MS = 60_000L
         private const val LIST_CACHE_TTL_MS = 20_000L
         private const val ALBUM_CACHE_TTL_MS = 30_000L
@@ -73,12 +94,7 @@ class NeteaseBridge(
 
         private val FORM_MEDIA_TYPE = "application/x-www-form-urlencoded; charset=utf-8".toMediaType()
 
-        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
+        internal fun defaultClient(): OkHttpClient = FoliaHttpClients.neteaseClient()
 
         fun encodeTypeForLevel(level: String): String = when (level.lowercase()) {
             "standard", "higher", "exhigh", "vivid" -> "mp3"
@@ -190,7 +206,54 @@ class NeteaseBridge(
     @Volatile
     private var cachedAnonToken: String = ""
 
+    private class InFlightKeyRefresh {
+        val latch = CountDownLatch(1)
+
+        @Volatile
+        var keyState: NeteaseCrypto.XeapiPublicKeyState? = null
+
+        @Volatile
+        var error: Throwable? = null
+    }
+
     private val keyLock = Any()
+    private var inFlightKeyRefresh: InFlightKeyRefresh? = null
+
+    private val chunkWorkerSeq = AtomicInteger(0)
+    private val chunkExecutor: ThreadPoolExecutor = ThreadPoolExecutor(
+        MAX_CHUNK_WORKERS,
+        MAX_CHUNK_WORKERS,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(),
+        ThreadFactory { runnable ->
+            Thread(runnable, "folia-netease-chunk-${chunkWorkerSeq.incrementAndGet()}").apply {
+                isDaemon = true
+            }
+        },
+    ).apply {
+        allowCoreThreadTimeOut(true)
+    }
+
+    /** Shuts down the bounded playlist chunk worker pool when the hosting activity/bridge is destroyed. */
+    fun close() {
+        chunkExecutor.shutdownNow()
+    }
+
+    private fun remainingDeadlineMs(deadlineNanos: Long): Long =
+        TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+
+    private fun clientWithTimeout(timeoutMs: Long?): OkHttpClient {
+        if (timeoutMs == null) return httpClient
+        val clamped = timeoutMs.coerceAtLeast(1L)
+        val connectMs = httpClient.connectTimeoutMillis.toLong().let { if (it > 0L) minOf(it, clamped) else clamped }
+        val readMs = httpClient.readTimeoutMillis.toLong().let { if (it > 0L) minOf(it, clamped) else clamped }
+        return httpClient.newBuilder()
+            .connectTimeout(connectMs, TimeUnit.MILLISECONDS)
+            .readTimeout(readMs, TimeUnit.MILLISECONDS)
+            .callTimeout(clamped, TimeUnit.MILLISECONDS)
+            .build()
+    }
 
     fun handleRequest(routePath: String, rawQuery: String?, extraCookieHeader: String? = null): BridgeResponse {
         var route = "/"
@@ -615,24 +678,106 @@ class NeteaseBridge(
         }
 
         val pageIds = trackIds.subList(offset, end)
+        val chunks = pageIds.chunked(SONG_DETAIL_CHUNK_SIZE)
         val mergedSongs = JSONArray()
         val mergedPrivileges = JSONArray()
 
-        for (chunk in pageIds.chunked(SONG_DETAIL_CHUNK_SIZE)) {
-            val cJson = "[" + chunk.joinToString(",") { """{"id":$it}""" } + "]"
+        if (chunks.size == 1) {
+            val cJson = "[" + chunks[0].joinToString(",") { """{"id":$it}""" } + "]"
             val songDetailData = JSONObject().apply { put("c", cJson) }
-            val chunkRes = postEapi("/api/v3/song/detail", songDetailData, cookies, allowAnonFallback = true)
+            val chunkRes = postEapi(
+                "/api/v3/song/detail",
+                songDetailData,
+                cookies,
+                allowAnonFallback = true,
+                timeoutMs = playlistChunkDeadlineMs,
+            )
             val chunkJson = safeJsonObject(chunkRes.bodyText)
-            if (chunkJson.optInt("code", -1) != 200) {
+            if (chunkRes.statusCode != 200 || chunkJson.optInt("code", -1) != 200) {
                 return BridgeResponse(chunkRes.statusCode, chunkJson.toString())
             }
-            val songs = chunkJson.optJSONArray("songs")
-            if (songs != null) {
-                for (i in 0 until songs.length()) mergedSongs.put(songs.get(i))
+            appendJsonArray(mergedSongs, chunkJson.optJSONArray("songs"))
+            appendJsonArray(mergedPrivileges, chunkJson.optJSONArray("privileges"))
+        } else {
+            val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(playlistChunkDeadlineMs)
+            val firstError = AtomicReference<BridgeResponse?>(null)
+            val futures = ArrayList<Future<JSONObject?>>(chunks.size)
+            val cookiesSnapshot = LinkedHashMap(cookies)
+
+            for (chunk in chunks) {
+                val cJson = "[" + chunk.joinToString(",") { """{"id":$it}""" } + "]"
+                val future = chunkExecutor.submit(Callable<JSONObject?> {
+                    if (firstError.get() != null || Thread.currentThread().isInterrupted) {
+                        return@Callable null
+                    }
+                    val remainingMs = remainingDeadlineMs(deadlineNanos)
+                    if (remainingMs <= 0L) {
+                        firstError.compareAndSet(null, BridgeResponse(504, """{"code":504,"msg":"Playlist detail chunk timed out"}"""))
+                        return@Callable null
+                    }
+                    val songDetailData = JSONObject().apply { put("c", cJson) }
+                    val chunkRes = postEapi(
+                        "/api/v3/song/detail",
+                        songDetailData,
+                        LinkedHashMap(cookiesSnapshot),
+                        allowAnonFallback = true,
+                        timeoutMs = remainingMs,
+                    )
+                    val chunkJson = safeJsonObject(chunkRes.bodyText)
+                    if (chunkRes.statusCode != 200 || chunkJson.optInt("code", -1) != 200) {
+                        firstError.compareAndSet(null, BridgeResponse(chunkRes.statusCode, chunkJson.toString()))
+                        return@Callable null
+                    }
+                    chunkJson
+                })
+                futures.add(future)
             }
-            val privileges = chunkJson.optJSONArray("privileges")
-            if (privileges != null) {
-                for (i in 0 until privileges.length()) mergedPrivileges.put(privileges.get(i))
+
+            val orderedResults = ArrayList<JSONObject>(chunks.size)
+            for (future in futures) {
+                firstError.get()?.let { errRes ->
+                    futures.forEach { it.cancel(true) }
+                    return errRes
+                }
+                val remainingMs = remainingDeadlineMs(deadlineNanos)
+                if (remainingMs <= 0L) {
+                    futures.forEach { it.cancel(true) }
+                    return BridgeResponse(504, """{"code":504,"msg":"Playlist detail chunk timed out"}""")
+                }
+                val chunkJson = try {
+                    future.get(remainingMs, TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) {
+                    futures.forEach { it.cancel(true) }
+                    return BridgeResponse(504, """{"code":504,"msg":"Playlist detail chunk timed out"}""")
+                } catch (_: CancellationException) {
+                    futures.forEach { it.cancel(true) }
+                    return firstError.get() ?: BridgeResponse(502, """{"code":502,"msg":"Playlist detail chunk cancelled"}""")
+                } catch (err: ExecutionException) {
+                    futures.forEach { it.cancel(true) }
+                    val cause = err.cause
+                    if (cause is VirtualMachineError) throw cause
+                    return firstError.get() ?: BridgeResponse(
+                        502,
+                        JSONObject().apply {
+                            put("code", 502)
+                            put("msg", (cause ?: err).javaClass.simpleName)
+                        }.toString(),
+                    )
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    futures.forEach { it.cancel(true) }
+                    return BridgeResponse(502, """{"code":502,"msg":"Playlist detail chunk interrupted"}""")
+                }
+                if (chunkJson == null) {
+                    futures.forEach { it.cancel(true) }
+                    return firstError.get() ?: BridgeResponse(502, """{"code":502,"msg":"Playlist detail chunk failed"}""")
+                }
+                orderedResults.add(chunkJson)
+            }
+
+            for (chunkJson in orderedResults) {
+                appendJsonArray(mergedSongs, chunkJson.optJSONArray("songs"))
+                appendJsonArray(mergedPrivileges, chunkJson.optJSONArray("privileges"))
             }
         }
 
@@ -645,6 +790,13 @@ class NeteaseBridge(
             put("nextOffset", end)
         }
         return BridgeResponse(200, combined.toString())
+    }
+
+    private fun appendJsonArray(target: JSONArray, source: JSONArray?) {
+        if (source == null) return
+        for (i in 0 until source.length()) {
+            target.put(source.get(i))
+        }
     }
 
     private fun handleCloudSearch(
@@ -701,11 +853,16 @@ class NeteaseBridge(
         val forceHttps = query["https"] != "false"
         val signedIn = !cookies["MUSIC_U"].isNullOrBlank()
         val levels = fallbackLevelsFor(requestedLevel)
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(songUrlDeadlineMs)
 
         var firstResponse: BridgeResponse? = null
         var bestTrialResponse: BridgeResponse? = null
+        var xeapiDisabledForCall = false
 
         for (level in levels) {
+            val remainingBeforeXeapiMs = remainingDeadlineMs(deadlineNanos)
+            if (remainingBeforeXeapiMs <= 0L) break
+
             val encodeType = encodeTypeForLevel(level)
             val params = LinkedHashMap<String, String>().apply {
                 put("ids", "[$id]")
@@ -716,33 +873,48 @@ class NeteaseBridge(
                 params["immerseType"] = query["immerseType"]?.ifBlank { "c51" } ?: "c51"
             }
 
-            val xeapiResult: UpstreamResult? = try {
-                postXeapi("/api/song/enhance/player/url/v1", params, cookies, allowAnonFallback = true)
-            } catch (err: Throwable) {
-                if (err is VirtualMachineError) throw err
-                Log.w(TAG, "[NeteaseBridge] XEAPI /song/url/v1 failed for level=$level; falling back to EAPI", err)
-                null
-            }
-
-            if (xeapiResult != null) {
-                val xeapiJson = safeJsonObject(xeapiResult.bodyText)
-                val topCode = xeapiJson.optInt("code", 200)
-                if (topCode in AUTH_REFUSAL_CODES) {
-                    return BridgeResponse(xeapiResult.statusCode, xeapiResult.bodyText)
+            var xeapiConfirmedTrial = false
+            if (!xeapiDisabledForCall) {
+                val probeTimeoutMs = minOf(DEFAULT_SONG_URL_PROBE_TIMEOUT_MS, remainingBeforeXeapiMs)
+                val xeapiResult: UpstreamResult? = try {
+                    postXeapi(
+                        "/api/song/enhance/player/url/v1",
+                        params,
+                        cookies,
+                        allowAnonFallback = true,
+                        timeoutMs = probeTimeoutMs,
+                    )
+                } catch (err: Throwable) {
+                    if (err is VirtualMachineError) throw err
+                    Log.w(TAG, "[NeteaseBridge] XEAPI /song/url/v1 failed for level=$level; skipping XEAPI for remaining levels", err)
+                    xeapiDisabledForCall = true
+                    null
                 }
-                val item = xeapiJson.optJSONArray("data")?.optJSONObject(0)
-                val url = item?.optString("url", "") ?: ""
-                val isTrial = item?.optJSONObject("freeTrialInfo") != null
-                val candidate = BridgeResponse(xeapiResult.statusCode, normalizeHttpsAudioUrl(xeapiResult.bodyText, forceHttps))
-                if (firstResponse == null) firstResponse = candidate
 
-                if (topCode == 200 && url.startsWith("http")) {
-                    if (!isTrial || !signedIn) {
-                        return candidate
+                if (xeapiResult != null) {
+                    val xeapiJson = safeJsonObject(xeapiResult.bodyText)
+                    val topCode = xeapiJson.optInt("code", 200)
+                    if (topCode in AUTH_REFUSAL_CODES) {
+                        return BridgeResponse(xeapiResult.statusCode, xeapiResult.bodyText)
                     }
-                    if (bestTrialResponse == null) bestTrialResponse = candidate
+                    val item = xeapiJson.optJSONArray("data")?.optJSONObject(0)
+                    val url = item?.optString("url", "") ?: ""
+                    val isTrial = item?.optJSONObject("freeTrialInfo") != null
+                    val candidate = BridgeResponse(xeapiResult.statusCode, normalizeHttpsAudioUrl(xeapiResult.bodyText, forceHttps))
+                    if (firstResponse == null) firstResponse = candidate
+
+                    if (topCode == 200 && url.startsWith("http")) {
+                        if (!isTrial || !signedIn) {
+                            return candidate
+                        }
+                        xeapiConfirmedTrial = true
+                        if (bestTrialResponse == null) bestTrialResponse = candidate
+                    }
                 }
             }
+
+            val remainingBeforeEapiMs = remainingDeadlineMs(deadlineNanos)
+            if (remainingBeforeEapiMs <= 0L) break
 
             // Fallback to EAPI at this level when XEAPI failed, returned empty URL, or returned a risk-controlled trial.
             val eapiData = JSONObject().apply {
@@ -750,8 +922,15 @@ class NeteaseBridge(
                 put("level", level)
                 put("encodeType", encodeType)
             }
+            val eapiProbeTimeoutMs = minOf(DEFAULT_SONG_URL_PROBE_TIMEOUT_MS, remainingBeforeEapiMs)
             val eapiResult = try {
-                postEapi("/api/song/enhance/player/url/v1", eapiData, cookies, allowAnonFallback = true)
+                postEapi(
+                    "/api/song/enhance/player/url/v1",
+                    eapiData,
+                    cookies,
+                    allowAnonFallback = true,
+                    timeoutMs = eapiProbeTimeoutMs,
+                )
             } catch (err: Throwable) {
                 if (err is VirtualMachineError) throw err
                 Log.w(TAG, "[NeteaseBridge] EAPI /song/url/v1 failed for level=$level", err)
@@ -774,6 +953,11 @@ class NeteaseBridge(
                         return candidate
                     }
                     if (bestTrialResponse == null) bestTrialResponse = candidate
+                    // Both XEAPI and EAPI (or EAPI when XEAPI is disabled) confirmed a definitive trial restriction;
+                    // lower quality tiers will remain trial-restricted, so short-circuit immediately.
+                    if (xeapiConfirmedTrial || xeapiDisabledForCall) {
+                        return bestTrialResponse
+                    }
                 }
             }
         }
@@ -830,6 +1014,7 @@ class NeteaseBridge(
         data: JSONObject,
         rawCookies: MutableMap<String, String>,
         allowAnonFallback: Boolean = true,
+        timeoutMs: Long? = null,
     ): UpstreamResult {
         val cookies = enrichCookies(rawCookies, allowAnonFallback)
         val headerObj = JSONObject().apply {
@@ -859,7 +1044,7 @@ class NeteaseBridge(
             .header("User-Agent", UA_EAPI)
             .header("Cookie", serializeHeaderCookies(headerObj))
             .build()
-        return executePlainRequest(req)
+        return executePlainRequest(req, timeoutMs)
     }
 
     private fun postXeapi(
@@ -868,9 +1053,11 @@ class NeteaseBridge(
         rawCookies: MutableMap<String, String>,
         allowKeyRetry: Boolean = true,
         allowAnonFallback: Boolean = true,
+        timeoutMs: Long? = null,
     ): UpstreamResult {
         val cookies = enrichCookies(rawCookies, allowAnonFallback)
-        val keyState = ensureXeapiPublicKey(forceRefresh = false)
+        val keyWaitMs = if (timeoutMs != null) minOf(keyRefreshWaitTimeoutMs, timeoutMs) else keyRefreshWaitTimeoutMs
+        val keyState = ensureXeapiPublicKey(forceRefresh = false, waitTimeoutMs = keyWaitMs)
         val xeapiOs = "android"
         val xeapiAppver = if (cookies["os"] == "android" && !cookies["appver"].isNullOrBlank()) cookies["appver"]!! else "9.1.65"
         val xeapiOsver = if (cookies["os"] == "android" && !cookies["osver"].isNullOrBlank()) cookies["osver"]!! else "16"
@@ -901,7 +1088,7 @@ class NeteaseBridge(
             .header("Cookie", serializeCookies(cookies))
         cookies["MUSIC_U"]?.let { builder.header("x-music-u", it) }
 
-        httpClient.newCall(builder.build()).execute().use { response ->
+        clientWithTimeout(timeoutMs).newCall(builder.build()).execute().use { response ->
             val rawBytes = response.body?.bytes() ?: ByteArray(0)
             val setCookies = response.headers("Set-Cookie")
             val bodyText = try {
@@ -912,27 +1099,67 @@ class NeteaseBridge(
             val parsed = safeJsonObject(bodyText)
             val code = parsed.optInt("code", 200)
             if (allowKeyRetry && (code == -460 || code == 400 || rawBytes.isEmpty())) {
-                ensureXeapiPublicKey(forceRefresh = true)
-                return postXeapi(uri, params, rawCookies, allowKeyRetry = false, allowAnonFallback = allowAnonFallback)
+                ensureXeapiPublicKey(forceRefresh = true, waitTimeoutMs = keyWaitMs)
+                return postXeapi(
+                    uri,
+                    params,
+                    rawCookies,
+                    allowKeyRetry = false,
+                    allowAnonFallback = allowAnonFallback,
+                    timeoutMs = timeoutMs,
+                )
             }
             return UpstreamResult(response.code, bodyText, setCookies)
         }
     }
 
-    private fun ensureXeapiPublicKey(forceRefresh: Boolean): NeteaseCrypto.XeapiPublicKeyState {
+    private fun ensureXeapiPublicKey(
+        forceRefresh: Boolean,
+        waitTimeoutMs: Long = keyRefreshWaitTimeoutMs,
+    ): NeteaseCrypto.XeapiPublicKeyState {
         if (!forceRefresh) {
             cachedXeapiKey?.let { return it }
         }
+        val previousKey = cachedXeapiKey
+        var isLeader = false
+        val flight: InFlightKeyRefresh
         synchronized(keyLock) {
             if (!forceRefresh) {
                 cachedXeapiKey?.let { return it }
             }
+            val existing = inFlightKeyRefresh
+            if (existing != null) {
+                flight = existing
+            } else {
+                flight = InFlightKeyRefresh()
+                inFlightKeyRefresh = flight
+                isLeader = true
+            }
+        }
+
+        if (!isLeader) {
+            val completed = try {
+                flight.latch.await(waitTimeoutMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+            } catch (err: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw SocketTimeoutException("Interrupted while waiting for XEAPI key refresh")
+            }
+            if (!completed) {
+                throw SocketTimeoutException("Timed out waiting for XEAPI key refresh")
+            }
+            flight.keyState?.let { return it }
+            flight.error?.let { throw it }
+            cachedXeapiKey?.let { return it }
+            throw IllegalStateException("XEAPI key refresh completed without key state")
+        }
+
+        try {
             val nonce = NeteaseCrypto.generateNumericNonce(16)
             val timestamp = System.currentTimeMillis().toString()
             val devId = deviceId
             val form = linkedMapOf(
                 "appVersion" to "9.5.61",
-                "currentKeyVersion" to (cachedXeapiKey?.version ?: ""),
+                "currentKeyVersion" to (previousKey?.version ?: ""),
                 "deviceId" to devId,
                 "nonce" to nonce,
                 "os" to "android",
@@ -949,7 +1176,7 @@ class NeteaseBridge(
                 .header("User-Agent", UA_ANDROID)
                 .header("Cookie", "deviceId=${URLEncoder.encode(devId, "UTF-8")}")
                 .build()
-            httpClient.newCall(req).execute().use { response ->
+            clientWithTimeout(waitTimeoutMs).newCall(req).execute().use { response ->
                 val text = response.body?.string() ?: throw IllegalStateException("Empty key exchange body")
                 val json = JSONObject(text)
                 if (json.optInt("code") != 200) {
@@ -958,8 +1185,8 @@ class NeteaseBridge(
                 val data = json.getJSONObject("data")
                 val encryptedData = data.getString("encryptedData")
                 val decoded = NeteaseCrypto.xeapiDecryptPublicKey(encryptedData)
-                val merged = if (decoded.sk.isEmpty() && cachedXeapiKey != null) {
-                    decoded.copy(sk = cachedXeapiKey!!.sk)
+                val merged = if (decoded.sk.isEmpty() && previousKey != null) {
+                    decoded.copy(sk = previousKey.sk)
                 } else {
                     decoded
                 }
@@ -967,13 +1194,24 @@ class NeteaseBridge(
                     "Incomplete XEAPI key state"
                 }
                 cachedXeapiKey = merged
+                flight.keyState = merged
                 return merged
             }
+        } catch (err: Throwable) {
+            flight.error = err
+            throw err
+        } finally {
+            synchronized(keyLock) {
+                if (inFlightKeyRefresh === flight) {
+                    inFlightKeyRefresh = null
+                }
+            }
+            flight.latch.countDown()
         }
     }
 
-    private fun executePlainRequest(req: Request): UpstreamResult {
-        httpClient.newCall(req).execute().use { response ->
+    private fun executePlainRequest(req: Request, timeoutMs: Long? = null): UpstreamResult {
+        clientWithTimeout(timeoutMs).newCall(req).execute().use { response ->
             val bodyText = response.body?.string() ?: "{}"
             val setCookies = response.headers("Set-Cookie")
             return UpstreamResult(response.code, bodyText, setCookies)

@@ -5,6 +5,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import top.izuna.foliamajor.android.FoliaHttpClients
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -45,12 +46,7 @@ class AndroidAiHttpProxy(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val MAX_BODY_CHARS = 512_000
 
-        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(90, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(false)
-            .build()
+        internal fun defaultClient(): OkHttpClient = FoliaHttpClients.aiProxyClient()
 
         fun isAllowedAiUrl(rawUrl: String): Boolean {
             val trimmed = rawUrl.trim()

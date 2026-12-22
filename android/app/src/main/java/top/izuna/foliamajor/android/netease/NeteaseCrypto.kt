@@ -226,13 +226,44 @@ object NeteaseCrypto {
 
     fun x25519PublicKey(privateKey: ByteArray): ByteArray = x25519(privateKey, X25519_BASEPOINT)
 
-    private fun xeapiEncryptS(dynamicKey: ByteArray, publicKeyState: XeapiPublicKeyState, os: String): ByteArray {
+    private data class XeapiEphemeralCacheKey(
+        val version: String,
+        val publicKey: String,
+    )
+
+    private class CachedXeapiEphemeralKey(
+        val ephemeralPub: ByteArray,
+        val aesKey: ByteArray,
+    )
+
+    private const val MAX_XEAPI_KEY_CACHE_ENTRIES = 8
+    private val xeapiEphemeralKeyCache = java.util.concurrent.ConcurrentHashMap<XeapiEphemeralCacheKey, CachedXeapiEphemeralKey>()
+
+    internal fun clearXeapiKeyCache() {
+        xeapiEphemeralKeyCache.clear()
+    }
+
+    private fun getOrCreateXeapiEphemeralKey(publicKeyState: XeapiPublicKeyState): CachedXeapiEphemeralKey {
+        val cacheKey = XeapiEphemeralCacheKey(publicKeyState.version, publicKeyState.publicKey)
+        xeapiEphemeralKeyCache[cacheKey]?.let { return it }
+
         val peerRaw = Base64Compat.decode(publicKeyState.publicKey)
         val ephemeralPriv = ByteArray(32).also { random.nextBytes(it) }
         val ephemeralPub = x25519PublicKey(ephemeralPriv)
         val sharedSecret = x25519(ephemeralPriv, peerRaw)
-
         val aesKey = deriveX25519AesKey(sharedSecret, ephemeralPub)
+        val created = CachedXeapiEphemeralKey(ephemeralPub, aesKey)
+
+        if (xeapiEphemeralKeyCache.size >= MAX_XEAPI_KEY_CACHE_ENTRIES) {
+            xeapiEphemeralKeyCache.clear()
+        }
+        return xeapiEphemeralKeyCache.putIfAbsent(cacheKey, created) ?: created
+    }
+
+    private fun xeapiEncryptS(dynamicKey: ByteArray, publicKeyState: XeapiPublicKeyState, os: String): ByteArray {
+        val cached = getOrCreateXeapiEphemeralKey(publicKeyState)
+        val ephemeralPub = cached.ephemeralPub
+        val aesKey = cached.aesKey
         val iv = ByteArray(12).also { random.nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey, "AES"), GCMParameterSpec(128, iv))

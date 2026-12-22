@@ -1,0 +1,146 @@
+package top.izuna.foliamajor.android
+
+import android.content.Context
+import okhttp3.Cache
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+// Process-wide shared OkHttpClient factory owning a single ConnectionPool, Dispatcher, and bounded cover disk Cache.
+object FoliaHttpClients {
+    private const val COVER_CACHE_DIR_NAME = "folia-cover-http-cache"
+    const val COVER_CACHE_MAX_BYTES: Long = 50L * 1024L * 1024L // 50 MiB
+
+    val connectionPool: ConnectionPool = ConnectionPool(16, 5, TimeUnit.MINUTES)
+
+    val dispatcher: Dispatcher = Dispatcher().apply {
+        maxRequests = 64
+        maxRequestsPerHost = 12
+    }
+
+    /** Single process-wide base OkHttpClient with shared connection pool and dispatcher (no disk cache). */
+    val baseClient: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(connectionPool)
+        .dispatcher(dispatcher)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private val coverCacheLock = Any()
+
+    @Volatile
+    private var sharedCoverCache: Cache? = null
+
+    @Volatile
+    private var sharedCoverCacheDirPath: String? = null
+
+    /** Derived client for NeteaseBridge API traffic (no public cover disk cache, explicit callTimeout). */
+    fun neteaseClient(): OkHttpClient = baseClient.newBuilder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    /** Derived client for authenticated AndroidSourceHttpProxy API & media stream traffic (no disk cache). */
+    fun sourceApiClient(): OkHttpClient = baseClient.newBuilder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    /** Derived client for AndroidAiHttpProxy traffic (no disk cache). */
+    fun aiProxyClient(): OkHttpClient = baseClient.newBuilder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .build()
+
+    /** Derived client for SoundCloud OAuth token exchanges (no disk cache). */
+    fun soundCloudOAuthClient(): OkHttpClient = baseClient.newBuilder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    /** Returns the process-wide bounded OkHttp disk Cache for public cover and notification artwork. */
+    fun coverCache(context: Context): Cache {
+        val cacheRoot = context.applicationContext.cacheDir
+        return coverCacheForDir(cacheRoot)
+    }
+
+    /** Pure-JVM-testable overload returning a bounded OkHttp disk Cache under [cacheRoot]. */
+    internal fun coverCacheForDir(cacheRoot: File): Cache {
+        val targetDir = File(cacheRoot, COVER_CACHE_DIR_NAME)
+        val canonicalPath = try {
+            targetDir.canonicalPath
+        } catch (_: Exception) {
+            targetDir.absolutePath
+        }
+        val existing = sharedCoverCache
+        if (existing != null && sharedCoverCacheDirPath == canonicalPath) {
+            return existing
+        }
+        synchronized(coverCacheLock) {
+            val current = sharedCoverCache
+            if (current != null && sharedCoverCacheDirPath == canonicalPath) {
+                return current
+            }
+            val created = Cache(targetDir, COVER_CACHE_MAX_BYTES)
+            sharedCoverCache = created
+            sharedCoverCacheDirPath = canonicalPath
+            return created
+        }
+    }
+
+    /** Derived client for public cover art proxying with the shared bounded disk Cache. */
+    fun coverClient(context: Context): OkHttpClient = coverClientForCache(coverCache(context))
+
+    /** Pure-JVM-testable overload for public cover art proxying with disk Cache under [cacheRoot]. */
+    internal fun coverClientForDir(cacheRoot: File): OkHttpClient = coverClientForCache(coverCacheForDir(cacheRoot))
+
+    private fun coverClientForCache(cache: Cache): OkHttpClient = baseClient.newBuilder()
+        .cache(cache)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    /**
+     * Derived client for MediaPlaybackService notification artwork.
+     * Shares both the base ConnectionPool/Dispatcher and the exact same cover disk Cache.
+     */
+    fun artworkClient(context: Context): OkHttpClient = artworkClientForCache(coverCache(context))
+
+    /** Pure-JVM-testable overload for notification artwork sharing the cover disk Cache under [cacheRoot]. */
+    internal fun artworkClientForDir(cacheRoot: File): OkHttpClient = artworkClientForCache(coverCacheForDir(cacheRoot))
+
+    private fun artworkClientForCache(cache: Cache): OkHttpClient = coverClientForCache(cache).newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    /** Best-effort eviction of the shared cover HTTP disk cache (e.g. when clearing app cache). */
+    fun evictCoverCache() {
+        synchronized(coverCacheLock) {
+            try {
+                sharedCoverCache?.evictAll()
+            } catch (_: Exception) {
+                // Ignore IO errors when cache dir is already cleared.
+            }
+        }
+    }
+}

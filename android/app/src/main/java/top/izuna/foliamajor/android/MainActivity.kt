@@ -50,9 +50,13 @@ class MainActivity : BridgeActivity() {
     val lightSystemBarsRequested: Boolean
         get() = systemBarsTracker.isLightSystemBars()
 
-    private val neteaseBridge = NeteaseBridge()
+    private val neteaseBridge = NeteaseBridge(httpClient = FoliaHttpClients.neteaseClient())
     private val coverSourceProxy: AndroidSourceHttpProxy by lazy {
-        AndroidSourceHttpProxy(AndroidSourceSecretStore.create(applicationContext))
+        AndroidSourceHttpProxy(
+            secretStore = AndroidSourceSecretStore.create(applicationContext),
+            baseClient = FoliaHttpClients.sourceApiClient(),
+            coverClient = FoliaHttpClients.coverClient(applicationContext),
+        )
     }
     private var notificationPermissionRequested = false
     private var pendingVerificationLink: DetectedVerificationLink? = null
@@ -396,5 +400,10 @@ class MainActivity : BridgeActivity() {
         MediaPlaybackService.ensureForegroundForBackground()
         FoliaAndroidPlugin.activeInstance?.emitBackgroundState(true)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        neteaseBridge.close()
+        super.onDestroy()
     }
 }

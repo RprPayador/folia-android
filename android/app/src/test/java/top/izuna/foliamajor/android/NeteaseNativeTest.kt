@@ -212,6 +212,46 @@ class NeteaseNativeTest {
     }
 
     @Test
+    fun xeapiReusesCachedX25519SharedSecretWhileGeneratingDistinctCiphertexts() {
+        NeteaseCrypto.clearXeapiKeyCache()
+        val peerPriv = NeteaseCrypto.hexToBytes(
+            "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"
+        )
+        val peerPubB64 = Base64.getEncoder().encodeToString(NeteaseCrypto.x25519PublicKey(peerPriv))
+        val keyV1 = NeteaseCrypto.XeapiPublicKeyState(version = "v2026", publicKey = peerPubB64, sk = "sk-token-1")
+        val keyV2 = NeteaseCrypto.XeapiPublicKeyState(version = "v2027", publicKey = peerPubB64, sk = "sk-token-1")
+
+        val enc1 = NeteaseCrypto.xeapi(
+            uri = "/api/song/enhance/player/url/v1",
+            formParams = mapOf("ids" to "[12345]", "level" to "exhigh"),
+            publicKeyState = keyV1,
+        )
+        val enc2 = NeteaseCrypto.xeapi(
+            uri = "/api/song/enhance/player/url/v1",
+            formParams = mapOf("ids" to "[12345]", "level" to "exhigh"),
+            publicKeyState = keyV1,
+        )
+        val encV2 = NeteaseCrypto.xeapi(
+            uri = "/api/song/enhance/player/url/v1",
+            formParams = mapOf("ids" to "[12345]", "level" to "exhigh"),
+            publicKeyState = keyV2,
+        )
+
+        assertTrue("Consecutive XEAPI calls must produce distinct C ciphertexts", enc1["C"] != enc2["C"])
+        assertTrue("Consecutive XEAPI calls must produce distinct S ciphertexts", enc1["S"] != enc2["S"])
+
+        val s1 = Base64.getDecoder().decode(enc1["S"]!!)
+        val s2 = Base64.getDecoder().decode(enc2["S"]!!)
+        val sV2 = Base64.getDecoder().decode(encV2["S"]!!)
+
+        // Same key version reuses ephemeralPub (bytes 0..31) & derived X25519 shared secret,
+        // while generating a fresh 12-byte AES-GCM IV (bytes 32..43).
+        assertArrayEquals(s1.copyOfRange(0, 32), s2.copyOfRange(0, 32))
+        assertFalse(s1.copyOfRange(32, 44).contentEquals(s2.copyOfRange(32, 44)))
+        assertFalse(s1.copyOfRange(0, 32).contentEquals(sV2.copyOfRange(0, 32)))
+    }
+
+    @Test
     fun artworkUrlAllowlistBlocksNonNeteaseAndCleartextUrls() {
         assertTrue(MediaPlaybackService.isAllowedArtworkUrl("https://p1.music.126.net/abc/123.jpg?param=512y512"))
         assertTrue(MediaPlaybackService.isAllowedArtworkUrl("https://p4.music.126.net/cover.png"))

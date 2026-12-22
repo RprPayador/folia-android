@@ -294,7 +294,7 @@ class FoliaBridgeWebViewClient(
                             body = ByteArray(0),
                         )
                     }
-                    val cover = sourceHttpProxy.fetchCoverMedia(targetUrl, isHead)
+                    val cover = sourceHttpProxy.openCoverMedia(targetUrl, isHead)
                     val headers = buildMediaCorsHeaders(
                         ok = cover.ok,
                         isPlaylist = false,
@@ -310,7 +310,9 @@ class FoliaBridgeWebViewClient(
                         403 -> "Forbidden"
                         404 -> "Not Found"
                         413 -> "Payload Too Large"
+                        415 -> "Unsupported Media Type"
                         502 -> "Bad Gateway"
+                        503 -> "Service Unavailable"
                         else -> "Response"
                     }
                     LocalInterceptResponse(
@@ -319,7 +321,7 @@ class FoliaBridgeWebViewClient(
                         statusCode = cover.status,
                         reasonPhrase = reasonPhrase,
                         headers = headers,
-                        body = cover.bytes,
+                        stream = cover.stream,
                     )
                 }
             }
