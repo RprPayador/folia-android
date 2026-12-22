@@ -4,6 +4,7 @@ import {
     bandcampCovers,
     bandcampPhotoUrl,
     createSource,
+    disposeSource,
     isBandcampFastlyChallengeHtml,
     parseBandcampElasticSearchJson,
     parseBandcampFuzzySearchJson,
@@ -513,7 +514,7 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
 
         const audio1 = await def.capabilities['playback.audio@1']!.getAudioSource(albumTracks.items[0], 'standard');
         const audio2 = await def.capabilities['playback.audio@1']!.getAudioSource(albumTracks.items[0], 'standard');
-        expect(audio1?.url).not.toBe(audio2?.url);
+        expect(audio1?.url).toBe(audio2?.url);
         expect(audio2?.url).toContain('/mp3-128/66001');
 
         // Lyrics return static text for track 1 and safe null for track 2
@@ -1153,5 +1154,250 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
         expect(all.filter(item => item.data?.collectionGroup === 'wishlist')).toHaveLength(115);
         expect(collectionTokens).toHaveLength(2);
         expect(wishlistTokens).toHaveLength(2);
+    });
+});
+
+describe('Bandcamp tralbum page caching and inflight coalescing', () => {
+    const createDeferred = <T>() => {
+        let resolve!: (value: T) => void;
+        let reject!: (reason?: unknown) => void;
+        const promise = new Promise<T>((res, rej) => {
+            resolve = res;
+            reject = rej;
+        });
+        return { promise, resolve, reject };
+    };
+
+    it('coalesces concurrent audio, lyrics, album tracks, and album detail requests into one HTTP GET and one parse', async () => {
+        const parsers = await import('../../../sources/bandcamp/core/bandcampParsers');
+        const parseSpy = vi.spyOn(parsers, 'parseTralbumHtml');
+        const gate = createDeferred<void>();
+        let pageGets = 0;
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url === 'https://midnightlabel.bandcamp.com/album/glass-harbor') {
+                    pageGets += 1;
+                    await gate.promise;
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        finalUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
+                        bodyText: SAMPLE_TRALBUM_HTML,
+                    };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: false, updatedAt: null }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        try {
+            const def = createSource(createTestEnv(transport));
+            const albumCollection = {
+                id: 'bc:a:55001',
+                type: 'album' as const,
+                name: 'Glass Harbor',
+                data: { itemUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor' },
+            };
+            const trackSong = {
+                id: 'bc:t:66001',
+                title: 'Harbor Lights',
+                artists: [{ id: 'bc:b:9001', name: 'Clara Vance' }],
+                data: {
+                    trackId: '66001',
+                    pageUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
+                },
+            };
+
+            const concurrent = Promise.all([
+                def.capabilities['playback.audio@1']!.getAudioSource(trackSong, 'standard'),
+                def.capabilities['lyrics@1']!.getLyrics(trackSong),
+                def.capabilities['catalog@1']!.getAlbumTracks!('bc:a:55001', 50, 0, albumCollection),
+                def.capabilities['catalog@1']!.getAlbumDetail!('bc:a:55001', albumCollection),
+            ]);
+            await vi.waitFor(() => expect(pageGets).toBe(1));
+            gate.resolve();
+
+            const [audio, lyrics, tracks, detail] = await concurrent;
+            expect(pageGets).toBe(1);
+            expect(parseSpy).toHaveBeenCalledTimes(1);
+            expect(audio?.url).toBe('https://t4.bcbits.com/stream/fresh-token-1/mp3-128/66001');
+            expect(lyrics?.main?.text).toContain('Lanterns drift across the bay');
+            expect(tracks.items).toHaveLength(2);
+            expect(detail?.name).toBe('Glass Harbor');
+
+            // Subsequent call for another track on the same release page reuses the cached parsed tralbum.
+            const track2Audio = await def.capabilities['playback.audio@1']!.getAudioSource({
+                id: 'bc:t:66002',
+                title: 'Foghorn Prelude',
+                artists: [{ id: 'bc:b:9001', name: 'Clara Vance' }],
+                data: {
+                    trackId: '66002',
+                    pageUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
+                },
+            }, 'standard');
+            expect(track2Audio?.url).toBe('https://t4.bcbits.com/stream/fresh-token-1/mp3-128/66002');
+            expect(pageGets).toBe(1);
+            expect(parseSpy).toHaveBeenCalledTimes(1);
+        } finally {
+            parseSpy.mockRestore();
+            disposeSource();
+        }
+    });
+
+    it('indexes redirected finalUrl, does not cache errors, and expires entries after TTL', async () => {
+        vi.useFakeTimers();
+        let pageGets = 0;
+        let failNext = true;
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                pageGets += 1;
+                if (failNext) {
+                    failNext = false;
+                    return { ok: false, status: 503, statusText: 'Service Unavailable', bodyText: '' };
+                }
+                return {
+                    ok: true,
+                    status: 200,
+                    statusText: 'OK',
+                    finalUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
+                    bodyText: SAMPLE_TRALBUM_HTML,
+                };
+            }),
+            getAuthStatus: async () => ({ hasCookie: false, updatedAt: null }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        try {
+            const def = createSource(createTestEnv(transport));
+            const aliasCollection = {
+                id: 'bc:a:55001',
+                type: 'album' as const,
+                name: 'Glass Harbor',
+                data: { itemUrl: 'https://alias.bandcamp.com/album/glass-harbor?from=search' },
+            };
+
+            // First call fails and is NOT cached.
+            await expect(def.capabilities['catalog@1']!.getAlbumTracks!('bc:a:55001', 50, 0, aliasCollection)).rejects.toThrow();
+            expect(pageGets).toBe(1);
+
+            // Retry succeeds and caches under both normalized request URL and redirected finalUrl.
+            const retried = await def.capabilities['catalog@1']!.getAlbumTracks!('bc:a:55001', 50, 0, aliasCollection);
+            expect(retried.items).toHaveLength(2);
+            expect(pageGets).toBe(2);
+
+            // Requesting by redirected finalUrl hits cache without another HTTP GET.
+            const canonicalDetail = await def.capabilities['catalog@1']!.getAlbumDetail!('bc:a:55001', {
+                id: 'bc:a:55001',
+                type: 'album',
+                name: 'Glass Harbor',
+                data: { itemUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor' },
+            });
+            expect(canonicalDetail?.name).toBe('Glass Harbor');
+            expect(pageGets).toBe(2);
+
+            // Advancing past TTL triggers a fresh download.
+            await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1);
+            await def.capabilities['catalog@1']!.getAlbumDetail!('bc:a:55001', {
+                id: 'bc:a:55001',
+                type: 'album',
+                name: 'Glass Harbor',
+                data: { itemUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor' },
+            });
+            expect(pageGets).toBe(3);
+        } finally {
+            vi.useRealTimers();
+            disposeSource();
+        }
+    });
+
+    it('evicts cached tralbum pages on auth transitions and prevents stale inflight responses from populating cache', async () => {
+        let authenticated = true;
+        let pageGets = 0;
+        const staleGate = createDeferred<void>();
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/api/fan/2/collection_summary')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            collection_summary: { fan_id: 4242, username: 'foliafan', name: 'Folia Fan' },
+                        }),
+                    };
+                }
+                if (req.url.includes('/album/glass-harbor')) {
+                    pageGets += 1;
+                    if (pageGets === 1) {
+                        await staleGate.promise;
+                    }
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        finalUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
+                        bodyText: SAMPLE_TRALBUM_HTML,
+                    };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: authenticated, updatedAt: authenticated ? Date.now() : null }),
+            saveCookie: async () => {
+                authenticated = true;
+                return { hasCookie: true, updatedAt: Date.now() };
+            },
+            clearAuth: async () => {
+                authenticated = false;
+                return { hasCookie: false, updatedAt: null };
+            },
+            openWebLogin: async () => {
+                authenticated = true;
+                return { status: 'authenticated', hasCookie: true, updatedAt: Date.now() };
+            },
+        };
+
+        try {
+            const def = createSource(createTestEnv(transport));
+            const albumCol = {
+                id: 'bc:a:55001',
+                type: 'album' as const,
+                name: 'Glass Harbor',
+                data: { itemUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor' },
+            };
+
+            // Stale inflight request interrupted by signInRanOut must not populate cache.
+            const stale = def.capabilities['catalog@1']!.getAlbumDetail!('bc:a:55001', albumCol);
+            await vi.waitFor(() => expect(pageGets).toBe(1));
+            def.capabilities['auth@1']!.signInRanOut!();
+            staleGate.resolve();
+            await stale;
+
+            await def.capabilities['catalog@1']!.getAlbumDetail!('bc:a:55001', albumCol);
+            expect(pageGets).toBe(2);
+
+            await def.capabilities['auth@1']!.logout!();
+            await def.capabilities['catalog@1']!.getAlbumDetail!('bc:a:55001', albumCol);
+            expect(pageGets).toBe(3);
+
+            await def.capabilities['auth@1']!.submitLoginForm!({ cookie: 'identity=fresh' });
+            await def.capabilities['catalog@1']!.getAlbumDetail!('bc:a:55001', albumCol);
+            expect(pageGets).toBe(4);
+
+            const key = await def.capabilities['auth@1']!.startLogin!();
+            await def.capabilities['auth@1']!.openLoginPage!(key);
+            await def.capabilities['catalog@1']!.getAlbumDetail!('bc:a:55001', albumCol);
+            expect(pageGets).toBe(5);
+        } finally {
+            disposeSource();
+        }
     });
 });
