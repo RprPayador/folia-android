@@ -225,7 +225,9 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
                     style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
                 >
                     {playlistCards.map(({ playlist, collection, eyebrowLabel, countLabel }) => {
-                        const isSelected = selectedCollection?.id === collection.id && selectedCollection?.type === 'folia_playlist';
+                        const isSelected = selectedCollection !== null
+                            && selectedCollection.id === collection.id
+                            && selectedCollection.type === 'folia_playlist';
                         return (
                             <FoliaPlaylistCard
                                 key={playlist.id}

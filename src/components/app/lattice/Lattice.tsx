@@ -310,16 +310,16 @@ export default function Lattice({
             <LatticeLyricsProvider source={lyricSource} songKey={songKey} keywordColoringEnabled={lyricKeywordColoringEnabled}>
                 {wallContent}
             </LatticeLyricsProvider>
-        ) : (
+        ) : lyricTheme && lyricSubtitleTheme ? (
             <LatticeLyricsHost
-                theme={lyricTheme!}
-                subtitleTheme={lyricSubtitleTheme!}
+                theme={lyricTheme}
+                subtitleTheme={lyricSubtitleTheme}
                 hideTranslationSubtitle={hideTranslationSubtitle}
                 songKey={songKey}
             >
                 {wallContent}
             </LatticeLyricsHost>
-        )}
+        ) : wallContent}
         </LatticePlaybackProvider>
         </LatticeTransportContext.Provider>
     );

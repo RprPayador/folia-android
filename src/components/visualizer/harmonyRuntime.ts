@@ -226,7 +226,7 @@ const resolveEntryTokensAndBounds = (
     }
 
     const { templates } = entry;
-    const tokens: HarmonyDisplayToken[] = new Array(templates.length);
+    const tokens = new Array<HarmonyDisplayToken>(templates.length);
     let statusSignature = '';
 
     for (let i = 0; i < templates.length; i += 1) {

@@ -429,7 +429,7 @@ const FeedSongList: React.FC<FeedSongListProps> = ({
     onLoadMoreSection,
     layoutSignal,
 }) => {
-    const songs = section.songs ?? [];
+    const songs = useMemo(() => section.songs ?? [], [section.songs]);
     const listRef = useRef<HTMLDivElement | null>(null);
     const queue = useMemo<SongResult[]>(() => songs.map(item => item.song), [songs]);
     const queueRef = useRef<SongResult[]>(queue);
@@ -447,9 +447,8 @@ const FeedSongList: React.FC<FeedSongListProps> = ({
     );
     const totalHeight = songs.length * TRACK_ROW_HEIGHT_PX;
     const visibleSongs: React.ReactNode[] = [];
-    for (let index = startRow; index <= endRow; index += 1) {
+    for (let index = startRow; index <= endRow && index < songs.length; index += 1) {
         const item = songs[index];
-        if (!item) continue;
         visibleSongs.push(
             <div
                 key={`${item.song.id}:${index}`}
@@ -527,9 +526,8 @@ const WindowedSectionGrid: React.FC<WindowedSectionGridProps> = ({
     );
     const totalHeight = rows.length * rowHeight;
     const visibleRowNodes: React.ReactNode[] = [];
-    for (let rowIdx = startRow; rowIdx <= endRow; rowIdx += 1) {
+    for (let rowIdx = startRow; rowIdx <= endRow && rowIdx < rows.length; rowIdx += 1) {
         const rowItems = rows[rowIdx];
-        if (!rowItems) continue;
         const startIndex = rowIdx * gridColumns;
         visibleRowNodes.push(
             <div
@@ -755,7 +753,7 @@ const buildSectionContentVirtualRows = (
         rows.push({ kind: 'notice-loading', section, height: 72 });
         return rows;
     }
-    const hasFailure = Boolean(section.error);
+    const hasFailure = section.error;
     if (hasFailure && section.items.length === 0) {
         rows.push({ kind: 'notice-error', section, height: 72 });
         return rows;
@@ -843,8 +841,8 @@ function StreamingVirtualListRow({
     onRefreshProvider,
 }: RowComponentProps<VirtualStreamingRowProps>) {
     const { t } = useTranslation();
+    if (index < 0 || index >= rows.length) return <div style={style} />;
     const row = rows[index];
-    if (!row) return <div style={style} />;
 
     const rowStyle: React.CSSProperties = {
         ...style,
@@ -1486,7 +1484,6 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
     const isSingleMode = sections.length === 1 && !(layoutMode === 'accordion' && isMusicSubsection(sections[0]));
     const isAccordionMode = !isSingleMode && layoutMode === 'accordion';
-    const isCarouselExpandedMode = !isSingleMode && !isAccordionMode && expandedCarouselSection !== null;
 
     const virtualRows = useMemo<StreamingVirtualRow[]>(() => {
         if (sections.length === 0) return [];
@@ -1500,7 +1497,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             return rows;
         }
 
-        if (isCarouselExpandedMode && expandedCarouselSection) {
+        if (!isAccordionMode && expandedCarouselSection !== null) {
             rows.push(...buildSectionContentVirtualRows(expandedCarouselSection, columns, gridInnerWidth, showSourceBadges));
             rows.push({ kind: 'spacer', height: scrollBottomPaddingPx });
             return rows;
@@ -1511,7 +1508,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         columns,
         expandedCarouselSection,
         gridInnerWidth,
-        isCarouselExpandedMode,
+        isAccordionMode,
         isSingleMode,
         scrollBottomPaddingPx,
         sections,
@@ -1526,9 +1523,9 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     const handleRowsRendered = useCallback((visibleRows: { startIndex: number; stopIndex: number }) => {
         const scanEnd = Math.min(virtualRows.length - 1, visibleRows.stopIndex + PAGINATION_LOOKAHEAD_ROWS);
         const triggered = new Set<string>();
-        for (let i = visibleRows.startIndex; i <= scanEnd; i += 1) {
+        for (let i = Math.max(0, visibleRows.startIndex); i <= scanEnd; i += 1) {
             const row = virtualRows[i];
-            if (!row || row.kind !== 'pagination-footer') continue;
+            if (row.kind !== 'pagination-footer') continue;
             const section = row.section;
             if (triggered.has(section.id)) continue;
             if (section.isLoadingMore || section.isLoading || section.moreError) continue;
@@ -1748,7 +1745,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     }
 
     // Scheme 3 Expanded Sub-View: full multi-column virtualized vertical grid with sticky back bar & infinite pagination.
-    if (isCarouselExpandedMode && expandedCarouselSection) {
+    if (expandedCarouselSection !== null) {
         const displayCount = resolveSectionDisplayCount(expandedCarouselSection);
         return (
             <div
