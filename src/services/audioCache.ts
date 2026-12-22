@@ -1,4 +1,4 @@
-import { getFromCache, removeFromCache, saveToCache } from './db';
+import { getFromCache, hasInCache, removeFromCache, saveToCache } from './db';
 import { isBlob } from '../utils/blobGuards';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 
@@ -87,10 +87,7 @@ export async function hasCachedAudio(cacheKey: string): Promise<boolean> {
     }
   }
 
-  const indexedDbValue = await getFromCache<unknown>(cacheKey);
-  if (isBlob(indexedDbValue)) return true;
-  if (indexedDbValue != null) await removeFromCache(cacheKey);
-  return false;
+  return await hasInCache(cacheKey);
 }
 
 /**

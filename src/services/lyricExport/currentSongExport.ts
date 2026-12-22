@@ -117,16 +117,18 @@ export const buildCurrentSongExportEntry = async ({
     });
 };
 
-/** Downloads the current song's lyrics; resolves false when there is nothing to export. */
+export type CurrentSongLyricExportOutcome = 'saved' | 'cancelled' | 'failed' | 'no-lyrics';
+
+/** Downloads the current song's lyrics; resolves 'no-lyrics' when there is nothing to export. */
 export const exportCurrentSongLyrics = async (
     context: CurrentSongExportContext,
     format: LyricExportFormat,
-): Promise<boolean> => {
+): Promise<CurrentSongLyricExportOutcome> => {
     const entry = await buildCurrentSongExportEntry(context);
-    if (!entry) return false;
-    downloadLyricFile(entry, format, {
+    if (!entry) return 'no-lyrics';
+    const result = await downloadLyricFile(entry, format, {
         includeTranslation: true,
         includeRomanization: true,
     });
-    return true;
+    return result.status;
 };

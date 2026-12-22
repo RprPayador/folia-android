@@ -1,14 +1,17 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     classifyAndroidViewport,
     computeAndroidCollectionRowHeight,
     computeAndroidQueueListHeight,
     isCapacitorNativeAndroid,
+    registerAndroidBackHandler,
     resolveAndroidGridColumns,
     resolveAndroidNativeSourceApiBase,
     resolveAndroidScreenOrientation,
+    runAndroidBackHandlers,
 } from '../../../src/utils/androidRuntime';
 import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
+import { useCollectionNavigationStore } from '../../../src/stores/useCollectionNavigationStore';
 
 // Unit tests for Android viewport classification, adaptive grid layout, native source URL routing, and overlay back-cascade.
 
@@ -30,6 +33,7 @@ describe('androidRuntime', () => {
             isQualityPickerOpen: false,
             keepScreenOn: false,
         });
+        useCollectionNavigationStore.getState().clear();
     });
 
     it('classifies Samsung Galaxy Tab S8 Ultra and common phones accurately', () => {
@@ -178,5 +182,118 @@ describe('androidRuntime', () => {
         expect(computeAndroidQueueListHeight(200, 10, 62)).toBe(62);
         // Tall portrait/tablet viewports preserve the 56% cap.
         expect(computeAndroidQueueListHeight(844, 20, 62)).toBe(Math.round(844 * 0.56));
+    });
+
+    it('runs registered Android Back handlers in strict LIFO order across nested overlays', () => {
+        const events: string[] = [];
+        let studioPickerOpen = true;
+        let sheetOpen = true;
+
+        const unregisterCollection = registerAndroidBackHandler(() => {
+            events.push('collection-back');
+            return true;
+        });
+        const unregisterSettings = registerAndroidBackHandler(() => {
+            events.push('settings-subview-close');
+            return true;
+        });
+        const unregisterStudioPicker = registerAndroidBackHandler(() => {
+            if (!studioPickerOpen) return false;
+            studioPickerOpen = false;
+            events.push('studio-picker-close');
+            return true;
+        });
+        const unregisterSheet = registerAndroidBackHandler(() => {
+            if (!sheetOpen) return false;
+            sheetOpen = false;
+            events.push('sheet-close');
+            return true;
+        });
+
+        try {
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(events).toEqual(['sheet-close']);
+
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(events).toEqual(['sheet-close', 'studio-picker-close']);
+
+            unregisterSheet();
+            unregisterStudioPicker();
+
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(events).toEqual(['sheet-close', 'studio-picker-close', 'settings-subview-close']);
+
+            unregisterSettings();
+
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(events).toEqual(['sheet-close', 'studio-picker-close', 'settings-subview-close', 'collection-back']);
+        } finally {
+            unregisterSheet();
+            unregisterStudioPicker();
+            unregisterSettings();
+            unregisterCollection();
+        }
+
+        expect(runAndroidBackHandlers()).toBe(false);
+    });
+
+    it('consumes Android Back for a closeDisabled Sheet without closing underlying overlays', () => {
+        const closeUnderlying = vi.fn(() => true);
+        const closeSheet = vi.fn();
+        const closeDisabled = true;
+
+        const unregisterParent = registerAndroidBackHandler(closeUnderlying);
+        const unregisterSheet = registerAndroidBackHandler(() => {
+            if (!closeDisabled) {
+                closeSheet();
+            }
+            return true;
+        });
+
+        try {
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(closeSheet).not.toHaveBeenCalled();
+            expect(closeUnderlying).not.toHaveBeenCalled();
+        } finally {
+            unregisterSheet();
+            unregisterParent();
+        }
+    });
+
+    it('falls back to popping Classic Grid collection stack when no higher-priority handler consumes Back', () => {
+        useAndroidUiStore.setState({ useClassicGrid: true });
+        useCollectionNavigationStore.getState().openRoot({
+            source: 'online',
+            providerId: 'netease',
+            id: 'album-1',
+            name: 'Album 1',
+            type: 'album',
+        }, 'home');
+
+        const backCollection = vi.fn(() => {
+            useCollectionNavigationStore.getState().clear();
+        });
+
+        const runFallbackOverlayClose = (currentView: 'home' | 'player' | 'lattice'): boolean => {
+            if (
+                currentView === 'home'
+                && useAndroidUiStore.getState().useClassicGrid
+                && useCollectionNavigationStore.getState().snapshot?.stack.length
+            ) {
+                backCollection();
+                return true;
+            }
+            return useAndroidUiStore.getState().closeTopOverlay(currentView);
+        };
+
+        // On Player view, do not pop the hidden Home collection stack.
+        expect(runFallbackOverlayClose('player')).toBe(false);
+        expect(backCollection).not.toHaveBeenCalled();
+        expect(useCollectionNavigationStore.getState().snapshot?.stack).toHaveLength(1);
+
+        // On Home view in Classic Grid, pop the active collection stack.
+        expect(runFallbackOverlayClose('home')).toBe(true);
+        expect(backCollection).toHaveBeenCalledTimes(1);
+        expect(useCollectionNavigationStore.getState().snapshot).toBeNull();
     });
 });

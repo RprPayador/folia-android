@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { createStageApi } from '../../../electron/stageApi.cjs';
@@ -1185,5 +1185,118 @@ describe('stageApi external player sessions', () => {
 
         await context.stageApi.stopStageServer();
         await expect(stat(filePath)).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('rejects disallowed or traversal multipart file field names without writing outside stage/sessions', async () => {
+        const context = await withStageApi();
+        activeCleanups.push(context.cleanup);
+
+        for (const badFieldName of ['../../../inert-marker', '../audioFile', 'unexpectedField']) {
+            const boundary = '----FoliaStageTraversalBoundary';
+            const multipartBody = [
+                `--${boundary}`,
+                `Content-Disposition: form-data; name="${badFieldName}"; filename="sample.txt"`,
+                'Content-Type: text/plain',
+                '',
+                'INERT_MARKER',
+                `--${boundary}--`,
+                '',
+            ].join('\r\n');
+
+            const response = await fetch(`${context.baseUrl}/stage/session`, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${context.token}`,
+                    'Content-Type': `multipart/form-data; boundary=${boundary}`,
+                },
+                body: multipartBody,
+            });
+            expect(response.status, badFieldName).toBe(400);
+            const payload = await response.json();
+            expect(payload.code).toBe('INVALID_MULTIPART_FILE_FIELD');
+        }
+
+        const rootEntries = await readdir(context.tempRoot);
+        expect(rootEntries.some(name => name.includes('inert-marker') || name.includes('sample.txt') || name.includes('audioFile'))).toBe(false);
+        const stageEntries = await readdir(path.join(context.tempRoot, 'stage'));
+        expect(stageEntries.some(name => name.includes('inert-marker') || name.includes('sample.txt') || name.includes('audioFile'))).toBe(false);
+    });
+
+    it('serves uploaded media session audio and cover only via session-scoped routes without wildcard CORS and checks bearer tokens safely', async () => {
+        const context = await withStageApi();
+        activeCleanups.push(context.cleanup);
+
+        // Minimal valid PCM WAV header (44 bytes) + 4 bytes of silence.
+        const wav = Buffer.alloc(48);
+        wav.write('RIFF', 0);
+        wav.writeUInt32LE(40, 4);
+        wav.write('WAVE', 8);
+        wav.write('fmt ', 12);
+        wav.writeUInt32LE(16, 16);
+        wav.writeUInt16LE(1, 20);
+        wav.writeUInt16LE(1, 22);
+        wav.writeUInt32LE(44100, 24);
+        wav.writeUInt32LE(88200, 28);
+        wav.writeUInt16LE(2, 32);
+        wav.writeUInt16LE(16, 34);
+        wav.write('data', 36);
+        wav.writeUInt32LE(4, 40);
+
+        const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+        const form = new FormData();
+        form.append('title', 'Scoped Media');
+        form.append('audioFile', new Blob([wav], { type: 'audio/wav' }), 'sample.wav');
+        form.append('coverFile', new Blob([png], { type: 'image/png' }), 'cover.png');
+
+        const createRes = await fetch(`${context.baseUrl}/stage/session`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${context.token}` },
+            body: form,
+        });
+        expect(createRes.status).toBe(200);
+        const statusPayload = await createRes.json();
+        const audioSrc = statusPayload.mediaSession.audioSrc as string;
+        const coverUrl = statusPayload.mediaSession.coverUrl as string;
+
+        expect(audioSrc.startsWith(`http://127.0.0.1:${context.port}/stage/media/session/`)).toBe(true);
+        expect(audioSrc).toMatch(/\/audio\?v=\d+$/);
+        expect(coverUrl.startsWith(`http://127.0.0.1:${context.port}/stage/media/session/`)).toBe(true);
+        expect(coverUrl).toMatch(/\/cover\?v=\d+$/);
+
+        const untrustedOrigin = 'https://inert-marker.example';
+        const currentAudioRes = await fetch(`${context.baseUrl}/stage/media/current/audio`, {
+            headers: { Origin: untrustedOrigin },
+        });
+        const currentCoverRes = await fetch(`${context.baseUrl}/stage/media/current/cover`, {
+            headers: { Origin: untrustedOrigin },
+        });
+        expect(currentAudioRes.status).toBe(404);
+        expect(currentCoverRes.status).toBe(404);
+        expect(currentAudioRes.headers.get('access-control-allow-origin')).toBeNull();
+        expect(currentCoverRes.headers.get('access-control-allow-origin')).toBeNull();
+
+        const scopedAudioRes = await fetch(audioSrc, { headers: { Origin: untrustedOrigin } });
+        expect(scopedAudioRes.status).toBe(200);
+        expect(scopedAudioRes.headers.get('access-control-allow-origin')).toBeNull();
+        expect(Buffer.from(await scopedAudioRes.arrayBuffer())).toEqual(wav);
+
+        const rangedAudioRes = await fetch(audioSrc, {
+            headers: { Origin: untrustedOrigin, Range: 'bytes=0-3' },
+        });
+        expect(rangedAudioRes.status).toBe(206);
+        expect(rangedAudioRes.headers.get('access-control-allow-origin')).toBeNull();
+        expect(Buffer.from(await rangedAudioRes.arrayBuffer()).toString('ascii')).toBe('RIFF');
+
+        const scopedCoverRes = await fetch(coverUrl, { headers: { Origin: untrustedOrigin } });
+        expect(scopedCoverRes.status).toBe(200);
+        expect(scopedCoverRes.headers.get('access-control-allow-origin')).toBeNull();
+        expect(Buffer.from(await scopedCoverRes.arrayBuffer())).toEqual(png);
+
+        // Bearer token checks (valid, wrong same-length, wrong differing-length, missing).
+        expect((await fetch(`${context.baseUrl}/stage/status`, { headers: { Authorization: `Bearer ${context.token}` } })).status).toBe(200);
+        const flipped = `${context.token.slice(0, -1)}${context.token.endsWith('a') ? 'b' : 'a'}`;
+        expect((await fetch(`${context.baseUrl}/stage/status`, { headers: { Authorization: `Bearer ${flipped}` } })).status).toBe(401);
+        expect((await fetch(`${context.baseUrl}/stage/status`, { headers: { Authorization: 'Bearer short' } })).status).toBe(401);
+        expect((await fetch(`${context.baseUrl}/stage/status`)).status).toBe(401);
     });
 });

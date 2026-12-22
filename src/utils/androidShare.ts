@@ -1,4 +1,5 @@
 import { getAndroidNativePlugin } from './androidRuntime';
+import { copyText } from './system/clipboard';
 
 // Shares plain text via Android's native Share Sheet, Web Share API, or clipboard fallback, and redacts secrets from logs.
 
@@ -41,14 +42,10 @@ export const shareAndroidText = async (
         }
     }
 
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        try {
-            await navigator.clipboard.writeText(text);
-            return 'clipboard';
-        } catch {
-            return 'failed';
-        }
+    try {
+        await copyText(text, title ? { label: title } : undefined);
+        return 'clipboard';
+    } catch {
+        return 'failed';
     }
-
-    return 'failed';
 };
