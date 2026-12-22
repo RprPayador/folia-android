@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../helpers/appState';
 
 // test/ui/touchLibraryRedesign.probe.ts
@@ -717,17 +717,10 @@ for (const viewport of VIEWPORTS) {
             await page.getByTestId('android-collection-card').first().click({ timeout: 15_000 });
             await page.getByTestId('android-track-row').first().waitFor({ state: 'visible', timeout: 15_000 });
             await page.locator('[data-testid="android-collection-detail"] [data-testid="android-track-row"]').first().click({ timeout: 15_000 });
-            await page.locator('[data-testid="android-player-overlay"], [data-testid="android-mini-player"]').first().waitFor({ state: 'visible', timeout: 15_000 });
-            await page.waitForTimeout(600);
             const playerOverlay = page.getByTestId('android-player-overlay');
-            if (await playerOverlay.count() > 0 && await playerOverlay.isVisible()) {
-                await page.mouse.move(10, 10);
-                await page.mouse.move(24, 24);
-                const playerBack = page.locator('[data-testid="android-player-back"]:visible').first();
-                await playerBack.waitFor({ state: 'visible', timeout: 15_000 });
-                await playerBack.click({ timeout: 15_000 });
-                await page.waitForTimeout(1000);
-            }
+            await playerOverlay.waitFor({ state: 'visible', timeout: 15_000 });
+            await wakePlayerHudAndClick(page, page.locator('[data-testid="android-player-back"]:visible').first(), 15_000);
+            await playerOverlay.waitFor({ state: 'hidden', timeout: 15_000 });
             // 关掉详情（平板横屏是分屏，其余是整屏盖在上面），让迷你播放条真的露出来再截。
             await backToLibrary(page);
             await page.getByTestId('android-mini-player').waitFor({ state: 'visible', timeout: 15_000 });
@@ -763,30 +756,57 @@ for (const viewport of VIEWPORTS) {
 }
 
 /**
+ * AndroidPlayerOverlay 的控件由 useWallChromeIdle 在播放 3.5s 空闲后自动淡出并加 pointer-events-none；
+ * Playwright 的 click() 在命中测试阶段不会先发 pointermove 唤醒 HUD，会一直被底层 AppShell 拦截。
+ * 先移动鼠标唤醒 HUD 并等到目标恢复可接收指针事件后再点击。
+ */
+const wakePlayerHudAndClick = async (page: Page, target: Locator, timeout = 15_000) => {
+    const deadline = Date.now() + timeout;
+    await target.waitFor({ state: 'visible', timeout });
+    let lastError: unknown;
+    let nudge = 0;
+    while (Date.now() < deadline) {
+        nudge = (nudge + 1) % 2;
+        await page.mouse.move(16 + nudge * 16, 16 + nudge * 16);
+        await page.mouse.move(32 + nudge * 16, 32 + nudge * 16);
+        const remaining = Math.max(500, deadline - Date.now());
+        try {
+            const pointerEvents = await target.evaluate(element => getComputedStyle(element).pointerEvents);
+            if (pointerEvents === 'none') {
+                await page.waitForTimeout(150);
+                continue;
+            }
+            await target.click({ trial: true, timeout: Math.min(2500, remaining) });
+            await target.click({ timeout: Math.max(2500, deadline - Date.now()) });
+            return;
+        } catch (error) {
+            lastError = error;
+        }
+    }
+    throw lastError instanceof Error ? lastError : new Error('Timed out waiting to click player HUD control');
+};
+
+/**
  * 验证「从第 i 首开始、整段 Feed 作为队列」：播放页标题是点的那首，队列抽屉里正好是这几首；
  * 关掉播放页后迷你播放条也停在那一首。生产构建里读不到源码模块，所以只从界面上验。
  */
 const assertPlaybackQueue = async (page: Page, expectedCurrent: string, expectedQueue: string[]) => {
     const overlay = page.getByTestId('android-player-overlay');
-    if (await overlay.count() > 0 && await overlay.isVisible()) {
-        // 平板横屏是左侧分栏（标题是分栏里的 h2），其余是整屏 HUD（带 testid 的标题）。
-        const trackTitle = page.locator('[data-testid="android-fullscreen-track-title"]:visible, [data-testid="android-split-stage-left"] h2:visible').first();
-        await expect(trackTitle).toHaveText(expectedCurrent);
-        await page.getByTestId('android-queue-btn').click();
-        await expect(page.getByRole('heading', { name: `队列 (${expectedQueue.length})` })).toBeVisible({ timeout: 15_000 });
-        for (const name of expectedQueue) {
-            await expect(page.getByRole('button').filter({ hasText: name }).first()).toBeVisible();
-        }
-        await shot(page, `feed-queue-${expectedQueue.length}`);
-        // 点抽屉外的遮罩收起队列，再退回曲库。
-        await page.locator('div.fixed.inset-0.z-30').last().click({ position: { x: 6, y: 6 } });
-        await page.waitForTimeout(400);
-        const back = page.locator('[data-testid="android-player-back"]:visible');
-        if (await back.count() > 0) {
-            await back.first().click({ timeout: 15_000 });
-            await page.waitForTimeout(800);
-        }
+    await overlay.waitFor({ state: 'visible', timeout: 15_000 });
+    // 平板横屏是左侧分栏（标题是分栏里的 h2），其余是整屏 HUD（带 testid 的标题）。
+    const trackTitle = page.locator('[data-testid="android-fullscreen-track-title"]:visible, [data-testid="android-split-stage-left"] h2:visible').first();
+    await expect(trackTitle).toHaveText(expectedCurrent, { timeout: 15_000 });
+    await wakePlayerHudAndClick(page, page.getByTestId('android-queue-btn'), 15_000);
+    await expect(page.getByRole('heading', { name: `队列 (${expectedQueue.length})` })).toBeVisible({ timeout: 15_000 });
+    for (const name of expectedQueue) {
+        await expect(page.getByRole('button').filter({ hasText: name }).first()).toBeVisible();
     }
+    await shot(page, `feed-queue-${expectedQueue.length}`);
+    // 点抽屉外的遮罩收起队列，再退回曲库。
+    await page.locator('div.fixed.inset-0.z-30').last().click({ position: { x: 6, y: 6 } });
+    await page.waitForTimeout(400);
+    await wakePlayerHudAndClick(page, page.locator('[data-testid="android-player-back"]:visible').first(), 15_000);
+    await overlay.waitFor({ state: 'hidden', timeout: 15_000 });
     await expect(page.getByTestId('android-mini-player')).toBeVisible({ timeout: 15_000 });
     await expect(page.locator('[data-testid="android-mini-player"] .android-mini-title')).toHaveText(expectedCurrent);
 };
@@ -1017,12 +1037,14 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
         expect(reads.latest).toBe(6);
 
         await feed.getByTestId('android-bandcamp-queue-btn').click();
-        await page.getByTestId('android-queue-btn').click({ timeout: 20_000 });
+        await page.getByTestId('android-player-overlay').waitFor({ state: 'visible', timeout: 20_000 });
+        await wakePlayerHudAndClick(page, page.getByTestId('android-queue-btn'), 20_000);
         await expect(page.getByRole('heading', { name: /Queue \(29\)/ })).toBeVisible();
         await expect(page.getByRole('button').filter({ hasText: 'Prelude 31' }).first()).toBeVisible();
         await musicPreview(page, 'phone-queue');
         await page.locator('div.fixed.inset-0.z-30').last().click({ position: { x: 5, y: 5 } });
-        await page.getByTestId('android-player-back').first().click();
+        await wakePlayerHudAndClick(page, page.locator('[data-testid="android-player-back"]:visible').first(), 15_000);
+        await page.getByTestId('android-player-overlay').waitFor({ state: 'hidden', timeout: 15_000 });
         await ensureAccordionExpanded(page, 'bandcamp');
         await expect(feedCount).toHaveText('29');
         await expect(page.locator('.android-mini-title')).toHaveText('Prelude 31');
