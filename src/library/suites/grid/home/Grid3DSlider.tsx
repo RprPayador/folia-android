@@ -695,7 +695,17 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
             const now = performance.now();
             if (now - lastKeyboardNavTimeRef.current < 200) return;
             lastKeyboardNavTimeRef.current = now;
-            scrollToIndex(event.key === 'ArrowLeft' ? safeFocusedIndex - 1 : safeFocusedIndex + 1);
+            const nextIndex = clampFocusedIndex(
+                event.key === 'ArrowLeft' ? safeFocusedIndex - 1 : safeFocusedIndex + 1,
+                items.length,
+            );
+            scrollToIndex(nextIndex);
+            if (isSliderCardTarget) {
+                requestAnimationFrame(() => {
+                    const nextCard = scrollContainerRef.current?.querySelector<HTMLButtonElement>(`[data-grid3d-index="${nextIndex}"]`);
+                    nextCard?.focus({ preventScroll: true });
+                });
+            }
         };
 
         window.addEventListener('keydown', handleKeyDown);

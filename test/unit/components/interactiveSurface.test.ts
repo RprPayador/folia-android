@@ -241,8 +241,10 @@ describe('InteractiveSurface and native interactive controls', () => {
 
         await act(async () => {
             firstCardButton?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+            await new Promise(resolve => requestAnimationFrame(resolve));
         });
         expect(onFocusedIndexChange).toHaveBeenCalledWith(1);
+        expect((document.activeElement as HTMLElement | null)?.getAttribute('data-grid3d-index')).toBe('1');
     });
 
     it('blocks Carousel3D background arrow navigation while the map overlay is open and closes it on Escape', async () => {
@@ -281,9 +283,15 @@ describe('InteractiveSurface and native interactive controls', () => {
         });
         expect(container.querySelector('button[aria-label="home.allAlbums"]')).not.toBeNull();
 
+        const firstCarouselCard = container.querySelector('button[data-carousel-item-index="0"]') as HTMLButtonElement | null;
+        expect(firstCarouselCard).not.toBeNull();
+        firstCarouselCard?.focus();
+
         await act(async () => {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+            firstCarouselCard?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+            await new Promise(resolve => requestAnimationFrame(resolve));
         });
         expect(onFocusedIndexChange).toHaveBeenCalledWith(1);
+        expect((document.activeElement as HTMLElement | null)?.getAttribute('data-carousel-item-index')).toBe('1');
     });
 });

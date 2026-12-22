@@ -20,6 +20,7 @@ const toSafeUrl = (url?: string): string | undefined => {
 // Carousel Item Component with safe blur animation
 const CarouselItem: React.FC<{
     item: { id: number | string; name: string; coverUrl?: string; trackCount?: number; playCount?: number; description?: string; };
+    itemIndex: number;
     distance: number;
     isActive: boolean;
     xOffset: number;
@@ -30,7 +31,7 @@ const CarouselItem: React.FC<{
     rotateY: number;
     onSelect: () => void;
     onFocus: () => void;
-}> = ({ item, distance, isActive, xOffset, coverSize, scale, opacity, zIndex, rotateY, onSelect, onFocus }) => {
+}> = ({ item, itemIndex, distance, isActive, xOffset, coverSize, scale, opacity, zIndex, rotateY, onSelect, onFocus }) => {
     const reduceMotion = useReducedMotionFor('uiMicroMotion');
     const blurTarget = isActive ? 0 : 2;
     const blurMotion = useMotionValue(blurTarget);
@@ -56,6 +57,7 @@ const CarouselItem: React.FC<{
         <motion.button
             type="button"
             tabIndex={isActive ? 0 : -1}
+            data-carousel-item-index={itemIndex}
             aria-label={item.name}
             aria-current={isActive ? 'true' : undefined}
             className="absolute cursor-pointer border-0 bg-transparent p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 rounded-2xl"
@@ -259,10 +261,19 @@ const Carousel3D: React.FC<Carousel3DProps> = ({
                 if (now - lastTime < THROTTLE_MS) return;
                 lastTime = now;
 
-                if (e.key === 'ArrowLeft') {
-                    setFocusedIndex(prev => prev > 0 ? prev - 1 : prev);
-                } else if (e.key === 'ArrowRight') {
-                    setFocusedIndex(prev => prev < items.length - 1 ? prev + 1 : prev);
+                const isCarouselCardTarget = e.target instanceof HTMLElement
+                    && Boolean(carouselRef.current?.contains(e.target))
+                    && Boolean(e.target.closest('[data-carousel-item-index]'));
+                const nextIndex = e.key === 'ArrowLeft'
+                    ? (focusedIndex > 0 ? focusedIndex - 1 : focusedIndex)
+                    : (focusedIndex < items.length - 1 ? focusedIndex + 1 : focusedIndex);
+
+                setFocusedIndex(nextIndex);
+                if (isCarouselCardTarget && nextIndex !== focusedIndex) {
+                    requestAnimationFrame(() => {
+                        const nextCard = carouselRef.current?.querySelector<HTMLButtonElement>(`[data-carousel-item-index="${nextIndex}"]`);
+                        nextCard?.focus({ preventScroll: true });
+                    });
                 }
             } else if (e.key === 'Enter' || e.key === ' ') {
                 if (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement) return;
@@ -377,6 +388,7 @@ const Carousel3D: React.FC<Carousel3DProps> = ({
                                     <CarouselItem
                                         key={item.id}
                                         item={item}
+                                        itemIndex={i}
                                         distance={distance}
                                         isActive={isActive}
                                         xOffset={xOffset}
