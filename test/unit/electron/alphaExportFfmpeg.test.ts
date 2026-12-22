@@ -211,18 +211,21 @@ const fakeExecFile = (builds: Record<string, FakeBuild>) => (
 const FULL: FakeBuild = { version: VERSION_GYAN_5, encoders: ENCODERS_FULL, demuxers: DEMUXERS_FULL };
 const AUDIO_ONLY: FakeBuild = { version: VERSION_BREW_7, encoders: ENCODERS_AUDIO_ONLY, demuxers: DEMUXERS_AUDIO_ONLY };
 
-const memoryStore = (initial: Record<string, unknown> = {}) => {
-    const data = new Map(Object.entries(initial));
+const memoryApprovedPathStore = (initial: string | null = null) => {
+    let current: string | null = initial;
     return {
-        get: (key: string) => data.get(key),
-        set: (key: string, value: unknown) => { data.set(key, value); },
-        delete: (key: string) => { data.delete(key); },
-        data,
+        get: () => current,
+        set: (value: string | null) => { current = value; },
+        current: () => current,
     };
 };
 
-const makeResolver = (builds: Record<string, FakeBuild>, store = memoryStore(), pathDirs: string[] = ['/opt/a', '/opt/b']) => createExportFfmpegResolver({
-    store,
+const makeResolver = (
+    builds: Record<string, FakeBuild>,
+    approvedPathStore = memoryApprovedPathStore(),
+    pathDirs: string[] = ['/opt/a', '/opt/b'],
+) => createExportFfmpegResolver({
+    approvedPathStore,
     appGetAppPath: () => '/app',
     platform: 'linux',
     env: { PATH: pathDirs.join(':') },
@@ -256,42 +259,43 @@ describe('export ffmpeg resolver', () => {
         expect(status.checked).toHaveLength(1);
     });
 
-    it('a chosen file wins over the search and is kept in the store', async () => {
-        const store = memoryStore();
-        const resolver = makeResolver({ '/opt/a/ffmpeg': FULL, '/picked/ffmpeg': FULL }, store);
+    it('a chosen file wins over the search and is kept in the approved path store', async () => {
+        const approvedPathStore = memoryApprovedPathStore();
+        const resolver = makeResolver({ '/opt/a/ffmpeg': FULL, '/picked/ffmpeg': FULL }, approvedPathStore);
         expect((await resolver.resolve()).path).toBe('/opt/a/ffmpeg');
         const chosen = await resolver.chooseManual('/picked/ffmpeg');
         expect(chosen.ok).toBe(true);
         expect(chosen.status).toMatchObject({ source: 'manual', path: '/picked/ffmpeg', manualPath: '/picked/ffmpeg' });
-        expect(store.data.get(MANUAL_PATH_STORE_KEY)).toBe('/picked/ffmpeg');
+        expect(approvedPathStore.current()).toBe('/picked/ffmpeg');
         const cleared = await resolver.clearManual();
         expect(cleared).toMatchObject({ source: 'auto', path: '/opt/a/ffmpeg', manualPath: null });
-        expect(store.data.has(MANUAL_PATH_STORE_KEY)).toBe(false);
+        expect(approvedPathStore.current()).toBeNull();
+        expect(MANUAL_PATH_STORE_KEY).toBe('video_export_ffmpeg_path');
     });
 
     it('refuses to keep a chosen file that cannot export', async () => {
-        const store = memoryStore();
-        const resolver = makeResolver({ '/opt/a/ffmpeg': FULL, '/picked/ffmpeg': AUDIO_ONLY }, store);
+        const approvedPathStore = memoryApprovedPathStore();
+        const resolver = makeResolver({ '/opt/a/ffmpeg': FULL, '/picked/ffmpeg': AUDIO_ONLY }, approvedPathStore);
         const chosen = await resolver.chooseManual('/picked/ffmpeg');
         expect(chosen).toMatchObject({ ok: false, problem: 'no-rawvideo' });
-        expect(store.data.has(MANUAL_PATH_STORE_KEY)).toBe(false);
+        expect(approvedPathStore.current()).toBeNull();
         expect(chosen.status.path).toBe('/opt/a/ffmpeg');
     });
 
     it('a stored choice that broke falls back to the search and says why', async () => {
-        const store = memoryStore({ [MANUAL_PATH_STORE_KEY]: '/gone/ffmpeg' });
-        const status = await makeResolver({ '/opt/b/ffmpeg': FULL }, store).resolve();
+        const approvedPathStore = memoryApprovedPathStore('/gone/ffmpeg');
+        const status = await makeResolver({ '/opt/b/ffmpeg': FULL }, approvedPathStore).resolve();
         expect(status).toMatchObject({ available: true, source: 'auto', path: '/opt/b/ffmpeg', manualPath: '/gone/ffmpeg', manualProblem: 'not-found' });
     });
 
     it('a choice made while a slow search runs is what the status ends up saying', async () => {
-        const store = memoryStore();
+        const approvedPathStore = memoryApprovedPathStore();
         const builds: Record<string, FakeBuild> = { '/opt/a/ffmpeg': FULL, '/picked/ffmpeg': FULL };
         let releaseSlow: () => void = () => {};
         const slowGate = new Promise<void>(resolve => { releaseSlow = resolve; });
         const exec = fakeExecFile(builds);
         const resolver = createExportFfmpegResolver({
-            store, appGetAppPath: () => '/app', platform: 'linux', env: { PATH: '/opt/a' }, homedir: '/home/u', readdir: () => [],
+            approvedPathStore, appGetAppPath: () => '/app', platform: 'linux', env: { PATH: '/opt/a' }, homedir: '/home/u', readdir: () => [],
             exists: (candidate: string) => candidate in builds,
             // The search's probe of /opt/a waits until the choice below is made.
             execFileImpl: (file: string, args: string[], options: unknown, callback: (error: Error | null, stdout?: string) => void) => {

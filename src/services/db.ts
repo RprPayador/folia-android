@@ -13,6 +13,7 @@ import {
   clearCacheTables,
   getBrowserCacheUsageByCategory,
   getCacheKeysByPrefix,
+  hasCacheEntry,
   putCacheEntry,
   readCacheEntriesByKey,
   readCacheEntriesByPrefix,
@@ -90,6 +91,14 @@ export const getFromCache = async <T>(key: string): Promise<T | null> => {
     return await readCacheEntry<T>(key);
   } catch {
     return null;
+  }
+};
+
+export const hasInCache = async (key: string): Promise<boolean> => {
+  try {
+    return await hasCacheEntry(key);
+  } catch {
+    return false;
   }
 };
 

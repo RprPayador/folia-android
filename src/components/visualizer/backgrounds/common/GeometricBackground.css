@@ -63,6 +63,12 @@
 
 .geometric-paused .geometric-drift,
 .geometric-paused .geometric-pulse,
-.geometric-paused .geometric-rise {
+.geometric-paused .geometric-rise,
+:root[data-reduce-motion~='monetBackground'] .geometric-drift,
+:root[data-reduce-motion~='monetBackground'] .geometric-pulse,
+:root[data-reduce-motion~='monetBackground'] .geometric-rise,
+:root[data-reduce-motion~='uiMicroMotion'] .geometric-drift,
+:root[data-reduce-motion~='uiMicroMotion'] .geometric-pulse,
+:root[data-reduce-motion~='uiMicroMotion'] .geometric-rise {
     animation-play-state: paused;
 }

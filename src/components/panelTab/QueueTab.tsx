@@ -94,9 +94,9 @@ const QueueRow = ({
             className={`st-t-fast group flex cursor-pointer items-center rounded-lg pl-3 pr-1.5 transition-colors ${isActive ? 'bg-[var(--st-fill)]' : 'hover:bg-[var(--st-fill)] focus-within:bg-[var(--st-fill)]'}`}
         >
             {isActive && <span aria-hidden className="absolute inset-y-3.5 left-0 w-[3px] rounded-r-sm bg-[var(--st-accent)]" />}
-            <div className={`min-w-0 flex-1 ${isUnavailable ? 'opacity-55' : ''}`}>
+            <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 text-[13px] leading-[19px]">
-                    <span className={`truncate ${isActive ? 'font-semibold' : ''}`}>{song.name}</span>
+                    <span className={`truncate ${isActive ? 'font-semibold' : ''} ${isUnavailable ? 'text-[color:var(--st-t3)]' : ''}`}>{song.name}</span>
                     {tag && (
                         <span className="shrink-0 rounded bg-[var(--st-fill2)] px-[5px] py-px text-[11px] leading-[15px] text-[color:var(--st-t2)]">
                             {tag}

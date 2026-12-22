@@ -646,18 +646,63 @@ describe.each([
             }
         });
 
-        it('keeps the account and the hearts, and does not read the liked songs, when the playlists cannot be read', async () => {
+        it('keeps the account and the hearts, and does not apply the liked songs, when the playlists cannot be read', async () => {
             const getUserPlaylists = vi.fn().mockResolvedValueOnce(onePage('one')).mockRejectedValue(new Error('network'));
-            const { auth, library } = platform({ library: { getUserPlaylists } });
+            const getLikedSongIds = vi.fn()
+                .mockResolvedValueOnce({ ids: ['liked-1'], whole: true })
+                .mockResolvedValue({ ids: ['should-not-apply'], whole: true });
+            const { auth, library } = platform({ library: { getUserPlaylists, getLikedSongIds } });
             await signedIn();
             const text = stored.get(snapshotKey());
 
             await expect(omni.readAccount(providerId, 'sync')).resolves.toBe('not read');
             expect(account()).toMatchObject({ status: 'authenticated', user, collections: [{ id: 'one' }], likedSongIds: ['liked-1'], freshness: 'error', error: 'network' });
-            expect(library.getLikedSongIds).toHaveBeenCalledTimes(1);
+            expect(library.getLikedSongIds).toHaveBeenCalledTimes(2);
             expect(auth.getLoginStatus).toHaveBeenCalledTimes(2);
             expect(stored.get(snapshotKey())).toBe(text);
             expect(warn).toHaveBeenCalledWith(`[Account] ${providerId}: sync: the account could not be read, it stays as it is shown: network`);
+        });
+
+        it('launches playlists, cloud, listening ranks, and liked songs concurrently and commits collections before liked songs settle', async () => {
+            const playlistsGate = held<ReturnType<typeof onePage>>();
+            const cloudGate = held<ProviderCollection | null>();
+            const ranksGate = held<ProviderCollection[]>();
+            const likedGate = held<ProviderLikedSongIds>();
+            const cloud: ProviderCollection = { providerId: 'x', id: 'cloud', type: 'cloud', name: 'Cloud' };
+            const rank: ProviderCollection = { providerId: 'x', id: 'listening-rank-week-abc', type: 'listening_rank', listeningRank: 'week', name: 'week' };
+
+            const getUserPlaylists = vi.fn(() => playlistsGate.promise);
+            const getCloudCollection = vi.fn(() => cloudGate.promise);
+            const getListeningRankCollections = vi.fn(() => ranksGate.promise);
+            const getLikedSongIds = vi.fn(() => likedGate.promise);
+            platform({ library: { getUserPlaylists, getCloudCollection, getListeningRankCollections, getLikedSongIds } });
+
+            const readPromise = omni.readAccount(providerId, 'sync');
+            await vi.waitFor(() => {
+                expect(getUserPlaylists).toHaveBeenCalledTimes(1);
+                expect(getCloudCollection).toHaveBeenCalledTimes(1);
+                expect(getListeningRankCollections).toHaveBeenCalledTimes(1);
+                expect(getLikedSongIds).toHaveBeenCalledTimes(1);
+            });
+
+            // Resolve collections in reverse order while liked songs are still pending.
+            ranksGate.answer([rank]);
+            cloudGate.answer(cloud);
+            playlistsGate.answer(onePage('liked', 'two'));
+
+            await vi.waitFor(() => {
+                expect(account().collections.map(c => c.id)).toEqual(['liked', 'cloud', 'listening-rank-week-abc', 'two']);
+            });
+            expect(account().likedSongIds).toEqual([]);
+
+            likedGate.answer({ ids: ['song-a', 'song-b'], whole: true });
+            await expect(readPromise).resolves.toBe('read');
+            expect(account()).toMatchObject({
+                freshness: 'fresh',
+                likedSongIds: ['song-a', 'song-b'],
+            });
+            expect(JSON.parse(stored.get(snapshotKey())!).collections.map((c: ProviderCollection) => c.id))
+                .toEqual(['liked', 'two', 'cloud', 'listening-rank-week-abc']);
         });
 
         it('keeps the hearts as they were, shows the playlists and saves both, when the liked songs cannot be read', async () => {

@@ -26,6 +26,7 @@ vi.mock('../../../sources/netease/core/netease', async (importOriginal) => {
             getProcessedLyricPayload: original.neteaseApi.getProcessedLyricPayload,
             getSongUrl: vi.fn(),
             getLyric: vi.fn(),
+            getCloudLyric: vi.fn(),
             getChorus: vi.fn(async () => ({ code: 200, chorus: [] })),
             getUnavailableSongReplacement: vi.fn(),
             cloudSearch: vi.fn(),
@@ -560,12 +561,86 @@ describe('neteaseProvider login status', () => {
     ])('rejects, instead of answering nobody, where %s', async (_label, response) => {
         const refusal = { code: 'unavailable', providerId: 'netease', cause: { code: response.code } };
         vi.mocked(neteaseApi.getLoginStatus).mockResolvedValue(response as any);
+        vi.mocked(neteaseApi.getUserAccount).mockResolvedValue(account as any);
         await expect(neteaseProvider.auth!.getLoginStatus()).rejects.toMatchObject(refusal);
-        expect(neteaseApi.getUserAccount).not.toHaveBeenCalled();
+        expect(neteaseApi.getUserAccount).toHaveBeenCalledTimes(1);
 
         vi.mocked(neteaseApi.getLoginStatus).mockResolvedValue(signedIn as any);
         vi.mocked(neteaseApi.getUserAccount).mockResolvedValue(response as any);
         await expect(neteaseProvider.auth!.getLoginStatus()).rejects.toMatchObject(refusal);
+    });
+
+    it('launches login/status and user/account concurrently and ignores user/account rejection when login/status fails or is signed out', async () => {
+        let resolveLogin!: (value: any) => void;
+        let resolveAccount!: (value: any) => void;
+        vi.mocked(neteaseApi.getLoginStatus).mockImplementationOnce(() => new Promise(resolve => { resolveLogin = resolve; }));
+        vi.mocked(neteaseApi.getUserAccount).mockImplementationOnce(() => new Promise(resolve => { resolveAccount = resolve; }));
+
+        const pending = neteaseProvider.auth!.getLoginStatus();
+        expect(neteaseApi.getLoginStatus).toHaveBeenCalledTimes(1);
+        expect(neteaseApi.getUserAccount).toHaveBeenCalledTimes(1);
+
+        resolveAccount(account);
+        resolveLogin(signedIn);
+        await expect(pending).resolves.toMatchObject({ id: '7', nickname: 'Listener' });
+
+        // When login/status is unauthenticated, a concurrent user/account rejection is ignored cleanly.
+        vi.mocked(neteaseApi.getLoginStatus).mockResolvedValueOnce({ data: { code: 200, account: null, profile: null } } as any);
+        vi.mocked(neteaseApi.getUserAccount).mockRejectedValueOnce(new Error('account transient failure'));
+        await expect(neteaseProvider.auth!.getLoginStatus()).resolves.toBeNull();
+
+        // When login/status refuses, a concurrent user/account rejection does not override the login/status error.
+        vi.mocked(neteaseApi.getLoginStatus).mockResolvedValueOnce({ code: 502, msg: 'bad gateway' } as any);
+        vi.mocked(neteaseApi.getUserAccount).mockRejectedValueOnce(new Error('account transient failure'));
+        await expect(neteaseProvider.auth!.getLoginStatus()).rejects.toMatchObject({
+            code: 'unavailable',
+            providerId: 'netease',
+            cause: { code: 502 },
+        });
+    });
+
+    it('fetches lyrics and chorus ranges concurrently for both standard and cloud tracks', async () => {
+        let resolveLyric!: (value: any) => void;
+        let resolveChorus!: (value: any) => void;
+        vi.mocked(neteaseApi.getLyric).mockImplementationOnce(() => new Promise(resolve => { resolveLyric = resolve; }));
+        vi.mocked(neteaseApi.getChorus).mockImplementationOnce(() => new Promise(resolve => { resolveChorus = resolve; }));
+
+        const standardPending = neteaseProvider.lyrics!.getLyrics({
+            ...song,
+            id: '910001',
+            name: 'Parallel Standard',
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '910001' },
+        });
+        expect(neteaseApi.getLyric).toHaveBeenCalledTimes(1);
+        expect(neteaseApi.getChorus).toHaveBeenCalledTimes(1);
+
+        resolveChorus({ code: 200, chorus: [{ startTime: 30_000, endTime: 55_000 }] });
+        resolveLyric({ lrc: { lyric: '[00:01.00]Hello' } });
+        await expect(standardPending).resolves.toMatchObject({
+            mainText: '[00:01.00]Hello',
+            chorusRanges: [{ startTime: 30, endTime: 55 }],
+        });
+
+        let resolveCloudLyric!: (value: any) => void;
+        let resolveCloudChorus!: (value: any) => void;
+        vi.mocked(neteaseApi.getCloudLyric).mockImplementationOnce(() => new Promise(resolve => { resolveCloudLyric = resolve; }));
+        vi.mocked(neteaseApi.getChorus).mockImplementationOnce(() => new Promise(resolve => { resolveCloudChorus = resolve; }));
+
+        const cloudPending = neteaseProvider.lyrics!.getLyrics({
+            ...song,
+            id: '910002',
+            name: 'Parallel Cloud',
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '910002', variant: 'cloud' },
+        }, { userId: '7' });
+        expect(neteaseApi.getCloudLyric).toHaveBeenCalledTimes(1);
+        expect(neteaseApi.getChorus).toHaveBeenCalledTimes(2);
+
+        resolveCloudChorus({ code: 200, chorus: [{ startTime: 10_000, endTime: 25_000 }] });
+        resolveCloudLyric({ lrc: '[00:02.00]Cloud line' });
+        await expect(cloudPending).resolves.toMatchObject({
+            mainText: '[00:02.00]Cloud line',
+            chorusRanges: [{ startTime: 10, endTime: 25 }],
+        });
     });
 
     it.each([301, 401, 403])('answers nobody where NetEase says code %s', async code => {

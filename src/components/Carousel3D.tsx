@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { getSizedCoverUrl } from '../utils/coverUrl';
 import { hasBlockingWindow } from '../utils/keyboardTargets';
 import { IconButton } from './shared/IconButton';
+import { useReducedMotionFor } from '../hooks/useReducedMotionFor';
 
 // Convert HTTP to HTTPS only for Netease CDN URLs
 const toSafeUrl = (url?: string): string | undefined => {
@@ -30,6 +31,7 @@ const CarouselItem: React.FC<{
     onSelect: () => void;
     onFocus: () => void;
 }> = ({ item, distance, isActive, xOffset, coverSize, scale, opacity, zIndex, rotateY, onSelect, onFocus }) => {
+    const reduceMotion = useReducedMotionFor('uiMicroMotion');
     const blurTarget = isActive ? 0 : 2;
     const blurMotion = useMotionValue(blurTarget);
     const blurString = useTransform(blurMotion, (value) => {
@@ -38,13 +40,17 @@ const CarouselItem: React.FC<{
     });
 
     useEffect(() => {
+        if (reduceMotion) {
+            blurMotion.set(blurTarget);
+            return;
+        }
         const controls = animate(blurMotion, blurTarget, {
             type: 'spring',
             stiffness: 300,
             damping: 30
         });
         return () => controls.stop();
-    }, [blurTarget, blurMotion]);
+    }, [blurTarget, blurMotion, reduceMotion]);
 
     return (
         <motion.button
@@ -61,7 +67,7 @@ const CarouselItem: React.FC<{
                 zIndex: zIndex,
                 rotateY: rotateY,
             }}
-            transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+            transition={reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 300, damping: 30 }}
             style={{
                 filter: blurString
             }}
