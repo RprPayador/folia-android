@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
+import { useReducedMotionFor } from '../../hooks/useReducedMotionFor';
 import { resolvePlayerControlSlot, type PlayerControlSlotActionId, type PlayerControlSlotContext } from './playerControlSlotActions';
 
 // src/components/floating-player/PlayerControlSlotButton.tsx
@@ -47,7 +48,7 @@ const PlayerControlSlotButton: React.FC<PlayerControlSlotButtonProps> = ({
     const suppressClickRef = useRef(false);
     // 正在按住、还没到长按：只在按下、松开、取消、触发时翻转，不跟指针移动。
     const [isPressing, setIsPressing] = useState(false);
-    const reduceMotion = useReducedMotion();
+    const reduceMotion = useReducedMotionFor('uiMicroMotion');
 
     const cancelLongPress = () => {
         if (longPressRef.current) {
