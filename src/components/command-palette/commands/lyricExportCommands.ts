@@ -27,17 +27,22 @@ const exportCurrent = async (format: LyricExportFormat, context: CommandPaletteC
         import('../../../stores/useLyricSettingsStore'),
     ]);
     try {
-        const exported = await exportCurrentSongLyrics({
+        const outcome = await exportCurrentSongLyrics({
             song: currentSong,
             onScreenLyrics: lyrics,
             activeLocalLyricsSource: usePlaybackStore.getState().activeLocalLyricsSource,
             localLyricsPriority: useLyricSettingsStore.getState().localLyricsPriority,
         }, format);
-        setStatusMsg({
-            type: exported ? 'success' : 'info',
-            text: exported ? t('lyricExport.exported', 'Lyrics exported') : t('lyricExport.noLyrics', 'No lyrics to export'),
-        });
-        return exported;
+        if (outcome === 'saved') {
+            setStatusMsg({ type: 'success', text: t('lyricExport.exported', 'Lyrics exported') });
+            return true;
+        }
+        if (outcome === 'no-lyrics') {
+            setStatusMsg({ type: 'info', text: t('lyricExport.noLyrics', 'No lyrics to export') });
+        } else if (outcome === 'failed') {
+            setStatusMsg({ type: 'error', text: t('lyricExport.failed', 'Lyric export failed') });
+        }
+        return false;
     } catch (error) {
         console.error('[CommandPalette] Lyric export failed', error);
         setStatusMsg({ type: 'error', text: t('lyricExport.failed', 'Lyric export failed') });

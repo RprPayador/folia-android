@@ -1,7 +1,7 @@
 import type { LocalSong } from '../../types';
 import type { FoliaPlaylist, FoliaPlaylistSummary } from '../../types/foliaPlaylist';
-import { createSafeObjectUrl } from '../../utils/blobGuards';
 import { sanitizeDownloadFileName } from '../../utils/downloadFileName';
+import { exportTextFile, type FileExportOutcome } from '../../utils/system/fileExport';
 import { getFoliaEntryLocalSongId } from '../../utils/foliaPlaylistEntries';
 import { createFoliaPlaylistFromLocalSongs } from './foliaPlaylistService';
 
@@ -233,19 +233,16 @@ export const serializeFoliaPlaylistToM3u8 = (
     };
 };
 
-/** 下载歌单的 .m3u8；返回写进去几首、跳过了几首。 */
-export const downloadFoliaPlaylistM3u8 = (playlist: FoliaPlaylist, localSongs: LocalSong[]): FoliaPlaylistM3uExport => {
+/** 下载歌单的 .m3u8；返回写进去几首、跳过了几首与导出结果。 */
+export const downloadFoliaPlaylistM3u8 = async (
+    playlist: FoliaPlaylist,
+    localSongs: LocalSong[],
+): Promise<FoliaPlaylistM3uExport & { status: FileExportOutcome }> => {
     const exported = serializeFoliaPlaylistToM3u8(playlist, localSongs);
-    const blob = new Blob([exported.content], { type: 'application/vnd.apple.mpegurl;charset=utf-8' });
-    const url = createSafeObjectUrl(blob);
-    if (!url) throw new Error('Failed to create playlist download');
-
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${sanitizeDownloadFileName(playlist.name, 'playlist')}.m3u8`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
-    return exported;
+    const result = await exportTextFile(
+        exported.content,
+        `${sanitizeDownloadFileName(playlist.name, 'playlist')}.m3u8`,
+        'application/vnd.apple.mpegurl;charset=utf-8',
+    );
+    return { ...exported, status: result.status };
 };
