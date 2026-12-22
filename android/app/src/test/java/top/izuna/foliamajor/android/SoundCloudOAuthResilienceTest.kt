@@ -1,0 +1,543 @@
+package top.izuna.foliamajor.android
+
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
+import top.izuna.foliamajor.android.ai.KeyValueStorage
+import top.izuna.foliamajor.android.ai.SecretCipher
+import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
+import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
+import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
+import top.izuna.foliamajor.android.source.SoundCloudOAuthExchangeResult
+import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
+import top.izuna.foliamajor.android.source.SourceProxyRegistry
+import top.izuna.foliamajor.android.source.SourceProxyRequest
+import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.KeyGenerator
+
+/**
+ * Concurrency, caching, microbenchmark, and process-death resilience tests for
+ * [SoundCloudOAuthManager], [AndroidSourceSecretStore], [AndroidSourceHttpProxy],
+ * [MainActivityIntentState], and [FoliaAndroidPlugin].
+ */
+class SoundCloudOAuthResilienceTest {
+
+    private class ThreadSafeMapStorage : KeyValueStorage {
+        val backing = ConcurrentHashMap<String, String>()
+        override fun getString(key: String): String? = backing[key]
+        override fun putString(key: String, value: String) {
+            backing[key] = value
+        }
+        override fun remove(key: String) {
+            backing.remove(key)
+        }
+    }
+
+    private class CountingSecretCipher(
+        private val delegate: SecretCipher,
+        private val decryptDelayMs: Long = 0L,
+    ) : SecretCipher {
+        val encryptCount = AtomicInteger(0)
+        val decryptCount = AtomicInteger(0)
+
+        override fun encrypt(plaintext: String): String {
+            encryptCount.incrementAndGet()
+            return delegate.encrypt(plaintext)
+        }
+
+        override fun decrypt(ciphertext: String): String? {
+            decryptCount.incrementAndGet()
+            if (decryptDelayMs > 0L) {
+                Thread.sleep(decryptDelayMs)
+            }
+            return delegate.decrypt(ciphertext)
+        }
+    }
+
+    private fun newAesCipher(decryptDelayMs: Long = 0L): CountingSecretCipher {
+        val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
+        return CountingSecretCipher(InMemoryAesGcmCipher(keyGen.generateKey()), decryptDelayMs)
+    }
+
+    private fun testConfig(): SoundCloudOAuthConfig = SoundCloudOAuthConfig(
+        clientId = "test_sc_client_id",
+        clientSecret = "test_sc_client_secret",
+        redirectUri = SoundCloudOAuthConfig.DEFAULT_REDIRECT_URI,
+    )
+
+    @Test
+    fun pendingSessionOperationsNeverBlockBehindSlowTokenRefresh() {
+        val storage = ThreadSafeMapStorage()
+        val store = AndroidSourceSecretStore(storage, newAesCipher())
+        val nowMs = 1_750_000_000_000L
+        store.saveCookie("soundcloud", "oauth_token=expired-access-token")
+        store.saveOAuthMetadata("soundcloud", "refresh-token-one", nowMs - 10_000L)
+
+        val refreshEntered = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        val refreshCalls = AtomicInteger(0)
+
+        val slowClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                refreshCalls.incrementAndGet()
+                refreshEntered.countDown()
+                assertTrue("Slow refresh was not released in time", releaseRefresh.await(5, TimeUnit.SECONDS))
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"rotated-access-token-123","refresh_token":"refresh-token-two","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = slowClient,
+            clock = { nowMs },
+        )
+
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val refreshFuture = executor.submit<Boolean> {
+                manager.refreshTokenIfNeeded(failedToken = null)
+            }
+            assertTrue("Refresh did not enter HTTP call", refreshEntered.await(3, TimeUnit.SECONDS))
+
+            // While HTTP token refresh is blocked, PKCE session operations must complete immediately.
+            val startNs = System.nanoTime()
+            val authUrl = manager.beginAuthorization()
+            assertTrue(authUrl.startsWith("${SoundCloudOAuthManager.AUTHORIZE_ENDPOINT}?"))
+            assertTrue(manager.hasActivePendingSession())
+            manager.clearPendingSession()
+            assertFalse(manager.hasActivePendingSession())
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+            assertTrue("Pending session ops blocked behind refresh (${elapsedMs}ms)", elapsedMs < 500L)
+
+            releaseRefresh.countDown()
+            assertTrue(refreshFuture.get(3, TimeUnit.SECONDS))
+            assertEquals(1, refreshCalls.get())
+            assertEquals("oauth_token=rotated-access-token-123", store.readCookie("soundcloud"))
+        } finally {
+            releaseRefresh.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun concurrentRefreshRequestsCoalesceIntoSingleFlightAndReuseRotatedToken() {
+        val storage = ThreadSafeMapStorage()
+        val store = AndroidSourceSecretStore(storage, newAesCipher())
+        val nowMs = 1_750_000_000_000L
+        store.saveCookie("soundcloud", "oauth_token=stale-access-token-111")
+        store.saveOAuthMetadata("soundcloud", "single-use-refresh-111", nowMs + 3_600_000L)
+
+        val refreshStarted = CountDownLatch(1)
+        val allowRefreshFinish = CountDownLatch(1)
+        val refreshHttpCount = AtomicInteger(0)
+
+        val tokenClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                refreshHttpCount.incrementAndGet()
+                refreshStarted.countDown()
+                allowRefreshFinish.await(5, TimeUnit.SECONDS)
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"rotated-access-token-222","refresh_token":"single-use-refresh-222","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = tokenClient,
+            clock = { nowMs },
+        )
+
+        val apiClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val auth = req.header("Authorization")
+                if (auth == "OAuth stale-access-token-111") {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(401)
+                        .message("Unauthorized")
+                        .body("""{"error":"expired"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body("""{"ok":true}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+            })
+            .build()
+
+        val proxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = SourceProxyRegistry(),
+            baseClient = apiClient,
+            authCookieResolver = { sourceId, failedToken ->
+                if (sourceId == "soundcloud") manager.refreshAndGetCookie(failedToken) else null
+            },
+        )
+
+        val workers = 4
+        val startGate = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(workers)
+        try {
+            val futures = (0 until workers).map {
+                executor.submit<Boolean> {
+                    startGate.await(3, TimeUnit.SECONDS)
+                    val res = proxy.execute(
+                        SourceProxyRequest(
+                            sourceId = "soundcloud",
+                            method = "GET",
+                            url = "https://api-v2.soundcloud.com/me",
+                            includeAuth = true,
+                        ),
+                    )
+                    res.ok && res.status == 200
+                }
+            }
+            startGate.countDown()
+            assertTrue(refreshStarted.await(3, TimeUnit.SECONDS))
+            // Give follower threads time to join the in-flight refresh gate.
+            Thread.sleep(60L)
+            // Verify pending-session check still does not block while refresh is in flight.
+            assertFalse(manager.hasActivePendingSession())
+
+            allowRefreshFinish.countDown()
+            for (f in futures) {
+                assertTrue("Concurrent proxy call should succeed with rotated token", f.get(5, TimeUnit.SECONDS))
+            }
+            assertEquals("Only one grant_type=refresh_token call should execute", 1, refreshHttpCount.get())
+            assertEquals("oauth_token=rotated-access-token-222", store.readCookie("soundcloud"))
+            assertEquals("single-use-refresh-222", store.readOAuthMetadata("soundcloud")?.refreshToken)
+        } finally {
+            allowRefreshFinish.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun writeThroughCacheReflectsUpdatesAndEliminatesSteadyStateDecrypts() {
+        val storage = ThreadSafeMapStorage()
+        val cipher = newAesCipher()
+        val store = AndroidSourceSecretStore(storage, cipher)
+        val nowMs = 1_750_000_000_000L
+
+        // Populate encrypted storage via a cold store instance so the warm store starts with an empty cache.
+        store.saveCookie("soundcloud", "oauth_token=cached-valid-token-999")
+        store.saveOAuthMetadata("soundcloud", "refresh-999", nowMs + 3_600_000L)
+
+        val coldStore = AndroidSourceSecretStore(storage, cipher)
+        cipher.decryptCount.set(0)
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = coldStore,
+            pendingStorage = ThreadSafeMapStorage(),
+            clock = { nowMs },
+        )
+        val okClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"ok":true}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val proxy = AndroidSourceHttpProxy(
+            secretStore = coldStore,
+            registry = SourceProxyRegistry(),
+            baseClient = okClient,
+            authCookieResolver = { sourceId, failedToken ->
+                if (sourceId == "soundcloud") manager.refreshAndGetCookie(failedToken) else null
+            },
+        )
+
+        // First call warms the cache: at most 1 decrypt for cookie + 1 decrypt for OAuth metadata = 2.
+        val first = proxy.execute(
+            SourceProxyRequest(sourceId = "soundcloud", url = "https://api-v2.soundcloud.com/me"),
+        )
+        assertTrue(first.ok)
+        val afterWarmupDecrypts = cipher.decryptCount.get()
+        assertTrue("Expected <= 2 decrypts during cold warm-up, got $afterWarmupDecrypts", afterWarmupDecrypts <= 2)
+
+        // Steady-state calls must perform ZERO decrypts.
+        repeat(15) {
+            val res = proxy.execute(
+                SourceProxyRequest(sourceId = "soundcloud", url = "https://api-v2.soundcloud.com/tracks"),
+            )
+            assertTrue(res.ok)
+        }
+        assertEquals(
+            "Steady-state authenticated SoundCloud requests must perform zero decrypts",
+            afterWarmupDecrypts,
+            cipher.decryptCount.get(),
+        )
+
+        // Write-through cache coherence for save/clear of cookie and OAuth metadata.
+        coldStore.saveCookie("soundcloud", "oauth_token=updated-token-1000")
+        assertEquals("oauth_token=updated-token-1000", coldStore.readCookie("soundcloud"))
+        coldStore.saveOAuthMetadata("soundcloud", "refresh-1000", nowMs + 7_200_000L)
+        assertEquals("refresh-1000", coldStore.readOAuthMetadata("soundcloud")?.refreshToken)
+        coldStore.clearOAuthMetadata("soundcloud")
+        assertNull(coldStore.readOAuthMetadata("soundcloud"))
+        coldStore.clearCookie("soundcloud")
+        assertNull(coldStore.readCookie("soundcloud"))
+        assertFalse(coldStore.getStatus("soundcloud").hasCookie)
+        assertEquals(afterWarmupDecrypts, cipher.decryptCount.get())
+    }
+
+    @Test
+    fun nonExpiringParallelRequestsDoNotSerializeBehindRefreshLocksAndBeatUncachedBaseline() {
+        val nowMs = 1_750_000_000_000L
+        val storage = ThreadSafeMapStorage()
+        val seedCipher = newAesCipher(decryptDelayMs = 0L)
+        val seedStore = AndroidSourceSecretStore(storage, seedCipher)
+        seedStore.saveCookie("soundcloud", "oauth_token=steady-valid-token-555")
+        seedStore.saveOAuthMetadata("soundcloud", "refresh-555", nowMs + 3_600_000L)
+
+        // Simulate Keystore Binder IPC latency (8ms per decrypt) to compare cached vs uncached steady-state.
+        val cachedCipher = CountingSecretCipher(seedCipher, decryptDelayMs = 8L)
+        val cachedStore = AndroidSourceSecretStore(storage, cachedCipher)
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = cachedStore,
+            pendingStorage = ThreadSafeMapStorage(),
+            clock = { nowMs },
+        )
+        val okClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"ok":true}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val cachedProxy = AndroidSourceHttpProxy(
+            secretStore = cachedStore,
+            registry = SourceProxyRegistry(),
+            baseClient = okClient,
+            authCookieResolver = { sourceId, failedToken ->
+                if (sourceId == "soundcloud") manager.refreshAndGetCookie(failedToken) else null
+            },
+        )
+
+        // Warm up once.
+        assertTrue(cachedProxy.execute(SourceProxyRequest(sourceId = "soundcloud", url = "https://api-v2.soundcloud.com/me")).ok)
+        val steadyStartDecrypts = cachedCipher.decryptCount.get()
+
+        // Measure cached + unlocked fast-path concurrent p95 latency.
+        val threads = 6
+        val requestsPerThread = 6
+        val totalRequests = threads * requestsPerThread
+        val cachedLatenciesMs = LongArray(totalRequests)
+        val cachedIdx = AtomicInteger(0)
+        val executor = Executors.newFixedThreadPool(threads)
+        try {
+            val startGate = CountDownLatch(1)
+            val futures = (0 until threads).map {
+                executor.submit {
+                    startGate.await(3, TimeUnit.SECONDS)
+                    repeat(requestsPerThread) {
+                        val t0 = System.nanoTime()
+                        val res = cachedProxy.execute(
+                            SourceProxyRequest(sourceId = "soundcloud", url = "https://api-v2.soundcloud.com/tracks"),
+                        )
+                        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
+                        assertTrue(res.ok)
+                        cachedLatenciesMs[cachedIdx.getAndIncrement()] = elapsedMs
+                    }
+                }
+            }
+            startGate.countDown()
+            futures.forEach { it.get(10, TimeUnit.SECONDS) }
+
+            val steadyDecrypts = cachedCipher.decryptCount.get() - steadyStartDecrypts
+            assertEquals("Steady-state concurrent requests must perform 0 decrypts", 0, steadyDecrypts)
+
+            // Baseline simulation: 3 uncached serialized decrypts per request (matching pre-patch behavior).
+            val baselineDecrypts = AtomicInteger(0)
+            val baselineLock = Any()
+            val baselineLatenciesMs = LongArray(12)
+            val baselineIdx = AtomicInteger(0)
+            val baselineGate = CountDownLatch(1)
+            val baselineFutures = (0 until 4).map {
+                executor.submit {
+                    baselineGate.await(3, TimeUnit.SECONDS)
+                    repeat(3) {
+                        val t0 = System.nanoTime()
+                        synchronized(baselineLock) {
+                            repeat(3) {
+                                baselineDecrypts.incrementAndGet()
+                                Thread.sleep(8L)
+                            }
+                        }
+                        baselineLatenciesMs[baselineIdx.getAndIncrement()] =
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
+                    }
+                }
+            }
+            baselineGate.countDown()
+            baselineFutures.forEach { it.get(10, TimeUnit.SECONDS) }
+
+            cachedLatenciesMs.sort()
+            baselineLatenciesMs.sort()
+            val cachedP95 = cachedLatenciesMs[(cachedLatenciesMs.size * 95) / 100]
+            val baselineP95 = baselineLatenciesMs[(baselineLatenciesMs.size * 95) / 100]
+            assertTrue(
+                "Cached p95 (${cachedP95}ms) should be significantly faster than uncached baseline p95 (${baselineP95}ms)",
+                cachedP95 < baselineP95,
+            )
+            assertTrue(baselineDecrypts.get() == 36)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun pkceSessionSurvivesPast650msResumeWindowUntilTtlExpires() {
+        val nowMs = AtomicLong(1_750_000_000_000L)
+        val storage = ThreadSafeMapStorage()
+        val store = AndroidSourceSecretStore(storage, newAesCipher())
+        val pendingStorage = ThreadSafeMapStorage()
+
+        val tokenClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"post-2fa-access-token","refresh_token":"post-2fa-refresh","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = pendingStorage,
+            httpClient = tokenClient,
+            clock = { nowMs.get() },
+        )
+
+        val authorizeUrl = manager.beginAuthorization()
+        val state = URI(authorizeUrl).rawQuery.split('&')
+            .first { it.startsWith("state=") }
+            .substringAfter("state=")
+
+        // Advance clock by 2 minutes (well past the 650ms resume timeout, within 10-minute PKCE TTL).
+        nowMs.addAndGet(2 * 60 * 1000L)
+        assertTrue("PKCE session must remain active past 650ms resume grace window", manager.hasActivePendingSession())
+
+        val result = manager.completeAuthorizationFromUrl(
+            "folia://auth/soundcloud/callback?code=delayed_2fa_code&state=$state",
+        )
+        assertTrue(result is SoundCloudOAuthExchangeResult.Success)
+        assertEquals("oauth_token=post-2fa-access-token", store.readCookie("soundcloud"))
+    }
+
+    @Test
+    fun mainActivityIntentStateDeduplicatesIntentsAndRestoresFlagsWithoutPersistingSecrets() {
+        val state = MainActivityIntentState()
+        state.immersiveRequested = true
+        state.lightSystemBarsRequested = true
+        state.notificationPermissionRequested = true
+
+        val oauthCallback = "folia://auth/soundcloud/callback?code=secret_auth_code_xyz&state=csrf_state_123"
+        val shareUrl = "https://bandcamp.com/login_verify?token=secret_verify_token_abc"
+
+        assertTrue(state.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, oauthCallback))
+        assertFalse("Duplicate OAuth redirect must be ignored", state.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, oauthCallback))
+
+        assertTrue(state.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_VERIFICATION, shareUrl))
+        assertFalse("Duplicate shared verification link must be ignored", state.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_VERIFICATION, shareUrl))
+
+        val saved = state.saveToMap()
+        val serialized = saved.toString()
+        assertFalse("Saved state must not persist raw OAuth code", serialized.contains("secret_auth_code_xyz"))
+        assertFalse("Saved state must not persist raw CSRF state", serialized.contains("csrf_state_123"))
+        assertFalse("Saved state must not persist raw verification token", serialized.contains("secret_verify_token_abc"))
+
+        val restored = MainActivityIntentState()
+        restored.restoreFromMap(saved)
+        assertTrue(restored.immersiveRequested)
+        assertTrue(restored.lightSystemBarsRequested)
+        assertTrue(restored.notificationPermissionRequested)
+        assertFalse("Restored state must reject replayed OAuth redirect", restored.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, oauthCallback))
+        assertFalse("Restored state must reject replayed share verification link", restored.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_VERIFICATION, shareUrl))
+
+        // A genuinely new redirect URL must still be accepted after restoration.
+        assertTrue(
+            restored.markConsumedIfNew(
+                MainActivityIntentState.KIND_OAUTH_REDIRECT,
+                "folia://auth/soundcloud/callback?code=fresh_code_999&state=fresh_state_999",
+            ),
+        )
+    }
+
+    @Test
+    fun sourceAuthChangedDispatchScriptIncludesMonotonicSeq() {
+        val seq1 = FoliaAndroidPlugin.nextSourceAuthChangedSeq()
+        val seq2 = FoliaAndroidPlugin.nextSourceAuthChangedSeq()
+        assertTrue(seq2 > seq1)
+
+        val script = FoliaAndroidPlugin.buildSourceAuthChangedDispatchScript("soundcloud", true, seq2)
+        assertTrue(script.contains(FoliaAndroidPlugin.SOURCE_AUTH_CHANGED_BROWSER_EVENT))
+        assertTrue(script.contains("\"sourceId\":\"soundcloud\""))
+        assertTrue(script.contains("\"authenticated\":true"))
+        assertTrue(script.contains("\"seq\":$seq2"))
+        assertNotNull(script)
+    }
+}

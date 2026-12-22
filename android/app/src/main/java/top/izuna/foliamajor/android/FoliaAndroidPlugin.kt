@@ -24,6 +24,7 @@ import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
+import top.izuna.foliamajor.android.source.CustomTabsLauncher
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
 import top.izuna.foliamajor.android.source.SoundCloudOAuthExchangeResult
@@ -35,6 +36,7 @@ import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -54,8 +56,11 @@ class FoliaAndroidPlugin : Plugin() {
         var activeInstance: FoliaAndroidPlugin? = null
 
         private val mediaActionSeq = AtomicLong(0L)
+        private val sourceAuthChangedSeq = AtomicLong(0L)
 
         internal fun nextMediaActionSeq(): Long = mediaActionSeq.incrementAndGet()
+
+        internal fun nextSourceAuthChangedSeq(): Long = sourceAuthChangedSeq.incrementAndGet()
 
         internal fun buildMediaActionDispatchScript(seq: Long, action: String, positionMs: Long?): String {
             val detail = JSONObject().apply {
@@ -73,10 +78,15 @@ class FoliaAndroidPlugin : Plugin() {
             return "(function(){window.dispatchEvent(new CustomEvent('$BACKGROUND_BROWSER_EVENT',{detail:$detail}));})();"
         }
 
-        internal fun buildSourceAuthChangedDispatchScript(sourceId: String, authenticated: Boolean): String {
+        internal fun buildSourceAuthChangedDispatchScript(
+            sourceId: String,
+            authenticated: Boolean,
+            seq: Long? = null,
+        ): String {
             val detail = JSONObject().apply {
                 put("sourceId", sourceId)
                 put("authenticated", authenticated)
+                if (seq != null) put("seq", seq)
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$SOURCE_AUTH_CHANGED_BROWSER_EVENT',{detail:$detail}));})();"
         }
@@ -107,11 +117,11 @@ class FoliaAndroidPlugin : Plugin() {
     private val sourceHttpProxy: AndroidSourceHttpProxy by lazy {
         AndroidSourceHttpProxy(
             secretStore = sourceSecretStore,
-            oauthTokenRefresher = { sourceId, failedToken ->
+            authCookieResolver = { sourceId, failedToken ->
                 if (sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
-                    soundCloudOAuthManager.refreshTokenIfNeeded(failedToken)
+                    soundCloudOAuthManager.refreshAndGetCookie(failedToken)
                 } else {
-                    false
+                    null
                 }
             },
         )
@@ -686,10 +696,12 @@ class FoliaAndroidPlugin : Plugin() {
             call.reject("Unsupported source id")
             return
         }
-        try {
-            call.resolve(buildSourceAuthStatusPayload(sourceSecretStore.getStatus(sourceId)))
-        } catch (err: Exception) {
-            call.reject("Failed to read source auth status", err)
+        aiExecutor.execute {
+            try {
+                call.resolve(buildSourceAuthStatusPayload(sourceSecretStore.getStatus(sourceId)))
+            } catch (err: Exception) {
+                call.reject("Failed to read source auth status", err)
+            }
         }
     }
 
@@ -701,11 +713,13 @@ class FoliaAndroidPlugin : Plugin() {
             call.reject("Unsupported source id")
             return
         }
-        try {
-            val status = sourceSecretStore.saveCookie(sourceId, cookie)
-            call.resolve(buildSourceAuthStatusPayload(status))
-        } catch (err: Exception) {
-            call.reject("Failed to save source cookie", err)
+        aiExecutor.execute {
+            try {
+                val status = sourceSecretStore.saveCookie(sourceId, cookie)
+                call.resolve(buildSourceAuthStatusPayload(status))
+            } catch (err: Exception) {
+                call.reject("Failed to save source cookie", err)
+            }
         }
     }
 
@@ -717,17 +731,17 @@ class FoliaAndroidPlugin : Plugin() {
             call.reject("Unsupported source id")
             return
         }
-        try {
-            val status = sourceSecretStore.clearCookie(sourceId)
-            if (sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
-                soundCloudOAuthManager.clearPendingSession()
-            }
-            activity?.runOnUiThread {
+        aiExecutor.execute {
+            try {
+                val status = sourceSecretStore.clearCookie(sourceId)
+                if (sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+                    soundCloudOAuthManager.clearPendingSession()
+                }
                 SourceWebViewLoginDialog.clearPolicyCookies(policy)
+                call.resolve(buildSourceAuthStatusPayload(status))
+            } catch (err: Exception) {
+                call.reject("Failed to clear source auth", err)
             }
-            call.resolve(buildSourceAuthStatusPayload(status))
-        } catch (err: Exception) {
-            call.reject("Failed to clear source auth", err)
         }
     }
 
@@ -744,7 +758,7 @@ class FoliaAndroidPlugin : Plugin() {
             SourceWebViewLoginDialog.isVerificationUrlForSource(sourceId, it, sourceHttpProxy.registry)
         }
         val act = activity
-        if (act == null || act.isFinishing) {
+        if (act == null || act.isFinishing || act.isDestroyed) {
             call.reject("Android activity is not available for WebView login")
             return
         }
@@ -756,23 +770,34 @@ class FoliaAndroidPlugin : Plugin() {
             startSoundCloudCustomTabsOAuth(act, call)
             return
         }
+        val resolvedOnce = AtomicBoolean(false)
         act.runOnUiThread {
+            if (act.isFinishing || act.isDestroyed) {
+                if (resolvedOnce.compareAndSet(false, true)) {
+                    call.reject("Android activity is not available for WebView login")
+                }
+                return@runOnUiThread
+            }
             val loginDialog = SourceWebViewLoginDialog(
                 activity = act,
                 policy = policy,
                 secretStore = sourceSecretStore,
                 initialUrl = safeInitialUrl,
                 clearExistingCookies = safeInitialUrl == null,
+                ioExecutor = aiExecutor,
             ) { authenticated, cancelled ->
-                val status = sourceSecretStore.getStatus(sourceId)
-                val payload = buildSourceAuthStatusPayload(status).apply {
-                    put("status", when {
-                        authenticated -> "authenticated"
-                        cancelled -> "cancelled"
-                        else -> "failed"
-                    })
+                if (!resolvedOnce.compareAndSet(false, true)) return@SourceWebViewLoginDialog
+                aiExecutor.execute {
+                    val status = sourceSecretStore.getStatus(sourceId)
+                    val payload = buildSourceAuthStatusPayload(status).apply {
+                        put("status", when {
+                            authenticated -> "authenticated"
+                            cancelled -> "cancelled"
+                            else -> "failed"
+                        })
+                    }
+                    call.resolve(payload)
                 }
-                call.resolve(payload)
             }
             loginDialog.show()
         }
@@ -789,28 +814,69 @@ class FoliaAndroidPlugin : Plugin() {
         supersededCall?.let { prev ->
             resolveSoundCloudOAuthCall(prev, status = "cancelled")
         }
-        act.runOnUiThread {
-            val launched = soundCloudOAuthManager.launchAuthorization(act)
-            if (!launched) {
-                val failedCall = synchronized(oauthLock) {
-                    if (pendingSoundCloudOAuthCall === call) {
-                        pendingSoundCloudOAuthCall = null
-                        call
-                    } else {
-                        null
+        aiExecutor.execute {
+            val authorizeUrl = try {
+                soundCloudOAuthManager.beginAuthorization()
+            } catch (_: Exception) {
+                null
+            }
+            if (authorizeUrl.isNullOrBlank()) {
+                val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
+                failedCall?.let { resolveSoundCloudOAuthCall(it, status = "failed") }
+                return@execute
+            }
+            act.runOnUiThread {
+                val stillActive = synchronized(oauthLock) { pendingSoundCloudOAuthCall === call }
+                if (!stillActive) {
+                    return@runOnUiThread
+                }
+                if (act.isFinishing || act.isDestroyed) {
+                    val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
+                    failedCall?.let {
+                        aiExecutor.execute {
+                            soundCloudOAuthManager.clearPendingSession()
+                            resolveSoundCloudOAuthCall(it, status = "failed")
+                        }
+                    }
+                    return@runOnUiThread
+                }
+                val launched = CustomTabsLauncher.openUrl(act, authorizeUrl)
+                if (!launched) {
+                    val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
+                    failedCall?.let {
+                        aiExecutor.execute {
+                            soundCloudOAuthManager.clearPendingSession()
+                            resolveSoundCloudOAuthCall(it, status = "failed")
+                        }
                     }
                 }
-                failedCall?.let { resolveSoundCloudOAuthCall(it, status = "failed") }
             }
         }
     }
 
-    private fun resolveSoundCloudOAuthCall(call: PluginCall, status: String) {
-        val credStatus = sourceSecretStore.getStatus(SoundCloudOAuthManager.SOURCE_ID)
-        val payload = buildSourceAuthStatusPayload(credStatus).apply {
-            put("status", status)
+    private fun takePendingSoundCloudOAuthCallIfSame(call: PluginCall): PluginCall? =
+        synchronized(oauthLock) {
+            if (pendingSoundCloudOAuthCall === call) {
+                pendingSoundCloudOAuthCall = null
+                call
+            } else {
+                null
+            }
         }
-        call.resolve(payload)
+
+    private fun resolveSoundCloudOAuthCall(call: PluginCall, status: String) {
+        val resolveTask = Runnable {
+            val credStatus = sourceSecretStore.getStatus(SoundCloudOAuthManager.SOURCE_ID)
+            val payload = buildSourceAuthStatusPayload(credStatus).apply {
+                put("status", status)
+            }
+            call.resolve(payload)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            aiExecutor.execute(resolveTask)
+        } else {
+            resolveTask.run()
+        }
     }
 
     private fun cancelOAuthResumeTimeout() {
@@ -820,8 +886,9 @@ class FoliaAndroidPlugin : Plugin() {
 
     /**
      * Called when MainActivity regains focus without an incoming OAuth redirect Intent.
-     * After a short grace period (allowing `onNewIntent` to win if arriving), cancels any
-     * abandoned Chrome Custom Tabs OAuth call so JS never stays stuck in a busy state.
+     * After a short grace period (allowing `onNewIntent` to win if arriving), resolves any
+     * abandoned Chrome Custom Tabs OAuth JS call as cancelled so UI never hangs, while keeping
+     * the persisted PKCE session valid until its configured TTL expires.
      */
     fun onHostResumed() {
         val shouldScheduleCancel = synchronized(oauthLock) {
@@ -837,7 +904,6 @@ class FoliaAndroidPlugin : Plugin() {
                 pending
             }
             if (abandoned != null) {
-                soundCloudOAuthManager.clearPendingSession()
                 resolveSoundCloudOAuthCall(abandoned, status = "cancelled")
             }
         }
@@ -878,9 +944,10 @@ class FoliaAndroidPlugin : Plugin() {
     /** Routes a verification link shared to Folia via Android ACTION_SEND into the active or fresh login dialog. */
     fun handleIncomingVerificationLink(link: DetectedVerificationLink) {
         val act = activity
-        if (act == null || act.isFinishing) return
+        if (act == null || act.isFinishing || act.isDestroyed) return
         val policy = sourceHttpProxy.registry.get(link.sourceId) ?: return
         act.runOnUiThread {
+            if (act.isFinishing || act.isDestroyed) return@runOnUiThread
             val current = SourceWebViewLoginDialog.activeDialog
             if (current != null && current.sourceId == link.sourceId) {
                 current.loadVerificationUrl(link.url)
@@ -892,6 +959,7 @@ class FoliaAndroidPlugin : Plugin() {
                 secretStore = sourceSecretStore,
                 initialUrl = link.url,
                 clearExistingCookies = false,
+                ioExecutor = aiExecutor,
             ) { authenticated, _ ->
                 if (authenticated) {
                     emitSourceAuthChanged(link.sourceId, true)
@@ -902,11 +970,13 @@ class FoliaAndroidPlugin : Plugin() {
     }
 
     private fun emitSourceAuthChanged(sourceId: String, authenticated: Boolean) {
+        val seq = nextSourceAuthChangedSeq()
         val payload = JSObject().apply {
             put("sourceId", sourceId)
             put("authenticated", authenticated)
+            put("seq", seq)
         }
-        val script = buildSourceAuthChangedDispatchScript(sourceId, authenticated)
+        val script = buildSourceAuthChangedDispatchScript(sourceId, authenticated, seq)
         val deliver = Runnable {
             try {
                 bridge?.webView?.evaluateJavascript(script, null)
@@ -914,7 +984,7 @@ class FoliaAndroidPlugin : Plugin() {
                 // Fall through to Capacitor listener channel.
             }
             try {
-                notifyListeners("sourceAuthChanged", payload, false)
+                notifyListeners("sourceAuthChanged", payload, true)
             } catch (_: Exception) {
                 // Ignore if bridge is tearing down.
             }
