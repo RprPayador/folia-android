@@ -82,7 +82,7 @@ export type MotionSettingsState = {
 
 export const useMotionSettingsStore = create<MotionSettingsState>(set => ({
     reducedMotionSurfaces: readStoredSurfaces(),
-    followSystemReducedMotion: getStoredBoolean(FOLLOW_SYSTEM_KEY, false),
+    followSystemReducedMotion: getStoredBoolean(FOLLOW_SYSTEM_KEY, true),
     systemPrefersReducedMotion: readSystemPreference(),
 
     handleToggleReducedMotionSurface: (surface, enabled) => {

@@ -56,7 +56,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
     onSeekStart,
     onSeekEnd,
     primaryColor = 'white',
-    secondaryColor = 'rgba(255,255,255,0.5)',
+    secondaryColor = 'rgba(255,255,255,0.65)',
     trackColor = 'rgba(255,255,255,0.1)',
     disabled = false,
     edgeStyle = 'rounded',
@@ -226,7 +226,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
 
             <span
                 ref={timeRef}
-                className={`text-[10px] font-mono font-medium opacity-60 w-8 text-right text-[var(--folium-progress-text)] ${isLine ? 'hidden' : ''}`}
+                className={`text-[10px] font-mono font-medium w-8 text-right text-[var(--folium-progress-text)] ${isLine ? 'hidden' : ''}`}
                 data-folium-part="progress.time"
             >
                 00:00
@@ -287,7 +287,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
             </div>
 
             <span
-                className={`text-[10px] font-mono font-medium opacity-60 w-8 text-[var(--folium-progress-text)] ${isLine ? 'hidden' : ''}`}
+                className={`text-[10px] font-mono font-medium w-8 text-[var(--folium-progress-text)] ${isLine ? 'hidden' : ''}`}
                 data-folium-part="progress.duration"
             >
                 {formatTime(duration)}

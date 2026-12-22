@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { onAccentColor } from '../../../src/components/modal/settings/kit/kitTheme';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { onAccentColor, settingsTokens } from '../../../src/components/modal/settings/kit/kitTheme';
 import { parseNumberText } from '../../../src/components/modal/settings/kit/numberText';
 import { placePopover } from '../../../src/components/modal/settings/kit/popoverPlace';
 import { landOnMark } from '../../../src/components/modal/settings/kit/Slider';
-import { getContrastRatio } from '../../../src/utils/themeColorMath';
+import { getContrastRatio, mixHexColors } from '../../../src/utils/themeColorMath';
 
 // test/unit/settings/settingsKit.test.ts
 // The two rules of the settings kit that cannot be seen by using the window: which colour goes on
@@ -147,5 +147,80 @@ describe('where a dragged slider lands', () => {
     it('takes a mark exactly at the end of the reach, and no mark where there is none', () => {
         expect(landOnMark(105, [100], 5)).toBe(100);
         expect(landOnMark(42, [], 100)).toBe(42);
+    });
+});
+
+describe('settingsTokens WCAG AA contrast', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    const parseMixPercent = (value: string): number => {
+        const mixMatch = value.match(/color-mix\(in srgb, var\(--text-primary\) (\d+)%, transparent\)/);
+        if (mixMatch) return Number(mixMatch[1]) / 100;
+        const rgbaMatch = value.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)/);
+        if (rgbaMatch) return Number(rgbaMatch[1]);
+        throw new Error(`Unexpected ink token value: ${value}`);
+    };
+
+    const compositeOn = (inkHex: string, surfaceHex: string, alpha: number): string => (
+        mixHexColors(surfaceHex, inkHex, alpha)
+    );
+
+    it('uses theme-aware ink mix percentages for --st-t2 and --st-t3', () => {
+        const light = settingsTokens(true) as Record<string, string>;
+        const dark = settingsTokens(false) as Record<string, string>;
+
+        expect(light['--st-t2']).toBe('color-mix(in srgb, var(--text-primary) 75%, transparent)');
+        expect(light['--st-t3']).toBe('color-mix(in srgb, var(--text-primary) 62%, transparent)');
+        expect(dark['--st-t2']).toBe('color-mix(in srgb, var(--text-primary) 72%, transparent)');
+        expect(dark['--st-t3']).toBe('color-mix(in srgb, var(--text-primary) 55%, transparent)');
+    });
+
+    it('uses matching rgba fallback percentages when color-mix is unsupported', () => {
+        vi.stubGlobal('CSS', { supports: () => false });
+        const light = settingsTokens(true) as Record<string, string>;
+        const dark = settingsTokens(false) as Record<string, string>;
+
+        expect(light['--st-t2']).toBe('rgba(24, 24, 27, 0.75)');
+        expect(light['--st-t3']).toBe('rgba(24, 24, 27, 0.62)');
+        expect(dark['--st-t2']).toBe('rgba(244, 244, 245, 0.72)');
+        expect(dark['--st-t3']).toBe('rgba(244, 244, 245, 0.55)');
+    });
+
+    it('meets WCAG 2.2 AA (>= 4.5:1) across built-in light and dark settings surfaces', () => {
+        const light = settingsTokens(true) as Record<string, string>;
+        const dark = settingsTokens(false) as Record<string, string>;
+
+        const lightInk = '#1c1917';
+        const darkInk = '#f4f4f5';
+        const lightT2 = parseMixPercent(light['--st-t2']);
+        const lightT3 = parseMixPercent(light['--st-t3']);
+        const darkT2 = parseMixPercent(dark['--st-t2']);
+        const darkT3 = parseMixPercent(dark['--st-t3']);
+
+        for (const surface of [light['--st-card'], light['--st-win'], light['--st-side'], light['--st-pv']]) {
+            expect(getContrastRatio(compositeOn(lightInk, surface, lightT3), surface)).toBeGreaterThanOrEqual(4.5);
+            expect(getContrastRatio(compositeOn(lightInk, surface, lightT2), surface)).toBeGreaterThanOrEqual(4.5);
+        }
+
+        for (const surface of [dark['--st-card'], dark['--st-win'], dark['--st-menu']]) {
+            expect(getContrastRatio(compositeOn(darkInk, surface, darkT3), surface)).toBeGreaterThanOrEqual(4.5);
+            expect(getContrastRatio(compositeOn(darkInk, surface, darkT2), surface)).toBeGreaterThanOrEqual(4.5);
+        }
+
+        // Preserve >= 1.5:1 visual tier separation between primary, secondary, and tertiary text.
+        for (const [ink, surface, t2, t3] of [
+            [lightInk, light['--st-card'], lightT2, lightT3],
+            [lightInk, light['--st-win'], lightT2, lightT3],
+            [darkInk, dark['--st-card'], darkT2, darkT3],
+            [darkInk, dark['--st-win'], darkT2, darkT3],
+        ] as const) {
+            const c1 = getContrastRatio(ink, surface);
+            const c2 = getContrastRatio(compositeOn(ink, surface, t2), surface);
+            const c3 = getContrastRatio(compositeOn(ink, surface, t3), surface);
+            expect(c1 - c2).toBeGreaterThanOrEqual(1.5);
+            expect(c2 - c3).toBeGreaterThanOrEqual(1.5);
+        }
     });
 });
