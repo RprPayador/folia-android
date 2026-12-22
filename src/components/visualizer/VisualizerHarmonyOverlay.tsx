@@ -7,6 +7,7 @@ import { measureMonetGraphemeOffsets, resolveClampFontPx } from './monet/monetLy
 import { colorWithAlpha } from '../../utils/colorMix';
 import { resolveWordColor } from './wordColoring';
 import {
+    EMPTY_HARMONY_SNAPSHOT,
     getLyricsBackgroundVocals,
     resolveHarmonyAlternateText,
     resolveHarmonySnapshotFromVocals,
@@ -30,8 +31,6 @@ interface VisualizerHarmonyOverlayProps {
     harmonySubtitleBackground?: boolean;
     subtitleFontScale?: number;
 }
-
-const EMPTY_HARMONY_SNAPSHOT: HarmonySnapshot = { signature: '', lines: [] };
 
 /** How far below the stage's top the harmony line sits, in the stage's pixels. */
 export const HARMONY_TOP_PX = 76;
@@ -186,24 +185,33 @@ const VisualizerHarmonyOverlay: React.FC<VisualizerHarmonyOverlayProps> = ({
     subtitleFontScale = 1,
 }) => {
     const backgroundVocals = useMemo(() => getLyricsBackgroundVocals(lines), [lines]);
+    const isActive = showText && showHarmonySubtitle && backgroundVocals.length > 0;
     const buildSnapshot = useCallback(
-        (time: number) => showText && showHarmonySubtitle
+        (time: number) => (isActive
             ? resolveHarmonySnapshotFromVocals(backgroundVocals, time)
-            : EMPTY_HARMONY_SNAPSHOT,
-        [backgroundVocals, showHarmonySubtitle, showText],
+            : EMPTY_HARMONY_SNAPSHOT),
+        [backgroundVocals, isActive],
     );
     const initialSnapshot = buildSnapshot(currentTime.get());
     const [snapshot, setSnapshot] = useState<HarmonySnapshot>(initialSnapshot);
     const signatureRef = useRef(initialSnapshot.signature);
 
     const updateSnapshot = useCallback((time: number) => {
+        if (!isActive) {
+            if (signatureRef.current === '') {
+                return;
+            }
+            signatureRef.current = '';
+            setSnapshot(EMPTY_HARMONY_SNAPSHOT);
+            return;
+        }
         const next = buildSnapshot(time);
         if (signatureRef.current === next.signature) {
             return;
         }
         signatureRef.current = next.signature;
         setSnapshot(next);
-    }, [buildSnapshot]);
+    }, [buildSnapshot, isActive]);
 
     useEffect(() => {
         updateSnapshot(currentTime.get());

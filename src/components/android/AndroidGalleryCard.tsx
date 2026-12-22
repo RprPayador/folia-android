@@ -26,10 +26,13 @@ export interface AndroidGalleryCardProps {
     fallbackIcon?: React.ReactNode;
     /** 写在按钮上的数据属性（来源、收藏分组等），给探针按来源挑卡片用。 */
     dataAttributes?: Record<string, string>;
+    /** 原始数据属性（替代每帧新建 dataAttributes 对象以保持 React.memo 稳定）。 */
+    dataSourceId?: string;
+    dataCollectionGroup?: string;
     onSelect: () => void;
 }
 
-export const AndroidGalleryCard: React.FC<AndroidGalleryCardProps> = ({
+const AndroidGalleryCardInner: React.FC<AndroidGalleryCardProps> = ({
     title,
     coverUrl,
     eyebrowColor,
@@ -41,6 +44,8 @@ export const AndroidGalleryCard: React.FC<AndroidGalleryCardProps> = ({
     className = '',
     fallbackIcon,
     dataAttributes,
+    dataSourceId,
+    dataCollectionGroup,
     onSelect,
 }) => {
     const coverSrc = coverUrl ? getSizedCoverUrl(coverUrl, CARD_COVER_PX) : '';
@@ -50,6 +55,8 @@ export const AndroidGalleryCard: React.FC<AndroidGalleryCardProps> = ({
             type="button"
             onClick={onSelect}
             data-testid={testId}
+            data-source-id={dataSourceId}
+            data-collection-group={dataCollectionGroup}
             {...dataAttributes}
             className={`android-card-item android-gallery-card${isSelected ? ' is-selected' : ''}${className ? ` ${className}` : ''}`}
         >
@@ -74,5 +81,7 @@ export const AndroidGalleryCard: React.FC<AndroidGalleryCardProps> = ({
         </button>
     );
 };
+
+export const AndroidGalleryCard = React.memo(AndroidGalleryCardInner);
 
 export default AndroidGalleryCard;

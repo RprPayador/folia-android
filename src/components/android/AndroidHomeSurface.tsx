@@ -278,6 +278,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         ?? '';
     const cookieTargetProviderId: OnlineProviderId = cookieDialogProviderId ?? primaryProviderId;
 
+    const refreshStreamingFeeds = streamingFeeds.refresh;
+
     // Refresh account & feeds automatically when a shared verification link completes sign-in natively.
     useEffect(() => {
         const onNativeSourceAuthChanged = (event: Event) => {
@@ -285,7 +287,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             if (!detail?.authenticated || !detail.sourceId) return;
             void omni.readAccount(detail.sourceId, 'sign-in')
                 .then(() => {
-                    streamingFeeds.refresh();
+                    refreshStreamingFeeds();
                     setStatusMessage({
                         type: 'success',
                         text: t('android.streaming.webLoginSucceeded', {
@@ -299,7 +301,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         };
         window.addEventListener(ANDROID_SOURCE_AUTH_CHANGED_EVENT, onNativeSourceAuthChanged);
         return () => window.removeEventListener(ANDROID_SOURCE_AUTH_CHANGED_EVENT, onNativeSourceAuthChanged);
-    }, [streamingFeeds, t]);
+    }, [refreshStreamingFeeds, t]);
 
     const handleTriggerWebLogin = useCallback(async (targetProviderId: OnlineProviderId, initialUrl?: string) => {
         if (webLoginBusyProvider) return;
