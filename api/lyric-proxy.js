@@ -1,5 +1,6 @@
 import { URL } from 'url';
 import { fetchPublicCover } from './_lib/publicCover.js';
+import { fetchLyricProxyWithRedirects, isValidLyricProxyUrl, LYRIC_PROXY_IGNORED_FORWARD_HEADERS, } from './_lib/lyricProxySecurity.js';
 // 当前文件：Vercel 歌词请求代理函数的 TypeScript 源文件。
 const CORS_HEADERS = {
     'Access-Control-Allow-Origin': '*',
@@ -21,17 +22,6 @@ const CORS_HEADERS = {
         'x-router',
     ].join(', '),
 };
-const IGNORED_FORWARD_HEADERS = [
-    'host',
-    'connection',
-    'content-length',
-    'origin',
-    'referer',
-    'cookie',
-    'authorization',
-    'proxy-authorization',
-    'x-vercel-protection-bypass',
-];
 function isAllowedLyricProxyHost(hostname) {
     return hostname === 'qq.com' || hostname.endsWith('.qq.com') ||
         hostname === 'y.gtimg.cn' ||
@@ -42,6 +32,7 @@ export default async function handler(req, res) {
     Object.entries(CORS_HEADERS).forEach(([key, value]) => {
         res.setHeader(key, value);
     });
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     if (req.method === 'OPTIONS') {
         return res.status(200).end();
     }
@@ -51,47 +42,64 @@ export default async function handler(req, res) {
     }
     try {
         const targetUrl = new URL(targetUrlStr);
-        const hostname = targetUrl.hostname;
         const cover = await fetchPublicCover(targetUrl, req.method);
         if (cover) {
             cover.headers.forEach((value, key) => { res.setHeader(key, value); });
             res.status(cover.status).end(Buffer.from(await cover.arrayBuffer()));
             return;
         }
-        // Security check: only allow proxying to known lyric provider domains
-        const isAllowed = isAllowedLyricProxyHost(hostname);
-        if (!isAllowed) {
+        // Security check: only allow proxying to known lyric provider domains over http/https without credentials or custom ports.
+        if (!isValidLyricProxyUrl(targetUrl, isAllowedLyricProxyHost)) {
             return res.status(403).json({ error: 'Forbidden: Domain not allowed' });
         }
         // Filter headers to forward
-        const headers = {};
+        const baseHeaders = {};
         for (const key of Object.keys(req.headers)) {
-            if (!IGNORED_FORWARD_HEADERS.includes(key.toLowerCase())) {
-                headers[key] = req.headers[key];
+            if (!LYRIC_PROXY_IGNORED_FORWARD_HEADERS.has(key.toLowerCase())) {
+                baseHeaders[key] = req.headers[key];
             }
-        }
-        if (hostname === 'u.y.qq.com') {
-            headers.Cookie = 'tmeLoginType=-1;';
-            headers['User-Agent'] = 'okhttp/3.14.9';
         }
         // Forward the method and body (if present and method is not GET/HEAD)
         const hasBody = ['POST', 'PUT', 'PATCH'].includes(req.method);
-        const fetchOptions = {
-            method: req.method,
-            headers,
-        };
+        let body;
         if (hasBody) {
-            if (typeof req.body === 'object') {
-                fetchOptions.body = JSON.stringify(req.body);
+            if (typeof req.body === 'object' && req.body !== null) {
+                body = JSON.stringify(req.body);
             }
-            else {
-                fetchOptions.body = req.body;
+            else if (typeof req.body === 'string') {
+                body = req.body;
             }
         }
-        const response = await fetch(targetUrl.toString(), fetchOptions);
-        const contentType = response.headers.get('content-type') || '';
-        // Forward response headers
+        const result = await fetchLyricProxyWithRedirects({
+            initialUrl: targetUrl,
+            method: req.method,
+            headers: baseHeaders,
+            body,
+            isAllowedHost: isAllowedLyricProxyHost,
+            prepareHopHeaders: (hopUrl, headers) => {
+                const nextHeaders = { ...headers };
+                if (hopUrl.hostname.toLowerCase() === 'u.y.qq.com') {
+                    nextHeaders.Cookie = 'tmeLoginType=-1;';
+                    nextHeaders['User-Agent'] = 'okhttp/3.14.9';
+                }
+                return nextHeaders;
+            },
+        });
+        if (!result.ok) {
+            return res.status(result.status).json({ error: result.error });
+        }
+        const { response } = result;
+        const contentType = response.headers.get('content-type') || 'application/octet-stream';
+        // Forward allowlisted response headers only
         res.setHeader('Content-Type', contentType);
+        const retryAfter = response.headers.get('retry-after');
+        if (retryAfter) {
+            res.setHeader('Retry-After', retryAfter);
+        }
+        const cacheControl = response.headers.get('cache-control');
+        if (cacheControl) {
+            res.setHeader('Cache-Control', cacheControl);
+        }
         if (contentType.includes('application/json')) {
             const json = await response.json();
             return res.status(response.status).json(json);

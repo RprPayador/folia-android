@@ -801,7 +801,7 @@ function createStageApi({
     }
   };
 
-  const rememberStageSessionAssets = (sessionId, sessionFiles, coverMimeType = null) => {
+  const rememberStageSessionAssets = (sessionId, sessionFiles, coverMimeType = null, audioMimeType = null) => {
     if (!sessionId) {
       return;
     }
@@ -814,6 +814,7 @@ function createStageApi({
       audioPath: sessionFiles?.audioPath || null,
       coverPath: sessionFiles?.coverPath || null,
       coverMimeType: coverMimeType || null,
+      audioMimeType: audioMimeType || null,
       workingDirectory: getStageSessionDirectory(sessionId),
     });
   };
@@ -874,12 +875,16 @@ function createStageApi({
     })
   );
 
-  const sendStageJson = (res, statusCode, payload) => {
+  const sendStageJson = (res, statusCode, payload, { allowCors = true } = {}) => {
     const body = JSON.stringify(payload);
     res.writeHead(statusCode, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+      ...(allowCors
+        ? {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+            'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+          }
+        : {}),
       'Content-Type': 'application/json; charset=utf-8',
       'Content-Length': Buffer.byteLength(body),
     });
@@ -888,11 +893,9 @@ function createStageApi({
 
   const sendStageBinary = (res, statusCode, buffer, contentType) => {
     res.writeHead(statusCode, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
       'Content-Type': contentType || 'application/octet-stream',
       'Content-Length': buffer.length,
+      'X-Content-Type-Options': 'nosniff',
     });
     res.end(buffer);
   };
@@ -903,12 +906,10 @@ function createStageApi({
 
     if (!rangeHeader) {
       res.writeHead(200, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range',
-        'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
         'Accept-Ranges': 'bytes',
         'Content-Type': contentType || 'application/octet-stream',
         'Content-Length': fileStat.size,
+        'X-Content-Type-Options': 'nosniff',
       });
       fs.createReadStream(filePath).pipe(res);
       return;
@@ -916,7 +917,7 @@ function createStageApi({
 
     const rangeMatch = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
     if (!rangeMatch) {
-      sendStageJson(res, 416, { error: 'Invalid byte range.' });
+      sendStageJson(res, 416, { error: 'Invalid byte range.' }, { allowCors: false });
       return;
     }
 
@@ -926,18 +927,16 @@ function createStageApi({
     const end = Number.isFinite(requestedEnd) ? Math.min(fileStat.size - 1, requestedEnd) : fileStat.size - 1;
 
     if (start > end || start >= fileStat.size) {
-      sendStageJson(res, 416, { error: 'Requested range is outside the file.' });
+      sendStageJson(res, 416, { error: 'Requested range is outside the file.' }, { allowCors: false });
       return;
     }
 
     res.writeHead(206, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range',
-      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
       'Accept-Ranges': 'bytes',
       'Content-Type': contentType || 'application/octet-stream',
       'Content-Length': end - start + 1,
       'Content-Range': `bytes ${start}-${end}/${fileStat.size}`,
+      'X-Content-Type-Options': 'nosniff',
     });
     fs.createReadStream(filePath, { start, end }).pipe(res);
   };
@@ -986,11 +985,22 @@ function createStageApi({
   const matchesStageBearerToken = (req, requestUrl = null) => {
     const requestToken = getStageBearerTokenFromRequest(req, requestUrl);
     const expectedToken = getStageToken();
-    return Boolean(requestToken && expectedToken && requestToken === expectedToken);
+    if (typeof requestToken !== 'string' || typeof expectedToken !== 'string' || !requestToken || !expectedToken) {
+      return false;
+    }
+    const requestBuf = Buffer.from(requestToken, 'utf8');
+    const expectedBuf = Buffer.from(expectedToken, 'utf8');
+    if (requestBuf.length !== expectedBuf.length) {
+      return false;
+    }
+    return crypto.timingSafeEqual(requestBuf, expectedBuf);
   };
+
+  const STAGE_MULTIPART_FILE_FIELD_NAMES = new Set(['audioFile', 'lyricsFile', 'coverFile']);
 
   const parseStageMultipartPayload = (req, workingDirectory) =>
     new Promise((resolve, reject) => {
+      const resolvedWorkingDir = path.resolve(workingDirectory);
       const files = {};
       const fields = {};
       const pendingFileWrites = [];
@@ -1024,15 +1034,31 @@ function createStageApi({
 
       busboy.on('file', (fieldName, file, fileInfo) => {
         const safeFieldName = normalizeStageText(fieldName);
-        if (!safeFieldName) {
+        if (!safeFieldName || !STAGE_MULTIPART_FILE_FIELD_NAMES.has(safeFieldName)) {
           file.resume();
+          fail(createStageValidationError(
+            'Unsupported multipart file field. Only audioFile, lyricsFile, and coverFile are allowed.',
+            'INVALID_MULTIPART_FILE_FIELD',
+            { fieldName: safeFieldName || null },
+          ));
           return;
         }
 
-        const originalFileName = normalizeStageText(fileInfo?.filename) || safeFieldName;
+        const originalFileName = normalizeStageText(fileInfo?.filename) || 'upload';
         const contentType = normalizeStageText(fileInfo?.mimeType) || 'application/octet-stream';
-        const safeBaseName = path.basename(originalFileName).replace(/[^\w.-]+/g, '_') || safeFieldName;
-        const filePath = path.join(workingDirectory, `${safeFieldName}-${Date.now()}-${safeBaseName}`);
+        const rawBaseName = path.basename(originalFileName).replace(/[^\w.-]+/g, '_');
+        const safeBaseName = !rawBaseName || rawBaseName === '.' || rawBaseName === '..' ? 'upload' : rawBaseName;
+        const candidateFilePath = path.join(resolvedWorkingDir, `${safeFieldName}-${Date.now()}-${safeBaseName}`);
+        const filePath = path.resolve(candidateFilePath);
+        if (!filePath.startsWith(`${resolvedWorkingDir}${path.sep}`)) {
+          file.resume();
+          fail(createStageValidationError(
+            'Invalid multipart file destination path.',
+            'INVALID_MULTIPART_FILE_PATH',
+            { fieldName: safeFieldName },
+          ));
+          return;
+        }
         const writeStream = fs.createWriteStream(filePath, { flags: 'wx' });
         let totalBytes = 0;
 
@@ -1291,7 +1317,7 @@ function createStageApi({
     let resolvedCoverPath = coverFile?.filePath || null;
 
     if (audioFile) {
-      resolvedAudioSrc = buildStageMediaUrl('audio', sessionVersion);
+      resolvedAudioSrc = buildStageSessionMediaUrl(sessionId, 'audio', sessionVersion);
       resolvedAudioPath = audioFile.filePath;
     }
 
@@ -2022,19 +2048,26 @@ function createStageApi({
       return;
     }
 
-    if (pathname === '/stage/media/current/audio' && req.method === 'GET') {
-      if (stageActiveEntryKind !== 'media' || !stageMediaSession || !stageMediaSession.audioSrc.startsWith('http://127.0.0.1:')) {
-        sendStageJson(res, 404, { error: 'No uploaded stage audio is available.' });
-        return;
-      }
+    if ((pathname === '/stage/media/current/audio' || pathname === '/stage/media/current/cover') && req.method === 'GET') {
+      sendStageJson(res, 404, { error: 'Stage media is only available via session-scoped URLs.' }, { allowCors: false });
+      return;
+    }
 
-      const audioPath = getCurrentStageMediaPath('audio');
+    const sessionAudioMatch = /^\/stage\/media\/session\/([^/]+)\/audio$/i.exec(pathname);
+    if (sessionAudioMatch && req.method === 'GET') {
+      const requestedSessionId = decodeURIComponent(sessionAudioMatch[1] || '');
+      const sessionAssets = getStageSessionAssets(requestedSessionId);
+      const audioPath = sessionAssets?.audioPath || null;
+
       if (!audioPath) {
-        sendStageJson(res, 404, { error: 'No uploaded stage audio is available.' });
+        sendStageJson(res, 404, { error: 'No uploaded stage audio is available for that session.' }, { allowCors: false });
         return;
       }
 
-      await sendStageFile(req, res, audioPath, stageMediaSession.audioMimeType || 'application/octet-stream');
+      const mimeType = sessionAssets.audioMimeType || (requestedSessionId === stageMediaSession?.id
+        ? stageMediaSession.audioMimeType
+        : 'application/octet-stream');
+      await sendStageFile(req, res, audioPath, mimeType || 'application/octet-stream');
       return;
     }
 
@@ -2045,7 +2078,7 @@ function createStageApi({
       const coverPath = sessionAssets?.coverPath || null;
 
       if (!coverPath) {
-        sendStageJson(res, 404, { error: 'No uploaded stage cover is available for that session.' });
+        sendStageJson(res, 404, { error: 'No uploaded stage cover is available for that session.' }, { allowCors: false });
         return;
       }
 
@@ -2054,18 +2087,6 @@ function createStageApi({
         : 'application/octet-stream');
       const buffer = await fsp.readFile(coverPath);
       sendStageBinary(res, 200, buffer, mimeType || 'application/octet-stream');
-      return;
-    }
-
-    if (pathname === '/stage/media/current/cover' && req.method === 'GET') {
-      const coverPath = getCurrentStageMediaPath('cover');
-      if (!coverPath) {
-        sendStageJson(res, 404, { error: 'No uploaded stage cover is available.' });
-        return;
-      }
-
-      const buffer = await fsp.readFile(coverPath);
-      sendStageBinary(res, 200, buffer, stageMediaSession?.coverMimeType || 'application/octet-stream');
       return;
     }
 
@@ -2249,8 +2270,16 @@ function createStageApi({
         stageMediaSession = nextSessionResult.mediaSession;
         stageActiveEntryKind = 'media';
         stageActiveSessionId = nextSessionResult.activeSessionId;
-        stageActiveSessionFiles = nextSessionResult.activeSessionFiles;
-        rememberStageSessionAssets(nextSessionResult.activeSessionId, nextSessionResult.activeSessionFiles);
+        stageActiveSessionFiles = {
+          audioPath: null,
+          coverPath: null,
+        };
+        rememberStageSessionAssets(
+          nextSessionResult.activeSessionId,
+          nextSessionResult.activeSessionFiles,
+          nextSessionResult.mediaSession.coverMimeType || null,
+          nextSessionResult.mediaSession.audioMimeType || null,
+        );
         void cleanupInactiveStageSessions();
       } catch (error) {
         await removeStageSessionDirectory(workingDirectory);

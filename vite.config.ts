@@ -14,6 +14,11 @@ import { execSync } from 'child_process';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import { fetchPublicCover } from './api-ts/_lib/publicCover.ts';
+import {
+  fetchLyricProxyWithRedirects,
+  isValidLyricProxyUrl,
+  LYRIC_PROXY_IGNORED_FORWARD_HEADERS,
+} from './api-ts/_lib/lyricProxySecurity.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -38,8 +43,6 @@ const LYRIC_PROXY_CORS_HEADERS: Record<string, string> = {
   ].join(', '),
 };
 
-const LYRIC_PROXY_IGNORED_FORWARD_HEADERS = ['host', 'connection', 'content-length', 'origin', 'referer'];
-
 function isAllowedLyricProxyHost(hostname: string): boolean {
   return hostname === 'qq.com' || hostname.endsWith('.qq.com') ||
     hostname === 'y.gtimg.cn' ||
@@ -57,6 +60,7 @@ function sendLyricProxyJson(res: import('http').ServerResponse, statusCode: numb
   setLyricProxyCorsHeaders(res);
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.end(JSON.stringify(body));
 }
 
@@ -103,32 +107,47 @@ function devLyricProxyPlugin() {
             res.end(Buffer.from(await cover.arrayBuffer()));
             return;
           }
-          if (!isAllowedLyricProxyHost(targetUrl.hostname)) {
+          if (!isValidLyricProxyUrl(targetUrl, isAllowedLyricProxyHost)) {
             sendLyricProxyJson(res, 403, { error: 'Forbidden: Domain not allowed' });
             return;
           }
 
           const headers = new Headers();
           for (const [key, value] of Object.entries(req.headers)) {
-            if (!LYRIC_PROXY_IGNORED_FORWARD_HEADERS.includes(key.toLowerCase()) && value) {
+            if (!LYRIC_PROXY_IGNORED_FORWARD_HEADERS.has(key.toLowerCase()) && value) {
               headers.set(key, Array.isArray(value) ? value.join(', ') : value);
             }
           }
 
           const hasBody = ['POST', 'PUT', 'PATCH'].includes(req.method ?? '');
-          const response = await fetch(targetUrl.toString(), {
-            method: req.method,
+          const result = await fetchLyricProxyWithRedirects({
+            initialUrl: targetUrl,
+            method: req.method ?? 'GET',
             headers,
             body: hasBody ? await readDevRequestBody(req) : undefined,
+            isAllowedHost: isAllowedLyricProxyHost,
           });
 
+          if (!result.ok) {
+            sendLyricProxyJson(res, result.status, { error: result.error });
+            return;
+          }
+
+          const { response } = result;
           setLyricProxyCorsHeaders(res);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
 
           res.statusCode = response.status;
           res.statusMessage = response.statusText;
-          const contentType = response.headers.get('content-type');
-          if (contentType) {
-            res.setHeader('Content-Type', contentType);
+          const contentType = response.headers.get('content-type') || 'application/octet-stream';
+          res.setHeader('Content-Type', contentType);
+          const retryAfter = response.headers.get('retry-after');
+          if (retryAfter) {
+            res.setHeader('Retry-After', retryAfter);
+          }
+          const cacheControl = response.headers.get('cache-control');
+          if (cacheControl) {
+            res.setHeader('Cache-Control', cacheControl);
           }
 
           const buffer = Buffer.from(await response.arrayBuffer());

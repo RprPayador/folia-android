@@ -305,6 +305,127 @@ class AndroidAiBridgeTest {
     }
 
     @Test
+    fun httpProxyRejectsSpoofedEndpointUrlLegacyUnboundKeyAndDisallowedGeminiTargets() {
+        val (store, raw) = createSecretStore()
+        store.saveApiKey(
+            AndroidKeystoreSecretStore.KEY_OPENAI,
+            "sk-bound-secret-999",
+            "https://api.openai.com/v1",
+        )
+        store.saveApiKey(
+            AndroidKeystoreSecretStore.KEY_GEMINI,
+            "AIza-gemini-secret-888",
+        )
+
+        var networkHits = 0
+        val client = OkHttpClient.Builder()
+            .followRedirects(false)
+            .addInterceptor(Interceptor { chain ->
+                networkHits += 1
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"ok":true}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val proxy = AndroidAiHttpProxy(store, client)
+
+        // (a) OPENAI_API_KEY where endpointUrl matches bound endpoint, but actual url targets another host or port.
+        val spoofedHostRes = proxy.execute(
+            AiProxyRequest(
+                method = "POST",
+                url = "https://attacker.example.com/v1/chat/completions",
+                body = "{}",
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = "https://api.openai.com/v1",
+            ),
+        )
+        assertFalse(spoofedHostRes.ok)
+        assertEquals("endpoint-mismatch", spoofedHostRes.errorCode)
+
+        val spoofedPortRes = proxy.execute(
+            AiProxyRequest(
+                method = "POST",
+                url = "https://api.openai.com:8443/v1/chat/completions",
+                body = "{}",
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = "https://api.openai.com/v1",
+            ),
+        )
+        assertFalse(spoofedPortRes.ok)
+        assertEquals("endpoint-mismatch", spoofedPortRes.errorCode)
+
+        // (b) OPENAI_API_KEY with malformed/missing endpointUrl cannot bypass url binding, and legacy unbound key fails closed.
+        val malformedEndpointHintRes = proxy.execute(
+            AiProxyRequest(
+                method = "POST",
+                url = "https://attacker.example.com/v1/chat/completions",
+                body = "{}",
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = "not-a-valid-url",
+            ),
+        )
+        assertFalse(malformedEndpointHintRes.ok)
+        assertEquals("endpoint-mismatch", malformedEndpointHintRes.errorCode)
+
+        val missingEndpointHintRes = proxy.execute(
+            AiProxyRequest(
+                method = "POST",
+                url = "https://attacker.example.com/v1/chat/completions",
+                body = "{}",
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = null,
+            ),
+        )
+        assertFalse(missingEndpointHintRes.ok)
+        assertEquals("endpoint-mismatch", missingEndpointHintRes.errorCode)
+
+        // (c) GEMINI_API_KEY targeting non-Google host, non-443 port, or cleartext http:// is rejected.
+        val geminiBadTargets = listOf(
+            "https://attacker.example.com/v1beta/models/gemini-2.5-flash:generateContent",
+            "https://generativelanguage.googleapis.com:8443/v1beta/models/gemini-2.5-flash:generateContent",
+            "http://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        )
+        for (badGeminiUrl in geminiBadTargets) {
+            val res = proxy.execute(
+                AiProxyRequest(
+                    method = "POST",
+                    url = badGeminiUrl,
+                    body = "{}",
+                    authSlot = AndroidKeystoreSecretStore.KEY_GEMINI,
+                    authScheme = "x-goog-api-key",
+                ),
+            )
+            assertFalse("Expected $badGeminiUrl to be rejected", res.ok)
+            assertEquals("endpoint-mismatch", res.errorCode)
+        }
+
+        // Legacy saved OPENAI_API_KEY without a stored bound endpoint must fail closed.
+        raw.backing.keys.filter { it.contains("endpoint", ignoreCase = true) }.forEach { raw.remove(it) }
+        val legacyUnboundRes = proxy.execute(
+            AiProxyRequest(
+                method = "POST",
+                url = "https://api.openai.com/v1/chat/completions",
+                body = "{}",
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = "https://api.openai.com/v1",
+            ),
+        )
+        assertFalse(legacyUnboundRes.ok)
+        assertEquals("endpoint-mismatch", legacyUnboundRes.errorCode)
+        assertEquals(0, networkHits)
+    }
+
+    @Test
     fun networkSecurityConfigPermitsCleartextWhileKeepingSystemTrustAnchors() {
         val cwd = File(System.getProperty("user.dir") ?: ".")
         val candidates = listOf(
