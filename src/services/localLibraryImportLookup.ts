@@ -74,9 +74,14 @@ export const prefetchImportAssignmentLookup = async (
         const key = getLocalSongAlbumContextKey(song);
         if (key && !contextMembers.has(key)) contextMembers.set(key, new Set());
     });
-    for (const [key, members] of contextMembers) {
-        const songIds = await appDatabase.local_music.where('albumContextKey').equals(key).primaryKeys();
-        songIds.forEach(songId => { if (!batchSongIds.has(songId)) members.add(songId); });
+    if (contextMembers.size > 0) {
+        const contextEntries = Array.from(contextMembers.entries());
+        const keyResults = await Promise.all(
+            contextEntries.map(([key]) => appDatabase.local_music.where('albumContextKey').equals(key).primaryKeys()),
+        );
+        contextEntries.forEach(([, members], position) => {
+            keyResults[position].forEach(songId => { if (!batchSongIds.has(songId)) members.add(songId); });
+        });
     }
     // 同一首在批内出现多次时按最后一次算（与写进库的那份一致）。
     new Map(songs.map(song => [song.id, song])).forEach(song => {
