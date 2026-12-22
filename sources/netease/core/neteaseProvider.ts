@@ -441,14 +441,20 @@ export const neteaseLyricsOf = (payload: unknown): FoliumSourceLyricsResult => {
 
 const getLyrics = async (song: FoliumSourceSong, context?: { userId?: string | null }): Promise<FoliumSourceLyricsResult> => {
     if (song.variant === 'cloud' && context?.userId != null) {
-        const response = await neteaseApi.getCloudLyric(toNeteaseId(context.userId), toNeteaseId(song.id));
+        const [response, chorusRanges] = await Promise.all([
+            neteaseApi.getCloudLyric(toNeteaseId(context.userId), toNeteaseId(song.id)),
+            getNeteaseChorusRanges(song.id),
+        ]);
         const result = neteaseLyricsOf({ lrc: { lyric: extractCloudLyricText(response) } });
-        return { ...result, chorusRanges: await getNeteaseChorusRanges(song.id) };
+        return { ...result, chorusRanges };
     }
 
-    const response = await neteaseApi.getLyric(toNeteaseId(song.id));
+    const [response, chorusRanges] = await Promise.all([
+        neteaseApi.getLyric(toNeteaseId(song.id)),
+        getNeteaseChorusRanges(song.id),
+    ]);
     const result = neteaseLyricsOf(neteaseApi.getProcessedLyricPayload(response));
-    return { ...result, chorusRanges: await getNeteaseChorusRanges(song.id) };
+    return { ...result, chorusRanges };
 };
 
 // 歌手的另一种写法（normalizeNeteaseSong 从 cloudsearch 的 tns / alias 里挑出存在 data 上的），和现在的
@@ -649,7 +655,21 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                 ...(isNeteaseDesktop() ? { localService: neteaseLocalService } : {}),
                 async getLoginStatus() {
                     cookieAskedWith = readNeteaseCookie() || null;
-                    const loginResponse = await neteaseApi.getLoginStatus();
+                    const settleCall = <T>(call: () => Promise<T> | T): Promise<T> => {
+                        try {
+                            return Promise.resolve(call());
+                        } catch (error) {
+                            return Promise.reject(error);
+                        }
+                    };
+                    const [loginSettled, accountSettled] = await Promise.allSettled([
+                        settleCall(() => neteaseApi.getLoginStatus()),
+                        settleCall(() => neteaseApi.getUserAccount()),
+                    ]);
+                    if (loginSettled.status === 'rejected') {
+                        throw loginSettled.reason;
+                    }
+                    const loginResponse = loginSettled.value;
                     throwIfLoginCheckRefused(loginResponse, 'login/status');
                     const loginProfile = loginResponse?.data?.profile;
                     const loginCode = Number(loginResponse?.code ?? loginResponse?.data?.code);
@@ -658,7 +678,10 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                         return null;
                     }
 
-                    const accountResponse = await neteaseApi.getUserAccount();
+                    if (accountSettled.status === 'rejected') {
+                        throw accountSettled.reason;
+                    }
+                    const accountResponse = accountSettled.value;
                     throwIfLoginCheckRefused(accountResponse, 'user/account');
                     const accountCode = Number(accountResponse?.code ?? accountResponse?.data?.code);
                     const accountProfile = accountResponse?.profile;

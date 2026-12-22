@@ -294,6 +294,52 @@ describe('foliaPlaylistService', () => {
             expect(index.has('sole')).toBe(false);
         });
 
+        it('canonicalizes duplicate-import picked songs in addPickedSongsToFoliaPlaylist and createFoliaPlaylistFromPickedSongs', async () => {
+            const sole = createSong({ id: 'sole', filePath: 'Other/Track 09.mp3', folderName: 'Other' });
+            await appDatabase.local_music.bulkPut([original, duplicate, sole]);
+
+            const created = await createFoliaPlaylistFromPickedSongs('Picked Mix', [
+                localPlaybackSong('duplicate'),
+                localPlaybackSong('original'),
+                localPlaybackSong('sole'),
+                onlineSong('netease', 9),
+                localPlaybackSong('missing-local'),
+            ]);
+            expect(await keysOf(created.playlist)).toEqual(['local:original', 'local:sole', 'online:netease:9']);
+            expect(created.result).toEqual({ added: 3, duplicates: 1, rejected: 1 });
+
+            const playlist = await createFoliaPlaylist('Existing Mix', []);
+            const added = await addPickedSongsToFoliaPlaylist(playlist.id, [
+                localPlaybackSong('duplicate'),
+                localPlaybackSong('sole'),
+                localPlaybackSong('missing-local'),
+            ]);
+            expect(await keysOf(added.playlist)).toEqual(['local:original', 'local:sole']);
+            expect(added.result).toEqual({ added: 2, duplicates: 0, rejected: 1 });
+        });
+
+        it('resolves a batch of duplicate-import picked songs in a single canonical index pass', async () => {
+            const originals = Array.from({ length: 10 }, (_, index) =>
+                createSong({ id: `orig-${index}`, filePath: `Library/Track ${index}.mp3`, folderName: 'Library', addedAt: 100 }),
+            );
+            const duplicates = Array.from({ length: 10 }, (_, index) =>
+                createSong({ id: `dup-${index}`, filePath: `Library (2)/Track ${index}.mp3`, folderName: 'Library (2)', addedAt: 200 }),
+            );
+            await appDatabase.local_music.bulkPut([...originals, ...duplicates]);
+            const duplicatesModule = await import('../../../../src/services/foliaPlaylist/localSongDuplicates');
+            const resolveSingleSpy = vi.spyOn(duplicatesModule, 'resolveCanonicalLocalSongId');
+
+            const playlist = await createFoliaPlaylist('Batch Canonical', []);
+            const { playlist: updated, result } = await addPickedSongsToFoliaPlaylist(
+                playlist.id,
+                duplicates.map(song => localPlaybackSong(song.id)),
+            );
+
+            expect(resolveSingleSpy).not.toHaveBeenCalled();
+            expect(result).toEqual({ added: 10, duplicates: 0, rejected: 0 });
+            expect(await keysOf(updated)).toEqual(originals.map(song => `local:${song.id}`));
+        });
+
         it('drops the rows of deleted local songs from every playlist and leaves other sources alone', async () => {
             await appDatabase.local_music.bulkPut(['a', 'b'].map(track));
             const playlist = await createFoliaPlaylist('Mix', [localPlaybackSong('a'), onlineSong('netease', 1), localPlaybackSong('b')]);

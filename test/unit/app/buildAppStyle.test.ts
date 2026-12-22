@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { buildAppStyle, resolveTextOnAccent } from '../../../src/components/app/presentation/buildAppStyle';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildAppStyle, resolveTertiaryText, resolveTextOnAccent } from '../../../src/components/app/presentation/buildAppStyle';
 import { DAYLIGHT_THEME, DEFAULT_THEME } from '../../../src/services/baseThemes';
-import { getContrastRatio } from '../../../src/utils/themeColorMath';
+import { getContrastRatio, mixHexColors } from '../../../src/utils/themeColorMath';
 import type { Theme } from '../../../src/types';
 
 // test/unit/app/buildAppStyle.test.ts
@@ -43,5 +43,37 @@ describe('resolveTextOnAccent', () => {
         expect(resolveTextOnAccent('#f4f4f5', '#09090b', '#f4f4f5')).toBe('#09090b');
         expect(resolveTextOnAccent('#ea580c', '#f5f5f4', '#1c1917')).toBe('#1c1917');
         expect(resolveTextOnAccent('#1d4ed8', '#09090b', '#f4f4f5')).toBe('#f4f4f5');
+    });
+});
+
+describe('buildAppStyle --text-tertiary and base theme contrast', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('exports --text-tertiary at 62% light and 55% dark with matching rgba fallback', () => {
+        expect(styleFor(DAYLIGHT_THEME, true)['--text-tertiary']).toBe('color-mix(in srgb, var(--text-primary) 62%, transparent)');
+        expect(styleFor(DEFAULT_THEME, false)['--text-tertiary']).toBe('color-mix(in srgb, var(--text-primary) 55%, transparent)');
+
+        vi.stubGlobal('CSS', { supports: () => false });
+        expect(resolveTertiaryText(DAYLIGHT_THEME.primaryColor, true)).toBe('rgba(28, 25, 23, 0.62)');
+        expect(resolveTertiaryText(DEFAULT_THEME.primaryColor, false)).toBe('rgba(244, 244, 245, 0.55)');
+    });
+
+    it('satisfies WCAG 2.2 AA (>= 4.5:1) for --text-tertiary and DEFAULT_THEME.secondaryColor', () => {
+        expect(DEFAULT_THEME.secondaryColor).toBe('#91919a');
+        expect(getContrastRatio(DEFAULT_THEME.secondaryColor, DEFAULT_THEME.backgroundColor)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(DEFAULT_THEME.secondaryColor, '#232327')).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(DAYLIGHT_THEME.secondaryColor, DAYLIGHT_THEME.backgroundColor)).toBeGreaterThanOrEqual(4.5);
+
+        for (const surface of ['#ffffff', DAYLIGHT_THEME.backgroundColor]) {
+            const composited = mixHexColors(surface, DAYLIGHT_THEME.primaryColor, 0.62);
+            expect(getContrastRatio(composited, surface)).toBeGreaterThanOrEqual(4.5);
+        }
+
+        for (const surface of [DEFAULT_THEME.backgroundColor, '#18181b', '#232327']) {
+            const composited = mixHexColors(surface, DEFAULT_THEME.primaryColor, 0.55);
+            expect(getContrastRatio(composited, surface)).toBeGreaterThanOrEqual(4.5);
+        }
     });
 });

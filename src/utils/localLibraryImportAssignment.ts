@@ -155,6 +155,7 @@ export const computeImportedAssignments = (
     const resolution: Resolution = { index: cloneIndex(lookup.index), created: [], createId };
     const batchContext = new Map<string, string>();
     const assignments: LocalLibraryAssignment[] = [];
+    const batchAssignmentsByAlbumId = new Map<string, LocalLibraryAssignment[]>();
     songs.forEach(song => {
         const { current, preserveArtist, preserveAlbum } = getProtection(song, lookup, preserveNonImportAssignments);
         const albumId = resolveAlbum(song, lookup, preserveNonImportAssignments, resolution, batchContext);
@@ -162,23 +163,44 @@ export const computeImportedAssignments = (
         if (preserveArtist) {
             artistEntityIds = current?.artistEntityIds || [];
         } else {
-            const preferred = current?.artistEntityIds.length
-                ? current.artistEntityIds
-                : albumId
-                    ? [...(lookup.albumMembers.get(albumId) || []), ...assignments]
-                        .filter(assignment => assignment.albumEntityId === albumId)
-                        .flatMap(assignment => assignment.artistEntityIds)
-                    : [];
+            let preferred: string[];
+            if (current?.artistEntityIds.length) {
+                preferred = current.artistEntityIds;
+            } else if (albumId) {
+                preferred = [];
+                const existingMembers = lookup.albumMembers.get(albumId);
+                if (existingMembers) {
+                    for (const assignment of existingMembers) {
+                        if (assignment.albumEntityId === albumId) {
+                            preferred.push(...assignment.artistEntityIds);
+                        }
+                    }
+                }
+                const batchMembers = batchAssignmentsByAlbumId.get(albumId);
+                if (batchMembers) {
+                    for (const assignment of batchMembers) {
+                        preferred.push(...assignment.artistEntityIds);
+                    }
+                }
+            } else {
+                preferred = [];
+            }
             artistEntityIds = resolveNames(resolution, 'artist', getImportedArtistNames(song), preferred);
         }
-        assignments.push({
+        const assignment: LocalLibraryAssignment = {
             songId: song.id,
             artistEntityIds,
             artistOrigin: preserveArtist ? current?.artistOrigin || 'import' : 'import',
             albumEntityId: albumId,
             albumOrigin: preserveAlbum ? current?.albumOrigin || 'import' : 'import',
             updatedAt: Date.now(),
-        });
+        };
+        assignments.push(assignment);
+        if (albumId) {
+            const albumBatch = batchAssignmentsByAlbumId.get(albumId);
+            if (albumBatch) albumBatch.push(assignment);
+            else batchAssignmentsByAlbumId.set(albumId, [assignment]);
+        }
     });
     return { assignments, created: resolution.created };
 };

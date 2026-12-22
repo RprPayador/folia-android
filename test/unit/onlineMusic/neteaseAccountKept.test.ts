@@ -118,11 +118,13 @@ describe('what NetEase keeps of a sign-in', () => {
         // NetEase says the cookie signs nobody in.
         fetchMock.mockImplementation(async () => Response.json({ code: 301 }));
         await expect(neteaseProvider.auth!.getLoginStatus()).resolves.toBeNull();
+        const callsAfterCheck = fetchMock.mock.calls.length;
+        expect(callsAfterCheck).toBe(2);
 
         await neteaseProvider.auth!.signInRanOut!();
 
         expect(page.size).toBe(0);
-        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock).toHaveBeenCalledTimes(callsAfterCheck);
     });
 
     // A cookie the login status came with would be that request's own, maybe without MUSIC_U.
@@ -138,14 +140,18 @@ describe('what NetEase keeps of a sign-in', () => {
     });
 
     it('a sign-in that ran out while a sign-in by QR code wrote a new cookie: the new cookie stays', async () => {
-        let answer!: (response: Response) => void;
-        fetchMock.mockReturnValue(new Promise<Response>(resolve => { answer = resolve; }));
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        fetchMock.mockImplementation(async () => {
+            await gate;
+            return Response.json({ data: { code: 200, account: null, profile: null } });
+        });
 
         const read = omni.readAccount('netease', 'start');
-        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
         // The sign-in is confirmed (checkLogin writes the cookie) before the answer to the start comes.
         page.set(COOKIE_KEY, 'MUSIC_U=new');
-        answer(Response.json({ data: { code: 200, account: null, profile: null } }));
+        release();
 
         await expect(read).resolves.toBe('nobody');
         expect(page.get(COOKIE_KEY)).toBe('MUSIC_U=new');

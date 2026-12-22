@@ -11,7 +11,7 @@ export const DEFAULT_THEME: Theme = {
     backgroundColor: "#09090b", // zinc-950
     primaryColor: "#f4f4f5", // zinc-100
     accentColor: "#f4f4f5", // zinc-100
-    secondaryColor: "#71717a", // zinc-500
+    secondaryColor: "#91919a", // AA contrast on #09090b & #232327
     fontStyle: "sans",
     animationIntensity: "normal"
 };

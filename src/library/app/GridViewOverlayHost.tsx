@@ -50,6 +50,9 @@ import { getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import type { HomeSurfaceProps } from '../../components/app/home/homeSurfaceTypes';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { useAppViewStore } from '../../stores/useAppViewStore';
+import { useSettingsModalStore } from '../../stores/useSettingsModalStore';
+import { useLoginWindowStore } from '../../components/login/loginWindowStore';
+import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
 import { countRender } from '../../dev/renderCount';
 import { useLibraryBackdrop } from './useLibraryBackdrop';
 import { useLibrarySuiteStore } from '../core/suite/useLibrarySuiteStore';
@@ -387,6 +390,23 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
         armedBackRef.current = useCollectionNavigationStore.getState().snapshot;
         onBackCollection();
     }, [activeTransitions, onBackCollection]);
+
+    const handleBackCollectionRef = useRef(handleBackCollection);
+    handleBackCollectionRef.current = handleBackCollection;
+    const hasOpenCollection = Boolean(selectedCollection);
+    // Android hardware/gesture Back pops the Classic Grid collection stack before backgrounding or leaving Home.
+    useEffect(() => {
+        if (!isAndroidApp() || !hasOpenCollection || !isInteractive) {
+            return undefined;
+        }
+        return registerAndroidBackHandler(() => {
+            if (useSettingsModalStore.getState().settingsModalState.isOpen || useLoginWindowStore.getState().isOpen) {
+                return false;
+            }
+            handleBackCollectionRef.current();
+            return true;
+        });
+    }, [hasOpenCollection, isInteractive]);
 
     // 浏览器后退（popstate 直接恢复历史里的栈，不经过上面的 handleBackCollection）：在 store 变化之前跑同一个
     // beforeBack，网格的反向移形换影与卡片散开和应用内返回一样出现。

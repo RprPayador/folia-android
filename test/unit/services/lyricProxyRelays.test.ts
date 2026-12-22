@@ -88,14 +88,47 @@ describe.each([
         expect(recorded.status).toBe(403);
         expect(fetchMock).not.toHaveBeenCalled();
     });
+
+    it('blocks 302 redirects to non-allowlisted hosts with 403 without following them', async () => {
+        const fetchMock = vi.fn(async () => new Response(null, {
+            status: 302,
+            headers: { location: 'http://127.0.0.1:9999/internal-marker' },
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+        const { res, recorded } = recordingResponse();
+
+        await handler({ method: 'GET', query: { url: 'https://c.y.qq.com/lyric' }, headers: {} }, res);
+
+        expect(recorded.status).toBe(403);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(recorded.headers['x-content-type-options']).toBe('nosniff');
+    });
+
+    it('rejects text/html upstream responses with 415 and sets X-Content-Type-Options: nosniff', async () => {
+        const fetchMock = vi.fn(async () => new Response('<html><body>xss</body></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'injected_marker=1' },
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+        const { res, recorded } = recordingResponse();
+
+        await handler({ method: 'GET', query: { url: 'https://c.y.qq.com/lyric' }, headers: {} }, res);
+
+        expect(recorded.status).toBe(415);
+        expect(recorded.headers['x-content-type-options']).toBe('nosniff');
+        expect(recorded.headers['set-cookie']).toBeUndefined();
+    });
 });
 
 describe('the Cloudflare relay (worker/lyric-proxy.ts)', () => {
-    const relayed = (target: string) => new Request(`https://folia.example/api/lyric-proxy?url=${encodeURIComponent(target)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(SENT),
-    });
+    const relayed = (target: string, extraHeaders: Record<string, string> = {}) => new Request(
+        `https://folia.example/api/lyric-proxy?url=${encodeURIComponent(target)}`,
+        {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...extraHeaders },
+            body: JSON.stringify(SENT),
+        },
+    );
 
     // requestQqMusicu reads the wait of a refused request from Retry-After, which only this relay hands on.
     it.each([200, 429])('forwards a musicu POST with its body and hands back QQ\'s %s as it came, Retry-After included', async (status) => {
@@ -112,6 +145,7 @@ describe('the Cloudflare relay (worker/lyric-proxy.ts)', () => {
         await expect(response.text()).resolves.toBe(ANSWER);
         expect(response.headers.get('content-type')).toBe(ANSWER_TYPE);
         expect(response.headers.get('retry-after')).toBe('25');
+        expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     });
 
     it('refuses a target that is not a QQ or KuGou host, without fetching it', async () => {
@@ -121,5 +155,53 @@ describe('the Cloudflare relay (worker/lyric-proxy.ts)', () => {
 
         expect(response.status).toBe(403);
         expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('blocks 302 redirects to non-allowlisted hosts, strips Cookie/Authorization, and omits Set-Cookie', async () => {
+        const requests: Recorded[] = [];
+        const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+            requests.push({ url: String(url), init: init ?? {} });
+            return new Response(null, {
+                status: 302,
+                headers: {
+                    location: 'http://127.0.0.1:9999/internal-marker',
+                    'set-cookie': 'injected_marker=1',
+                },
+            });
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const response = await handleLyricProxy(relayed(MUSICU, {
+            Cookie: 'session=inert-cookie-marker',
+            Authorization: 'Bearer inert-auth-marker',
+            'Proxy-Authorization': 'Basic inert-proxy-marker',
+        }));
+
+        expect(response.status).toBe(403);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const forwardedHeaders = new Headers(requests[0].init.headers);
+        expect(forwardedHeaders.get('cookie')).toBeNull();
+        expect(forwardedHeaders.get('authorization')).toBeNull();
+        expect(forwardedHeaders.get('proxy-authorization')).toBeNull();
+        expect(response.headers.get('set-cookie')).toBeNull();
+        expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    });
+
+    it('strips Set-Cookie on allowed responses and rejects text/html with 415', async () => {
+        const { requests } = recordMusicu(200, { 'Set-Cookie': 'upstream_secret=1' });
+        const okResponse = await handleLyricProxy(relayed(MUSICU));
+        expect(requests).toHaveLength(1);
+        expect(okResponse.status).toBe(200);
+        expect(okResponse.headers.get('set-cookie')).toBeNull();
+        expect(okResponse.headers.get('x-content-type-options')).toBe('nosniff');
+
+        vi.stubGlobal('fetch', vi.fn(async () => new Response('<html><script>alert(1)</script></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'injected_marker=1' },
+        })));
+        const htmlResponse = await handleLyricProxy(relayed(MUSICU));
+        expect(htmlResponse.status).toBe(415);
+        expect(htmlResponse.headers.get('set-cookie')).toBeNull();
+        expect(htmlResponse.headers.get('x-content-type-options')).toBe('nosniff');
     });
 });

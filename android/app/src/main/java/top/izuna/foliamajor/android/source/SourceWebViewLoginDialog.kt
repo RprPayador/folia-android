@@ -35,6 +35,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import java.net.URI
@@ -115,6 +117,8 @@ class SourceWebViewLoginDialog(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var persistingCookie = false
     private var dialog: Dialog? = null
+    private var pasteLinkDialog: AlertDialog? = null
+    private var hostLifecycleObserver: DefaultLifecycleObserver? = null
     private var webContainer: FrameLayout? = null
     private var webView: WebView? = null
     private var popupWebView: WebView? = null
@@ -140,6 +144,51 @@ class SourceWebViewLoginDialog(
     val sourceId: String
         get() = policy.sourceId
 
+    fun isAttachedTo(host: Activity): Boolean = activity === host
+
+    fun isHostAlive(): Boolean = !activity.isFinishing && !activity.isDestroyed
+
+    fun dismiss() {
+        finish(authenticated = false, cancelled = true)
+    }
+
+    internal fun activateHostBinding() {
+        val existing = activeDialog
+        if (existing != null && existing !== this) {
+            existing.dismiss()
+        }
+        attachHostLifecycleObserver()
+        activeDialog = this
+    }
+
+    private fun attachHostLifecycleObserver() {
+        val lifecycleOwner = activity as? LifecycleOwner ?: return
+        if (hostLifecycleObserver != null) return
+        val observer = object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                finish(authenticated = false, cancelled = true)
+            }
+        }
+        hostLifecycleObserver = observer
+        lifecycleOwner.lifecycle.addObserver(observer)
+    }
+
+    private fun detachHostLifecycleObserver() {
+        val observer = hostLifecycleObserver ?: return
+        hostLifecycleObserver = null
+        (activity as? LifecycleOwner)?.lifecycle?.removeObserver(observer)
+    }
+
+    private fun dismissPasteLinkDialog() {
+        val alert = pasteLinkDialog ?: return
+        pasteLinkDialog = null
+        try {
+            alert.dismiss()
+        } catch (_: Exception) {
+            // Nested paste dialog already dismissed or detached.
+        }
+    }
+
     private val isZh: Boolean
         get() = Locale.getDefault().language.lowercase(Locale.US).startsWith("zh")
 
@@ -160,11 +209,18 @@ class SourceWebViewLoginDialog(
 
     @SuppressLint("SetJavaScriptEnabled")
     fun show() {
+        if (settled || !isHostAlive()) {
+            finish(authenticated = false, cancelled = true)
+            return
+        }
+        activateHostBinding()
         val dlg = object : Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
             override fun onWindowFocusChanged(hasFocus: Boolean) {
                 super.onWindowFocusChanged(hasFocus)
                 if (hasFocus) {
-                    onHostResumed()
+                    if (!settled && isHostAlive()) {
+                        onHostResumed()
+                    }
                 } else {
                     lastPausedAtMs = System.currentTimeMillis()
                 }
@@ -451,16 +507,7 @@ class SourceWebViewLoginDialog(
         dlg.setContentView(root)
         dlg.setOnCancelListener { finish(authenticated = false, cancelled = true) }
         dlg.setOnDismissListener {
-            if (activeDialog === this) {
-                activeDialog = null
-            }
-            stopPolling()
-            destroyPopupWebView()
-            destroyWebView()
-            if (!settled) {
-                settled = true
-                onFinished(false, true)
-            }
+            finish(authenticated = false, cancelled = true)
         }
 
         dialog = dlg
@@ -541,6 +588,7 @@ class SourceWebViewLoginDialog(
                 isUserGesture: Boolean,
                 resultMsg: Message?,
             ): Boolean {
+                if (settled || !isHostAlive()) return false
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 Log.d(TAG, "[SourceWebViewLoginDialog] Opening OAuth popup window for ${policy.sourceId}")
                 // Replace any stale popup before mounting the new OAuth child WebView.
@@ -773,7 +821,17 @@ class SourceWebViewLoginDialog(
 
     /** Called by MainActivity.onResume / dialog focus regain after returning from Mail or external browser. */
     fun onHostResumed() {
+        if (settled) return
+        if (!isHostAlive()) {
+            mainHandler.post {
+                if (!settled) {
+                    finish(authenticated = false, cancelled = true)
+                }
+            }
+            return
+        }
         ioExecutor.execute {
+            if (settled) return@execute
             try {
                 CookieManager.getInstance().flush()
             } catch (_: Exception) {
@@ -781,6 +839,10 @@ class SourceWebViewLoginDialog(
             }
             mainHandler.post {
                 if (settled) return@post
+                if (!isHostAlive()) {
+                    finish(authenticated = false, cancelled = true)
+                    return@post
+                }
                 val currentUrl = popupWebView?.url ?: webView?.url.orEmpty()
                 checkCookiesAndMaybeFinish(currentUrl)
                 if (settled || persistingCookie) return@post
@@ -891,13 +953,16 @@ class SourceWebViewLoginDialog(
             return
         }
 
+        if (settled || !isHostAlive()) return
+        dismissPasteLinkDialog()
+
         // Fallback modal input if clipboard is empty, Android restricted background read, or user wants to paste manually.
         val input = EditText(activity).apply {
             hint = "https://${if (policy.sourceId == "bandcamp") "bandcamp.com" else "soundcloud.com"}/..."
             setSingleLine(true)
             setText(clipText.orEmpty())
         }
-        AlertDialog.Builder(activity)
+        val alert = AlertDialog.Builder(activity)
             .setTitle(localized("粘贴 ${policy.displayName} 验证链接", "Paste ${policy.displayName} Verification Link"))
             .setMessage(
                 localized(
@@ -920,7 +985,14 @@ class SourceWebViewLoginDialog(
                     )
                 }
             }
-            .show()
+            .create()
+        alert.setOnDismissListener {
+            if (pasteLinkDialog === alert) {
+                pasteLinkDialog = null
+            }
+        }
+        pasteLinkDialog = alert
+        alert.show()
     }
 
     private fun startPolling() {
@@ -976,6 +1048,7 @@ class SourceWebViewLoginDialog(
         pollRunnable = null
         cancelSoundCloudUpsellWatchdog()
         cancelGoogleBlockCheck()
+        mainHandler.removeCallbacksAndMessages(null)
     }
 
     private fun checkCookiesAndMaybeFinish(currentUrl: String) {
@@ -1024,18 +1097,21 @@ class SourceWebViewLoginDialog(
     private fun finish(authenticated: Boolean, cancelled: Boolean) {
         if (settled) return
         settled = true
+        detachHostLifecycleObserver()
         if (activeDialog === this) {
             activeDialog = null
         }
         stopPolling()
+        dismissPasteLinkDialog()
         destroyPopupWebView()
         destroyWebView()
+        val currentDialog = dialog
+        dialog = null
         try {
-            dialog?.dismiss()
+            currentDialog?.dismiss()
         } catch (_: Exception) {
             // Dialog already dismissed.
         }
-        dialog = null
         onFinished(authenticated, cancelled)
     }
 
@@ -1139,6 +1215,19 @@ class SourceWebViewLoginDialog(
         @Volatile
         var activeDialog: SourceWebViewLoginDialog? = null
             private set
+
+        /** Dismisses [activeDialog] when its host [Activity] is being destroyed (or is no longer alive). */
+        fun dismissForHost(host: Activity?) {
+            val current = activeDialog ?: return
+            if ((host != null && current.isAttachedTo(host)) || (host == null && !current.isHostAlive())) {
+                current.dismiss()
+            }
+        }
+
+        /** Dismisses any currently active login dialog cleanly. */
+        fun dismissActive() {
+            activeDialog?.dismiss()
+        }
 
         private val URL_EXTRACT_REGEX = Regex("https://[^\\s<>\"'\\)\\]]+", RegexOption.IGNORE_CASE)
         private val GOOGLE_DOMAIN_REGEX = Regex("^(?:[a-z0-9-]+\\.)?google(?:\\.[a-z]{2,3}){1,2}$", RegexOption.IGNORE_CASE)
