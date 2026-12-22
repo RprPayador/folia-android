@@ -393,5 +393,8 @@ describe('Item 7: unified immersive mode predicate', () => {
         expect(resolveAndroidShouldImmerse({ currentView: 'player', useClassicGrid: false, isOverlayOpen: true })).toBe(false);
         expect(resolveAndroidShouldImmerse({ currentView: 'lattice', useClassicGrid: false, isOverlayOpen: true })).toBe(false);
         expect(resolveAndroidShouldImmerse({ currentView: 'home', useClassicGrid: true, isOverlayOpen: true })).toBe(false);
+        expect(resolveAndroidShouldImmerse({ currentView: 'player', useClassicGrid: false, isOverlayOpen: false, isSearchOpen: true })).toBe(false);
+        expect(resolveAndroidShouldImmerse({ currentView: 'lattice', useClassicGrid: false, isOverlayOpen: false, isSearchOpen: true })).toBe(false);
+        expect(resolveAndroidShouldImmerse({ currentView: 'home', useClassicGrid: true, isOverlayOpen: false, isSearchOpen: true })).toBe(false);
     });
 });

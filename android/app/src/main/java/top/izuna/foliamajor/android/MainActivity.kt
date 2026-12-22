@@ -12,6 +12,7 @@ import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -137,7 +138,8 @@ class MainActivity : BridgeActivity() {
             // Keep decorView free of system-bar padding (which would stack on top of CSS
             // --folia-safe-* and shift bottom touch hitboxes up by 32-56dp) while still respecting
             // active IME height for text inputs.
-            val imeBottom = if (windowInsets.isVisible(WindowInsetsCompat.Type.ime())) {
+            val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
+            val imeBottom = if (imeVisible) {
                 windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             } else {
                 0
@@ -158,6 +160,13 @@ class MainActivity : BridgeActivity() {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             }
             val activeInsets = windowInsets.getInsets(insetMask)
+            // When the IME is visible, decorView bottom padding already covers the keyboard and
+            // navigation bar, so zero the forwarded bottom safe inset to prevent duplicate gaps.
+            val forwardedInsets = if (imeVisible && activeInsets.bottom != 0) {
+                Insets.of(activeInsets.left, activeInsets.top, activeInsets.right, 0)
+            } else {
+                activeInsets
+            }
             val statusBarVisible = windowInsets.isVisible(WindowInsetsCompat.Type.statusBars())
             val navigationBarVisible = windowInsets.isVisible(WindowInsetsCompat.Type.navigationBars())
             val next = SystemBarsState.fromPixels(
@@ -169,6 +178,7 @@ class MainActivity : BridgeActivity() {
                 immersive = immersive,
                 statusBarVisible = statusBarVisible,
                 navigationBarVisible = navigationBarVisible,
+                imeVisible = imeVisible,
             )
             if (systemBarsTracker.update(next)) {
                 dispatchSystemBarsState(next)
@@ -178,7 +188,7 @@ class MainActivity : BridgeActivity() {
             val passthroughInsets = WindowInsetsCompat.Builder(windowInsets)
                 .setInsets(
                     WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
-                    activeInsets,
+                    forwardedInsets,
                 )
                 .build()
             ViewCompat.onApplyWindowInsets(view, passthroughInsets)
@@ -203,6 +213,7 @@ class MainActivity : BridgeActivity() {
                     WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
                 }
                 val activeInsets = rootInsets.getInsets(insetMask)
+                val imeVisible = rootInsets.isVisible(WindowInsetsCompat.Type.ime())
                 SystemBarsState.fromPixels(
                     topPx = activeInsets.top,
                     rightPx = activeInsets.right,
@@ -212,6 +223,7 @@ class MainActivity : BridgeActivity() {
                     immersive = enabled,
                     statusBarVisible = !enabled && rootInsets.isVisible(WindowInsetsCompat.Type.statusBars()),
                     navigationBarVisible = !enabled && rootInsets.isVisible(WindowInsetsCompat.Type.navigationBars()),
+                    imeVisible = imeVisible,
                 )
             } else {
                 currentSystemBarsState.copy(
