@@ -57,6 +57,12 @@ describe('SkipLink', () => {
 
         expect(document.activeElement).toBe(activeMain);
         expect(link.className).toContain('focus:z-[10000]');
+        expect(link.className).not.toContain('focus:top-4');
+        expect(link.className).not.toContain('focus:left-4');
+        expect(link.getAttribute('style')).toContain('--folia-safe-top');
+        expect(link.getAttribute('style')).toContain('env(safe-area-inset-top');
+        expect(link.getAttribute('style')).toContain('--android-safe-top');
+        expect(link.getAttribute('style')).toContain('--folia-safe-left');
     });
 
     it('yields bare Tab at document root and on SkipLink, but not on other focused controls', () => {
