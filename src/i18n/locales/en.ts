@@ -7776,6 +7776,8 @@ export default {
       "noBrowserCopyAction": "Copy Authorization Link",
       "noBrowserCopied": "Authorization link copied — paste it into an available browser",
       "noBrowserCopyFailed": "Could not copy link — please check clipboard permission",
+      "oauthNotConfiguredTitle": "OAuth Client ID Not Configured in This Build",
+      "oauthNotConfiguredDescription": "This APK was built without FOLIA_SOUNDCLOUD_OAUTH_CLIENT_ID, so System Browser / Custom Tabs OAuth cannot be started. Use the Embedded WebView fallback below, an email verification link, manual Cookie sign-in, or an official release build with OAuth configured.",
       "openExternalBrowser": "Open in External Browser",
       "externalBrowserFailed": "Could not open {{provider}} sign-in page in an external browser",
       "openOfficialApp": "Open {{provider}} App",

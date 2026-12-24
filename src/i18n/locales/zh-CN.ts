@@ -7774,6 +7774,8 @@ export default {
       "noBrowserCopyAction": "复制授权链接",
       "noBrowserCopied": "已复制授权链接，请粘贴到可用浏览器中打开",
       "noBrowserCopyFailed": "无法复制到剪贴板，请检查系统剪贴板权限",
+      "oauthNotConfiguredTitle": "当前包未配置 OAuth Client ID",
+      "oauthNotConfiguredDescription": "当前安装包未注入 FOLIA_SOUNDCLOUD_OAUTH_CLIENT_ID，无法发起系统浏览器 / Custom Tabs OAuth 授权。请改用下方「内置网页登录（仅兜底）」、邮箱验证链接或手动粘贴 Cookie，或安装已配置 OAuth 的正式版本。",
       "openExternalBrowser": "在外部浏览器打开",
       "externalBrowserFailed": "无法在外部浏览器打开 {{provider}} 登录页",
       "openOfficialApp": "打开 {{provider}} 官方 App",

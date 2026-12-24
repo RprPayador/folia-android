@@ -335,6 +335,16 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         type: 'success',
                         text: t('android.streaming.webLoginSucceeded', { provider: omni.getProviderLabel(targetProviderId) }),
                     });
+                } else if (result.status === 'failed' && result.errorCode === 'not_configured') {
+                    setBrowserRecoveryState({
+                        errorCode: 'not_configured',
+                        url: null,
+                    });
+                    setCookieDialogOpen(true, targetProviderId);
+                    setStatusMessage({
+                        type: 'error',
+                        text: t('android.cookieDialog.oauthNotConfiguredTitle'),
+                    });
                 } else if (result.status === 'failed' && (result.errorCode === 'no_browser_available' || result.url)) {
                     setBrowserRecoveryState({
                         errorCode: result.errorCode || 'no_browser_available',

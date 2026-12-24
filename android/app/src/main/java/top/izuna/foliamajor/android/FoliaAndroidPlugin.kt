@@ -1046,14 +1046,27 @@ class FoliaAndroidPlugin : Plugin() {
             call.reject("Android activity is not available for WebView login")
             return
         }
-        if (
-            sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true) &&
-            safeInitialUrl == null &&
-            !preferEmbeddedWebView &&
-            soundCloudOAuthManager.isConfigured()
+        when (
+            SoundCloudOAuthManager.resolveWebLoginRoute(
+                sourceId = sourceId,
+                hasSafeInitialUrl = safeInitialUrl != null,
+                preferEmbeddedWebView = preferEmbeddedWebView,
+                isOAuthConfigured = soundCloudOAuthManager.isConfigured(),
+            )
         ) {
-            startSoundCloudCustomTabsOAuth(act, call)
-            return
+            top.izuna.foliamajor.android.source.SoundCloudWebLoginRoute.OAUTH_CUSTOM_TABS -> {
+                startSoundCloudCustomTabsOAuth(act, call)
+                return
+            }
+            top.izuna.foliamajor.android.source.SoundCloudWebLoginRoute.OAUTH_NOT_CONFIGURED -> {
+                resolveSoundCloudOAuthCall(
+                    call = call,
+                    status = "failed",
+                    errorCode = BrowserLaunchResult.ERROR_NOT_CONFIGURED,
+                )
+                return
+            }
+            top.izuna.foliamajor.android.source.SoundCloudWebLoginRoute.EMBEDDED_WEBVIEW -> Unit
         }
         val resolvedOnce = AtomicBoolean(false)
         act.runOnUiThread {
