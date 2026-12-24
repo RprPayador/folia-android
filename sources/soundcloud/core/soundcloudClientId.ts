@@ -1,4 +1,9 @@
-import { soundcloudEnv, type SoundCloudProxyResponse, type SoundCloudTransport } from './soundcloudEnv';
+import {
+    soundcloudEnv,
+    type SoundCloudProxyRequest,
+    type SoundCloudProxyResponse,
+    type SoundCloudTransport,
+} from './soundcloudEnv';
 
 // Runtime SoundCloud client_id discovery, in-memory + pageStore TTL caching, and one-shot 401/403 refresh retry.
 // No client_id or oauth_token is ever hardcoded in the repository.
@@ -9,6 +14,8 @@ export const SOUNDCLOUD_API_ORIGIN = 'https://api-v2.soundcloud.com';
 const CLIENT_ID_TTL_MS = 6 * 60 * 60 * 1000;
 const CLIENT_ID_CACHE_KEY = 'client_id_cache';
 const MAX_BUNDLE_SCAN_COUNT = 10;
+const BUNDLE_PROBE_CONCURRENCY = 3;
+const DISCOVERY_REQUEST_TIMEOUT_MS = 8_000;
 // SoundCloud redirects mobile User-Agents to m.soundcloud.com (Next.js bundles);
 // requesting desktop HTML yields a-v2.sndcdn.com/assets/*.js where client_id lives.
 const DESKTOP_USER_AGENT =
@@ -134,8 +141,114 @@ export const withSoundCloudClientId = (rawUrl: string, clientId: string): string
     return parsed.toString();
 };
 
+const requestWithTimeout = (
+    transport: SoundCloudTransport,
+    input: SoundCloudProxyRequest,
+    timeoutMs: number,
+): Promise<SoundCloudProxyResponse> => new Promise((resolve, reject) => {
+    let done = false;
+    const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        reject(new Error(`SoundCloud discovery request timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    transport.request({ ...input, timeoutMs }).then(
+        (res) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(res);
+        },
+        (err: unknown) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            reject(err instanceof Error ? err : new Error(String(err)));
+        },
+    );
+});
+
+const probeSingleBundle = async (
+    transport: SoundCloudTransport,
+    bundleUrl: string,
+    timeoutMs: number,
+): Promise<string | null> => {
+    const bundleRes = await requestWithTimeout(transport, {
+        method: 'GET',
+        url: bundleUrl,
+        headers: {
+            Accept: 'application/javascript,text/javascript,*/*',
+            Referer: `${SOUNDCLOUD_ORIGIN}/`,
+            'User-Agent': DESKTOP_USER_AGENT,
+        },
+        includeAuth: false,
+    }, timeoutMs);
+    if (!bundleRes.ok || !bundleRes.bodyText) return null;
+    return extractSoundCloudClientIdFromJs(bundleRes.bodyText);
+};
+
+/**
+ * Probes candidate SoundCloud JS bundles with bounded concurrency, resolving on the first valid
+ * client_id and preventing unstarted trailing bundles from being requested.
+ */
+const probeBundlesForClientId = (
+    transport: SoundCloudTransport,
+    bundleUrls: readonly string[],
+    concurrency = BUNDLE_PROBE_CONCURRENCY,
+    timeoutMs = DISCOVERY_REQUEST_TIMEOUT_MS,
+): Promise<string> => new Promise((resolve, reject) => {
+    if (bundleUrls.length === 0) {
+        reject(new Error('Could not discover SoundCloud client_id from public assets'));
+        return;
+    }
+
+    let nextIndex = 0;
+    let activeWorkers = 0;
+    let settled = false;
+
+    const finishSuccess = (clientId: string): void => {
+        if (settled) return;
+        settled = true;
+        resolve(clientId);
+    };
+
+    const maybeFinishFailure = (): void => {
+        if (settled) return;
+        if (activeWorkers === 0 && nextIndex >= bundleUrls.length) {
+            settled = true;
+            reject(new Error('Could not discover SoundCloud client_id from public assets'));
+        }
+    };
+
+    const launchNext = (): void => {
+        while (!settled && activeWorkers < concurrency && nextIndex < bundleUrls.length) {
+            const bundleUrl = bundleUrls[nextIndex++];
+            activeWorkers += 1;
+            void probeSingleBundle(transport, bundleUrl, timeoutMs)
+                .then((found) => {
+                    if (found) {
+                        finishSuccess(found);
+                    }
+                })
+                .catch(() => {
+                    // Ignore individual bundle errors/timeouts so remaining workers continue probing.
+                })
+                .finally(() => {
+                    activeWorkers -= 1;
+                    if (!settled) {
+                        launchNext();
+                        maybeFinishFailure();
+                    }
+                });
+        }
+    };
+
+    launchNext();
+});
+
 const fetchFreshClientId = async (transport: SoundCloudTransport): Promise<string> => {
-    const homeRes = await transport.request({
+    const homeRes = await requestWithTimeout(transport, {
         method: 'GET',
         url: `${SOUNDCLOUD_ORIGIN}/`,
         headers: {
@@ -143,7 +256,7 @@ const fetchFreshClientId = async (transport: SoundCloudTransport): Promise<strin
             'User-Agent': DESKTOP_USER_AGENT,
         },
         includeAuth: false,
-    });
+    }, DISCOVERY_REQUEST_TIMEOUT_MS);
     if (!homeRes.ok || !homeRes.bodyText) {
         throw new Error(homeRes.errorMessage || `Failed to load SoundCloud homepage (${homeRes.status})`);
     }
@@ -155,33 +268,30 @@ const fetchFreshClientId = async (transport: SoundCloudTransport): Promise<strin
     }
 
     const bundleUrls = extractSoundCloudBundleUrls(homeRes.bodyText).slice(0, MAX_BUNDLE_SCAN_COUNT);
-    for (const bundleUrl of bundleUrls) {
-        const bundleRes = await transport.request({
-            method: 'GET',
-            url: bundleUrl,
-            headers: {
-                Accept: 'application/javascript,text/javascript,*/*',
-                Referer: `${SOUNDCLOUD_ORIGIN}/`,
-                'User-Agent': DESKTOP_USER_AGENT,
-            },
-            includeAuth: false,
-        });
-        if (!bundleRes.ok || !bundleRes.bodyText) continue;
-        const found = extractSoundCloudClientIdFromJs(bundleRes.bodyText);
-        if (found) {
-            return storeClientId(found);
-        }
-    }
-
-    throw new Error('Could not discover SoundCloud client_id from public assets');
+    const found = await probeBundlesForClientId(
+        transport,
+        bundleUrls,
+        BUNDLE_PROBE_CONCURRENCY,
+        DISCOVERY_REQUEST_TIMEOUT_MS,
+    );
+    return storeClientId(found);
 };
 
-/** Resolves and caches a runtime SoundCloud client_id, coalescing concurrent lookups. */
+/** Resolves and caches a runtime SoundCloud client_id, coalescing concurrent lookups and 401/403 refreshes. */
 export const resolveSoundCloudClientId = async (
     transport: SoundCloudTransport,
-    options: { forceRefresh?: boolean } = {},
+    options: { forceRefresh?: boolean; staleClientId?: string } = {},
 ): Promise<string> => {
-    if (!options.forceRefresh) {
+    if (options.staleClientId !== undefined) {
+        const cached = peekCachedSoundCloudClientId();
+        if (cached && cached !== options.staleClientId) {
+            return cached;
+        }
+        if (cachedClientId?.value === options.staleClientId) {
+            cachedClientId = null;
+            writePersistedClientId(null);
+        }
+    } else if (!options.forceRefresh) {
         const cached = peekCachedSoundCloudClientId();
         if (cached) return cached;
     } else {
@@ -190,9 +300,12 @@ export const resolveSoundCloudClientId = async (
     }
 
     if (!inflightResolve) {
-        inflightResolve = fetchFreshClientId(transport).finally(() => {
-            inflightResolve = null;
+        const run = fetchFreshClientId(transport).finally(() => {
+            if (inflightResolve === run) {
+                inflightResolve = null;
+            }
         });
+        inflightResolve = run;
     }
     return await inflightResolve;
 };
@@ -256,11 +369,13 @@ export const requestSoundCloudApi = async (
         retryIncludeAuth = false;
     }
 
-    // One-shot refresh loop: invalidate cached client_id, extract a fresh one, and retry at most once.
-    resetSoundCloudClientIdCache();
+    // One-shot single-flight refresh: share any in-flight refresh or already-refreshed token instead of wiping inflightResolve.
     let refreshedClientId: string;
     try {
-        refreshedClientId = await resolveSoundCloudClientId(transport, { forceRefresh: true });
+        refreshedClientId = await resolveSoundCloudClientId(transport, {
+            forceRefresh: true,
+            staleClientId: firstClientId,
+        });
     } catch {
         return firstResponse;
     }
