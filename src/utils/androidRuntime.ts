@@ -205,6 +205,32 @@ export interface AndroidFileExportRequest {
     data: string;
 }
 
+export interface AndroidStagedExportBeginRequest {
+    fileName?: string;
+    mimeType?: string;
+    expectedBytes?: number;
+}
+
+export interface AndroidStagedExportBeginResult {
+    status?: 'ready' | 'failed';
+    sessionId?: string;
+    uploadUrl?: string;
+    token?: string;
+    maxBytes?: number;
+    reason?: string;
+    message?: string;
+}
+
+export interface AndroidStagedExportCommitRequest {
+    sessionId: string;
+    fileName: string;
+    mimeType: string;
+}
+
+export interface AndroidStagedExportAbortRequest {
+    sessionId: string;
+}
+
 export interface AndroidFileExportResult {
     status: 'saved' | 'cancelled' | 'failed';
     uri?: string;
@@ -272,6 +298,12 @@ export interface FoliaAndroidNativePlugin {
     writeClipboardText?: (options: AndroidClipboardWriteOptions) => Promise<void>;
     /** Exports a UTF-8 text or base64 binary file via Android Storage Access Framework (ACTION_CREATE_DOCUMENT). */
     exportFile?: (options: AndroidFileExportRequest) => Promise<AndroidFileExportResult>;
+    /** Starts a single-flight loopback streaming staging session for binary/large Android SAF exports. */
+    beginStagedExport?: (options?: AndroidStagedExportBeginRequest) => Promise<AndroidStagedExportBeginResult>;
+    /** Opens Android SAF (or share fallback) to save a previously uploaded staged export session. */
+    commitStagedExport?: (options: AndroidStagedExportCommitRequest) => Promise<AndroidFileExportResult>;
+    /** Aborts an active staged export session and removes its temporary file. */
+    abortStagedExport?: (options: AndroidStagedExportAbortRequest) => Promise<{ aborted?: boolean }>;
     /** Inspects Android app-scoped cache and files directory usage. */
     getStorageInfo?: () => Promise<AndroidStorageInfo>;
     /** Clears the native Android cacheDir safely. */
