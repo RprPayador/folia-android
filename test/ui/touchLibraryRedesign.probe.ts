@@ -984,23 +984,41 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
             const album = ['Glass Harbor', 'Slow Tramways', 'Sunrise Over the Western Ridge', 'Low Tide', 'The Amber Room', 'Open Circuit', 'Shoreline', 'On Paper', 'Past Midnight', 'New Ground'][id % 10];
             return `${album} · ${id + 1}`;
         };
-        if (device === 'phone') {
-            await expect(feedCount).toHaveText('15');
-            expect(await albums.count()).toBeGreaterThan(0);
-            expect(await albums.count()).toBeLessThanOrEqual(15);
-            expect(reads.latest).toBe(1);
-            expect(reads.updates).toEqual([]);
-            // 触底（加载更多按钮进入视口）才触发真实更早页请求；不触发最新查新。
-            await feed.getByTestId('android-load-more-btn').scrollIntoViewIfNeeded();
-        }
-        await expect.poll(() => reads.updates.length).toBeGreaterThan(0);
+        const loadMoreBtn = feed.getByTestId('android-load-more-btn');
+        await expect(feedCount).toHaveText('15');
+        expect(await albums.count()).toBeGreaterThan(0);
+        expect(await albums.count()).toBeLessThanOrEqual(15);
+        expect(reads.latest).toBe(1);
+        expect(reads.updates).toEqual([]);
+        // 滚动到 Music Feed 底部（或平板首屏已见底部按钮）后不得自动触发更早页请求。
+        await loadMoreBtn.scrollIntoViewIfNeeded();
+        await expect(loadMoreBtn).toBeVisible();
+        await page.waitForTimeout(350);
+        expect(reads.updates).toEqual([]);
+        await expect(feedCount).toHaveText('15');
+        // 仅主动点击底部「Load More」按钮才触发第一页更早请求（'985'）。
+        await loadMoreBtn.click();
+        await expect.poll(() => reads.updates).toEqual(['985']);
         await expect(feedCount).toHaveText('27');
-        // 追加后页脚被新卡片推离视口，再次滑到底部才请求下一页，直到真实到底干净停止。
-        await root.evaluate(container => {
-            const section = container.querySelector<HTMLElement>('[data-section-id="rec:bandcamp:bandcamp-music-feed"]')!;
-            container.scrollTop += section.getBoundingClientRect().bottom - container.getBoundingClientRect().bottom;
+        // 追加后再次滚到 Music Feed 底部，仍不得自动触发下一页请求。
+        await loadMoreBtn.scrollIntoViewIfNeeded();
+        await expect(loadMoreBtn).toBeVisible();
+        await page.waitForTimeout(350);
+        expect(reads.updates).toEqual(['985']);
+        // 再次点击底部按钮请求下一页（'960'），直到真实到底后在底部区域展示结束态。
+        await loadMoreBtn.click();
+        await expect.poll(() => reads.updates).toEqual(['985', '960']);
+        await expect(loadMoreBtn).toHaveCount(0);
+        const endStatus = feed.getByRole('status');
+        await expect(endStatus).toContainText('End of Music Feed');
+        const endBelowCards = await feed.evaluate(section => {
+            const status = section.querySelector<HTMLElement>('[role="status"]');
+            const cards = section.querySelectorAll<HTMLElement>('[data-testid="android-collection-card"]');
+            if (!status || cards.length === 0) return false;
+            const lastCard = cards[cards.length - 1];
+            return status.getBoundingClientRect().top >= lastCard.getBoundingClientRect().bottom - 1;
         });
-        await expect(feed.getByRole('status')).toContainText('End of Music Feed');
+        expect(endBelowCards).toBe(true);
         await expect(feedCount).toHaveText('27');
         expect(await albums.count()).toBeGreaterThan(0);
         expect(await albums.count()).toBeLessThanOrEqual(27);

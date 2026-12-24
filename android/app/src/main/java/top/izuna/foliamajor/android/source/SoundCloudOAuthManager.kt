@@ -3,8 +3,10 @@ package top.izuna.foliamajor.android.source
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsClient
@@ -26,51 +28,303 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+enum class BrowserLaunchMode(val wireValue: String) {
+    CUSTOM_TABS("custom_tabs"),
+    BROWSER_ACTION_VIEW("browser_action_view"),
+    NONE("none"),
+}
+
+data class BrowserTarget(
+    val packageName: String,
+    val supportsCustomTabs: Boolean,
+)
+
+data class BrowserLaunchResult(
+    val launched: Boolean,
+    val mode: BrowserLaunchMode,
+    val browserPackage: String? = null,
+    val errorCode: String? = null,
+    val url: String = "",
+) {
+    companion object {
+        const val ERROR_INVALID_URL = "invalid_url"
+        const val ERROR_NO_BROWSER_AVAILABLE = "no_browser_available"
+        const val ERROR_LAUNCH_FAILED = "browser_launch_failed"
+        const val ERROR_NOT_CONFIGURED = "not_configured"
+    }
+}
+
 /**
- * Launches HTTPS URLs in Chrome Custom Tabs when a provider is installed,
- * falling back cleanly to the system browser (`Intent.ACTION_VIEW`).
+ * Resolves real installed Android browser packages capable of handling generic `https://` URLs,
+ * explicitly excluding official streaming apps (such as `com.soundcloud.android`) and the host app
+ * itself so verified Android App Links can never hijack OAuth or external browser sign-in flows.
+ */
+object BrowserPackageResolver {
+    private const val PROBE_HTTPS_URL = "https://example.com"
+
+    val DEFAULT_EXCLUDED_PACKAGES: Set<String> = setOf(
+        "com.soundcloud.android",
+        "com.bandcamp.android",
+    )
+
+    /**
+     * Queries Android's [PackageManager] for real `https://` + `CATEGORY_BROWSABLE` browser packages.
+     */
+    fun queryInstalledBrowserPackages(context: Context): List<String> {
+        val pm = context.packageManager ?: return emptyList()
+        val probeIntent = Intent(Intent.ACTION_VIEW, Uri.parse(PROBE_HTTPS_URL)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        val resolved = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    probeIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(probeIntent, PackageManager.MATCH_ALL)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val rawPackages = resolved.mapNotNull { info ->
+            val activityInfo = info.activityInfo ?: return@mapNotNull null
+            if (!activityInfo.enabled || !activityInfo.exported) return@mapNotNull null
+            activityInfo.packageName?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        return filterBrowserPackages(
+            rawPackages = rawPackages,
+            excludedPackages = DEFAULT_EXCLUDED_PACKAGES,
+            selfPackageName = context.packageName,
+        )
+    }
+
+    /**
+     * Filters candidate package names, removing blank entries, explicitly excluded companion apps,
+     * and the host app itself while preserving discovery order.
+     */
+    fun filterBrowserPackages(
+        rawPackages: Collection<String>,
+        excludedPackages: Set<String> = DEFAULT_EXCLUDED_PACKAGES,
+        selfPackageName: String? = null,
+    ): List<String> {
+        val normalizedExcluded = excludedPackages
+            .map { it.trim().lowercase(Locale.US) }
+            .filter { it.isNotEmpty() }
+            .toHashSet()
+        selfPackageName?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }?.let {
+            normalizedExcluded.add(it)
+        }
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<String>()
+        for (raw in rawPackages) {
+            val pkg = raw.trim()
+            if (pkg.isEmpty()) continue
+            val lower = pkg.lowercase(Locale.US)
+            if (normalizedExcluded.contains(lower)) continue
+            if (seen.add(lower)) {
+                result.add(pkg)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Builds an ordered list of package-locked browser launch targets:
+     * 1. Preferred real browser supporting Custom Tabs (when available)
+     * 2. Package-locked `ACTION_VIEW` fallback for that browser and any remaining real browsers
+     * Never returns excluded apps or an unpackaged target.
+     */
+    fun resolveLaunchCandidates(
+        browserPackages: Collection<String>,
+        customTabsPackageResolver: (List<String>) -> String?,
+        excludedPackages: Set<String> = DEFAULT_EXCLUDED_PACKAGES,
+        selfPackageName: String? = null,
+    ): List<BrowserTarget> {
+        val filtered = filterBrowserPackages(
+            rawPackages = browserPackages,
+            excludedPackages = excludedPackages,
+            selfPackageName = selfPackageName,
+        )
+        if (filtered.isEmpty()) return emptyList()
+
+        val allowedLower = filtered.associateBy { it.lowercase(Locale.US) }
+        val rawCustomTabsPkg = try {
+            customTabsPackageResolver(filtered)?.trim()?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+        val matchedCustomTabsPkg = rawCustomTabsPkg?.let { allowedLower[it.lowercase(Locale.US)] }
+
+        val targets = ArrayList<BrowserTarget>(filtered.size + 1)
+        if (matchedCustomTabsPkg != null) {
+            targets.add(BrowserTarget(packageName = matchedCustomTabsPkg, supportsCustomTabs = true))
+            targets.add(BrowserTarget(packageName = matchedCustomTabsPkg, supportsCustomTabs = false))
+            for (pkg in filtered) {
+                if (!pkg.equals(matchedCustomTabsPkg, ignoreCase = true)) {
+                    targets.add(BrowserTarget(packageName = pkg, supportsCustomTabs = false))
+                }
+            }
+        } else {
+            for (pkg in filtered) {
+                targets.add(BrowserTarget(packageName = pkg, supportsCustomTabs = false))
+            }
+        }
+        return targets
+    }
+
+    /** Resolves ordered real-browser launch targets from the device's [PackageManager] and Custom Tabs providers. */
+    fun resolveLaunchCandidates(context: Context): List<BrowserTarget> {
+        val installedBrowsers = queryInstalledBrowserPackages(context)
+        return resolveLaunchCandidates(
+            browserPackages = installedBrowsers,
+            customTabsPackageResolver = { candidates ->
+                CustomTabsClient.getPackageName(context, candidates, true)
+            },
+            excludedPackages = DEFAULT_EXCLUDED_PACKAGES,
+            selfPackageName = context.packageName,
+        )
+    }
+}
+
+/**
+ * Launches HTTPS URLs exclusively through package-locked real browsers (preferring Chrome Custom Tabs,
+ * falling back to package-locked `Intent.ACTION_VIEW` on a verified real browser).
+ * Never emits an unpackaged bare `ACTION_VIEW` Intent that could be hijacked by verified App Links.
  */
 object CustomTabsLauncher {
     private const val TOOLBAR_COLOR_HEX = "#14141a"
 
-    fun openUrl(context: Context, rawUrl: String): Boolean {
+    fun openUrl(context: Context, rawUrl: String): Boolean = openUrlDetailed(context, rawUrl).launched
+
+    fun openUrlDetailed(context: Context, rawUrl: String): BrowserLaunchResult {
         val clean = rawUrl.trim()
-        if (!clean.startsWith("https://", ignoreCase = true)) return false
+        if (!isValidHttpsUrl(clean)) {
+            return BrowserLaunchResult(
+                launched = false,
+                mode = BrowserLaunchMode.NONE,
+                browserPackage = null,
+                errorCode = BrowserLaunchResult.ERROR_INVALID_URL,
+                url = clean,
+            )
+        }
         val uri = try {
             Uri.parse(clean)
         } catch (_: Exception) {
-            return false
+            return BrowserLaunchResult(
+                launched = false,
+                mode = BrowserLaunchMode.NONE,
+                browserPackage = null,
+                errorCode = BrowserLaunchResult.ERROR_INVALID_URL,
+                url = clean,
+            )
         }
-        return try {
-            val colorParams = CustomTabColorSchemeParams.Builder()
-                .setToolbarColor(Color.parseColor(TOOLBAR_COLOR_HEX))
-                .build()
-            val customTabsIntent = CustomTabsIntent.Builder()
-                .setDefaultColorSchemeParams(colorParams)
-                .setShowTitle(true)
-                .setUrlBarHidingEnabled(false)
-                .build()
-            val customTabsPackage = CustomTabsClient.getPackageName(context, null)
-            if (!customTabsPackage.isNullOrBlank()) {
-                customTabsIntent.intent.setPackage(customTabsPackage)
-            }
-            if (context !is Activity) {
-                customTabsIntent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            customTabsIntent.launchUrl(context, uri)
-            true
-        } catch (_: Exception) {
-            try {
-                val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
+        return openUrlWithDeps(
+            rawUrl = clean,
+            candidatesProvider = { BrowserPackageResolver.resolveLaunchCandidates(context) },
+            launchCustomTab = { browserPackage, _ ->
+                val colorParams = CustomTabColorSchemeParams.Builder()
+                    .setToolbarColor(Color.parseColor(TOOLBAR_COLOR_HEX))
+                    .build()
+                val customTabsIntent = CustomTabsIntent.Builder()
+                    .setDefaultColorSchemeParams(colorParams)
+                    .setShowTitle(true)
+                    .setUrlBarHidingEnabled(false)
+                    .build()
+                customTabsIntent.intent.setPackage(browserPackage)
+                if (context !is Activity) {
+                    customTabsIntent.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                customTabsIntent.launchUrl(context, uri)
+            },
+            launchBrowserActionView = { browserPackage, _ ->
+                val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    setPackage(browserPackage)
                     if (context !is Activity) {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                 }
-                context.startActivity(fallback)
+                context.startActivity(browserIntent)
+            },
+        )
+    }
+
+    /**
+     * Testable package-locked browser launcher core.
+     * Guarantees every launch attempt targets an explicit real-browser package and never falls back to a bare intent.
+     */
+    internal fun openUrlWithDeps(
+        rawUrl: String,
+        candidatesProvider: () -> List<BrowserTarget>,
+        launchCustomTab: (browserPackage: String, cleanUrl: String) -> Unit,
+        launchBrowserActionView: (browserPackage: String, cleanUrl: String) -> Unit,
+    ): BrowserLaunchResult {
+        val clean = rawUrl.trim()
+        if (!isValidHttpsUrl(clean)) {
+            return BrowserLaunchResult(
+                launched = false,
+                mode = BrowserLaunchMode.NONE,
+                browserPackage = null,
+                errorCode = BrowserLaunchResult.ERROR_INVALID_URL,
+                url = clean,
+            )
+        }
+        val candidates = candidatesProvider()
+        if (candidates.isEmpty()) {
+            return BrowserLaunchResult(
+                launched = false,
+                mode = BrowserLaunchMode.NONE,
+                browserPackage = null,
+                errorCode = BrowserLaunchResult.ERROR_NO_BROWSER_AVAILABLE,
+                url = clean,
+            )
+        }
+        for (target in candidates) {
+            val pkg = target.packageName.trim()
+            if (pkg.isEmpty()) continue
+            val launched = try {
+                if (target.supportsCustomTabs) {
+                    launchCustomTab(pkg, clean)
+                } else {
+                    launchBrowserActionView(pkg, clean)
+                }
                 true
             } catch (_: Exception) {
                 false
             }
+            if (launched) {
+                return BrowserLaunchResult(
+                    launched = true,
+                    mode = if (target.supportsCustomTabs) {
+                        BrowserLaunchMode.CUSTOM_TABS
+                    } else {
+                        BrowserLaunchMode.BROWSER_ACTION_VIEW
+                    },
+                    browserPackage = pkg,
+                    errorCode = null,
+                    url = clean,
+                )
+            }
+        }
+        return BrowserLaunchResult(
+            launched = false,
+            mode = BrowserLaunchMode.NONE,
+            browserPackage = null,
+            errorCode = BrowserLaunchResult.ERROR_NO_BROWSER_AVAILABLE,
+            url = clean,
+        )
+    }
+
+    internal fun isValidHttpsUrl(rawUrl: String): Boolean {
+        val clean = rawUrl.trim()
+        if (!clean.startsWith("https://", ignoreCase = true)) return false
+        return try {
+            val parsed = URI(clean)
+            parsed.scheme.equals("https", ignoreCase = true) && !parsed.host.isNullOrBlank()
+        } catch (_: Exception) {
+            false
         }
     }
 }
@@ -186,15 +440,33 @@ class SoundCloudOAuthManager(
         )
     }
 
-    /** Launches the SoundCloud OAuth authorize page in Chrome Custom Tabs (with system browser fallback). */
-    fun launchAuthorization(context: Context): Boolean {
-        if (!isConfigured()) return false
+    /** Launches the SoundCloud OAuth authorize page in a package-locked real browser / Custom Tabs. */
+    fun launchAuthorization(context: Context): Boolean = launchAuthorizationDetailed(context).launched
+
+    /**
+     * Launches the SoundCloud OAuth authorize page via a package-locked real browser and returns a
+     * structured [BrowserLaunchResult]. Clears any pending PKCE session when launching fails so
+     * subsequent login retries are never blocked.
+     */
+    fun launchAuthorizationDetailed(
+        context: Context,
+        launcher: (Context, String) -> BrowserLaunchResult = CustomTabsLauncher::openUrlDetailed,
+    ): BrowserLaunchResult {
+        if (!isConfigured()) {
+            return BrowserLaunchResult(
+                launched = false,
+                mode = BrowserLaunchMode.NONE,
+                browserPackage = null,
+                errorCode = BrowserLaunchResult.ERROR_NOT_CONFIGURED,
+                url = "",
+            )
+        }
         val authorizeUrl = beginAuthorization()
-        val launched = CustomTabsLauncher.openUrl(context, authorizeUrl)
-        if (!launched) {
+        val result = launcher(context, authorizeUrl)
+        if (!result.launched) {
             clearPendingSession()
         }
-        return launched
+        return if (result.url.isBlank()) result.copy(url = authorizeUrl) else result
     }
 
     /** True when an in-flight OAuth PKCE session exists and has not expired. */
