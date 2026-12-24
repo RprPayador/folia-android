@@ -2,9 +2,11 @@ import type { OnlineProviderId } from '../../types/onlineMusic';
 import {
     getAndroidNativePlugin,
     isCapacitorNativeAndroid,
+    type AndroidExternalUrlLaunchResult,
     type AndroidOfficialAppLaunchResult,
     type AndroidSourceExternalAppsMap,
 } from '../../utils/androidRuntime';
+import { openAndroidExternalBrowserUrl } from '../../utils/system/outsideLink';
 
 // Helpers for Android streaming source external browser login, official companion app detection,
 // and whitelisted verification link / clipboard recognition.
@@ -107,21 +109,27 @@ export const recognizeClipboardAuthText = (rawText: string, providerId: OnlinePr
     return { kind: 'none' };
 };
 
-/** Opens the source's login page in the external Android system browser (or a new browser tab in web preview). */
-export const openExternalSourceLogin = async (providerId: OnlineProviderId): Promise<boolean> => {
+/** Opens the source's login page in a package-locked Android system browser and returns structured launch details. */
+export const openExternalSourceLoginDetailed = async (
+    providerId: OnlineProviderId,
+): Promise<AndroidExternalUrlLaunchResult> => {
     const url = getExternalSourceLoginUrl(providerId);
-    if (!url) return false;
-    const plugin = getAndroidNativePlugin();
-    if (isCapacitorNativeAndroid() && plugin?.openExternalUrl) {
-        await plugin.openExternalUrl({ url });
-        return true;
+    if (!url) {
+        return {
+            launched: false,
+            mode: 'none',
+            browserPackage: null,
+            errorCode: 'invalid_url',
+            url: null,
+        };
     }
-    if (typeof window !== 'undefined' && typeof window.open === 'function') {
-        window.open(url, '_blank', 'noopener,noreferrer');
-        return true;
-    }
-    return false;
+    return await openAndroidExternalBrowserUrl(url);
 };
+
+/** Opens the source's login page in the external Android system browser (or a new browser tab in web preview). */
+export const openExternalSourceLogin = async (providerId: OnlineProviderId): Promise<boolean> => (
+    (await openExternalSourceLoginDetailed(providerId)).launched
+);
 
 /** Queries native Android for installed official companion apps (Bandcamp / SoundCloud). */
 export const queryInstalledOfficialSourceApps = async (): Promise<AndroidSourceExternalAppsMap> => {
