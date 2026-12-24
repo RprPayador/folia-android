@@ -2,7 +2,9 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
+    AlertTriangle,
     ClipboardPaste,
+    Copy,
     ExternalLink,
     Eye,
     EyeOff,
@@ -14,21 +16,33 @@ import {
 } from 'lucide-react';
 import type { LibraryAccountController } from '../../library/core/account/account.contract';
 import type { OnlineProviderId } from '../../types/onlineMusic';
+import type { AndroidSourceWebLoginResult } from '../../utils/androidRuntime';
 import { omni } from '../../services/onlineMusic/omni';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { useDialogA11y } from '../shared/useDialogA11y';
-import { readText } from '../../utils/system/clipboard';
+import { copyText, readText } from '../../utils/system/clipboard';
 import {
     extractSourceVerificationUrl,
     getExternalSourceLoginUrl,
-    openExternalSourceLogin,
+    openExternalSourceLoginDetailed,
     recognizeClipboardAuthText,
     supportsSourceVerificationLink,
 } from './androidSourceAuthHelpers';
 import './android.css';
 
-// Unified Android sign-in dialog: in-app WebView login, external browser open,
-// email verification link / clipboard recognition, and masked manual Cookie fallback without logging secrets.
+// Unified Android sign-in dialog: browser-locked Custom Tabs OAuth for SoundCloud,
+// explicit fallback-only embedded WebView, no-browser recovery, email verification links,
+// and masked manual Cookie fallback without logging secrets.
+
+export interface AndroidWebLoginTriggerOptions {
+    initialUrl?: string;
+    preferEmbeddedWebView?: boolean;
+}
+
+export interface AndroidBrowserRecoveryState {
+    errorCode: string;
+    url: string | null;
+}
 
 interface AndroidCookieLoginDialogProps {
     isOpen: boolean;
@@ -36,8 +50,13 @@ interface AndroidCookieLoginDialogProps {
     account: LibraryAccountController;
     isDaylight: boolean;
     onClose: () => void;
-    onTriggerWebLogin?: (providerId: OnlineProviderId, initialUrl?: string) => Promise<void> | void;
+    onTriggerWebLogin?: (
+        providerId: OnlineProviderId,
+        options?: string | AndroidWebLoginTriggerOptions,
+    ) => Promise<AndroidSourceWebLoginResult | undefined>;
     isWebLoginBusy?: boolean;
+    initialBrowserRecovery?: AndroidBrowserRecoveryState | null;
+    onClearBrowserRecovery?: () => void;
 }
 
 export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> = ({
@@ -48,6 +67,8 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     onClose,
     onTriggerWebLogin,
     isWebLoginBusy = false,
+    initialBrowserRecovery = null,
+    onClearBrowserRecovery,
 }) => {
     const { t } = useTranslation();
     const [cookieInput, setCookieInput] = useState('');
@@ -57,6 +78,8 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     const [hasError, setHasError] = useState(false);
     const [verifyLinkError, setVerifyLinkError] = useState(false);
     const [clipboardFeedback, setClipboardFeedback] = useState<string | null>(null);
+    const [browserRecovery, setBrowserRecovery] = useState<AndroidBrowserRecoveryState | null>(null);
+    const [recoveryCopyFeedback, setRecoveryCopyFeedback] = useState<string | null>(null);
     const mountedRef = useRef(true);
     const panelRef = useRef<HTMLDivElement>(null);
     const titleId = useId();
@@ -84,11 +107,21 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
             setHasError(false);
             setVerifyLinkError(false);
             setClipboardFeedback(null);
+            setBrowserRecovery(null);
+            setRecoveryCopyFeedback(null);
         }
     }, [isOpen, providerId]);
 
+    useEffect(() => {
+        if (isOpen && initialBrowserRecovery) {
+            setBrowserRecovery(initialBrowserRecovery);
+            setRecoveryCopyFeedback(null);
+        }
+    }, [isOpen, initialBrowserRecovery]);
+
     if (!isOpen || typeof document === 'undefined') return null;
 
+    const isSoundCloud = providerId === 'soundcloud';
     const providerLabel = omni.getProviderLabel(providerId);
     const loginForm = omni.getLoginForm(providerId);
     const supportsWebLogin = (() => {
@@ -122,9 +155,19 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         : null;
 
     const handleOpenExternalBrowser = async () => {
+        setBrowserRecovery(null);
+        setRecoveryCopyFeedback(null);
+        onClearBrowserRecovery?.();
         try {
-            const opened = await openExternalSourceLogin(providerId);
-            if (!opened) {
+            const launch = await openExternalSourceLoginDetailed(providerId);
+            if (!launch.launched) {
+                const fallbackUrl = launch.url || getExternalSourceLoginUrl(providerId);
+                if (launch.errorCode === 'no_browser_available' || fallbackUrl) {
+                    setBrowserRecovery({
+                        errorCode: launch.errorCode || 'no_browser_available',
+                        url: fallbackUrl,
+                    });
+                }
                 setStatusMessage({
                     type: 'error',
                     text: t('android.cookieDialog.externalBrowserFailed', { provider: providerLabel }),
@@ -136,6 +179,52 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                 type: 'error',
                 text: t('android.cookieDialog.externalBrowserFailed', { provider: providerLabel }),
             });
+        }
+    };
+
+    const handleTriggerPrimaryWebLogin = async () => {
+        setBrowserRecovery(null);
+        setRecoveryCopyFeedback(null);
+        onClearBrowserRecovery?.();
+        if (!isSoundCloud) {
+            onClose();
+            void onTriggerWebLogin?.(providerId);
+            return;
+        }
+        const result = await onTriggerWebLogin?.(providerId);
+        if (!mountedRef.current) return;
+        if (result && result.status === 'failed' && (result.errorCode === 'no_browser_available' || result.url)) {
+            setBrowserRecovery({
+                errorCode: result.errorCode || 'no_browser_available',
+                url: result.url ?? getExternalSourceLoginUrl(providerId),
+            });
+            return;
+        }
+        if (result?.status === 'authenticated') {
+            onClose();
+        }
+    };
+
+    const handleTriggerEmbeddedWebViewFallback = () => {
+        setBrowserRecovery(null);
+        setRecoveryCopyFeedback(null);
+        onClearBrowserRecovery?.();
+        onClose();
+        void onTriggerWebLogin?.(providerId, { preferEmbeddedWebView: true });
+    };
+
+    const handleCopyRecoveryUrl = async () => {
+        const targetUrl = browserRecovery?.url || getExternalSourceLoginUrl(providerId);
+        if (!targetUrl) return;
+        try {
+            await copyText(targetUrl, { label: `${providerLabel} OAuth URL` });
+            if (mountedRef.current) {
+                setRecoveryCopyFeedback(t('android.cookieDialog.noBrowserCopied'));
+            }
+        } catch {
+            if (mountedRef.current) {
+                setRecoveryCopyFeedback(t('android.cookieDialog.noBrowserCopyFailed'));
+            }
         }
     };
 
@@ -252,21 +341,62 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                             className="android-dialog-section rounded-[14px] border p-3.5"
                         >
                             <p className="android-dialog-subtle text-xs leading-relaxed">
-                                {t('android.cookieDialog.webLoginNote', { provider: providerLabel })}
+                                {isSoundCloud
+                                    ? t('android.cookieDialog.soundcloudOAuthNote', { provider: providerLabel })
+                                    : t('android.cookieDialog.webLoginNote', { provider: providerLabel })}
                             </p>
                             <button
                                 type="button"
                                 disabled={isWebLoginBusy || isSubmitting}
                                 data-testid={`android-dialog-weblogin-btn-${providerId}`}
-                                onClick={() => {
-                                    onClose();
-                                    void onTriggerWebLogin?.(providerId);
-                                }}
+                                onClick={() => { void handleTriggerPrimaryWebLogin(); }}
                                 className="android-touch-target android-dialog-primary-btn mt-3 inline-flex w-full items-center justify-center gap-2 rounded-[14px] px-4 text-sm font-semibold transition-opacity disabled:opacity-40"
                             >
                                 {isWebLoginBusy ? <Loader2 size={16} className="animate-spin" /> : <Globe size={16} />}
-                                <span>{t('android.cookieDialog.webLoginAction', { provider: providerLabel })}</span>
+                                <span>
+                                    {isSoundCloud
+                                        ? t('android.cookieDialog.soundcloudOAuthAction', { provider: providerLabel })
+                                        : t('android.cookieDialog.webLoginAction', { provider: providerLabel })}
+                                </span>
                             </button>
+
+                            {browserRecovery && (
+                                <div
+                                    data-testid="android-dialog-no-browser-recovery"
+                                    className="android-warning-banner mt-3 rounded-xl border p-3 text-xs"
+                                >
+                                    <div className="flex items-start gap-2">
+                                        <AlertTriangle size={15} className="android-warning-text mt-0.5 shrink-0" />
+                                        <div className="min-w-0 flex-1 space-y-1.5">
+                                            <p className="font-semibold">
+                                                {t('android.cookieDialog.noBrowserTitle')}
+                                            </p>
+                                            <p className="text-[11px] leading-relaxed">
+                                                {t('android.cookieDialog.noBrowserDescription', { provider: providerLabel })}
+                                            </p>
+                                            {browserRecovery.url && (
+                                                <button
+                                                    type="button"
+                                                    data-testid="android-dialog-copy-recovery-url-btn"
+                                                    onClick={() => { void handleCopyRecoveryUrl(); }}
+                                                    className="android-dialog-secondary-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors"
+                                                >
+                                                    <Copy size={13} />
+                                                    <span>{t('android.cookieDialog.noBrowserCopyAction')}</span>
+                                                </button>
+                                            )}
+                                            {recoveryCopyFeedback && (
+                                                <p
+                                                    data-testid="android-dialog-copy-recovery-feedback"
+                                                    className="text-[11px] font-medium"
+                                                >
+                                                    {recoveryCopyFeedback}
+                                                </p>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
 
                             {hasExternalBrowserUrl && (
                                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -278,6 +408,31 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                     >
                                         <ExternalLink size={14} />
                                         <span>{t('android.cookieDialog.openExternalBrowser')}</span>
+                                    </button>
+                                </div>
+                            )}
+
+                            {isSoundCloud && (
+                                <div
+                                    data-testid="android-dialog-embedded-webview-fallback"
+                                    className="android-warning-banner mt-3 rounded-xl border p-3"
+                                >
+                                    <div className="android-warning-text flex items-center gap-1.5 text-[11px] font-semibold">
+                                        <AlertTriangle size={13} />
+                                        <span>{t('android.cookieDialog.soundcloudWebViewFallbackBadge')}</span>
+                                    </div>
+                                    <p className="android-dialog-subtle mt-1 text-[11px] leading-relaxed">
+                                        {t('android.cookieDialog.soundcloudWebViewFallbackNote')}
+                                    </p>
+                                    <button
+                                        type="button"
+                                        disabled={isWebLoginBusy || isSubmitting}
+                                        data-testid={`android-dialog-embedded-webview-btn-${providerId}`}
+                                        onClick={handleTriggerEmbeddedWebViewFallback}
+                                        className="android-dialog-secondary-btn mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors disabled:opacity-40"
+                                    >
+                                        <Globe size={14} />
+                                        <span>{t('android.cookieDialog.soundcloudWebViewFallbackAction')}</span>
                                     </button>
                                 </div>
                             )}

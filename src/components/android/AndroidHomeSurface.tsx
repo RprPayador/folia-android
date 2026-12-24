@@ -46,7 +46,11 @@ import {
     type AndroidSourceAuthChangedEvent,
 } from '../../utils/androidRuntime';
 import { AndroidCollectionDetail } from './AndroidCollectionDetail';
-import { AndroidCookieLoginDialog } from './AndroidCookieLoginDialog';
+import {
+    AndroidCookieLoginDialog,
+    type AndroidBrowserRecoveryState,
+    type AndroidWebLoginTriggerOptions,
+} from './AndroidCookieLoginDialog';
 import {
     AndroidFoliaPlaylistsView,
     AndroidLocalLibraryView,
@@ -212,6 +216,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const setUseClassicGrid = useAndroidUiStore(state => state.setUseClassicGrid);
 
     const [webLoginBusyProvider, setWebLoginBusyProvider] = useState<OnlineProviderId | null>(null);
+    const [browserRecoveryState, setBrowserRecoveryState] = useState<AndroidBrowserRecoveryState | null>(null);
 
     // Report player occlusion while Home covers the viewport so hidden visualizers release GPU resources.
     useEffect(() => {
@@ -297,9 +302,18 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         return () => window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
     }, [refreshStreamingFeeds, t]);
 
-    const handleTriggerWebLogin = useCallback(async (targetProviderId: OnlineProviderId, initialUrl?: string) => {
-        if (webLoginBusyProvider) return;
+    const handleTriggerWebLogin = useCallback(async (
+        targetProviderId: OnlineProviderId,
+        options?: string | AndroidWebLoginTriggerOptions,
+    ) => {
+        if (webLoginBusyProvider) return undefined;
+        const resolvedOptions: AndroidWebLoginTriggerOptions = typeof options === 'string'
+            ? { initialUrl: options }
+            : (options ?? {});
+        const initialUrl = resolvedOptions.initialUrl;
+        const preferEmbeddedWebView = Boolean(resolvedOptions.preferEmbeddedWebView);
         setWebLoginBusyProvider(targetProviderId);
+        setBrowserRecoveryState(null);
         try {
             if (!isCapacitorNativeAndroid()) {
                 setStatusMessage({
@@ -307,10 +321,13 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     text: t('android.streaming.webLoginNativeHint', { provider: omni.getProviderLabel(targetProviderId) }),
                 });
                 setCookieDialogOpen(true, targetProviderId);
-                return;
+                return undefined;
             }
-            if (initialUrl) {
-                const result = await createAndroidSourceProxyClient(targetProviderId).openWebLogin(initialUrl);
+            if (initialUrl || preferEmbeddedWebView || targetProviderId === 'soundcloud') {
+                const result = await createAndroidSourceProxyClient(targetProviderId).openWebLogin(
+                    initialUrl,
+                    preferEmbeddedWebView ? { preferEmbeddedWebView: true } : undefined,
+                );
                 if (result.status === 'authenticated' && result.hasCookie) {
                     await omni.readAccount(targetProviderId, 'sign-in');
                     streamingFeeds.refresh();
@@ -318,8 +335,18 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         type: 'success',
                         text: t('android.streaming.webLoginSucceeded', { provider: omni.getProviderLabel(targetProviderId) }),
                     });
+                } else if (result.status === 'failed' && (result.errorCode === 'no_browser_available' || result.url)) {
+                    setBrowserRecoveryState({
+                        errorCode: result.errorCode || 'no_browser_available',
+                        url: result.url ?? null,
+                    });
+                    setCookieDialogOpen(true, targetProviderId);
+                    setStatusMessage({
+                        type: 'error',
+                        text: t('android.cookieDialog.noBrowserTitle'),
+                    });
                 }
-                return;
+                return result;
             }
             const { key } = await omni.startLogin(targetProviderId);
             await omni.openLoginPage(targetProviderId, key);
@@ -332,12 +359,14 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     text: t('android.streaming.webLoginSucceeded', { provider: omni.getProviderLabel(targetProviderId) }),
                 });
             }
+            return undefined;
         } catch (error) {
             console.warn('[AndroidHome] WebView source login failed', { targetProviderId }, error);
             setStatusMessage({
                 type: 'error',
                 text: t('android.streaming.webLoginFailed', { provider: omni.getProviderLabel(targetProviderId) }),
             });
+            return undefined;
         } finally {
             setWebLoginBusyProvider(null);
         }
@@ -1138,9 +1167,14 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                 providerId={cookieTargetProviderId}
                 account={account}
                 isDaylight={isDaylight}
-                onClose={() => setCookieDialogOpen(false)}
+                onClose={() => {
+                    setBrowserRecoveryState(null);
+                    setCookieDialogOpen(false);
+                }}
                 onTriggerWebLogin={handleTriggerWebLogin}
                 isWebLoginBusy={webLoginBusyProvider === cookieTargetProviderId}
+                initialBrowserRecovery={browserRecoveryState}
+                onClearBrowserRecovery={() => setBrowserRecoveryState(null)}
             />
         </div>
     );
