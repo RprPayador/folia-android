@@ -350,9 +350,13 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
                             height: viewport.height,
                         }}
                     >
-                        <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+                        <canvas ref={canvasRef} aria-hidden="true" className="absolute inset-0 h-full w-full" />
                     </motion.div>
                 )}
+
+                {showText && runtime.activeLine && runtime.activeLine.fullText ? (
+                    <p className="sr-only">{runtime.activeLine.fullText}</p>
+                ) : null}
 
                 {isLayoutPending && (
                     // The layout runs while frames keep coming: a picture made of this stage waits for the article.

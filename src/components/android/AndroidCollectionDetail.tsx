@@ -510,6 +510,8 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
             className={`android-detail relative flex h-full min-h-0 flex-col overflow-hidden${isSplitPane ? ' is-split' : ''}`}
             style={{
                 paddingTop: isSplitPane ? undefined : 'var(--folia-safe-top)',
+                paddingLeft: isSplitPane ? undefined : 'var(--folia-safe-left)',
+                paddingRight: isSplitPane ? undefined : 'var(--folia-safe-right)',
                 ...(ambientTint ? { '--android-detail-tint': ambientTint } as React.CSSProperties : null),
             }}
         >

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', async importOriginal => ({
-    ...(await importOriginal<typeof import('react-i18next')>()),
+    ...((await importOriginal()) as Record<string, unknown>),
     useTranslation: () => ({ t: (_key: string, opts?: { defaultValue?: string }) => opts?.defaultValue ?? _key }),
 }));
 

@@ -171,7 +171,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                     initial={{ opacity: 0, y: 28 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 28 }}
-                    className={`search-workspace fixed inset-0 flex flex-col overflow-hidden px-4 py-5 sm:px-8 sm:py-7 ${
+                    className={`search-workspace fixed inset-0 flex flex-col overflow-hidden py-5 pl-[calc(var(--folia-safe-left,0px)+1rem)] pr-[calc(var(--folia-safe-right,0px)+1rem)] sm:py-7 sm:pl-[calc(var(--folia-safe-left,0px)+2rem)] sm:pr-[calc(var(--folia-safe-right,0px)+2rem)] ${
                         hasCollection ? 'z-[5]' : 'z-[140]'
                     }`}
                     style={{

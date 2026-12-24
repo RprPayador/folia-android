@@ -1,5 +1,6 @@
-import React, { useCallback, useLayoutEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { MotionValue, useMotionValueEvent } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import { FoliumProgressButtons, FoliumProgressLayers, useFoliumProgressContext } from '../mods/folium/registries/progress';
 import { getProgressFillStep, getProgressFillStepFraction } from './progressFillStep';
 import { SongNoteMarks } from './song-notes/SongNoteProgress';
@@ -12,6 +13,21 @@ import { useChorusMarkerFraction } from './progressChorusMarker';
 // about this markup is not API.
 // Song notes (src/components/song-notes/) draw here too: a row of dots under the track for the playing song's timed comments
 // (tips go to document.body, the capsule clips). Jotting one down is a capsule slot action (mark-moment), not a button on this bar.
+
+const KEY_SEEK_STEP_SEC = 5;
+const KEY_SEEK_COARSE_STEP_SEC = 15;
+const KEY_SEEK_SETTLE_MS = 150;
+
+const isScrubberSeekKey = (key: string): boolean => (
+    key === 'ArrowLeft'
+    || key === 'ArrowRight'
+    || key === 'ArrowUp'
+    || key === 'ArrowDown'
+    || key === 'PageUp'
+    || key === 'PageDown'
+    || key === 'Home'
+    || key === 'End'
+);
 
 interface ProgressBarProps {
     currentTime: MotionValue<number>;
@@ -39,11 +55,13 @@ interface ProgressBarProps {
      * during touch scrolling; manual seeks (`bypassDrag`) and forced syncs always paint at once.
      */
     minUpdateIntervalMs?: number;
+    /** Accessible name for the range input; defaults to the localized playback progress label. */
+    ariaLabel?: string;
 }
 
 
 const formatTime = (time: number) => {
-    if (isNaN(time)) return "00:00";
+    if (!Number.isFinite(time) || time < 0) return '00:00';
     const minutes = Math.floor(time / 60);
     const seconds = Math.floor(time % 60);
     return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
@@ -64,13 +82,19 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
     variant = 'default',
     chorusMarker = true,
     minUpdateIntervalMs = 0,
+    ariaLabel,
 }) => {
+    const { t } = useTranslation();
+    const resolvedAriaLabel = ariaLabel ?? t('android.actions.seekProgress');
+    const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
     const isLine = variant === 'line';
     const progressRef = useRef<HTMLDivElement>(null);
     const thumbRef = useRef<HTMLDivElement>(null);
     const timeRef = useRef<HTMLSpanElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     const isDraggingRef = useRef(false);
+    const pendingKeySeekRef = useRef<number | null>(null);
+    const keySeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const lastDisplayedSecondRef = useRef<number | null>(null);
     const lastInputSecondRef = useRef<number | null>(null);
     const trackDeviceWidthRef = useRef(0);
@@ -78,12 +102,19 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
     const lastFillPaintAtRef = useRef(0);
     const chorusFraction = useChorusMarkerFraction(duration, chorusMarker);
 
+    const clearKeySeekTimer = useCallback(() => {
+        if (keySeekTimerRef.current !== null) {
+            clearTimeout(keySeekTimerRef.current);
+            keySeekTimerRef.current = null;
+        }
+    }, []);
+
     // Keeps continuous progress on the compositor while coarse values update only when needed.
     const updateUI = useCallback((value: number, force = false, syncInput = true, bypassDrag = false) => {
         if (!bypassDrag && isDraggingRef.current) return;
 
         const safeValue = Number.isFinite(value) ? Math.max(0, value) : 0;
-        const clampedValue = duration > 0 ? Math.min(safeValue, duration) : safeValue;
+        const clampedValue = safeDuration > 0 ? Math.min(safeValue, safeDuration) : safeValue;
         const displayedSecond = Math.floor(clampedValue);
 
         // Nothing is painted without a duration, and that is the fix for the flash at the start of
@@ -96,9 +127,9 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
         // moves the edge about two device pixels a second, so the fill is written only when its edge
         // reaches the next quarter device pixel instead of on every frame.
         const deviceWidth = trackDeviceWidthRef.current;
-        const step = duration > 0 ? getProgressFillStep(clampedValue / duration, deviceWidth) : null;
+        const step = safeDuration > 0 ? getProgressFillStep(clampedValue / safeDuration, deviceWidth) : null;
         const fillMoved = force || step === null || step !== lastFillStepRef.current;
-        if (progressRef.current && duration > 0 && fillMoved) {
+        if (progressRef.current && safeDuration > 0 && fillMoved) {
             const now = minUpdateIntervalMs > 0
                 ? (typeof performance !== 'undefined' ? performance.now() : Date.now())
                 : 0;
@@ -114,7 +145,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
                 lastFillStepRef.current = step;
                 if (minUpdateIntervalMs > 0) lastFillPaintAtRef.current = now;
                 const progress = step === null
-                    ? Math.min(1, clampedValue / duration)
+                    ? Math.min(1, clampedValue / safeDuration)
                     : getProgressFillStepFraction(step, deviceWidth);
                 const hiddenPercent = ((1 - progress) * 100).toFixed(4);
                 progressRef.current.style.clipPath = edgeStyle === 'square'
@@ -133,17 +164,42 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
             lastDisplayedSecondRef.current = displayedSecond;
         }
 
-        if (syncInput && inputRef.current && (force || lastInputSecondRef.current !== displayedSecond)) {
-            inputRef.current.value = clampedValue.toString();
+        if (inputRef.current && (force || lastInputSecondRef.current !== displayedSecond)) {
+            if (syncInput) {
+                inputRef.current.value = clampedValue.toString();
+            }
+            inputRef.current.setAttribute('aria-valuetext', `${formatTime(clampedValue)} / ${formatTime(safeDuration)}`);
             lastInputSecondRef.current = displayedSecond;
         }
-    }, [duration, edgeStyle, minUpdateIntervalMs]);
+    }, [safeDuration, edgeStyle, minUpdateIntervalMs]);
+
+    const flushPendingKeySeek = useCallback(() => {
+        clearKeySeekTimer();
+        const pending = pendingKeySeekRef.current;
+        if (pending === null) return;
+        pendingKeySeekRef.current = null;
+        isDraggingRef.current = false;
+        updateUI(pending, true);
+        onSeek(pending);
+        onSeekEnd?.();
+    }, [clearKeySeekTimer, onSeek, onSeekEnd, updateUI]);
+
+    useEffect(() => {
+        if (!disabled) return;
+        clearKeySeekTimer();
+        pendingKeySeekRef.current = null;
+        isDraggingRef.current = false;
+    }, [clearKeySeekTimer, disabled]);
+
+    useEffect(() => () => {
+        clearKeySeekTimer();
+    }, [clearKeySeekTimer]);
 
     useLayoutEffect(() => {
         updateUI(currentTime.get(), true);
     }, [currentTime, updateUI]);
 
-    useMotionValueEvent(currentTime, "change", (latest: number) => {
+    useMotionValueEvent(currentTime, 'change', (latest: number) => {
         updateUI(latest);
     });
 
@@ -177,13 +233,15 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
         // chromium：pointerdown → input → pointerup
         // iOS Safari：pointerdown → pointerup → input （why?）
         // 这里补偿一次 onSeek 进行适配
-        if (!isDraggingRef.current) {
+        if (!isDraggingRef.current && pendingKeySeekRef.current === null) {
             onSeek(val);
         }
     };
 
     const handleSeekStart = (e: React.PointerEvent<HTMLInputElement>) => {
         if (disabled) return;
+        clearKeySeekTimer();
+        pendingKeySeekRef.current = null;
         isDraggingRef.current = true;
         e.currentTarget.setPointerCapture(e.pointerId);
         onSeekStart?.();
@@ -199,9 +257,59 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
     };
 
     const handleSeekCancel = () => {
+        clearKeySeekTimer();
+        pendingKeySeekRef.current = null;
         isDraggingRef.current = false;
         updateUI(currentTime.get(), true);
         onSeekEnd?.();
+    };
+
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (disabled || !isScrubberSeekKey(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const currentInputVal = Number(e.currentTarget.value);
+        const base = pendingKeySeekRef.current
+            ?? (Number.isFinite(currentInputVal) ? currentInputVal : currentTime.get());
+
+        let rawNext = base;
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+            rawNext = base - KEY_SEEK_STEP_SEC;
+        } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+            rawNext = base + KEY_SEEK_STEP_SEC;
+        } else if (e.key === 'PageDown') {
+            rawNext = base - KEY_SEEK_COARSE_STEP_SEC;
+        } else if (e.key === 'PageUp') {
+            rawNext = base + KEY_SEEK_COARSE_STEP_SEC;
+        } else if (e.key === 'Home') {
+            rawNext = 0;
+        } else if (e.key === 'End') {
+            rawNext = safeDuration;
+        }
+
+        const next = Math.max(0, Math.min(safeDuration, rawNext));
+        if (pendingKeySeekRef.current === null) {
+            isDraggingRef.current = true;
+            onSeekStart?.();
+        }
+        pendingKeySeekRef.current = next;
+        updateUI(next, true, true, true);
+        clearKeySeekTimer();
+        keySeekTimerRef.current = setTimeout(() => {
+            flushPendingKeySeek();
+        }, KEY_SEEK_SETTLE_MS);
+    };
+
+    const handleKeyUp = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (disabled || !isScrubberSeekKey(e.key)) return;
+        flushPendingKeySeek();
+    };
+
+    const handleBlur = () => {
+        if (pendingKeySeekRef.current !== null) {
+            flushPendingKeySeek();
+        }
     };
 
     const foliumCtx = useFoliumProgressContext({
@@ -211,6 +319,8 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
         disabled,
         colors: { fill: primaryColor, track: trackColor, text: secondaryColor },
     });
+
+    const initialValueText = `${formatTime(currentTime.get())} / ${formatTime(safeDuration)}`;
 
     return (
         <div
@@ -236,6 +346,30 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
                 className={`relative flex-1 flex items-center group bg-[var(--folium-progress-track)] ${isLine ? 'h-[3px]' : 'h-1.5'} ${edgeStyle === 'rounded' ? 'rounded-sm md:rounded-full' : ''} ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
                 data-folium-part="progress.track"
             >
+                <input
+                    ref={inputRef}
+                    type="range"
+                    min={0} max={duration || 100}
+                    step={0.1}
+                    disabled={disabled}
+                    defaultValue={0}
+                    aria-label={resolvedAriaLabel}
+                    aria-valuetext={initialValueText}
+                    onPointerDown={handleSeekStart}
+                    onPointerUp={handleSeekEnd}
+                    onPointerCancel={handleSeekCancel}
+                    onKeyDown={handleKeyDown}
+                    onKeyUp={handleKeyUp}
+                    onBlur={handleBlur}
+                    onInput={handleInput}
+                    onChange={() => { }} // React requires this
+                    onClick={(e) => e.stopPropagation()}
+                    className={`peer absolute w-full opacity-0 ${isLine ? 'inset-x-0 -top-1.5 h-[calc(100%+12px)]' : 'inset-0 h-full'} ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                />
+                <div
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute -inset-x-1 -inset-y-1.5 opacity-0 transition-opacity peer-focus-visible:opacity-100 ring-2 ring-[var(--folium-progress-fill)] ${edgeStyle === 'rounded' ? 'rounded-full' : 'rounded-sm'}`}
+                />
                 <div
                     ref={progressRef}
                     className={`absolute top-0 left-0 h-full pointer-events-none bg-[var(--folium-progress-fill)] ${edgeStyle === 'rounded' ? 'rounded-sm md:rounded-full' : ''}`}
@@ -259,7 +393,7 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
                 )}
                 <div
                     ref={thumbRef}
-                    className="absolute inset-0 pointer-events-none"
+                    className="absolute inset-0 pointer-events-none peer-focus-visible:[&_[data-folium-part='progress.thumb']]:opacity-100"
                     style={{ transform: 'translateX(0%)', willChange: 'transform' }}
                 >
                     <div
@@ -267,21 +401,6 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
                         data-folium-part="progress.thumb"
                     />
                 </div>
-                <input
-                    ref={inputRef}
-                    type="range"
-                    min={0} max={duration || 100}
-                    step={0.1}
-                    disabled={disabled}
-                    defaultValue={0}
-                    onPointerDown={handleSeekStart}
-                    onPointerUp={handleSeekEnd}
-                    onPointerCancel={handleSeekCancel}
-                    onInput={handleInput}
-                    onChange={() => { }} // React requires this
-                    onClick={(e) => e.stopPropagation()}
-                    className={`absolute w-full opacity-0 ${isLine ? 'inset-x-0 -top-1.5 h-[calc(100%+12px)]' : 'inset-0 h-full'} ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
-                />
                 <SongNoteMarks duration={duration} onSeek={onSeek} disabled={disabled} />
                 <FoliumProgressLayers ctx={foliumCtx} />
             </div>

@@ -144,22 +144,29 @@ export const PolaroidCardArtists: React.FC<{
                         || canResolveSongCatalogRef(item.rawTrack as UnifiedSong, 'artist', artist)
                     )
                 );
+                if (!canOpenArtist || artistTargetId === undefined) {
+                    return (
+                        <span
+                            key={`${artist.id}-${idx}-${artist.name}`}
+                            className="text-current font-semibold"
+                        >
+                            {artist.name}{idx < artists.length - 1 ? ',' : ''}
+                        </span>
+                    );
+                }
                 return (
-                    <span
-                        key={`${artist.id ?? 'artist'}-${idx}-${artist.name}`}
+                    <button
+                        key={`${artist.id}-${idx}-${artist.name}`}
+                        type="button"
                         onClick={(e) => {
                             e.stopPropagation();
-                            if (canOpenArtist && artistTargetId !== undefined) {
-                                onBeforeNestedNavigate?.();
-                                onSelectArtist(artistTargetId, artist, item.rawTrack);
-                            }
+                            onBeforeNestedNavigate?.();
+                            onSelectArtist(artistTargetId, artist, item.rawTrack);
                         }}
-                        className={canOpenArtist
-                            ? 'hover:underline hover:opacity-100 cursor-pointer text-current font-semibold'
-                            : 'text-current font-semibold'}
+                        className="relative z-10 inline border-0 bg-transparent p-0 text-left font-inherit text-inherit hover:underline hover:opacity-100 cursor-pointer text-current font-semibold focus-visible:outline-none focus-visible:underline"
                     >
                         {artist.name}{idx < artists.length - 1 ? ',' : ''}
-                    </span>
+                    </button>
                 );
             })}
         </span>
@@ -240,7 +247,7 @@ export const PolaroidCardQuickActions: React.FC<{
         ...(onSaveToPlaylist ? [{ id: 'save-to-playlist', label: t('playlist.saveToPlaylist'), icon: Star, run: onSaveToPlaylist }] : []),
     ];
     return (
-        <div className={`absolute right-2 top-2 z-20 flex gap-1.5 opacity-0 pointer-events-none transition-opacity duration-150 group-hover/card:opacity-100 group-hover/card:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto${isFocused ? ' [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto' : ''}`}>
+        <div className={`absolute right-2 top-2 z-20 flex gap-1.5 opacity-0 pointer-events-none transition-opacity duration-150 group-hover/card:opacity-100 group-hover/card:pointer-events-auto group-focus-within/card:opacity-100 group-focus-within/card:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto${isFocused ? ' [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto' : ''}`}>
             {buttons.map(({ id, label, icon: Icon, run }) => (
                 <button
                     key={id}

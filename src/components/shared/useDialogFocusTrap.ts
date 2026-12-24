@@ -79,8 +79,7 @@ export const useDialogFocusTrap = ({
                 return;
             }
             const active = document.activeElement;
-            const currentPanel = containerRef.current;
-            if (opener?.isConnected && (!active || active === document.body || currentPanel?.contains(active))) {
+            if (opener?.isConnected && (!active || active === document.body || panel?.contains(active))) {
                 opener.focus({ preventScroll: true });
             }
         };

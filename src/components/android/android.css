@@ -157,6 +157,11 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
     transform: translate(50%, -50%);
 }
 
+.android-scrubber-input:focus-visible ~ .android-scrubber-track {
+    outline: 2px solid color-mix(in srgb, #fff 92%, transparent);
+    outline-offset: 4px;
+}
+
 /* Keep desktop floating controls & right panel handle strictly inert on Android player screens. */
 html[data-android-player-hud='active'] [data-testid='unified-panel-handle'],
 html[data-android-player-hud='active'] [data-testid='floating-player-controls'] {

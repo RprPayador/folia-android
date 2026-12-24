@@ -275,7 +275,7 @@ export const CappellaMessageRow = React.forwardRef<HTMLDivElement, CappellaMessa
                             >
                                 <img
                                     src={message.emoImageUrl}
-                                    alt="emo"
+                                    alt=""
                                     className="rounded-2xl"
                                     style={{
                                         width: '100%',

@@ -409,16 +409,18 @@ export const ConsoleLogPanel: React.FC<ConsoleLogPanelProps> = ({
                 // which no amount of scrollTop bookkeeping manages reliably.
                 <div className={`mt-2 flex ${listMaxHeightClass} select-none flex-col-reverse overflow-y-auto overscroll-contain px-1 pb-2`}>
                     {visible.slice().reverse().map(entry => (
-                        <div
+                        <button
                             key={entry.id}
+                            type="button"
+                            aria-pressed={selected.has(entry.id)}
                             onClick={event => handleRowClick(entry, event)}
-                            className={`flex cursor-pointer gap-2 rounded px-2 py-[3px] text-[10px] leading-4 ${levelClass(entry.level)} ${selected.has(entry.id) ? selectedClass : ''}`}
+                            className={`flex w-full cursor-pointer gap-2 rounded border-0 bg-transparent px-2 py-[3px] text-left text-[10px] leading-4 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current/60 ${levelClass(entry.level)} ${selected.has(entry.id) ? selectedClass : ''}`}
                         >
                             <span className="shrink-0 tabular-nums opacity-50">
                                 {new Date(entry.at).toLocaleTimeString()}
                             </span>
                             <span className="whitespace-pre-wrap break-all">{entry.text}</span>
-                        </div>
+                        </button>
                     ))}
                 </div>
             )}

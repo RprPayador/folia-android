@@ -211,10 +211,16 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
             // What hasOpenSheet (utils/keyboardTargets) looks for.
             data-folia-sheet={isPresent ? 'true' : undefined}
             inert={!isPresent}
-            className={`fixed inset-0 z-[200] flex justify-center p-4 ${restHeight ? 'items-start' : 'items-center'}`}
-            style={restHeight
-                ? { ...overlayTokens(isDaylight, theme), paddingTop: `max(16px, calc(50vh - ${restHeight / 2}px))` }
-                : overlayTokens(isDaylight, theme)}
+            className={`fixed inset-0 z-[200] flex justify-center ${restHeight ? 'items-start' : 'items-center'}`}
+            style={{
+                ...overlayTokens(isDaylight, theme),
+                paddingTop: restHeight
+                    ? `max(calc(var(--folia-safe-top, 0px) + 16px), calc(50vh - ${restHeight / 2}px))`
+                    : 'calc(var(--folia-safe-top, 0px) + 16px)',
+                paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
+                paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 16px)',
+                paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
+            }}
             onMouseDown={(event) => {
                 isMouseDownOnOverlayRef.current = event.target === event.currentTarget;
             }}

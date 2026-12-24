@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LyricData, Theme } from '../../types';
 import { useDialogA11y } from '../shared/useDialogA11y';
+import { IconButton } from '../shared/IconButton';
 
 interface LyricsTimelineModalProps {
     isOpen: boolean;
@@ -226,14 +227,13 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
                         {/* Header */}
                         <div className="flex justify-between items-center mb-8 flex-shrink-0">
                             <h2 id={titleId} className={`text-2xl font-bold ${headerText}`}>{t('timeline.title')}</h2>
-                            <button
-                                type="button"
-                                onClick={onClose}
+                            <IconButton
                                 aria-label={t('ui.close')}
+                                onClick={onClose}
                                 className={`p-2 ${closeBtnHover} rounded-full transition-colors`}
                             >
-                                <X size={24} className={closeIconColor} />
-                            </button>
+                                <X size={24} className={closeIconColor} aria-hidden="true" />
+                            </IconButton>
                         </div>
 
                         {/* Scrollable Timeline Container */}
@@ -278,8 +278,11 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
                                                             transition={{ duration: 0.3 }}
                                                             className="max-w-[90%]"
                                                         >
-                                                            <div
-                                                                className={`inline-block ${itemBg} backdrop-blur-xl border ${itemBorder} rounded-lg p-6 ${disabledCursorClass} ${disabledItemClass} ${disabled ? '' : itemHoverBg} transition-all`}
+                                                            <button
+                                                                type="button"
+                                                                disabled={disabled}
+                                                                aria-current={isActive ? 'true' : undefined}
+                                                                className={`inline-block text-right ${itemBg} backdrop-blur-xl border ${itemBorder} rounded-lg p-6 ${disabledCursorClass} ${disabledItemClass} ${disabled ? '' : itemHoverBg} transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/60`}
                                                                 onClick={() => {
                                                                     handleSeek(dot.startTime);
                                                                 }}
@@ -296,7 +299,7 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
                                                                         </p>
                                                                     )}
                                                                 </div>
-                                                            </div>
+                                                            </button>
                                                         </motion.div>
                                                     )}
                                                 </div>
@@ -304,6 +307,7 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
                                                 {/* Center Dot - left aligned on mobile */}
                                                 <div className="flex-shrink-0 z-10 max-md:absolute max-md:left-0">
                                                     <motion.div
+                                                        aria-hidden="true"
                                                         animate={{
                                                             scale: isActive ? 1.5 : 1,
                                                             backgroundColor: isActive ? accentColor : secondaryColor,
@@ -331,8 +335,11 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
                                                             transition={{ duration: 0.3 }}
                                                             className="max-w-[90%]"
                                                         >
-                                                            <div
-                                                                className={`inline-block ${itemBg} backdrop-blur-xl border ${itemBorder} rounded-lg p-6 ${disabledCursorClass} ${disabledItemClass} ${disabled ? '' : itemHoverBg} transition-all`}
+                                                            <button
+                                                                type="button"
+                                                                disabled={disabled}
+                                                                aria-current={isActive ? 'true' : undefined}
+                                                                className={`inline-block text-left ${itemBg} backdrop-blur-xl border ${itemBorder} rounded-lg p-6 ${disabledCursorClass} ${disabledItemClass} ${disabled ? '' : itemHoverBg} transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/60`}
                                                                 onClick={() => {
                                                                     handleSeek(dot.startTime);
                                                                 }}
@@ -349,7 +356,7 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
                                                                         </p>
                                                                     )}
                                                                 </div>
-                                                            </div>
+                                                            </button>
                                                         </motion.div>
                                                     )}
                                                 </div>
@@ -363,8 +370,11 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
                                                     transition={{ duration: 0.3 }}
                                                     className="hidden max-md:block absolute left-6 right-0"
                                                 >
-                                                    <div
-                                                        className={`${itemBg} backdrop-blur-xl border ${itemBorder} rounded-lg p-4 ${disabledCursorClass} ${disabledItemClass} ${disabled ? '' : itemHoverBg} transition-all`}
+                                                    <button
+                                                        type="button"
+                                                        disabled={disabled}
+                                                        aria-current={isActive ? 'true' : undefined}
+                                                        className={`w-full text-left ${itemBg} backdrop-blur-xl border ${itemBorder} rounded-lg p-4 ${disabledCursorClass} ${disabledItemClass} ${disabled ? '' : itemHoverBg} transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/60`}
                                                         onClick={() => {
                                                             handleSeek(dot.startTime);
                                                         }}
@@ -381,7 +391,7 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
                                                                 </p>
                                                             )}
                                                         </div>
-                                                    </div>
+                                                    </button>
                                                 </motion.div>
                                             </div>
                                         );

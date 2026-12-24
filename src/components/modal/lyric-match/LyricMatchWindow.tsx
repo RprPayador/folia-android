@@ -75,7 +75,6 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
     onSave,
     noMatch,
     footerActions,
-    overAllLayers,
     keepsHotkeys,
     closesOnBackdropClick,
     children,
@@ -112,7 +111,6 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
 
     const resultKeyOf = (result: SongResult) => `${source}-${result.amllDbPlatform ?? 'base'}-${result.id}`;
     const selectedKey = selectedResult ? resultKeyOf(selectedResult) : null;
-    void overAllLayers;
 
     const subtitleContent = (songLine !== undefined || fileName !== undefined) ? (
         <span className="flex flex-col gap-0.5">
@@ -214,13 +212,13 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                 className="flex gap-3"
                             >
                                 <div className={`focus-ring-within flex-1 flex items-center gap-3 rounded-2xl border px-4 py-3 ${inputBg}`}>
-                                    <Search size={18} className={`opacity-40 ${textSecondary}`} />
+                                    <Search size={18} className={`opacity-40 ${textSecondary}`} aria-hidden="true" />
                                     <input
                                         type="text"
+                                        aria-label={t('localMusic.searchForSong')}
                                         value={query}
                                         onChange={(e) => search.setQuery(e.target.value)}
                                         placeholder={t('localMusic.searchForSong')}
-                                        aria-label={t('localMusic.searchForSong')}
                                         className={`flex-1 bg-transparent text-sm ${textPrimary}`}
                                         autoFocus
                                     />
@@ -255,10 +253,12 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                         const resultAlbum = getMatchResultAlbumName(result);
                                         const matchDetails = calculateMatchScoreDetails(songInfo, result);
                                         return (
-                                            <div
+                                            <button
                                                 key={resultKey}
+                                                type="button"
+                                                aria-pressed={selectedKey === resultKey}
                                                 onClick={() => search.setSelectedResult(result)}
-                                                className={`flex items-center gap-3 p-3 rounded-lg cursor-pointer transition-all border ${selectedKey === resultKey
+                                                className={`w-full text-left flex items-center gap-3 p-3 rounded-lg cursor-pointer transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 ${selectedKey === resultKey
                                                     ? resultItemSelected
                                                     : resultItemBg
                                                     }`}
@@ -267,7 +267,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                                     {resultCoverUrl ? (
                                                         <img
                                                             src={getSizedCoverUrl(resultCoverUrl, 512)}
-                                                            alt={result.name}
+                                                            alt=""
                                                             className="w-full h-full object-cover"
                                                         />
                                                     ) : (
@@ -289,9 +289,9 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                                     </div>
                                                 </div>
                                                 {selectedKey === resultKey && (
-                                                    <Check size={16} className="text-blue-400 flex-shrink-0" />
+                                                    <Check size={16} className="text-blue-400 flex-shrink-0" aria-hidden="true" />
                                                 )}
-                                            </div>
+                                            </button>
                                         );
                                     })}
                                 </div>
@@ -308,7 +308,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                 {preview.coverUrl ? (
                                     <img
                                         src={getSizedCoverUrl(preview.coverUrl, 512)}
-                                        alt="Cover"
+                                        alt=""
                                         className="w-full h-full object-cover"
                                     />
                                 ) : (

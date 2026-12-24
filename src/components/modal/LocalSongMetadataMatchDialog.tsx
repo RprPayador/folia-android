@@ -193,8 +193,9 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
                     </div>
                     <form onSubmit={event => { event.preventDefault(); void search(); }} className="flex gap-2">
                         <label className="focus-ring-within flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-current/10 px-3">
-                            <Search size={15} className="opacity-45" />
-                            <input value={query} onChange={event => setQuery(event.target.value)} aria-label={t('localMusic.search')} className="min-w-0 flex-1 bg-transparent py-3 text-sm" />
+                            <span className="sr-only">{t('localMusic.searchMetadataLabel')}</span>
+                            <Search size={15} className="opacity-45" aria-hidden="true" />
+                            <input value={query} onChange={event => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent py-3 text-sm" />
                         </label>
                         <button type="submit" disabled={searching || !query.trim()} className="rounded-xl bg-blue-500 px-4 text-sm font-bold text-white disabled:opacity-40">
                             {searching ? <Loader2 size={16} className="animate-spin" /> : t('localMusic.search')}

@@ -21,6 +21,7 @@ import { answerLocateRequest, locatePlayingSongOnPage } from '../../../../compon
 import { resolveLocateStep } from '../../../../components/app/playing-song-locator/resolveLocateStep';
 import { useFoliaHexViewport } from '../shared/useFoliaHexViewport';
 import { PolaroidCard, fullBleedScrim, type GridItem } from '../shared/PolaroidCard';
+import { IconButton } from '../../../../components/shared/IconButton';
 import type { GridPlaybackMark } from '../shared/useGridStayPlayback';
 import { squareGridCardBox } from '../shared/gridCardLayout';
 import {
@@ -1663,7 +1664,8 @@ export const GridView: React.FC<GridViewProps> = ({
             <ActiveGridMarker />
 
             {/* Back Button */}
-            <button
+            <IconButton
+                aria-label={t('ui.back')}
                 // 返回按钮表示看完了（onDone）：宿主清掉浏览会话、让每套 suite 忘掉布局记录（网格的 sessionStorage
                 // 记录经 entry 的 layout.forget），再返回。Escape 与浏览器后退保留（onBack）。P4.5 起不在这里清。
                 onClick={onDone}
@@ -1673,8 +1675,8 @@ export const GridView: React.FC<GridViewProps> = ({
                     backdropFilter: 'blur(8px)',
                 }}
             >
-                <ChevronLeft size={20} />
-            </button>
+                <ChevronLeft size={20} aria-hidden="true" />
+            </IconButton>
 
             {(progressiveLoading.backgroundLoading || backgroundLoadError) && (
                 <button
@@ -1698,12 +1700,12 @@ export const GridView: React.FC<GridViewProps> = ({
             )}
 
             {/* Center Clickable Area */}
-            <div
-                onClick={() => {
-                    if (!hasCutInPanel) return;
-                    setShowCutInPanel(!showCutInPanel);
-                }}
-                className={`group/grid-title absolute left-1/2 top-5 -translate-x-1/2 z-[70] text-center flex flex-col items-center select-none transition-all px-5 py-2 rounded-2xl backdrop-blur-md ${hasCutInPanel ? 'cursor-pointer hover:scale-[1.01] active:scale-98' : ''}`}
+            <button
+                type="button"
+                disabled={!hasCutInPanel}
+                aria-expanded={hasCutInPanel ? showCutInPanel : undefined}
+                onClick={() => hasCutInPanel && setShowCutInPanel(!showCutInPanel)}
+                className={`group/grid-title absolute left-1/2 top-5 -translate-x-1/2 z-[70] text-center flex flex-col items-center select-none transition-all px-5 py-2 rounded-2xl backdrop-blur-md border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/60 ${hasCutInPanel ? 'cursor-pointer hover:scale-[1.01] active:scale-98' : 'disabled:cursor-default'}`}
                 style={{
                     backgroundColor: 'color-mix(in srgb, var(--bg-color) 20%, transparent)',
                     color: 'var(--text-primary)',
@@ -1718,7 +1720,7 @@ export const GridView: React.FC<GridViewProps> = ({
                         {infoCollection?.description || subtitle}
                     </p>
                 )}
-            </div>
+            </button>
 
             {/* Honeycomb Drag/Viewport Canvas Area */}
             <div
@@ -1938,7 +1940,11 @@ export const GridView: React.FC<GridViewProps> = ({
                                     {infoCollection?.creator && (
                                         <div className="flex items-center gap-2 mt-2 text-xs opacity-60">
                                             <div className="w-5 h-5 rounded-full overflow-hidden">
-                                                <img src={toHttps(infoCollection.creator.avatarUrl)} alt="avatar" className="w-full h-full object-cover" />
+                                                <img
+                                                    src={toHttps((infoCollection as { creator?: { avatarUrl?: string } }).creator?.avatarUrl)}
+                                                    alt=""
+                                                    className="w-full h-full object-cover"
+                                                />
                                             </div>
                                             <span className="font-semibold">{infoCollection.creator.nickname}</span>
                                         </div>

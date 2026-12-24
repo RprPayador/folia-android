@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Copy, Maximize, Minimize, Minus, Radio, Square, X } from 'lucide-react';
 import { usePlayerChromeSettingsStore } from '../stores/usePlayerChromeSettingsStore';
 import { useNativeTrafficLights } from '../hooks/useNativeTrafficLights';
+import { IconButton } from './shared/IconButton';
 
 export default function WindowControls({
     side = 'right',
@@ -106,13 +107,15 @@ export default function WindowControls({
         </button>
     );
     const minimizeControl = (
-        <button
+        <IconButton
+            aria-label={t('ui.minimizeWindow')}
+            mirrorTitle
             className={btnClass}
             tabIndex={standardControlsVisible ? 0 : -1}
             onClick={() => electron.minimizeWindow()}
         >
-            <Minus size={16} />
-        </button>
+            <Minus size={16} aria-hidden="true" />
+        </IconButton>
     );
     const maximizeControl = (
         <button
@@ -139,13 +142,15 @@ export default function WindowControls({
         </button>
     );
     const closeControl = (
-        <button
+        <IconButton
+            aria-label={t('ui.close')}
+            mirrorTitle
             className={closeBtnClass}
             tabIndex={standardControlsVisible ? 0 : -1}
             onClick={() => electron.closeWindow()}
         >
-            <X size={16} />
-        </button>
+            <X size={16} aria-hidden="true" />
+        </IconButton>
     );
 
     return (
