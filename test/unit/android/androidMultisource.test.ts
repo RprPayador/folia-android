@@ -31,6 +31,7 @@ import {
     isWhitelistedVerificationUrl,
     launchOfficialSourceApp,
     openExternalSourceLogin,
+    openExternalSourceLoginDetailed,
     queryInstalledOfficialSourceApps,
     recognizeClipboardAuthText,
 } from '../../../src/components/android/androidSourceAuthHelpers';
@@ -512,6 +513,45 @@ describe('createAndroidSourceProxyClient', () => {
             initialUrl: verifyUrl,
         });
     });
+
+    it('supports SoundCloud browser-locked OAuth default mode, explicit WebView fallback, and no_browser_available recovery payload', async () => {
+        const openSourceWebLogin = vi.fn()
+            .mockResolvedValueOnce({
+                sourceId: 'soundcloud',
+                status: 'failed' as const,
+                hasCookie: false,
+                updatedAt: null,
+                errorCode: 'no_browser_available',
+                browserPackage: null,
+                url: 'https://secure.soundcloud.com/authorize?client_id=test&state=xyz',
+            })
+            .mockResolvedValueOnce({
+                sourceId: 'soundcloud',
+                status: 'authenticated' as const,
+                hasCookie: true,
+                updatedAt: 1730000004000,
+            });
+        (window as unknown as { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: { FoliaAndroid: { openSourceWebLogin } },
+        };
+
+        const client = createAndroidSourceProxyClient('soundcloud');
+        const oauthAttempt = await client.openWebLogin();
+        expect(openSourceWebLogin).toHaveBeenNthCalledWith(1, { sourceId: 'soundcloud' });
+        expect(oauthAttempt.status).toBe('failed');
+        expect(oauthAttempt.errorCode).toBe('no_browser_available');
+        expect(oauthAttempt.browserPackage).toBeNull();
+        expect(oauthAttempt.url).toBe('https://secure.soundcloud.com/authorize?client_id=test&state=xyz');
+
+        const webViewFallback = await client.openWebLogin(undefined, { preferEmbeddedWebView: true });
+        expect(openSourceWebLogin).toHaveBeenNthCalledWith(2, {
+            sourceId: 'soundcloud',
+            preferEmbeddedWebView: true,
+        });
+        expect(webViewFallback.status).toBe('authenticated');
+    });
 });
 
 describe('Android external browser login, verification link recognition, and CORS cover proxy', () => {
@@ -605,6 +645,34 @@ describe('Android external browser login, verification link recognition, and COR
         const launched = await launchOfficialSourceApp('bandcamp');
         expect(launched.launched).toBe(true);
         expect(openOfficialSourceApp).toHaveBeenCalledWith({ sourceId: 'bandcamp' });
+    });
+
+    it('surfaces structured no_browser_available result from openExternalSourceLoginDetailed without silent fallback', async () => {
+        const openExternalUrl = vi.fn(async () => ({
+            launched: false,
+            mode: 'none' as const,
+            browserPackage: null,
+            errorCode: 'no_browser_available',
+            url: 'https://soundcloud.com/signin',
+        }));
+        (globalThis as unknown as { window?: Record<string, unknown> }).window = {
+            Capacitor: {
+                isNativePlatform: () => true,
+                getPlatform: () => 'android',
+                Plugins: { FoliaAndroid: { openExternalUrl } },
+            },
+        };
+
+        const result = await openExternalSourceLoginDetailed('soundcloud');
+        expect(openExternalUrl).toHaveBeenCalledWith({ url: 'https://soundcloud.com/signin' });
+        expect(result).toEqual({
+            launched: false,
+            mode: 'none',
+            browserPackage: null,
+            errorCode: 'no_browser_available',
+            url: 'https://soundcloud.com/signin',
+        });
+        expect(await openExternalSourceLogin('soundcloud')).toBe(false);
     });
 
     it('rewrites Bandcamp and SoundCloud cover URLs through /api/lyric-proxy for CORS color extraction', () => {
