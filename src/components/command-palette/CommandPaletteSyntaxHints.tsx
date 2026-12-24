@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Theme } from '../../types';
+import type { ComboboxListboxAriaProps, ComboboxOptionAriaProps } from '../shared/useComboboxAria';
 import type { SyntaxSuggestion } from './syntax/suggest';
 
 // src/components/command-palette/CommandPaletteSyntaxHints.tsx
@@ -18,6 +19,8 @@ type CommandPaletteSyntaxHintsProps = {
     isDaylight: boolean;
     theme: Theme;
     t: (key: string, options?: { defaultValue?: string }) => string;
+    listboxProps?: ComboboxListboxAriaProps;
+    getOptionProps?: (index: number) => ComboboxOptionAriaProps;
 };
 
 const CommandPaletteSyntaxHints: React.FC<CommandPaletteSyntaxHintsProps> = ({
@@ -28,23 +31,28 @@ const CommandPaletteSyntaxHints: React.FC<CommandPaletteSyntaxHintsProps> = ({
     isDaylight,
     theme,
     t,
+    listboxProps,
+    getOptionProps,
 }) => {
     if (suggestions.length === 0) {
         return null;
     }
 
+    const hintLabel = t('commandPalette.syntax.hint', { defaultValue: 'Options' });
+
     return (
         <div className="mb-2 shrink-0" data-testid="command-palette-syntax-hints">
             <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide opacity-40">
-                {t('commandPalette.syntax.hint', { defaultValue: 'Options' })}
+                {hintLabel}
             </div>
-            <div className="grid gap-0.5">
+            <div className="grid gap-0.5" {...listboxProps} aria-label={listboxProps ? hintLabel : undefined}>
                 {suggestions.map((suggestion, index) => {
                     const isActive = index === activeIndex;
                     return (
                         <button
                             key={suggestion.id}
                             type="button"
+                            {...getOptionProps?.(index)}
                             data-syntax-flag={suggestion.flag}
                             data-syntax-active={isActive ? 'true' : undefined}
                             onClick={() => onAccept(suggestion)}

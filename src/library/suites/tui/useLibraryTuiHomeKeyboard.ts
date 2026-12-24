@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { hasBlockingWindow } from '../../../utils/keyboardTargets';
+import { hasBlockingWindow, shouldYieldTabToSkipLink } from '../../../utils/keyboardTargets';
 
 // src/library/suites/tui/useLibraryTuiHomeKeyboard.ts
 // TUI 首页的按键。与集合视图同一套守卫（useLibraryTuiKeyboard）：只用不可打印键——可打印键归命令面板
@@ -43,6 +43,7 @@ export const useLibraryTuiHomePageKeys = (handlers: LibraryTuiHomePageKeys) => {
             const current = latest.current;
             if (!claimsKey(event) || current.isPromptOpen) return;
             if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                if (shouldYieldTabToSkipLink(event)) return;
                 event.preventDefault();
                 current.onCycleSection(event.shiftKey ? -1 : 1);
             } else if (event.key === 'F6') {

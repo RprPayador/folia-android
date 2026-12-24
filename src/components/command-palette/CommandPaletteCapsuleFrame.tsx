@@ -22,6 +22,8 @@ type CommandPaletteCapsuleFrameProps = {
     /** The palette's panel, input row last so it lands where the bar was. */
     panel: React.ReactNode;
     onOpened: () => void;
+    dialogLabel: string;
+    dialogRef: React.RefObject<HTMLDivElement | null>;
 };
 
 const MORPH_EASE = [0.22, 1, 0.36, 1] as const;
@@ -58,6 +60,8 @@ const CommandPaletteCapsuleFrame: React.FC<CommandPaletteCapsuleFrameProps> = ({
     pinnedRow,
     panel,
     onOpened,
+    dialogLabel,
+    dialogRef,
 }) => (
     <AnimatePresence custom={capsuleClipPath(exitFrame)}>
         {isOpen && (
@@ -73,7 +77,16 @@ const CommandPaletteCapsuleFrame: React.FC<CommandPaletteCapsuleFrameProps> = ({
                 exit={{ opacity: 0, transition: { duration: 0.3, ease: [0.7, 0, 1, 1] } }}
                 onMouseDown={onClose}
             >
-                <div className="w-full max-w-2xl" onMouseDown={(event) => event.stopPropagation()}>
+                <div
+                    ref={dialogRef}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={dialogLabel}
+                    tabIndex={-1}
+                    style={{ outline: 'none' }}
+                    className="w-full max-w-2xl"
+                    onMouseDown={(event) => event.stopPropagation()}
+                >
                     <motion.div
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}

@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { PlaybackEntryViewOptions } from './PlaybackEntryViewOptions';
@@ -13,6 +13,7 @@ import { OVERLAY_CALM_TRANSITION, OVERLAY_TRANSITION } from '../../shared/overla
 import { openSettings } from '../../../stores/useSettingsModalStore';
 import { settingsAnchorSubview } from '../../../utils/settingsAnchorModel';
 import type { Theme } from '../../../types';
+import { useDialogA11y } from '../../shared/useDialogA11y';
 
 // src/components/modal/playback-entry-view/PlaybackEntryViewPrompt.tsx
 // Asks once, after the release notes are dismissed, how the library should look and which view
@@ -63,6 +64,7 @@ export const PlaybackEntryViewPrompt: React.FC<{ theme?: Theme | null }> = ({ th
         <AnimatePresence>
             {isOpen && (
                 <motion.div
+                    data-folia-keyboard-window="true"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
@@ -84,6 +86,13 @@ const PromptPanel: React.FC<{ theme?: Theme | null; pages: readonly PromptPage[]
     const setPlaybackEntryView = usePlaybackEntryViewStore(state => state.setPlaybackEntryView);
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
     const calm = useMotionSettingsStore(state => resolveReducedMotion(state, 'uiMicroMotion'));
+    const panelRef = useRef<HTMLDivElement>(null);
+
+    useDialogA11y({
+        isOpen: true,
+        panelRef,
+        onClose,
+    });
 
     // Fixed for one opening (the store sets them when it opens).
     const [pageIndex, setPageIndex] = useState(0);
@@ -111,6 +120,9 @@ const PromptPanel: React.FC<{ theme?: Theme | null; pages: readonly PromptPage[]
 
     return (
         <motion.div
+            ref={panelRef}
+            tabIndex={-1}
+            style={{ outline: 'none' }}
             initial={{ scale: 0.95, opacity: 0, y: 20 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.95, opacity: 0, y: 10 }}

@@ -1,14 +1,14 @@
-import React, { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
+import React, { createContext, useContext, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Theme } from '../../types';
-import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
 import { SettingsKitThemeContext, settingsTokens, useSettingsKitTheme } from '../modal/settings/kit/kitTheme';
 import { KIT_EASE, KIT_MOTION, kitMotionTokens, kitTransition, useKitReducedMotion } from '../modal/settings/kit/motion';
 import { Tooltip } from '../modal/settings/kit';
-import { escapeCloses, tabTarget } from './sheetKeys';
+import { useDialogA11y } from './useDialogA11y';
+export { tabStops } from './useDialogFocusTrap';
 
 // src/components/shared/Sheet.tsx
 // The frame of every dialog: a title and the close button at the top, the content in the middle,
@@ -48,27 +48,12 @@ const BODY_CLASS = {
     panes: 'flex overflow-hidden',
 } as const;
 
-/** What Tab can stop at. */
-const TAB_STOP_SELECTOR = 'a[href], button, input, select, textarea, [tabindex]';
-
-export const tabStops = (panel: HTMLElement): HTMLElement[] => (
-    Array.from(panel.querySelectorAll<HTMLElement>(TAB_STOP_SELECTOR)).filter(node => (
-        node.tabIndex >= 0
-        && !node.hasAttribute('disabled')
-        && !node.closest('[inert]')
-        && node.getClientRects().length > 0
-    ))
-);
-
 /**
  * Where sheets are drawn: an element the app shell offers, inside its colour variables and over its
  * pages and windows. Null while the shell has not drawn that element yet. Without a shell (a page
  * that is not the app), the document body.
  */
 export const SheetLayerContext = createContext<HTMLElement | null | undefined>(undefined);
-
-/** The open sheets, the topmost last. The keyboard belongs to the topmost one. */
-const openSheets: symbol[] = [];
 
 /**
  * The variables of the sheet's panel: the settings kit's, and what the kit does not hold: the colour
@@ -142,6 +127,10 @@ type SheetProps = {
     from?: { x: number; y: number } | null;
     /** The lesson marker of the sheet, for Ponder: on the whole panel, its column and title row too. */
     ponderId?: string;
+    /** Whether clicking the backdrop closes the sheet. Defaults to true. */
+    closesOnBackdropClick?: boolean;
+    /** When true, omits data-folia-keyboard-window so global playback hotkeys stay active. */
+    keepsHotkeys?: boolean;
 };
 
 type SheetFrameProps = Omit<SheetProps, 'isOpen'>;
@@ -181,6 +170,8 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
     leave,
     from,
     ponderId,
+    closesOnBackdropClick = true,
+    keepsHotkeys = false,
 }) => {
     const { t } = useTranslation();
     const kitTheme = useSettingsKitTheme();
@@ -193,89 +184,18 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
     const titleId = useId();
     const panelRef = useRef<HTMLDivElement>(null);
     const isMouseDownOnOverlayRef = useRef(false);
-    // What had focus before the sheet took it: read while rendering, before anything inside mounts.
-    const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
     const childTheme = useMemo(() => ({ isDaylight, theme }), [isDaylight, theme]);
 
     const requestClose = () => {
         if (!closeDisabled) onClose();
     };
-    const requestCloseRef = useRef(requestClose);
-    requestCloseRef.current = requestClose;
-    const closeDisabledRef = useRef(closeDisabled);
-    closeDisabledRef.current = closeDisabled;
 
-    useEffect(() => {
-        const panel = panelRef.current;
-        if (!isPresent || !panel) {
-            return undefined;
-        }
-
-        const token = Symbol('sheet');
-        openSheets.push(token);
-        if (!panel.contains(document.activeElement)) {
-            (panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel).focus({ preventScroll: true });
-        }
-
-        // On the document, so the parts inside the sheet see a key first (an open pick list closes
-        // on Escape and stops the key) and the windows listening on `window` never see it.
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (openSheets[openSheets.length - 1] !== token) {
-                return;
-            }
-            if (event.key === 'Escape') {
-                event.stopPropagation();
-                const closes = escapeCloses({
-                    taken: event.defaultPrevented,
-                    held: event.repeat,
-                    composing: event.isComposing,
-                    popupOpen: panel.querySelector('[aria-haspopup][aria-expanded="true"]') !== null,
-                    closeDisabled: closeDisabledRef.current,
-                });
-                if (closes) {
-                    event.preventDefault();
-                    requestCloseRef.current();
-                }
-                return;
-            }
-            if (event.key === 'Tab') {
-                // Focus is in another window that has the keyboard (the Ponder stage, opened over the sheet): Tab is that window's.
-                const owner = document.activeElement?.closest('[data-folia-keyboard-window="true"]');
-                if (owner && !owner.contains(panel)) {
-                    return;
-                }
-                const stops = tabStops(panel);
-                const target = tabTarget(stops.length, stops.indexOf(document.activeElement as HTMLElement), event.shiftKey);
-                if (stops.length === 0 || target !== null) {
-                    event.preventDefault();
-                    (target === null ? panel : stops[target]).focus();
-                }
-            }
-        };
-
-        document.addEventListener('keydown', handleKeyDown);
-        const unregisterAndroidBack = isAndroidApp()
-            ? registerAndroidBackHandler(() => {
-                if (openSheets[openSheets.length - 1] !== token) {
-                    return false;
-                }
-                if (!closeDisabledRef.current) {
-                    requestCloseRef.current();
-                }
-                return true;
-            })
-            : null;
-        return () => {
-            unregisterAndroidBack?.();
-            document.removeEventListener('keydown', handleKeyDown);
-            openSheets.splice(openSheets.indexOf(token), 1);
-            // Back to what opened the sheet, unless focus has since been put somewhere else.
-            const active = document.activeElement;
-            if (opener?.isConnected && (!active || active === document.body || panel.contains(active))) {
-                opener.focus({ preventScroll: true });
-            }
-        };
-    }, [isPresent, opener]);
+    useDialogA11y({
+        isOpen: isPresent,
+        panelRef,
+        onClose: requestClose,
+        closeDisabled,
+    });
 
     // Where the panel comes from and goes back to: a little lower and a little smaller.
     const away = { opacity: 0, x: 0, y: 12, scale: 0.985 };
@@ -287,7 +207,7 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
 
     return (
         <div
-            data-folia-keyboard-window={isPresent ? 'true' : undefined}
+            data-folia-keyboard-window={isPresent && !keepsHotkeys ? 'true' : undefined}
             // What hasOpenSheet (utils/keyboardTargets) looks for.
             data-folia-sheet={isPresent ? 'true' : undefined}
             inert={!isPresent}
@@ -305,7 +225,7 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
                 isMouseDownOnOverlayRef.current = event.target === event.currentTarget;
             }}
             onClick={(event) => {
-                if (event.target === event.currentTarget && isMouseDownOnOverlayRef.current) requestClose();
+                if (closesOnBackdropClick && event.target === event.currentTarget && isMouseDownOnOverlayRef.current) requestClose();
             }}
         >
             <motion.div
@@ -361,7 +281,10 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
                         </Tooltip>
                     </header>
 
-                    <div className={`min-h-0 flex-1 ${BODY_CLASS[body]} ${body === 'panes' ? '' : `px-6 ${size === 's' ? 'pb-4 pt-1' : 'pb-5 pt-3'}`}`}>
+                    <div
+                        tabIndex={body === 'scroll' ? 0 : undefined}
+                        className={`min-h-0 flex-1 ${BODY_CLASS[body]} ${body === 'panes' ? '' : `px-6 ${size === 's' ? 'pb-4 pt-1' : 'pb-5 pt-3'}`}`}
+                    >
                         {children}
                     </div>
 

@@ -337,7 +337,7 @@ export const ConsoleLogPanel: React.FC<ConsoleLogPanelProps> = ({
                     value={query}
                     onChange={event => setQuery(event.target.value)}
                     placeholder="Search this session's log"
-                    className={`w-full rounded-md border px-2 py-1 text-[11px] outline-none transition-colors focus:border-current ${inputClass}`}
+                    className={`w-full rounded-md border px-2 py-1 text-[11px] transition-colors focus:border-current ${inputClass}`}
                 />
                 <div className="flex flex-wrap items-start gap-2">
                     <FilterMenu

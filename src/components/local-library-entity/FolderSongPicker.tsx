@@ -75,13 +75,13 @@ export const FolderSongPicker = (props: FolderSongPickerProps) => {
     const rowProps = useMemo(() => ({ ...props, songs }), [props, songs]);
     return (
         <div className="min-w-0">
-            <label className={`flex items-center gap-3 rounded-xl border px-4 py-3 ${props.isDaylight ? 'border-black/10 bg-white/70' : 'border-white/10 bg-black/20'}`}>
+            <label className={`focus-ring-within flex items-center gap-3 rounded-xl border px-4 py-3 ${props.isDaylight ? 'border-black/10 bg-white/70' : 'border-white/10 bg-black/20'}`}>
                 <Search size={15} className="opacity-50" />
                 <input
                     value={query}
                     onChange={event => setQuery(event.target.value)}
                     placeholder={t('localMusic.searchEntitySongs')}
-                    className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+                    className="min-w-0 flex-1 bg-transparent text-sm"
                 />
             </label>
             <div className="mt-2 h-72 overflow-hidden">

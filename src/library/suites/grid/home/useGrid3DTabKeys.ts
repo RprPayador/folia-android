@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { hasBlockingWindow, isTextEntryTarget } from '../../../../utils/keyboardTargets';
+import { hasBlockingWindow, isTextEntryTarget, shouldYieldTabToSkipLink } from '../../../../utils/keyboardTargets';
 
 // src/library/suites/grid/home/useGrid3DTabKeys.ts
 // 网格首页的 Tab / Shift+Tab：在顶部胶囊的内容页签（含扩展入口）之间循环（与 TUI 首页的 Tab 同一个键）。只走可用的页签，
@@ -19,7 +19,7 @@ export const useGrid3DTabKeys = (handlers: Grid3DTabKeys) => {
         if (!handlers.isActive) return;
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return;
-            if (isTextEntryTarget(event.target) || hasBlockingWindow()) return;
+            if (isTextEntryTarget(event.target) || hasBlockingWindow() || shouldYieldTabToSkipLink(event)) return;
             event.preventDefault();
             if (event.repeat) return;
             latest.current.onCycleTab(event.shiftKey ? -1 : 1);

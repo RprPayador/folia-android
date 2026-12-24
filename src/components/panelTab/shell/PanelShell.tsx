@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AnimatePresence, motion, useTransform, type MotionStyle } from 'framer-motion';
 import type { Theme } from '../../../types';
 import { usePlayerBottomBarBottomPx } from '../../../hooks/usePlayerBottomBarBottomPx';
@@ -59,6 +60,7 @@ type PanelSurfaceProps = Omit<PanelShellProps, 'isOpen' | 'handle'> & {
 };
 
 const PanelSurface: React.FC<PanelSurfaceProps> = ({ hasHandle, isCover, tabKey, theme, isDaylight, header, dock, children, isDocked, layoutRef, onLayoutUpdate }) => {
+    const { t } = useTranslation();
     const reduced = useKitReducedMotion();
     const bottomBarBottomPx = usePlayerBottomBarBottomPx();
     // What is under the surface: the handle, or a small gap. A variable, so the two heights below follow it at once.
@@ -93,8 +95,9 @@ const PanelSurface: React.FC<PanelSurfaceProps> = ({ hasHandle, isCover, tabKey,
     const away = { opacity: 0, scale: 0.92 };
 
     return (
-        <motion.div
+        <motion.aside
             ref={layoutRef}
+            aria-label={t('a11y.playerPanel', { defaultValue: 'Player panel' })}
             onUpdate={onLayoutUpdate}
             initial={away}
             animate={{ opacity: 1, scale: 1, transition: kitTransition('unfold', reduced) }}
@@ -147,7 +150,7 @@ const PanelSurface: React.FC<PanelSurfaceProps> = ({ hasHandle, isCover, tabKey,
             <div className="shrink-0" style={{ height: DOCK_HEIGHT_PX, marginTop: DOCK_GAP_PX }}>
                 {dock}
             </div>
-        </motion.div>
+        </motion.aside>
     );
 };
 

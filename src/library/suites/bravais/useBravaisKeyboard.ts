@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { hasBlockingWindow, isTextEntryTarget } from '../../../utils/keyboardTargets';
+import { hasBlockingWindow, isTextEntryTarget, shouldYieldTabToSkipLink } from '../../../utils/keyboardTargets';
 import { resolveBravaisKey } from './bravaisKeyboardModel';
 import { resolveBravaisHomeKey } from './bravaisHomeKeys';
 import type { BravaisWallKeyAction } from './useBravaisInteractions';
@@ -21,7 +21,7 @@ export const useBravaisKeyboard = (
     useEffect(() => {
         if (!active) return;
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.defaultPrevented || event.isComposing || hasBlockingWindow()) return;
+            if (event.defaultPrevented || event.isComposing || hasBlockingWindow() || shouldYieldTabToSkipLink(event)) return;
             const action = resolveBravaisKey(event) ?? resolveBravaisHomeKey(event);
             if (!action) return;
             if (isTextEntryTarget(event.target) && action.type !== 'tab') return;

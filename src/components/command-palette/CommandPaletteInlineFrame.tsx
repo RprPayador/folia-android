@@ -7,6 +7,7 @@ import type { SyntaxSuggestion } from './syntax/suggest';
 import type { GridFilterAction } from './gridFilterQuery';
 import CommandPaletteSyntaxHints from './CommandPaletteSyntaxHints';
 import { gridSearchPanelMotion } from '../shared/gridSearchPanelMotion';
+import type { ComboboxListboxAriaProps, ComboboxOptionAriaProps } from '../shared/useComboboxAria';
 
 // src/components/command-palette/CommandPaletteInlineFrame.tsx
 // The palette wearing a surface's own filter box instead of its overlay.
@@ -27,6 +28,8 @@ type CommandPaletteInlineFrameProps = {
     syntaxIndex: number;
     onAcceptSuggestion: (suggestion: SyntaxSuggestion) => void;
     onHoverSuggestion: (index: number) => void;
+    syntaxListboxProps?: ComboboxListboxAriaProps;
+    getSyntaxOptionProps?: (index: number) => ComboboxOptionAriaProps;
     /** What the typed flag would do and to how many songs; null when no flag is typed. */
     pendingAction: { action: GridFilterAction; count: number } | null;
     isDaylight: boolean;
@@ -46,6 +49,8 @@ const CommandPaletteInlineFrame: React.FC<CommandPaletteInlineFrameProps> = ({
     syntaxIndex,
     onAcceptSuggestion,
     onHoverSuggestion,
+    syntaxListboxProps,
+    getSyntaxOptionProps,
     pendingAction,
     isDaylight,
     theme,
@@ -61,9 +66,9 @@ const CommandPaletteInlineFrame: React.FC<CommandPaletteInlineFrameProps> = ({
                 data-testid="command-palette-filter"
                 className="absolute top-24 left-1/2 z-[85] w-[min(28rem,calc(100%-2rem))] -translate-x-1/2 pointer-events-auto"
             >
-                <div className="relative rounded-full border shadow-2xl backdrop-blur-2xl theme-glass-panel">
+                <div className="focus-ring-within relative rounded-full border shadow-2xl backdrop-blur-2xl theme-glass-panel">
                     <Search className="absolute left-4 top-1/2 -translate-y-1/2 opacity-40 w-4 h-4" />
-                    {renderInput('w-full rounded-full bg-transparent py-3 pl-11 pr-11 text-sm font-medium outline-none placeholder:text-current placeholder:opacity-40')}
+                    {renderInput('w-full rounded-full bg-transparent py-3 pl-11 pr-11 text-sm font-medium placeholder:text-current placeholder:opacity-40')}
                     <button
                         type="button"
                         onClick={() => {
@@ -93,6 +98,8 @@ const CommandPaletteInlineFrame: React.FC<CommandPaletteInlineFrameProps> = ({
                             isDaylight={isDaylight}
                             theme={theme}
                             t={t}
+                            listboxProps={syntaxListboxProps}
+                            getOptionProps={getSyntaxOptionProps}
                         />
                         {pendingAction !== null && (
                             <div

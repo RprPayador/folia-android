@@ -170,7 +170,7 @@ const PonderNavigationPage: React.FC<PonderNavigationPageProps> = ({ theme, isDa
                     >
                         <SettingsKitThemeContext.Provider value={kitTheme}>
                             <aside className="flex min-h-0 shrink-0 flex-col border-b border-[var(--st-line)] bg-[var(--st-side)] px-3 pb-2 pt-3 md:border-b-0 md:border-r md:pb-3.5 md:pt-4">
-                                <label className="flex h-8 shrink-0 items-center gap-2 rounded-lg border border-transparent bg-[var(--st-fill)] px-2.5 text-[color:var(--st-t3)] pd-t-quick transition-colors focus-within:border-[var(--st-line2)]">
+                                <label className="focus-ring-within flex h-8 shrink-0 items-center gap-2 rounded-lg border border-transparent bg-[var(--st-fill)] px-2.5 text-[color:var(--st-t3)] pd-t-quick transition-colors focus-within:border-[var(--st-line2)]">
                                     <Search size={14} className="shrink-0" />
                                     <input
                                         type="search"
@@ -186,7 +186,7 @@ const PonderNavigationPage: React.FC<PonderNavigationPageProps> = ({ theme, isDa
                                         }}
                                         placeholder={t('ponder.navigation.search')}
                                         aria-label={t('ponder.navigation.search')}
-                                        className="min-w-0 flex-1 bg-transparent text-[13px] text-[color:var(--st-t1)] outline-none placeholder:text-[color:var(--st-t3)] [&::-webkit-search-cancel-button]:hidden"
+                                        className="min-w-0 flex-1 bg-transparent text-[13px] text-[color:var(--st-t1)] placeholder:text-[color:var(--st-t3)] [&::-webkit-search-cancel-button]:hidden"
                                     />
                                     {query && (
                                         <button

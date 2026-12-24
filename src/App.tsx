@@ -2916,6 +2916,8 @@ export default function App() {
             <div
                 className="absolute inset-0 z-10"
                 data-wall-handoff-layer="home"
+                aria-hidden={!shouldShowHomeSurface || undefined}
+                inert={!shouldShowHomeSurface || undefined}
                 style={{
                     pointerEvents: shouldShowHomeSurface && !wallHandoff.active ? 'auto' : 'none',
                     visibility: isHomeSurfaceRevealed ? 'visible' : 'hidden',
@@ -2954,6 +2956,8 @@ export default function App() {
                         key="lattice"
                         className={`absolute inset-0 z-10 ${wallHandoff.active ? 'pointer-events-none' : 'pointer-events-auto'}`}
                         data-wall-handoff-layer="lattice"
+                        aria-hidden={currentView !== 'lattice' || undefined}
+                        inert={currentView !== 'lattice' || undefined}
                         initial={wallHandoff.latticeOpacity && wallHandoff.latticeOpacity.initial !== false
                             ? { opacity: wallHandoff.latticeOpacity.initial }
                             : false}
@@ -3021,12 +3025,18 @@ export default function App() {
             {/* The visualizer is away while the wall covers it. When it is taken down and put
                 back, and when it comes up in a fade of this layer, is wallLayer.ts's. */}
             <div
+                role={currentView === 'player' ? 'main' : undefined}
+                id={currentView === 'player' ? 'main-content' : undefined}
+                tabIndex={currentView === 'player' ? -1 : undefined}
                 className={`absolute inset-0 z-0${(shouldHidePlayerCursor || idleCursorHidden) ? ' cursor-auto-hidden' : ''}${visualizerAroundWall.fadesIn ? ' visualizer-comes-up' : ''}`}
                 data-testid="player-visual-surface"
                 data-library-backdrop-blur={blursVisualizerBackdrop || undefined}
                 style={visualizerBackdropStyle(blursVisualizerBackdrop)}
                 onClick={handleContainerClick}
             >
+                {currentView === 'player' && (
+                    <h1 className="sr-only">{t('a11y.playerViewHeading', { defaultValue: 'Now Playing' })}</h1>
+                )}
                 <PlayerBottomBarLayoutContext.Provider value={currentView === 'player'}>
                     {shouldMountVisualizer && (
                         <VisualizerHost

@@ -32,7 +32,7 @@ const MOD_PANEL_FIELD_TOKENS: Record<'day' | 'night', FoliumParamFieldToken> = {
     day: {
         label: 'text-[11px] opacity-60 truncate',
         readonlyLabel: 'text-[10px] opacity-50',
-        input: 'w-full bg-black/[0.04] border border-black/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-black/25 disabled:opacity-50 min-w-0',
+        input: 'w-full bg-black/[0.04] border border-black/10 rounded-lg px-2.5 py-1.5 text-xs focus:border-black/25 disabled:opacity-50 min-w-0',
         rangeClass: 'w-full h-1.5 appearance-none rounded-full bg-black/10 cursor-pointer disabled:opacity-40 min-w-0',
         rangeStyle: { accentColor: 'var(--text-primary, #27272a)' } as React.CSSProperties,
         toggleOn: 'bg-black/15 text-zinc-900',
@@ -43,7 +43,7 @@ const MOD_PANEL_FIELD_TOKENS: Record<'day' | 'night', FoliumParamFieldToken> = {
     night: {
         label: 'text-[11px] opacity-60 truncate',
         readonlyLabel: 'text-[10px] opacity-50',
-        input: 'w-full bg-black/25 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-white/30 disabled:opacity-50 min-w-0',
+        input: 'w-full bg-black/25 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs focus:border-white/30 disabled:opacity-50 min-w-0',
         rangeClass: 'w-full h-1.5 appearance-none rounded-full bg-white/10 cursor-pointer disabled:opacity-40 min-w-0',
         rangeStyle: { accentColor: 'var(--text-primary, #e8e8ec)' } as React.CSSProperties,
         toggleOn: 'bg-white/20 text-white',

@@ -713,7 +713,8 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
                 bottom 走共享 MotionValue（默认 32，即原来的 bottom-8），不是 transform 属性，
                 所以挂在这一层不会干扰居中。
             */}
-            <motion.div
+            <motion.section
+                aria-label={t('a11y.playbackControls', { defaultValue: 'Playback controls' })}
                 className={`absolute left-1/2 -translate-x-1/2 z-60 w-full flex justify-center pointer-events-none
                     ${isCompactWide
                         // 紧凑档：两侧各留 12，最宽 520（再加模组的加宽量）；bottomDock.css 里挂件的位置按同一组数算。
@@ -905,7 +906,7 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
                     </div>
                 </div>
             </motion.div>
-            </motion.div>
+            </motion.section>
 
             {slotPicker && (
                 <PlayerControlSlotPicker

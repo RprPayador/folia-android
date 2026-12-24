@@ -20,7 +20,7 @@ const OUTPUTS: readonly SoundTracingOutput[] = ['headphones', 'speakers'];
 const TOKEN: FoliumParamFieldToken = {
     label: 'text-xs text-[color:var(--st-t2)] truncate',
     readonlyLabel: 'text-xs text-[color:var(--st-t3)] font-mono',
-    input: 'w-full rounded-lg px-2.5 py-1.5 text-xs outline-none min-w-0 bg-[var(--st-fill)] text-[color:var(--st-t1)]',
+    input: 'w-full rounded-lg px-2.5 py-1.5 text-xs min-w-0 bg-[var(--st-fill)] text-[color:var(--st-t1)]',
     groupLabel: 'text-xs font-medium text-[color:var(--st-t2)] pt-2',
     toggleOn: 'bg-[var(--st-fill2)] text-[color:var(--st-t1)]',
     toggleOff: 'bg-[var(--st-fill)] text-[color:var(--st-t2)]',
