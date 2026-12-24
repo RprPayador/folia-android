@@ -11,13 +11,13 @@ import java.util.concurrent.TimeUnit
 // Process-wide shared OkHttpClient factory owning a single ConnectionPool, Dispatcher, and bounded cover disk Cache.
 object FoliaHttpClients {
     private const val COVER_CACHE_DIR_NAME = "folia-cover-http-cache"
-    const val COVER_CACHE_MAX_BYTES: Long = 50L * 1024L * 1024L // 50 MiB
+    const val COVER_CACHE_MAX_BYTES: Long = 32L * 1024L * 1024L // 32 MiB
 
-    val connectionPool: ConnectionPool = ConnectionPool(16, 5, TimeUnit.MINUTES)
+    val connectionPool: ConnectionPool = ConnectionPool(8, 2, TimeUnit.MINUTES)
 
     val dispatcher: Dispatcher = Dispatcher().apply {
-        maxRequests = 64
-        maxRequestsPerHost = 12
+        maxRequests = 32
+        maxRequestsPerHost = 6
     }
 
     /** Single process-wide base OkHttpClient with shared connection pool and dispatcher (no disk cache). */
@@ -133,6 +133,15 @@ object FoliaHttpClients {
         .followSslRedirects(true)
         .build()
 
+    /** Best-effort eviction of idle pooled TLS/HTTP sockets to release native buffers under memory pressure. */
+    fun evictIdleConnections() {
+        try {
+            connectionPool.evictAll()
+        } catch (_: Exception) {
+            // Best-effort idle socket cleanup.
+        }
+    }
+
     /** Best-effort eviction of the shared cover HTTP disk cache (e.g. when clearing app cache). */
     fun evictCoverCache() {
         synchronized(coverCacheLock) {
@@ -142,5 +151,6 @@ object FoliaHttpClients {
                 // Ignore IO errors when cache dir is already cleared.
             }
         }
+        evictIdleConnections()
     }
 }

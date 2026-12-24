@@ -50,7 +50,7 @@ class NeteaseBridge(
         private const val XEAPI_DOMAIN = "https://interface3.music.163.com"
 
         private const val SONG_DETAIL_CHUNK_SIZE = 400
-        private const val MAX_CHUNK_WORKERS = 4
+        private const val MAX_CHUNK_WORKERS = 3
         internal const val DEFAULT_SONG_URL_DEADLINE_MS = 15_000L
         internal const val DEFAULT_SONG_URL_PROBE_TIMEOUT_MS = 8_000L
         internal const val DEFAULT_PLAYLIST_CHUNK_DEADLINE_MS = 20_000L
@@ -701,7 +701,7 @@ class NeteaseBridge(
         } else {
             val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(playlistChunkDeadlineMs)
             val firstError = AtomicReference<BridgeResponse?>(null)
-            val futures = ArrayList<Future<JSONObject?>>(chunks.size)
+            val futures = ArrayList<Future<JSONObject?>?>(chunks.size)
             val cookiesSnapshot = LinkedHashMap(cookies)
 
             for (chunk in chunks) {
@@ -733,27 +733,34 @@ class NeteaseBridge(
                 futures.add(future)
             }
 
-            val orderedResults = ArrayList<JSONObject>(chunks.size)
-            for (future in futures) {
+            fun cancelRemainingFutures() {
+                for (i in futures.indices) {
+                    futures[i]?.cancel(true)
+                    futures[i] = null
+                }
+            }
+
+            for (i in futures.indices) {
                 firstError.get()?.let { errRes ->
-                    futures.forEach { it.cancel(true) }
+                    cancelRemainingFutures()
                     return errRes
                 }
                 val remainingMs = remainingDeadlineMs(deadlineNanos)
                 if (remainingMs <= 0L) {
-                    futures.forEach { it.cancel(true) }
+                    cancelRemainingFutures()
                     return BridgeResponse(504, """{"code":504,"msg":"Playlist detail chunk timed out"}""")
                 }
+                val future = futures[i] ?: continue
                 val chunkJson = try {
                     future.get(remainingMs, TimeUnit.MILLISECONDS)
                 } catch (_: TimeoutException) {
-                    futures.forEach { it.cancel(true) }
+                    cancelRemainingFutures()
                     return BridgeResponse(504, """{"code":504,"msg":"Playlist detail chunk timed out"}""")
                 } catch (_: CancellationException) {
-                    futures.forEach { it.cancel(true) }
+                    cancelRemainingFutures()
                     return firstError.get() ?: BridgeResponse(502, """{"code":502,"msg":"Playlist detail chunk cancelled"}""")
                 } catch (err: ExecutionException) {
-                    futures.forEach { it.cancel(true) }
+                    cancelRemainingFutures()
                     val cause = err.cause
                     if (cause is VirtualMachineError) throw cause
                     return firstError.get() ?: BridgeResponse(
@@ -765,17 +772,17 @@ class NeteaseBridge(
                     )
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    futures.forEach { it.cancel(true) }
+                    cancelRemainingFutures()
                     return BridgeResponse(502, """{"code":502,"msg":"Playlist detail chunk interrupted"}""")
+                } finally {
+                    // Release reference to the completed Future and its JSONObject payload immediately.
+                    futures[i] = null
                 }
                 if (chunkJson == null) {
-                    futures.forEach { it.cancel(true) }
+                    cancelRemainingFutures()
                     return firstError.get() ?: BridgeResponse(502, """{"code":502,"msg":"Playlist detail chunk failed"}""")
                 }
-                orderedResults.add(chunkJson)
-            }
-
-            for (chunkJson in orderedResults) {
+                // Merge in exact chunk order immediately so each chunk's JSONObject tree becomes GC-eligible right away.
                 appendJsonArray(mergedSongs, chunkJson.optJSONArray("songs"))
                 appendJsonArray(mergedPrivileges, chunkJson.optJSONArray("privileges"))
             }

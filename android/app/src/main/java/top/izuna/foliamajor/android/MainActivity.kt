@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android
 
 import android.Manifest
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -405,6 +406,15 @@ class MainActivity : BridgeActivity() {
         MediaPlaybackService.ensureForegroundForBackground()
         FoliaAndroidPlugin.activeInstance?.emitBackgroundState(true)
         super.onStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            FoliaHttpClients.dispatcher.executorService.execute {
+                FoliaHttpClients.evictIdleConnections()
+            }
+        }
     }
 
     override fun onDestroy() {

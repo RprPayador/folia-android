@@ -5,6 +5,7 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import top.izuna.foliamajor.android.FoliaHttpClients
 import java.io.ByteArrayInputStream
 import java.io.Closeable
@@ -16,6 +17,7 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Policy defining domain allowlist, cookie injection scope, and WebView login endpoints for one streaming source.
@@ -303,37 +305,53 @@ internal class RangeAwareProxyInputStream(
 
 /**
  * Streaming InputStream wrapper for cover art responses that enforces a strict upper byte limit
- * (16 MiB) on chunked/unknown-length bodies and closes the underlying OkHttp Response when WebView
- * closes, abandons, or overflows the stream.
+ * (16 MiB) on chunked/unknown-length bodies and immediately closes the underlying OkHttp Response
+ * (and invokes optional [onClose] cleanup at most once) on EOF, read error, overflow, or WebView close.
  */
 internal class BoundedProxyInputStream(
     delegate: InputStream,
     private val resource: Closeable?,
     private val maxBytes: Long,
+    private val onClose: (() -> Unit)? = null,
 ) : FilterInputStream(delegate) {
-    @Volatile
-    private var closed = false
+    private val closed = AtomicBoolean(false)
     private var bytesRead = 0L
 
     override fun read(): Int {
-        if (closed) return -1
-        val b = super.read()
-        if (b >= 0) {
-            bytesRead += 1L
-            if (bytesRead > maxBytes) {
-                close()
-                throw IOException("Cover response exceeded maximum size of $maxBytes bytes")
-            }
+        if (closed.get()) return -1
+        val b = try {
+            super.read()
+        } catch (err: IOException) {
+            close()
+            throw err
+        }
+        if (b < 0) {
+            close()
+            return -1
+        }
+        bytesRead += 1L
+        if (bytesRead > maxBytes) {
+            close()
+            throw IOException("Cover response exceeded maximum size of $maxBytes bytes")
         }
         return b
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
-        if (closed) return -1
+        if (closed.get()) return -1
         if (len <= 0) return 0
         val remainingAllowed = maxBytes - bytesRead
         val toRead = minOf(len.toLong(), remainingAllowed + 1L).toInt()
-        val count = super.read(b, off, toRead)
+        val count = try {
+            super.read(b, off, toRead)
+        } catch (err: IOException) {
+            close()
+            throw err
+        }
+        if (count < 0) {
+            close()
+            return -1
+        }
         if (count > 0) {
             bytesRead += count.toLong()
             if (bytesRead > maxBytes) {
@@ -345,8 +363,7 @@ internal class BoundedProxyInputStream(
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
+        if (!closed.compareAndSet(false, true)) return
         try {
             super.close()
         } finally {
@@ -354,6 +371,8 @@ internal class BoundedProxyInputStream(
                 resource?.close()
             } catch (_: Exception) {
                 // Best-effort OkHttp response close.
+            } finally {
+                onClose?.invoke()
             }
         }
     }
@@ -383,7 +402,7 @@ class AndroidSourceHttpProxy(
         internal const val MAX_BINARY_BYTES = 16 * 1024 * 1024
         private const val MAX_REDIRECTS = 5
         internal const val DEFAULT_MAX_CONCURRENT_COVER_FETCHES = 4
-        internal const val DEFAULT_COVER_ACQUIRE_TIMEOUT_MS = 5_000L
+        internal const val DEFAULT_COVER_ACQUIRE_TIMEOUT_MS = 8_000L
         internal const val DEFAULT_STREAM_REDIRECT_HOP_TIMEOUT_MS = 10_000L
         internal const val DEFAULT_STREAM_NEGOTIATION_DEADLINE_MS = 20_000L
         private val RASTER_CONTENT_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp")
@@ -740,12 +759,19 @@ class AndroidSourceHttpProxy(
             return SourceStreamResponse(false, 503, "text/plain", ByteArrayInputStream(ByteArray(0)))
         }
 
-        val effectiveClient = (coverClient ?: baseClient).newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
+        val candidateClient = coverClient ?: baseClient
+        val effectiveClient = if (!candidateClient.followRedirects && !candidateClient.followSslRedirects) {
+            candidateClient
+        } else {
+            candidateClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        }
         val artworkOnly = registry.isNeteaseArtwork(initialUri)
         var currentUri = initialUri
+        var permitTransferred = false
+        var activeResponse: Response? = null
 
         return try {
             var hops = 0
@@ -757,8 +783,10 @@ class AndroidSourceHttpProxy(
                     isHead = isHead,
                 )
                 val res = effectiveClient.newCall(reqBuilder.build()).execute()
+                activeResponse = res
                 if (res.code in setOf(301, 302, 303, 307, 308)) {
                     val location = res.header("Location")?.trim()
+                    activeResponse = null
                     res.close()
                     if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
                         val resolved = try {
@@ -784,6 +812,7 @@ class AndroidSourceHttpProxy(
                 val rawType = res.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
                 if (artworkOnly && (res.code != 200 || rawType !in RASTER_CONTENT_TYPES)) {
                     val status = if (res.code in 400..599) res.code else 415
+                    activeResponse = null
                     res.close()
                     return SourceStreamResponse(false, status, "text/plain", ByteArrayInputStream(ByteArray(0)))
                 }
@@ -793,6 +822,7 @@ class AndroidSourceHttpProxy(
                 val bodyLength = body?.contentLength()?.takeIf { it >= 0L }
                 val declaredLength = headerLength ?: bodyLength
                 if (declaredLength != null && declaredLength > MAX_BINARY_BYTES) {
+                    activeResponse = null
                     res.close()
                     return SourceStreamResponse(false, 413, "text/plain", ByteArrayInputStream(ByteArray(0)))
                 }
@@ -805,10 +835,19 @@ class AndroidSourceHttpProxy(
                 }
 
                 val stream: InputStream = if (isHead || body == null) {
+                    activeResponse = null
                     res.close()
                     ByteArrayInputStream(ByteArray(0))
                 } else {
-                    BoundedProxyInputStream(body.byteStream(), res, MAX_BINARY_BYTES.toLong())
+                    val bounded = BoundedProxyInputStream(
+                        delegate = body.byteStream(),
+                        resource = res,
+                        maxBytes = MAX_BINARY_BYTES.toLong(),
+                        onClose = { coverSemaphore.release() },
+                    )
+                    activeResponse = null
+                    permitTransferred = true
+                    bounded
                 }
                 return SourceStreamResponse(
                     ok = res.isSuccessful || res.code == 206,
@@ -822,10 +861,17 @@ class AndroidSourceHttpProxy(
             }
             SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
         } catch (err: Exception) {
+            try {
+                activeResponse?.close()
+            } catch (_: Exception) {
+                // Best-effort cleanup on unexpected proxy exception.
+            }
             Log.w(TAG, "[openCoverMedia] Proxy exception host=${currentUri.host}: ${err.javaClass.simpleName}")
             SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
         } finally {
-            coverSemaphore.release()
+            if (!permitTransferred) {
+                coverSemaphore.release()
+            }
         }
     }
 

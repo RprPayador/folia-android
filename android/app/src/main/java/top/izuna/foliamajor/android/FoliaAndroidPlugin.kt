@@ -883,6 +883,9 @@ class FoliaAndroidPlugin : Plugin() {
      */
     @PluginMethod
     fun trimWebViewMemory(call: PluginCall) {
+        aiExecutor.execute {
+            FoliaHttpClients.evictIdleConnections()
+        }
         activity?.runOnUiThread {
             try {
                 bridge?.webView?.clearCache(false)

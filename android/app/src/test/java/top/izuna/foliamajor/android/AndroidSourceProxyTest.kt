@@ -929,6 +929,82 @@ class AndroidSourceProxyTest {
         }
         assertTrue("Underlying resource must be closed when BoundedProxyInputStream overflows", closedFlag.get())
 
+        // 2b. BoundedProxyInputStream auto-closes resource and fires onClose exactly once upon reaching EOF.
+        val eofCloseCount = AtomicInteger(0)
+        val eofOnCloseCount = AtomicInteger(0)
+        val eofStream = BoundedProxyInputStream(
+            delegate = ByteArrayInputStream(byteArrayOf(10, 20, 30)),
+            resource = Closeable { eofCloseCount.incrementAndGet() },
+            maxBytes = 1024L,
+            onClose = { eofOnCloseCount.incrementAndGet() },
+        )
+        val eofBuf = ByteArray(16)
+        assertEquals(3, eofStream.read(eofBuf, 0, eofBuf.size))
+        assertEquals(0, eofCloseCount.get())
+        assertEquals(-1, eofStream.read(eofBuf, 0, eofBuf.size))
+        assertEquals("Underlying resource must auto-close on EOF", 1, eofCloseCount.get())
+        assertEquals("onClose must fire immediately on EOF", 1, eofOnCloseCount.get())
+        eofStream.close()
+        assertEquals("Subsequent close() must be idempotent", 1, eofCloseCount.get())
+        assertEquals("Subsequent close() must not re-fire onClose", 1, eofOnCloseCount.get())
+
+        // 2c. BoundedProxyInputStream auto-closes resource and fires onClose on mid-stream IOException.
+        val errCloseCount = AtomicInteger(0)
+        val errOnCloseCount = AtomicInteger(0)
+        val failingDelegate = object : java.io.InputStream() {
+            override fun read(): Int = throw IOException("simulated reset")
+            override fun read(b: ByteArray, off: Int, len: Int): Int = throw IOException("simulated reset")
+        }
+        val errStream = BoundedProxyInputStream(
+            delegate = failingDelegate,
+            resource = Closeable { errCloseCount.incrementAndGet() },
+            maxBytes = 1024L,
+            onClose = { errOnCloseCount.incrementAndGet() },
+        )
+        try {
+            errStream.read(ByteArray(8), 0, 8)
+            fail("Expected IOException")
+        } catch (_: IOException) {
+            // Expected
+        }
+        assertEquals(1, errCloseCount.get())
+        assertEquals(1, errOnCloseCount.get())
+
+        // 2d. End-to-end coverSemaphore holds permit while cover body streams and releases automatically on EOF.
+        val streamBodyClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "image/jpeg")
+                    .body(byteArrayOf(4, 5, 6).toResponseBody("image/jpeg".toMediaType()))
+                    .build()
+            })
+            .build()
+        val endToEndProxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = registry,
+            baseClient = streamBodyClient,
+            maxConcurrentCoverFetches = 1,
+            coverAcquireTimeoutMs = 50L,
+        )
+        val open1 = endToEndProxy.openCoverMedia("https://p1.music.126.net/stream1.jpg")
+        assertEquals(200, open1.status)
+        // Permit stays held while open1 body has not been drained/closed yet -> 2nd concurrent cover sheds with 503.
+        val blocked2 = endToEndProxy.openCoverMedia("https://p1.music.126.net/stream2.jpg")
+        assertEquals(503, blocked2.status)
+        blocked2.stream.close()
+        // Draining open1 to EOF auto-closes and releases the permit without needing explicit close().
+        val drained = ByteArray(16)
+        assertEquals(3, open1.stream.read(drained, 0, drained.size))
+        assertEquals(-1, open1.stream.read(drained, 0, drained.size))
+        val open3 = endToEndProxy.openCoverMedia("https://p1.music.126.net/stream3.jpg")
+        assertEquals(200, open3.status)
+        assertEquals(3, open3.stream.use { it.readBytes() }.size)
+
         // 3. Cover concurrency cap sheds excess cover fetches (503) while openStreamMedia remains unblocked.
         val coverEntered = CountDownLatch(2)
         val releaseCovers = CountDownLatch(1)
