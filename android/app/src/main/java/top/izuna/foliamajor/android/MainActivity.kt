@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android
 
 import android.Manifest
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -51,9 +52,13 @@ class MainActivity : BridgeActivity() {
     val lightSystemBarsRequested: Boolean
         get() = systemBarsTracker.isLightSystemBars()
 
-    private val neteaseBridge = NeteaseBridge()
+    private val neteaseBridge = NeteaseBridge(httpClient = FoliaHttpClients.neteaseClient())
     private val coverSourceProxy: AndroidSourceHttpProxy by lazy {
-        AndroidSourceHttpProxy(AndroidSourceSecretStore.create(applicationContext))
+        AndroidSourceHttpProxy(
+            secretStore = AndroidSourceSecretStore.create(applicationContext),
+            baseClient = FoliaHttpClients.sourceApiClient(),
+            coverClient = FoliaHttpClients.coverClient(applicationContext),
+        )
     }
     private val intentState = MainActivityIntentState()
     private var notificationPermissionRequested = false
@@ -448,7 +453,17 @@ class MainActivity : BridgeActivity() {
         super.onStop()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            FoliaHttpClients.dispatcher.executorService.execute {
+                FoliaHttpClients.evictIdleConnections()
+            }
+        }
+    }
+
     override fun onDestroy() {
+        neteaseBridge.close()
         SourceWebViewLoginDialog.dismissForHost(this)
         super.onDestroy()
     }

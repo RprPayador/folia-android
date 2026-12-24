@@ -14,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import top.izuna.foliamajor.android.Base64Compat
+import top.izuna.foliamajor.android.FoliaHttpClients
 import top.izuna.foliamajor.android.ai.KeyValueStorage
 import top.izuna.foliamajor.android.ai.SharedPrefsKeyValueStorage
 import java.net.URI
@@ -485,22 +486,18 @@ class SoundCloudOAuthManager(
             context: Context,
             config: SoundCloudOAuthConfig,
             secretStore: AndroidSourceSecretStore,
+            httpClient: OkHttpClient = defaultHttpClient(),
         ): SoundCloudOAuthManager {
             val prefs = context.applicationContext.getSharedPreferences(PENDING_PREFS_NAME, Context.MODE_PRIVATE)
             return SoundCloudOAuthManager(
                 config = config,
                 secretStore = secretStore,
                 pendingStorage = SharedPrefsKeyValueStorage(prefs),
+                httpClient = httpClient,
             )
         }
 
-        private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(25, TimeUnit.SECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
+        internal fun defaultHttpClient(): OkHttpClient = FoliaHttpClients.soundCloudOAuthClient()
 
         /** Generates a 43-char RFC 7636 PKCE `code_verifier` from 32 cryptographically random bytes. */
         fun generateCodeVerifier(): String {

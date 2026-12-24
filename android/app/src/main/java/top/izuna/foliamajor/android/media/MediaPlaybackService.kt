@@ -30,10 +30,10 @@ import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import top.izuna.foliamajor.android.FoliaHttpClients
 import top.izuna.foliamajor.android.MainActivity
 import java.net.URI
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 data class MediaPlaybackStateSnapshot(
     val title: String,
@@ -311,10 +311,9 @@ open class MediaPlaybackService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val artworkExecutor = Executors.newSingleThreadExecutor()
-    private val artworkClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .build()
+    private val artworkClient: OkHttpClient by lazy {
+        FoliaHttpClients.artworkClient(applicationContext)
+    }
 
     private val deferredLockReleaseRunnable = Runnable {
         if (!isPlaying) {

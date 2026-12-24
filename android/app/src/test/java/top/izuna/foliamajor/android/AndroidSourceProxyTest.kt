@@ -8,14 +8,19 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
 import top.izuna.foliamajor.android.netease.NeteaseBridge
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
+import top.izuna.foliamajor.android.source.BoundedProxyInputStream
 import top.izuna.foliamajor.android.source.LoginUrlAction
 import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
 import top.izuna.foliamajor.android.source.SoundCloudOAuthExchangeResult
@@ -25,9 +30,20 @@ import top.izuna.foliamajor.android.source.SourceProxyPolicy
 import top.izuna.foliamajor.android.source.SourceProxyRegistry
 import top.izuna.foliamajor.android.source.SourceProxyRequest
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
+import java.io.ByteArrayInputStream
+import java.io.Closeable
+import java.io.File
+import java.io.IOException
+import java.net.ServerSocket
 import java.net.URI
 import java.net.URLDecoder
+import java.nio.file.Files
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 
 class AndroidSourceProxyTest {
@@ -258,7 +274,9 @@ class AndroidSourceProxyTest {
         assertEquals("https://localhost", image.headers["Access-Control-Allow-Origin"])
         assertEquals("public, max-age=86400", image.headers["Cache-Control"])
         assertEquals("image/jpg", image.mimeType)
-        assertTrue(image.body.contentEquals(byteArrayOf(1, 2, 3)))
+        assertTrue("Cover responses must stream via LocalInterceptResponse.stream instead of buffering body", image.body.isEmpty())
+        assertNotNull(image.stream)
+        assertTrue(image.stream!!.use { it.readBytes() }.contentEquals(byteArrayOf(1, 2, 3)))
         assertEquals(405, intercept("a.jpg", "POST").statusCode)
         assertEquals(403, intercept("outside").statusCode)
         assertEquals(415, intercept("html").statusCode)
@@ -867,5 +885,338 @@ class AndroidSourceProxyTest {
         // 6. Clearing cookie also clears encrypted OAuth refresh metadata.
         store.clearCookie("soundcloud")
         assertNull(store.readOAuthMetadata("soundcloud"))
+    }
+
+    @Test
+    fun coverStreamingEnforcesSizeCapClosesResponseAndCapsConcurrencyWithoutStarvingAudio() {
+        val (store, _) = createStore()
+        val registry = SourceProxyRegistry()
+
+        // 1. Known Content-Length > 16 MiB is rejected immediately with HTTP 413 without reading body.
+        val oversizedHeaderClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "image/jpeg")
+                    .header("Content-Length", (AndroidSourceHttpProxy.MAX_BINARY_BYTES + 1L).toString())
+                    .body(ByteArray(16).toResponseBody("image/jpeg".toMediaType()))
+                    .build()
+            })
+            .build()
+        val oversizedProxy = AndroidSourceHttpProxy(store, registry, oversizedHeaderClient)
+        val tooLarge = oversizedProxy.openCoverMedia("https://p1.music.126.net/huge.jpg")
+        assertFalse(tooLarge.ok)
+        assertEquals(413, tooLarge.status)
+        tooLarge.stream.close()
+
+        // 2. Chunked/unknown-length stream exceeding maxBytes aborts with IOException and closes underlying resource.
+        val closedFlag = AtomicBoolean(false)
+        val resource = Closeable { closedFlag.set(true) }
+        val bounded = BoundedProxyInputStream(
+            delegate = ByteArrayInputStream(ByteArray(2048) { 7 }),
+            resource = resource,
+            maxBytes = 1024L,
+        )
+        try {
+            bounded.readBytes()
+            fail("Expected BoundedProxyInputStream to throw IOException on overflow")
+        } catch (_: IOException) {
+            // Expected
+        }
+        assertTrue("Underlying resource must be closed when BoundedProxyInputStream overflows", closedFlag.get())
+
+        // 2b. BoundedProxyInputStream auto-closes resource and fires onClose exactly once upon reaching EOF.
+        val eofCloseCount = AtomicInteger(0)
+        val eofOnCloseCount = AtomicInteger(0)
+        val eofStream = BoundedProxyInputStream(
+            delegate = ByteArrayInputStream(byteArrayOf(10, 20, 30)),
+            resource = Closeable { eofCloseCount.incrementAndGet() },
+            maxBytes = 1024L,
+            onClose = { eofOnCloseCount.incrementAndGet() },
+        )
+        val eofBuf = ByteArray(16)
+        assertEquals(3, eofStream.read(eofBuf, 0, eofBuf.size))
+        assertEquals(0, eofCloseCount.get())
+        assertEquals(-1, eofStream.read(eofBuf, 0, eofBuf.size))
+        assertEquals("Underlying resource must auto-close on EOF", 1, eofCloseCount.get())
+        assertEquals("onClose must fire immediately on EOF", 1, eofOnCloseCount.get())
+        eofStream.close()
+        assertEquals("Subsequent close() must be idempotent", 1, eofCloseCount.get())
+        assertEquals("Subsequent close() must not re-fire onClose", 1, eofOnCloseCount.get())
+
+        // 2c. BoundedProxyInputStream auto-closes resource and fires onClose on mid-stream IOException.
+        val errCloseCount = AtomicInteger(0)
+        val errOnCloseCount = AtomicInteger(0)
+        val failingDelegate = object : java.io.InputStream() {
+            override fun read(): Int = throw IOException("simulated reset")
+            override fun read(b: ByteArray, off: Int, len: Int): Int = throw IOException("simulated reset")
+        }
+        val errStream = BoundedProxyInputStream(
+            delegate = failingDelegate,
+            resource = Closeable { errCloseCount.incrementAndGet() },
+            maxBytes = 1024L,
+            onClose = { errOnCloseCount.incrementAndGet() },
+        )
+        try {
+            errStream.read(ByteArray(8), 0, 8)
+            fail("Expected IOException")
+        } catch (_: IOException) {
+            // Expected
+        }
+        assertEquals(1, errCloseCount.get())
+        assertEquals(1, errOnCloseCount.get())
+
+        // 2d. End-to-end coverSemaphore holds permit while cover body streams and releases automatically on EOF.
+        val streamBodyClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "image/jpeg")
+                    .body(byteArrayOf(4, 5, 6).toResponseBody("image/jpeg".toMediaType()))
+                    .build()
+            })
+            .build()
+        val endToEndProxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = registry,
+            baseClient = streamBodyClient,
+            maxConcurrentCoverFetches = 1,
+            coverAcquireTimeoutMs = 50L,
+        )
+        val open1 = endToEndProxy.openCoverMedia("https://p1.music.126.net/stream1.jpg")
+        assertEquals(200, open1.status)
+        // Permit stays held while open1 body has not been drained/closed yet -> 2nd concurrent cover sheds with 503.
+        val blocked2 = endToEndProxy.openCoverMedia("https://p1.music.126.net/stream2.jpg")
+        assertEquals(503, blocked2.status)
+        blocked2.stream.close()
+        // Draining open1 to EOF auto-closes and releases the permit without needing explicit close().
+        val drained = ByteArray(16)
+        assertEquals(3, open1.stream.read(drained, 0, drained.size))
+        assertEquals(-1, open1.stream.read(drained, 0, drained.size))
+        val open3 = endToEndProxy.openCoverMedia("https://p1.music.126.net/stream3.jpg")
+        assertEquals(200, open3.status)
+        assertEquals(3, open3.stream.use { it.readBytes() }.size)
+
+        // 3. Cover concurrency cap sheds excess cover fetches (503) while openStreamMedia remains unblocked.
+        val coverEntered = CountDownLatch(2)
+        val releaseCovers = CountDownLatch(1)
+        val concurrentClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                if (req.url.host.endsWith(".music.126.net")) {
+                    coverEntered.countDown()
+                    releaseCovers.await(3, TimeUnit.SECONDS)
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "image/jpeg")
+                        .body(byteArrayOf(1, 2, 3, 4).toResponseBody("image/jpeg".toMediaType()))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "audio/mpeg")
+                        .body(byteArrayOf(9, 8, 7).toResponseBody("audio/mpeg".toMediaType()))
+                        .build()
+                }
+            })
+            .build()
+        val cappedProxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = registry,
+            baseClient = concurrentClient,
+            maxConcurrentCoverFetches = 2,
+            coverAcquireTimeoutMs = 120L,
+        )
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val f1 = pool.submit<Int> {
+                val r = cappedProxy.openCoverMedia("https://p1.music.126.net/c1.jpg")
+                r.stream.close()
+                r.status
+            }
+            val f2 = pool.submit<Int> {
+                val r = cappedProxy.openCoverMedia("https://p1.music.126.net/c2.jpg")
+                r.stream.close()
+                r.status
+            }
+            assertTrue(coverEntered.await(2, TimeUnit.SECONDS))
+
+            // 3rd cover request sheds load with 503 instead of piling up on intercept threads
+            val shed = cappedProxy.openCoverMedia("https://p1.music.126.net/c3.jpg")
+            assertFalse(shed.ok)
+            assertEquals(503, shed.status)
+            shed.stream.close()
+
+            // Audio stream request is NOT blocked by saturated cover fetches
+            val audio = cappedProxy.openStreamMedia("https://t4.bcbits.com/stream/abc/mp3-128/1")
+            assertTrue(audio.ok)
+            assertEquals(200, audio.status)
+            assertEquals(3, audio.stream.use { it.readBytes() }.size)
+
+            releaseCovers.countDown()
+            assertEquals(200, f1.get(2, TimeUnit.SECONDS))
+            assertEquals(200, f2.get(2, TimeUnit.SECONDS))
+        } finally {
+            releaseCovers.countDown()
+            pool.shutdownNow()
+        }
+
+        // 4. openStreamMedia enforces bounded redirect negotiation deadline across slow hops.
+        val redirectHops = AtomicInteger(0)
+        val slowRedirectClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val hop = redirectHops.incrementAndGet()
+                Thread.sleep(90)
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(302)
+                    .message("Found")
+                    .header("Location", "https://t4.bcbits.com/stream/hop$hop/mp3-128/1")
+                    .body("".toResponseBody("text/plain".toMediaType()))
+                    .build()
+            })
+            .build()
+        val deadlineProxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = registry,
+            baseClient = slowRedirectClient,
+            streamRedirectHopTimeoutMs = 100L,
+            streamNegotiationDeadlineMs = 150L,
+        )
+        val timedOutStream = deadlineProxy.openStreamMedia("https://t4.bcbits.com/stream/start/mp3-128/1")
+        assertFalse(timedOutStream.ok)
+        assertEquals(504, timedOutStream.status)
+        assertTrue("Expected redirect loop to stop before MAX_REDIRECTS (hops=${redirectHops.get()})", redirectHops.get() <= 2)
+        timedOutStream.stream.close()
+    }
+
+    @Test
+    fun sharedHttpClientsReusePoolIsolateCacheAndServeCoverDiskCacheHits() {
+        val tempCacheRoot = Files.createTempDirectory("folia-cover-cache-test").toFile()
+        try {
+            val netease = NeteaseBridge.defaultClient()
+            val sourceApi = AndroidSourceHttpProxy.defaultClient()
+            val aiProxy = AndroidAiHttpProxy.defaultClient()
+            val oauth = SoundCloudOAuthManager.defaultHttpClient()
+            val cover = FoliaHttpClients.coverClientForDir(tempCacheRoot)
+            val artwork = FoliaHttpClients.artworkClientForDir(tempCacheRoot)
+
+            // All native HTTP clients share the exact same ConnectionPool and Dispatcher.
+            for (client in listOf(netease, sourceApi, aiProxy, oauth, cover, artwork)) {
+                assertSame(FoliaHttpClients.connectionPool, client.connectionPool)
+                assertSame(FoliaHttpClients.dispatcher, client.dispatcher)
+            }
+
+            // Authenticated/API/AI/OAuth clients NEVER attach the public cover disk cache.
+            assertNull(netease.cache)
+            assertNull(sourceApi.cache)
+            assertNull(aiProxy.cache)
+            assertNull(oauth.cache)
+
+            // Cover proxy and notification artwork share the exact same bounded disk Cache instance.
+            assertNotNull(cover.cache)
+            assertSame(cover.cache, artwork.cache)
+            assertEquals(FoliaHttpClients.COVER_CACHE_MAX_BYTES, cover.cache!!.maxSize())
+
+            // Real OkHttp disk cache test via local loopback HTTP server:
+            // 1st fetch via coverClient populates disk cache; 2nd fetch via artworkClient hits disk cache with 0 upstream requests.
+            val payloadBytes = ByteArray(256 * 1024) { idx -> (idx % 251).toByte() }
+            val serverHits = AtomicInteger(0)
+            val serverSocket = ServerSocket(0)
+            val serverThread = Thread {
+                try {
+                    while (!serverSocket.isClosed) {
+                        val socket = serverSocket.accept()
+                        socket.use { s ->
+                            serverHits.incrementAndGet()
+                            val reader = s.getInputStream().bufferedReader()
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (line.isEmpty()) break
+                            }
+                            val header = (
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: image/jpeg\r\n" +
+                                    "Cache-Control: public, max-age=3600\r\n" +
+                                    "Content-Length: ${payloadBytes.size}\r\n" +
+                                    "Connection: close\r\n\r\n"
+                                ).toByteArray()
+                            val out = s.getOutputStream()
+                            out.write(header)
+                            out.write(payloadBytes)
+                            out.flush()
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Server closed at end of test
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+            try {
+                val url = "http://127.0.0.1:${serverSocket.localPort}/cover-256k.jpg"
+                val cache = cover.cache!!
+                val initialHitCount = cache.hitCount()
+
+                // First fetch via coverClient -> network fetch, populates shared disk cache.
+                val t0 = System.nanoTime()
+                cover.newCall(okhttp3.Request.Builder().url(url).get().build()).execute().use { res ->
+                    assertEquals(200, res.code)
+                    assertNotNull(res.networkResponse)
+                    val streamedTotal = res.body!!.byteStream().use { input ->
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                        }
+                        total
+                    }
+                    assertEquals(payloadBytes.size, streamedTotal)
+                }
+                val firstFetchUs = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - t0)
+                assertEquals(1, serverHits.get())
+
+                // Second fetch via artworkClient -> served from shared OkHttp disk cache with ZERO upstream fetches!
+                val t1 = System.nanoTime()
+                artwork.newCall(okhttp3.Request.Builder().url(url).get().build()).execute().use { res ->
+                    assertEquals(200, res.code)
+                    assertNotNull("Expected OkHttp disk cache response", res.cacheResponse)
+                    assertNull("Expected zero upstream network transfer on cache hit", res.networkResponse)
+                    val bytes = res.body!!.bytes()
+                    assertEquals(payloadBytes.size, bytes.size)
+                }
+                val cachedFetchUs = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - t1)
+
+                assertEquals("Repeat cacheable cover fetch must not hit upstream server", 1, serverHits.get())
+                assertEquals(initialHitCount + 1, cache.hitCount())
+                println("[Benchmark] 256 KiB cover fetch: coldNetwork=${firstFetchUs}us, sharedDiskCacheHit=${cachedFetchUs}us, upstreamHits=${serverHits.get()}")
+            } finally {
+                serverSocket.close()
+                serverThread.join(1_000)
+            }
+        } finally {
+            FoliaHttpClients.evictCoverCache()
+            tempCacheRoot.deleteRecursively()
+        }
     }
 }

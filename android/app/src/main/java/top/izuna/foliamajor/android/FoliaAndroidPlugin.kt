@@ -137,7 +137,7 @@ class FoliaAndroidPlugin : Plugin() {
         AndroidKeystoreSecretStore.create(context)
     }
     private val aiHttpProxy: AndroidAiHttpProxy by lazy {
-        AndroidAiHttpProxy(aiSecretStore)
+        AndroidAiHttpProxy(aiSecretStore, baseClient = FoliaHttpClients.aiProxyClient())
     }
     private val sourceSecretStore: AndroidSourceSecretStore by lazy {
         AndroidSourceSecretStore.create(context)
@@ -151,11 +151,13 @@ class FoliaAndroidPlugin : Plugin() {
                 redirectUri = BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI,
             ),
             secretStore = sourceSecretStore,
+            httpClient = FoliaHttpClients.soundCloudOAuthClient(),
         )
     }
     private val sourceHttpProxy: AndroidSourceHttpProxy by lazy {
         AndroidSourceHttpProxy(
             secretStore = sourceSecretStore,
+            baseClient = FoliaHttpClients.sourceApiClient(),
             authCookieResolver = { sourceId, failedToken ->
                 if (sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
                     soundCloudOAuthManager.refreshAndGetCookie(failedToken)
@@ -855,6 +857,7 @@ class FoliaAndroidPlugin : Plugin() {
     fun clearNativeCache(call: PluginCall) {
         aiExecutor.execute {
             try {
+                FoliaHttpClients.evictCoverCache()
                 val act = bridge?.activity
                 if (act != null && !act.isFinishing && !act.isDestroyed && bridge?.webView != null) {
                     val latch = CountDownLatch(1)
@@ -890,6 +893,9 @@ class FoliaAndroidPlugin : Plugin() {
      */
     @PluginMethod
     fun trimWebViewMemory(call: PluginCall) {
+        aiExecutor.execute {
+            FoliaHttpClients.evictIdleConnections()
+        }
         activity?.runOnUiThread {
             try {
                 bridge?.webView?.clearCache(false)
