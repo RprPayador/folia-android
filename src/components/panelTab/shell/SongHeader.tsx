@@ -55,7 +55,7 @@ const SongHeader: React.FC<SongHeaderProps> = ({ isBig, currentSong, coverUrl, l
                 style={isBig ? { width: '100%', height: coverHeight } : { width: FOLDED_PX, height: FOLDED_PX }}
             >
                 {coverUrl ? (
-                    <img src={getSizedCoverUrl(coverUrl, 512)} alt="Art" decoding="async" className="h-full w-full object-cover" />
+                    <img src={getSizedCoverUrl(coverUrl, 512)} alt="" decoding="async" className="h-full w-full object-cover" />
                 ) : (
                     <Disc size={isBig ? 40 : 20} className="text-[color:var(--st-t3)]" />
                 )}

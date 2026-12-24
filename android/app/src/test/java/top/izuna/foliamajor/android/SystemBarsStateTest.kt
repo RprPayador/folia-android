@@ -100,4 +100,57 @@ class SystemBarsStateTest {
         tracker.setLightSystemBars(false)
         assertFalse(tracker.isLightSystemBars())
     }
+
+    @Test
+    fun imeVisibleZeroesBottomSafeInsetAndRestoresOnClose() {
+        val tracker = SystemBarsStateTracker()
+
+        val closed = SystemBarsState.fromPixels(
+            topPx = 72,
+            rightPx = 0,
+            bottomPx = 48,
+            leftPx = 0,
+            density = 2f,
+            immersive = false,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+            imeVisible = false,
+        )
+        assertEquals(36, closed.top)
+        assertEquals(24, closed.bottom)
+        assertTrue(tracker.update(closed))
+
+        val imeOpen = SystemBarsState.fromPixels(
+            topPx = 72,
+            rightPx = 0,
+            bottomPx = 48,
+            leftPx = 0,
+            density = 2f,
+            immersive = false,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+            imeVisible = true,
+        )
+        assertEquals(36, imeOpen.top)
+        assertEquals(0, imeOpen.bottom)
+        assertTrue(tracker.update(imeOpen))
+        val imeScript = SystemBarsState.buildWebSyncScript(imeOpen)
+        assertTrue(imeScript.contains("['--android-safe-bottom', '0px']"))
+
+        val restored = SystemBarsState.fromPixels(
+            topPx = 72,
+            rightPx = 0,
+            bottomPx = 48,
+            leftPx = 0,
+            density = 2f,
+            immersive = false,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+            imeVisible = false,
+        )
+        assertEquals(24, restored.bottom)
+        assertTrue(tracker.update(restored))
+        val restoredScript = SystemBarsState.buildWebSyncScript(restored)
+        assertTrue(restoredScript.contains("['--android-safe-bottom', '24px']"))
+    }
 }

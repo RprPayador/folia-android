@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { PlayerState, type SongResult } from '../types';
+import { omni } from '../services/onlineMusic/omni';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../services/onlineMusic/songMetadata';
 import { getSizedCoverUrl } from '../utils/coverUrl';
 import {
@@ -9,11 +10,14 @@ import {
     ANDROID_BACKGROUND_EVENT,
     ANDROID_INSETS_CHANGED_EVENT,
     ANDROID_MEDIA_ACTION_EVENT,
+    ANDROID_SOURCE_AUTH_CHANGED_EVENT,
+    ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
     getAndroidNativePlugin,
     isAndroidApp,
     runAndroidBackHandlers,
     type AndroidMediaActionEvent,
     type AndroidPluginListenerHandle,
+    type AndroidSourceAuthChangedEvent,
     type AndroidSystemBarsState,
 } from '../utils/androidRuntime';
 import { useAndroidUiStore } from '../components/android/androidUiStore';
@@ -21,6 +25,7 @@ import { useAndroidVersionStore } from '../components/android/androidVersionStor
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
 import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
+import { useSearchNavigationStore } from '../stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { logPlaybackFailure } from '../utils/playbackFailure';
 import { getContrastRatio } from '../utils/themeColorMath';
@@ -97,12 +102,14 @@ export const resolveAndroidShouldImmerse = ({
     currentView,
     useClassicGrid,
     isOverlayOpen,
+    isSearchOpen = false,
 }: {
     currentView: 'home' | 'player' | 'lattice';
     useClassicGrid: boolean;
     isOverlayOpen: boolean;
+    isSearchOpen?: boolean;
 }): boolean => {
-    if (isOverlayOpen) return false;
+    if (isOverlayOpen || isSearchOpen) return false;
     return currentView === 'player'
         || currentView === 'lattice'
         || (currentView === 'home' && useClassicGrid);
@@ -140,9 +147,10 @@ export const useAndroidNativeBridge = ({
     const preventDisplaySleepDuringPlayback = useDesktopSettingsStore(state => state.preventDisplaySleepDuringPlayback);
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
+    const isSearchOpen = useSearchNavigationStore(state => state.isSearchOpen);
     const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCookieDialogOpen
-        || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen;
-    const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen });
+        || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen || isSearchOpen;
+    const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen, isSearchOpen });
     // The last state asked of the native shell, not the last state it reported: a report can be stale
     // (an event from before a request that is still in flight), and trusting one would drop the next
     // request. Every change of the desired state is sent exactly once.
@@ -152,6 +160,7 @@ export const useAndroidNativeBridge = ({
     const pushMediaStateRef = useRef<((overridePositionSec?: number) => void) | null>(null);
     const syncSystemBarAppearanceRef = useRef<(() => void) | null>(null);
     const handledMediaSeqsRef = useRef<Set<number>>(new Set());
+    const handledSourceAuthSeqsRef = useRef<Set<number>>(new Set());
     const lastBackgroundRef = useRef<boolean | null>(null);
 
     const callbacksRef = useRef({
@@ -359,6 +368,67 @@ export const useAndroidNativeBridge = ({
             window.removeEventListener(ANDROID_BACKGROUND_EVENT, onBrowserBackgroundChanged);
             for (const handle of handles) {
                 void handle.remove();
+            }
+        };
+    }, []);
+
+    // Persistent source auth listener mounted above Home so OAuth redirects and shared verification links
+    // refresh account state even during cold start, when Home is hidden, or when Classic Grid is active.
+    useEffect(() => {
+        if (!isAndroidApp()) return undefined;
+
+        let disposed = false;
+        let pluginHandle: AndroidPluginListenerHandle | null = null;
+
+        const handleSourceAuthChanged = (event: AndroidSourceAuthChangedEvent | null | undefined) => {
+            if (disposed || !event?.authenticated || !event.sourceId) return;
+            if (typeof event.seq === 'number' && Number.isFinite(event.seq)) {
+                const seen = handledSourceAuthSeqsRef.current;
+                if (seen.has(event.seq)) return;
+                seen.add(event.seq);
+                if (seen.size > MAX_TRACKED_MEDIA_ACTION_SEQS) {
+                    const oldest = seen.values().next().value;
+                    if (typeof oldest === 'number') seen.delete(oldest);
+                }
+            }
+            void omni.readAccount(event.sourceId, 'sign-in')
+                .then(() => {
+                    if (disposed) return;
+                    window.dispatchEvent(new CustomEvent<AndroidSourceAuthChangedEvent>(
+                        ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
+                        { detail: event },
+                    ));
+                })
+                .catch((error: unknown) => {
+                    console.warn('[AndroidBridge] Failed to refresh account after native auth change', error);
+                });
+        };
+
+        const onBrowserSourceAuthChanged = (event: Event) => {
+            handleSourceAuthChanged((event as CustomEvent<AndroidSourceAuthChangedEvent | null>).detail);
+        };
+        window.addEventListener(ANDROID_SOURCE_AUTH_CHANGED_EVENT, onBrowserSourceAuthChanged);
+
+        const plugin = getAndroidNativePlugin();
+        if (plugin) {
+            void Promise.resolve(plugin.addListener('sourceAuthChanged', handleSourceAuthChanged))
+                .then(handle => {
+                    if (disposed) {
+                        void handle.remove();
+                    } else {
+                        pluginHandle = handle;
+                    }
+                })
+                .catch((error: unknown) => {
+                    console.warn('[AndroidBridge] Failed to attach sourceAuthChanged listener', error);
+                });
+        }
+
+        return () => {
+            disposed = true;
+            window.removeEventListener(ANDROID_SOURCE_AUTH_CHANGED_EVENT, onBrowserSourceAuthChanged);
+            if (pluginHandle) {
+                void pluginHandle.remove();
             }
         };
     }, []);

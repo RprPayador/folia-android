@@ -303,6 +303,11 @@ internal class RangeAwareProxyInputStream(
     }
 }
 
+data class AuthCookieResolution(
+    val cookie: String?,
+    val refreshed: Boolean,
+)
+
 /**
  * Streaming InputStream wrapper for cover art responses that enforces a strict upper byte limit
  * (16 MiB) on chunked/unknown-length bodies and immediately closes the underlying OkHttp Response
@@ -388,6 +393,7 @@ class AndroidSourceHttpProxy(
     val registry: SourceProxyRegistry = SourceProxyRegistry(),
     private val baseClient: OkHttpClient = defaultClient(),
     private val oauthTokenRefresher: ((sourceId: String, failedToken: String?) -> Boolean)? = null,
+    private val authCookieResolver: ((sourceId: String, failedToken: String?) -> AuthCookieResolution?)? = null,
     private val coverClient: OkHttpClient? = null,
     maxConcurrentCoverFetches: Int = DEFAULT_MAX_CONCURRENT_COVER_FETCHES,
     private val coverAcquireTimeoutMs: Long = DEFAULT_COVER_ACQUIRE_TIMEOUT_MS,
@@ -546,14 +552,30 @@ class AndroidSourceHttpProxy(
             )
         }
 
-        if (req.includeAuth && oauthTokenRefresher != null) {
-            try {
-                oauthTokenRefresher.invoke(policy.sourceId, null)
-            } catch (_: Exception) {
-                // Best-effort proactive refresh before issuing the request.
+        var savedCookie: String? = null
+        if (req.includeAuth) {
+            val resolved = if (authCookieResolver != null) {
+                try {
+                    authCookieResolver.invoke(policy.sourceId, null)
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+            if (resolved != null) {
+                savedCookie = resolved.cookie
+            } else {
+                if (oauthTokenRefresher != null) {
+                    try {
+                        oauthTokenRefresher.invoke(policy.sourceId, null)
+                    } catch (_: Exception) {
+                        // Best-effort proactive refresh before issuing the request.
+                    }
+                }
+                savedCookie = secretStore.readCookie(policy.sourceId)
             }
         }
-        var savedCookie = if (req.includeAuth) secretStore.readCookie(policy.sourceId) else null
         val safeTimeout = req.timeoutMs.coerceIn(5_000L, 60_000L)
         val client = baseClient.newBuilder()
             .callTimeout(safeTimeout, TimeUnit.MILLISECONDS)
@@ -625,22 +647,39 @@ class AndroidSourceHttpProxy(
                         response.code == 401 &&
                         req.includeAuth &&
                         !retriedAuthRefresh &&
-                        oauthTokenRefresher != null &&
+                        (authCookieResolver != null || oauthTokenRefresher != null) &&
                         policy.shouldAttachAuthHeader(host)
                     ) {
                         val failedToken = extractAuthToken(
                             savedCookie,
                             policy.authHeaderCookieName ?: policy.requiredCookieName,
                         )
-                        val refreshed = try {
-                            oauthTokenRefresher.invoke(policy.sourceId, failedToken)
-                        } catch (_: Exception) {
-                            false
+                        val resolved = if (authCookieResolver != null) {
+                            try {
+                                authCookieResolver.invoke(policy.sourceId, failedToken)
+                            } catch (_: Exception) {
+                                null
+                            }
+                        } else {
+                            null
                         }
-                        if (refreshed) {
-                            savedCookie = secretStore.readCookie(policy.sourceId)
-                            retriedAuthRefresh = true
-                            shouldRetryAfterRefresh = true
+                        if (resolved != null) {
+                            if (resolved.refreshed) {
+                                savedCookie = resolved.cookie
+                                retriedAuthRefresh = true
+                                shouldRetryAfterRefresh = true
+                            }
+                        } else if (oauthTokenRefresher != null) {
+                            val refreshed = try {
+                                oauthTokenRefresher.invoke(policy.sourceId, failedToken)
+                            } catch (_: Exception) {
+                                false
+                            }
+                            if (refreshed) {
+                                savedCookie = secretStore.readCookie(policy.sourceId)
+                                retriedAuthRefresh = true
+                                shouldRetryAfterRefresh = true
+                            }
                         }
                     }
 

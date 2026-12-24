@@ -31,6 +31,7 @@ import { VISUALIZER_REGISTRY, getVisualizerModeLabel } from '../visualizer/regis
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
+import { computeAndroidQueueListHeight } from '../../utils/androidRuntime';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../stores/useAddToPlaylistStore';
 import { useWallChromeIdle } from '../wall/useWallChromeIdle';
@@ -234,7 +235,22 @@ const hudFade = (visible: boolean) => (visible
     : 'pointer-events-none opacity-0');
 
 /** Isolates 4Hz progress clock updates so AndroidPlayerOverlay does not re-render its whole HUD during playback. */
-const AndroidScrubber = React.memo(function AndroidScrubber({
+const ANDROID_SCRUBBER_KEY_STEP_SEC = 5;
+const ANDROID_SCRUBBER_COARSE_STEP_SEC = 15;
+const ANDROID_SCRUBBER_SETTLE_MS = 150;
+
+const isAndroidScrubberSeekKey = (key: string): boolean => (
+    key === 'ArrowLeft'
+    || key === 'ArrowRight'
+    || key === 'ArrowUp'
+    || key === 'ArrowDown'
+    || key === 'PageUp'
+    || key === 'PageDown'
+    || key === 'Home'
+    || key === 'End'
+);
+
+export const AndroidScrubber = React.memo(function AndroidScrubber({
     currentTime,
     safeDuration,
     onSeek,
@@ -250,6 +266,15 @@ const AndroidScrubber = React.memo(function AndroidScrubber({
     const [displaySec, setDisplaySec] = useState(() => currentTime.get());
     const [scrubbingSec, setScrubbingSec] = useState<number | null>(null);
     const lastClockSyncRef = useRef(0);
+    const pendingKeySeekRef = useRef<number | null>(null);
+    const keySeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const clearKeySeekTimer = useCallback(() => {
+        if (keySeekTimerRef.current !== null) {
+            clearTimeout(keySeekTimerRef.current);
+            keySeekTimerRef.current = null;
+        }
+    }, []);
 
     useEffect(() => {
         setDisplaySec(currentTime.get());
@@ -262,14 +287,57 @@ const AndroidScrubber = React.memo(function AndroidScrubber({
         });
     }, [currentTime]);
 
+    useEffect(() => () => {
+        clearKeySeekTimer();
+    }, [clearKeySeekTimer]);
+
     const activeTimeSec = scrubbingSec ?? displaySec;
     const progressPercent = safeDuration > 0 ? Math.min(100, Math.max(0, (activeTimeSec / safeDuration) * 100)) : 0;
 
-    const commitSeek = (value: number) => {
+    const commitSeek = useCallback((value: number) => {
+        clearKeySeekTimer();
+        pendingKeySeekRef.current = null;
         setScrubbingSec(null);
         if (Number.isFinite(value)) {
             onSeek(Math.max(0, Math.min(safeDuration || value, value)));
         }
+    }, [clearKeySeekTimer, onSeek, safeDuration]);
+
+    const flushPendingKeySeek = useCallback(() => {
+        clearKeySeekTimer();
+        const pending = pendingKeySeekRef.current;
+        if (pending === null) return;
+        commitSeek(pending);
+    }, [clearKeySeekTimer, commitSeek]);
+
+    const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+        if (!isAndroidScrubberSeekKey(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+
+        const base = pendingKeySeekRef.current ?? activeTimeSec;
+        let rawNext = base;
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+            rawNext = base - ANDROID_SCRUBBER_KEY_STEP_SEC;
+        } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+            rawNext = base + ANDROID_SCRUBBER_KEY_STEP_SEC;
+        } else if (event.key === 'PageDown') {
+            rawNext = base - ANDROID_SCRUBBER_COARSE_STEP_SEC;
+        } else if (event.key === 'PageUp') {
+            rawNext = base + ANDROID_SCRUBBER_COARSE_STEP_SEC;
+        } else if (event.key === 'Home') {
+            rawNext = 0;
+        } else if (event.key === 'End') {
+            rawNext = safeDuration;
+        }
+
+        const next = Math.max(0, Math.min(safeDuration, rawNext));
+        pendingKeySeekRef.current = next;
+        setScrubbingSec(next);
+        clearKeySeekTimer();
+        keySeekTimerRef.current = setTimeout(() => {
+            flushPendingKeySeek();
+        }, ANDROID_SCRUBBER_SETTLE_MS);
     };
 
     return (
@@ -281,7 +349,34 @@ const AndroidScrubber = React.memo(function AndroidScrubber({
                 className={`android-scrubber relative flex min-w-0 flex-1 items-center ${compact ? 'h-9' : 'h-11'}`}
                 style={{ '--android-scrubber-progress': `${progressPercent / 100}` } as React.CSSProperties}
             >
-                <div className="h-1 w-full overflow-hidden rounded-full bg-white/25">
+                <input
+                    type="range"
+                    min={0}
+                    max={Math.max(1, safeDuration)}
+                    step={0.5}
+                    value={Math.min(safeDuration, activeTimeSec)}
+                    aria-label={seekLabel}
+                    aria-valuetext={`${formatClock(activeTimeSec)} / ${formatClock(safeDuration)}`}
+                    onChange={event => {
+                        const val = Number(event.target.value);
+                        setScrubbingSec(val);
+                    }}
+                    onPointerUp={event => commitSeek(Number((event.target as HTMLInputElement).value))}
+                    onPointerCancel={event => commitSeek(Number((event.target as HTMLInputElement).value))}
+                    onKeyDown={handleKeyDown}
+                    onKeyUp={event => {
+                        if (isAndroidScrubberSeekKey(event.key)) {
+                            flushPendingKeySeek();
+                        }
+                    }}
+                    onBlur={() => {
+                        if (pendingKeySeekRef.current !== null) {
+                            flushPendingKeySeek();
+                        }
+                    }}
+                    className="android-scrubber-input absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                />
+                <div className="android-scrubber-track h-1 w-full overflow-hidden rounded-full bg-white/25">
                     <div className="android-scrubber-fill h-full w-full rounded-full bg-white" />
                 </div>
                 <div
@@ -290,26 +385,6 @@ const AndroidScrubber = React.memo(function AndroidScrubber({
                 >
                     <span className="android-scrubber-thumb absolute right-0 top-1/2 h-3.5 w-3.5 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.45)]" />
                 </div>
-                <input
-                    type="range"
-                    min={0}
-                    max={Math.max(1, safeDuration)}
-                    step={0.5}
-                    value={Math.min(safeDuration, activeTimeSec)}
-                    aria-label={seekLabel}
-                    onChange={event => {
-                        const val = Number(event.target.value);
-                        setScrubbingSec(val);
-                    }}
-                    onPointerUp={event => commitSeek(Number((event.target as HTMLInputElement).value))}
-                    onPointerCancel={event => commitSeek(Number((event.target as HTMLInputElement).value))}
-                    onKeyUp={event => {
-                        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End') {
-                            commitSeek(Number((event.target as HTMLInputElement).value));
-                        }
-                    }}
-                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                />
             </div>
             <span className="w-9 shrink-0 text-[11px] font-medium tabular-nums text-white/70">
                 {formatClock(safeDuration)}
@@ -479,9 +554,10 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         unknownArtistLabel,
         onSelectSong: handleQueueSelectSong,
     }), [currentSongKey, handleQueueSelectSong, playQueue, unknownArtistLabel]);
-    const queueListHeight = Math.min(
-        playQueue.length * QUEUE_ROW_HEIGHT,
-        Math.max(240, Math.round(viewport.height * 0.56)),
+    const queueListHeight = computeAndroidQueueListHeight(
+        viewport.height,
+        playQueue.length,
+        QUEUE_ROW_HEIGHT,
     );
     const { lightweightStyles, visualEngineStyles } = useMemo(() => {
         const all = VISUALIZER_REGISTRY.map(entry => ({
@@ -1233,15 +1309,15 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             {/* Audio Quality Picker Sheet */}
             {isQualityPickerOpen && (
                 <div
-                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]"
                     onClick={() => setQualityPickerOpen(false)}
                 >
                     <div
-                        className="w-full max-w-sm rounded-t-3xl border border-white/12 bg-[#121218] p-5 shadow-2xl sm:rounded-3xl"
+                        className="flex max-h-[78vh] w-full max-w-sm flex-col overflow-hidden rounded-t-3xl border border-white/12 bg-[#121218] p-5 shadow-2xl sm:rounded-3xl"
                         style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 18px)' }}
                         onClick={event => event.stopPropagation()}
                     >
-                        <div className="flex items-center justify-between pb-3">
+                        <div className="flex shrink-0 items-center justify-between pb-3">
                             <h3 className="text-base font-bold sm:text-lg">
                                 {qualityPicker.providerLabel
                                     ? `${t('android.actions.quality')} · ${qualityPicker.providerLabel}`
@@ -1256,7 +1332,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                 <X size={20} />
                             </button>
                         </div>
-                        <div className="space-y-2.5" data-testid="android-quality-options">
+                        <div className="android-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto" data-testid="android-quality-options">
                             {qualityPicker.options.length === 0 ? (
                                 <p className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/70">
                                     {t('android.likes.nonOnlineShort')}
@@ -1290,7 +1366,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             {/* Play Queue Drawer */}
             {isQueueSheetOpen && (
                 <div
-                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]"
                     onClick={() => setQueueSheetOpen(false)}
                 >
                     <div
