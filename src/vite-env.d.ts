@@ -898,6 +898,7 @@ declare global {
       hasLocalCoverAsset: (assetId: string) => Promise<boolean>;
       saveLocalCoverAsset: (assetId: string, data: ArrayBuffer, mimeType: string) => Promise<boolean>;
       removeLocalCoverAsset: (assetId: string) => Promise<boolean>;
+      removeLocalCoverAssets?: (assetIds: string[]) => Promise<number>;
       clearLocalCoverAssets: () => Promise<boolean>;
       generateTheme: (lyricsText: string, options?: { isPureMusic?: boolean; songTitle?: string }) => Promise<any>;
       /** Word-segments lyric lines with the user's configured model. Resolves to one boundary array per line. */
