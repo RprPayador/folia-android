@@ -15,8 +15,6 @@ import {
     Palette,
     Pause,
     Play,
-    Repeat,
-    Repeat1,
     Settings,
     SkipBack,
     SkipForward,
@@ -35,6 +33,7 @@ import { computeAndroidQueueListHeight } from '../../utils/androidRuntime';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../stores/useAddToPlaylistStore';
 import { useWallChromeIdle } from '../wall/useWallChromeIdle';
+import { loopModeIcon, loopModeLabelName } from '../shared/loopModeDisplay';
 import { schedulePrewarmLatticeLyricsChunk } from '../app/lattice/lyrics/prewarmLatticeLyrics';
 import {
     resolveAndroidDualLikeState,
@@ -210,6 +209,7 @@ const QueueDrawerRow = ({
         <div style={style} className="pb-1.5">
             <button
                 type="button"
+                aria-current={isActive ? 'true' : undefined}
                 onClick={() => onSelectSong(song)}
                 className={`android-list-row flex h-[56px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left ${
                     isActive ? 'bg-white/14 font-semibold text-white' : 'active:bg-white/10'
@@ -698,17 +698,22 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         const skipIconSize = isTabletMode ? 27 : isCompactLandscape ? 22 : 25;
         const playIconSize = isTabletMode ? 27 : isCompactLandscape ? 22 : 26;
 
+        const LoopIcon = loopModeIcon(loopMode);
+        const loopLabel = t(`player.${loopModeLabelName(loopMode)}`);
+
         return (
             <div className="flex w-full items-center justify-between gap-2">
                 <button
                     type="button"
                     onClick={onToggleLoop}
-                    aria-label={t('android.actions.loopMode')}
+                    aria-label={loopLabel}
+                    aria-pressed={loopMode !== 'off'}
+                    title={loopLabel}
                     className={`android-touch-target flex items-center justify-center rounded-full transition-colors active:scale-90 ${
                         loopMode === 'off' ? 'text-white/50' : 'text-white'
                     }`}
                 >
-                    {loopMode === 'one' ? <Repeat1 size={21} /> : <Repeat size={21} />}
+                    <LoopIcon size={21} />
                 </button>
 
                 <button
@@ -953,6 +958,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         <button
                             key={style.mode}
                             type="button"
+                            aria-pressed={active}
                             onClick={() => {
                                 onVisualizerModeChange(style.mode);
                                 setStylePickerOpen(false);
@@ -1255,6 +1261,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                                     key={item.id}
                                                     type="button"
                                                     disabled={item.disabled}
+                                                    aria-pressed={bgMode === item.id}
                                                     onClick={() => onSelectThemeMode(item.id)}
                                                     className={`min-h-[42px] rounded-xl border px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                                                         bgMode === item.id
@@ -1343,6 +1350,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                     <button
                                         key={option.id}
                                         type="button"
+                                        aria-pressed={active}
                                         data-testid={`android-quality-option-${option.id}`}
                                         onClick={() => {
                                             onAudioQualityChange(option.id);

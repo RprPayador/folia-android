@@ -75,7 +75,8 @@ const VolumeRow: React.FC<VolumeRowProps> = ({
         <>
             <div className="flex h-10 items-center gap-2">
                 <PanelIconButton
-                    label={t('ui.volume')}
+                    label={isMuted ? t('a11y.unmute') : t('a11y.mute')}
+                    pressed={isMuted}
                     onClick={(event) => {
                         event.stopPropagation();
                         onToggleMute();

@@ -18,9 +18,21 @@ type TabDockProps<T extends string> = {
     tabs: ReadonlyArray<DockTab<T>>;
     currentTab: T;
     onTabChange: (tab: T) => void;
+    ariaLabel?: string;
+    idPrefix?: string;
+    getTabId?: (tab: T) => string;
+    getPanelId?: (tab: T) => string;
 };
 
-export const TabDock = <T extends string>({ tabs, currentTab, onTabChange }: TabDockProps<T>): React.ReactElement => {
+export const TabDock = <T extends string>({
+    tabs,
+    currentTab,
+    onTabChange,
+    ariaLabel,
+    idPrefix,
+    getTabId,
+    getPanelId,
+}: TabDockProps<T>): React.ReactElement => {
     const rowRef = useRef<HTMLDivElement>(null);
     const namesRef = useRef<HTMLDivElement>(null);
     const row = useMeasuredSize(rowRef);
@@ -33,6 +45,11 @@ export const TabDock = <T extends string>({ tabs, currentTab, onTabChange }: Tab
             <Segments
                 size="l"
                 fill
+                mode="tablist"
+                ariaLabel={ariaLabel}
+                idPrefix={idPrefix}
+                getTabId={getTabId}
+                getPanelId={getPanelId}
                 value={currentTab}
                 onChange={onTabChange}
                 options={tabs.map(tab => ({

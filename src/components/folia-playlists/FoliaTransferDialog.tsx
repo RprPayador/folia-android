@@ -220,7 +220,7 @@ const FoliaTransferDialog: React.FC<Props> = ({ request, playlists, isDaylight, 
             >
                 <span
                     aria-hidden
-                    className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border ${checked ? 'border-[var(--st-accent)]' : 'border-[var(--st-line2)]'}`}
+                    className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border ${checked ? 'border-[var(--st-accent)]' : 'border-[var(--st-control-border)]'}`}
                 >
                     {checked && <span className="h-2 w-2 rounded-full bg-[var(--st-accent)]" />}
                 </span>

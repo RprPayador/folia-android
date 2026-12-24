@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Search, Loader2, Settings, Cable, X, Menu } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -42,6 +42,7 @@ import { openSettings } from '../../../../stores/useSettingsModalStore';
 import { useUpdateIndicator } from '../../../../hooks/useUpdateIndicator';
 import { useIsBottomLayoutCompact } from '../../../../stores/useBottomDockStore';
 import { useComboboxAria } from '../../../../components/shared/useComboboxAria';
+import { buildTablistIds } from '../../../../hooks/useRovingTablist';
 
 // src/library/suites/grid/home/Grid3D.tsx
 // Glassmorphic interactive desktop home view replacing the legacy 3D carousel.
@@ -140,6 +141,7 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
     } = props;
 
     const { t, i18n } = useTranslation();
+    const onlineTabsId = useId();
     const {
         isDaylight,
     } = useThemeSettingsStore(useShallow(state => ({
@@ -891,7 +893,7 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
             <main id="main-content" tabIndex={-1} className="flex-1 min-h-0 flex flex-col items-center justify-center relative">
                 {/* 没有卡片列表的在线页（探索、未登录、无账户、没有音源）：二级页签单独画在同一个位置。 */}
                 {isOnlineTab && !showOnlineList && (
-                    <OnlineGridTabsRow tabs={onlineTabs} isDaylight={isDaylight} label={onlineTabsLabel} />
+                    <OnlineGridTabsRow tabs={onlineTabs} isDaylight={isDaylight} label={onlineTabsLabel} idPrefix={onlineTabsId} />
                 )}
                 {homeViewTab === 'folia' ? (
                     // Folia 组：聚合歌单的卡片（不设二级页签）；新建、排序、导入、打开速记簿在右上角。
@@ -911,49 +913,62 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                             declaredHomeActions={declaredActions}
                         />
                     </div>
-                ) : isOnlineTab && noOnlineSources ? (
-                    <HomeNoticePanel
-                        testId="home-no-sources"
-                        icon={Cable}
-                        title={t('home.noSourcesTitle')}
-                        body={t('home.noSourcesBody')}
-                        isDaylight={isDaylight}
-                        action={openSourceSettings ? { label: t('home.noSourcesAction'), icon: Cable, run: openSourceSettings } : undefined}
-                    />
-                ) : isOnlineTab && activeAccountView === 'accountless' ? (
-                    <OnlineProviderAccountlessPanel
-                        providerLabel={activeProviderLabel}
-                        isDaylight={isDaylight}
-                        onSearch={() => {
-                            // 紧凑档的搜索层收起时是 inert 的，直接 focus() 不生效（点了像没反应）：
-                            // 先把它展开，展开后的 effect 会在下一帧把焦点交给输入框。
-                            if (isCompact) {
-                                setIsCompactSearchOpen(true);
-                                return;
-                            }
-                            searchInputRef.current?.focus();
-                        }}
-                    />
-                ) : isOnlineTab && activeAccountView === 'resolving' ? (
-                    <div className="flex flex-1 w-full items-center justify-center" aria-busy="true">
-                        <Loader2 className="animate-spin opacity-30" size={28} />
-                    </div>
-                ) : isOnlineTab && activeAccountView === 'guest' ? (
-                    // One button: it opens the sign-in window, where the platform is chosen.
-                    <HomeLoginPanel account={account} />
-                ) : homeViewTab === 'explore' ? (
-                    online.canUseExplore && (
-                        <ExploreSurface
-                            // Another platform or account starts from its own: how far a section was opened is not carried over.
-                            key={`${activeProviderId}:${activeUser?.id ?? ''}`}
-                            providerId={activeProviderId}
-                            accountId={String(activeUser?.id ?? '')}
-                            scope={`${activeUser?.id ?? ''}:${i18n.language}`}
-                            onPlaySong={(song, queue) => onPlaySong(song, queue, false)}
-                            onOpenCollection={collection => onOpenGridView?.(createOnlineGridViewCollection(collection, activeProviderId))}
-                        />
-                    )
-                ) : showOnlineList ? (
+                ) : isOnlineTab && !showOnlineList ? (() => {
+                    const activeOnlineTabId = onlineTabs.find(tab => tab.active)?.id ?? onlineTabs[0]?.id;
+                    const onlinePanelIds = activeOnlineTabId ? buildTablistIds(onlineTabsId, activeOnlineTabId) : null;
+                    return (
+                        <div
+                            role={onlinePanelIds ? 'tabpanel' : undefined}
+                            id={onlinePanelIds?.panelId}
+                            aria-labelledby={onlinePanelIds?.tabId}
+                            className="flex-1 min-h-0 w-full flex flex-col items-center justify-center"
+                        >
+                            {noOnlineSources ? (
+                                <HomeNoticePanel
+                                    testId="home-no-sources"
+                                    icon={Cable}
+                                    title={t('home.noSourcesTitle')}
+                                    body={t('home.noSourcesBody')}
+                                    isDaylight={isDaylight}
+                                    action={openSourceSettings ? { label: t('home.noSourcesAction'), icon: Cable, run: openSourceSettings } : undefined}
+                                />
+                            ) : activeAccountView === 'accountless' ? (
+                                <OnlineProviderAccountlessPanel
+                                    providerLabel={activeProviderLabel}
+                                    isDaylight={isDaylight}
+                                    onSearch={() => {
+                                        // 紧凑档的搜索层收起时是 inert 的，直接 focus() 不生效（点了像没反应）：
+                                        // 先把它展开，展开后的 effect 会在下一帧把焦点交给输入框。
+                                        if (isCompact) {
+                                            setIsCompactSearchOpen(true);
+                                            return;
+                                        }
+                                        searchInputRef.current?.focus();
+                                    }}
+                                />
+                            ) : activeAccountView === 'resolving' ? (
+                                <div className="flex flex-1 w-full items-center justify-center" aria-busy="true">
+                                    <Loader2 className="animate-spin opacity-30" size={28} />
+                                </div>
+                            ) : activeAccountView === 'guest' ? (
+                                // One button: it opens the sign-in window, where the platform is chosen.
+                                <HomeLoginPanel account={account} />
+                            ) : homeViewTab === 'explore' ? (
+                                online.canUseExplore && (
+                                    <ExploreSurface
+                                        // Another platform or account starts from its own: how far a section was opened is not carried over.
+                                        key={`${activeProviderId}:${activeUser?.id ?? ''}`}
+                                        providerId={activeProviderId}
+                                        accountId={String(activeUser?.id ?? '')}
+                                        scope={`${activeUser?.id ?? ''}:${i18n.language}`}
+                                        onPlaySong={(song, queue) => onPlaySong(song, queue, false)}
+                                        onOpenCollection={collection => onOpenGridView?.(createOnlineGridViewCollection(collection, activeProviderId))}
+                                    />
+                                )
+                            ) : null}
+                        </div>
+                    );
+                })() : showOnlineList ? (
                     <DesktopGrid3DSurface
                         focusMemoryScope={JSON.stringify(['online', activeProviderId, activeUser?.id ?? null, homeViewTab])}
                         title={onlineList.title}

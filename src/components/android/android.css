@@ -986,8 +986,9 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     --android-fill-active: rgba(247, 244, 238, 0.14);
     --android-fill-primary: rgba(247, 244, 238, 0.16);
     --android-fill-pressed: rgba(247, 244, 238, 0.18);
-    --android-check-border: rgba(247, 244, 238, 0.30);
-    --android-status-muted: rgba(247, 244, 238, 0.24);
+    --android-check-border: rgba(247, 244, 238, 0.40);
+    --android-status-muted: rgba(247, 244, 238, 0.40);
+    --android-status-ok: #34d399;
     --android-tag-border: rgba(247, 244, 238, 0.18);
     --android-warning-border: rgba(245, 158, 11, 0.45);
     --android-accent: var(--text-accent, var(--text-primary, #f7f4ee));
@@ -1012,8 +1013,9 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     --android-fill-active: rgba(28, 25, 23, 0.14);
     --android-fill-primary: rgba(28, 25, 23, 0.16);
     --android-fill-pressed: rgba(28, 25, 23, 0.18);
-    --android-check-border: rgba(28, 25, 23, 0.30);
-    --android-status-muted: rgba(28, 25, 23, 0.24);
+    --android-check-border: rgba(28, 25, 23, 0.50);
+    --android-status-muted: rgba(28, 25, 23, 0.50);
+    --android-status-ok: #047857;
     --android-tag-border: rgba(28, 25, 23, 0.18);
     --android-shadow: 0 24px 64px rgb(42 35 27 / 18%);
     --android-rail-shadow: 14px 0 44px rgb(42 35 27 / 10%);
@@ -1033,8 +1035,8 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
         --android-fill-active: color-mix(in srgb, var(--android-ink) 14%, transparent);
         --android-fill-primary: color-mix(in srgb, var(--android-ink) 16%, transparent);
         --android-fill-pressed: color-mix(in srgb, var(--android-ink) 18%, transparent);
-        --android-check-border: color-mix(in srgb, var(--android-ink) 30%, transparent);
-        --android-status-muted: color-mix(in srgb, var(--android-ink) 24%, transparent);
+        --android-check-border: color-mix(in srgb, var(--android-ink) 40%, transparent);
+        --android-status-muted: color-mix(in srgb, var(--android-ink) 40%, transparent);
         --android-tag-border: color-mix(in srgb, var(--android-ink) 18%, transparent);
         --android-warning-border: color-mix(in srgb, #f59e0b 45%, transparent);
         /* 墙面：与 wall.css 的 .lattice-root 同一身（两团主题光晕 + 底色）。 */
@@ -1043,6 +1045,11 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
             radial-gradient(circle at 86% 82%, color-mix(in srgb, var(--text-secondary, #6a48ff) 20%, transparent), transparent 32%),
             var(--bg-color, #070707);
         background: var(--android-wall);
+    }
+
+    .android-touch-home.is-daylight {
+        --android-check-border: color-mix(in srgb, var(--android-ink) 50%, transparent);
+        --android-status-muted: color-mix(in srgb, var(--android-ink) 50%, transparent);
     }
 }
 
@@ -1208,9 +1215,9 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     white-space: nowrap;
 }
 
-.android-source-status { width: 6px; height: 6px; flex: none; border-radius: 999px; }
-.android-source-status.is-signed-in { background: #34d399; }
-.android-source-status.is-signed-out { background: var(--android-status-muted); }
+.android-source-status { width: 8px; height: 8px; flex: none; border-radius: 999px; box-sizing: border-box; }
+.android-source-status.is-signed-in { background: var(--android-status-ok); }
+.android-source-status.is-signed-out { background: transparent; border: 1.5px solid var(--android-status-muted); }
 
 .android-source-action {
     display: grid;

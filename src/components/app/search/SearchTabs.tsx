@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import type { SearchKind, SearchSource } from '../../../stores/useSearchNavigationStore';
 import { useReducedMotionFor } from '../../../hooks/useReducedMotionFor';
+import { useRovingTablist } from '../../../hooks/useRovingTablist';
 import { omni } from '../../../services/onlineMusic/omni';
 
 // src/components/app/search/SearchTabs.tsx
@@ -32,13 +33,23 @@ type SearchTabsProps = {
     kind: SearchKind;
     onSelectSource: (source: SearchSource) => void;
     onSelectKind: (kind: SearchKind) => void;
+    kindTabsIdPrefix?: string;
 };
 
-const SearchTabs: React.FC<SearchTabsProps> = ({ sources, source, kinds, kind, onSelectSource, onSelectKind }) => {
+const SearchTabs: React.FC<SearchTabsProps> = ({ sources, source, kinds, kind, onSelectSource, onSelectKind, kindTabsIdPrefix }) => {
     const { t } = useTranslation();
     const getSourceLabel = useSearchSourceLabel();
     const calm = useReducedMotionFor('uiMicroMotion');
     const transition = calm ? { duration: 0 } : MARK_SPRING;
+    const kindTablist = useRovingTablist<SearchKind>({
+        tabs: kinds.map(item => ({ id: item })),
+        activeId: kind,
+        onSelect: (next) => {
+            if (next !== kind) onSelectKind(next);
+        },
+        orientation: 'horizontal',
+        idPrefix: kindTabsIdPrefix,
+    });
 
     return (
         <>
@@ -63,14 +74,13 @@ const SearchTabs: React.FC<SearchTabsProps> = ({ sources, source, kinds, kind, o
             </nav>
 
             {kinds.length > 1 && (
-                <div className="search-kinds" role="tablist" aria-label={t('search.kinds')}>
+                <div className="search-kinds" {...kindTablist.tablistProps} aria-label={t('search.kinds')}>
                     {kinds.map((item, index) => (
                         <button
                             type="button"
-                            role="tab"
                             key={item}
+                            {...kindTablist.getTabProps(item)}
                             data-testid={`search-kind-tab-${item}`}
-                            aria-selected={item === kind}
                             onClick={() => {
                                 if (item !== kind) onSelectKind(item);
                             }}

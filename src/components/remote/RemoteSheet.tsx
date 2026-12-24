@@ -9,6 +9,7 @@ import { RemoteSeg, RemoteSwitch } from './RemoteSheetControls';
 import { formatRemoteSize, RemoteSizeView } from './RemoteSizeRows';
 import { REMOTE_NO_DRAG_STYLE, sendRemoteCommand } from './remoteWindowBridge';
 import type { RemoteExportChoices } from './useRemoteExportChoices';
+import { useRovingTablist } from '../../hooks/useRovingTablist';
 import './RemoteSheet.css';
 
 // src/components/remote/RemoteSheet.tsx
@@ -56,6 +57,16 @@ const RemoteSheet: React.FC<RemoteSheetProps> = ({
         onTabChange(next);
     };
 
+    const sheetTabs: Array<{ id: RemoteSheetTab }> = hasModActions
+        ? [{ id: 'window' }, { id: 'export' }, { id: 'mods' }]
+        : [{ id: 'window' }, { id: 'export' }];
+    const roving = useRovingTablist<RemoteSheetTab>({
+        tabs: sheetTabs,
+        activeId: view === 'size' ? null : view,
+        onSelect: selectTab,
+        orientation: 'horizontal',
+    });
+
     return (
         <motion.div
             className="remote-sheet"
@@ -74,15 +85,19 @@ const RemoteSheet: React.FC<RemoteSheetProps> = ({
                 <ChevronLeft size={15} />
             </button>
 
-            <div className="remote-sheet__tabs" role={view === 'size' ? undefined : 'tablist'} style={REMOTE_NO_DRAG_STYLE}>
+            <div
+                className="remote-sheet__tabs"
+                {...(view === 'size' ? {} : roving.tablistProps)}
+                aria-label={view === 'size' ? undefined : t('a11y.remoteSheetTabs')}
+                style={REMOTE_NO_DRAG_STYLE}
+            >
                 {view === 'size' ? (
                     <span className="remote-sheet__tab" data-on="true">{t('remote.rowSize')}</span>
                 ) : (
                     <>
                         <button
                             type="button"
-                            role="tab"
-                            aria-selected={view === 'window'}
+                            {...roving.getTabProps('window')}
                             data-on={view === 'window'}
                             className="remote-sheet__tab"
                             onClick={() => selectTab('window')}
@@ -91,8 +106,7 @@ const RemoteSheet: React.FC<RemoteSheetProps> = ({
                         </button>
                         <button
                             type="button"
-                            role="tab"
-                            aria-selected={tab === 'export'}
+                            {...roving.getTabProps('export')}
                             data-on={tab === 'export'}
                             className="remote-sheet__tab"
                             onClick={() => selectTab('export')}
@@ -102,8 +116,7 @@ const RemoteSheet: React.FC<RemoteSheetProps> = ({
                         {hasModActions && (
                             <button
                                 type="button"
-                                role="tab"
-                                aria-selected={view === 'mods'}
+                                {...roving.getTabProps('mods')}
                                 data-on={view === 'mods'}
                                 className="remote-sheet__tab"
                                 onClick={() => selectTab('mods')}
@@ -118,27 +131,31 @@ const RemoteSheet: React.FC<RemoteSheetProps> = ({
             {view === 'size' && <RemoteSizeView choices={choices} />}
 
             {view === 'mods' && (
-                <RemoteActionButtons
-                    snapshot={snapshot.remoteActions}
-                    visible
-                    isDaylight={Boolean(snapshot.isDaylight)}
-                    className="remote-actions"
-                    classes={{ base: 'remote-action', idle: '', active: 'remote-action--on', alert: 'remote-action--alert' }}
-                    sendCommand={sendRemoteCommand}
-                />
+                <div {...roving.getPanelProps('mods')}>
+                    <RemoteActionButtons
+                        snapshot={snapshot.remoteActions}
+                        visible
+                        isDaylight={Boolean(snapshot.isDaylight)}
+                        className="remote-actions"
+                        classes={{ base: 'remote-action', idle: '', active: 'remote-action--on', alert: 'remote-action--alert' }}
+                        sendCommand={sendRemoteCommand}
+                    />
+                </div>
             )}
 
             {view === 'export' && (
-                <RemoteExportTab
-                    exportState={snapshot.exportState}
-                    choices={choices}
-                    startDisabled={primaryDisabled}
-                    onOpenSize={() => setIsSizeOpen(true)}
-                />
+                <div {...roving.getPanelProps('export')}>
+                    <RemoteExportTab
+                        exportState={snapshot.exportState}
+                        choices={choices}
+                        startDisabled={primaryDisabled}
+                        onOpenSize={() => setIsSizeOpen(true)}
+                    />
+                </div>
             )}
 
             {view === 'window' && (
-                <div className="remote-rows">
+                <div className="remote-rows" {...roving.getPanelProps('window')}>
                     <div className="remote-row">
                         <span className="remote-row__label">{t('remote.rowMode')}</span>
                         <RemoteSeg

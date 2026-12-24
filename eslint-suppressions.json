@@ -3674,11 +3674,6 @@
       "count": 121
     }
   },
-  "src/components/modal/theme-park/ThemeParkColumn.tsx": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
   "src/components/modal/theme-park/ThemeParkDetailsPanel.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -7961,9 +7956,6 @@
   "src/library/suites/bravais/BravaisSeamFormView.tsx": {
     "@typescript-eslint/no-deprecated": {
       "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 6
     }
   },
   "src/library/suites/bravais/BravaisSeamPoster.tsx": {

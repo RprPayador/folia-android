@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Tabs, useSettingsKitTheme } from '../settings/kit';
 import { settingsTokens } from '../settings/kit/kitTheme';
@@ -37,6 +37,7 @@ const ThemeParkColumn: React.FC<ThemeParkColumnProps> = ({ editor, recommendedCo
     const { isDaylight, theme } = useSettingsKitTheme();
     const reduced = useKitReducedMotion();
     const [activeTab, setActiveTab] = useState<ThemeParkTab>('colors');
+    const tabsId = useId();
     // The first pane is there with the column; a pane chosen later comes in.
     const tabChangedRef = useRef(false);
     const { draft, safeDraft, mode, baseTheme, updateModeField, updateSharedField, replaceDraft, buildFinalTheme } = editor;
@@ -48,6 +49,7 @@ const ThemeParkColumn: React.FC<ThemeParkColumnProps> = ({ editor, recommendedCo
         >
             <Tabs
                 label={t('theme.themePark')}
+                idPrefix={tabsId}
                 tabs={TABS.map(({ id, labelKey }) => ({ id, label: t(labelKey), dot: id === 'details' && !isDualThemeNameValid(draft) }))}
                 activeId={activeTab}
                 onSelect={(id) => {
@@ -60,8 +62,9 @@ const ThemeParkColumn: React.FC<ThemeParkColumnProps> = ({ editor, recommendedCo
             {/* A new pane starts at its top: the key makes the scrolling view anew. */}
             <div
                 key={activeTab}
+                id={`${tabsId}-panel-${activeTab}`}
                 role="tabpanel"
-                aria-label={t(TABS.find(tab => tab.id === activeTab)!.labelKey)}
+                aria-labelledby={`${tabsId}-tab-${activeTab}`}
                 className={`st-scroll min-h-0 flex-1 overflow-y-scroll pb-10 pl-6 pr-3${tabChangedRef.current ? ' st-page-in' : ''}`}
             >
                 {activeTab === 'colors' && (
