@@ -53,7 +53,7 @@ const drawVeil = (pixels: Uint8ClampedArray): string | null => {
 const sampleCover = (url: string): Promise<CoverSample> => {
     const running = pending.get(url);
     if (running) return running;
-    const task = loadImagePixels(url, { silent: true })
+    const task = loadImagePixels(url, { silent: true, priority: 'low' })
         .then((pixels): CoverSample => (pixels
             ? { color: extractRepresentativeColorsFromPixels(pixels, 1)[0] ?? null, veil: drawVeil(pixels) }
             : FAILED))

@@ -75,7 +75,7 @@ const imageLoads = (url: string): Promise<boolean> => new Promise((resolve) => {
 /** 取一张头像的亮端（不经缓存；队列用）。 */
 export const sampleArtistTone = async (url: string): Promise<BravaisArtistTone> => {
     const sampleUrl = getSizedCoverUrl(url, SAMPLE_COVER_PX) || url;
-    const pixels = await loadImagePixels(sampleUrl, { silent: true });
+    const pixels = await loadImagePixels(sampleUrl, { silent: true, priority: 'low' });
     if (!pixels) return (await imageLoads(sampleUrl)) ? null : false;
     const average = averagePixelColor(pixels);
     return average ? resolveArtistToneLight(average) : null;
