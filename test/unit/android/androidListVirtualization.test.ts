@@ -318,6 +318,103 @@ describe('Android library virtualization and memoization', () => {
         const mountedCards = container.querySelectorAll('.android-gallery-card').length;
         expect(mountedCards).toBeGreaterThan(0);
         expect(mountedCards).toBeLessThan(60);
+
+        // WindowedSectionGrid rows must NOT set an explicit inline height (which would stretch cards
+        // into the rowGap and push margin-top:auto eyebrows against the next row's cover).
+        const grids = Array.from(container.querySelectorAll<HTMLElement>('.android-gallery-grid'));
+        expect(grids.length).toBeGreaterThan(1);
+        for (const grid of grids) {
+            expect(grid.style.height).toBe('');
+        }
+    });
+
+    it('tracks late-mounted accordion width and real DOM row heights to prevent cross-row overlap', () => {
+        const makeSection = (id: string, providerId: 'bandcamp' | 'netease', count: number): StreamingSectionBlock => ({
+            id,
+            providerId,
+            providerLabel: providerId === 'bandcamp' ? 'Bandcamp' : 'NetEase',
+            providerMark: { color: '#1da0c3', letter: providerId[0].toUpperCase() },
+            title: 'Playlists',
+            items: Array.from({ length: count }, (_, i) => ({
+                collection: { ...makeCollection(i), providerId },
+                providerId,
+                providerLabel: providerId === 'bandcamp' ? 'Bandcamp' : 'NetEase',
+                providerMark: { color: '#1da0c3', letter: providerId[0].toUpperCase() },
+                subtitle: `Creator ${i + 1}`,
+                groupTag: 'playlist',
+            })),
+            totalCount: count,
+            isLoading: false,
+            error: false,
+            signedIn: true,
+            needsSignIn: false,
+        });
+
+        const baseProps = {
+            columns: 5,
+            layoutMode: 'accordion' as const,
+            expandedCarouselSectionId: null,
+            onExpandedCarouselSectionChange: vi.fn(),
+            hasMiniPlayer: false,
+            useLeftRail: true,
+            showSourceBadges: true,
+            selectedCollection: null,
+            onSelectCollection: vi.fn(),
+            onTriggerWebLogin: vi.fn(),
+            onTriggerQrLogin: vi.fn(),
+            onTriggerCookieLogin: vi.fn(),
+            onRefresh: vi.fn(),
+        };
+
+        // Start empty (so accordionScrollEl is initially null), then mount accordion mode like real startup.
+        act(() => {
+            root.render(React.createElement(AndroidStreamingSectionList, { ...baseProps, sections: [] }));
+        });
+
+        // Simulate a 1200px tablet grid with tall 324px cards (e.g. Android WebView CJK / scaled system font)
+        // and 26px CSS row-gap.
+        const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+        const origGetComputedStyle = window.getComputedStyle;
+        const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            if (this.classList.contains('android-gallery-grid')) {
+                return { top: 0, left: 0, right: 1200, bottom: 324, width: 1200, height: 324, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+            }
+            return origGetBoundingClientRect.call(this);
+        });
+        const styleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
+            const base = origGetComputedStyle(el);
+            if (el instanceof HTMLElement && el.classList.contains('android-gallery-grid')) {
+                return new Proxy(base, {
+                    get(target, prop, receiver) {
+                        if (prop === 'rowGap') return '26px';
+                        const val = Reflect.get(target, prop, receiver);
+                        return typeof val === 'function' ? val.bind(target) : val;
+                    },
+                });
+            }
+            return base;
+        });
+
+        try {
+            act(() => {
+                root.render(
+                    React.createElement(AndroidStreamingSectionList, {
+                        ...baseProps,
+                        sections: [makeSection('netease-playlists', 'netease', 30), makeSection('bandcamp-albums', 'bandcamp', 10)],
+                    }),
+                );
+            });
+
+            const grids = Array.from(container.querySelectorAll<HTMLElement>('.android-gallery-grid'));
+            expect(grids.length).toBeGreaterThanOrEqual(2);
+            // Row 0 at 0px, Row 1 at ceil(324 + 26) = 350px (strictly >= 324px card height + 26px gap).
+            expect(parseFloat(grids[0].style.top)).toBe(0);
+            expect(parseFloat(grids[1].style.top)).toBe(350);
+            expect(grids[0].style.height).toBe('');
+        } finally {
+            rectSpy.mockRestore();
+            styleSpy.mockRestore();
+        }
     });
 
     it('stabilizes useAndroidStreamingFeeds return object and auth listener dependencies', () => {

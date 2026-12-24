@@ -18,9 +18,10 @@ import { AndroidGalleryCard } from './AndroidGalleryCard';
 import { computeStreamingBottomPadding } from './AndroidStreamingSectionList';
 import {
     chunkItemsIntoRows,
-    computeGalleryGridRowHeight,
+    computeGalleryGridGutter,
     computeStreamingBottomPaddingPx,
     useElementContentWidth,
+    useMeasuredGalleryRowStride,
 } from './androidVirtualLayout';
 
 const HEART_FALLBACK_ICON = <Heart size={36} />;
@@ -495,25 +496,32 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
         return [allSongsCard, ...albumCards];
     }, [localSongs, t]);
 
-    const containerRef = useRef<HTMLDivElement | null>(null);
-    const contentWidth = useElementContentWidth(containerRef);
+    const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
+    const contentWidth = useElementContentWidth(containerEl);
     const [introHeight, setIntroHeight] = useState(DEFAULT_INTRO_ROW_HEIGHT);
+    const [renderedRangeKey, setRenderedRangeKey] = useState('0:0');
 
     const cardRows = useMemo(
         () => chunkItemsIntoRows(localCards, columns),
         [columns, localCards],
     );
 
-    // Subtract horizontal gutter (16px each side on phone, 28px on >=640px) from the outer container width.
     const gridInnerWidth = useMemo(() => {
-        const gutter = contentWidth >= 640 ? 28 : 16;
-        return Math.max(120, contentWidth - gutter * 2);
+        const gutter = computeGalleryGridGutter();
+        return Math.max(120, Math.round(contentWidth - gutter * 2));
     }, [contentWidth]);
 
-    const cardRowHeight = useMemo(
-        () => computeGalleryGridRowHeight(gridInnerWidth, columns),
-        [columns, gridInnerWidth],
+    const { rowStride: cardRowHeight } = useMeasuredGalleryRowStride(
+        containerEl,
+        gridInnerWidth,
+        columns,
+        `${localCards.length}:${renderedRangeKey}`,
     );
+
+    const handleRowsRendered = useCallback((visibleRows: { startIndex: number; stopIndex: number }) => {
+        const nextKey = `${visibleRows.startIndex}:${visibleRows.stopIndex}`;
+        setRenderedRangeKey(prev => (prev === nextKey ? prev : nextKey));
+    }, []);
 
     const bottomSpacerHeight = computeStreamingBottomPaddingPx({ hasMiniPlayer, useLeftRail });
 
@@ -561,7 +569,7 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
     if (localCards.length === 0) {
         return (
             <div
-                ref={containerRef}
+                ref={setContainerEl}
                 data-testid="android-local-view"
                 className="android-scroll flex-1 overflow-y-auto pt-1"
                 style={{
@@ -611,7 +619,7 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
 
     return (
         <div
-            ref={containerRef}
+            ref={setContainerEl}
             data-testid="android-local-view"
             className="android-scroll relative min-h-0 flex-1 !overflow-hidden pt-1"
         >
@@ -623,6 +631,7 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
                 rowProps={rowProps}
                 overscanCount={4}
                 defaultHeight={680}
+                onRowsRendered={handleRowsRendered}
                 style={{ height: '100%', width: '100%' }}
             />
         </div>

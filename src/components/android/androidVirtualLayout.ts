@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 
 // src/components/android/androidVirtualLayout.ts
 // Shared width measurement and row height helpers for virtualized Android library lists.
 
 const DEFAULT_CONTAINER_WIDTH = 390;
 const DEFAULT_VIEWPORT_HEIGHT = 680;
-const CARD_META_HEIGHT_PX = 76;
+const CARD_META_HEIGHT_PX = 84;
 
 export interface WindowedRange {
     startRow: number;
@@ -91,16 +91,19 @@ export function useWindowedRange(
     return range;
 }
 
-/** Measures an element's inner content width (clientWidth minus horizontal padding) via ResizeObserver. */
+/**
+ * Measures an element's inner content width (clientWidth minus horizontal padding) via ResizeObserver.
+ * Accepts the DOM node directly (from a callback ref / state) so late-mounted or swapped containers
+ * are always observed immediately before paint.
+ */
 export function useElementContentWidth(
-    ref: React.RefObject<HTMLElement | null>,
+    element: HTMLElement | null,
     fallbackWidth = DEFAULT_CONTAINER_WIDTH,
 ): number {
     const [width, setWidth] = useState<number>(fallbackWidth);
 
-    useEffect(() => {
-        const element = ref.current;
-        if (!element) return;
+    useLayoutEffect(() => {
+        if (!element) return undefined;
 
         const measure = () => {
             const clientWidth = element.clientWidth;
@@ -113,16 +116,28 @@ export function useElementContentWidth(
         };
 
         measure();
-        if (typeof ResizeObserver === 'undefined') return;
+        if (typeof ResizeObserver === 'undefined') return undefined;
         const observer = new ResizeObserver(measure);
         observer.observe(element);
         return () => observer.disconnect();
-    }, [ref]);
+    }, [element]);
 
     return width;
 }
 
-/** Computes the vertical height (px) of one gallery card grid row (1:1 square cover + text metadata + row gap). */
+/** Matches androidLibrary.css `.android-gallery-grid` row-gap: clamp(20px, 1.8vw, 28px). */
+export function computeGalleryGridRowGap(viewportWidth?: number): number {
+    const vw = viewportWidth ?? (typeof window !== 'undefined' ? window.innerWidth : DEFAULT_CONTAINER_WIDTH);
+    return Math.max(20, Math.min(28, vw * 0.018));
+}
+
+/** Matches androidLibrary.css `--android-gutter`: clamp(14px, 3vw, 42px). */
+export function computeGalleryGridGutter(viewportWidth?: number): number {
+    const vw = viewportWidth ?? (typeof window !== 'undefined' ? window.innerWidth : DEFAULT_CONTAINER_WIDTH);
+    return Math.max(14, Math.min(42, vw * 0.03));
+}
+
+/** Computes the estimated vertical stride (px) of one gallery card grid row (1:1 square cover + text metadata + row gap). */
 export function computeGalleryGridRowHeight(
     contentWidth: number,
     columns: number,
@@ -131,9 +146,94 @@ export function computeGalleryGridRowHeight(
     const safeColumns = Math.max(1, columns);
     const vw = viewportWidth ?? (typeof window !== 'undefined' ? window.innerWidth : contentWidth);
     const colGap = Math.max(12, Math.min(24, vw * 0.014));
-    const rowGap = Math.max(20, Math.min(28, vw * 0.018));
+    const rowGap = computeGalleryGridRowGap(vw);
     const cardWidth = Math.max(80, (contentWidth - colGap * (safeColumns - 1)) / safeColumns);
     return Math.ceil(cardWidth + CARD_META_HEIGHT_PX + rowGap);
+}
+
+/** Reads the tallest rendered `.android-gallery-grid` row height and computed CSS row-gap inside a container. */
+export function measureGalleryGridRowMetrics(
+    container: HTMLElement | null,
+): { cardHeight: number; rowGap: number } | null {
+    if (!container) return null;
+    const grids = container.querySelectorAll<HTMLElement>('.android-gallery-grid');
+    let maxCardHeight = 0;
+    let measuredRowGap = 0;
+    for (let i = 0; i < grids.length; i += 1) {
+        const grid = grids[i];
+        const height = grid.getBoundingClientRect().height;
+        if (height > maxCardHeight) {
+            maxCardHeight = height;
+        }
+        if (measuredRowGap === 0 && typeof getComputedStyle === 'function') {
+            const parsedGap = parseFloat(getComputedStyle(grid).rowGap);
+            if (Number.isFinite(parsedGap) && parsedGap > 0) {
+                measuredRowGap = parsedGap;
+            }
+        }
+    }
+    if (maxCardHeight <= 0) return null;
+    return { cardHeight: maxCardHeight, rowGap: measuredRowGap };
+}
+
+/**
+ * Measures real rendered `.android-gallery-grid` row heights (including WebView font metrics and
+ * system font-size scaling) and returns a pixel-accurate row stride + row gap, falling back to
+ * `computeGalleryGridRowHeight` when DOM geometry is unavailable (e.g. jsdom).
+ */
+export function useMeasuredGalleryRowStride(
+    container: HTMLElement | null,
+    gridWidth: number,
+    columns: number,
+    layoutSignal: string | number,
+): { rowStride: number; rowGap: number } {
+    const estimatedRowGap = computeGalleryGridRowGap();
+    const estimatedRowStride = computeGalleryGridRowHeight(gridWidth, columns);
+    const measureKey = `${gridWidth}:${columns}`;
+    const [measured, setMeasured] = useState<{ key: string; cardHeight: number; rowGap: number } | null>(null);
+
+    useLayoutEffect(() => {
+        if (!container) return undefined;
+
+        const sync = () => {
+            const metrics = measureGalleryGridRowMetrics(container);
+            if (!metrics) return;
+            setMeasured(prev => {
+                if (prev && prev.key === measureKey) {
+                    const nextCardHeight = Math.max(prev.cardHeight, metrics.cardHeight);
+                    const nextRowGap = metrics.rowGap > 0 ? metrics.rowGap : prev.rowGap;
+                    if (
+                        Math.abs(nextCardHeight - prev.cardHeight) <= 0.5
+                        && Math.abs(nextRowGap - prev.rowGap) <= 0.5
+                    ) {
+                        return prev;
+                    }
+                    return { key: measureKey, cardHeight: nextCardHeight, rowGap: nextRowGap };
+                }
+                return { key: measureKey, cardHeight: metrics.cardHeight, rowGap: metrics.rowGap };
+            });
+        };
+
+        sync();
+        if (typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(sync);
+        const grids = container.querySelectorAll<HTMLElement>('.android-gallery-grid');
+        grids.forEach(grid => observer.observe(grid));
+        return () => observer.disconnect();
+    }, [container, layoutSignal, measureKey]);
+
+    if (measured && measured.key === measureKey && measured.cardHeight > 0) {
+        const rowGap = measured.rowGap > 0 ? measured.rowGap : estimatedRowGap;
+        return {
+            rowStride: Math.ceil(measured.cardHeight + rowGap),
+            rowGap,
+        };
+    }
+
+    return {
+        rowStride: estimatedRowStride,
+        rowGap: estimatedRowGap,
+    };
 }
 
 /** Numeric bottom clearance (px) matching computeStreamingBottomPadding for virtualized bottom spacer rows. */

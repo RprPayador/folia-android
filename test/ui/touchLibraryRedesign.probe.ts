@@ -464,6 +464,24 @@ const measure = async (page: Page, label: string) => {
                 }
             }
         });
+        // Check cross-row vertical non-overlap & row-gap clearance across virtualized `.android-gallery-grid` rows.
+        const allCards = Array.from(document.querySelectorAll<HTMLElement>('.android-gallery-grid .android-gallery-card'))
+            .map(card => ({ card, rect: card.getBoundingClientRect() }))
+            .filter(({ rect }) => rect.width > 0 && rect.height > 0);
+        for (let i = 0; i < allCards.length; i += 1) {
+            const a = allCards[i].rect;
+            for (let j = i + 1; j < allCards.length; j += 1) {
+                const b = allCards[j].rect;
+                const sameColumn = a.left < b.right - 2 && b.left < a.right - 2;
+                if (!sameColumn) continue;
+                const upper = a.top <= b.top ? a : b;
+                const lower = a.top <= b.top ? b : a;
+                if (lower.top - upper.top < 2) continue;
+                if (lower.top < upper.bottom + 10) {
+                    cardOverflows.push(`v-overlap:${Math.round(upper.bottom)}->${Math.round(lower.top)}`);
+                }
+            }
+        }
         const truncatedSubTabs: string[] = [];
         document.querySelectorAll<HTMLElement>('[data-testid="android-streaming-subtabs"] [role="tab"]').forEach(tab => {
             if (tab.scrollWidth - tab.clientWidth > 1) {

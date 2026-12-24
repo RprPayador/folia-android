@@ -28,9 +28,11 @@ import { currentMusicFeedOwner, DISCOVER_SECTION, loadMoreMusicFeed, MUSIC_FEED_
 import type { StreamingCardItem, StreamingSectionBlock, StreamingSongItem } from './useAndroidStreamingFeeds';
 import {
     chunkItemsIntoRows,
+    computeGalleryGridGutter,
     computeGalleryGridRowHeight,
     computeStreamingBottomPaddingPx,
     useElementContentWidth,
+    useMeasuredGalleryRowStride,
     useWindowedRange,
 } from './androidVirtualLayout';
 
@@ -492,7 +494,7 @@ const FeedSongList: React.FC<FeedSongListProps> = ({
 interface WindowedSectionGridProps {
     items: readonly StreamingCardItem[];
     gridColumns: number;
-    gridInnerWidth: number;
+    fallbackWidth: number;
     showSourceBadge: boolean;
     selectedCollection: ProviderCollection | null;
     onSelectCollection: (collection: ProviderCollection) => void;
@@ -504,7 +506,7 @@ interface WindowedSectionGridProps {
 const WindowedSectionGrid: React.FC<WindowedSectionGridProps> = ({
     items,
     gridColumns,
-    gridInnerWidth,
+    fallbackWidth,
     showSourceBadge,
     selectedCollection,
     onSelectCollection,
@@ -512,10 +514,19 @@ const WindowedSectionGrid: React.FC<WindowedSectionGridProps> = ({
     layoutSignal,
 }) => {
     const gridRef = useRef<HTMLDivElement | null>(null);
+    const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
+    const setGridNode = useCallback((node: HTMLDivElement | null) => {
+        gridRef.current = node;
+        setGridEl(node);
+    }, []);
     const rows = useMemo(() => chunkItemsIntoRows(items, gridColumns), [gridColumns, items]);
-    const rowHeight = useMemo(
-        () => computeGalleryGridRowHeight(gridInnerWidth, gridColumns),
-        [gridColumns, gridInnerWidth],
+    const measuredGridWidth = useElementContentWidth(gridEl, fallbackWidth);
+    const [visibleRangeKey, setVisibleRangeKey] = useState('0:-1');
+    const { rowStride: rowHeight, rowGap } = useMeasuredGalleryRowStride(
+        gridEl,
+        measuredGridWidth,
+        gridColumns,
+        `${layoutSignal}:${visibleRangeKey}`,
     );
     const { startRow, endRow } = useWindowedRange(
         gridRef,
@@ -524,7 +535,12 @@ const WindowedSectionGrid: React.FC<WindowedSectionGridProps> = ({
         rowHeight,
         layoutSignal,
     );
-    const totalHeight = rows.length * rowHeight;
+    const nextRangeKey = `${startRow}:${endRow}`;
+    useLayoutEffect(() => {
+        setVisibleRangeKey(prev => (prev === nextRangeKey ? prev : nextRangeKey));
+    }, [nextRangeKey]);
+
+    const totalHeight = rows.length > 0 ? Math.max(0, Math.ceil(rows.length * rowHeight - rowGap)) : 0;
     const visibleRowNodes: React.ReactNode[] = [];
     for (let rowIdx = startRow; rowIdx <= endRow && rowIdx < rows.length; rowIdx += 1) {
         const rowItems = rows[rowIdx];
@@ -538,7 +554,6 @@ const WindowedSectionGrid: React.FC<WindowedSectionGridProps> = ({
                     top: rowIdx * rowHeight,
                     left: 0,
                     right: 0,
-                    height: rowHeight,
                     gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))`,
                 }}
             >
@@ -562,7 +577,7 @@ const WindowedSectionGrid: React.FC<WindowedSectionGridProps> = ({
     }
 
     return (
-        <div ref={gridRef} style={{ position: 'relative', height: totalHeight, width: '100%' }}>
+        <div ref={setGridNode} style={{ position: 'relative', height: totalHeight, width: '100%' }}>
             {visibleRowNodes}
         </div>
     );
@@ -743,6 +758,7 @@ const buildSectionContentVirtualRows = (
     columns: number,
     gridInnerWidth: number,
     showSourceBadge: boolean,
+    measuredCardRowHeight?: number,
 ): StreamingVirtualRow[] => {
     const rows: StreamingVirtualRow[] = [];
     if (section.needsSignIn) {
@@ -789,7 +805,7 @@ const buildSectionContentVirtualRows = (
     }
     if (section.items.length > 0) {
         const gridColumns = isBandcampMusicFeedSection(section) ? Math.min(columns, 5) : columns;
-        const cardRowHeight = computeGalleryGridRowHeight(gridInnerWidth, gridColumns);
+        const cardRowHeight = measuredCardRowHeight ?? computeGalleryGridRowHeight(gridInnerWidth, gridColumns);
         const chunks = chunkItemsIntoRows(section.items, gridColumns);
         for (let rowIdx = 0; rowIdx < chunks.length; rowIdx += 1) {
             rows.push({
@@ -1089,14 +1105,19 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
     const pendingAnchor = useRef<HTMLElement | null>(null);
     const [queueLoadingProvider, setQueueLoadingProvider] = useState<OnlineProviderId | null>(null);
-    const virtualContainerRef = useRef<HTMLDivElement | null>(null);
+    const [virtualContainerEl, setVirtualContainerEl] = useState<HTMLDivElement | null>(null);
     const accordionScrollRef = useRef<HTMLDivElement | null>(null);
+    const [accordionScrollEl, setAccordionScrollEl] = useState<HTMLDivElement | null>(null);
+    const setAccordionScrollNode = useCallback((node: HTMLDivElement | null) => {
+        accordionScrollRef.current = node;
+        setAccordionScrollEl(node);
+    }, []);
     const singleScrollRef = useRef<HTMLDivElement | null>(null);
-    const containerWidth = useElementContentWidth(virtualContainerRef);
-    const accordionInnerWidth = useElementContentWidth(accordionScrollRef);
+    const containerWidth = useElementContentWidth(virtualContainerEl);
+    const accordionInnerWidth = useElementContentWidth(accordionScrollEl);
     const gridInnerWidth = useMemo(() => {
-        const gutter = containerWidth >= 640 ? 28 : 16;
-        return Math.max(120, containerWidth - gutter * 2);
+        const gutter = computeGalleryGridGutter();
+        return Math.max(120, Math.round(containerWidth - gutter * 2));
     }, [containerWidth]);
 
     const sectionQueuesRef = useRef<Map<string, SongResult[]>>(new Map());
@@ -1381,7 +1402,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                         <WindowedSectionGrid
                             items={section.items}
                             gridColumns={gridColumns}
-                            gridInnerWidth={scrollRootRef === accordionScrollRef ? accordionInnerWidth : gridInnerWidth}
+                            fallbackWidth={scrollRootRef === accordionScrollRef ? accordionInnerWidth : gridInnerWidth}
                             showSourceBadge={showSourceBadges && scrollRootRef !== accordionScrollRef}
                             selectedCollection={selectedCollection}
                             onSelectCollection={onSelectCollection}
@@ -1484,6 +1505,19 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
     const isSingleMode = sections.length === 1 && !(layoutMode === 'accordion' && isMusicSubsection(sections[0]));
     const isAccordionMode = !isSingleMode && layoutMode === 'accordion';
+    const activeVirtualSection = isSingleMode
+        ? sections[0]
+        : (!isAccordionMode ? expandedCarouselSection : null);
+    const activeVirtualGridColumns = activeVirtualSection && isBandcampMusicFeedSection(activeVirtualSection)
+        ? Math.min(columns, 5)
+        : columns;
+    const [virtualRenderedKey, setVirtualRenderedKey] = useState('0:0');
+    const { rowStride: measuredVirtualCardRowHeight } = useMeasuredGalleryRowStride(
+        virtualContainerEl,
+        gridInnerWidth,
+        activeVirtualGridColumns,
+        `${activeVirtualSection?.id ?? ''}:${activeVirtualSection?.items.length ?? 0}:${virtualRenderedKey}`,
+    );
 
     const virtualRows = useMemo<StreamingVirtualRow[]>(() => {
         if (sections.length === 0) return [];
@@ -1492,13 +1526,25 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         if (isSingleMode) {
             const onlySection = sections[0];
             rows.push({ kind: 'section-head', section: onlySection, height: 52 });
-            rows.push(...buildSectionContentVirtualRows(onlySection, columns, gridInnerWidth, showSourceBadges));
+            rows.push(...buildSectionContentVirtualRows(
+                onlySection,
+                columns,
+                gridInnerWidth,
+                showSourceBadges,
+                measuredVirtualCardRowHeight,
+            ));
             rows.push({ kind: 'spacer', height: scrollBottomPaddingPx });
             return rows;
         }
 
         if (!isAccordionMode && expandedCarouselSection !== null) {
-            rows.push(...buildSectionContentVirtualRows(expandedCarouselSection, columns, gridInnerWidth, showSourceBadges));
+            rows.push(...buildSectionContentVirtualRows(
+                expandedCarouselSection,
+                columns,
+                gridInnerWidth,
+                showSourceBadges,
+                measuredVirtualCardRowHeight,
+            ));
             rows.push({ kind: 'spacer', height: scrollBottomPaddingPx });
             return rows;
         }
@@ -1510,6 +1556,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         gridInnerWidth,
         isAccordionMode,
         isSingleMode,
+        measuredVirtualCardRowHeight,
         scrollBottomPaddingPx,
         sections,
         showSourceBadges,
@@ -1521,6 +1568,8 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     );
 
     const handleRowsRendered = useCallback((visibleRows: { startIndex: number; stopIndex: number }) => {
+        const nextKey = `${visibleRows.startIndex}:${visibleRows.stopIndex}`;
+        setVirtualRenderedKey(prev => (prev === nextKey ? prev : nextKey));
         const scanEnd = Math.min(virtualRows.length - 1, visibleRows.stopIndex + PAGINATION_LOOKAHEAD_ROWS);
         const triggered = new Set<string>();
         for (let i = Math.max(0, visibleRows.startIndex); i <= scanEnd; i += 1) {
@@ -1630,7 +1679,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         const onlySection = sections[0];
         return (
             <div
-                ref={virtualContainerRef}
+                ref={setVirtualContainerEl}
                 data-testid="android-streaming-sections"
                 data-layout-mode="single"
                 data-section-id={onlySection.id}
@@ -1655,7 +1704,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     if (isAccordionMode) {
         return (
             <div
-                ref={accordionScrollRef}
+                ref={setAccordionScrollNode}
                 data-testid="android-streaming-sections"
                 data-layout-mode="accordion"
                 className="android-scroll flex-1 overflow-y-auto"
@@ -1789,7 +1838,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 </div>
 
                 <div
-                    ref={virtualContainerRef}
+                    ref={setVirtualContainerEl}
                     data-testid="android-carousel-expanded-body"
                     data-section-id={expandedCarouselSection.id}
                     className="android-scroll flex min-h-0 flex-1 flex-col overflow-hidden pt-5"
