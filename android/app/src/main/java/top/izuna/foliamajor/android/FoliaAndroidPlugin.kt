@@ -37,6 +37,7 @@ import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.CustomTabsLauncher
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
+import top.izuna.foliamajor.android.source.BrowserLaunchResult
 import top.izuna.foliamajor.android.source.SoundCloudOAuthExchangeResult
 import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceCredentialStatus
@@ -603,15 +604,16 @@ class FoliaAndroidPlugin : Plugin() {
             call.reject("Only valid HTTPS URLs may be opened externally")
             return
         }
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            call.resolve()
-        } catch (err: Exception) {
-            call.reject("Failed to open external URL", err)
+        val launchContext = activity?.takeIf { !it.isFinishing && !it.isDestroyed } ?: context
+        val launchResult = CustomTabsLauncher.openUrlDetailed(launchContext, rawUrl)
+        val payload = JSObject().apply {
+            put("launched", launchResult.launched)
+            put("mode", launchResult.mode.wireValue)
+            put("browserPackage", launchResult.browserPackage ?: JSObject.NULL)
+            put("errorCode", launchResult.errorCode ?: JSObject.NULL)
+            put("url", launchResult.url)
         }
+        call.resolve(payload)
     }
 
     private fun buildAiStatusPayload(status: AiCredentialStatus): JSObject = JSObject().apply {
@@ -1221,6 +1223,7 @@ class FoliaAndroidPlugin : Plugin() {
     fun openSourceWebLogin(call: PluginCall) {
         val sourceId = call.getString("sourceId")?.trim().orEmpty()
         val rawInitialUrl = call.getString("initialUrl")?.trim()
+        val preferEmbeddedWebView = call.getBoolean("preferEmbeddedWebView") ?: false
         val policy = sourceHttpProxy.registry.get(sourceId)
         if (policy == null) {
             call.reject("Unsupported source id")
@@ -1237,6 +1240,7 @@ class FoliaAndroidPlugin : Plugin() {
         if (
             sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true) &&
             safeInitialUrl == null &&
+            !preferEmbeddedWebView &&
             soundCloudOAuthManager.isConfigured()
         ) {
             startSoundCloudCustomTabsOAuth(act, call)
@@ -1314,13 +1318,19 @@ class FoliaAndroidPlugin : Plugin() {
                     }
                     return@runOnUiThread
                 }
-                val launched = CustomTabsLauncher.openUrl(act, authorizeUrl)
-                if (!launched) {
+                val launchResult = CustomTabsLauncher.openUrlDetailed(act, authorizeUrl)
+                if (!launchResult.launched) {
                     val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
                     failedCall?.let {
                         submitIoTask(it) {
                             soundCloudOAuthManager.clearPendingSession()
-                            resolveSoundCloudOAuthCall(it, status = "failed")
+                            resolveSoundCloudOAuthCall(
+                                call = it,
+                                status = "failed",
+                                errorCode = launchResult.errorCode ?: BrowserLaunchResult.ERROR_NO_BROWSER_AVAILABLE,
+                                browserPackage = launchResult.browserPackage,
+                                recoveryUrl = launchResult.url.ifBlank { authorizeUrl },
+                            )
                         }
                     }
                 }
@@ -1338,12 +1348,29 @@ class FoliaAndroidPlugin : Plugin() {
             }
         }
 
-    private fun resolveSoundCloudOAuthCall(call: PluginCall, status: String) {
+    private fun resolveSoundCloudOAuthCall(
+        call: PluginCall,
+        status: String,
+        errorCode: String? = null,
+        browserPackage: String? = null,
+        recoveryUrl: String? = null,
+    ) {
         if (isDestroyed.get()) return
         val resolveTask = {
             val credStatus = resolveSourceSecretStore().getStatus(SoundCloudOAuthManager.SOURCE_ID)
             val payload = buildSourceAuthStatusPayload(credStatus).apply {
                 put("status", status)
+                if (!errorCode.isNullOrBlank()) {
+                    put("errorCode", errorCode)
+                }
+                if (browserPackage != null) {
+                    put("browserPackage", browserPackage)
+                } else if (!errorCode.isNullOrBlank()) {
+                    put("browserPackage", JSObject.NULL)
+                }
+                if (!recoveryUrl.isNullOrBlank()) {
+                    put("url", recoveryUrl)
+                }
             }
             safeResolve(call, payload)
         }

@@ -286,7 +286,7 @@ interface SectionPaginationFooterProps {
     onLoadMoreSection: (section: StreamingSectionBlock) => void;
 }
 
-/** Auto-loads the next page when scrolled near the bottom and provides a manual fallback button. */
+/** Auto-loads the next page when scrolled near the bottom and provides a manual button (strictly manual for Bandcamp Music Feed). */
 const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
     section,
     scrollRootRef,
@@ -294,12 +294,13 @@ const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
 }) => {
     const { t } = useTranslation();
     const sentinelRef = useRef<HTMLDivElement | null>(null);
+    const isManualOnly = isBandcampMusicFeedSection(section);
     const hasMore = Boolean(section.hasMore || section.moreCursor) && !section.moreError;
     const displayTotal = resolveSectionDisplayCount(section);
     const loadedCount = section.items.length;
 
     useEffect(() => {
-        if (!hasMore || section.isLoadingMore || section.isLoading) return;
+        if (isManualOnly || !hasMore || section.isLoadingMore || section.isLoading) return;
         const sentinel = sentinelRef.current;
         if (!sentinel || typeof IntersectionObserver === 'undefined') return;
         const observer = new IntersectionObserver(
@@ -316,22 +317,34 @@ const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
         );
         observer.observe(sentinel);
         return () => observer.disconnect();
-    }, [hasMore, onLoadMoreSection, scrollRootRef, section]);
+    }, [hasMore, isManualOnly, onLoadMoreSection, scrollRootRef, section]);
 
-    if (!hasMore) return section.moreError ? (
-        <div role="alert" className="android-notice android-body-text flex items-center justify-between gap-3">
-            <span>{t('android.meta.loadFailed')}</span>
-            <button
-                type="button"
-                data-testid="android-feed-more-retry-btn"
-                onClick={() => { void retryMusicFeed(); }}
-                className="android-chrome-button"
-            >
-                <RefreshCw size={14} />
-                <span>{t('android.actions.retry')}</span>
-            </button>
-        </div>
-    ) : null;
+    if (!hasMore) {
+        if (section.moreError) {
+            return (
+                <div role="alert" className="android-notice android-body-text flex items-center justify-between gap-3">
+                    <span>{t('android.meta.loadFailed')}</span>
+                    <button
+                        type="button"
+                        data-testid="android-feed-more-retry-btn"
+                        onClick={() => { void retryMusicFeed(); }}
+                        className="android-chrome-button"
+                    >
+                        <RefreshCw size={14} />
+                        <span>{t('android.actions.retry')}</span>
+                    </button>
+                </div>
+            );
+        }
+        if (section.reachedEnd && !section.error) {
+            return (
+                <div className="flex flex-col items-center pt-5 pb-1">
+                    <div role="status" className="android-body-text">{t('android.streaming.batch.end')}</div>
+                </div>
+            );
+        }
+        return null;
+    }
 
     const buttonLabel = displayTotal > loadedCount
         ? t('android.streaming.loadMoreProgress', { loaded: loadedCount, total: displayTotal })
@@ -339,7 +352,7 @@ const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
 
     return (
         <div className="flex flex-col items-center pt-5 pb-1">
-            <div ref={sentinelRef} aria-hidden="true" className="h-1 w-full" />
+            {!isManualOnly && <div ref={sentinelRef} aria-hidden="true" className="h-1 w-full" />}
             <button
                 type="button"
                 data-testid="android-load-more-btn"
@@ -786,9 +799,6 @@ const buildSectionContentVirtualRows = (
     if (section.refreshNotice && !hasFailure) {
         rows.push({ kind: 'status-refresh', section, height: 34 });
     }
-    if (section.reachedEnd && !hasFailure) {
-        rows.push({ kind: 'status-end', section, height: 34 });
-    }
     if (hasSongs) {
         for (let i = 0; i < songs.length; i += 1) {
             rows.push({
@@ -801,6 +811,8 @@ const buildSectionContentVirtualRows = (
         }
         if (section.hasMore || section.moreCursor || section.moreError) {
             rows.push({ kind: 'pagination-footer', section, height: 64 });
+        } else if (section.reachedEnd && !hasFailure) {
+            rows.push({ kind: 'status-end', section, height: 34 });
         }
     }
     if (section.items.length > 0) {
@@ -818,8 +830,12 @@ const buildSectionContentVirtualRows = (
                 height: cardRowHeight,
             });
         }
-        if (!hasSongs && (section.hasMore || section.moreCursor || section.moreError)) {
-            rows.push({ kind: 'pagination-footer', section, height: 64 });
+        if (!hasSongs) {
+            if (section.hasMore || section.moreCursor || section.moreError) {
+                rows.push({ kind: 'pagination-footer', section, height: 64 });
+            } else if (section.reachedEnd && !hasFailure) {
+                rows.push({ kind: 'status-end', section, height: 34 });
+            }
         }
     }
     return rows;
@@ -1228,7 +1244,9 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         const queueLabel = t(queueBusy ? 'android.streaming.preparingQueue' : 'android.streaming.playQueueOnePerAlbum');
         const refreshLabel = section.batchAction
             ? t(`android.streaming.batch.${section.batchAction}`)
-            : t('android.actions.refresh');
+            : showQueue
+                ? t('android.streaming.batch.latest')
+                : t('android.actions.refresh');
         if (!showQueue && !showRefresh) return null;
         return (
             <>
@@ -1383,9 +1401,6 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                     <div role="status" data-testid="android-feed-refresh-notice" className="android-body-text">
                         {t(`android.streaming.refresh${section.refreshNotice === 'new' ? 'New' : 'Unchanged'}`)}
                     </div>
-                )}
-                {section.reachedEnd && !failure && (
-                    <div role="status" className="android-body-text">{t('android.streaming.batch.end')}</div>
                 )}
                 {hasSongs && (
                     <FeedSongList
@@ -1577,6 +1592,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             if (row.kind !== 'pagination-footer') continue;
             const section = row.section;
             if (triggered.has(section.id)) continue;
+            if (isBandcampMusicFeedSection(section)) continue;
             if (section.isLoadingMore || section.isLoading || section.moreError) continue;
             if (!section.hasMore && !section.moreCursor) continue;
             triggered.add(section.id);

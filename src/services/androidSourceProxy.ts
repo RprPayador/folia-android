@@ -14,12 +14,16 @@ import {
 
 export type SourceProxyRequestInput = Omit<AndroidSourceProxyRequest, 'sourceId'>;
 
+export interface SourceWebLoginOptions {
+    preferEmbeddedWebView?: boolean;
+}
+
 export interface SourceProxyClient {
     request(input: SourceProxyRequestInput): Promise<AndroidSourceProxyResponse>;
     getAuthStatus(): Promise<AndroidSourceAuthStatus>;
     saveCookie(cookie: string): Promise<AndroidSourceAuthStatus>;
     clearAuth(): Promise<AndroidSourceAuthStatus>;
-    openWebLogin(initialUrl?: string): Promise<AndroidSourceWebLoginResult>;
+    openWebLogin(initialUrl?: string, options?: SourceWebLoginOptions): Promise<AndroidSourceWebLoginResult>;
 }
 
 const PREVIEW_SESSION_COOKIE_KEY = 'folia_preview_source_auth';
@@ -193,12 +197,14 @@ export const createAndroidSourceProxyClient = (sourceId: string): SourceProxyCli
         return clearPreviewCookieEntry(sourceId);
     },
 
-    openWebLogin: async (initialUrl?: string) => {
+    openWebLogin: async (initialUrl?: string, options?: SourceWebLoginOptions) => {
         const plugin = getAndroidNativePlugin();
         if (isCapacitorNativeAndroid() && plugin?.openSourceWebLogin) {
-            return await plugin.openSourceWebLogin(
-                initialUrl ? { sourceId, initialUrl } : { sourceId },
-            );
+            return await plugin.openSourceWebLogin({
+                sourceId,
+                ...(initialUrl ? { initialUrl } : {}),
+                ...(options?.preferEmbeddedWebView ? { preferEmbeddedWebView: true } : {}),
+            });
         }
         return {
             sourceId,

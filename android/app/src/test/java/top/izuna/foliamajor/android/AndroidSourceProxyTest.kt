@@ -608,6 +608,31 @@ class AndroidSourceProxyTest {
         assertFalse(SourceWebViewLoginDialog.isHttpCookieCheckUrl("about:blank"))
         assertFalse(SourceWebViewLoginDialog.isHttpCookieCheckUrl(""))
 
+        // 2b. Cookie capture domain hardening: only authorized HTTPS hosts matching policy.shouldAttachCookie are allowed.
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://bandcamp.com", bcPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://artist.bandcamp.com/login", bcPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://BANDCAMP.COM:443/login", bcPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://soundcloud.com/signin", scPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://secure.soundcloud.com/web-auth", scPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://m.soundcloud.com/login", scPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://SECURE.SOUNDCLOUD.COM:443/authorize", scPolicy))
+
+        // Reject third-party HTTPS pages, OAuth intermediaries, HTTP plaintext, CDN hosts, userinfo spoofing, and malformed URIs.
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://untrusted.example/login-helper", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://untrusted.example/login-helper", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://accounts.google.com/o/oauth2/v2/auth", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("http://bandcamp.com/login", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("http://soundcloud.com/signin", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://f4.bcbits.com/", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://i1.sndcdn.com/artworks-0001.jpg", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://bandcamp.com@untrusted.example/login", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://soundcloud.com@untrusted.example/signin", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://evilbandcamp.com/login", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://evilsoundcloud.com/signin", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("about:blank", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("not a valid url", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("", scPolicy))
+
         // 3. Custom schemes are blocked, while intent:// with whitelisted HTTPS fallback extracts fallback URL.
         assertEquals(
             LoginUrlAction.BLOCK_CUSTOM_SCHEME,
