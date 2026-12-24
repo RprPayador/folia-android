@@ -7,9 +7,9 @@ import type { Line, SubtitleOverlayLayout } from '@/types';
 // whole overlay and a layout that has nothing to show for a line.
 
 describe('VisualizerSubtitleOverlay content resolution', () => {
-    it('keeps upcoming lyric blur enabled by default and allows disabling it', () => {
-        expect(getUpcomingLyricsClassName()).toContain('blur-[1px]');
-        expect(getUpcomingLyricsClassName(false)).not.toContain('blur-[1px]');
+    it('keeps upcoming lyric blur disabled by default and allows enabling it', () => {
+        expect(getUpcomingLyricsClassName()).not.toContain('blur-[1px]');
+        expect(getUpcomingLyricsClassName(true)).toContain('blur-[1px]');
     });
 
     const activeLine: Line = {
