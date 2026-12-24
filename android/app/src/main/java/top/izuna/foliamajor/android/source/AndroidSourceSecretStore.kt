@@ -5,6 +5,7 @@ import top.izuna.foliamajor.android.ai.AndroidKeystoreAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
 import top.izuna.foliamajor.android.ai.SecretCipher
 import top.izuna.foliamajor.android.ai.SharedPrefsKeyValueStorage
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Encrypted Keystore-backed cookie storage for Android streaming sources (e.g. Bandcamp, SoundCloud).
@@ -53,11 +54,17 @@ class AndroidSourceSecretStore(
         }
     }
 
+    private data class CacheEntry<T>(val value: T)
+
+    private val storeLock = Any()
+    private val cookieCache = ConcurrentHashMap<String, CacheEntry<String?>>()
+    private val updatedAtCache = ConcurrentHashMap<String, CacheEntry<Long?>>()
+    private val oauthMetaCache = ConcurrentHashMap<String, CacheEntry<SourceOAuthMetadata?>>()
+
     private fun cookiePrefKey(sourceId: String): String = "enc_source_cookie_${sourceId.trim()}"
     private fun updatedPrefKey(sourceId: String): String = "source_cookie_updated_${sourceId.trim()}"
     private fun oauthMetaPrefKey(sourceId: String): String = "enc_source_oauth_meta_${sourceId.trim()}"
 
-    @Synchronized
     fun saveCookie(sourceId: String, rawCookie: String): SourceCredentialStatus {
         val cleanId = sourceId.trim()
         require(isValidSourceId(cleanId)) { "Unsupported source id: $sourceId" }
@@ -65,83 +72,124 @@ class AndroidSourceSecretStore(
         if (normalized.isEmpty()) {
             return clearCookie(cleanId)
         }
-        val encrypted = cipher.encrypt(normalized)
-        val now = clock()
-        storage.putString(cookiePrefKey(cleanId), encrypted)
-        storage.putString(updatedPrefKey(cleanId), now.toString())
-        return SourceCredentialStatus(sourceId = cleanId, hasCookie = true, updatedAt = now)
+        return synchronized(storeLock) {
+            val encrypted = cipher.encrypt(normalized)
+            val now = clock()
+            storage.putString(cookiePrefKey(cleanId), encrypted)
+            storage.putString(updatedPrefKey(cleanId), now.toString())
+            cookieCache[cleanId] = CacheEntry(normalized)
+            updatedAtCache[cleanId] = CacheEntry(now)
+            SourceCredentialStatus(sourceId = cleanId, hasCookie = true, updatedAt = now)
+        }
     }
 
-    @Synchronized
     fun clearCookie(sourceId: String): SourceCredentialStatus {
         val cleanId = sourceId.trim()
         require(isValidSourceId(cleanId)) { "Unsupported source id: $sourceId" }
-        storage.remove(cookiePrefKey(cleanId))
-        storage.remove(updatedPrefKey(cleanId))
-        storage.remove(oauthMetaPrefKey(cleanId))
-        return SourceCredentialStatus(sourceId = cleanId, hasCookie = false, updatedAt = null)
+        return synchronized(storeLock) {
+            storage.remove(cookiePrefKey(cleanId))
+            storage.remove(updatedPrefKey(cleanId))
+            storage.remove(oauthMetaPrefKey(cleanId))
+            cookieCache[cleanId] = CacheEntry(null)
+            updatedAtCache[cleanId] = CacheEntry(null)
+            oauthMetaCache[cleanId] = CacheEntry(null)
+            SourceCredentialStatus(sourceId = cleanId, hasCookie = false, updatedAt = null)
+        }
     }
 
-    @Synchronized
     fun saveOAuthMetadata(sourceId: String, refreshToken: String?, expiresAtMs: Long?) {
         val cleanId = sourceId.trim()
         require(isValidSourceId(cleanId)) { "Unsupported source id: $sourceId" }
         val cleanRefresh = refreshToken?.trim()?.takeIf { it.isNotEmpty() }
-        if (cleanRefresh == null && expiresAtMs == null) {
-            storage.remove(oauthMetaPrefKey(cleanId))
-            return
+        synchronized(storeLock) {
+            if (cleanRefresh == null && expiresAtMs == null) {
+                storage.remove(oauthMetaPrefKey(cleanId))
+                oauthMetaCache[cleanId] = CacheEntry(null)
+                return
+            }
+            val payload = org.json.JSONObject().apply {
+                if (cleanRefresh != null) put("refreshToken", cleanRefresh)
+                if (expiresAtMs != null) put("expiresAtMs", expiresAtMs)
+            }.toString()
+            storage.putString(oauthMetaPrefKey(cleanId), cipher.encrypt(payload))
+            oauthMetaCache[cleanId] = CacheEntry(SourceOAuthMetadata(cleanRefresh, expiresAtMs))
         }
-        val payload = org.json.JSONObject().apply {
-            if (cleanRefresh != null) put("refreshToken", cleanRefresh)
-            if (expiresAtMs != null) put("expiresAtMs", expiresAtMs)
-        }.toString()
-        storage.putString(oauthMetaPrefKey(cleanId), cipher.encrypt(payload))
     }
 
-    @Synchronized
     fun readOAuthMetadata(sourceId: String): SourceOAuthMetadata? {
         val cleanId = sourceId.trim()
         if (!isValidSourceId(cleanId)) return null
-        val encoded = storage.getString(oauthMetaPrefKey(cleanId)) ?: return null
-        val decoded = cipher.decrypt(encoded)?.trim().orEmpty()
-        if (decoded.isEmpty()) return null
-        return try {
-            val json = org.json.JSONObject(decoded)
-            val refresh = json.optString("refreshToken", "").trim().ifEmpty { null }
-            val expiresAt = if (json.has("expiresAtMs")) json.optLong("expiresAtMs", 0L).takeIf { it > 0L } else null
-            if (refresh == null && expiresAt == null) null else SourceOAuthMetadata(refresh, expiresAt)
-        } catch (_: Exception) {
-            null
+        oauthMetaCache[cleanId]?.let { return it.value }
+        return synchronized(storeLock) {
+            oauthMetaCache[cleanId]?.let { return@synchronized it.value }
+            val encoded = storage.getString(oauthMetaPrefKey(cleanId))
+            val parsed = if (encoded == null) {
+                null
+            } else {
+                val decoded = cipher.decrypt(encoded)?.trim().orEmpty()
+                if (decoded.isEmpty()) {
+                    null
+                } else {
+                    try {
+                        val json = org.json.JSONObject(decoded)
+                        val refresh = json.optString("refreshToken", "").trim().ifEmpty { null }
+                        val expiresAt = if (json.has("expiresAtMs")) json.optLong("expiresAtMs", 0L).takeIf { it > 0L } else null
+                        if (refresh == null && expiresAt == null) null else SourceOAuthMetadata(refresh, expiresAt)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+            oauthMetaCache[cleanId] = CacheEntry(parsed)
+            parsed
         }
     }
 
-    @Synchronized
     fun clearOAuthMetadata(sourceId: String) {
         val cleanId = sourceId.trim()
         if (!isValidSourceId(cleanId)) return
-        storage.remove(oauthMetaPrefKey(cleanId))
+        synchronized(storeLock) {
+            storage.remove(oauthMetaPrefKey(cleanId))
+            oauthMetaCache[cleanId] = CacheEntry(null)
+        }
     }
 
-    @Synchronized
     fun readCookie(sourceId: String): String? {
         val cleanId = sourceId.trim()
         if (!isValidSourceId(cleanId)) return null
-        val encoded = storage.getString(cookiePrefKey(cleanId)) ?: return null
-        val decoded = cipher.decrypt(encoded)?.trim().orEmpty()
-        return decoded.ifEmpty { null }
+        cookieCache[cleanId]?.let { return it.value }
+        return synchronized(storeLock) {
+            cookieCache[cleanId]?.let { return@synchronized it.value }
+            val encoded = storage.getString(cookiePrefKey(cleanId))
+            val decoded = if (encoded == null) {
+                null
+            } else {
+                cipher.decrypt(encoded)?.trim()?.ifEmpty { null }
+            }
+            cookieCache[cleanId] = CacheEntry(decoded)
+            decoded
+        }
     }
 
-    @Synchronized
     fun hasCookie(sourceId: String): Boolean = readCookie(sourceId) != null
 
-    @Synchronized
     fun getStatus(sourceId: String): SourceCredentialStatus {
         val cleanId = sourceId.trim()
         if (!isValidSourceId(cleanId)) {
             return SourceCredentialStatus(sourceId = cleanId, hasCookie = false, updatedAt = null)
         }
         val has = readCookie(cleanId) != null
-        val updated = if (has) storage.getString(updatedPrefKey(cleanId))?.toLongOrNull() else null
+        val updated = if (has) readUpdatedAt(cleanId) else null
         return SourceCredentialStatus(sourceId = cleanId, hasCookie = has, updatedAt = updated)
+    }
+
+    private fun readUpdatedAt(cleanId: String): Long? {
+        updatedAtCache[cleanId]?.let { return it.value }
+        return synchronized(storeLock) {
+            updatedAtCache[cleanId]?.let { return@synchronized it.value }
+            val loaded = storage.getString(updatedPrefKey(cleanId))?.toLongOrNull()
+            updatedAtCache[cleanId] = CacheEntry(loaded)
+            loaded
+        }
     }
 }

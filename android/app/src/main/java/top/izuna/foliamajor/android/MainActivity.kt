@@ -55,6 +55,7 @@ class MainActivity : BridgeActivity() {
     private val coverSourceProxy: AndroidSourceHttpProxy by lazy {
         AndroidSourceHttpProxy(AndroidSourceSecretStore.create(applicationContext))
     }
+    private val intentState = MainActivityIntentState()
     private var notificationPermissionRequested = false
     private var pendingVerificationLink: DetectedVerificationLink? = null
     private var pendingOAuthCallbackUrl: String? = null
@@ -63,11 +64,24 @@ class MainActivity : BridgeActivity() {
         registerPlugin(FoliaAndroidPlugin::class.java)
         super.onCreate(savedInstanceState)
 
+        intentState.restoreFromBundle(savedInstanceState)
+        immersiveRequested = intentState.immersiveRequested
+        notificationPermissionRequested = intentState.notificationPermissionRequested
+        systemBarsTracker.setLightSystemBars(intentState.lightSystemBarsRequested)
+
         configureEdgeToEdge()
         configureWebView()
         installBackHandler()
         handleIncomingOAuthRedirect(intent)
         handleIncomingShareIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        intentState.immersiveRequested = immersiveRequested
+        intentState.lightSystemBarsRequested = lightSystemBarsRequested
+        intentState.notificationPermissionRequested = notificationPermissionRequested
+        intentState.saveToBundle(outState)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -77,13 +91,27 @@ class MainActivity : BridgeActivity() {
         handleIncomingShareIntent(intent)
     }
 
+    private fun clearConsumedIntent() {
+        setIntent(Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+        })
+    }
+
+    private fun isLaunchedFromHistory(incoming: Intent?): Boolean =
+        incoming != null && (incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+
     private fun handleIncomingOAuthRedirect(incoming: Intent?) {
-        if (incoming?.action != Intent.ACTION_VIEW) return
+        if (incoming == null || incoming.action != Intent.ACTION_VIEW || isLaunchedFromHistory(incoming)) return
         val rawUrl = incoming.data?.toString()?.trim().orEmpty()
         if (rawUrl.isEmpty()) return
         if (!SoundCloudOAuthManager.isCallbackUrl(rawUrl, BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI)) {
             return
         }
+        if (!intentState.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, rawUrl)) {
+            clearConsumedIntent()
+            return
+        }
+        clearConsumedIntent()
         val plugin = FoliaAndroidPlugin.activeInstance
         if (plugin != null) {
             plugin.handleIncomingSoundCloudOAuthCallback(rawUrl)
@@ -99,12 +127,17 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun handleIncomingShareIntent(incoming: Intent?) {
-        if (incoming?.action != Intent.ACTION_SEND) return
+        if (incoming == null || incoming.action != Intent.ACTION_SEND || isLaunchedFromHistory(incoming)) return
         val mime = incoming.type?.lowercase().orEmpty()
         if (!mime.startsWith("text/")) return
         val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)
             ?: incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         val detected = SourceWebViewLoginDialog.extractVerificationLink(sharedText) ?: return
+        if (!intentState.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_VERIFICATION, detected.url)) {
+            clearConsumedIntent()
+            return
+        }
+        clearConsumedIntent()
         val plugin = FoliaAndroidPlugin.activeInstance
         if (plugin != null) {
             plugin.handleIncomingVerificationLink(detected)
