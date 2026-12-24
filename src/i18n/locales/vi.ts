@@ -7776,6 +7776,8 @@ export default {
       "noBrowserCopyAction": "Sao chép liên kết ủy quyền",
       "noBrowserCopied": "Đã sao chép liên kết ủy quyền — hãy dán vào trình duyệt khả dụng",
       "noBrowserCopyFailed": "Không thể sao chép liên kết — vui lòng kiểm tra quyền bộ nhớ tạm",
+      "oauthNotConfiguredTitle": "Bản dựng này chưa cấu hình OAuth Client ID",
+      "oauthNotConfiguredDescription": "APK này được đóng gói không có FOLIA_SOUNDCLOUD_OAUTH_CLIENT_ID nên không thể khởi chạy OAuth qua Trình duyệt hệ thống / Custom Tabs. Hãy dùng tùy chọn WebView tích hợp dự phòng bên dưới, liên kết xác minh email, dán Cookie thủ công hoặc cài bản phát hành chính thức đã cấu hình OAuth.",
       "openExternalBrowser": "Mở trình duyệt ngoài",
       "externalBrowserFailed": "Không thể mở trang đăng nhập {{provider}} trên trình duyệt ngoài",
       "openOfficialApp": "Mở ứng dụng {{provider}}",
