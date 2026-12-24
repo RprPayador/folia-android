@@ -237,6 +237,7 @@ declare global {
   interface ElectronSaveDialogResult {
     canceled: boolean;
     filePath: string | null;
+    exportToken: string | null;
   }
 
   interface ElectronRemoteControlSnapshot {
@@ -1004,9 +1005,10 @@ declare global {
       // Returns `false` when the resize could not be prepared, otherwise the resolved DPR.
       prepareVideoExportWindow: (size: { width: number; height: number; dpr?: number }) => Promise<false | { success: boolean; dpr: number }>;
       restoreVideoExportWindow: () => Promise<boolean>;
-      // Chunked export file writing: open returns a session id, chunks are appended in order,
-      // finish renames the partial file onto the chosen path, abort deletes it.
-      openVideoExportFile: (filePath: string) => Promise<string>;
+      // Chunked export file writing: open consumes the one-time token from chooseVideoExportPath
+      // and returns a session id, chunks are appended in order, finish renames the partial file
+      // onto the chosen path, abort deletes it.
+      openVideoExportFile: (exportToken: string) => Promise<string>;
       appendVideoExportChunk: (sessionId: string, data: ArrayBuffer) => Promise<number>;
       finishVideoExportFile: (sessionId: string) => Promise<{ filePath: string; bytesWritten: number; finalized: boolean }>;
       abortVideoExportFile: (sessionId: string) => Promise<boolean>;

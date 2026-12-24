@@ -324,7 +324,7 @@ contextBridge.exposeInMainWorld('electron', {
     reportDevicePixelRatio: (ratio) => ipcRenderer.invoke('report-device-pixel-ratio', ratio),
     prepareVideoExportWindow: (size) => ipcRenderer.invoke('video-export-prepare-window', size),
     restoreVideoExportWindow: () => ipcRenderer.invoke('video-export-restore-window'),
-    openVideoExportFile: (filePath) => ipcRenderer.invoke('video-export-open-file', filePath),
+    openVideoExportFile: (exportToken) => ipcRenderer.invoke('video-export-open-file', exportToken),
     appendVideoExportChunk: (sessionId, data) => ipcRenderer.invoke('video-export-append-chunk', sessionId, data),
     finishVideoExportFile: (sessionId) => ipcRenderer.invoke('video-export-finish-file', sessionId),
     abortVideoExportFile: (sessionId) => ipcRenderer.invoke('video-export-abort-file', sessionId),

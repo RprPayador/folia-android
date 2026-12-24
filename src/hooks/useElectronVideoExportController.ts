@@ -144,13 +144,13 @@ export const useElectronVideoExportController = ({
                 exportFormat.extension,
                 exportFormat.displayName,
             );
-            if (saveResult.canceled || !saveResult.filePath) {
+            if (saveResult.canceled || !saveResult.filePath || !saveResult.exportToken) {
                 setExportState(idleVideoExportState());
                 return;
             }
 
             // Open the output before touching the window so an unwritable path fails fast.
-            fileSessionId = await electron.openVideoExportFile(saveResult.filePath);
+            fileSessionId = await electron.openVideoExportFile(saveResult.exportToken);
             const writeSessionId = fileSessionId;
 
             const exportStartTime = startMode === 'from-start' ? 0 : Math.max(0, audioElement.currentTime);
