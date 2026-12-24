@@ -794,7 +794,12 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
     ) => {
         if (mode === 'phone-portrait') {
             const tileBase = 'flex min-h-[54px] min-w-0 flex-col items-center justify-center gap-1 rounded-2xl border px-1.5 py-2 text-[11px] font-medium leading-none transition-colors active:scale-95';
-            const tileNeutral = 'border-white/10 bg-white/[0.08] text-white/92 active:bg-white/20';
+            const tileNeutral = isDaylight
+                ? 'border-zinc-900/12 bg-white/55 text-zinc-900 active:bg-zinc-900/10'
+                : 'border-white/10 bg-white/[0.08] text-white/92 active:bg-white/20';
+            const tileActive = isDaylight
+                ? 'border-amber-600/35 bg-amber-500/14 text-amber-800'
+                : 'border-amber-300/40 bg-amber-400/20 text-amber-100';
             return (
                 <div
                     data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
@@ -837,11 +842,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         onClick={() => setKeepScreenOn(!keepScreenOn)}
                         data-testid={isActiveSurface ? 'android-keep-screen-on-btn' : undefined}
                         aria-pressed={keepScreenOn}
-                        className={`${tileBase} ${
-                            keepScreenOn
-                                ? 'border-amber-300/40 bg-amber-400/20 text-amber-100'
-                                : tileNeutral
-                        }`}
+                        className={`${tileBase} ${keepScreenOn ? tileActive : tileNeutral}`}
                     >
                         <Sun size={18} className="shrink-0" />
                         <span className="w-full truncate text-center">{t('android.actions.keepScreenOn')}</span>
@@ -852,7 +853,12 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
 
         if (mode === 'phone-landscape') {
             const pillBase = 'inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-medium transition-colors active:scale-95';
-            const pillNeutral = 'border-white/10 bg-white/[0.08] text-white/92 active:bg-white/20';
+            const pillNeutral = isDaylight
+                ? 'border-zinc-900/12 bg-white/55 text-zinc-900 active:bg-zinc-900/10'
+                : 'border-white/10 bg-white/[0.08] text-white/92 active:bg-white/20';
+            const pillActive = isDaylight
+                ? 'border-amber-600/35 bg-amber-500/14 text-amber-800'
+                : 'border-amber-300/40 bg-amber-400/20 text-amber-100';
             return (
                 <div
                     data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
@@ -894,11 +900,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         onClick={() => setKeepScreenOn(!keepScreenOn)}
                         data-testid={isActiveSurface ? 'android-keep-screen-on-btn' : undefined}
                         aria-pressed={keepScreenOn}
-                        className={`${pillBase} ${
-                            keepScreenOn
-                                ? 'border-amber-300/40 bg-amber-400/20 text-amber-100'
-                                : pillNeutral
-                        }`}
+                        className={`${pillBase} ${keepScreenOn ? pillActive : pillNeutral}`}
                     >
                         <Sun size={15} className="shrink-0" />
                         <span className="truncate">{t('android.actions.keepScreenOn')}</span>

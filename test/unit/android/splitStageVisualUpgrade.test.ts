@@ -222,6 +222,54 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
         const playBtn = leftPane?.querySelector('[data-testid="android-player-toggle-play"]');
         expect(playBtn?.className).toContain('bg-zinc-900');
     });
+
+    it('adapts phone-portrait and phone-landscape action bars (neutral and keep-screen-on active states) to daylight and dark themes', () => {
+        const viewports: Array<{ label: string; width: number; height: number }> = [
+            { label: 'phone-portrait', width: 390, height: 844 },
+            { label: 'phone-landscape', width: 844, height: 390 },
+        ];
+
+        for (const vp of viewports) {
+            act(() => {
+                setViewportSize(vp.width, vp.height);
+                useAndroidUiStore.setState({ keepScreenOn: true });
+                root.render(React.createElement(AndroidPlayerOverlay, createProps({ isDaylight: true, onOpenLattice: vi.fn() })));
+            });
+
+            const daylightActions = container.querySelector('[data-testid="android-player-bottom-actions"]');
+            expect(daylightActions, `${vp.label} daylight actions`).not.toBeNull();
+
+            const daylightStyleBtn = daylightActions?.querySelector('[data-testid="android-lyric-style-btn"]');
+            expect(daylightStyleBtn?.className).toContain('text-zinc-900');
+            expect(daylightStyleBtn?.className).not.toContain('text-white/92');
+
+            const daylightQualityBtn = daylightActions?.querySelector('[data-testid="android-quality-btn"]');
+            expect(daylightQualityBtn?.className).toContain('text-zinc-900');
+            expect(daylightQualityBtn?.className).not.toContain('text-white/92');
+
+            const daylightLatticeBtn = daylightActions?.querySelector('[data-testid="android-player-lattice-btn"]');
+            expect(daylightLatticeBtn?.className).toContain('text-zinc-900');
+            expect(daylightLatticeBtn?.className).not.toContain('text-white/92');
+
+            const daylightKeepScreenBtn = daylightActions?.querySelector('[data-testid="android-keep-screen-on-btn"]');
+            expect(daylightKeepScreenBtn?.className).toContain('text-amber-800');
+            expect(daylightKeepScreenBtn?.className).not.toContain('text-amber-100');
+
+            // Verify dark mode retains light ink classes
+            act(() => {
+                root.render(React.createElement(AndroidPlayerOverlay, createProps({ isDaylight: false, onOpenLattice: vi.fn() })));
+            });
+
+            const darkActions = container.querySelector('[data-testid="android-player-bottom-actions"]');
+            const darkStyleBtn = darkActions?.querySelector('[data-testid="android-lyric-style-btn"]');
+            expect(darkStyleBtn?.className).toContain('text-white/92');
+
+            const darkKeepScreenBtn = darkActions?.querySelector('[data-testid="android-keep-screen-on-btn"]');
+            expect(darkKeepScreenBtn?.className).toContain('text-amber-100');
+        }
+
+        useAndroidUiStore.setState({ keepScreenOn: false });
+    });
 });
 
 describe('Solution 4: Multi-line focus-scrolling lyrics, intro preview & subtitle typography', () => {
