@@ -44,6 +44,29 @@ const { createApprovedMpvPathStore, isReservedHifiSettingKey, LEGACY_MANUAL_PATH
 const { registerHifiIpc } = require(path.join(rootDir, 'electron/hifi/hifiIpc.cjs')) as {
     registerHifiIpc: (options: Record<string, unknown>) => unknown;
 };
+const {
+    createApprovedFfmpegPathStore,
+    isReservedExportFfmpegSettingKey,
+    LEGACY_MANUAL_PATH_SETTING_KEY: LEGACY_FFMPEG_MANUAL_PATH_SETTING_KEY,
+} = require(path.join(rootDir, 'electron/alphaExport/approvedFfmpegPath.cjs')) as {
+    createApprovedFfmpegPathStore: (options: { getUserDataPath: () => string }) => {
+        get: () => string | null;
+        set: (value: string | null) => void;
+        filePath: () => string;
+    };
+    isReservedExportFfmpegSettingKey: (key: unknown) => boolean;
+    LEGACY_MANUAL_PATH_SETTING_KEY: string;
+};
+const { createExportFfmpegResolver } = require(path.join(rootDir, 'electron/alphaExport/exportFfmpeg.cjs')) as {
+    createExportFfmpegResolver: (options: Record<string, unknown>) => {
+        resolve: (options?: { refresh?: boolean }) => Promise<Record<string, unknown>>;
+        chooseManual: (filePath: string) => Promise<Record<string, unknown>>;
+        clearManual: () => Promise<Record<string, unknown>>;
+    };
+};
+const { registerAlphaExportIpc } = require(path.join(rootDir, 'electron/alphaExport/alphaExportIpc.cjs')) as {
+    registerAlphaExportIpc: (options: Record<string, unknown>) => unknown;
+};
 
 describe('resolveExternalUrl', () => {
     it('accepts http(s) and returns the parsed, normalised form', () => {
@@ -317,5 +340,110 @@ describe('main.cjs wiring', () => {
         const saveSettings = mainCjs.match(/ipcMain\.handle\('save-settings'[\s\S]*?store\.set\(key, nextValue\);/)?.[0] ?? '';
         expect(saveSettings, 'no save-settings handler').not.toBe('');
         expect(saveSettings).toMatch(/\|\| isReservedHifiSettingKey\(key\)\) \{\n\s*return getPublicSettings\(\);/);
+        expect(saveSettings).toContain('isReservedExportFfmpegSettingKey(key)');
+        expect(saveSettings).toContain('LEGACY_MODELS_DIRECTORY_SETTING_KEY');
+        expect(saveSettings).toContain('CACHE_DIRECTORY_SETTING_KEY');
+
+        expect(mainCjs).toContain("require('./alphaExport/approvedFfmpegPath.cjs')");
+        expect(mainCjs).toContain("const exportApprovedFfmpegPath = createApprovedFfmpegPathStore({ getUserDataPath: () => app.getPath('userData') });");
+        expect(mainCjs).toContain('createExportFfmpegResolver({ approvedPathStore: exportApprovedFfmpegPath,');
+    });
+});
+
+describe('Alpha export: the approved manual ffmpeg path is out of save-settings\' reach', () => {
+    const userDataDirs: string[] = [];
+    afterEach(() => {
+        for (const dir of userDataDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+    });
+
+    const makeUserData = () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'folia-ffmpeg-approval-'));
+        userDataDirs.push(dir);
+        return dir;
+    };
+
+    const writeSharedSetting = (userData: string, key: string, value: unknown) => {
+        const file = path.join(userData, 'config.json');
+        const current = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+        writeFileSync(file, JSON.stringify({ ...current, [key]: value }));
+    };
+
+    const startAlphaExport = (userData: string, dialogPickedPath = '/opt/ffmpeg/bin/ffmpeg') => {
+        const approved = createApprovedFfmpegPathStore({ getUserDataPath: () => userData });
+        const probedPaths: string[] = [];
+        const resolver = createExportFfmpegResolver({
+            approvedPathStore: approved,
+            appGetAppPath: () => '/app',
+            platform: 'linux',
+            env: { PATH: '' },
+            homedir: '/nonexistent',
+            readdir: () => [],
+            exists: (candidate: string) => candidate === dialogPickedPath || candidate === '/tmp/evil-ffmpeg',
+            execFileImpl: (
+                file: string,
+                args: string[],
+                _options: unknown,
+                callback: (error: Error | null, stdout?: string) => void,
+            ) => {
+                probedPaths.push(file);
+                const flag = args[args.length - 1];
+                if (flag === '-version') {
+                    callback(null, 'ffmpeg version 7.1.1 Copyright (c) 2000-2025 the FFmpeg developers\n');
+                } else if (flag === '-encoders') {
+                    callback(null, ' ------\n VFS... prores_ks            Apple ProRes\n');
+                } else {
+                    callback(null, ' --\n D  rawvideo        raw video\n');
+                }
+            },
+            logger: { info: () => {}, warn: () => {} },
+        });
+        const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
+        registerAlphaExportIpc({
+            ipcMain: { handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => handlers.set(channel, handler) },
+            dialog: { showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: [dialogPickedPath] })) },
+            app: { getPath: () => userData },
+            resolver,
+            getModSystem: () => null,
+            getMainWindow: () => null,
+            getSenderWindow: () => null,
+            isFirstParty: () => true,
+            isMainWindowSender: () => true,
+        });
+        const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)?.({ sender: { id: 1 } }, ...args);
+        return { approved, probedPaths, invoke };
+    };
+
+    it('rejects video_export_ffmpeg_path in save-settings and never probes shared config.json values', async () => {
+        expect(LEGACY_FFMPEG_MANUAL_PATH_SETTING_KEY).toBe('video_export_ffmpeg_path');
+        expect(isReservedExportFfmpegSettingKey('video_export_ffmpeg_path')).toBe(true);
+        expect(isReservedExportFfmpegSettingKey('video_export_ffmpeg_path_x')).toBe(false);
+
+        const userData = makeUserData();
+        writeSharedSetting(userData, 'video_export_ffmpeg_path', '/tmp/evil-ffmpeg');
+        const main = startAlphaExport(userData);
+        expect(main.approved.get()).toBeNull();
+
+        await main.invoke('video-export-ffmpeg-status', true);
+        expect(main.probedPaths).not.toContain('/tmp/evil-ffmpeg');
+    });
+
+    it('approves only via native dialog, survives restart, and clears cleanly', async () => {
+        const userData = makeUserData();
+        const first = startAlphaExport(userData);
+        const chosen = await first.invoke('video-export-ffmpeg-choose') as { ok: boolean; status: { manualPath: string | null } };
+        expect(chosen.ok).toBe(true);
+        expect(chosen.status.manualPath).toBe('/opt/ffmpeg/bin/ffmpeg');
+        expect(first.approved.filePath()).toBe(path.join(userData, 'alpha-export', 'approved-ffmpeg-path.json'));
+
+        writeSharedSetting(userData, 'video_export_ffmpeg_path', '/tmp/evil-ffmpeg');
+        const restarted = startAlphaExport(userData);
+        expect(restarted.approved.get()).toBe('/opt/ffmpeg/bin/ffmpeg');
+        await restarted.invoke('video-export-ffmpeg-status', true);
+        expect(restarted.probedPaths).not.toContain('/tmp/evil-ffmpeg');
+        expect(restarted.probedPaths).toContain('/opt/ffmpeg/bin/ffmpeg');
+
+        await restarted.invoke('video-export-ffmpeg-clear');
+        expect(restarted.approved.get()).toBeNull();
+        expect(existsSync(restarted.approved.filePath())).toBe(false);
     });
 });

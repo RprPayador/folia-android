@@ -16,8 +16,10 @@ export const ANDROID_BACKGROUND_EVENT = 'folia-android-background';
 export const ANDROID_MEDIA_ACTION_EVENT = 'folia-android-media-action';
 /** Browser-side twin of the plugin's `safeAreaInsetsChanged`: the native shell dispatches it on `window`. */
 export const ANDROID_INSETS_CHANGED_EVENT = 'folia-android-insets-changed';
-/** Browser-side event emitted when a shared verification link finishes source sign-in natively. */
+/** Browser-side event emitted when a shared verification link or OAuth callback finishes source sign-in natively. */
 export const ANDROID_SOURCE_AUTH_CHANGED_EVENT = 'folia-android-source-auth-changed';
+/** Browser-side event emitted after the root Android bridge refreshes account state for a native source auth change. */
+export const ANDROID_SOURCE_AUTH_REFRESHED_EVENT = 'folia-android-source-auth-refreshed';
 
 type AndroidBackHandler = () => boolean;
 const androidBackHandlers: AndroidBackHandler[] = [];
@@ -176,6 +178,7 @@ export interface AndroidOfficialAppLaunchResult {
 export interface AndroidSourceAuthChangedEvent {
     sourceId: string;
     authenticated: boolean;
+    seq?: number;
 }
 
 export interface AndroidStorageInfo {
@@ -183,6 +186,31 @@ export interface AndroidStorageInfo {
     filesBytes: number;
     cachePath: string;
     filesPath: string;
+}
+
+export interface AndroidClipboardReadResult {
+    text: string;
+}
+
+export interface AndroidClipboardWriteOptions {
+    text: string;
+    label?: string;
+    sensitive?: boolean;
+}
+
+export interface AndroidFileExportRequest {
+    fileName: string;
+    mimeType: string;
+    encoding: 'utf8' | 'base64';
+    data: string;
+}
+
+export interface AndroidFileExportResult {
+    status: 'saved' | 'cancelled' | 'failed';
+    uri?: string;
+    bytesWritten?: number;
+    reason?: string;
+    message?: string;
 }
 
 export interface AndroidVersionSnapshot {
@@ -238,6 +266,12 @@ export interface FoliaAndroidNativePlugin {
     openAppSettings?: (options: { target: 'notifications' | 'battery' | 'app' }) => Promise<void>;
     /** Opens the native Android Share Sheet with plain text content. */
     shareText?: (options: { title?: string; text: string }) => Promise<void>;
+    /** Reads plain text from Android's ClipboardManager on the main thread. */
+    readClipboardText?: () => Promise<AndroidClipboardReadResult>;
+    /** Writes plain text to Android's ClipboardManager on the main thread (supports Android 13+ sensitive flag). */
+    writeClipboardText?: (options: AndroidClipboardWriteOptions) => Promise<void>;
+    /** Exports a UTF-8 text or base64 binary file via Android Storage Access Framework (ACTION_CREATE_DOCUMENT). */
+    exportFile?: (options: AndroidFileExportRequest) => Promise<AndroidFileExportResult>;
     /** Inspects Android app-scoped cache and files directory usage. */
     getStorageInfo?: () => Promise<AndroidStorageInfo>;
     /** Clears the native Android cacheDir safely. */
@@ -338,20 +372,107 @@ export const scheduleAndroidWebViewMemoryTrim = (delayMs = 180, followUpDelayMs 
     }
 };
 
+export type AndroidScreenOrientation = 'portrait' | 'landscape';
+
+/**
+ * Resolves physical screen orientation on full-screen native Android so soft-keyboard height
+ * reductions do not flip portrait screens into landscape layouts. Returns `null` outside native
+ * Android or in multi-window / freeform windows so callers fall back to viewport aspect ratio.
+ */
+export const resolveAndroidScreenOrientation = (
+    viewportWidth?: number,
+    viewportHeight?: number,
+): AndroidScreenOrientation | null => {
+    if (typeof window === 'undefined' || !isCapacitorNativeAndroid()) return null;
+
+    const screenObj = (window as { screen?: Partial<Screen> }).screen;
+    const orientationObj = screenObj?.orientation as { type?: unknown } | undefined;
+    let detected: AndroidScreenOrientation | null = null;
+    const orientationType = orientationObj?.type;
+    if (typeof orientationType === 'string') {
+        if (orientationType.startsWith('landscape')) detected = 'landscape';
+        else if (orientationType.startsWith('portrait')) detected = 'portrait';
+    }
+    if (!detected && typeof window.matchMedia === 'function') {
+        detected = window.matchMedia('(orientation: landscape)').matches ? 'landscape' : 'portrait';
+    }
+    if (!detected) return null;
+
+    const screenWidth = typeof screenObj?.width === 'number' ? screenObj.width : 0;
+    const screenHeight = typeof screenObj?.height === 'number' ? screenObj.height : 0;
+    if (
+        typeof viewportWidth === 'number'
+        && viewportWidth > 0
+        && screenWidth > 0
+        && screenHeight > 0
+    ) {
+        const dpr = typeof window.devicePixelRatio === 'number' && window.devicePixelRatio > 0
+            ? window.devicePixelRatio
+            : 1;
+        const maxViewport = Math.max(viewportWidth, viewportHeight ?? viewportWidth);
+        const maxScreen = Math.max(screenWidth, screenHeight);
+        const scale = dpr > 1 && maxScreen > maxViewport * 1.5 ? dpr : 1;
+        const normScreenWidth = screenWidth / scale;
+        const normScreenHeight = screenHeight / scale;
+        const expectedFullWidth = detected === 'landscape'
+            ? Math.max(normScreenWidth, normScreenHeight)
+            : Math.min(normScreenWidth, normScreenHeight);
+        // Narrow multi-window / freeform windows should classify by their own aspect ratio.
+        if (expectedFullWidth > 0 && viewportWidth < expectedFullWidth * 0.8) {
+            return null;
+        }
+    }
+
+    return detected;
+};
+
 /**
  * Classifies viewport dimensions for Samsung Galaxy Tab S8 Ultra (1480x924 / 924x1480 dp)
  * and common Android phones in both portrait and landscape orientations.
  */
-export const classifyAndroidViewport = (width: number, height: number): AndroidViewportProfile => {
+export const classifyAndroidViewport = (
+    width: number,
+    height: number,
+    orientation?: AndroidScreenOrientation | null,
+): AndroidViewportProfile => {
     const safeWidth = Math.max(1, width);
     const safeHeight = Math.max(1, height);
-    const shortest = Math.min(safeWidth, safeHeight);
+    const resolvedOrientation = orientation ?? resolveAndroidScreenOrientation(safeWidth, safeHeight);
+    const isLandscape = resolvedOrientation
+        ? resolvedOrientation === 'landscape'
+        : safeWidth > safeHeight;
+    // When portrait is locked by screen orientation, IME height reduction only shrinks height,
+    // so width remains the physical shortest edge for tablet vs phone classification.
+    const shortest = resolvedOrientation === 'portrait'
+        ? safeWidth
+        : Math.min(safeWidth, safeHeight);
     const isTablet = shortest >= 600;
-    const isLandscape = safeWidth > safeHeight;
     if (isTablet) {
         return isLandscape ? 'tablet-landscape' : 'tablet-portrait';
     }
     return isLandscape ? 'phone-landscape' : 'phone-portrait';
+};
+
+const ANDROID_QUEUE_SHEET_MAX_VH = 0.78;
+const ANDROID_QUEUE_SHEET_CHROME_PX = 96;
+
+/**
+ * Computes the virtualized play-queue list height inside the 78vh Android player sheet so short
+ * landscape viewports (e.g. 360dp tall) do not clip the list while very small heights still keep
+ * at least one visible row.
+ */
+export const computeAndroidQueueListHeight = (
+    viewportHeight: number,
+    queueLength: number,
+    rowHeight = 62,
+): number => {
+    if (queueLength <= 0) return 0;
+    const safeRowHeight = Math.max(1, rowHeight);
+    const safeViewportHeight = Math.max(1, viewportHeight);
+    const maxSheetHeight = Math.floor(safeViewportHeight * ANDROID_QUEUE_SHEET_MAX_VH);
+    const availableHeight = Math.max(safeRowHeight, maxSheetHeight - ANDROID_QUEUE_SHEET_CHROME_PX);
+    const preferredHeight = Math.max(safeRowHeight, Math.round(safeViewportHeight * 0.56));
+    return Math.min(queueLength * safeRowHeight, Math.min(availableHeight, preferredHeight));
 };
 
 /** Responsive grid column counts tuned for Tab S8 Ultra and phones. */

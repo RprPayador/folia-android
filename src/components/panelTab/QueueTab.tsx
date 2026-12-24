@@ -12,6 +12,7 @@ import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
 import { queueIndexOfKey } from '../../utils/playbackNeighbors';
 import { EmptyState } from './shell/EmptyState';
 import { PanelIconButton } from './shell/PanelIconButton';
+import { InteractiveSurface } from '../shared/InteractiveSurface';
 
 // src/components/panelTab/QueueTab.tsx
 // The panel's queue tab: a line with the number of songs and the queue's own buttons, then the
@@ -82,17 +83,20 @@ const QueueRow = ({
     const tag = getSongTag(song, labels);
 
     return (
-        <div
+        <InteractiveSurface
             style={style}
             onClick={() => onPlaySong(song, playQueue)}
+            aria-label={`${song.name} - ${getSongArtistLabel(song)}`}
+            aria-current={isActive ? 'true' : undefined}
+            overlayClassName="rounded-lg"
             data-active={isActive}
             {...ariaAttributes}
             className={`st-t-fast group flex cursor-pointer items-center rounded-lg pl-3 pr-1.5 transition-colors ${isActive ? 'bg-[var(--st-fill)]' : 'hover:bg-[var(--st-fill)] focus-within:bg-[var(--st-fill)]'}`}
         >
             {isActive && <span aria-hidden className="absolute inset-y-3.5 left-0 w-[3px] rounded-r-sm bg-[var(--st-accent)]" />}
-            <div className={`min-w-0 flex-1 ${isUnavailable ? 'opacity-55' : ''}`}>
+            <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 text-[13px] leading-[19px]">
-                    <span className={`truncate ${isActive ? 'font-semibold' : ''}`}>{song.name}</span>
+                    <span className={`truncate ${isActive ? 'font-semibold' : ''} ${isUnavailable ? 'text-[color:var(--st-t3)]' : ''}`}>{song.name}</span>
                     {tag && (
                         <span className="shrink-0 rounded bg-[var(--st-fill2)] px-[5px] py-px text-[11px] leading-[15px] text-[color:var(--st-t2)]">
                             {tag}
@@ -101,8 +105,8 @@ const QueueRow = ({
                 </div>
                 <div className="truncate text-xs leading-[17px] text-[color:var(--st-t3)]">{getSongArtistLabel(song)}</div>
             </div>
-            {/* No width until the pointer or the keyboard is on the row, so a long name has the whole row. Tab changes the panel's tab, so the keyboard does not walk into a row: the actions are the pointer's, as before. */}
-            <div className="st-t-fast flex w-0 shrink-0 items-center gap-0.5 overflow-hidden opacity-0 transition-opacity group-focus-within:ml-2 group-focus-within:w-auto group-focus-within:opacity-100 group-hover:ml-2 group-hover:w-auto group-hover:opacity-100">
+            {/* No width until the pointer or the keyboard is on the row, so a long name has the whole row. */}
+            <div className="st-t-fast relative z-10 flex w-0 shrink-0 items-center gap-0.5 overflow-hidden opacity-0 transition-opacity group-focus-within:ml-2 group-focus-within:w-auto group-focus-within:opacity-100 group-hover:ml-2 group-hover:w-auto group-hover:opacity-100">
                 {[
                     { label: labels.playNext, icon: ListPlus, action: onMoveSongToNext },
                     { label: labels.moveToEnd, icon: ListEnd, action: onMoveSongToEnd },
@@ -120,11 +124,11 @@ const QueueRow = ({
                             action(index);
                         }}
                     >
-                        <Icon size={15} />
+                        <Icon size={15} aria-hidden="true" />
                     </PanelIconButton>
                 ))}
             </div>
-        </div>
+        </InteractiveSurface>
     );
 };
 

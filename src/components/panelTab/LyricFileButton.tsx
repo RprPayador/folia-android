@@ -57,17 +57,20 @@ const LyricFileButton: React.FC<LyricFileButtonProps> = ({ isDaylight, onImportL
         try {
             // Read the stores at click time: the export re-reads the song's raw lyric source, and
             // the source choice may have changed since this row last rendered.
-            const exported = await exportCurrentSongLyrics({
+            const outcome = await exportCurrentSongLyrics({
                 song: currentSong,
                 onScreenLyrics: usePlaybackStore.getState().lyrics,
                 activeLocalLyricsSource: usePlaybackStore.getState().activeLocalLyricsSource,
                 localLyricsPriority: useLyricSettingsStore.getState().localLyricsPriority,
             }, format);
-            setStatusMessage({
-                type: exported ? 'success' : 'info',
-                text: exported ? t('lyricExport.exported') : t('lyricExport.noLyrics'),
-            });
-            if (exported) close();
+            if (outcome === 'saved') {
+                setStatusMessage({ type: 'success', text: t('lyricExport.exported') });
+                close();
+            } else if (outcome === 'no-lyrics') {
+                setStatusMessage({ type: 'info', text: t('lyricExport.noLyrics') });
+            } else if (outcome === 'failed') {
+                setStatusMessage({ type: 'error', text: t('lyricExport.failed') });
+            }
         } catch (error) {
             console.error('[LyricFileButton] Export failed', error);
             setStatusMessage({ type: 'error', text: t('lyricExport.failed') });

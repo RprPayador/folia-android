@@ -19,9 +19,11 @@ interface ArtistPictureProps {
     url: string | null;
     /** A picture that has loaded is on show at once, with nothing seen of its coming (reduced motion). */
     instant?: boolean;
+    /** Accessible text alternative for the artist picture; defaults to decorative empty alt. */
+    alt?: string;
 }
 
-export const ArtistPicture: React.FC<ArtistPictureProps> = ({ url, instant = false }) => {
+export const ArtistPicture: React.FC<ArtistPictureProps> = ({ url, instant = false, alt = '' }) => {
     // The picture on show. The first one given is, from the first render: a cover that has just
     // flown here is loaded already, and one that is not shows when it has.
     const [shown, setShown] = useState(url);
@@ -57,7 +59,8 @@ export const ArtistPicture: React.FC<ArtistPictureProps> = ({ url, instant = fal
                 <img
                     key={picture}
                     src={picture}
-                    alt="avatar"
+                    alt={picture === coming ? '' : alt}
+                    aria-hidden={picture === coming ? true : undefined}
                     draggable={false}
                     decoding="sync"
                     className="absolute inset-0 w-full h-full object-cover select-none"

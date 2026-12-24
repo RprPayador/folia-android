@@ -1,5 +1,5 @@
-import { createSafeObjectUrl } from '../../utils/blobGuards';
 import { sanitizeDownloadFileName } from '../../utils/downloadFileName';
+import { exportBlobFile, exportTextFile, type FileExportResult } from '../../utils/system/fileExport';
 import { serializeEnhancedLrc } from '../../utils/lyrics/enhancedLrcSerializer';
 import {
     buildFoliaLyricDocument,
@@ -78,25 +78,20 @@ export const buildLyricFileContent = (
     });
 };
 
-export const triggerBlobDownload = (blob: Blob, fileName: string): void => {
-    const url = createSafeObjectUrl(blob);
-    if (!url) throw new TypeError('Lyric export must produce a Blob');
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
-};
+export const triggerBlobDownload = async (blob: Blob, fileName: string): Promise<FileExportResult> => (
+    exportBlobFile(blob, fileName, blob.type || undefined)
+);
 
 /** Downloads a single song's lyrics in one format. */
-export const downloadLyricFile = (
+export const downloadLyricFile = async (
     entry: ExportableLyric,
     format: LyricExportFormat,
     options: LyricFileContentOptions,
-): void => {
+): Promise<FileExportResult> => {
     const content = buildLyricFileContent(entry, format, options);
-    const blob = new Blob([content], { type: MIME_TYPES[format] });
-    triggerBlobDownload(blob, `${buildLyricFileBaseName(entry)}.${LYRIC_EXPORT_EXTENSIONS[format]}`);
+    return exportTextFile(
+        content,
+        `${buildLyricFileBaseName(entry)}.${LYRIC_EXPORT_EXTENSIONS[format]}`,
+        MIME_TYPES[format],
+    );
 };

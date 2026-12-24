@@ -12,6 +12,7 @@ import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -54,6 +55,7 @@ class MainActivity : BridgeActivity() {
     private val coverSourceProxy: AndroidSourceHttpProxy by lazy {
         AndroidSourceHttpProxy(AndroidSourceSecretStore.create(applicationContext))
     }
+    private val intentState = MainActivityIntentState()
     private var notificationPermissionRequested = false
     private var pendingVerificationLink: DetectedVerificationLink? = null
     private var pendingOAuthCallbackUrl: String? = null
@@ -62,11 +64,24 @@ class MainActivity : BridgeActivity() {
         registerPlugin(FoliaAndroidPlugin::class.java)
         super.onCreate(savedInstanceState)
 
+        intentState.restoreFromBundle(savedInstanceState)
+        immersiveRequested = intentState.immersiveRequested
+        notificationPermissionRequested = intentState.notificationPermissionRequested
+        systemBarsTracker.setLightSystemBars(intentState.lightSystemBarsRequested)
+
         configureEdgeToEdge()
         configureWebView()
         installBackHandler()
         handleIncomingOAuthRedirect(intent)
         handleIncomingShareIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        intentState.immersiveRequested = immersiveRequested
+        intentState.lightSystemBarsRequested = lightSystemBarsRequested
+        intentState.notificationPermissionRequested = notificationPermissionRequested
+        intentState.saveToBundle(outState)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -76,13 +91,27 @@ class MainActivity : BridgeActivity() {
         handleIncomingShareIntent(intent)
     }
 
+    private fun clearConsumedIntent() {
+        setIntent(Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+        })
+    }
+
+    private fun isLaunchedFromHistory(incoming: Intent?): Boolean =
+        incoming != null && (incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+
     private fun handleIncomingOAuthRedirect(incoming: Intent?) {
-        if (incoming?.action != Intent.ACTION_VIEW) return
+        if (incoming == null || incoming.action != Intent.ACTION_VIEW || isLaunchedFromHistory(incoming)) return
         val rawUrl = incoming.data?.toString()?.trim().orEmpty()
         if (rawUrl.isEmpty()) return
         if (!SoundCloudOAuthManager.isCallbackUrl(rawUrl, BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI)) {
             return
         }
+        if (!intentState.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, rawUrl)) {
+            clearConsumedIntent()
+            return
+        }
+        clearConsumedIntent()
         val plugin = FoliaAndroidPlugin.activeInstance
         if (plugin != null) {
             plugin.handleIncomingSoundCloudOAuthCallback(rawUrl)
@@ -98,12 +127,17 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun handleIncomingShareIntent(incoming: Intent?) {
-        if (incoming?.action != Intent.ACTION_SEND) return
+        if (incoming == null || incoming.action != Intent.ACTION_SEND || isLaunchedFromHistory(incoming)) return
         val mime = incoming.type?.lowercase().orEmpty()
         if (!mime.startsWith("text/")) return
         val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)
             ?: incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         val detected = SourceWebViewLoginDialog.extractVerificationLink(sharedText) ?: return
+        if (!intentState.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_VERIFICATION, detected.url)) {
+            clearConsumedIntent()
+            return
+        }
+        clearConsumedIntent()
         val plugin = FoliaAndroidPlugin.activeInstance
         if (plugin != null) {
             plugin.handleIncomingVerificationLink(detected)
@@ -137,7 +171,8 @@ class MainActivity : BridgeActivity() {
             // Keep decorView free of system-bar padding (which would stack on top of CSS
             // --folia-safe-* and shift bottom touch hitboxes up by 32-56dp) while still respecting
             // active IME height for text inputs.
-            val imeBottom = if (windowInsets.isVisible(WindowInsetsCompat.Type.ime())) {
+            val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
+            val imeBottom = if (imeVisible) {
                 windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             } else {
                 0
@@ -158,6 +193,13 @@ class MainActivity : BridgeActivity() {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             }
             val activeInsets = windowInsets.getInsets(insetMask)
+            // When the IME is visible, decorView bottom padding already covers the keyboard and
+            // navigation bar, so zero the forwarded bottom safe inset to prevent duplicate gaps.
+            val forwardedInsets = if (imeVisible && activeInsets.bottom != 0) {
+                Insets.of(activeInsets.left, activeInsets.top, activeInsets.right, 0)
+            } else {
+                activeInsets
+            }
             val statusBarVisible = windowInsets.isVisible(WindowInsetsCompat.Type.statusBars())
             val navigationBarVisible = windowInsets.isVisible(WindowInsetsCompat.Type.navigationBars())
             val next = SystemBarsState.fromPixels(
@@ -169,6 +211,7 @@ class MainActivity : BridgeActivity() {
                 immersive = immersive,
                 statusBarVisible = statusBarVisible,
                 navigationBarVisible = navigationBarVisible,
+                imeVisible = imeVisible,
             )
             if (systemBarsTracker.update(next)) {
                 dispatchSystemBarsState(next)
@@ -178,7 +221,7 @@ class MainActivity : BridgeActivity() {
             val passthroughInsets = WindowInsetsCompat.Builder(windowInsets)
                 .setInsets(
                     WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
-                    activeInsets,
+                    forwardedInsets,
                 )
                 .build()
             ViewCompat.onApplyWindowInsets(view, passthroughInsets)
@@ -203,6 +246,7 @@ class MainActivity : BridgeActivity() {
                     WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
                 }
                 val activeInsets = rootInsets.getInsets(insetMask)
+                val imeVisible = rootInsets.isVisible(WindowInsetsCompat.Type.ime())
                 SystemBarsState.fromPixels(
                     topPx = activeInsets.top,
                     rightPx = activeInsets.right,
@@ -212,6 +256,7 @@ class MainActivity : BridgeActivity() {
                     immersive = enabled,
                     statusBarVisible = !enabled && rootInsets.isVisible(WindowInsetsCompat.Type.statusBars()),
                     navigationBarVisible = !enabled && rootInsets.isVisible(WindowInsetsCompat.Type.navigationBars()),
+                    imeVisible = imeVisible,
                 )
             } else {
                 currentSystemBarsState.copy(
@@ -367,7 +412,12 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         applySystemBarAppearanceToWindow()
-        SourceWebViewLoginDialog.activeDialog?.onHostResumed()
+        if (!isFinishing && !isDestroyed) {
+            val activeLoginDialog = SourceWebViewLoginDialog.activeDialog
+            if (activeLoginDialog != null && activeLoginDialog.isAttachedTo(this)) {
+                activeLoginDialog.onHostResumed()
+            }
+        }
         val pendingOAuth = consumePendingOAuthCallbackUrl()
         if (pendingOAuth != null) {
             FoliaAndroidPlugin.activeInstance?.handleIncomingSoundCloudOAuthCallback(pendingOAuth)
@@ -396,5 +446,10 @@ class MainActivity : BridgeActivity() {
         MediaPlaybackService.ensureForegroundForBackground()
         FoliaAndroidPlugin.activeInstance?.emitBackgroundState(true)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        SourceWebViewLoginDialog.dismissForHost(this)
+        super.onDestroy()
     }
 }

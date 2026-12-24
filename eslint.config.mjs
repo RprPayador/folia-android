@@ -166,6 +166,8 @@ export default tseslint.config(
         files: ['src/**/*.tsx'],
         ignores: ['src/dev/**'],
         rules: {
+            // D446：非交互元素不直接绑定 onClick，改用原生 <button type="button"> 或 InteractiveSurface
+            'dedicatus/no-static-element-interactions': 'error',
             // 品牌名、产品名、协议名、单位不翻译（D443 是 warning，不阻断）
             'dedicatus/ui-literal-text': ['error', { allow: [
                 'Folia', 'Folium', 'Bravais', 'Lattice', 'Navidrome', 'OpenSubsonic', 'Subsonic', 'GitHub', 'OBS', 'Stage', 'Discord',

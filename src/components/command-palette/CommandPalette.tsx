@@ -505,7 +505,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                     </button>
                 </div>
             )}
-            {renderQueryInput('min-w-0 flex-1 bg-transparent py-2 text-sm outline-none placeholder:opacity-45 disabled:opacity-50')}
+            {renderQueryInput('min-w-0 flex-1 bg-transparent py-2 text-sm outline-none placeholder:text-[color:var(--text-tertiary)] disabled:opacity-50')}
             <button
                 type="button"
                 onClick={() => setIsShowingAllCommands(current => !current)}
@@ -577,7 +577,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                         })}
                     </Suspense>
                 ) : matches.length === 0 ? (
-                    <div className="flex h-full flex-col items-center justify-center gap-2 px-6 py-12 text-center opacity-50">
+                    <div className="flex h-full flex-col items-center justify-center gap-2 px-6 py-12 text-center text-[color:var(--text-tertiary)]">
                         <Command size={26} />
                         <div className="text-sm">{t('commandPalette.empty') || 'No matching command'}</div>
                     </div>
@@ -628,16 +628,16 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                                                 {commandHint}
                                             </span>
                                         )}
-                                        <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] opacity-50">
+                                        <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[color:var(--text-tertiary)]">
                                             {groupLabel}
                                         </span>
                                     </div>
-                                    <div className="mt-0.5 truncate text-xs opacity-50">
+                                    <div className="mt-0.5 truncate text-xs text-[color:var(--text-tertiary)]">
                                         {displayDescription}
                                     </div>
                                 </div>
                                 {isActive && (
-                                    <div className="hidden items-center gap-1 text-xs opacity-45 sm:flex">
+                                    <div className="hidden items-center gap-1 text-xs text-[color:var(--text-tertiary)] sm:flex">
                                         <CornerDownLeft size={13} />
                                         {t('commandPalette.run') || 'Run'}
                                     </div>

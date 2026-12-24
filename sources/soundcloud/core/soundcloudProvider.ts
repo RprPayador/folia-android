@@ -49,9 +49,12 @@ import {
 
 const STREAM_TTL_MS = 15 * 60 * 1000;
 const LIBRARY_CACHE_TTL_MS = 60 * 1000;
+const PLAYLIST_CACHE_TTL_MS = 5 * 60 * 1000;
 const TRACK_HYDRATE_BATCH_SIZE = 50;
+const TRACK_HYDRATE_CONCURRENCY = 4;
 const MAX_MIXED_SELECTION_PAGES = 3;
 const MAX_SYSTEM_PLAYLIST_CACHE = 120;
+const MAX_PLAYLIST_CACHE = 64;
 
 interface LoginSessionRecord {
     state: FoliumSourceLoginState;
@@ -71,6 +74,12 @@ interface CachedLikesSnapshot {
     nextHref?: string;
 }
 
+interface CachedHydratedPlaylist {
+    fetchedAt: number;
+    collection: FoliumSourceCollection;
+    tracks: FoliumSourceSong[];
+}
+
 let cachedProfile: SoundCloudAccountProfile | null = null;
 let cachedLibrary: CachedLibrarySnapshot | null = null;
 let cachedLikes: CachedLikesSnapshot | null = null;
@@ -78,6 +87,9 @@ const songCache = new Map<string, FoliumSourceSong>();
 const systemPlaylistDetailCache = new Map<string, SoundCloudParsedPlaylistDetail>();
 const inflightSystemPlaylists = new Map<string, Promise<{ collection: FoliumSourceCollection; tracks: FoliumSourceSong[] } | null>>();
 let systemPlaylistCacheEpoch = 0;
+const playlistDetailCache = new Map<string, CachedHydratedPlaylist>();
+const inflightPlaylists = new Map<string, Promise<{ collection: FoliumSourceCollection; tracks: FoliumSourceSong[] } | null>>();
+let playlistCacheEpoch = 0;
 const exploreCursorUrls = new Map<string, string>();
 let exploreCursorCounter = 0;
 const loginSessions = new Map<string, LoginSessionRecord>();
@@ -89,6 +101,12 @@ const clearSystemPlaylistCache = (): void => {
     inflightSystemPlaylists.clear();
 };
 
+const clearPlaylistCache = (): void => {
+    playlistCacheEpoch += 1;
+    playlistDetailCache.clear();
+    inflightPlaylists.clear();
+};
+
 /** Resets all SoundCloud runtime caches (optionally preserving the persisted client_id TTL cache). */
 export const resetSoundCloudRuntimeCache = (options: { keepPersistedClientId?: boolean } = {}): void => {
     cachedProfile = null;
@@ -96,6 +114,7 @@ export const resetSoundCloudRuntimeCache = (options: { keepPersistedClientId?: b
     cachedLikes = null;
     songCache.clear();
     clearSystemPlaylistCache();
+    clearPlaylistCache();
     exploreCursorUrls.clear();
     loginSessions.clear();
     resetSoundCloudClientIdCache({ keepPersisted: options.keepPersistedClientId });
@@ -184,30 +203,60 @@ const fetchTracksBatch = async (numericIds: readonly string[], includeAuth: bool
     const result = new Map<string, FoliumSourceSong>();
     const unique = Array.from(new Set(numericIds.map(id => id.trim()).filter(id => /^\d+$/.test(id))));
     if (unique.length === 0) return result;
-    const transport = requireTransport();
 
-    for (let i = 0; i < unique.length; i += TRACK_HYDRATE_BATCH_SIZE) {
-        const chunk = unique.slice(i, i + TRACK_HYDRATE_BATCH_SIZE);
-        const res = await requestSoundCloudApi(
-            transport,
-            `/tracks?ids=${encodeURIComponent(chunk.join(','))}`,
-            { includeAuth, fallbackAnonymousOnAuthFailure: includeAuth },
-        );
-        if (!res.ok) continue;
-        try {
-            const parsed = JSON.parse(res.bodyText) as unknown;
-            if (!Array.isArray(parsed)) continue;
-            for (const rawTrack of parsed) {
-                const song = parseSoundCloudTrack(rawTrack);
-                if (song) {
-                    songCache.set(song.id, song);
-                    const rawId = typeof song.data?.trackId === 'string' ? song.data.trackId : extractSoundCloudNumericId(song.id);
-                    if (rawId) result.set(rawId, song);
+    const cachedByNumericId = new Map<string, FoliumSourceSong>();
+    const missing: string[] = [];
+    for (const nid of unique) {
+        const cached = songCache.get(`sc:t:${nid}`);
+        if (cached) {
+            cachedByNumericId.set(nid, cached);
+        } else {
+            missing.push(nid);
+        }
+    }
+
+    const fetchedByNumericId = new Map<string, FoliumSourceSong>();
+    if (missing.length > 0) {
+        const transport = requireTransport();
+        const chunks: string[][] = [];
+        for (let i = 0; i < missing.length; i += TRACK_HYDRATE_BATCH_SIZE) {
+            chunks.push(missing.slice(i, i + TRACK_HYDRATE_BATCH_SIZE));
+        }
+
+        let nextChunkIndex = 0;
+        const workerCount = Math.min(TRACK_HYDRATE_CONCURRENCY, chunks.length);
+        const runWorker = async (): Promise<void> => {
+            while (nextChunkIndex < chunks.length) {
+                const chunk = chunks[nextChunkIndex];
+                nextChunkIndex += 1;
+                const res = await requestSoundCloudApi(
+                    transport,
+                    `/tracks?ids=${encodeURIComponent(chunk.join(','))}`,
+                    { includeAuth, fallbackAnonymousOnAuthFailure: includeAuth },
+                );
+                if (!res.ok) continue;
+                try {
+                    const parsed = JSON.parse(res.bodyText) as unknown;
+                    if (!Array.isArray(parsed)) continue;
+                    for (const rawTrack of parsed) {
+                        const song = parseSoundCloudTrack(rawTrack);
+                        if (song) {
+                            songCache.set(song.id, song);
+                            const rawId = typeof song.data?.trackId === 'string' ? song.data.trackId : extractSoundCloudNumericId(song.id);
+                            if (rawId) fetchedByNumericId.set(rawId, song);
+                        }
+                    }
+                } catch {
+                    // Ignore malformed batch response and continue with already-parsed tracks.
                 }
             }
-        } catch {
-            // Ignore malformed batch response and continue with already-parsed tracks.
-        }
+        };
+        await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    }
+
+    for (const nid of unique) {
+        const song = cachedByNumericId.get(nid) ?? fetchedByNumericId.get(nid);
+        if (song) result.set(nid, song);
     }
     return result;
 };
@@ -471,32 +520,79 @@ const fetchSystemPlaylistWithHydratedTracks = async (
     }
 };
 
+const cacheHydratedPlaylist = (
+    cacheKey: string,
+    hydrated: { collection: FoliumSourceCollection; tracks: FoliumSourceSong[] },
+): void => {
+    if (playlistDetailCache.has(cacheKey)) {
+        playlistDetailCache.delete(cacheKey);
+    }
+    playlistDetailCache.set(cacheKey, {
+        fetchedAt: Date.now(),
+        collection: hydrated.collection,
+        tracks: hydrated.tracks,
+    });
+    while (playlistDetailCache.size > MAX_PLAYLIST_CACHE) {
+        const oldest = playlistDetailCache.keys().next().value;
+        if (oldest === undefined) break;
+        playlistDetailCache.delete(oldest);
+    }
+};
+
 const fetchPlaylistWithHydratedTracks = async (
     numericId: string,
     includeAuth: boolean,
 ): Promise<{ collection: FoliumSourceCollection; tracks: FoliumSourceSong[] } | null> => {
-    const transport = requireTransport();
-    const res = await requestSoundCloudApi(
-        transport,
-        `/playlists/${encodeURIComponent(numericId)}?representation=full`,
-        { includeAuth, fallbackAnonymousOnAuthFailure: includeAuth },
-    );
-    if (!res.ok) {
-        if (res.status === 401 || res.status === 403) {
-            throw soundcloudError('auth-required', `SoundCloud playlist request rejected (${res.status})`, { httpStatus: res.status });
+    const cacheKey = `${includeAuth ? 'auth' : 'anon'}:${numericId}`;
+    const cached = playlistDetailCache.get(cacheKey);
+    if (cached) {
+        if (Date.now() - cached.fetchedAt < PLAYLIST_CACHE_TTL_MS) {
+            return { collection: cached.collection, tracks: cached.tracks };
         }
-        return null;
+        playlistDetailCache.delete(cacheKey);
     }
-    let parsedJson: unknown;
-    try {
-        parsedJson = JSON.parse(res.bodyText);
-    } catch {
-        return null;
-    }
-    const detail = parseSoundCloudPlaylist(parsedJson);
-    if (!detail) return null;
 
-    return await hydratePlaylistDetail(detail, includeAuth);
+    const existing = inflightPlaylists.get(cacheKey);
+    if (existing) return await existing;
+
+    const epoch = playlistCacheEpoch;
+    const run = (async (): Promise<{ collection: FoliumSourceCollection; tracks: FoliumSourceSong[] } | null> => {
+        const transport = requireTransport();
+        const res = await requestSoundCloudApi(
+            transport,
+            `/playlists/${encodeURIComponent(numericId)}?representation=full`,
+            { includeAuth, fallbackAnonymousOnAuthFailure: includeAuth },
+        );
+        if (!res.ok) {
+            if (res.status === 401 || res.status === 403) {
+                throw soundcloudError('auth-required', `SoundCloud playlist request rejected (${res.status})`, { httpStatus: res.status });
+            }
+            return null;
+        }
+        let parsedJson: unknown;
+        try {
+            parsedJson = JSON.parse(res.bodyText);
+        } catch {
+            return null;
+        }
+        const detail = parseSoundCloudPlaylist(parsedJson);
+        if (!detail) return null;
+
+        const hydrated = await hydratePlaylistDetail(detail, includeAuth);
+        if (epoch === playlistCacheEpoch) {
+            cacheHydratedPlaylist(cacheKey, hydrated);
+        }
+        return hydrated;
+    })();
+
+    inflightPlaylists.set(cacheKey, run);
+    try {
+        return await run;
+    } finally {
+        if (inflightPlaylists.get(cacheKey) === run) {
+            inflightPlaylists.delete(cacheKey);
+        }
+    }
 };
 
 const fetchMixedSelectionSections = async (includeAuth: boolean): Promise<FoliumSourceExploreSection[]> => {
@@ -847,6 +943,7 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 cachedLikes = null;
                 exploreCursorUrls.clear();
                 clearSystemPlaylistCache();
+                clearPlaylistCache();
             },
 
             signInRanOut(): void {
@@ -855,6 +952,7 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 cachedLikes = null;
                 exploreCursorUrls.clear();
                 clearSystemPlaylistCache();
+                clearPlaylistCache();
             },
 
             getLoginTexts: () => ({
@@ -895,6 +993,7 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 cachedLikes = null;
                 exploreCursorUrls.clear();
                 clearSystemPlaylistCache();
+                clearPlaylistCache();
                 return {
                     id: profile.id,
                     nickname: profile.nickname,
@@ -918,6 +1017,7 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                     cachedLibrary = null;
                     cachedLikes = null;
                     clearSystemPlaylistCache();
+                    clearPlaylistCache();
                     loginSessions.set(key, { state: { state: 'confirmed' } });
                 } else if (result.status === 'cancelled') {
                     loginSessions.set(key, { state: { state: 'expired', failure: { case: 'browser-closed-early' } } });

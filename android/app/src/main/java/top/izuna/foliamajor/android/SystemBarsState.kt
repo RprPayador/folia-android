@@ -42,13 +42,15 @@ data class SystemBarsState(
             immersive: Boolean,
             statusBarVisible: Boolean,
             navigationBarVisible: Boolean,
+            imeVisible: Boolean = false,
         ): SystemBarsState {
             val safeDensity = density.coerceAtLeast(1f)
+            val effectiveBottomPx = if (imeVisible) 0 else bottomPx.coerceAtLeast(0)
             return SystemBarsState(
                 insets = SafeInsetsDp(
                     top = (topPx.coerceAtLeast(0) / safeDensity).roundToInt(),
                     right = (rightPx.coerceAtLeast(0) / safeDensity).roundToInt(),
-                    bottom = (bottomPx.coerceAtLeast(0) / safeDensity).roundToInt(),
+                    bottom = (effectiveBottomPx / safeDensity).roundToInt(),
                     left = (leftPx.coerceAtLeast(0) / safeDensity).roundToInt(),
                 ),
                 immersive = immersive,

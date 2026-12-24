@@ -354,7 +354,7 @@ const AudioOverlay: React.FC<AudioOverlayProps> = ({
         }
     }, [isPreviewMode, staticMode, theme.primaryColor]);
 
-    return <canvas ref={canvasRef} className="h-full w-full" />;
+    return <canvas ref={canvasRef} aria-hidden="true" className="h-full w-full" />;
 };
 
 export default React.memo(AudioOverlay);

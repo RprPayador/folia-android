@@ -671,18 +671,19 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
             // A window or a dialog over the page has the keyboard.
             if (hasBlockingWindow()) return;
             const target = event.target;
-            if (
-                target instanceof HTMLElement
-                && (target.isContentEditable || Boolean(target.closest('button, input, select, textarea, a[href]')))
-            ) {
-                return;
-            }
+            const isSliderCardTarget = target instanceof HTMLElement && Boolean(target.closest('[data-grid3d-index]'));
+            const isInteractiveTarget = target instanceof HTMLElement
+                && (target.isContentEditable || Boolean(target.closest('button, input, select, textarea, a[href]')));
 
-            if (event.key === 'Enter') {
-                if (event.repeat || items.length === 0) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+                if (isInteractiveTarget || event.repeat || items.length === 0) return;
                 event.preventDefault();
                 const focusedItem = items[safeFocusedIndex];
                 if (focusedItem) onSelect(focusedItem, safeFocusedIndex);
+                return;
+            }
+
+            if (isInteractiveTarget && !isSliderCardTarget) {
                 return;
             }
 
@@ -694,7 +695,17 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
             const now = performance.now();
             if (now - lastKeyboardNavTimeRef.current < 200) return;
             lastKeyboardNavTimeRef.current = now;
-            scrollToIndex(event.key === 'ArrowLeft' ? safeFocusedIndex - 1 : safeFocusedIndex + 1);
+            const nextIndex = clampFocusedIndex(
+                event.key === 'ArrowLeft' ? safeFocusedIndex - 1 : safeFocusedIndex + 1,
+                items.length,
+            );
+            scrollToIndex(nextIndex);
+            if (isSliderCardTarget) {
+                requestAnimationFrame(() => {
+                    const nextCard = scrollContainerRef.current?.querySelector<HTMLButtonElement>(`[data-grid3d-index="${nextIndex}"]`);
+                    nextCard?.focus({ preventScroll: true });
+                });
+            }
         };
 
         window.addEventListener('keydown', handleKeyDown);
@@ -819,10 +830,12 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
                             const summaryText = getGrid3DSliderSummaryText(item);
 
                             return (
-                                <div
+                                <button
                                     key={item.id}
+                                    type="button"
+                                    aria-current={isFocused ? 'true' : undefined}
                                     data-grid3d-index={index}
-                                    className="shrink-0 cursor-pointer pointer-events-auto select-none"
+                                    className="shrink-0 cursor-pointer pointer-events-auto select-none border-0 bg-transparent p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/60 rounded-2xl"
                                     style={{ marginRight: index < items.length - 1 ? cardGap : 0 }}
                                     onClick={() => {
                                         if (!isInteractive || dragDistanceRef.current >= 8) return;
@@ -832,7 +845,7 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
                                             scrollToIndex(index);
                                         }
                                     }}
-                                	>
+                                >
                                     {grid3dCardStyle === 'image' ? (
                                         <div
                                             className={`aspect-square rounded-2xl overflow-hidden shadow-2xl relative border border-white/10 ${
@@ -883,7 +896,7 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
                                             </div>
                                         </div>
                                     )}
-                                </div>
+                                </button>
                             );
                         })}
                         {trailingSpacerWidth > 0 && (

@@ -38,6 +38,17 @@ interface AndroidCollectionDetailProps {
     onClose: () => void;
 }
 
+/** Matches a local song against a selected artist name across both online-matched and imported artist lists. */
+export const matchesLocalSongArtist = (song: LocalSong, artistName: string): boolean => {
+    const target = artistName.trim();
+    if (!target) return false;
+    const onlineArtists = song.onlineMetadata?.artists ?? [];
+    if (onlineArtists.some(artist => artist.name.trim() === target)) {
+        return true;
+    }
+    return song.importedMetadata.artistNames.some(name => name.trim() === target);
+};
+
 const formatDuration = (durationMs?: number): string => {
     if (!durationMs || !Number.isFinite(durationMs) || durationMs <= 0) return '';
     const totalSeconds = Math.floor(durationMs / 1000);
@@ -285,15 +296,24 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                 setTracks(entrySongs);
                 setHasMore(false);
                 setNextOffset(entrySongs.length);
-            } else if (collection.type === 'local_all' || collection.type === 'local_album') {
+            } else if (collection.type === 'local_all' || collection.type === 'local_album' || collection.type === 'local_artist') {
                 const albumFilter = typeof collection.providerData?.localAlbumName === 'string'
                     ? collection.providerData.localAlbumName
                     : null;
-                const matched = collection.type === 'local_album' && albumFilter !== null
-                    ? localSongsRef.current.filter(song => (
-                        (song.onlineMetadata?.album?.name || song.importedMetadata.albumName || '') === albumFilter
-                    ))
-                    : localSongsRef.current;
+                const artistFilter = typeof collection.providerData?.localArtistName === 'string'
+                    ? collection.providerData.localArtistName
+                    : null;
+                const matched = collection.type === 'local_album'
+                    ? (albumFilter !== null
+                        ? localSongsRef.current.filter(song => (
+                            (song.onlineMetadata?.album?.name || song.importedMetadata.albumName || '') === albumFilter
+                        ))
+                        : [])
+                    : collection.type === 'local_artist'
+                        ? (artistFilter !== null
+                            ? localSongsRef.current.filter(song => matchesLocalSongArtist(song, artistFilter))
+                            : [])
+                        : localSongsRef.current;
                 const converted = matched.map(buildLocalEntrySong);
                 if (requestGenRef.current !== gen) return;
                 setTracks(converted);
@@ -305,6 +325,12 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                 setTracks(dailySongs);
                 setHasMore(false);
                 setNextOffset(dailySongs.length);
+            } else if (collection.type === 'artist') {
+                const page = await omni.getArtistSongs(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: 0 });
+                if (requestGenRef.current !== gen) return;
+                setTracks(page.items);
+                setHasMore(page.hasMore);
+                setNextOffset(page.nextOffset);
             } else {
                 const page = await omni.getCollectionTracks(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: 0 });
                 if (requestGenRef.current !== gen) return;
@@ -322,7 +348,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                 setIsLoading(false);
             }
         }
-    }, [buildOmniCollection, collection.id, collection.providerData?.localAlbumName, collection.type, effectiveProviderId]);
+    }, [buildOmniCollection, collection.id, collection.providerData?.localAlbumName, collection.providerData?.localArtistName, collection.type, effectiveProviderId]);
 
     useEffect(() => {
         void loadInitial();
@@ -333,7 +359,9 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         const gen = requestGenRef.current;
         setIsLoadingMore(true);
         try {
-            const page = await omni.getCollectionTracks(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: nextOffset });
+            const page = collection.type === 'artist'
+                ? await omni.getArtistSongs(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: nextOffset })
+                : await omni.getCollectionTracks(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: nextOffset });
             if (requestGenRef.current !== gen) return;
             setTracks(prev => [...prev, ...page.items]);
             setHasMore(page.hasMore);
@@ -345,7 +373,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                 setIsLoadingMore(false);
             }
         }
-    }, [buildOmniCollection, hasMore, isLoadingMore, nextOffset]);
+    }, [buildOmniCollection, collection.type, hasMore, isLoadingMore, nextOffset]);
 
     const handlePlayTrack = useCallback((song: SongResult) => {
         onPlaySong(song, tracksRef.current);
@@ -363,12 +391,15 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         || collection.description
         || '';
     const extraDescription = collection.description && collection.description !== subtitle ? collection.description : '';
+    const isLocalCollection = collection.type === 'local_all'
+        || collection.type === 'local_album'
+        || collection.type === 'local_artist';
     const sourceLabel = collection.type === 'folia_playlist'
         ? t('android.nav.folia')
-        : collection.type === 'local_all' || collection.type === 'local_album'
+        : isLocalCollection
             ? t('android.nav.local')
             : omni.getProviderLabel(effectiveProviderId);
-    const sourceMark = collection.type !== 'folia_playlist' && collection.type !== 'local_all' && collection.type !== 'local_album'
+    const sourceMark = collection.type !== 'folia_playlist' && !isLocalCollection
         ? omni.getProviderMark(effectiveProviderId)
         : null;
     const countLabel = tracks.length > 0 ? tracks.length : (collection.trackCount ?? 0);
@@ -479,6 +510,8 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
             className={`android-detail relative flex h-full min-h-0 flex-col overflow-hidden${isSplitPane ? ' is-split' : ''}`}
             style={{
                 paddingTop: isSplitPane ? undefined : 'var(--folia-safe-top)',
+                paddingLeft: isSplitPane ? undefined : 'var(--folia-safe-left)',
+                paddingRight: isSplitPane ? undefined : 'var(--folia-safe-right)',
                 ...(ambientTint ? { '--android-detail-tint': ambientTint } as React.CSSProperties : null),
             }}
         >

@@ -39,7 +39,53 @@ describe('motion settings store', () => {
 
     // 这两条要重新 import 一份模块：store 的初始值只在模块加载时从 localStorage 读一次，
     // 复用上面那份已经加载好的 store 测不到它。
-    it('defaults every surface to full motion when nothing is stored', async () => {
+    it('defaults followSystemReducedMotion to true and keeps full motion when OS reduced motion is off', async () => {
+        vi.resetModules();
+        const fresh = await import('@/stores/useMotionSettingsStore');
+        const state = fresh.useMotionSettingsStore.getState();
+
+        expect(state.followSystemReducedMotion).toBe(true);
+        MOTION_SURFACE_IDS.forEach(surface => {
+            expect(fresh.resolveReducedMotion(state, surface)).toBe(false);
+        });
+    });
+
+    it('reduces all surfaces and writes data-reduce-motion on load when OS prefers reduced motion', async () => {
+        const attributes = new Map<string, string>();
+        vi.stubGlobal('document', {
+            documentElement: {
+                setAttribute: (name: string, value: string) => attributes.set(name, value),
+                removeAttribute: (name: string) => attributes.delete(name),
+            },
+        });
+        vi.stubGlobal('window', {
+            localStorage: globalThis.localStorage,
+            matchMedia: () => ({
+                matches: true,
+                addEventListener: () => {},
+            }),
+        });
+        vi.resetModules();
+        const fresh = await import('@/stores/useMotionSettingsStore');
+        const state = fresh.useMotionSettingsStore.getState();
+
+        expect(state.followSystemReducedMotion).toBe(true);
+        expect(state.systemPrefersReducedMotion).toBe(true);
+        MOTION_SURFACE_IDS.forEach(surface => {
+            expect(fresh.resolveReducedMotion(state, surface)).toBe(true);
+        });
+        expect(attributes.get('data-reduce-motion')).toBe(MOTION_SURFACE_IDS.join(' '));
+    });
+
+    it('preserves explicit opt-out when followSystemReducedMotion is stored as false', async () => {
+        values.set('reduce_motion_follow_system', 'false');
+        vi.stubGlobal('window', {
+            localStorage: globalThis.localStorage,
+            matchMedia: () => ({
+                matches: true,
+                addEventListener: () => {},
+            }),
+        });
         vi.resetModules();
         const fresh = await import('@/stores/useMotionSettingsStore');
         const state = fresh.useMotionSettingsStore.getState();

@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Theme } from '../../types';
+import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
 import { SettingsKitThemeContext, settingsTokens, useSettingsKitTheme } from '../modal/settings/kit/kitTheme';
 import { KIT_EASE, KIT_MOTION, kitMotionTokens, kitTransition, useKitReducedMotion } from '../modal/settings/kit/motion';
 import { Tooltip } from '../modal/settings/kit';
@@ -253,7 +254,19 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
         };
 
         document.addEventListener('keydown', handleKeyDown);
+        const unregisterAndroidBack = isAndroidApp()
+            ? registerAndroidBackHandler(() => {
+                if (openSheets[openSheets.length - 1] !== token) {
+                    return false;
+                }
+                if (!closeDisabledRef.current) {
+                    requestCloseRef.current();
+                }
+                return true;
+            })
+            : null;
         return () => {
+            unregisterAndroidBack?.();
             document.removeEventListener('keydown', handleKeyDown);
             openSheets.splice(openSheets.indexOf(token), 1);
             // Back to what opened the sheet, unless focus has since been put somewhere else.
@@ -278,10 +291,16 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
             // What hasOpenSheet (utils/keyboardTargets) looks for.
             data-folia-sheet={isPresent ? 'true' : undefined}
             inert={!isPresent}
-            className={`fixed inset-0 z-[200] flex justify-center p-4 ${restHeight ? 'items-start' : 'items-center'}`}
-            style={restHeight
-                ? { ...overlayTokens(isDaylight, theme), paddingTop: `max(16px, calc(50vh - ${restHeight / 2}px))` }
-                : overlayTokens(isDaylight, theme)}
+            className={`fixed inset-0 z-[200] flex justify-center ${restHeight ? 'items-start' : 'items-center'}`}
+            style={{
+                ...overlayTokens(isDaylight, theme),
+                paddingTop: restHeight
+                    ? `max(calc(var(--folia-safe-top, 0px) + 16px), calc(50vh - ${restHeight / 2}px))`
+                    : 'calc(var(--folia-safe-top, 0px) + 16px)',
+                paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
+                paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 16px)',
+                paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
+            }}
             onMouseDown={(event) => {
                 isMouseDownOnOverlayRef.current = event.target === event.currentTarget;
             }}

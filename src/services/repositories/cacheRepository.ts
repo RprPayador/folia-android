@@ -64,6 +64,13 @@ export const putCacheEntry = async (key: string, data: unknown): Promise<void> =
   await getTable(getCacheTableName(key)).put({ key, data, timestamp: Date.now() });
 };
 
+export const hasCacheEntry = async (key: string): Promise<boolean> => {
+  const tableName = getCacheTableName(key);
+  if ((await getTable(tableName).where('key').equals(key).count()) > 0) return true;
+  if (tableName === 'api_cache' || !movedOutOfApiCache(key)) return false;
+  return (await appDatabase.api_cache.where('key').equals(key).count()) > 0;
+};
+
 export const readCacheEntry = async <T>(key: string): Promise<T | null> => {
   const tableName = getCacheTableName(key);
   const entry = await getTable(tableName).get(key);

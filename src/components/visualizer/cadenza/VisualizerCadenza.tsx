@@ -526,8 +526,12 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
                 }}
             >
                 <div ref={overlayRef} className="absolute inset-0 w-full h-full pointer-events-none select-none" />
-                <canvas ref={textCanvasRef} className="absolute inset-0 w-full h-full" />
+                <canvas ref={textCanvasRef} aria-hidden="true" className="absolute inset-0 w-full h-full" />
             </div>
+
+            {showText && activeLine?.fullText ? (
+                <p className="sr-only">{activeLine.fullText}</p>
+            ) : null}
 
             <div className="relative z-10 w-full h-[70vh] flex items-center justify-center p-8 pointer-events-none">
                 <AnimatePresence mode="wait">

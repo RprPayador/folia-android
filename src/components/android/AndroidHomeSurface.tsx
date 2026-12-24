@@ -40,7 +40,7 @@ import { schedulePrewarmLatticeLyricsChunk } from '../app/lattice/lyrics/prewarm
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import {
-    ANDROID_SOURCE_AUTH_CHANGED_EVENT,
+    ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
     isCapacitorNativeAndroid,
     resolveAndroidGridColumns,
     type AndroidSourceAuthChangedEvent,
@@ -280,27 +280,21 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
 
     const refreshStreamingFeeds = streamingFeeds.refresh;
 
-    // Refresh account & feeds automatically when a shared verification link completes sign-in natively.
+    // Refresh feeds & show confirmation toast after the root Android bridge refreshes account state.
     useEffect(() => {
-        const onNativeSourceAuthChanged = (event: Event) => {
+        const onNativeSourceAuthRefreshed = (event: Event) => {
             const detail = (event as CustomEvent<AndroidSourceAuthChangedEvent>).detail;
             if (!detail?.authenticated || !detail.sourceId) return;
-            void omni.readAccount(detail.sourceId, 'sign-in')
-                .then(() => {
-                    refreshStreamingFeeds();
-                    setStatusMessage({
-                        type: 'success',
-                        text: t('android.streaming.webLoginSucceeded', {
-                            provider: omni.getProviderLabel(detail.sourceId),
-                        }),
-                    });
-                })
-                .catch(error => {
-                    console.warn('[AndroidHome] Failed to refresh account after shared verification sign-in', error);
-                });
+            refreshStreamingFeeds();
+            setStatusMessage({
+                type: 'success',
+                text: t('android.streaming.webLoginSucceeded', {
+                    provider: omni.getProviderLabel(detail.sourceId),
+                }),
+            });
         };
-        window.addEventListener(ANDROID_SOURCE_AUTH_CHANGED_EVENT, onNativeSourceAuthChanged);
-        return () => window.removeEventListener(ANDROID_SOURCE_AUTH_CHANGED_EVENT, onNativeSourceAuthChanged);
+        window.addEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
+        return () => window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
     }, [refreshStreamingFeeds, t]);
 
     const handleTriggerWebLogin = useCallback(async (targetProviderId: OnlineProviderId, initialUrl?: string) => {

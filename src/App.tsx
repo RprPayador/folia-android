@@ -71,7 +71,9 @@ import {
     createSearchAlbumCollection,
     createSearchArtistCollection,
     createSearchResultCollection,
+    toAndroidTouchArtistCollection,
 } from './components/app/search/searchCollectionAdapters';
+import { useCollectionNavigationStore } from './stores/useCollectionNavigationStore';
 import { usePlayerPanelModel } from './components/app/player-panel/usePlayerPanelModel';
 import { createQueueMutations } from './components/app/player-panel/createQueueMutations';
 import { Album, Artist, LyricData, Theme, PlayerState, SongResult, ReplayGainMode, StatusMessage, PlaybackContext, StageLoopMode, UnifiedSong } from './types';
@@ -1068,6 +1070,16 @@ export default function App() {
         try {
             const collection = await createSearchArtistCollection(track, artistName, artistId, entityId);
             if (collection) {
+                if (isAndroidApp() && !useAndroidUiStore.getState().useClassicGrid) {
+                    const touchCollection = toAndroidTouchArtistCollection(collection, artistName);
+                    if (touchCollection) {
+                        closeSearchView();
+                        useAndroidUiStore.getState().setSelectedCollection(touchCollection);
+                        return;
+                    }
+                    setStatusMsg({ type: 'error', text: t('search.catalogUnavailable') });
+                    return;
+                }
                 navigateToCollection(collection, 'search');
                 return;
             }
@@ -1075,7 +1087,7 @@ export default function App() {
             console.warn('[CatalogNavigation] Failed to resolve artist:', error);
         }
         setStatusMsg({ type: 'error', text: t('search.catalogUnavailable') });
-    }, [navigateToCollection, setStatusMsg, t]);
+    }, [closeSearchView, navigateToCollection, setStatusMsg, t]);
     const handleSearchResultAlbumOpen = useCallback(async (
         track: UnifiedSong,
         albumName: string,
@@ -1557,6 +1569,14 @@ export default function App() {
             }
             if (useSettingsModalStore.getState().settingsModalState.isOpen) {
                 useSettingsModalStore.getState().closeSettings();
+                return true;
+            }
+            if (
+                currentView === 'home'
+                && useAndroidUiStore.getState().useClassicGrid
+                && useCollectionNavigationStore.getState().snapshot?.stack.length
+            ) {
+                backCollection();
                 return true;
             }
             return useAndroidUiStore.getState().closeTopOverlay(currentView);

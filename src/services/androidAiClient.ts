@@ -311,9 +311,10 @@ const executeAndroidAiHttp = async (request: AndroidAiProxyRequest): Promise<And
                 errorMessage: `${request.authSlot} is not configured in settings`,
             };
         }
-        if (request.authSlot === 'OPENAI_API_KEY' && bag.OPENAI_API_KEY_ENDPOINT) {
-            const targetEndpoint = openAIEndpointOf(request.endpointUrl || request.url);
-            if (targetEndpoint && targetEndpoint !== bag.OPENAI_API_KEY_ENDPOINT) {
+        if (request.authSlot === 'OPENAI_API_KEY') {
+            const boundEndpoint = bag.OPENAI_API_KEY_ENDPOINT;
+            const targetEndpoint = openAIEndpointOf(request.url);
+            if (!boundEndpoint || !targetEndpoint || targetEndpoint !== boundEndpoint) {
                 return {
                     ok: false,
                     status: 0,
@@ -321,7 +322,33 @@ const executeAndroidAiHttp = async (request: AndroidAiProxyRequest): Promise<And
                     bodyText: '',
                     durationMs: 0,
                     errorCode: 'endpoint-mismatch',
-                    errorMessage: `Saved API key is bound to another endpoint (${bag.OPENAI_API_KEY_ENDPOINT}).`,
+                    errorMessage: boundEndpoint
+                        ? `Saved API key is bound to another endpoint (${boundEndpoint}).`
+                        : 'Saved API key is not bound to an endpoint.',
+                };
+            }
+        }
+        if (request.authSlot === 'GEMINI_API_KEY') {
+            let parsedGeminiUrl: URL | null = null;
+            try {
+                parsedGeminiUrl = new URL(request.url.trim());
+            } catch {
+                parsedGeminiUrl = null;
+            }
+            if (
+                !parsedGeminiUrl ||
+                parsedGeminiUrl.protocol !== 'https:' ||
+                parsedGeminiUrl.hostname.toLowerCase() !== 'generativelanguage.googleapis.com' ||
+                (parsedGeminiUrl.port !== '' && parsedGeminiUrl.port !== '443')
+            ) {
+                return {
+                    ok: false,
+                    status: 0,
+                    statusText: '',
+                    bodyText: '',
+                    durationMs: 0,
+                    errorCode: 'endpoint-mismatch',
+                    errorMessage: 'Gemini API key can only be sent over HTTPS to generativelanguage.googleapis.com.',
                 };
             }
         }

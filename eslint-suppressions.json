@@ -2187,9 +2187,6 @@
     }
   },
   "src/components/ProgressBar.tsx": {
-    "@stylistic/quotes": {
-      "count": 2
-    },
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     },
@@ -3515,9 +3512,6 @@
   "src/components/modal/lyric-match/LyricMatchWindow.tsx": {
     "@stylistic/indent": {
       "count": 1
-    },
-    "dedicatus/ui-literal-text": {
-      "count": 1
     }
   },
   "src/components/modal/lyric-match/LyricPreviewPanel.tsx": {
@@ -3826,11 +3820,6 @@
     },
     "dedicatus/log-module-prefix": {
       "count": 2
-    }
-  },
-  "src/components/panelTab/shell/SongHeader.tsx": {
-    "dedicatus/ui-literal-text": {
-      "count": 1
     }
   },
   "src/components/ponder/PonderFocusFrame.tsx": {
@@ -4166,13 +4155,13 @@
       "count": 3
     },
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 3
+      "count": 1
     },
     "@typescript-eslint/no-unsafe-call": {
       "count": 4
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 13
+      "count": 12
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 3
@@ -4386,7 +4375,7 @@
       "count": 1
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 5
+      "count": 3
     },
     "react-hooks/exhaustive-deps": {
       "count": 1
@@ -4454,9 +4443,6 @@
       "count": 1
     },
     "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
-    "dedicatus/ui-literal-text": {
       "count": 1
     }
   },
@@ -8335,11 +8321,6 @@
       "count": 5
     }
   },
-  "src/library/suites/grid/artist/ArtistPicture.tsx": {
-    "dedicatus/ui-literal-text": {
-      "count": 1
-    }
-  },
   "src/library/suites/grid/collection/DailyStylePickerDialog.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 7
@@ -8379,7 +8360,7 @@
       "count": 11
     },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 11
+      "count": 10
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 12
@@ -8388,7 +8369,7 @@
       "count": 2
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 41
+      "count": 40
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 4
@@ -8397,9 +8378,6 @@
       "count": 1
     },
     "dedicatus/restricted-apis": {
-      "count": 1
-    },
-    "dedicatus/ui-literal-text": {
       "count": 1
     },
     "react-hooks/exhaustive-deps": {
@@ -8530,7 +8508,7 @@
       "count": 3
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
+      "count": 1
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 7
@@ -8566,7 +8544,7 @@
       "count": 7
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
+      "count": 2
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1

@@ -49,6 +49,7 @@ import { useGridViewSettingsStore } from '../../../../stores/useGridViewSettings
 import { HexGridCoord, CubeCoord, getHexCubicSpiral } from '../shared/hexViewport';
 import { useFoliaHexViewport } from '../shared/useFoliaHexViewport';
 import { CollectionListItem, SidePanelList } from '../../../../components/shared/SidePanelList';
+import { IconButton } from '../../../../components/shared/IconButton';
 import { GridListSearchButton } from '../../../../components/shared/GridListSearchButton';
 import { useGridCommandFilter } from '../../../../hooks/useGridCommandFilter';
 import { useReducedMotionFor } from '../../../../hooks/useReducedMotionFor';
@@ -1068,7 +1069,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
                                 backgroundColor: 'color-mix(in srgb, var(--bg-color) 20%, transparent)',
                             }}
                         >
-                            <ArtistPicture url={artistPicture} instant={reducedMotion} />
+                            <ArtistPicture url={artistPicture} instant={reducedMotion} alt="" />
                         </div>
                     </div>
                 );
@@ -1110,7 +1111,8 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
                                 scale: { delay: 0.12, duration: 0.42, ease: [0.32, 0.72, 0, 1] },
                             }}
                         >
-                            <div
+                            <button
+                                type="button"
                                 onClick={() => {
                                     if (isDraggingRef.current) return;
                                     if (focusedIndex !== 1) {
@@ -1119,7 +1121,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
                                         setShowFullBio(true);
                                     }
                                 }}
-                                className={`rounded-3xl p-6 flex flex-col justify-between shadow-2xl backdrop-blur-xl transition-shadow cursor-pointer select-none text-left ${cardBg}`}
+                                className={`rounded-3xl p-6 flex flex-col justify-between shadow-2xl backdrop-blur-xl transition-shadow cursor-pointer select-none text-left border-0 ${cardBg}`}
                                 style={{
                                     width: layoutConfig.bioWidth || 460,
                                     height: layoutConfig.bioHeight || 250,
@@ -1149,7 +1151,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
                                 <div className="flex items-center border-t border-white/5 pt-3 mt-1 shrink-0">
                                     <div className="text-[10px] opacity-40 font-semibold">{statsLine}</div>
                                 </div>
-                            </div>
+                            </button>
                         </motion.div>
                     </div>
                 );
@@ -1320,15 +1322,16 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
 
             {/* Header Area */}
             <div className={`absolute ${lowerBackButton ? 'top-6' : 'top-0'} left-0 p-6 z-30 flex items-center gap-4`}>
-                <button
+                <IconButton
                     // 返回按钮表示看完了（onDone）：宿主清掉浏览会话、让每套 suite 忘掉布局记录，再返回
                     // （Escape 与浏览器后退保留）。P4.5 起这条语义在宿主，不在这里清。
                     onClick={onDone}
+                    aria-label={t('ui.back')}
                     className={`w-10 h-10 rounded-full ${closeBtnBg} flex items-center justify-center transition-colors backdrop-blur-md cursor-pointer`}
                     style={{ color: 'var(--text-primary)' }}
                 >
-                    <ChevronLeft size={20} />
-                </button>
+                    <ChevronLeft size={20} aria-hidden="true" />
+                </IconButton>
                 {offers('enqueue-scope') && (
                     <ArtistHeaderPillButton
                         icon={<ListPlus size={16} />}
@@ -1359,28 +1362,26 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
             </div>
 
             {/* Title display inside viewport header */}
-            <div
+            <button
+                type="button"
+                aria-expanded={showCutInPanel}
                 onClick={() => {
                     closeCommandFilter();
                     setShowSidePanel(false);
                     setShowCutInPanel(current => !current);
                 }}
-                className="group/grid-title absolute left-1/2 top-5 -translate-x-1/2 z-[70] text-center flex flex-col items-center select-none cursor-pointer hover:scale-[1.01] active:scale-98 transition-all px-5 py-2 rounded-2xl backdrop-blur-md"
+                className="group/grid-title absolute left-1/2 top-5 -translate-x-1/2 z-[70] text-center flex flex-col items-center select-none cursor-pointer hover:scale-[1.01] active:scale-98 transition-all px-5 py-2 rounded-2xl backdrop-blur-md border-0"
                 style={{
                     backgroundColor: 'color-mix(in srgb, var(--bg-color) 20%, transparent)',
                     color: 'var(--text-primary)',
                 }}
             >
-                <button
-                    type="button"
-                    className="flex items-center gap-1.5 text-lg font-bold tracking-tight cursor-pointer"
-                    aria-expanded={showCutInPanel}
-                >
+                <span className="flex items-center gap-1.5 text-lg font-bold tracking-tight">
                     {artistInfo?.name || collection.name}
                     <GridPanelToggleIndicator isOpen={showCutInPanel} />
-                </button>
+                </span>
                 <p className="text-xs opacity-50 mt-0.5">{t('navidrome.artists') || 'Artists'}</p>
-            </div>
+            </button>
 
             <ArtistGridInfoCutInPanel
                 isOpen={showCutInPanel}

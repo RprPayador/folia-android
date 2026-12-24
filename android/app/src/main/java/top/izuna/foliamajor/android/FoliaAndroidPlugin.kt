@@ -1,19 +1,29 @@
 package top.izuna.foliamajor.android
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.activity.result.ActivityResult
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsControllerCompat
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import org.json.JSONObject
 import top.izuna.foliamajor.android.ai.AiCredentialStatus
@@ -24,6 +34,7 @@ import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
+import top.izuna.foliamajor.android.source.CustomTabsLauncher
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
 import top.izuna.foliamajor.android.source.SoundCloudOAuthExchangeResult
@@ -33,8 +44,12 @@ import top.izuna.foliamajor.android.source.SourceExternalAppRegistry
 import top.izuna.foliamajor.android.source.SourceProxyRequest
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.io.File
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -54,8 +69,37 @@ class FoliaAndroidPlugin : Plugin() {
         var activeInstance: FoliaAndroidPlugin? = null
 
         private val mediaActionSeq = AtomicLong(0L)
+        private val sourceAuthChangedSeq = AtomicLong(0L)
+
+        private val CHROMIUM_WEBVIEW_CACHE_DIRS = setOf(
+            "webview",
+            "org.chromium.android_webview",
+            "cache",
+            "code cache",
+            "gpucache",
+            "grshadercache",
+            "graphitedawncache",
+            "shadercache",
+        )
+
+        internal fun isChromiumWebViewCacheDirectory(entry: File): Boolean {
+            if (!entry.isDirectory) return false
+            val normalized = entry.name.trim().lowercase(Locale.US)
+            return normalized in CHROMIUM_WEBVIEW_CACHE_DIRS || normalized.startsWith("org.chromium.")
+        }
+
+        internal fun clearAppOwnedCacheDirectory(cacheDir: File?) {
+            if (cacheDir == null || !cacheDir.exists()) return
+            cacheDir.listFiles()?.forEach { child ->
+                if (!isChromiumWebViewCacheDirectory(child)) {
+                    child.deleteRecursively()
+                }
+            }
+        }
 
         internal fun nextMediaActionSeq(): Long = mediaActionSeq.incrementAndGet()
+
+        internal fun nextSourceAuthChangedSeq(): Long = sourceAuthChangedSeq.incrementAndGet()
 
         internal fun buildMediaActionDispatchScript(seq: Long, action: String, positionMs: Long?): String {
             val detail = JSONObject().apply {
@@ -73,10 +117,15 @@ class FoliaAndroidPlugin : Plugin() {
             return "(function(){window.dispatchEvent(new CustomEvent('$BACKGROUND_BROWSER_EVENT',{detail:$detail}));})();"
         }
 
-        internal fun buildSourceAuthChangedDispatchScript(sourceId: String, authenticated: Boolean): String {
+        internal fun buildSourceAuthChangedDispatchScript(
+            sourceId: String,
+            authenticated: Boolean,
+            seq: Long? = null,
+        ): String {
             val detail = JSONObject().apply {
                 put("sourceId", sourceId)
                 put("authenticated", authenticated)
+                if (seq != null) put("seq", seq)
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$SOURCE_AUTH_CHANGED_BROWSER_EVENT',{detail:$detail}));})();"
         }
@@ -107,11 +156,11 @@ class FoliaAndroidPlugin : Plugin() {
     private val sourceHttpProxy: AndroidSourceHttpProxy by lazy {
         AndroidSourceHttpProxy(
             secretStore = sourceSecretStore,
-            oauthTokenRefresher = { sourceId, failedToken ->
+            authCookieResolver = { sourceId, failedToken ->
                 if (sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
-                    soundCloudOAuthManager.refreshTokenIfNeeded(failedToken)
+                    soundCloudOAuthManager.refreshAndGetCookie(failedToken)
                 } else {
-                    false
+                    null
                 }
             },
         )
@@ -136,11 +185,18 @@ class FoliaAndroidPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        SourceWebViewLoginDialog.dismissForHost(bridge?.activity)
         cancelOAuthResumeTimeout()
         synchronized(oauthLock) {
             pendingSoundCloudOAuthCall = null
         }
         if (activeInstance === this) {
+            val safeContext = try {
+                bridge?.context
+            } catch (_: Exception) {
+                null
+            }
+            MediaPlaybackService.dispatchClear(safeContext)
             activeInstance = null
             MediaPlaybackService.actionListener = null
         }
@@ -545,6 +601,219 @@ class FoliaAndroidPlugin : Plugin() {
         }
     }
 
+    private fun runOnMainThread(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
+    @PluginMethod
+    fun readClipboardText(call: PluginCall) {
+        runOnMainThread {
+            try {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val extracted = if (clipboard == null || !clipboard.hasPrimaryClip()) {
+                    ""
+                } else {
+                    val clip = clipboard.primaryClip
+                    if (clip == null || clip.itemCount <= 0) {
+                        ""
+                    } else {
+                        val item = clip.getItemAt(0)
+                        try {
+                            item?.coerceToText(context)?.toString() ?: ""
+                        } catch (_: Exception) {
+                            item?.text?.toString() ?: ""
+                        }
+                    }
+                }
+                call.resolve(JSObject().apply {
+                    put("text", extracted)
+                })
+            } catch (err: Exception) {
+                call.reject("Failed to read Android clipboard", err)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun writeClipboardText(call: PluginCall) {
+        val text = call.getString("text") ?: ""
+        val label = call.getString("label")?.trim().takeUnless { it.isNullOrEmpty() } ?: "Folia"
+        val sensitive = call.getBoolean("sensitive", false) ?: false
+        runOnMainThread {
+            try {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                if (clipboard == null) {
+                    call.reject("Android ClipboardManager is unavailable")
+                    return@runOnMainThread
+                }
+                val clip = ClipData.newPlainText(label, text)
+                if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                }
+                clipboard.setPrimaryClip(clip)
+                call.resolve()
+            } catch (err: Exception) {
+                call.reject("Failed to write Android clipboard", err)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun exportFile(call: PluginCall) {
+        val safeFileName = AndroidFileExportHelper.sanitizeExportFileName(call.getString("fileName"))
+        val mimeType = AndroidFileExportHelper.normalizeMimeType(call.getString("mimeType"))
+        val encoding = call.getString("encoding")?.trim()?.lowercase() ?: "utf8"
+        val data = call.getString("data")
+
+        if (data == null) {
+            call.resolve(buildExportFailurePayload("missing-payload", "Export payload is missing"))
+            return
+        }
+        if (encoding != "utf8" && encoding != "base64") {
+            call.resolve(buildExportFailurePayload("invalid-encoding", "Unsupported export encoding: $encoding"))
+            return
+        }
+        if (encoding == "base64") {
+            val estimated = AndroidFileExportHelper.estimateDecodedByteLength(data, encoding)
+            if (estimated > AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES) {
+                call.resolve(
+                    buildExportFailurePayload(
+                        "payload-too-large",
+                        "Export file exceeds the ${AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES / (1024 * 1024)} MiB Android limit",
+                    ),
+                )
+                return
+            }
+        } else if (data.length.toLong() > AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES) {
+            call.resolve(
+                buildExportFailurePayload(
+                    "payload-too-large",
+                    "Export file exceeds the ${AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES / (1024 * 1024)} MiB Android limit",
+                ),
+            )
+            return
+        }
+
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_TITLE, safeFileName)
+        }
+
+        try {
+            startActivityForResult(call, intent, "handleExportFileResult")
+        } catch (_: ActivityNotFoundException) {
+            shareStagedExportFile(call, safeFileName, mimeType, encoding, data)
+        } catch (err: Exception) {
+            call.resolve(buildExportFailurePayload("picker-failed", err.message ?: "Failed to open Android save picker"))
+        }
+    }
+
+    @ActivityCallback
+    private fun handleExportFileResult(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val targetUri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || targetUri == null) {
+            call.resolve(JSObject().apply {
+                put("status", "cancelled")
+            })
+            return
+        }
+
+        val encoding = call.getString("encoding")?.trim()?.lowercase() ?: "utf8"
+        val data = call.getString("data")
+        if (data == null) {
+            call.resolve(buildExportFailurePayload("missing-payload", "Export payload is missing"))
+            return
+        }
+
+        aiExecutor.execute {
+            try {
+                val bytes = AndroidFileExportHelper.decodePayload(data, encoding)
+                val outputStream = try {
+                    context.contentResolver.openOutputStream(targetUri, "wt")
+                } catch (_: Exception) {
+                    null
+                } ?: context.contentResolver.openOutputStream(targetUri)
+                if (outputStream == null) {
+                    call.resolve(buildExportFailurePayload("open-stream-failed", "Could not open destination file for writing"))
+                    return@execute
+                }
+                val bytesWritten = outputStream.use { out ->
+                    AndroidFileExportHelper.writeBytesToStream(bytes, out)
+                }
+                call.resolve(JSObject().apply {
+                    put("status", "saved")
+                    put("uri", targetUri.toString())
+                    put("bytesWritten", bytesWritten)
+                })
+            } catch (err: AndroidFileExportHelper.PayloadTooLargeException) {
+                call.resolve(buildExportFailurePayload("payload-too-large", err.message ?: "Export payload too large"))
+            } catch (err: IllegalArgumentException) {
+                call.resolve(buildExportFailurePayload("invalid-payload", err.message ?: "Invalid export payload"))
+            } catch (err: Exception) {
+                call.resolve(buildExportFailurePayload("write-failed", err.message ?: "Failed to write exported file"))
+            }
+        }
+    }
+
+    private fun shareStagedExportFile(
+        call: PluginCall,
+        fileName: String,
+        mimeType: String,
+        encoding: String,
+        data: String,
+    ) {
+        aiExecutor.execute {
+            try {
+                val bytes = AndroidFileExportHelper.decodePayload(data, encoding)
+                val staged = AndroidFileExportHelper.stageCacheExportFile(context.cacheDir, fileName, bytes)
+                val contentUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    staged,
+                )
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, contentUri)
+                    putExtra(Intent.EXTRA_TITLE, fileName)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(sendIntent, fileName).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runOnMainThread {
+                    try {
+                        context.startActivity(chooser)
+                        call.resolve(JSObject().apply {
+                            put("status", "saved")
+                            put("uri", contentUri.toString())
+                            put("bytesWritten", bytes.size)
+                        })
+                    } catch (err: Exception) {
+                        call.resolve(buildExportFailurePayload("share-failed", err.message ?: "Failed to share exported file"))
+                    }
+                }
+            } catch (err: AndroidFileExportHelper.PayloadTooLargeException) {
+                call.resolve(buildExportFailurePayload("payload-too-large", err.message ?: "Export payload too large"))
+            } catch (err: Exception) {
+                call.resolve(buildExportFailurePayload("write-failed", err.message ?: "Failed to stage exported file"))
+            }
+        }
+    }
+
+    private fun buildExportFailurePayload(reason: String, message: String): JSObject = JSObject().apply {
+        put("status", "failed")
+        put("reason", reason)
+        put("message", message)
+    }
+
     private fun directorySizeBytes(dir: File?): Long {
         if (dir == null || !dir.exists()) return 0L
         var total = 0L
@@ -586,9 +855,25 @@ class FoliaAndroidPlugin : Plugin() {
     fun clearNativeCache(call: PluginCall) {
         aiExecutor.execute {
             try {
-                context.cacheDir?.listFiles()?.forEach { child ->
-                    child.deleteRecursively()
+                val act = bridge?.activity
+                if (act != null && !act.isFinishing && !act.isDestroyed && bridge?.webView != null) {
+                    val latch = CountDownLatch(1)
+                    act.runOnUiThread {
+                        try {
+                            bridge?.webView?.clearCache(true)
+                        } catch (_: Exception) {
+                            // Best-effort WebView disk and memory cache clear.
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                    try {
+                        latch.await(1_500L, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
                 }
+                clearAppOwnedCacheDirectory(context.cacheDir)
                 call.resolve(buildStorageInfoPayload())
             } catch (err: Exception) {
                 call.reject("Failed to clear Android cache directory", err)
@@ -686,10 +971,12 @@ class FoliaAndroidPlugin : Plugin() {
             call.reject("Unsupported source id")
             return
         }
-        try {
-            call.resolve(buildSourceAuthStatusPayload(sourceSecretStore.getStatus(sourceId)))
-        } catch (err: Exception) {
-            call.reject("Failed to read source auth status", err)
+        aiExecutor.execute {
+            try {
+                call.resolve(buildSourceAuthStatusPayload(sourceSecretStore.getStatus(sourceId)))
+            } catch (err: Exception) {
+                call.reject("Failed to read source auth status", err)
+            }
         }
     }
 
@@ -701,11 +988,13 @@ class FoliaAndroidPlugin : Plugin() {
             call.reject("Unsupported source id")
             return
         }
-        try {
-            val status = sourceSecretStore.saveCookie(sourceId, cookie)
-            call.resolve(buildSourceAuthStatusPayload(status))
-        } catch (err: Exception) {
-            call.reject("Failed to save source cookie", err)
+        aiExecutor.execute {
+            try {
+                val status = sourceSecretStore.saveCookie(sourceId, cookie)
+                call.resolve(buildSourceAuthStatusPayload(status))
+            } catch (err: Exception) {
+                call.reject("Failed to save source cookie", err)
+            }
         }
     }
 
@@ -717,17 +1006,17 @@ class FoliaAndroidPlugin : Plugin() {
             call.reject("Unsupported source id")
             return
         }
-        try {
-            val status = sourceSecretStore.clearCookie(sourceId)
-            if (sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
-                soundCloudOAuthManager.clearPendingSession()
-            }
-            activity?.runOnUiThread {
+        aiExecutor.execute {
+            try {
+                val status = sourceSecretStore.clearCookie(sourceId)
+                if (sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+                    soundCloudOAuthManager.clearPendingSession()
+                }
                 SourceWebViewLoginDialog.clearPolicyCookies(policy)
+                call.resolve(buildSourceAuthStatusPayload(status))
+            } catch (err: Exception) {
+                call.reject("Failed to clear source auth", err)
             }
-            call.resolve(buildSourceAuthStatusPayload(status))
-        } catch (err: Exception) {
-            call.reject("Failed to clear source auth", err)
         }
     }
 
@@ -744,7 +1033,7 @@ class FoliaAndroidPlugin : Plugin() {
             SourceWebViewLoginDialog.isVerificationUrlForSource(sourceId, it, sourceHttpProxy.registry)
         }
         val act = activity
-        if (act == null || act.isFinishing) {
+        if (act == null || act.isFinishing || act.isDestroyed) {
             call.reject("Android activity is not available for WebView login")
             return
         }
@@ -756,23 +1045,35 @@ class FoliaAndroidPlugin : Plugin() {
             startSoundCloudCustomTabsOAuth(act, call)
             return
         }
+        val resolvedOnce = AtomicBoolean(false)
         act.runOnUiThread {
+            if (act.isFinishing || act.isDestroyed) {
+                if (resolvedOnce.compareAndSet(false, true)) {
+                    call.reject("Android activity is not available for WebView login")
+                }
+                return@runOnUiThread
+            }
+            SourceWebViewLoginDialog.dismissActive()
             val loginDialog = SourceWebViewLoginDialog(
                 activity = act,
                 policy = policy,
                 secretStore = sourceSecretStore,
                 initialUrl = safeInitialUrl,
                 clearExistingCookies = safeInitialUrl == null,
+                ioExecutor = aiExecutor,
             ) { authenticated, cancelled ->
-                val status = sourceSecretStore.getStatus(sourceId)
-                val payload = buildSourceAuthStatusPayload(status).apply {
-                    put("status", when {
-                        authenticated -> "authenticated"
-                        cancelled -> "cancelled"
-                        else -> "failed"
-                    })
+                if (!resolvedOnce.compareAndSet(false, true)) return@SourceWebViewLoginDialog
+                aiExecutor.execute {
+                    val status = sourceSecretStore.getStatus(sourceId)
+                    val payload = buildSourceAuthStatusPayload(status).apply {
+                        put("status", when {
+                            authenticated -> "authenticated"
+                            cancelled -> "cancelled"
+                            else -> "failed"
+                        })
+                    }
+                    call.resolve(payload)
                 }
-                call.resolve(payload)
             }
             loginDialog.show()
         }
@@ -789,28 +1090,69 @@ class FoliaAndroidPlugin : Plugin() {
         supersededCall?.let { prev ->
             resolveSoundCloudOAuthCall(prev, status = "cancelled")
         }
-        act.runOnUiThread {
-            val launched = soundCloudOAuthManager.launchAuthorization(act)
-            if (!launched) {
-                val failedCall = synchronized(oauthLock) {
-                    if (pendingSoundCloudOAuthCall === call) {
-                        pendingSoundCloudOAuthCall = null
-                        call
-                    } else {
-                        null
+        aiExecutor.execute {
+            val authorizeUrl = try {
+                soundCloudOAuthManager.beginAuthorization()
+            } catch (_: Exception) {
+                null
+            }
+            if (authorizeUrl.isNullOrBlank()) {
+                val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
+                failedCall?.let { resolveSoundCloudOAuthCall(it, status = "failed") }
+                return@execute
+            }
+            act.runOnUiThread {
+                val stillActive = synchronized(oauthLock) { pendingSoundCloudOAuthCall === call }
+                if (!stillActive) {
+                    return@runOnUiThread
+                }
+                if (act.isFinishing || act.isDestroyed) {
+                    val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
+                    failedCall?.let {
+                        aiExecutor.execute {
+                            soundCloudOAuthManager.clearPendingSession()
+                            resolveSoundCloudOAuthCall(it, status = "failed")
+                        }
+                    }
+                    return@runOnUiThread
+                }
+                val launched = CustomTabsLauncher.openUrl(act, authorizeUrl)
+                if (!launched) {
+                    val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
+                    failedCall?.let {
+                        aiExecutor.execute {
+                            soundCloudOAuthManager.clearPendingSession()
+                            resolveSoundCloudOAuthCall(it, status = "failed")
+                        }
                     }
                 }
-                failedCall?.let { resolveSoundCloudOAuthCall(it, status = "failed") }
             }
         }
     }
 
-    private fun resolveSoundCloudOAuthCall(call: PluginCall, status: String) {
-        val credStatus = sourceSecretStore.getStatus(SoundCloudOAuthManager.SOURCE_ID)
-        val payload = buildSourceAuthStatusPayload(credStatus).apply {
-            put("status", status)
+    private fun takePendingSoundCloudOAuthCallIfSame(call: PluginCall): PluginCall? =
+        synchronized(oauthLock) {
+            if (pendingSoundCloudOAuthCall === call) {
+                pendingSoundCloudOAuthCall = null
+                call
+            } else {
+                null
+            }
         }
-        call.resolve(payload)
+
+    private fun resolveSoundCloudOAuthCall(call: PluginCall, status: String) {
+        val resolveTask = Runnable {
+            val credStatus = sourceSecretStore.getStatus(SoundCloudOAuthManager.SOURCE_ID)
+            val payload = buildSourceAuthStatusPayload(credStatus).apply {
+                put("status", status)
+            }
+            call.resolve(payload)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            aiExecutor.execute(resolveTask)
+        } else {
+            resolveTask.run()
+        }
     }
 
     private fun cancelOAuthResumeTimeout() {
@@ -820,8 +1162,9 @@ class FoliaAndroidPlugin : Plugin() {
 
     /**
      * Called when MainActivity regains focus without an incoming OAuth redirect Intent.
-     * After a short grace period (allowing `onNewIntent` to win if arriving), cancels any
-     * abandoned Chrome Custom Tabs OAuth call so JS never stays stuck in a busy state.
+     * After a short grace period (allowing `onNewIntent` to win if arriving), resolves any
+     * abandoned Chrome Custom Tabs OAuth JS call as cancelled so UI never hangs, while keeping
+     * the persisted PKCE session valid until its configured TTL expires.
      */
     fun onHostResumed() {
         val shouldScheduleCancel = synchronized(oauthLock) {
@@ -837,7 +1180,6 @@ class FoliaAndroidPlugin : Plugin() {
                 pending
             }
             if (abandoned != null) {
-                soundCloudOAuthManager.clearPendingSession()
                 resolveSoundCloudOAuthCall(abandoned, status = "cancelled")
             }
         }
@@ -878,13 +1220,17 @@ class FoliaAndroidPlugin : Plugin() {
     /** Routes a verification link shared to Folia via Android ACTION_SEND into the active or fresh login dialog. */
     fun handleIncomingVerificationLink(link: DetectedVerificationLink) {
         val act = activity
-        if (act == null || act.isFinishing) return
+        if (act == null || act.isFinishing || act.isDestroyed) return
         val policy = sourceHttpProxy.registry.get(link.sourceId) ?: return
         act.runOnUiThread {
+            if (act.isFinishing || act.isDestroyed) return@runOnUiThread
             val current = SourceWebViewLoginDialog.activeDialog
-            if (current != null && current.sourceId == link.sourceId) {
+            if (current != null && current.isAttachedTo(act) && current.isHostAlive() && current.sourceId == link.sourceId) {
                 current.loadVerificationUrl(link.url)
                 return@runOnUiThread
+            }
+            if (current != null) {
+                current.dismiss()
             }
             val loginDialog = SourceWebViewLoginDialog(
                 activity = act,
@@ -892,6 +1238,7 @@ class FoliaAndroidPlugin : Plugin() {
                 secretStore = sourceSecretStore,
                 initialUrl = link.url,
                 clearExistingCookies = false,
+                ioExecutor = aiExecutor,
             ) { authenticated, _ ->
                 if (authenticated) {
                     emitSourceAuthChanged(link.sourceId, true)
@@ -902,11 +1249,13 @@ class FoliaAndroidPlugin : Plugin() {
     }
 
     private fun emitSourceAuthChanged(sourceId: String, authenticated: Boolean) {
+        val seq = nextSourceAuthChangedSeq()
         val payload = JSObject().apply {
             put("sourceId", sourceId)
             put("authenticated", authenticated)
+            put("seq", seq)
         }
-        val script = buildSourceAuthChangedDispatchScript(sourceId, authenticated)
+        val script = buildSourceAuthChangedDispatchScript(sourceId, authenticated, seq)
         val deliver = Runnable {
             try {
                 bridge?.webView?.evaluateJavascript(script, null)
@@ -914,7 +1263,7 @@ class FoliaAndroidPlugin : Plugin() {
                 // Fall through to Capacitor listener channel.
             }
             try {
-                notifyListeners("sourceAuthChanged", payload, false)
+                notifyListeners("sourceAuthChanged", payload, true)
             } catch (_: Exception) {
                 // Ignore if bridge is tearing down.
             }

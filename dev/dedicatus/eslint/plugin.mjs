@@ -1025,6 +1025,87 @@ const uiLiteralText = {
     },
 };
 
+const STATIC_INTERACTIVE_ELEMENTS = new Set([
+    'div', 'span', 'p', 'li', 'section', 'article', 'header', 'footer', 'main', 'aside', 'figure', 'img',
+]);
+
+/** 返回静态元素名（含 motion.div 等），非静态元素返回 null。 */
+const staticElementNameOf = nameNode => {
+    if (nameNode?.type === 'JSXIdentifier') {
+        return STATIC_INTERACTIVE_ELEMENTS.has(nameNode.name) ? nameNode.name : null;
+    }
+    if (nameNode?.type === 'JSXMemberExpression'
+        && nameNode.object?.type === 'JSXIdentifier'
+        && nameNode.object.name === 'motion'
+        && nameNode.property?.type === 'JSXIdentifier'
+        && STATIC_INTERACTIVE_ELEMENTS.has(nameNode.property.name)) {
+        return `motion.${nameNode.property.name}`;
+    }
+    return null;
+};
+
+/** 仅调用 `event.stopPropagation()` 的包装回调不算交互控件（常见于弹窗内容区拦截冒泡）。 */
+const isStopPropagationOnly = expr => {
+    if (!expr || (expr.type !== 'ArrowFunctionExpression' && expr.type !== 'FunctionExpression')) return false;
+    let call = expr.body;
+    if (call.type === 'BlockStatement') {
+        if (call.body.length !== 1 || call.body[0].type !== 'ExpressionStatement') return false;
+        call = call.body[0].expression;
+    }
+    return call?.type === 'CallExpression'
+        && call.callee?.type === 'MemberExpression'
+        && !call.callee.computed
+        && call.callee.property?.type === 'Identifier'
+        && call.callee.property.name === 'stopPropagation';
+};
+
+const isAriaHiddenTrue = attr => {
+    if (!attr?.value) return true;
+    if (attr.value.type === 'Literal') return attr.value.value === 'true' || attr.value.value === true;
+    if (attr.value.type === 'JSXExpressionContainer') {
+        return attr.value.expression?.type === 'Literal'
+            && (attr.value.expression.value === true || attr.value.expression.value === 'true');
+    }
+    return false;
+};
+
+/**
+ * D446：非交互 HTML 元素（div、span、motion.div 等）不直接绑定 onClick，
+ * 避免键盘不可聚焦与无语义角色；请改用原生 <button type="button"> 或 InteractiveSurface。
+ */
+const noStaticElementInteractions = {
+    meta: {
+        type: 'problem',
+        docs: { description: '非交互元素不直接绑定 onClick（D446）' },
+        schema: [],
+        messages: {
+            staticClick: 'D446：非交互元素 <{{element}}> 绑定了 onClick，请改用原生 <button type="button"> 或 InteractiveSurface。',
+        },
+    },
+    create(context) {
+        const file = repoPath(context);
+        if (file === 'src/components/shared/InteractiveSurface.tsx' || file === 'src/components/modal/settings/kit/Row.tsx') {
+            return {};
+        }
+        return {
+            JSXOpeningElement(node) {
+                const element = staticElementNameOf(node.name);
+                if (!element) return;
+                const attrs = node.attributes.filter(attr => attr.type === 'JSXAttribute' && attr.name?.type === 'JSXIdentifier');
+                const byName = new Map(attrs.map(attr => [attr.name.name, attr]));
+                const onClick = byName.get('onClick');
+                if (!onClick) return;
+                const clickExpr = onClick.value?.type === 'JSXExpressionContainer' ? onClick.value.expression : null;
+                if (clickExpr?.type === 'Identifier' && clickExpr.name === 'undefined') return;
+                if (isStopPropagationOnly(clickExpr)) return;
+                if (byName.has('aria-hidden') && isAriaHiddenTrue(byName.get('aria-hidden'))) return;
+                if (byName.has('role') || byName.has('onKeyDown') || byName.has('onKeyUp') || byName.has('onKeyPress')) return;
+                context.report({ node: onClick, messageId: 'staticClick', data: { element } });
+            },
+        };
+    },
+};
+
 export default {
     meta: { name: 'dedicatus' },
     rules: {
@@ -1040,5 +1121,6 @@ export default {
         'hot-callback-state': hotCallbackState,
         'effect-cleanup': effectCleanup,
         'ui-literal-text': uiLiteralText,
+        'no-static-element-interactions': noStaticElementInteractions,
     },
 };

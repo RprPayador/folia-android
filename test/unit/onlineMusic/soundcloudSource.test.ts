@@ -1184,3 +1184,270 @@ describe('SoundCloud system-playlists & multi-page mixed-selections recommendati
         expect(fallbackTracks.items.map(t => t.title)).toEqual(['Fallback Playlist Cut']);
     });
 });
+
+describe('SoundCloud playlist caching, inflight coalescing, and parallel batch hydration', () => {
+    beforeEach(() => {
+        resetSoundCloudClientIdCache();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        disposeSource();
+    });
+
+    const createDeferred = <T>() => {
+        let resolve!: (value: T) => void;
+        let reject!: (reason?: unknown) => void;
+        const promise = new Promise<T>((res, rej) => {
+            resolve = res;
+            reject = rej;
+        });
+        return { promise, resolve, reject };
+    };
+
+    it('coalesces concurrent playlist/album detail and track requests and serves subsequent pages from TTL cache', async () => {
+        vi.useFakeTimers();
+        let playlistRequests = 0;
+        let trackBatchRequests = 0;
+        const playlistGate = createDeferred<void>();
+
+        const fullTracks = Array.from({ length: 5 }, (_, index) => makeTrack({
+            id: 500001 + index,
+            title: `Track ${index + 1}`,
+        }));
+        const stubIds = [500006, 500007, 500008];
+        const hydratedStubs = stubIds.map((id, index) => makeTrack({
+            id,
+            title: `Stub Track ${index + 1}`,
+        }));
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                if (input.url === 'https://soundcloud.com/') {
+                    return okText('<script src="https://a-v2.sndcdn.com/assets/main.js"></script>');
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/main.js')) {
+                    return okText('client_id:"ValidMockClientId9876543210abcd"');
+                }
+                if (input.url.includes('/playlists/77001?representation=full')) {
+                    playlistRequests += 1;
+                    if (playlistRequests === 1) {
+                        await playlistGate.promise;
+                    }
+                    return okJson({
+                        id: 77001,
+                        title: 'Deep Cuts',
+                        track_count: fullTracks.length + stubIds.length,
+                        tracks: [...fullTracks, ...stubIds.map(id => ({ id }))],
+                        user: { id: 7001, username: 'Curator' },
+                    });
+                }
+                if (input.url.includes('/tracks?ids=')) {
+                    trackBatchRequests += 1;
+                    return okJson(hydratedStubs);
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const catalog = source.capabilities['catalog@1']!;
+
+        const concurrent = Promise.all([
+            catalog.getPlaylistTracks!('sc:p:77001', 3, 0),
+            catalog.getPlaylistDetail!('sc:p:77001'),
+            catalog.getAlbumTracks!('sc:a:77001', 3, 0),
+            catalog.getAlbumDetail!('sc:a:77001'),
+        ]);
+        await vi.waitFor(() => expect(playlistRequests).toBe(1));
+        playlistGate.resolve();
+
+        const [pTracks, pDetail, aTracks, aDetail] = await concurrent;
+        expect(playlistRequests).toBe(1);
+        expect(trackBatchRequests).toBe(1);
+        expect(pDetail?.name).toBe('Deep Cuts');
+        expect(aDetail?.name).toBe('Deep Cuts');
+        expect(pTracks.items.map(t => t.title)).toEqual(['Track 1', 'Track 2', 'Track 3']);
+        expect(aTracks.items.map(t => t.title)).toEqual(['Track 1', 'Track 2', 'Track 3']);
+
+        // Subsequent paging within TTL issues 0 playlist or hydration requests.
+        const page2 = await catalog.getPlaylistTracks!('sc:p:77001', 3, 3);
+        const page3 = await catalog.getAlbumTracks!('sc:a:77001', 3, 6);
+        expect(page2.items.map(t => t.title)).toEqual(['Track 4', 'Track 5', 'Stub Track 1']);
+        expect(page3.items.map(t => t.title)).toEqual(['Stub Track 2', 'Stub Track 3']);
+        expect(playlistRequests).toBe(1);
+        expect(trackBatchRequests).toBe(1);
+
+        // After TTL expires, playlist is refetched, but tracks already in songCache are reused without re-hydrating.
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1);
+        const afterExpiry = await catalog.getPlaylistTracks!('sc:p:77001', 3, 0);
+        expect(afterExpiry.items).toHaveLength(3);
+        expect(playlistRequests).toBe(2);
+        expect(trackBatchRequests).toBe(1);
+    });
+
+    it('skips songCache hits and hydrates 50-track chunks in parallel with bounded concurrency while preserving order', async () => {
+        const totalTracks = 260;
+        const cachedTrackId = 600001;
+        const cachedTrack = makeTrack({ id: cachedTrackId, title: 'Already Cached Track' });
+        const requestedChunkIds: string[][] = [];
+        let activeChunks = 0;
+        let maxConcurrentChunks = 0;
+        const chunkGates = Array.from({ length: 6 }, () => createDeferred<void>());
+        let chunkCallIndex = 0;
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                if (input.url === 'https://soundcloud.com/') {
+                    return okText('<script src="https://a-v2.sndcdn.com/assets/main.js"></script>');
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/main.js')) {
+                    return okText('client_id:"ValidMockClientId9876543210abcd"');
+                }
+                if (input.url.includes(`/tracks/${cachedTrackId}`)) {
+                    return okJson(cachedTrack);
+                }
+                if (input.url.includes('/playlists/88001?representation=full')) {
+                    return okJson({
+                        id: 88001,
+                        title: 'Huge Playlist',
+                        track_count: totalTracks,
+                        tracks: Array.from({ length: totalTracks }, (_, index) => ({ id: 600001 + index })),
+                        user: { id: 7001, username: 'Curator' },
+                    });
+                }
+                if (input.url.includes('/tracks?ids=')) {
+                    const parsedUrl = new URL(input.url);
+                    const ids = (parsedUrl.searchParams.get('ids') || '').split(',').filter(Boolean);
+                    const callIdx = chunkCallIndex;
+                    chunkCallIndex += 1;
+                    requestedChunkIds.push(ids);
+                    activeChunks += 1;
+                    maxConcurrentChunks = Math.max(maxConcurrentChunks, activeChunks);
+                    await chunkGates[callIdx].promise;
+                    activeChunks -= 1;
+                    return okJson(ids.map(id => makeTrack({ id: Number(id), title: `Hydrated ${id}` })));
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        // Pre-populate songCache with track 600001.
+        const preloaded = await source.capabilities['songs@1']!.getSong(`sc:t:${cachedTrackId}`);
+        expect(preloaded?.title).toBe('Already Cached Track');
+
+        // 259 missing tracks -> 6 chunks of 50 (last chunk 9), concurrency capped at 4.
+        const loadPromise = source.capabilities['catalog@1']!.getPlaylistTracks!('sc:p:88001', 300, 0);
+        await vi.waitFor(() => expect(requestedChunkIds).toHaveLength(4));
+        expect(maxConcurrentChunks).toBe(4);
+
+        // Resolve chunks out of order to verify track order preservation.
+        chunkGates[3].resolve();
+        chunkGates[1].resolve();
+        await vi.waitFor(() => expect(requestedChunkIds).toHaveLength(6));
+        chunkGates[5].resolve();
+        chunkGates[4].resolve();
+        chunkGates[2].resolve();
+        chunkGates[0].resolve();
+
+        const page = await loadPromise;
+        expect(maxConcurrentChunks).toBe(4);
+        expect(requestedChunkIds.flat()).not.toContain(String(cachedTrackId));
+        expect(requestedChunkIds.flat()).toHaveLength(totalTracks - 1);
+        expect(page.items).toHaveLength(totalTracks);
+        expect(page.items[0].title).toBe('Already Cached Track');
+        expect(page.items[1].title).toBe('Hydrated 600002');
+        expect(page.items[totalTracks - 1].title).toBe(`Hydrated ${600000 + totalTracks}`);
+    });
+
+    it('clears cached playlists on auth transitions and prevents stale inflight responses from populating cache', async () => {
+        let authenticated = true;
+        let playlistRequests = 0;
+        let inflightGate = createDeferred<void>();
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                if (input.url === 'https://soundcloud.com/') {
+                    return okText('<script src="https://a-v2.sndcdn.com/assets/main.js"></script>');
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/main.js')) {
+                    return okText('client_id:"ValidMockClientId9876543210abcd"');
+                }
+                if (input.url.includes('/me')) {
+                    return okJson({ id: 7001, username: 'Listener' });
+                }
+                if (input.url.includes('/playlists/99001?representation=full')) {
+                    playlistRequests += 1;
+                    const callNo = playlistRequests;
+                    if (callNo === 1) {
+                        await inflightGate.promise;
+                    }
+                    return okJson({
+                        id: 99001,
+                        title: `Playlist v${callNo}`,
+                        track_count: 1,
+                        tracks: [makeTrack({ id: 990100 + callNo, title: `Track v${callNo}` })],
+                        user: { id: 7001, username: 'Listener' },
+                    });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: authenticated, updatedAt: authenticated ? Date.now() : null })),
+            saveCookie: vi.fn(async () => {
+                authenticated = true;
+                return { hasCookie: true, updatedAt: Date.now() };
+            }),
+            clearAuth: vi.fn(async () => {
+                authenticated = false;
+                return { hasCookie: false, updatedAt: null };
+            }),
+            openWebLogin: vi.fn(async () => {
+                authenticated = true;
+                return { status: 'authenticated' as const, hasCookie: true, updatedAt: Date.now() };
+            }),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const catalog = source.capabilities['catalog@1']!;
+        const auth = source.capabilities['auth@1']!;
+
+        // Stale inflight response during signInRanOut must not populate the cache.
+        const stalePromise = catalog.getPlaylistDetail!('sc:p:99001');
+        await vi.waitFor(() => expect(playlistRequests).toBe(1));
+        auth.signInRanOut!();
+        inflightGate.resolve();
+        await stalePromise;
+
+        const freshAfterSignInRanOut = await catalog.getPlaylistDetail!('sc:p:99001');
+        expect(playlistRequests).toBe(2);
+        expect(freshAfterSignInRanOut?.name).toBe('Playlist v2');
+
+        // logout clears cache.
+        await auth.logout!();
+        const afterLogout = await catalog.getPlaylistDetail!('sc:p:99001');
+        expect(playlistRequests).toBe(3);
+        expect(afterLogout?.name).toBe('Playlist v3');
+
+        // submitLoginForm clears cache.
+        await auth.submitLoginForm!({ cookie: 'oauth_token=fresh' });
+        const afterSubmit = await catalog.getPlaylistDetail!('sc:p:99001');
+        expect(playlistRequests).toBe(4);
+        expect(afterSubmit?.name).toBe('Playlist v4');
+
+        // openLoginPage clears cache.
+        const key = await auth.startLogin!();
+        await auth.openLoginPage!(key);
+        const afterWebLogin = await catalog.getPlaylistDetail!('sc:p:99001');
+        expect(playlistRequests).toBe(5);
+        expect(afterWebLogin?.name).toBe('Playlist v5');
+    });
+});

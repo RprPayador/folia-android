@@ -55,7 +55,9 @@ export const SongNotesTransferRows: React.FC = () => {
         setBusy('exporting');
         try {
             const exported = await exportSongNotesFile();
-            if (!exported) setStatusMessage({ type: 'error', text: t('songNotes.exportFailed') });
+            if (exported === 'cancelled') {
+                // User dismissed the Android save picker; do not show a false success toast.
+            } else if (!exported) setStatusMessage({ type: 'error', text: t('songNotes.exportFailed') });
             else if (exported === 'too-large') setStatusMessage({ type: 'error', text: t('songNotes.exportTooLarge') });
             else if (exported.exportedCount === 0 && exported.skippedCount === 0) setStatusMessage({ type: 'info', text: t('songNotes.exportEmpty') });
             else {

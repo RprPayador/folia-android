@@ -1,12 +1,17 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     classifyAndroidViewport,
     computeAndroidCollectionRowHeight,
+    computeAndroidQueueListHeight,
     isCapacitorNativeAndroid,
+    registerAndroidBackHandler,
     resolveAndroidGridColumns,
     resolveAndroidNativeSourceApiBase,
+    resolveAndroidScreenOrientation,
+    runAndroidBackHandlers,
 } from '../../../src/utils/androidRuntime';
 import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
+import { useCollectionNavigationStore } from '../../../src/stores/useCollectionNavigationStore';
 
 // Unit tests for Android viewport classification, adaptive grid layout, native source URL routing, and overlay back-cascade.
 
@@ -28,6 +33,7 @@ describe('androidRuntime', () => {
             isQualityPickerOpen: false,
             keepScreenOn: false,
         });
+        useCollectionNavigationStore.getState().clear();
     });
 
     it('classifies Samsung Galaxy Tab S8 Ultra and common phones accurately', () => {
@@ -98,5 +104,196 @@ describe('androidRuntime', () => {
         expect(useAndroidUiStore.getState().selectedCollection).toBeNull();
 
         expect(useAndroidUiStore.getState().closeTopOverlay()).toBe(false);
+    });
+
+    it('keeps portrait phones and tablets in portrait profile when IME shrinks viewport height', () => {
+        // Explicit orientation guard keeps portrait layout even when width > height during keyboard resize.
+        expect(classifyAndroidViewport(390, 300, 'portrait')).toBe('phone-portrait');
+        expect(classifyAndroidViewport(924, 520, 'portrait')).toBe('tablet-portrait');
+        expect(classifyAndroidViewport(844, 390, 'landscape')).toBe('phone-landscape');
+        expect(classifyAndroidViewport(1480, 924, 'landscape')).toBe('tablet-landscape');
+
+        // Verify native Android screen.orientation integration and multi-window fallback.
+        const prevWindow = (globalThis as { window?: unknown }).window;
+        try {
+            const mockWindow = {
+                Capacitor: {
+                    isNativePlatform: () => true,
+                    getPlatform: () => 'android',
+                },
+                devicePixelRatio: 1,
+                screen: {
+                    width: 390,
+                    height: 844,
+                    orientation: { type: 'portrait-primary' },
+                },
+            };
+            (globalThis as { window?: unknown }).window = mockWindow;
+
+            expect(resolveAndroidScreenOrientation(390, 300)).toBe('portrait');
+            expect(classifyAndroidViewport(390, 300)).toBe('phone-portrait');
+
+            // Rotating to landscape updates the profile.
+            mockWindow.screen = {
+                width: 844,
+                height: 390,
+                orientation: { type: 'landscape-primary' },
+            };
+            expect(resolveAndroidScreenOrientation(844, 390)).toBe('landscape');
+            expect(classifyAndroidViewport(844, 390)).toBe('phone-landscape');
+
+            // Portrait tablet with IME shrinking height below 600dp stays tablet-portrait.
+            mockWindow.screen = {
+                width: 924,
+                height: 1480,
+                orientation: { type: 'portrait-primary' },
+            };
+            expect(classifyAndroidViewport(924, 520)).toBe('tablet-portrait');
+
+            // Narrow multi-window pane on a landscape tablet falls back to aspect ratio.
+            mockWindow.screen = {
+                width: 1480,
+                height: 924,
+                orientation: { type: 'landscape-primary' },
+            };
+            expect(resolveAndroidScreenOrientation(680, 924)).toBeNull();
+            expect(classifyAndroidViewport(680, 924)).toBe('tablet-portrait');
+
+            // Desktop browser preview (non-native) falls back to aspect ratio even on landscape monitor.
+            mockWindow.Capacitor = {
+                isNativePlatform: () => false,
+                getPlatform: () => 'web',
+            };
+            expect(resolveAndroidScreenOrientation(390, 844)).toBeNull();
+            expect(classifyAndroidViewport(390, 844)).toBe('phone-portrait');
+        } finally {
+            (globalThis as { window?: unknown }).window = prevWindow;
+        }
+    });
+
+    it('bounds virtualized queue list height inside the 78vh sheet on short landscape viewports', () => {
+        // 360px-tall phone landscape: floor(360 * 0.78) - 96 = 184px (no 240px clipping floor).
+        expect(computeAndroidQueueListHeight(360, 20, 62)).toBe(184);
+        // Short queue shrinks to exact content height.
+        expect(computeAndroidQueueListHeight(360, 2, 62)).toBe(124);
+        // Empty queue returns 0.
+        expect(computeAndroidQueueListHeight(360, 0, 62)).toBe(0);
+        // Very small landscape heights (<320px) keep at least one visible row without negative values.
+        expect(computeAndroidQueueListHeight(200, 10, 62)).toBe(62);
+        // Tall portrait/tablet viewports preserve the 56% cap.
+        expect(computeAndroidQueueListHeight(844, 20, 62)).toBe(Math.round(844 * 0.56));
+    });
+
+    it('runs registered Android Back handlers in strict LIFO order across nested overlays', () => {
+        const events: string[] = [];
+        let studioPickerOpen = true;
+        let sheetOpen = true;
+
+        const unregisterCollection = registerAndroidBackHandler(() => {
+            events.push('collection-back');
+            return true;
+        });
+        const unregisterSettings = registerAndroidBackHandler(() => {
+            events.push('settings-subview-close');
+            return true;
+        });
+        const unregisterStudioPicker = registerAndroidBackHandler(() => {
+            if (!studioPickerOpen) return false;
+            studioPickerOpen = false;
+            events.push('studio-picker-close');
+            return true;
+        });
+        const unregisterSheet = registerAndroidBackHandler(() => {
+            if (!sheetOpen) return false;
+            sheetOpen = false;
+            events.push('sheet-close');
+            return true;
+        });
+
+        try {
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(events).toEqual(['sheet-close']);
+
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(events).toEqual(['sheet-close', 'studio-picker-close']);
+
+            unregisterSheet();
+            unregisterStudioPicker();
+
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(events).toEqual(['sheet-close', 'studio-picker-close', 'settings-subview-close']);
+
+            unregisterSettings();
+
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(events).toEqual(['sheet-close', 'studio-picker-close', 'settings-subview-close', 'collection-back']);
+        } finally {
+            unregisterSheet();
+            unregisterStudioPicker();
+            unregisterSettings();
+            unregisterCollection();
+        }
+
+        expect(runAndroidBackHandlers()).toBe(false);
+    });
+
+    it('consumes Android Back for a closeDisabled Sheet without closing underlying overlays', () => {
+        const closeUnderlying = vi.fn(() => true);
+        const closeSheet = vi.fn();
+        const closeDisabled = true;
+
+        const unregisterParent = registerAndroidBackHandler(closeUnderlying);
+        const unregisterSheet = registerAndroidBackHandler(() => {
+            if (!closeDisabled) {
+                closeSheet();
+            }
+            return true;
+        });
+
+        try {
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(closeSheet).not.toHaveBeenCalled();
+            expect(closeUnderlying).not.toHaveBeenCalled();
+        } finally {
+            unregisterSheet();
+            unregisterParent();
+        }
+    });
+
+    it('falls back to popping Classic Grid collection stack when no higher-priority handler consumes Back', () => {
+        useAndroidUiStore.setState({ useClassicGrid: true });
+        useCollectionNavigationStore.getState().openRoot({
+            source: 'online',
+            providerId: 'netease',
+            id: 'album-1',
+            name: 'Album 1',
+            type: 'album',
+        }, 'home');
+
+        const backCollection = vi.fn(() => {
+            useCollectionNavigationStore.getState().clear();
+        });
+
+        const runFallbackOverlayClose = (currentView: 'home' | 'player' | 'lattice'): boolean => {
+            if (
+                currentView === 'home'
+                && useAndroidUiStore.getState().useClassicGrid
+                && useCollectionNavigationStore.getState().snapshot?.stack.length
+            ) {
+                backCollection();
+                return true;
+            }
+            return useAndroidUiStore.getState().closeTopOverlay(currentView);
+        };
+
+        // On Player view, do not pop the hidden Home collection stack.
+        expect(runFallbackOverlayClose('player')).toBe(false);
+        expect(backCollection).not.toHaveBeenCalled();
+        expect(useCollectionNavigationStore.getState().snapshot?.stack).toHaveLength(1);
+
+        // On Home view in Classic Grid, pop the active collection stack.
+        expect(runFallbackOverlayClose('home')).toBe(true);
+        expect(backCollection).toHaveBeenCalledTimes(1);
+        expect(useCollectionNavigationStore.getState().snapshot).toBeNull();
     });
 });

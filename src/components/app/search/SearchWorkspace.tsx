@@ -16,6 +16,8 @@ import SearchResultsList from './SearchResultsList';
 import SearchComposition from './SearchComposition';
 import SearchTabs, { useSearchSourceLabel } from './SearchTabs';
 import { useCollectionNavigationStore } from '../../../stores/useCollectionNavigationStore';
+import { isAndroidApp } from '../../../utils/androidRuntime';
+import { useAndroidUiStore } from '../../android/androidUiStore';
 import { useSearchSources } from './searchSources';
 import { collectToScratchpad } from '../../../stores/useScratchpadStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../../stores/useAddToPlaylistStore';
@@ -27,6 +29,13 @@ import './search.css';
 // 转一下的至上主义构图（SearchComposition）。选着的来源不再可用时回落到当前平台。
 // 单曲行尾悬停出现的「加入速记簿」「收藏到歌单」直接交给速记簿与应用的歌单选择器（与资料库卡片上的同一对），
 // 速记簿里这一组的出处是「搜索「词」」。
+
+/** Android Touch Home never mounts GridViewOverlayHost, so Search must not drop behind Home for its stack. */
+export const shouldSearchYieldToCollection = (
+    hasCollectionInStack: boolean,
+    isAndroid: boolean,
+    useClassicGrid: boolean,
+): boolean => (isAndroid && !useClassicGrid ? false : hasCollectionInStack);
 
 type SearchWorkspaceProps = {
     theme: Theme;
@@ -117,7 +126,9 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
     const resultCount = isCollectionKind ? collections.length : results.length;
     const { sources, activeProviderId } = useSearchSources(hasLocalSongs);
     const kinds = useMemo(() => getSearchKinds(searchSourceTab), [searchSourceTab]);
-    const hasCollection = useCollectionNavigationStore(state => Boolean(state.snapshot?.stack.length));
+    const hasCollectionInStack = useCollectionNavigationStore(state => Boolean(state.snapshot?.stack.length));
+    const useClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
+    const hasCollection = shouldSearchYieldToCollection(hasCollectionInStack, isAndroidApp(), useClassicGrid);
     const getSourceLabel = useSearchSourceLabel();
     const collectTrack = useCallback((track: UnifiedSong) => {
         collectToScratchpad([track], submittedQuery.trim() ? { label: t('scratchpad.originSearch', { query: submittedQuery.trim() }) } : undefined);
@@ -160,7 +171,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                     initial={{ opacity: 0, y: 28 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 28 }}
-                    className={`search-workspace fixed inset-0 flex flex-col overflow-hidden px-4 py-5 sm:px-8 sm:py-7 ${
+                    className={`search-workspace fixed inset-0 flex flex-col overflow-hidden py-5 pl-[calc(var(--folia-safe-left,0px)+1rem)] pr-[calc(var(--folia-safe-right,0px)+1rem)] sm:py-7 sm:pl-[calc(var(--folia-safe-left,0px)+2rem)] sm:pr-[calc(var(--folia-safe-right,0px)+2rem)] ${
                         hasCollection ? 'z-[5]' : 'z-[140]'
                     }`}
                     style={{

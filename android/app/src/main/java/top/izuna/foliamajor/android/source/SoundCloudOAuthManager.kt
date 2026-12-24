@@ -22,6 +22,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
@@ -138,12 +139,32 @@ class SoundCloudOAuthManager(
     private val httpClient: OkHttpClient = defaultHttpClient(),
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
+    private val pendingSessionLock = Any()
+    private val refreshGateLock = Any()
+    private var inFlightRefresh: InFlightRefresh? = null
+
+    private class InFlightRefresh {
+        val latch = CountDownLatch(1)
+
+        @Volatile
+        var outcome: AuthCookieResolution = AuthCookieResolution(cookie = null, refreshed = false)
+
+        fun complete(result: AuthCookieResolution) {
+            outcome = result
+            latch.countDown()
+        }
+
+        fun await(): AuthCookieResolution {
+            latch.await()
+            return outcome
+        }
+    }
+
     fun isConfigured(): Boolean = config.isConfigured()
 
     fun isCallbackUri(uri: Uri?): Boolean = isCallbackUrl(uri?.toString(), config.redirectUri)
 
     /** Creates and persists a fresh PKCE S256 + CSRF state session and returns the SoundCloud authorize URL. */
-    @Synchronized
     fun beginAuthorization(): String {
         require(isConfigured()) { "SoundCloud OAuth client is not configured" }
         val verifier = generateCodeVerifier()
@@ -176,12 +197,12 @@ class SoundCloudOAuthManager(
     }
 
     /** True when an in-flight OAuth PKCE session exists and has not expired. */
-    @Synchronized
     fun hasActivePendingSession(): Boolean = readValidPendingSession() != null
 
-    @Synchronized
     fun clearPendingSession() {
-        pendingStorage.remove(PENDING_SESSION_KEY)
+        synchronized(pendingSessionLock) {
+            pendingStorage.remove(PENDING_SESSION_KEY)
+        }
     }
 
     /**
@@ -262,67 +283,136 @@ class SoundCloudOAuthManager(
 
     /**
      * Refreshes the SoundCloud OAuth access token when near expiry (`failedToken == null`) or after
-     * an HTTP 401 (`failedToken != null`). Synchronized to protect single-use refresh token rotation.
+     * an HTTP 401 (`failedToken != null`). Uses an unlocked expiry fast path and single-flight
+     * leader-follower coordination to protect single-use refresh token rotation without blocking
+     * unrelated OAuth session methods.
      */
-    @Synchronized
-    fun refreshTokenIfNeeded(failedToken: String? = null): Boolean {
-        if (!isConfigured()) return false
-        val meta = secretStore.readOAuthMetadata(SOURCE_ID) ?: return false
-        val refreshToken = meta.refreshToken?.trim().orEmpty()
-        if (refreshToken.isEmpty()) return false
+    fun refreshTokenIfNeeded(failedToken: String? = null): Boolean =
+        refreshAndGetCookie(failedToken).refreshed
 
-        val currentStored = AndroidSourceHttpProxy.extractAuthToken(
-            secretStore.readCookie(SOURCE_ID),
-            "oauth_token",
-        )
-        // If another concurrent request already rotated the token after `failedToken` failed, reuse it immediately.
-        if (!failedToken.isNullOrBlank() && !currentStored.isNullOrBlank() && currentStored != failedToken) {
-            return true
+    /**
+     * Resolves the active SoundCloud cookie, refreshing the OAuth access token if needed via a
+     * single-flight leader-follower gate. Steady-state requests with a non-expiring token return
+     * immediately on an unlocked fast path without acquiring any refresh lock.
+     */
+    fun refreshAndGetCookie(failedToken: String? = null): AuthCookieResolution {
+        val initialCookie = secretStore.readCookie(SOURCE_ID)
+        if (!isConfigured()) {
+            return AuthCookieResolution(cookie = initialCookie, refreshed = false)
         }
-        val now = clock()
+        val initialMeta = secretStore.readOAuthMetadata(SOURCE_ID)
+            ?: return AuthCookieResolution(cookie = initialCookie, refreshed = false)
+        if (initialMeta.refreshToken?.trim().orEmpty().isEmpty()) {
+            return AuthCookieResolution(cookie = initialCookie, refreshed = false)
+        }
+
+        val initialToken = AndroidSourceHttpProxy.extractAuthToken(initialCookie, "oauth_token")
+        if (!failedToken.isNullOrBlank() && !initialToken.isNullOrBlank() && initialToken != failedToken) {
+            return AuthCookieResolution(cookie = initialCookie, refreshed = true)
+        }
         if (failedToken.isNullOrBlank()) {
-            val expiresAt = meta.expiresAtMs ?: return false
-            if (expiresAt - now > REFRESH_SKEW_MS) {
-                return false
+            val expiresAt = initialMeta.expiresAtMs
+                ?: return AuthCookieResolution(cookie = initialCookie, refreshed = false)
+            if (expiresAt - clock() > REFRESH_SKEW_MS) {
+                return AuthCookieResolution(cookie = initialCookie, refreshed = false)
             }
         }
 
-        val form = FormBody.Builder()
-            .add("grant_type", "refresh_token")
-            .add("client_id", config.clientId.trim())
-            .apply {
-                val secret = config.clientSecret.trim()
-                if (secret.isNotEmpty()) {
-                    add("client_secret", secret)
+        var followerFlight: InFlightRefresh? = null
+        var leaderFlight: InFlightRefresh? = null
+        var refreshTokenToUse = ""
+
+        synchronized(refreshGateLock) {
+            val existing = inFlightRefresh
+            if (existing != null) {
+                followerFlight = existing
+            } else {
+                val latestCookie = secretStore.readCookie(SOURCE_ID)
+                val latestMeta = secretStore.readOAuthMetadata(SOURCE_ID)
+                val latestRefresh = latestMeta?.refreshToken?.trim().orEmpty()
+                if (latestRefresh.isEmpty()) {
+                    return AuthCookieResolution(cookie = latestCookie, refreshed = false)
                 }
-            }
-            .add("refresh_token", refreshToken)
-            .build()
-
-        val request = Request.Builder()
-            .url(TOKEN_ENDPOINT)
-            .header("Accept", "application/json; charset=utf-8")
-            .post(form)
-            .build()
-
-        return try {
-            httpClient.newCall(request).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    Log.w(TAG, "[SoundCloudOAuth] Token refresh failed with HTTP ${response.code}")
-                    if (response.code == 400 || response.code == 401) {
-                        secretStore.clearOAuthMetadata(SOURCE_ID)
+                val latestToken = AndroidSourceHttpProxy.extractAuthToken(latestCookie, "oauth_token")
+                if (!failedToken.isNullOrBlank() && !latestToken.isNullOrBlank() && latestToken != failedToken) {
+                    return AuthCookieResolution(cookie = latestCookie, refreshed = true)
+                }
+                if (failedToken.isNullOrBlank()) {
+                    val latestExpiresAt = latestMeta?.expiresAtMs
+                        ?: return AuthCookieResolution(cookie = latestCookie, refreshed = false)
+                    if (latestExpiresAt - clock() > REFRESH_SKEW_MS) {
+                        return AuthCookieResolution(cookie = latestCookie, refreshed = false)
                     }
-                    return false
                 }
-                val parsed = parseTokenResponse(rawBody, clock()) ?: return false
-                persistTokens(parsed.accessToken, parsed.refreshToken ?: refreshToken, parsed.expiresAtMs)
-                true
+                val flight = InFlightRefresh()
+                inFlightRefresh = flight
+                leaderFlight = flight
+                refreshTokenToUse = latestRefresh
             }
-        } catch (err: Exception) {
-            Log.w(TAG, "[SoundCloudOAuth] Token refresh network error: ${err.javaClass.simpleName}")
-            false
         }
+
+        followerFlight?.let { flight ->
+            return try {
+                flight.await()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+            }
+        }
+
+        val activeFlight = leaderFlight!!
+        var outcome = AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+        try {
+            val form = FormBody.Builder()
+                .add("grant_type", "refresh_token")
+                .add("client_id", config.clientId.trim())
+                .apply {
+                    val secret = config.clientSecret.trim()
+                    if (secret.isNotEmpty()) {
+                        add("client_secret", secret)
+                    }
+                }
+                .add("refresh_token", refreshTokenToUse)
+                .build()
+
+            val request = Request.Builder()
+                .url(TOKEN_ENDPOINT)
+                .header("Accept", "application/json; charset=utf-8")
+                .post(form)
+                .build()
+
+            outcome = try {
+                httpClient.newCall(request).execute().use { response ->
+                    val rawBody = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        Log.w(TAG, "[SoundCloudOAuth] Token refresh failed with HTTP ${response.code}")
+                        if (response.code == 400 || response.code == 401) {
+                            secretStore.clearOAuthMetadata(SOURCE_ID)
+                        }
+                        AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+                    } else {
+                        val parsed = parseTokenResponse(rawBody, clock())
+                        if (parsed == null) {
+                            AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+                        } else {
+                            persistTokens(parsed.accessToken, parsed.refreshToken ?: refreshTokenToUse, parsed.expiresAtMs)
+                            AuthCookieResolution(cookie = "oauth_token=${parsed.accessToken}", refreshed = true)
+                        }
+                    }
+                }
+            } catch (err: Exception) {
+                Log.w(TAG, "[SoundCloudOAuth] Token refresh network error: ${err.javaClass.simpleName}")
+                AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+            }
+        } finally {
+            synchronized(refreshGateLock) {
+                if (inFlightRefresh === activeFlight) {
+                    inFlightRefresh = null
+                }
+            }
+            activeFlight.complete(outcome)
+        }
+        return outcome
     }
 
     private fun persistTokens(accessToken: String, refreshToken: String?, expiresAtMs: Long?) {
@@ -330,7 +420,6 @@ class SoundCloudOAuthManager(
         secretStore.saveOAuthMetadata(SOURCE_ID, refreshToken, expiresAtMs)
     }
 
-    @Synchronized
     private fun savePendingSession(session: SoundCloudOAuthPendingSession) {
         val json = JSONObject().apply {
             put("state", session.state)
@@ -338,38 +427,42 @@ class SoundCloudOAuthManager(
             put("redirectUri", session.redirectUri)
             put("createdAtMs", session.createdAtMs)
         }.toString()
-        pendingStorage.putString(PENDING_SESSION_KEY, json)
-    }
-
-    @Synchronized
-    private fun readValidPendingSession(): SoundCloudOAuthPendingSession? {
-        val raw = pendingStorage.getString(PENDING_SESSION_KEY) ?: return null
-        return try {
-            val json = JSONObject(raw)
-            val state = json.optString("state", "").trim()
-            val verifier = json.optString("codeVerifier", "").trim()
-            val redirectUri = json.optString("redirectUri", "").trim()
-            val createdAt = json.optLong("createdAtMs", 0L)
-            if (state.isEmpty() || verifier.isEmpty() || redirectUri.isEmpty() || createdAt <= 0L) {
-                pendingStorage.remove(PENDING_SESSION_KEY)
-                return null
-            }
-            if (clock() - createdAt > PENDING_SESSION_TTL_MS) {
-                pendingStorage.remove(PENDING_SESSION_KEY)
-                return null
-            }
-            SoundCloudOAuthPendingSession(state, verifier, redirectUri, createdAt)
-        } catch (_: Exception) {
-            pendingStorage.remove(PENDING_SESSION_KEY)
-            null
+        synchronized(pendingSessionLock) {
+            pendingStorage.putString(PENDING_SESSION_KEY, json)
         }
     }
 
-    @Synchronized
+    private fun readValidPendingSession(): SoundCloudOAuthPendingSession? {
+        synchronized(pendingSessionLock) {
+            val raw = pendingStorage.getString(PENDING_SESSION_KEY) ?: return null
+            return try {
+                val json = JSONObject(raw)
+                val state = json.optString("state", "").trim()
+                val verifier = json.optString("codeVerifier", "").trim()
+                val redirectUri = json.optString("redirectUri", "").trim()
+                val createdAt = json.optLong("createdAtMs", 0L)
+                if (state.isEmpty() || verifier.isEmpty() || redirectUri.isEmpty() || createdAt <= 0L) {
+                    pendingStorage.remove(PENDING_SESSION_KEY)
+                    return null
+                }
+                if (clock() - createdAt > PENDING_SESSION_TTL_MS) {
+                    pendingStorage.remove(PENDING_SESSION_KEY)
+                    return null
+                }
+                SoundCloudOAuthPendingSession(state, verifier, redirectUri, createdAt)
+            } catch (_: Exception) {
+                pendingStorage.remove(PENDING_SESSION_KEY)
+                null
+            }
+        }
+    }
+
     private fun consumePendingSession(): SoundCloudOAuthPendingSession? {
-        val session = readValidPendingSession()
-        pendingStorage.remove(PENDING_SESSION_KEY)
-        return session
+        synchronized(pendingSessionLock) {
+            val session = readValidPendingSession()
+            pendingStorage.remove(PENDING_SESSION_KEY)
+            return session
+        }
     }
 
     private data class ParsedTokenPayload(

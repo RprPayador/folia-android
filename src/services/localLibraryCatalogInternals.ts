@@ -3,6 +3,7 @@ import type {
   LocalLibraryAssignmentOrigin,
   LocalLibraryEntity,
 } from '../types/localLibrary';
+import type { LocalLibraryIndex } from '../utils/localLibraryIndex';
 import { resolveLocalLibraryEntity } from '../utils/localLibraryResolver';
 
 // src/services/localLibraryCatalogInternals.ts
@@ -21,18 +22,31 @@ export const resolveEntityNames = (
   kind: 'artist' | 'album',
   names: string[],
   preferredEntityIds: string[] = [],
+  preparedIndex?: LocalLibraryIndex,
 ): string[] => {
   const ids: string[] = [];
   names.forEach(name => {
     const resolved = resolveLocalLibraryEntity({
       entities,
+      index: preparedIndex,
       kind,
       name,
       preferredEntityIds,
       createId: createLocalLibraryEntityId,
     });
     if (!resolved) return;
-    if (resolved.created) entities.push(resolved.entity);
+    if (resolved.created) {
+      entities.push(resolved.entity);
+      if (preparedIndex) {
+        preparedIndex.entitiesById.set(resolved.entity.id, resolved.entity);
+        resolved.entity.normalizedAliases.forEach(alias => {
+          const key = `${resolved.entity.kind}:${alias}`;
+          const existing = preparedIndex.entityIdsByAlias.get(key);
+          if (existing) existing.push(resolved.entity.id);
+          else preparedIndex.entityIdsByAlias.set(key, [resolved.entity.id]);
+        });
+      }
+    }
     ids.push(resolved.entity.id);
   });
   return appendUnique(ids);
