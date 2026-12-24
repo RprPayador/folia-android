@@ -552,6 +552,15 @@ class MediaPlaybackServicePolicyTest {
         assertEquals(android.R.drawable.ic_media_pause, MediaPlaybackService.resolveNotificationSmallIcon(isPlaying = false))
     }
 
+    private fun allocateStubBitmap(): Bitmap {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val field = unsafeClass.getDeclaredField("theUnsafe")
+        field.isAccessible = true
+        val unsafe = field.get(null)
+        val allocateMethod = unsafeClass.getMethod("allocateInstance", Class::class.java)
+        return allocateMethod.invoke(unsafe, Bitmap::class.java) as Bitmap
+    }
+
     private fun snapshotForCover(title: String, coverUrl: String): MediaPlaybackStateSnapshot =
         MediaPlaybackStateSnapshot(
             title = title,
@@ -710,11 +719,27 @@ class MediaPlaybackServicePolicyTest {
             service.applyStateUpdate(snapshotForCover("No Cover", ""))
             assertTrue("Blank coverUrl must cancel active artwork call", cancelledMap[urlA]!!.await(1, TimeUnit.SECONDS))
 
-            // 3) Switching to non-allowlisted URL cancels active call.
+            // 3) Switching to non-allowlisted URL cancels active call and clears stale artwork.
+            val staleArtwork = allocateStubBitmap()
             service.applyStateUpdate(snapshotForCover("Track B", urlB))
             assertTrue(startedMap[urlB]!!.await(1, TimeUnit.SECONDS))
+            service.applyFetchedArtwork(urlB, staleArtwork)
+            assertEquals(staleArtwork, service.currentArtwork)
+            val metadataCountBeforeUntrusted = service.setMetadataCount
+            val notifyCountBeforeUntrusted = service.notifyCount
             service.applyStateUpdate(snapshotForCover("Disallowed", "https://evil.example.com/cover.jpg"))
             assertTrue("Disallowed coverUrl must cancel active artwork call", cancelledMap[urlB]!!.await(1, TimeUnit.SECONDS))
+            assertNull("Switching to untrusted coverUrl must clear stale currentArtwork", service.currentArtwork)
+            assertEquals("https://evil.example.com/cover.jpg", service.currentCoverUrl)
+            assertTrue("Clearing stale artwork must update MediaSession metadata", service.setMetadataCount > metadataCountBeforeUntrusted)
+            assertTrue("Clearing stale artwork must repost notification", service.notifyCount > notifyCountBeforeUntrusted)
+
+            // 3b) Switching to non-HTTPS untrusted URL on same track metadata also clears stale artwork.
+            val staleArtwork2 = allocateStubBitmap()
+            service.currentCoverUrl = urlB
+            service.currentArtwork = staleArtwork2
+            service.applyStateUpdate(snapshotForCover("Track B", "http://p1.music.126.net/insecure-cover.jpg"))
+            assertNull("Switching to non-HTTPS coverUrl must clear stale currentArtwork", service.currentArtwork)
 
             // 4) stopForegroundAndRelease() cancels active call.
             service.applyStateUpdate(snapshotForCover("Track C", urlC))

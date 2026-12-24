@@ -671,10 +671,10 @@ open class MediaPlaybackService : Service() {
         if (coverChanged) {
             cancelActiveArtworkCall()
             currentCoverUrl = cleanCoverUrl
-            if (cleanCoverUrl.isBlank()) {
-                currentArtwork = null
-            } else if (isAllowedArtworkUrl(cleanCoverUrl)) {
+            if (isAllowedArtworkUrl(cleanCoverUrl)) {
                 fetchArtworkAsync(cleanCoverUrl)
+            } else {
+                currentArtwork = null
             }
         }
 
