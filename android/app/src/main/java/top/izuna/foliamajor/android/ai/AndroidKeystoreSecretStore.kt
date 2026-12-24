@@ -54,11 +54,23 @@ class AndroidKeystoreAesGcmCipher(
         private const val TAG_LENGTH_BITS = 128
     }
 
-    private fun getOrCreateKey(): SecretKey {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(keyAlias, null) as? SecretKey
-        if (existing != null) return existing
+    @Volatile
+    private var cachedKey: SecretKey? = null
+    private val keyLock = Any()
 
+    private fun getOrCreateKey(): SecretKey {
+        cachedKey?.let { return it }
+        return synchronized(keyLock) {
+            cachedKey?.let { return@synchronized it }
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = keyStore.getKey(keyAlias, null) as? SecretKey
+            val resolved = existing ?: generateNewKey()
+            cachedKey = resolved
+            resolved
+        }
+    }
+
+    private fun generateNewKey(): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val spec = KeyGenParameterSpec.Builder(
             keyAlias,
@@ -72,11 +84,44 @@ class AndroidKeystoreAesGcmCipher(
         return generator.generateKey()
     }
 
+    private fun invalidateCachedKey(deleteFromKeystore: Boolean) {
+        synchronized(keyLock) {
+            cachedKey = null
+            if (deleteFromKeystore) {
+                try {
+                    val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                    if (keyStore.containsAlias(keyAlias)) {
+                        keyStore.deleteEntry(keyAlias)
+                    }
+                } catch (_: Exception) {
+                    // Best-effort cleanup of permanently invalidated Keystore entry.
+                }
+            }
+        }
+    }
+
+    private fun isKeyInvalidationError(err: Throwable): Boolean =
+        err is java.security.InvalidKeyException ||
+            err is java.security.UnrecoverableKeyException ||
+            err is java.security.KeyStoreException ||
+            err is java.security.ProviderException
+
     override fun encrypt(plaintext: String): String {
+        val plaintextBytes = plaintext.toByteArray(StandardCharsets.UTF_8)
+        return try {
+            encryptWithKey(plaintextBytes, getOrCreateKey())
+        } catch (err: Exception) {
+            if (!isKeyInvalidationError(err)) throw err
+            invalidateCachedKey(deleteFromKeystore = true)
+            encryptWithKey(plaintextBytes, getOrCreateKey())
+        }
+    }
+
+    private fun encryptWithKey(plaintextBytes: ByteArray, key: SecretKey): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = cipher.iv
-        val encrypted = cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8))
+        val encrypted = cipher.doFinal(plaintextBytes)
         val combined = ByteArray(iv.size + encrypted.size)
         System.arraycopy(iv, 0, combined, 0, iv.size)
         System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
@@ -84,17 +129,33 @@ class AndroidKeystoreAesGcmCipher(
     }
 
     override fun decrypt(ciphertext: String): String? {
-        return try {
-            val combined = Base64Compat.decode(ciphertext)
-            if (combined.size <= IV_LENGTH_BYTES) return null
-            val iv = combined.copyOfRange(0, IV_LENGTH_BYTES)
-            val payload = combined.copyOfRange(IV_LENGTH_BYTES, combined.size)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
-            String(cipher.doFinal(payload), StandardCharsets.UTF_8)
+        val combined = try {
+            Base64Compat.decode(ciphertext)
         } catch (_: Exception) {
+            return null
+        }
+        if (combined.size <= IV_LENGTH_BYTES) return null
+        val iv = combined.copyOfRange(0, IV_LENGTH_BYTES)
+        val payload = combined.copyOfRange(IV_LENGTH_BYTES, combined.size)
+        return try {
+            decryptWithKey(iv, payload, getOrCreateKey())
+        } catch (err: Exception) {
+            if (isKeyInvalidationError(err)) {
+                invalidateCachedKey(deleteFromKeystore = false)
+                try {
+                    return decryptWithKey(iv, payload, getOrCreateKey())
+                } catch (_: Exception) {
+                    return null
+                }
+            }
             null
         }
+    }
+
+    private fun decryptWithKey(iv: ByteArray, payload: ByteArray, key: SecretKey): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_LENGTH_BITS, iv))
+        return String(cipher.doFinal(payload), StandardCharsets.UTF_8)
     }
 }
 

@@ -42,6 +42,8 @@ import androidx.webkit.WebViewFeature
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 data class DetectedVerificationLink(
     val sourceId: String,
@@ -109,9 +111,11 @@ class SourceWebViewLoginDialog(
     private val secretStore: AndroidSourceSecretStore,
     private val initialUrl: String? = null,
     private val clearExistingCookies: Boolean = initialUrl.isNullOrBlank(),
+    private val ioExecutor: ExecutorService = DEFAULT_IO_EXECUTOR,
     private val onFinished: (authenticated: Boolean, cancelled: Boolean) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var persistingCookie = false
     private var dialog: Dialog? = null
     private var pasteLinkDialog: AlertDialog? = null
     private var hostLifecycleObserver: DefaultLifecycleObserver? = null
@@ -493,10 +497,6 @@ class SourceWebViewLoginDialog(
             ),
         )
 
-        if (clearExistingCookies) {
-            clearAuthSessionCookies(policy)
-        }
-
         root.addView(toolbar)
         root.addView(auxBar)
         root.addView(clipBanner)
@@ -526,8 +526,19 @@ class SourceWebViewLoginDialog(
 
         val startUrl = initialUrl?.takeIf { isVerificationUrlForSource(policy.sourceId, it) } ?: policy.loginUrl
         dlg.show()
-        wv.loadUrl(startUrl, buildLoginRequestHeaders())
-        startPolling()
+        if (clearExistingCookies) {
+            ioExecutor.execute {
+                clearAuthSessionCookies(policy)
+                mainHandler.post {
+                    if (settled || webView !== wv) return@post
+                    wv.loadUrl(startUrl, buildLoginRequestHeaders())
+                    startPolling()
+                }
+            }
+        } else {
+            wv.loadUrl(startUrl, buildLoginRequestHeaders())
+            startPolling()
+        }
         inspectClipboardForVerificationLink()
     }
 
@@ -810,26 +821,38 @@ class SourceWebViewLoginDialog(
 
     /** Called by MainActivity.onResume / dialog focus regain after returning from Mail or external browser. */
     fun onHostResumed() {
-        mainHandler.post {
-            if (settled) return@post
-            if (!isHostAlive()) {
-                finish(authenticated = false, cancelled = true)
-                return@post
+        if (settled) return
+        if (!isHostAlive()) {
+            mainHandler.post {
+                if (!settled) {
+                    finish(authenticated = false, cancelled = true)
+                }
             }
+            return
+        }
+        ioExecutor.execute {
+            if (settled) return@execute
             try {
                 CookieManager.getInstance().flush()
             } catch (_: Exception) {
-                // Best-effort cookie flush.
+                // Best-effort cookie flush off the main thread.
             }
-            val currentUrl = popupWebView?.url ?: webView?.url.orEmpty()
-            checkCookiesAndMaybeFinish(currentUrl)
-            if (settled) return@post
+            mainHandler.post {
+                if (settled) return@post
+                if (!isHostAlive()) {
+                    finish(authenticated = false, cancelled = true)
+                    return@post
+                }
+                val currentUrl = popupWebView?.url ?: webView?.url.orEmpty()
+                checkCookiesAndMaybeFinish(currentUrl)
+                if (settled || persistingCookie) return@post
 
-            inspectClipboardForVerificationLink()
+                inspectClipboardForVerificationLink()
 
-            val elapsedMs = if (lastPausedAtMs > 0L) System.currentTimeMillis() - lastPausedAtMs else 0L
-            if (shouldReloadOnResume(policy.sourceId, currentUrl, elapsedMs)) {
-                (popupWebView ?: webView)?.reload()
+                val elapsedMs = if (lastPausedAtMs > 0L) System.currentTimeMillis() - lastPausedAtMs else 0L
+                if (shouldReloadOnResume(policy.sourceId, currentUrl, elapsedMs)) {
+                    (popupWebView ?: webView)?.reload()
+                }
             }
         }
     }
@@ -870,15 +893,20 @@ class SourceWebViewLoginDialog(
 
     private fun handleManualRefreshAndCheck() {
         errorBanner?.visibility = View.GONE
-        try {
-            CookieManager.getInstance().flush()
-        } catch (_: Exception) {
-            // Best-effort flush before checking cookies.
-        }
-        val active = popupWebView ?: webView
-        checkCookiesAndMaybeFinish(active?.url.orEmpty())
-        if (!settled) {
-            active?.reload()
+        ioExecutor.execute {
+            try {
+                CookieManager.getInstance().flush()
+            } catch (_: Exception) {
+                // Best-effort flush before checking cookies.
+            }
+            mainHandler.post {
+                if (settled) return@post
+                val active = popupWebView ?: webView
+                checkCookiesAndMaybeFinish(active?.url.orEmpty())
+                if (!settled && !persistingCookie) {
+                    active?.reload()
+                }
+            }
         }
     }
 
@@ -1024,7 +1052,7 @@ class SourceWebViewLoginDialog(
     }
 
     private fun checkCookiesAndMaybeFinish(currentUrl: String) {
-        if (settled) return
+        if (settled || persistingCookie) return
         val cookieManager = CookieManager.getInstance()
         val candidateUrls = buildList {
             add(policy.loginCookieDomain)
@@ -1039,9 +1067,28 @@ class SourceWebViewLoginDialog(
                 null
             }
             if (isCapturedAuthCookieValid(rawCookie, policy.requiredCookieName) && !rawCookie.isNullOrBlank()) {
-                cookieManager.flush()
-                secretStore.saveCookie(policy.sourceId, rawCookie)
-                finish(authenticated = true, cancelled = false)
+                persistingCookie = true
+                stopPolling()
+                ioExecutor.execute {
+                    try {
+                        try {
+                            cookieManager.flush()
+                        } catch (_: Exception) {
+                            // Best-effort cookie flush off the main thread.
+                        }
+                        secretStore.saveCookie(policy.sourceId, rawCookie)
+                        mainHandler.post {
+                            finish(authenticated = true, cancelled = false)
+                        }
+                    } catch (_: Exception) {
+                        mainHandler.post {
+                            persistingCookie = false
+                            if (!settled) {
+                                startPolling()
+                            }
+                        }
+                    }
+                }
                 return
             }
         }
@@ -1099,6 +1146,10 @@ class SourceWebViewLoginDialog(
 
     companion object {
         private const val TAG = "FoliaSourceLogin"
+
+        private val DEFAULT_IO_EXECUTOR: ExecutorService = Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "folia-source-login-io").apply { isDaemon = true }
+        }
 
         /**
          * Clean desktop Chrome User-Agent used for SoundCloud sign-in so `https://soundcloud.com/signin`

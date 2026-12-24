@@ -16,8 +16,10 @@ export const ANDROID_BACKGROUND_EVENT = 'folia-android-background';
 export const ANDROID_MEDIA_ACTION_EVENT = 'folia-android-media-action';
 /** Browser-side twin of the plugin's `safeAreaInsetsChanged`: the native shell dispatches it on `window`. */
 export const ANDROID_INSETS_CHANGED_EVENT = 'folia-android-insets-changed';
-/** Browser-side event emitted when a shared verification link finishes source sign-in natively. */
+/** Browser-side event emitted when a shared verification link or OAuth callback finishes source sign-in natively. */
 export const ANDROID_SOURCE_AUTH_CHANGED_EVENT = 'folia-android-source-auth-changed';
+/** Browser-side event emitted after the root Android bridge refreshes account state for a native source auth change. */
+export const ANDROID_SOURCE_AUTH_REFRESHED_EVENT = 'folia-android-source-auth-refreshed';
 
 type AndroidBackHandler = () => boolean;
 const androidBackHandlers: AndroidBackHandler[] = [];
@@ -176,6 +178,7 @@ export interface AndroidOfficialAppLaunchResult {
 export interface AndroidSourceAuthChangedEvent {
     sourceId: string;
     authenticated: boolean;
+    seq?: number;
 }
 
 export interface AndroidStorageInfo {
