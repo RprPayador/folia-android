@@ -31,6 +31,7 @@ import { VISUALIZER_REGISTRY, getVisualizerModeLabel } from '../visualizer/regis
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
+import { computeAndroidQueueListHeight } from '../../utils/androidRuntime';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../stores/useAddToPlaylistStore';
 import { useWallChromeIdle } from '../wall/useWallChromeIdle';
@@ -553,9 +554,10 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         unknownArtistLabel,
         onSelectSong: handleQueueSelectSong,
     }), [currentSongKey, handleQueueSelectSong, playQueue, unknownArtistLabel]);
-    const queueListHeight = Math.min(
-        playQueue.length * QUEUE_ROW_HEIGHT,
-        Math.max(240, Math.round(viewport.height * 0.56)),
+    const queueListHeight = computeAndroidQueueListHeight(
+        viewport.height,
+        playQueue.length,
+        QUEUE_ROW_HEIGHT,
     );
     const { lightweightStyles, visualEngineStyles } = useMemo(() => {
         const all = VISUALIZER_REGISTRY.map(entry => ({
@@ -1307,15 +1309,15 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             {/* Audio Quality Picker Sheet */}
             {isQualityPickerOpen && (
                 <div
-                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]"
                     onClick={() => setQualityPickerOpen(false)}
                 >
                     <div
-                        className="w-full max-w-sm rounded-t-3xl border border-white/12 bg-[#121218] p-5 shadow-2xl sm:rounded-3xl"
+                        className="flex max-h-[78vh] w-full max-w-sm flex-col overflow-hidden rounded-t-3xl border border-white/12 bg-[#121218] p-5 shadow-2xl sm:rounded-3xl"
                         style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 18px)' }}
                         onClick={event => event.stopPropagation()}
                     >
-                        <div className="flex items-center justify-between pb-3">
+                        <div className="flex shrink-0 items-center justify-between pb-3">
                             <h3 className="text-base font-bold sm:text-lg">
                                 {qualityPicker.providerLabel
                                     ? `${t('android.actions.quality')} · ${qualityPicker.providerLabel}`
@@ -1330,7 +1332,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                 <X size={20} />
                             </button>
                         </div>
-                        <div className="space-y-2.5" data-testid="android-quality-options">
+                        <div className="android-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto" data-testid="android-quality-options">
                             {qualityPicker.options.length === 0 ? (
                                 <p className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/70">
                                     {t('android.likes.nonOnlineShort')}
@@ -1364,7 +1366,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             {/* Play Queue Drawer */}
             {isQueueSheetOpen && (
                 <div
-                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]"
                     onClick={() => setQueueSheetOpen(false)}
                 >
                     <div

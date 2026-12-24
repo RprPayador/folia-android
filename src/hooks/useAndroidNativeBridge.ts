@@ -21,6 +21,7 @@ import { useAndroidVersionStore } from '../components/android/androidVersionStor
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
 import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
+import { useSearchNavigationStore } from '../stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { logPlaybackFailure } from '../utils/playbackFailure';
 import { getContrastRatio } from '../utils/themeColorMath';
@@ -97,12 +98,14 @@ export const resolveAndroidShouldImmerse = ({
     currentView,
     useClassicGrid,
     isOverlayOpen,
+    isSearchOpen = false,
 }: {
     currentView: 'home' | 'player' | 'lattice';
     useClassicGrid: boolean;
     isOverlayOpen: boolean;
+    isSearchOpen?: boolean;
 }): boolean => {
-    if (isOverlayOpen) return false;
+    if (isOverlayOpen || isSearchOpen) return false;
     return currentView === 'player'
         || currentView === 'lattice'
         || (currentView === 'home' && useClassicGrid);
@@ -140,9 +143,10 @@ export const useAndroidNativeBridge = ({
     const preventDisplaySleepDuringPlayback = useDesktopSettingsStore(state => state.preventDisplaySleepDuringPlayback);
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
+    const isSearchOpen = useSearchNavigationStore(state => state.isSearchOpen);
     const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCookieDialogOpen
-        || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen;
-    const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen });
+        || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen || isSearchOpen;
+    const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen, isSearchOpen });
     // The last state asked of the native shell, not the last state it reported: a report can be stale
     // (an event from before a request that is still in flight), and trusting one would drop the next
     // request. Every change of the desired state is sent exactly once.
