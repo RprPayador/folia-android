@@ -51,6 +51,8 @@ const tones = new Map<string, BravaisArtistTone>();
 const listeners = new Map<string, Set<() => void>>();
 const queued: string[] = [];
 const pending = new Set<string>();
+const activeControllers = new Map<string, AbortController>();
+const activeHolders = new Map<string, number>();
 let active = 0;
 
 const settle = (url: string, tone: BravaisArtistTone) => {
@@ -65,18 +67,38 @@ const settle = (url: string, tone: BravaisArtistTone) => {
 };
 
 /** 不带 CORS 再加载一次：分清「图片本身坏了」与「只是读不了像素」（多半命中海报已经加载过的那份缓存）。 */
-const imageLoads = (url: string): Promise<boolean> => new Promise((resolve) => {
+const imageLoads = (url: string, signal?: AbortSignal): Promise<boolean> => new Promise((resolve) => {
+    if (signal?.aborted) {
+        resolve(false);
+        return;
+    }
+    let done = false;
     const image = new Image();
-    image.onload = () => resolve(true);
-    image.onerror = () => resolve(false);
+    const finish = (loaded: boolean) => {
+        if (done) return;
+        done = true;
+        signal?.removeEventListener('abort', onAbort);
+        image.onload = null;
+        image.onerror = null;
+        resolve(loaded);
+    };
+    const onAbort = () => {
+        finish(false);
+        image.src = '';
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    image.onload = () => finish(true);
+    image.onerror = () => finish(false);
     image.src = url;
 });
 
 /** 取一张头像的亮端（不经缓存；队列用）。 */
-export const sampleArtistTone = async (url: string): Promise<BravaisArtistTone> => {
+export const sampleArtistTone = async (url: string, signal?: AbortSignal): Promise<BravaisArtistTone> => {
+    if (signal?.aborted) return null;
     const sampleUrl = getSizedCoverUrl(url, SAMPLE_COVER_PX) || url;
-    const pixels = await loadImagePixels(sampleUrl, { silent: true, priority: 'low' });
-    if (!pixels) return (await imageLoads(sampleUrl)) ? null : false;
+    const pixels = await loadImagePixels(sampleUrl, { silent: true, priority: 'low', signal });
+    if (signal?.aborted) return null;
+    if (!pixels) return (await imageLoads(sampleUrl, signal)) ? null : false;
     const average = averagePixelColor(pixels);
     return average ? resolveArtistToneLight(average) : null;
 };
@@ -84,13 +106,20 @@ export const sampleArtistTone = async (url: string): Promise<BravaisArtistTone> 
 const pump = () => {
     while (active < MAX_ACTIVE && queued.length > 0) {
         const url = queued.shift()!;
+        const controller = new AbortController();
+        activeControllers.set(url, controller);
         active += 1;
-        void sampleArtistTone(url)
+        void sampleArtistTone(url, controller.signal)
             .catch(() => null)
             .then((tone) => {
                 active -= 1;
-                pending.delete(url);
-                settle(url, tone);
+                if (activeControllers.get(url) === controller) {
+                    activeControllers.delete(url);
+                }
+                if (!controller.signal.aborted) {
+                    pending.delete(url);
+                    settle(url, tone);
+                }
                 pump();
             });
     }
@@ -105,6 +134,35 @@ export const requestArtistTone = (url: string) => {
     pending.add(url);
     queued.push(url);
     pump();
+};
+
+/** 登记一个正在使用该头像取色的磁贴；最后一个卸载时取消排队中或进行中的取色请求，且不污染缓存。 */
+export const acquireBravaisArtistTone = (url: string): (() => void) => {
+    if (!url) return () => { };
+    activeHolders.set(url, (activeHolders.get(url) ?? 0) + 1);
+    requestArtistTone(url);
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        const remaining = (activeHolders.get(url) ?? 1) - 1;
+        if (remaining > 0) {
+            activeHolders.set(url, remaining);
+            return;
+        }
+        activeHolders.delete(url);
+        const queuedIndex = queued.indexOf(url);
+        if (queuedIndex !== -1) {
+            queued.splice(queuedIndex, 1);
+            pending.delete(url);
+        }
+        const controller = activeControllers.get(url);
+        if (controller) {
+            activeControllers.delete(url);
+            pending.delete(url);
+            controller.abort();
+        }
+    };
 };
 
 const subscribeTone = (url: string, listener: () => void) => {
@@ -128,7 +186,8 @@ export const useBravaisArtistTone = (coverUrl: string | undefined, enabled: bool
     const subscribe = useCallback((listener: () => void) => (url ? subscribeTone(url, listener) : NO_SUBSCRIPTION()), [url]);
     const tone = useSyncExternalStore(subscribe, () => (url ? tones.get(url) : undefined));
     useEffect(() => {
-        if (url) requestArtistTone(url);
+        if (!url) return undefined;
+        return acquireBravaisArtistTone(url);
     }, [url]);
     if (!enabled) return undefined;
     return url ? tone : null;

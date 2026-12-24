@@ -15,9 +15,14 @@ const VEIL_SIZE_PX = 12;
 const MAX_REMEMBERED = 200;
 
 type CoverSample = { color: string | null; veil: string | null };
+type PendingCoverSample = {
+    promise: Promise<CoverSample>;
+    controller: AbortController;
+    waiters: number;
+};
 
 const samples = new Map<string, CoverSample>();
-const pending = new Map<string, Promise<CoverSample>>();
+const pending = new Map<string, PendingCoverSample>();
 const FAILED: CoverSample = { color: null, veil: null };
 
 const remember = (url: string, sample: CoverSample) => {
@@ -50,24 +55,71 @@ const drawVeil = (pixels: Uint8ClampedArray): string | null => {
     return target.toDataURL('image/png');
 };
 
-const sampleCover = (url: string): Promise<CoverSample> => {
-    const running = pending.get(url);
-    if (running) return running;
-    const task = loadImagePixels(url, { silent: true, priority: 'low' })
-        .then((pixels): CoverSample => (pixels
-            ? { color: extractRepresentativeColorsFromPixels(pixels, 1)[0] ?? null, veil: drawVeil(pixels) }
-            : FAILED))
-        .catch((error: unknown) => {
-            console.warn('[LatticeRadio] cover sample failed', error);
-            return FAILED;
-        })
-        .then(sample => {
-            remember(url, sample);
-            pending.delete(url);
-            return sample;
+export const sampleCover = (url: string, signal?: AbortSignal): Promise<CoverSample> => {
+    const cached = samples.get(url);
+    if (cached) return Promise.resolve(cached);
+    if (signal?.aborted) return Promise.resolve(FAILED);
+
+    let entry = pending.get(url);
+    if (!entry) {
+        const controller = new AbortController();
+        const created: PendingCoverSample = {
+            promise: Promise.resolve(FAILED),
+            controller,
+            waiters: 0,
+        };
+        created.promise = loadImagePixels(url, { silent: true, priority: 'low', signal: controller.signal })
+            .then((pixels): CoverSample => {
+                if (controller.signal.aborted) return FAILED;
+                return pixels
+                    ? { color: extractRepresentativeColorsFromPixels(pixels, 1)[0] ?? null, veil: drawVeil(pixels) }
+                    : FAILED;
+            })
+            .catch((error: unknown) => {
+                if (!controller.signal.aborted) {
+                    console.warn('[LatticeRadio] cover sample failed', error);
+                }
+                return FAILED;
+            })
+            .then((sample) => {
+                if (pending.get(url) === created) {
+                    pending.delete(url);
+                }
+                if (!controller.signal.aborted) {
+                    remember(url, sample);
+                }
+                return sample;
+            });
+        pending.set(url, created);
+        entry = created;
+    }
+
+    entry.waiters += 1;
+    if (!signal) return entry.promise;
+
+    const currentEntry = entry;
+    return new Promise<CoverSample>((resolve) => {
+        let done = false;
+        const onAbort = () => {
+            if (done) return;
+            done = true;
+            currentEntry.waiters = Math.max(0, currentEntry.waiters - 1);
+            if (currentEntry.waiters === 0) {
+                if (pending.get(url) === currentEntry) {
+                    pending.delete(url);
+                }
+                currentEntry.controller.abort();
+            }
+            resolve(FAILED);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        void currentEntry.promise.then((value) => {
+            if (done) return;
+            done = true;
+            signal.removeEventListener('abort', onAbort);
+            resolve(value);
         });
-    pending.set(url, task);
-    return task;
+    });
 };
 
 /**
@@ -88,12 +140,14 @@ export const useRadioCoverTint = (coverUrl: string | undefined, { deferred = fal
     const [result, setResult] = useState<{ url: string; sample: CoverSample } | null>(null);
 
     useEffect(() => {
-        if (!sample || samples.has(sample) || deferred) return;
-        let cancelled = false;
-        void sampleCover(sample).then(value => {
-            if (!cancelled) setResult({ url: sample, sample: value });
+        if (!sample || samples.has(sample) || deferred) return undefined;
+        const controller = new AbortController();
+        void sampleCover(sample, controller.signal).then(value => {
+            if (!controller.signal.aborted) setResult({ url: sample, sample: value });
         });
-        return () => { cancelled = true; };
+        return () => {
+            controller.abort();
+        };
     }, [deferred, sample]);
 
     if (!sample) return NONE;
