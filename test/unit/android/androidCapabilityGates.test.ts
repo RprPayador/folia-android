@@ -199,33 +199,50 @@ describe('Android capability gates (supportsPonder & supportsScratchpad)', () =>
     });
 
     it('disables Ponder and Scratchpad commands on Android while keeping song-notes-mark-moment enabled', () => {
-        const gatedIds = [
+        const alwaysAvailableGatedIds = [
             'scratchpad-toggle',
             'scratchpad-collect-current',
             'scratchpad-handle-toggle',
             'settings-scratchpad',
             'ponder-current-page',
+            'settings-ponder-hints',
+            'ponder-touch-button-toggle',
             'song-notes-write',
         ];
-        const context = createMinimalCommandContext(sampleSong);
+        const ponderHintOptionIds = [
+            'ponder-hints-always',
+            'ponder-hints-unseen',
+            'ponder-hints-off',
+        ] as const;
+        const contextUnseen = createMinimalCommandContext(sampleSong);
+        contextUnseen.settings.ponderHintVisibility = 'unseen';
+        const contextAlways = createMinimalCommandContext(sampleSong);
+        contextAlways.settings.ponderHintVisibility = 'always';
 
         setNativeAndroid(false);
-        for (const id of gatedIds) {
+        for (const id of alwaysAvailableGatedIds) {
             const cmd = COMMAND_PALETTE_COMMANDS.find(item => item.id === id);
             expect(cmd, `Command ${id} should exist`).toBeDefined();
-            expect(isCommandPaletteCommandEnabled(cmd!, context)).toBe(true);
+            expect(isCommandPaletteCommandEnabled(cmd!, contextUnseen)).toBe(true);
         }
+        expect(isCommandPaletteCommandEnabled(COMMAND_PALETTE_COMMANDS.find(item => item.id === 'ponder-hints-always')!, contextUnseen)).toBe(true);
+        expect(isCommandPaletteCommandEnabled(COMMAND_PALETTE_COMMANDS.find(item => item.id === 'ponder-hints-off')!, contextUnseen)).toBe(true);
+        expect(isCommandPaletteCommandEnabled(COMMAND_PALETTE_COMMANDS.find(item => item.id === 'ponder-hints-unseen')!, contextUnseen)).toBe(false);
+        expect(isCommandPaletteCommandEnabled(COMMAND_PALETTE_COMMANDS.find(item => item.id === 'ponder-hints-unseen')!, contextAlways)).toBe(true);
+        expect(isCommandPaletteCommandEnabled(COMMAND_PALETTE_COMMANDS.find(item => item.id === 'ponder-hints-always')!, contextAlways)).toBe(false);
 
         setNativeAndroid(true);
-        for (const id of gatedIds) {
+        for (const id of [...alwaysAvailableGatedIds, ...ponderHintOptionIds]) {
             const cmd = COMMAND_PALETTE_COMMANDS.find(item => item.id === id);
             expect(cmd, `Command ${id} should exist`).toBeDefined();
-            expect(isCommandPaletteCommandEnabled(cmd!, context)).toBe(false);
+            expect(isCommandPaletteCommandEnabled(cmd!, contextUnseen)).toBe(false);
+            expect(isCommandPaletteCommandEnabled(cmd!, contextAlways)).toBe(false);
+            expect(isCommandPaletteCommandEnabled(cmd!)).toBe(false);
         }
 
         const markMoment = COMMAND_PALETTE_COMMANDS.find(item => item.id === 'song-notes-mark-moment');
         expect(markMoment).toBeDefined();
-        expect(isCommandPaletteCommandEnabled(markMoment!, context)).toBe(true);
+        expect(isCommandPaletteCommandEnabled(markMoment!, contextUnseen)).toBe(true);
     });
 
     it('hides help-page-ponder and scratchpad shortcut in HelpPage on Android while preserving release notes', async () => {
