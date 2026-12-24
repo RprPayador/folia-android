@@ -1219,4 +1219,224 @@ class AndroidSourceProxyTest {
             tempCacheRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun foliaHttpClientsCancelByTagOnlyCancelsTargetScopeWithoutShuttingDownDispatcher() {
+        val dispatcher = okhttp3.Dispatcher()
+        val client = OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .build()
+
+        val tagA = Any()
+        val tagB = Any()
+        val bothConnected = CountDownLatch(2)
+        val allowResponse = CountDownLatch(1)
+        val serverSocket = ServerSocket(0)
+        val serverPool = Executors.newCachedThreadPool()
+        val acceptThread = Thread {
+            try {
+                while (!serverSocket.isClosed) {
+                    val socket = serverSocket.accept()
+                    serverPool.execute {
+                        try {
+                            socket.use { s ->
+                                val reader = s.getInputStream().bufferedReader()
+                                while (true) {
+                                    val line = reader.readLine() ?: break
+                                    if (line.isEmpty()) break
+                                }
+                                bothConnected.countDown()
+                                allowResponse.await(5, TimeUnit.SECONDS)
+                                val body = "ok".toByteArray()
+                                val header = (
+                                    "HTTP/1.1 200 OK\r\n" +
+                                        "Content-Type: text/plain\r\n" +
+                                        "Content-Length: ${body.size}\r\n" +
+                                        "Connection: close\r\n\r\n"
+                                    ).toByteArray()
+                                s.getOutputStream().write(header)
+                                s.getOutputStream().write(body)
+                                s.getOutputStream().flush()
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        val callA = client.newCall(
+            okhttp3.Request.Builder()
+                .url("http://127.0.0.1:${serverSocket.localPort}/a")
+                .tag(tagA)
+                .get()
+                .build(),
+        )
+        val callB = client.newCall(
+            okhttp3.Request.Builder()
+                .url("http://127.0.0.1:${serverSocket.localPort}/b")
+                .tag(tagB)
+                .get()
+                .build(),
+        )
+
+        val aFailed = AtomicBoolean(false)
+        val bCode = AtomicInteger(-1)
+        val doneA = CountDownLatch(1)
+        val doneB = CountDownLatch(1)
+
+        val runner = Executors.newFixedThreadPool(2)
+        try {
+            runner.execute {
+                try {
+                    callA.execute().use { }
+                } catch (_: IOException) {
+                    aFailed.set(true)
+                } finally {
+                    doneA.countDown()
+                }
+            }
+            runner.execute {
+                try {
+                    callB.execute().use { res -> bCode.set(res.code) }
+                } catch (_: IOException) {
+                    bCode.set(-2)
+                } finally {
+                    doneB.countDown()
+                }
+            }
+
+            assertTrue("Both requests should reach server", bothConnected.await(5, TimeUnit.SECONDS))
+
+            // Cancel ONLY tagA; tagB must stay alive and complete once server responds.
+            FoliaHttpClients.cancelByTag(tagA, dispatcher)
+            assertTrue("Scoped call A should be cancelled promptly", doneA.await(5, TimeUnit.SECONDS))
+            assertTrue(callA.isCanceled())
+            assertTrue(aFailed.get())
+            assertFalse("Unrelated scope B must not be cancelled", callB.isCanceled())
+
+            allowResponse.countDown()
+            assertTrue("Unrelated call B should finish cleanly", doneB.await(5, TimeUnit.SECONDS))
+            assertEquals(200, bCode.get())
+            assertFalse("Global dispatcher executor must never be shut down", dispatcher.executorService.isShutdown)
+        } finally {
+            allowResponse.countDown()
+            serverSocket.close()
+            acceptThread.join(1_000)
+            runner.shutdownNow()
+            serverPool.shutdownNow()
+            dispatcher.executorService.shutdownNow()
+        }
+    }
+
+    @Test
+    fun sourceSecretStoreGetStatusUsesZeroDecryptAndSelfHealsCorruptedCiphertext() {
+        val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
+        val delegate = InMemoryAesGcmCipher(keyGen.generateKey())
+        val encryptCalls = AtomicInteger(0)
+        val decryptCalls = AtomicInteger(0)
+        val countingCipher = object : top.izuna.foliamajor.android.ai.SecretCipher {
+            override fun encrypt(plaintext: String): String {
+                encryptCalls.incrementAndGet()
+                return delegate.encrypt(plaintext)
+            }
+            override fun decrypt(payload: String): String? {
+                decryptCalls.incrementAndGet()
+                return delegate.decrypt(payload)
+            }
+        }
+        val storage = MapStorage()
+        val store = AndroidSourceSecretStore(storage, countingCipher)
+
+        assertFalse(store.getStatus("bandcamp").hasCookie)
+        assertFalse(store.hasCookie("bandcamp"))
+        assertEquals(0, decryptCalls.get())
+
+        store.saveCookie("bandcamp", "identity=bc_session_zero_decrypt")
+        assertEquals(1, encryptCalls.get())
+        assertEquals(0, decryptCalls.get())
+
+        // Simulate cold process restart (empty in-memory cache).
+        val coldStore = AndroidSourceSecretStore(storage, countingCipher)
+        assertTrue(coldStore.getStatus("bandcamp").hasCookie)
+        assertTrue(coldStore.hasCookie("bandcamp"))
+        assertEquals("Cold getStatus/hasCookie must not invoke Keystore decrypt()", 0, decryptCalls.get())
+
+        // Corrupt stored ciphertext with valid-length Base64 (> 12 bytes) that fails AES-GCM auth tag verification.
+        val corruptedPayload = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 0x5A })
+        val cookieKey = storage.backing.keys.first { it.contains("bandcamp") && it.contains("cookie") }
+        storage.putString(cookieKey, corruptedPayload)
+
+        val corruptedStore = AndroidSourceSecretStore(storage, countingCipher)
+        assertTrue(corruptedStore.getStatus("bandcamp").hasCookie)
+        assertEquals(0, decryptCalls.get())
+
+        // readCookie() fails decryption, returns null, and self-heals by purging the corrupted record.
+        assertNull(corruptedStore.readCookie("bandcamp"))
+        assertEquals(1, decryptCalls.get())
+        assertFalse(corruptedStore.getStatus("bandcamp").hasCookie)
+        assertNull(storage.getString(cookieKey))
+
+        // Too-short / malformed payload is rejected immediately by getStatus() with 0 decrypt calls.
+        storage.putString(cookieKey, java.util.Base64.getEncoder().encodeToString(ByteArray(8)))
+        val shortStore = AndroidSourceSecretStore(storage, countingCipher)
+        assertFalse(shortStore.getStatus("bandcamp").hasCookie)
+        assertEquals(1, decryptCalls.get())
+    }
+
+    @Test
+    fun sourceHttpProxyCancelByTagReturnsCancelledInsteadOfTimeout() {
+        val (store, _) = createStore()
+        val scopeTag = Any()
+        val dispatcher = okhttp3.Dispatcher()
+        val inFlight = CountDownLatch(1)
+
+        val client = OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .addInterceptor(Interceptor { chain ->
+                inFlight.countDown()
+                val call = chain.call()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!call.isCanceled() && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+                if (call.isCanceled()) {
+                    throw IOException("Canceled")
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val proxy = AndroidSourceHttpProxy(store, SourceProxyRegistry(), client, requestTag = scopeTag)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future = executor.submit<top.izuna.foliamajor.android.source.SourceProxyResponse> {
+                proxy.execute(
+                    SourceProxyRequest(
+                        sourceId = "bandcamp",
+                        method = "GET",
+                        url = "https://bandcamp.com/api/fan/2/collection_summary",
+                    ),
+                )
+            }
+            assertTrue(inFlight.await(5, TimeUnit.SECONDS))
+            FoliaHttpClients.cancelByTag(client, scopeTag)
+            val response = future.get(5, TimeUnit.SECONDS)
+            assertFalse(response.ok)
+            assertEquals("cancelled", response.errorCode)
+        } finally {
+            executor.shutdownNow()
+            dispatcher.executorService.shutdownNow()
+        }
+    }
 }

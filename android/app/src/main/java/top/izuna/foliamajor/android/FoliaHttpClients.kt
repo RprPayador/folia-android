@@ -133,6 +133,30 @@ object FoliaHttpClients {
         .followSslRedirects(true)
         .build()
 
+    /**
+     * Cancels all queued and running calls tagged with [tag] on [dispatcher] without affecting
+     * calls belonging to other components or shutting down the process-wide dispatcher executor.
+     */
+    fun cancelByTag(tag: Any, dispatcher: Dispatcher = this.dispatcher): Int {
+        var cancelled = 0
+        for (call in dispatcher.queuedCalls()) {
+            if (call.request().tag() == tag) {
+                call.cancel()
+                cancelled++
+            }
+        }
+        for (call in dispatcher.runningCalls()) {
+            if (call.request().tag() == tag) {
+                call.cancel()
+                cancelled++
+            }
+        }
+        return cancelled
+    }
+
+    /** Convenience overload cancelling all calls tagged with [tag] on [client]'s dispatcher. */
+    fun cancelByTag(client: OkHttpClient, tag: Any): Int = cancelByTag(tag, client.dispatcher)
+
     /** Best-effort eviction of idle pooled TLS/HTTP sockets to release native buffers under memory pressure. */
     fun evictIdleConnections() {
         try {

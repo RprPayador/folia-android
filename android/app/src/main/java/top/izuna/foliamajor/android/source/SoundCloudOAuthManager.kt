@@ -139,6 +139,7 @@ class SoundCloudOAuthManager(
     private val pendingStorage: KeyValueStorage,
     private val httpClient: OkHttpClient = defaultHttpClient(),
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val requestTag: Any? = null,
 ) {
     private val pendingSessionLock = Any()
     private val refreshGateLock = Any()
@@ -253,6 +254,7 @@ class SoundCloudOAuthManager(
             .url(TOKEN_ENDPOINT)
             .header("Accept", "application/json; charset=utf-8")
             .post(form)
+            .apply { if (requestTag != null) tag(requestTag) }
             .build()
 
         return try {
@@ -380,6 +382,7 @@ class SoundCloudOAuthManager(
                 .url(TOKEN_ENDPOINT)
                 .header("Accept", "application/json; charset=utf-8")
                 .post(form)
+                .apply { if (requestTag != null) tag(requestTag) }
                 .build()
 
             outcome = try {
@@ -487,6 +490,7 @@ class SoundCloudOAuthManager(
             config: SoundCloudOAuthConfig,
             secretStore: AndroidSourceSecretStore,
             httpClient: OkHttpClient = defaultHttpClient(),
+            requestTag: Any? = null,
         ): SoundCloudOAuthManager {
             val prefs = context.applicationContext.getSharedPreferences(PENDING_PREFS_NAME, Context.MODE_PRIVATE)
             return SoundCloudOAuthManager(
@@ -494,6 +498,7 @@ class SoundCloudOAuthManager(
                 secretStore = secretStore,
                 pendingStorage = SharedPrefsKeyValueStorage(prefs),
                 httpClient = httpClient,
+                requestTag = requestTag,
             )
         }
 

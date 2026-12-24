@@ -1,7 +1,10 @@
 package top.izuna.foliamajor.android
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.ContextWrapper
 import android.content.Intent
+import android.graphics.Bitmap
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.view.KeyEvent
@@ -14,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.izuna.foliamajor.android.media.MediaNotificationVisualKey
 import top.izuna.foliamajor.android.media.MediaPlaybackService
+import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import java.io.File
 
 class MediaPlaybackServicePolicyTest {
@@ -192,9 +196,19 @@ class MediaPlaybackServicePolicyTest {
         var releaseLocksCount: Int = 0
         var clearMainCallbacksCount: Int = 0
         var setMetadataCount: Int = 0
+        var cancelArtworkRequestsCount: Int = 0
+        var artworkClientOverride: okhttp3.OkHttpClient? = null
         var onStopSelfCallback: (() -> Unit)? = null
 
         override fun isOnMainThread(): Boolean = onMainThread
+
+        override fun resolveArtworkClient(): okhttp3.OkHttpClient =
+            artworkClientOverride ?: super.resolveArtworkClient()
+
+        override fun onCancelArtworkRequests(scopeTag: Any) {
+            cancelArtworkRequestsCount++
+            events.add("cancelArtworkRequests")
+        }
 
         override fun postToMain(runnable: Runnable) {
             postedRunnables.add(runnable)
@@ -519,5 +533,275 @@ class MediaPlaybackServicePolicyTest {
     fun notificationSmallIconReflectsActivePlayPauseState() {
         assertEquals(android.R.drawable.ic_media_play, MediaPlaybackService.resolveNotificationSmallIcon(isPlaying = true))
         assertEquals(android.R.drawable.ic_media_pause, MediaPlaybackService.resolveNotificationSmallIcon(isPlaying = false))
+    }
+
+    private class RecordingServiceContext : ContextWrapper(null) {
+        val startedServices = mutableListOf<Intent>()
+        val startedForegroundServices = mutableListOf<Intent>()
+
+        override fun startService(service: Intent?): ComponentName? {
+            if (service != null) startedServices.add(service)
+            return null
+        }
+
+        override fun startForegroundService(service: Intent?): ComponentName? {
+            if (service != null) startedForegroundServices.add(service)
+            return null
+        }
+    }
+
+    private fun allocateTestBitmap(): Bitmap {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafeField = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val unsafe = theUnsafeField.get(null)
+        val allocateInstance = unsafeClass.getMethod("allocateInstance", Class::class.java)
+        return allocateInstance.invoke(unsafe, Bitmap::class.java) as Bitmap
+    }
+
+    @Test
+    fun allSixStopPathsDetachActiveInstanceBeforeOnDestroySoImmediateRestartStartsNewService() {
+        val previousActive = MediaPlaybackService.activeInstance
+        val previousListener = MediaPlaybackService.actionListener
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousPendingSvc = MediaPlaybackService.pendingServiceStart
+
+        val stopPaths: List<Pair<String, (TestMediaPlaybackService) -> Unit>> = listOf(
+            "controlActionReceiver_ACTION_CLEAR" to { service ->
+                val field = MediaPlaybackService::class.java.getDeclaredField("controlActionReceiver")
+                field.isAccessible = true
+                val receiver = field.get(service) as android.content.BroadcastReceiver
+                val clearIntent = object : Intent() {
+                    override fun getAction(): String = MediaPlaybackService.ACTION_CLEAR
+                }
+                receiver.onReceive(null, clearIntent)
+            },
+            "postClear" to { service ->
+                service.postClear()
+            },
+            "handleControlAction_nullListener" to { service ->
+                MediaPlaybackService.actionListener = null
+                service.handleControlAction("play")
+            },
+            "onStartCommand_ACTION_CLEAR" to { service ->
+                val clearIntent = object : Intent() {
+                    override fun getAction(): String = MediaPlaybackService.ACTION_CLEAR
+                    override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean = defaultValue
+                }
+                service.onStartCommand(clearIntent, 0, 1)
+            },
+            "mandatoryStartForegroundFailure" to { service ->
+                MediaPlaybackService.pendingForegroundStart = true
+                service.isPlaying = true
+                service.isForeground = false
+                service.startForegroundFailure = IllegalStateException("ForegroundServiceStartNotAllowedException")
+                service.publishNotification()
+            },
+            "onTaskRemoved" to { service ->
+                service.onTaskRemoved(null)
+            },
+        )
+
+        try {
+            for ((name, triggerStop) in stopPaths) {
+                MediaPlaybackService.pendingForegroundStart = false
+                MediaPlaybackService.pendingServiceStart = false
+                MediaPlaybackService.actionListener = { _, _ -> }
+
+                val dyingService = TestMediaPlaybackService().apply {
+                    onMainThread = true
+                    isPlaying = true
+                    isForeground = true
+                }
+                MediaPlaybackService.activeInstance = dyingService
+
+                triggerStop(dyingService)
+
+                assertTrue("[$name] Expected isStopping=true immediately", dyingService.isStopping)
+                assertNull("[$name] Expected activeInstance detached before onDestroy()", MediaPlaybackService.activeInstance)
+                assertEquals("[$name] Expected stopSelf called once", 1, dyingService.stopSelfCount)
+
+                // Immediate dispatchStateUpdate() before onDestroy() must NOT post to dyingService;
+                // it must fall back to starting a new service via Context.startService().
+                val ctx = RecordingServiceContext()
+                val nextState = MediaPlaybackStateSnapshot(
+                    title = "Next Song",
+                    artist = "Next Artist",
+                    album = "Next Album",
+                    coverUrl = "",
+                    isPlaying = false,
+                    durationMs = 120_000L,
+                    positionMs = 0L,
+                )
+                assertTrue("[$name] Expected dispatchStateUpdate to succeed", MediaPlaybackService.dispatchStateUpdate(ctx, nextState))
+                assertTrue("[$name] Dying service must not receive new posted state", dyingService.postedRunnables.isEmpty())
+                assertEquals("[$name] Expected fallback startService() call", 1, ctx.startedServices.size)
+            }
+        } finally {
+            MediaPlaybackService.activeInstance = previousActive
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.pendingServiceStart = previousPendingSvc
+        }
+    }
+
+    @Test
+    fun nonForegroundPendingStartAllowsDispatchClearWithoutCallingStartForeground() {
+        val previousActive = MediaPlaybackService.activeInstance
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousPendingSvc = MediaPlaybackService.pendingServiceStart
+        try {
+            MediaPlaybackService.activeInstance = null
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingServiceStart = false
+
+            val ctx = RecordingServiceContext()
+            val pausedState = MediaPlaybackStateSnapshot(
+                title = "Paused Track",
+                artist = "Artist",
+                album = "Album",
+                coverUrl = "",
+                isPlaying = false,
+                durationMs = 60_000L,
+                positionMs = 1_000L,
+            )
+
+            assertTrue(MediaPlaybackService.dispatchStateUpdate(ctx, pausedState))
+            assertTrue(MediaPlaybackService.pendingServiceStart)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertEquals(1, ctx.startedServices.size)
+            assertEquals(0, ctx.startedForegroundServices.size)
+
+            // dispatchClear() before onCreate() must send ACTION_CLEAR via startService().
+            MediaPlaybackService.dispatchClear(ctx)
+            assertEquals(2, ctx.startedServices.size)
+
+            // When the service processes ACTION_CLEAR with pendingForegroundStart == false,
+            // it stops cleanly without calling startForeground().
+            val service = TestMediaPlaybackService().apply {
+                isPlaying = false
+                isForeground = false
+            }
+            val clearIntent = object : Intent() {
+                override fun getAction(): String = MediaPlaybackService.ACTION_CLEAR
+                override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean = defaultValue
+            }
+            service.onStartCommand(clearIntent, 0, 1)
+
+            assertFalse(MediaPlaybackService.pendingServiceStart)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertEquals(0, service.startForegroundCount)
+            assertEquals(1, service.stopSelfCount)
+        } finally {
+            MediaPlaybackService.activeInstance = previousActive
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.pendingServiceStart = previousPendingSvc
+        }
+    }
+
+    @Test
+    fun trackSwitchUnconditionallyResetsPreviousArtworkOnNonAllowlistedBlankOrFailedFetch() {
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousPendingSvc = MediaPlaybackService.pendingServiceStart
+        try {
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingServiceStart = false
+
+            val failingClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { throw java.io.IOException("Simulated CDN failure") }
+                .build()
+
+            val service = TestMediaPlaybackService().apply {
+                onMainThread = true
+                artworkClientOverride = failingClient
+            }
+
+            // (a) Track with loaded artwork -> switch to non-allowlisted HTTPS URL.
+            service.currentCoverUrl = "https://p1.music.126.net/track-a.jpg"
+            service.currentArtwork = allocateTestBitmap()
+            val metadataBeforeA = service.setMetadataCount
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Track B",
+                    artist = "Artist B",
+                    album = "Album B",
+                    coverUrl = "https://untrusted.example.com/cover.jpg",
+                    isPlaying = false,
+                    durationMs = 100_000L,
+                    positionMs = 0L,
+                ),
+            )
+            assertNull("Expected stale artwork cleared on non-allowlisted URL", service.currentArtwork)
+            assertTrue(service.setMetadataCount > metadataBeforeA)
+
+            // (b) Track with loaded artwork -> switch to blank URL.
+            service.currentCoverUrl = "https://p1.music.126.net/track-b.jpg"
+            service.currentArtwork = allocateTestBitmap()
+            val metadataBeforeB = service.setMetadataCount
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Track C",
+                    artist = "Artist C",
+                    album = "Album C",
+                    coverUrl = "",
+                    isPlaying = false,
+                    durationMs = 100_000L,
+                    positionMs = 0L,
+                ),
+            )
+            assertNull("Expected stale artwork cleared on blank URL", service.currentArtwork)
+            assertTrue(service.setMetadataCount > metadataBeforeB)
+
+            // (c) Track with loaded artwork -> switch to allowlisted URL whose fetch fails.
+            service.currentCoverUrl = "https://p1.music.126.net/track-c.jpg"
+            service.currentArtwork = allocateTestBitmap()
+            val metadataBeforeC = service.setMetadataCount
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Track D",
+                    artist = "Artist D",
+                    album = "Album D",
+                    coverUrl = "https://p1.music.126.net/track-d-fails.jpg",
+                    isPlaying = false,
+                    durationMs = 100_000L,
+                    positionMs = 0L,
+                ),
+            )
+            assertNull("Expected stale artwork cleared immediately when coverChanged even before/after failed fetch", service.currentArtwork)
+            assertTrue(service.setMetadataCount > metadataBeforeC)
+        } finally {
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.pendingServiceStart = previousPendingSvc
+        }
+    }
+
+    @Test
+    fun onDestroyCancelsInFlightArtworkRequestsAndSuppressesLateCallbacks() {
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousPendingSvc = MediaPlaybackService.pendingServiceStart
+        try {
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingServiceStart = false
+
+            val service = TestMediaPlaybackService().apply {
+                isPlaying = true
+                isForeground = true
+                currentCoverUrl = "https://p1.music.126.net/in-flight.jpg"
+            }
+
+            service.onDestroy()
+
+            assertTrue(service.isDestroyed)
+            assertTrue(service.isStopping)
+            assertEquals(1, service.cancelArtworkRequestsCount)
+
+            val bitmap = allocateTestBitmap()
+            service.applyFetchedArtwork("https://p1.music.126.net/in-flight.jpg", bitmap)
+            assertNull(service.currentArtwork)
+            assertEquals(0, service.setMetadataCount)
+            assertEquals(0, service.notifyCount)
+        } finally {
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.pendingServiceStart = previousPendingSvc
+        }
     }
 }
