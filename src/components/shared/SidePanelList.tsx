@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { useSidePanelBottomPx } from '../../hooks/usePlayerBottomBarBottomPx';
+import { IconButton } from './IconButton';
+import { InteractiveSurface } from './InteractiveSurface';
 
 export interface SidePanelListProps<T> {
     isOpen: boolean;
@@ -125,12 +127,13 @@ export function SidePanelList<T>({
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                             {headerActions}
-                            <button
+                            <IconButton
+                                aria-label={t('ui.close')}
                                 onClick={onClose}
                                 className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
                             >
-                                <X size={18} />
-                            </button>
+                                <X size={18} aria-hidden="true" />
+                            </IconButton>
                         </div>
                     </div>
 
@@ -184,27 +187,31 @@ export const TrackListItem = React.memo<{
             style={style} 
             className="px-2 py-1"
         >
-            <div 
+            <InteractiveSurface
                 onClick={isUnavailable ? undefined : onPlay}
+                disabled={isUnavailable}
+                aria-label={`${track.name} - ${artistName}`}
+                aria-current={isActive ? 'true' : undefined}
+                overlayClassName="rounded-lg"
                 className={`flex items-center gap-3 p-2 rounded-lg transition-colors w-full h-full ${
-                    isUnavailable 
-                        ? 'opacity-40 cursor-not-allowed' 
+                    isUnavailable
+                        ? 'opacity-40 cursor-not-allowed'
                         : isActive
                             ? 'bg-black/10 dark:bg-white/10 cursor-pointer group'
-                            : 'hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer group'
+                            : 'hover:bg-black/5 dark:hover:bg-white/5 focus-within:bg-black/5 dark:focus-within:bg-white/5 cursor-pointer group'
                 }`}
             >
                 <div className="relative w-10 h-10 shrink-0 rounded overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     {coverUrl && (
-                        <img 
-                            src={getSizedCoverUrl(coverUrl, 50)} 
-                            alt={track.name}
+                        <img
+                            src={getSizedCoverUrl(coverUrl, 50)}
+                            alt=""
                             className="w-full h-full object-cover"
                             loading="lazy"
                         />
                     )}
                     {!isUnavailable && (
-                        <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div aria-hidden="true" className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                             <Play size={16} className="text-white fill-white ml-0.5" />
                         </div>
                     )}
@@ -224,33 +231,36 @@ export const TrackListItem = React.memo<{
                 </div>
                 {!isUnavailable && onCollect && (
                     <button
+                        type="button"
                         onClick={(e) => {
                             e.stopPropagation();
                             onCollect();
                         }}
-                        className="p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 transition-all shrink-0"
+                        className="relative z-10 p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-all shrink-0"
                         title={t('scratchpad.collect')}
                         aria-label={t('scratchpad.collect')}
                         data-track-action="collect"
                         style={{ color: 'var(--text-secondary)' }}
                     >
-                        <NotebookPen size={15} />
+                        <NotebookPen size={15} aria-hidden="true" />
                     </button>
                 )}
                 {!isUnavailable && onAddToQueue && (
                     <button
+                        type="button"
                         onClick={(e) => {
                             e.stopPropagation();
                             onAddToQueue();
                         }}
-                        className="p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 transition-all shrink-0"
+                        className="relative z-10 p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-all shrink-0"
                         title={t('navidrome.addToQueue')}
+                        aria-label={t('navidrome.addToQueue')}
                         style={{ color: 'var(--text-secondary)' }}
                     >
-                        <Plus size={16} />
+                        <Plus size={16} aria-hidden="true" />
                     </button>
                 )}
-            </div>
+            </InteractiveSurface>
         </div>
     );
 });
@@ -268,9 +278,11 @@ export const CollectionListItem = React.memo<{
             style={style} 
             className="px-2 py-1"
         >
-            <div 
+            <button
+                type="button"
+                aria-current={isActive ? 'true' : undefined}
                 onClick={onClick}
-                className={`flex items-center gap-3 p-2 rounded-lg transition-colors w-full h-full ${
+                className={`flex items-center gap-3 p-2 rounded-lg transition-colors w-full h-full border-0 bg-transparent text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/60 ${
                     isActive
                         ? 'bg-black/10 dark:bg-white/10 cursor-pointer group'
                         : 'hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer group'
@@ -278,9 +290,9 @@ export const CollectionListItem = React.memo<{
             >
                 <div className="w-10 h-10 shrink-0 rounded overflow-hidden bg-zinc-200 dark:bg-zinc-800 relative">
                     {item.coverUrl && (
-                        <img 
+                        <img
                             src={getSizedCoverUrl(item.coverUrl, 512)}
-                            alt={item.name}
+                            alt=""
                             className="w-full h-full object-cover"
                             loading="lazy"
                         />
@@ -292,7 +304,7 @@ export const CollectionListItem = React.memo<{
                         <div className="text-[10px] opacity-60 truncate leading-tight mt-0.5">{item.description}</div>
                     )}
                 </div>
-            </div>
+            </button>
         </div>
     );
 });

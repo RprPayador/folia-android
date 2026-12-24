@@ -18,6 +18,7 @@ import {
     type PolaroidCardMode,
 } from './polaroidCardParts';
 import type { GridPlaybackMark } from './useGridStayPlayback';
+import { InteractiveSurface } from '../../../../components/shared/InteractiveSurface';
 
 // src/library/suites/grid/shared/PolaroidCard.tsx
 // The card the folia hex grids render. Two layouts share one component: the polaroid frame (square
@@ -206,6 +207,8 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
             </button>
         ) : null;
 
+        const cardAriaLabel = typeof item.name === 'string' ? item.name : (item.rawTrack?.name ?? undefined);
+
         if (fullBleedCover) {
             // Readability follows the poster wall: one static gradient painted over the artwork, and
             // deliberately no backdrop-filter. A blurred plate per card would promote every card to
@@ -213,13 +216,15 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
             const scrim = fullBleedScrim(isDaylight);
 
             return (
-                <div
+                <InteractiveSurface
                     {...{ [MORPH_FRAME_ATTR]: '' }}
+                    aria-label={cardAriaLabel}
+                    overlayClassName="rounded-xl"
                     className="group/card relative rounded-xl overflow-hidden border shadow-lg hover:shadow-2xl transition-shadow duration-300 theme-polaroid-card"
                     style={{ width: dynamicWidth, height: dynamicHeight }}
                     onClick={handleCardClick}
                 >
-                    <div className="absolute inset-0 bg-zinc-200/60 dark:bg-zinc-800/60">
+                    <div className="absolute inset-0 bg-zinc-200/60 dark:bg-zinc-800/60 pointer-events-none">
                         <PolaroidCardCover item={item} isUnavailable={isUnavailable} spinnerSize={56} />
                     </div>
 
@@ -262,14 +267,19 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                             <div className="flex flex-col min-w-0 flex-1">
                                 {mode === 'tracks' && item.rawTrack && (
                                     <>
-                                        <span
-                                            onClick={openAlbum}
-                                            className={`text-[9px] opacity-55 font-mono line-clamp-1 break-all max-w-full ${
-                                                canOpenAlbum ? 'hover:underline hover:opacity-90 cursor-pointer' : ''
-                                            }`}
-                                        >
-                                            {item.rawTrack.album?.name || ''}
-                                        </span>
+                                        {canOpenAlbum ? (
+                                            <button
+                                                type="button"
+                                                onClick={openAlbum}
+                                                className="relative z-10 border-0 bg-transparent p-0 text-left text-[9px] opacity-55 font-mono line-clamp-1 break-all max-w-full hover:underline hover:opacity-90 cursor-pointer focus-visible:outline-none focus-visible:underline"
+                                            >
+                                                {item.rawTrack.album.name || ''}
+                                            </button>
+                                        ) : (
+                                            <span className="text-[9px] opacity-55 font-mono line-clamp-1 break-all max-w-full">
+                                                {item.rawTrack.album.name || ''}
+                                            </span>
+                                        )}
                                         <span className="text-[9px] opacity-55 font-mono">
                                             {formatCardDuration(item.rawTrack.durationMs)}{item.rawTrack.isVideo && !isUnavailable && ` · ${t('status.songVideoTag')}`}{listenCountText}{sourceTag}
                                         </span>
@@ -287,14 +297,16 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                             />
                         </div>
                     </div>
-                </div>
+                </InteractiveSurface>
             );
         }
 
         return (
-            <div
+            <InteractiveSurface
                 {...{ [MORPH_FRAME_ATTR]: '' }}
-                className="group/card rounded-xl p-3 flex flex-col items-center border transition-shadow duration-300 shadow-lg hover:shadow-2xl theme-polaroid-card"
+                aria-label={cardAriaLabel}
+                overlayClassName="rounded-xl"
+                className="group/card relative rounded-xl p-3 flex flex-col items-center border transition-shadow duration-300 shadow-lg hover:shadow-2xl theme-polaroid-card"
                 style={{
                     width: dynamicWidth,
                     minHeight: dynamicHeight,
@@ -321,7 +333,7 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                 </div>
 
                 {/* Bottom Polaroid Frame Label Details */}
-                <div className="w-full flex-1 flex flex-col justify-between pt-3 text-left min-w-0">
+                <div className="relative z-10 w-full flex-1 flex flex-col justify-between pt-3 text-left min-w-0">
                     <div className="space-y-1 mb-2">
                         {/* Title */}
                         <div className="group/song-title relative max-w-full">
@@ -351,14 +363,19 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                         <div className="flex flex-col min-w-0 flex-1 pr-2">
                             {mode === 'tracks' && item.rawTrack && (
                                 <>
-                                    <span
-                                        onClick={openAlbum}
-                                        className={`text-[9px] opacity-35 font-mono line-clamp-2 whitespace-normal break-words max-w-full ${
-                                            canOpenAlbum ? 'hover:underline hover:opacity-85 cursor-pointer' : ''
-                                        }`}
-                                    >
-                                        {item.rawTrack.album?.name || ''}
-                                    </span>
+                                    {canOpenAlbum ? (
+                                        <button
+                                            type="button"
+                                            onClick={openAlbum}
+                                            className="relative z-10 border-0 bg-transparent p-0 text-left text-[9px] opacity-35 font-mono line-clamp-2 whitespace-normal break-words max-w-full hover:underline hover:opacity-85 cursor-pointer focus-visible:outline-none focus-visible:underline"
+                                        >
+                                            {item.rawTrack.album.name || ''}
+                                        </button>
+                                    ) : (
+                                        <span className="text-[9px] opacity-35 font-mono line-clamp-2 whitespace-normal break-words max-w-full">
+                                            {item.rawTrack.album.name || ''}
+                                        </span>
+                                    )}
                                     <span className="text-[9px] opacity-35 font-mono">
                                         {formatCardDuration(item.rawTrack.durationMs)}{item.rawTrack.isVideo && !isUnavailable && ` · ${t('status.songVideoTag')}`}{listenCountText}{sourceTag}
                                     </span>
@@ -378,7 +395,7 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                         />
                     </div>
                 </div>
-            </div>
+            </InteractiveSurface>
         );
     },
     (prev, next) => {

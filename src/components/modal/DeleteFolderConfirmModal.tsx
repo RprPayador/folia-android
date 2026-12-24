@@ -2,6 +2,7 @@ import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AlertTriangle, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { IconButton } from '../shared/IconButton';
 
 interface DeleteFolderConfirmModalProps {
     isOpen: boolean;
@@ -48,12 +49,13 @@ const DeleteFolderConfirmModal: React.FC<DeleteFolderConfirmModalProps> = ({
                         onClick={(e) => e.stopPropagation()}
                         className={`${bgClass} border rounded-3xl max-w-md w-full p-8 shadow-2xl backdrop-blur-md`}
                     >
-                        <button
+                        <IconButton
+                            aria-label={t('ui.close')}
                             onClick={onCancel}
                             className={`absolute top-4 right-4 p-2 rounded-full transition-colors opacity-50 hover:opacity-100 ${closeBtnHover} ${textPrimary}`}
                         >
-                            <X size={20} />
-                        </button>
+                            <X size={20} aria-hidden="true" />
+                        </IconButton>
 
                         <div className="w-16 h-16 mx-auto mb-6 rounded-full bg-red-500/10 flex items-center justify-center">
                             <AlertTriangle size={32} className="text-red-500" />

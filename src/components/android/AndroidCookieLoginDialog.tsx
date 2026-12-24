@@ -313,6 +313,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                         <div className="mt-2.5 flex items-center gap-2">
                             <input
                                 type="url"
+                                aria-label={t('android.cookieDialog.verifyLinkTitle')}
                                 value={verifyLinkInput}
                                 onChange={event => {
                                     setVerifyLinkInput(event.target.value);
@@ -370,6 +371,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                     <div className="relative">
                         <input
                             type={showMasked ? 'text' : 'password'}
+                            aria-label={t('android.cookieDialog.cookieInputLabel')}
                             value={cookieInput}
                             onChange={event => {
                                 setCookieInput(event.target.value);
