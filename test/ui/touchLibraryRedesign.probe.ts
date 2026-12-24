@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../helpers/appState';
 
 // test/ui/touchLibraryRedesign.probe.ts
@@ -464,6 +464,38 @@ const measure = async (page: Page, label: string) => {
                 }
             }
         });
+        // Check cross-row vertical non-overlap & row-gap clearance across virtualized `.android-gallery-grid` rows.
+        const allCards = Array.from(document.querySelectorAll<HTMLElement>('.android-gallery-grid .android-gallery-card'))
+            .map(card => ({ card, rect: card.getBoundingClientRect() }))
+            .filter(({ rect }) => rect.width > 0 && rect.height > 0);
+        for (let i = 0; i < allCards.length; i += 1) {
+            const a = allCards[i].rect;
+            for (let j = i + 1; j < allCards.length; j += 1) {
+                const b = allCards[j].rect;
+                const sameColumn = a.left < b.right - 2 && b.left < a.right - 2;
+                if (!sameColumn) continue;
+                const upper = a.top <= b.top ? a : b;
+                const lower = a.top <= b.top ? b : a;
+                if (lower.top - upper.top < 2) continue;
+                if (lower.top < upper.bottom + 10) {
+                    cardOverflows.push(`v-overlap:${Math.round(upper.bottom)}->${Math.round(lower.top)}`);
+                }
+            }
+        }
+        // Guard against stretched gallery rows pushing `.android-gallery-eyebrow` (order: 1; margin-top: auto)
+        // far below `.android-gallery-sub` with an abnormal vertical blank gap.
+        allCards.forEach(({ card }) => {
+            const sub = card.querySelector<HTMLElement>('.android-gallery-sub');
+            const eyebrow = card.querySelector<HTMLElement>('.android-gallery-eyebrow');
+            if (!sub || !eyebrow) return;
+            const subRect = sub.getBoundingClientRect();
+            const eyebrowRect = eyebrow.getBoundingClientRect();
+            if (subRect.height <= 0 || eyebrowRect.height <= 0) return;
+            const verticalGap = eyebrowRect.top - subRect.bottom;
+            if (verticalGap > 10) {
+                cardOverflows.push(`eyebrow-gap:${Math.round(verticalGap)}`);
+            }
+        });
         const truncatedSubTabs: string[] = [];
         document.querySelectorAll<HTMLElement>('[data-testid="android-streaming-subtabs"] [role="tab"]').forEach(tab => {
             if (tab.scrollWidth - tab.clientWidth > 1) {
@@ -717,11 +749,10 @@ for (const viewport of VIEWPORTS) {
             await page.getByTestId('android-collection-card').first().click({ timeout: 15_000 });
             await page.getByTestId('android-track-row').first().waitFor({ state: 'visible', timeout: 15_000 });
             await page.locator('[data-testid="android-collection-detail"] [data-testid="android-track-row"]').first().click({ timeout: 15_000 });
-            await page.waitForTimeout(1500);
-            if (await page.locator('[data-testid="android-player-back"]:visible').count() > 0) {
-                await page.locator('[data-testid="android-player-back"]:visible').first().click({ timeout: 15_000 });
-                await page.waitForTimeout(1000);
-            }
+            const playerOverlay = page.getByTestId('android-player-overlay');
+            await playerOverlay.waitFor({ state: 'visible', timeout: 15_000 });
+            await wakePlayerHudAndClick(page, page.locator('[data-testid="android-player-back"]:visible').first(), 15_000);
+            await playerOverlay.waitFor({ state: 'hidden', timeout: 15_000 });
             // 关掉详情（平板横屏是分屏，其余是整屏盖在上面），让迷你播放条真的露出来再截。
             await backToLibrary(page);
             await page.getByTestId('android-mini-player').waitFor({ state: 'visible', timeout: 15_000 });
@@ -757,30 +788,71 @@ for (const viewport of VIEWPORTS) {
 }
 
 /**
+ * AndroidPlayerOverlay 的控件由 useWallChromeIdle 在播放 3.5s 空闲后自动淡出并加 pointer-events-none；
+ * Playwright 的 click() 在命中测试阶段不会先发 pointermove 唤醒 HUD，且在软件 WebGL 渲染下
+ * 单次 click() 的稳定性与命中检查本身可能需要 2–3s，容易撞上 3.5s 空闲阈值。
+ * 点击期间在页内保持低频 pointermove 心跳并在目标恢复可接收指针事件后执行单次真实点击。
+ */
+const wakePlayerHudAndClick = async (page: Page, target: Locator, timeout = 15_000) => {
+    const deadline = Date.now() + timeout;
+    await target.waitFor({ state: 'visible', timeout });
+    const keepAliveId = await page.evaluate((maxDurationMs) => {
+        const stopAt = Date.now() + maxDurationMs;
+        const wake = () => window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+        wake();
+        const timer = window.setInterval(() => {
+            if (Date.now() >= stopAt) {
+                window.clearInterval(timer);
+                return;
+            }
+            wake();
+        }, 1000);
+        return timer;
+    }, timeout + 1000);
+
+    try {
+        let lastError: unknown;
+        while (Date.now() < deadline) {
+            const remaining = Math.max(1000, deadline - Date.now());
+            try {
+                const isClickable = await target.evaluate(element => getComputedStyle(element).pointerEvents !== 'none');
+                if (!isClickable) {
+                    await page.waitForTimeout(150);
+                    continue;
+                }
+                await target.click({ timeout: Math.min(8_000, remaining) });
+                return;
+            } catch (error) {
+                lastError = error;
+            }
+        }
+        throw lastError instanceof Error ? lastError : new Error('Timed out waiting to click player HUD control');
+    } finally {
+        await page.evaluate((timer) => window.clearInterval(timer), keepAliveId).catch(() => undefined);
+    }
+};
+
+/**
  * 验证「从第 i 首开始、整段 Feed 作为队列」：播放页标题是点的那首，队列抽屉里正好是这几首；
  * 关掉播放页后迷你播放条也停在那一首。生产构建里读不到源码模块，所以只从界面上验。
  */
 const assertPlaybackQueue = async (page: Page, expectedCurrent: string, expectedQueue: string[]) => {
     const overlay = page.getByTestId('android-player-overlay');
-    if (await overlay.count() > 0 && await overlay.isVisible()) {
-        // 平板横屏是左侧分栏（标题是分栏里的 h2），其余是整屏 HUD（带 testid 的标题）。
-        const trackTitle = page.locator('[data-testid="android-fullscreen-track-title"]:visible, [data-testid="android-split-stage-left"] h2:visible').first();
-        await expect(trackTitle).toHaveText(expectedCurrent);
-        await page.getByTestId('android-queue-btn').click();
-        await expect(page.getByRole('heading', { name: `队列 (${expectedQueue.length})` })).toBeVisible({ timeout: 15_000 });
-        for (const name of expectedQueue) {
-            await expect(page.getByRole('button').filter({ hasText: name }).first()).toBeVisible();
-        }
-        await shot(page, `feed-queue-${expectedQueue.length}`);
-        // 点抽屉外的遮罩收起队列，再退回曲库。
-        await page.locator('div.fixed.inset-0.z-30').last().click({ position: { x: 6, y: 6 } });
-        await page.waitForTimeout(400);
-        const back = page.locator('[data-testid="android-player-back"]:visible');
-        if (await back.count() > 0) {
-            await back.first().click({ timeout: 15_000 });
-            await page.waitForTimeout(800);
-        }
+    await overlay.waitFor({ state: 'visible', timeout: 15_000 });
+    // 平板横屏是左侧分栏（标题是分栏里的 h2），其余是整屏 HUD（带 testid 的标题）。
+    const trackTitle = page.locator('[data-testid="android-fullscreen-track-title"]:visible, [data-testid="android-split-stage-left"] h2:visible').first();
+    await expect(trackTitle).toHaveText(expectedCurrent, { timeout: 15_000 });
+    await wakePlayerHudAndClick(page, page.getByTestId('android-queue-btn'), 15_000);
+    await expect(page.getByRole('heading', { name: `队列 (${expectedQueue.length})` })).toBeVisible({ timeout: 15_000 });
+    for (const name of expectedQueue) {
+        await expect(page.getByRole('button').filter({ hasText: name }).first()).toBeVisible();
     }
+    await shot(page, `feed-queue-${expectedQueue.length}`);
+    // 点抽屉外的遮罩收起队列，再退回曲库。
+    await page.locator('div.fixed.inset-0.z-30').last().click({ position: { x: 6, y: 6 } });
+    await page.waitForTimeout(400);
+    await wakePlayerHudAndClick(page, page.locator('[data-testid="android-player-back"]:visible').first(), 15_000);
+    await overlay.waitFor({ state: 'hidden', timeout: 15_000 });
     await expect(page.getByTestId('android-mini-player')).toBeVisible({ timeout: 15_000 });
     await expect(page.locator('[data-testid="android-mini-player"] .android-mini-title')).toHaveText(expectedCurrent);
 };
@@ -877,6 +949,9 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
         const feed = page.getByTestId('android-accordion-subsection-rec:bandcamp:bandcamp-music-feed');
         const discover = page.getByTestId('android-accordion-subsection-rec:bandcamp:bandcamp-discover');
         const albums = feed.getByTestId('android-collection-card');
+        const discoverCards = discover.getByTestId('android-collection-card');
+        const feedCount = feed.getByTestId('android-subsection-count');
+        const discoverCount = discover.getByTestId('android-subsection-count');
         const feedToggle = feed.locator('button[aria-expanded]');
         const discoverToggle = discover.locator('button[aria-expanded]');
         const refresh = feed.getByTestId('android-feed-refresh-btn');
@@ -891,7 +966,8 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
             }, { id, distance });
             expect(result.map(value => Math.round(value))).toEqual([0, 0]);
         };
-        await expect(discover.getByTestId('android-collection-card')).toHaveCount(24, { timeout: 25_000 });
+        const visibleAlbumNames = async () => albums.locator('.android-gallery-title').allTextContents();
+        await expect(discoverCount).toHaveText('24', { timeout: 25_000 });
         await expect(header.locator('.android-accordion-heading')).toHaveText('Bandcamp');
         await expect(root.locator('button button')).toHaveCount(0);
         expect(await page.getByTestId('android-streaming-subtabs').first().evaluate(element =>
@@ -904,29 +980,32 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
             expect(reads.latest).toBe(0);
             return;
         }
-        const albumNames = async () => albums.locator('.android-gallery-title').allTextContents();
         const releaseName = (id: number) => {
             const album = ['Glass Harbor', 'Slow Tramways', 'Sunrise Over the Western Ridge', 'Low Tide', 'The Amber Room', 'Open Circuit', 'Shoreline', 'On Paper', 'Past Midnight', 'New Ground'][id % 10];
             return `${album} · ${id + 1}`;
         };
         if (device === 'phone') {
-            await expect(albums).toHaveCount(15);
+            await expect(feedCount).toHaveText('15');
+            expect(await albums.count()).toBeGreaterThan(0);
+            expect(await albums.count()).toBeLessThanOrEqual(15);
             expect(reads.latest).toBe(1);
             expect(reads.updates).toEqual([]);
             // 触底（加载更多按钮进入视口）才触发真实更早页请求；不触发最新查新。
             await feed.getByTestId('android-load-more-btn').scrollIntoViewIfNeeded();
         }
         await expect.poll(() => reads.updates.length).toBeGreaterThan(0);
-        await expect(albums).toHaveCount(27);
+        await expect(feedCount).toHaveText('27');
         // 追加后页脚被新卡片推离视口，再次滑到底部才请求下一页，直到真实到底干净停止。
         await root.evaluate(container => {
             const section = container.querySelector<HTMLElement>('[data-section-id="rec:bandcamp:bandcamp-music-feed"]')!;
             container.scrollTop += section.getBoundingClientRect().bottom - container.getBoundingClientRect().bottom;
         });
         await expect(feed.getByRole('status')).toContainText('End of Music Feed');
-        await expect(albums).toHaveCount(27);
-        const initialAlbumNames = Array.from({ length: 27 }, (_, id) => releaseName(id));
-        expect(await albumNames()).toEqual(initialAlbumNames);
+        await expect(feedCount).toHaveText('27');
+        expect(await albums.count()).toBeGreaterThan(0);
+        expect(await albums.count()).toBeLessThanOrEqual(27);
+        await root.evaluate(element => { element.scrollTop = 0; });
+        await expect.poll(visibleAlbumNames).toContain(releaseName(0));
         expect(reads).toEqual({ latest: 1, updates: ['985', '960'], discover: 1 });
         await expect(albums.nth(1).locator('.android-gallery-count')).toHaveText('1 track');
         await expect(albums.first().getByTestId('android-card-source-badge')).toHaveText('Album');
@@ -937,7 +1016,9 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
         await pin('discover', -44);
         await musicPreview(page, `${device}-discover`);
         await root.evaluate(element => { element.scrollTop = element.scrollHeight; });
-        await expect(discover.getByTestId('android-collection-card')).toHaveCount(48);
+        await expect(discoverCount).toHaveText('48');
+        await expect.poll(() => discoverCards.count()).toBeGreaterThan(0);
+        expect(await discoverCards.count()).toBeLessThanOrEqual(48);
         expect(reads).toEqual({ latest: 1, updates: ['985', '960'], discover: 2 });
         await musicPreview(page, `${device}-older-page`);
         await discoverToggle.click();
@@ -961,15 +1042,15 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
         await page.getByTestId('android-tab-playlists').first().click();
         await page.getByTestId('android-tab-recommended').first().click();
         await ensureAccordionExpanded(page, 'bandcamp');
-        await expect(albums).toHaveCount(27);
+        await expect(feedCount).toHaveText('27');
         expect(reads.latest).toBe(1);
         expect(reads.updates).toEqual(['985', '960']);
         if (device === 'tablet') return;
 
-        const beforeNoChange = await albumNames();
+        const beforeNoChange = await visibleAlbumNames();
         await refresh.click();
         await expect(feed.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
-        expect(await albumNames()).toEqual(beforeNoChange);
+        expect(await visibleAlbumNames()).toEqual(beforeNoChange);
         expect(reads.latest).toBe(2);
         expect(reads.updates).toEqual(['985', '960']);
 
@@ -977,41 +1058,45 @@ for (const device of ['phone', 'tablet', 'guest'] as const) {
         await page.getByTestId('android-header-refresh-btn').click();
         await expect.poll(() => reads.latest).toBe(3);
         await expect(feed.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
-        expect(await albumNames()).toEqual(beforeNoChange);
+        expect(await visibleAlbumNames()).toEqual(beforeNoChange);
         expect(reads.updates).toEqual(['985', '960']);
 
         feedState.latestIds = [30, 27, ...feedState.latestIds];
         await refresh.click();
-        await expect(albums).toHaveCount(29);
-        expect(await albumNames()).toEqual([releaseName(30), releaseName(27), ...beforeNoChange]);
+        await expect(feedCount).toHaveText('29');
+        const afterPrepend = await visibleAlbumNames();
+        expect(afterPrepend[0]).toBe(releaseName(30));
+        expect(afterPrepend[1]).toBe(releaseName(27));
         expect(reads.latest).toBe(4);
         expect(reads.updates).toEqual(['985', '960']);
         await musicPreview(page, 'phone-latest-prepended');
 
         feedState.failNextRefresh = true;
-        const beforeFailure = await albumNames();
+        const beforeFailure = await visibleAlbumNames();
         await refresh.click();
         await expect(feed.getByRole('alert')).toBeVisible();
-        expect(await albumNames()).toEqual(beforeFailure);
+        expect(await visibleAlbumNames()).toEqual(beforeFailure);
         await musicPreview(page, 'phone-retry');
         await feed.getByRole('alert').getByRole('button').click();
         await expect(feed.getByRole('alert')).toHaveCount(0);
-        expect(await albumNames()).toEqual(beforeFailure);
+        expect(await visibleAlbumNames()).toEqual(beforeFailure);
         expect(reads.latest).toBe(6);
 
         await feed.getByTestId('android-bandcamp-queue-btn').click();
-        await page.getByTestId('android-queue-btn').click({ timeout: 20_000 });
+        await page.getByTestId('android-player-overlay').waitFor({ state: 'visible', timeout: 20_000 });
+        await wakePlayerHudAndClick(page, page.getByTestId('android-queue-btn'), 20_000);
         await expect(page.getByRole('heading', { name: /Queue \(29\)/ })).toBeVisible();
         await expect(page.getByRole('button').filter({ hasText: 'Prelude 31' }).first()).toBeVisible();
         await musicPreview(page, 'phone-queue');
         await page.locator('div.fixed.inset-0.z-30').last().click({ position: { x: 5, y: 5 } });
-        await page.getByTestId('android-player-back').first().click();
+        await wakePlayerHudAndClick(page, page.locator('[data-testid="android-player-back"]:visible').first(), 15_000);
+        await page.getByTestId('android-player-overlay').waitFor({ state: 'hidden', timeout: 15_000 });
         await ensureAccordionExpanded(page, 'bandcamp');
-        await expect(albums).toHaveCount(29);
+        await expect(feedCount).toHaveText('29');
         await expect(page.locator('.android-mini-title')).toHaveText('Prelude 31');
         await refresh.click();
         await expect(feed.getByTestId('android-feed-refresh-notice')).toContainText('up to date');
-        expect(await albumNames()).toEqual(beforeFailure);
+        expect(await visibleAlbumNames()).toEqual(beforeFailure);
         await expect(page.locator('.android-mini-title')).toHaveText('Prelude 31');
         expect(reads.latest).toBe(7);
     });

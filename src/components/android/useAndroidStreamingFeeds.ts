@@ -933,7 +933,7 @@ export const useAndroidStreamingFeeds = ({
         return activeBlocks.some(block => block.isLoading);
     }, [activeSubTab, albumSections, playlistSections, recommendedSections]);
 
-    return {
+    return useMemo(() => ({
         selectedProviders,
         supportsPlaylists,
         playlistSections,
@@ -945,5 +945,17 @@ export const useAndroidStreamingFeeds = ({
         refreshProvider,
         loadMoreProviderAlbums,
         loadMoreExploreSection,
-    };
+    }), [
+        albumSections,
+        isLoadingAny,
+        loadMoreExploreSection,
+        loadMoreProviderAlbums,
+        playlistSections,
+        recommendedSections,
+        refresh,
+        refreshFromStart,
+        refreshProvider,
+        selectedProviders,
+        supportsPlaylists,
+    ]);
 };

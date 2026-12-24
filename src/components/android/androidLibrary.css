@@ -420,7 +420,7 @@
     margin-right: 5px;
 }
 
-.android-touch-home .android-catalog > .android-scroll > .android-library-intro {
+.android-touch-home .android-catalog > .android-scroll .android-library-intro {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -431,7 +431,7 @@
     border-bottom: 1px solid var(--android-rule);
 }
 
-.android-touch-home .android-catalog > .android-scroll > .android-library-intro > p {
+.android-touch-home .android-catalog > .android-scroll .android-library-intro > p {
     flex: 1 1 280px;
     color: var(--library-label);
     font-size: 14px;

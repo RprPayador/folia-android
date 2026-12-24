@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import FloatingPlayerControls from '../../FloatingPlayerControls';
 import SearchWorkspace from '../search/SearchWorkspace';
-import DevDebugOverlay from '../../DevDebugOverlay';
+import DevDebugOverlayHost from './DevDebugOverlayHost';
 import MemoryMonitorWindow from '../../debug/MemoryMonitorWindow';
 import NowPlayingToast from './NowPlayingToast';
 import HifiSignalPathPanel from '../../hifi/HifiSignalPathPanel';
@@ -57,7 +57,7 @@ const AppOverlays: React.FC<AppOverlaysProps> = ({ model }) => {
         <>
             {searchOverlay && <SearchWorkspace {...searchOverlay} />}
 
-            {debugOverlay && <DevDebugOverlay {...debugOverlay} />}
+            {debugOverlay && <DevDebugOverlayHost {...debugOverlay} />}
 
             {memoryMonitor && <MemoryMonitorWindow {...memoryMonitor} />}
 

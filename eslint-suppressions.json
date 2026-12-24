@@ -2127,7 +2127,7 @@
       "count": 1
     },
     "react-hooks/exhaustive-deps": {
-      "count": 22
+      "count": 21
     }
   },
   "src/bootstrap.tsx": {
@@ -2412,7 +2412,7 @@
   },
   "src/components/app/lattice/Lattice.tsx": {
     "@stylistic/indent": {
-      "count": 60
+      "count": 17
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -2544,13 +2544,13 @@
       "count": 1
     },
     "@typescript-eslint/no-explicit-any": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/no-misused-promises": {
       "count": 1
     },
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 4
+      "count": 3
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1

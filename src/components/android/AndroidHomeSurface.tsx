@@ -278,12 +278,14 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         ?? '';
     const cookieTargetProviderId: OnlineProviderId = cookieDialogProviderId ?? primaryProviderId;
 
+    const refreshStreamingFeeds = streamingFeeds.refresh;
+
     // Refresh feeds & show confirmation toast after the root Android bridge refreshes account state.
     useEffect(() => {
         const onNativeSourceAuthRefreshed = (event: Event) => {
             const detail = (event as CustomEvent<AndroidSourceAuthChangedEvent>).detail;
             if (!detail?.authenticated || !detail.sourceId) return;
-            streamingFeeds.refresh();
+            refreshStreamingFeeds();
             setStatusMessage({
                 type: 'success',
                 text: t('android.streaming.webLoginSucceeded', {
@@ -293,7 +295,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         };
         window.addEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
         return () => window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
-    }, [streamingFeeds, t]);
+    }, [refreshStreamingFeeds, t]);
 
     const handleTriggerWebLogin = useCallback(async (targetProviderId: OnlineProviderId, initialUrl?: string) => {
         if (webLoginBusyProvider) return;

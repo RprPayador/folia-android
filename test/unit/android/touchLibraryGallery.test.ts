@@ -225,11 +225,11 @@ describe('touch library theme layer', () => {
         const source = readSource('AndroidStreamingSectionList.tsx');
         expect(source).not.toContain('android-accordion-top-dock');
         expect(source).not.toContain('android-accordion-bottom-dock');
-        expect(source).toContain('className="android-scroll flex-1 overflow-y-auto pt-1"');
+        expect(source).toContain('className="android-scroll flex-1 overflow-y-auto"');
+        expect(source).toContain('data-layout-mode="accordion"');
         expect(source).toContain('data-testid="android-accordion-body"');
-        expect(source).toContain("musicSections ? 'android-music-sections' : 'pt-2 pb-3'");
+        expect(source).toContain('className="android-music-section"');
         expect(css).toContain('top: var(--android-provider-height, 44px)');
-        expect(source).toContain('className="space-y-5"');
     });
 
     it('falls back settingsTokens to rgba values when CSS.supports rejects color-mix()', () => {

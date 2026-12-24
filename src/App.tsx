@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft } from 'lucide-react';
 import { loadCachedOrFetchCover } from './services/coverCache';
-import SceneHost from './components/scenes/engine/SceneHost';
+import VisualizerHost from './components/visualizer/VisualizerHost';
 import CommandPalette from './components/command-palette/CommandPalette';
 import AddToPlaylistHost from './components/app/AddToPlaylistHost';
 import ScratchpadHost from './components/app/scratchpad/ScratchpadHost';
@@ -44,7 +44,6 @@ import { createPanelNavigation } from './components/app/navigation/createPanelNa
 import { usePlayingSongLocatorStore } from './stores/usePlayingSongLocatorStore';
 import { createOnlineGridViewCollection, type GridViewCollectionDescriptor } from './components/app/home/gridViewCollectionAdapters';
 import { buildAppStyle } from './components/app/presentation/buildAppStyle';
-import { buildDebugSnapshot } from './components/app/presentation/buildDebugSnapshot';
 import { buildHomeSurfacePresentation } from './components/app/presentation/buildHomeSurfacePresentation';
 import { shouldMountPlayerVisualizer } from './components/app/presentation/playerVisualizerMount';
 import { resolveWallHandoffPresentation } from './components/app/presentation/wallHandoffPresentation';
@@ -202,7 +201,6 @@ import { countRender } from './dev/renderCount';
 import { resolveSongLiked } from './utils/resolveSongLiked';
 import StageSessionEmptyState from './components/app/stage/StageSessionEmptyState';
 import { useStagePlayerSearchBridge } from './components/app/stage/useStagePlayerSearchBridge';
-import { useVisualizerRendererModel } from './components/visualizer/useVisualizerRendererModel';
 import { useVisualizerTunings } from './components/visualizer/useVisualizerTunings';
 import { usePlaybackRuntimeRefs } from './components/app/playback/usePlaybackRuntimeRefs';
 import { useElectronWindowChrome } from './hooks/useElectronWindowChrome';
@@ -245,7 +243,6 @@ export default function App() {
         cachedCoverUrl, setCachedCoverUrl,
         duration, setDuration,
         playerState, setPlayerState,
-        currentLineIndex,
         playQueue, setPlayQueue,
         activePlaybackContext,
         isFmMode,
@@ -258,7 +255,6 @@ export default function App() {
         cachedCoverUrl: state.cachedCoverUrl, setCachedCoverUrl: state.setCachedCoverUrl,
         duration: state.duration, setDuration: state.setDuration,
         playerState: state.playerState, setPlayerState: state.setPlayerState,
-        currentLineIndex: state.currentLineIndex, setCurrentLineIndex: state.setCurrentLineIndex,
         playQueue: state.playQueue, setPlayQueue: state.setPlayQueue,
         activePlaybackContext: state.activePlaybackContext, setActivePlaybackContext: state.setActivePlaybackContext,
         isFmMode: state.isFmMode,
@@ -283,7 +279,6 @@ export default function App() {
         isClickThroughToggleHotspotActive, setIsClickThroughToggleHotspotActive,
         setIsPlayerPanelGuideHotspotActive,
         isPlayerChromeHidden, setIsPlayerChromeHidden,
-        isDevDebugOverlayVisible,
     } = useAppChromeStore(useShallow(state => ({
         isTitlebarRevealed: state.isTitlebarRevealed,
         showTransparentWindowBorder: state.showTransparentWindowBorder,
@@ -293,7 +288,6 @@ export default function App() {
         setIsPlayerPanelGuideHotspotActive: state.setIsPlayerPanelGuideHotspotActive,
         isPlayerChromeHidden: state.isPlayerChromeHidden,
         setIsPlayerChromeHidden: state.setIsPlayerChromeHidden,
-        isDevDebugOverlayVisible: state.isDevDebugOverlayVisible,
     })));
     const isDev = import.meta.env.DEV;
     const isElectronWindow = Boolean((window as typeof window & { electron?: unknown; }).electron);
@@ -2019,43 +2013,27 @@ export default function App() {
         return BASE_DUAL_THEME;
     }, [bgMode, customTheme, aiTheme]);
 
-    // Built while the overlay is open even outside dev, because the packaged desktop build has no
-    // console of its own and this overlay is the only way to read one. Still gated rather than
-    // unconditional: nothing here is worth computing on every render of a session nobody is
-    // debugging.
-    const devDebugSnapshot = useMemo(() => (
-        isDev || isDevDebugOverlayVisible
-            ? buildDebugSnapshot({
-                shortcutLabel: DEV_DEBUG_SHORTCUT_LABEL,
-                currentSong,
-                currentView,
-                playerState,
-                visualizerMode,
-                lyrics: lyrics,
-                currentLineIndex,
-                currentTimeValue: currentTime.get(),
-                audioSrc,
-                coverUrl,
-                nowPlayingDebug: nowPlayingDebugSnapshot,
-                themeMode: bgMode,
-                activeDualTheme,
-            })
-            : null
-    ), [
-        audioSrc,
-        coverUrl,
-        currentLineIndex,
+    // Built inside DevDebugOverlayHost only while the overlay is open so App never subscribes
+    // to currentLineIndex or builds snapshots while nobody is debugging.
+    const devDebugOverlayDeps = useMemo(() => ({
+        shortcutLabel: DEV_DEBUG_SHORTCUT_LABEL,
         currentSong,
-        currentTime,
-        currentView,
-        isDev,
-        isDevDebugOverlayVisible,
-        nowPlayingDebugSnapshot,
         playerState,
         lyrics,
-        visualizerMode,
-        bgMode,
+        audioSrc,
+        coverUrl,
+        nowPlayingDebug: nowPlayingDebugSnapshot,
+        themeMode: bgMode,
         activeDualTheme,
+    }), [
+        activeDualTheme,
+        audioSrc,
+        bgMode,
+        coverUrl,
+        currentSong,
+        lyrics,
+        nowPlayingDebugSnapshot,
+        playerState,
     ]);
     const themeParkSeedTheme = useMemo(() => getThemeParkSeedTheme(), [getThemeParkSeedTheme]);
     useSongThemeAutoGeneration({
@@ -2291,17 +2269,9 @@ export default function App() {
         refreshQueuePrefetch: (song, previous, next) => refreshPrefetchAfterQueueEdit(song, previous, next, audioQuality),
     });
 
-    const visualizerRendererModel = useVisualizerRendererModel({
-        theme: visualizerTheme,
-        subtitleTheme: visualizerSubtitleTheme,
-        seed: visualizerGeometrySeed,
-        isObsBrowserSourceRendering,
-        shouldPauseVisualizerBackground,
-        hideTranslationSubtitle: shouldHidePlayerTranslationSubtitle,
-        isPlayerPageTransparent,
-        onLyricLineSeek: handleMonetLyricLineSeek,
-        onBack: navigateBackFromPlayer,
-    });
+    const handleOpenLattice = useCallback(() => navigateToLattice(), [navigateToLattice]);
+    const handleOpenThemePark = useCallback(() => openSettings('options', 'themePark'), []);
+    const handleOpenAiSettings = useCallback(() => openSettings('options', 'ai', null, 'electronSettings'), []);
 
     const handlePlayerPanelAlbumSelect = useCallback(async (song: SongResult, album: Album) => {
         try {
@@ -2486,7 +2456,7 @@ export default function App() {
         handleSearchResultCollectionOpen,
         resolveSearchResultDisplay,
         hasLocalSongs: localSongs.length > 0,
-        devDebugSnapshot,
+        devDebugOverlayDeps,
         effectiveLoopMode,
         canToggleCurrentPlayback,
         isNowPlayingControlDisabled,
@@ -3012,8 +2982,9 @@ export default function App() {
                                     fmDislike: () => { void handleFmTrash(); },
                                     isStageActive: isNowPlayingStageActive, disabled: isNowPlayingControlDisabled }}
                                 lyrics={commandPaletteContext.shared.lyrics}
-                                lyricSource={visualizerRendererModel}
-                                lyricKeywordColoringEnabled={visualizerRendererModel.visualizerTunings.monet.keywordColoringEnabled}
+                                lyricTheme={visualizerTheme}
+                                lyricSubtitleTheme={visualizerSubtitleTheme}
+                                hideTranslationSubtitle={shouldHidePlayerTranslationSubtitle}
                                 currentSong={displaySong}
                                 playerState={displayPlayerState}
                                 currentTime={currentTime}
@@ -3067,7 +3038,21 @@ export default function App() {
                     <h1 className="sr-only">{t('a11y.playerViewHeading', { defaultValue: 'Now Playing' })}</h1>
                 )}
                 <PlayerBottomBarLayoutContext.Provider value={currentView === 'player'}>
-                    {shouldMountVisualizer && <SceneHost {...visualizerRendererModel} songThemePair={songThemePair} animateStyleSwitch />}
+                    {shouldMountVisualizer && (
+                        <VisualizerHost
+                            theme={visualizerTheme}
+                            subtitleTheme={visualizerSubtitleTheme}
+                            seed={visualizerGeometrySeed}
+                            isObsBrowserSourceRendering={isObsBrowserSourceRendering}
+                            shouldPauseVisualizerBackground={shouldPauseVisualizerBackground}
+                            hideTranslationSubtitle={shouldHidePlayerTranslationSubtitle}
+                            isPlayerPageTransparent={isPlayerPageTransparent}
+                            onLyricLineSeek={handleMonetLyricLineSeek}
+                            onBack={navigateBackFromPlayer}
+                            songThemePair={songThemePair}
+                            animateStyleSwitch
+                        />
+                    )}
                 </PlayerBottomBarLayoutContext.Provider>
             </div>
 
@@ -3140,7 +3125,7 @@ export default function App() {
                         onVisualizerModeChange={playerPanelModel.panelProps.playback.onVisualizerModeChange}
                         onAudioQualityChange={playerPanelModel.panelProps.account.onAudioQualityChange}
                         onPlaySong={playerPanelModel.panelProps.queue.onPlaySong}
-                        onOpenLattice={() => navigateToLattice()}
+                        onOpenLattice={handleOpenLattice}
                         onOpenSettings={playerPanelModel.panelProps.playback.onOpenSettings}
                         bgMode={bgMode}
                         hasAiTheme={Boolean(aiTheme)}
@@ -3148,8 +3133,8 @@ export default function App() {
                         isGeneratingTheme={isGeneratingTheme}
                         onSelectThemeMode={handleBgModeChange}
                         onGenerateTheme={generateCurrentSongTheme}
-                        onOpenThemePark={() => openSettings('options', 'themePark')}
-                        onOpenAiSettings={() => openSettings('options', 'ai', null, 'electronSettings')}
+                        onOpenThemePark={handleOpenThemePark}
+                        onOpenAiSettings={handleOpenAiSettings}
                     />
                 </Suspense>
             )}

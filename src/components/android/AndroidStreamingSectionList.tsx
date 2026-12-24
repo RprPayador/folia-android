@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { List, type RowComponentProps } from 'react-window';
 import {
     ArrowLeft,
     ChevronDown,
@@ -25,12 +26,24 @@ import type { AndroidStreamingMultiSourceLayout } from './androidUiStore';
 import { playBandcampFeedQueue } from './bandcampFeedQueue';
 import { currentMusicFeedOwner, DISCOVER_SECTION, loadMoreMusicFeed, MUSIC_FEED_SECTION, refreshMusicFeed, retryMusicFeed } from './useBandcampMusicFeed';
 import type { StreamingCardItem, StreamingSectionBlock, StreamingSongItem } from './useAndroidStreamingFeeds';
+import {
+    chunkItemsIntoRows,
+    computeGalleryGridGutter,
+    computeGalleryGridRowHeight,
+    computeStreamingBottomPaddingPx,
+    useElementContentWidth,
+    useMeasuredGalleryRowStride,
+    useWindowedRange,
+} from './androidVirtualLayout';
 
 // Multi-source Streaming section renderer supporting Scheme 1 (unified-scroll accordion), Scheme 3 (horizontal preview rows + full-grid drill-down), and auto-pagination.
 // 画法与 Bravais 海报视图同源：颜色全取自 .android-touch-home 的主题变量，卡片是画廊卡片（AndroidGalleryCard），
 // 手风琴平台栏 / 横滑预览的标题区只有发丝线与排版，没有圆角盒子。
 
 const CAROUSEL_PREVIEW_LIMIT = 24;
+const TRACK_ROW_HEIGHT_PX = 66;
+const PAGINATION_LOOKAHEAD_ROWS = 4;
+const DISC_FALLBACK_ICON = <Disc3 size={34} />;
 
 const resolveTypeBadgeLabel = (
     groupTag: StreamingCardItem['groupTag'],
@@ -227,7 +240,7 @@ interface StreamingCardProps {
     className?: string;
 }
 
-const AndroidStreamingCard = React.memo(function AndroidStreamingCard({
+export const AndroidStreamingCard = React.memo(function AndroidStreamingCard({
     item,
     isSelected,
     showSourceBadge,
@@ -244,6 +257,9 @@ const AndroidStreamingCard = React.memo(function AndroidStreamingCard({
     const secondaryLine = subtitle && subtitle !== artistLine ? subtitle : artistLine;
     // 眉题：来源在前、类型在后（都是短词）；同一分区里来源已经写在标题上时，眉题只留类型。
     const eyebrowLabel = [showSourceBadge ? providerLabel : '', typeLabel ?? ''].filter(Boolean).join(' · ');
+    const handleSelect = useCallback(() => {
+        onSelect(collection);
+    }, [collection, onSelect]);
 
     return (
         <AndroidGalleryCard
@@ -256,9 +272,10 @@ const AndroidStreamingCard = React.memo(function AndroidStreamingCard({
             {...(tracksCountLabel ? { countLabel: tracksCountLabel } : {})}
             {...(secondaryLine ? { subtitle: secondaryLine } : {})}
             isSelected={isSelected}
-            fallbackIcon={<Disc3 size={34} />}
-            dataAttributes={{ 'data-source-id': item.providerId, 'data-collection-group': groupTag ?? 'album' }}
-            onSelect={() => onSelect(collection)}
+            fallbackIcon={DISC_FALLBACK_ICON}
+            dataSourceId={item.providerId}
+            dataCollectionGroup={groupTag ?? 'album'}
+            onSelect={handleSelect}
         />
     );
 });
@@ -342,11 +359,11 @@ interface FeedTrackRowProps {
     item: StreamingSongItem;
     index: number;
     isActive: boolean;
-    onPlay: () => void;
+    onPlay: (song: SongResult) => void;
 }
 
 /** One song of a feed section: thumbnail, title, artist/subtitle, duration, and the playing highlight. */
-const FeedTrackRow = React.memo(function FeedTrackRow({
+export const FeedTrackRow = React.memo(function FeedTrackRow({
     item,
     index,
     isActive,
@@ -363,11 +380,14 @@ const FeedTrackRow = React.memo(function FeedTrackRow({
         ? (subtitle === artistLabel || subtitle.includes(artistLabel) ? subtitle : `${artistLabel} · ${subtitle}`)
         : artistLabel;
     const durationLabel = formatFeedDuration(song.durationMs);
+    const handleClick = useCallback(() => {
+        onPlay(song);
+    }, [onPlay, song]);
 
     return (
         <button
             type="button"
-            onClick={onPlay}
+            onClick={handleClick}
             data-testid="android-feed-track-row"
             data-song-id={String(song.id)}
             aria-current={isActive ? 'true' : undefined}
@@ -396,10 +416,11 @@ interface FeedSongListProps {
     onPlaySong?: (song: SongResult, queue?: SongResult[]) => void;
     scrollRootRef: React.RefObject<HTMLDivElement | null>;
     onLoadMoreSection: (section: StreamingSectionBlock) => void;
+    layoutSignal: string;
 }
 
 /**
- * Renders a feed section's songs as a compact track list. Tapping song i starts the whole loaded feed
+ * Renders a feed section's songs as a windowed compact track list. Tapping song i starts the whole loaded feed
  * as a queue at that song; the pagination footer keeps loading further pages through the section cursor.
  */
 const FeedSongList: React.FC<FeedSongListProps> = ({
@@ -408,23 +429,58 @@ const FeedSongList: React.FC<FeedSongListProps> = ({
     onPlaySong,
     scrollRootRef,
     onLoadMoreSection,
+    layoutSignal,
 }) => {
-    const songs = section.songs ?? [];
+    const songs = useMemo(() => section.songs ?? [], [section.songs]);
+    const listRef = useRef<HTMLDivElement | null>(null);
     const queue = useMemo<SongResult[]>(() => songs.map(item => item.song), [songs]);
+    const queueRef = useRef<SongResult[]>(queue);
+    queueRef.current = queue;
+    const handlePlay = useCallback((song: SongResult) => {
+        onPlaySong?.(song, queueRef.current);
+    }, [onPlaySong]);
     const currentKey = currentTrack ? getPlaybackSongKey(currentTrack) : null;
+    const { startRow, endRow } = useWindowedRange(
+        listRef,
+        scrollRootRef,
+        songs.length,
+        TRACK_ROW_HEIGHT_PX,
+        layoutSignal,
+    );
+    const totalHeight = songs.length * TRACK_ROW_HEIGHT_PX;
+    const visibleSongs: React.ReactNode[] = [];
+    for (let index = startRow; index <= endRow && index < songs.length; index += 1) {
+        const item = songs[index];
+        visibleSongs.push(
+            <div
+                key={`${item.song.id}:${index}`}
+                style={{
+                    position: 'absolute',
+                    top: index * TRACK_ROW_HEIGHT_PX,
+                    left: 0,
+                    right: 0,
+                    height: TRACK_ROW_HEIGHT_PX,
+                }}
+            >
+                <FeedTrackRow
+                    item={item}
+                    index={index}
+                    isActive={currentKey !== null && getPlaybackSongKey(item.song) === currentKey}
+                    onPlay={handlePlay}
+                />
+            </div>,
+        );
+    }
 
     return (
         <>
-            <div data-testid={`android-feed-track-list-${section.id}`} className="android-feed-track-list">
-                {songs.map((item, index) => (
-                    <FeedTrackRow
-                        key={`${item.song.id}:${index}`}
-                        item={item}
-                        index={index}
-                        isActive={currentKey !== null && getPlaybackSongKey(item.song) === currentKey}
-                        onPlay={() => onPlaySong?.(item.song, queue)}
-                    />
-                ))}
+            <div
+                ref={listRef}
+                data-testid={`android-feed-track-list-${section.id}`}
+                className="android-feed-track-list"
+                style={{ position: 'relative', height: totalHeight, width: '100%' }}
+            >
+                {visibleSongs}
             </div>
             <SectionPaginationFooter
                 section={section}
@@ -432,6 +488,98 @@ const FeedSongList: React.FC<FeedSongListProps> = ({
                 onLoadMoreSection={onLoadMoreSection}
             />
         </>
+    );
+};
+
+interface WindowedSectionGridProps {
+    items: readonly StreamingCardItem[];
+    gridColumns: number;
+    fallbackWidth: number;
+    showSourceBadge: boolean;
+    selectedCollection: ProviderCollection | null;
+    onSelectCollection: (collection: ProviderCollection) => void;
+    scrollRootRef: React.RefObject<HTMLDivElement | null>;
+    layoutSignal: string;
+}
+
+/** Virtualized multi-column card grid inside an ancestor scroll container (preserves native sticky headers). */
+const WindowedSectionGrid: React.FC<WindowedSectionGridProps> = ({
+    items,
+    gridColumns,
+    fallbackWidth,
+    showSourceBadge,
+    selectedCollection,
+    onSelectCollection,
+    scrollRootRef,
+    layoutSignal,
+}) => {
+    const gridRef = useRef<HTMLDivElement | null>(null);
+    const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
+    const setGridNode = useCallback((node: HTMLDivElement | null) => {
+        gridRef.current = node;
+        setGridEl(node);
+    }, []);
+    const rows = useMemo(() => chunkItemsIntoRows(items, gridColumns), [gridColumns, items]);
+    const measuredGridWidth = useElementContentWidth(gridEl, fallbackWidth);
+    const [visibleRangeKey, setVisibleRangeKey] = useState('0:-1');
+    const { rowStride: rowHeight, rowGap } = useMeasuredGalleryRowStride(
+        gridEl,
+        measuredGridWidth,
+        gridColumns,
+        `${layoutSignal}:${visibleRangeKey}`,
+    );
+    const { startRow, endRow } = useWindowedRange(
+        gridRef,
+        scrollRootRef,
+        rows.length,
+        rowHeight,
+        layoutSignal,
+    );
+    const nextRangeKey = `${startRow}:${endRow}`;
+    useLayoutEffect(() => {
+        setVisibleRangeKey(prev => (prev === nextRangeKey ? prev : nextRangeKey));
+    }, [nextRangeKey]);
+
+    const totalHeight = rows.length > 0 ? Math.max(0, Math.ceil(rows.length * rowHeight - rowGap)) : 0;
+    const visibleRowNodes: React.ReactNode[] = [];
+    for (let rowIdx = startRow; rowIdx <= endRow && rowIdx < rows.length; rowIdx += 1) {
+        const rowItems = rows[rowIdx];
+        const startIndex = rowIdx * gridColumns;
+        visibleRowNodes.push(
+            <div
+                key={rowIdx}
+                className="android-gallery-grid"
+                style={{
+                    position: 'absolute',
+                    top: rowIdx * rowHeight,
+                    left: 0,
+                    right: 0,
+                    gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))`,
+                }}
+            >
+                {rowItems.map((item, colIdx) => {
+                    const isSelected = selectedCollection !== null
+                        && selectedCollection.id === item.collection.id
+                        && selectedCollection.type === item.collection.type
+                        && selectedCollection.providerId === item.providerId;
+                    return (
+                        <AndroidStreamingCard
+                            key={`${item.providerId}:${item.collection.type}:${item.collection.id}:${startIndex + colIdx}`}
+                            item={item}
+                            isSelected={isSelected}
+                            showSourceBadge={showSourceBadge}
+                            onSelect={onSelectCollection}
+                        />
+                    );
+                })}
+            </div>,
+        );
+    }
+
+    return (
+        <div ref={setGridNode} style={{ position: 'relative', height: totalHeight, width: '100%' }}>
+            {visibleRowNodes}
+        </div>
     );
 };
 
@@ -565,6 +713,372 @@ const GUTTER_STYLE: React.CSSProperties = {
     paddingRight: 'var(--android-gutter)',
 };
 
+const VirtualTrackRow = React.memo(function VirtualTrackRow({
+    sectionId,
+    item,
+    trackIndex,
+    isActive,
+    onPlaySectionSong,
+}: {
+    sectionId: string;
+    item: StreamingSongItem;
+    trackIndex: number;
+    isActive: boolean;
+    onPlaySectionSong: (sectionId: string, song: SongResult) => void;
+}) {
+    const handlePlay = useCallback((song: SongResult) => {
+        onPlaySectionSong(sectionId, song);
+    }, [onPlaySectionSong, sectionId]);
+
+    return (
+        <FeedTrackRow
+            item={item}
+            index={trackIndex}
+            isActive={isActive}
+            onPlay={handlePlay}
+        />
+    );
+});
+
+type StreamingVirtualRow =
+    | { kind: 'section-head'; section: StreamingSectionBlock; height: number }
+    | { kind: 'notice-signin'; section: StreamingSectionBlock; height: number }
+    | { kind: 'notice-loading'; section: StreamingSectionBlock; height: number }
+    | { kind: 'notice-error'; section: StreamingSectionBlock; height: number }
+    | { kind: 'notice-empty'; section: StreamingSectionBlock; height: number }
+    | { kind: 'status-refresh'; section: StreamingSectionBlock; height: number }
+    | { kind: 'status-end'; section: StreamingSectionBlock; height: number }
+    | { kind: 'track-row'; section: StreamingSectionBlock; item: StreamingSongItem; trackIndex: number; height: number }
+    | { kind: 'card-grid-row'; section: StreamingSectionBlock; items: readonly StreamingCardItem[]; startIndex: number; gridColumns: number; showSourceBadge: boolean; height: number }
+    | { kind: 'pagination-footer'; section: StreamingSectionBlock; height: number }
+    | { kind: 'spacer'; height: number };
+
+const buildSectionContentVirtualRows = (
+    section: StreamingSectionBlock,
+    columns: number,
+    gridInnerWidth: number,
+    showSourceBadge: boolean,
+    measuredCardRowHeight?: number,
+): StreamingVirtualRow[] => {
+    const rows: StreamingVirtualRow[] = [];
+    if (section.needsSignIn) {
+        rows.push({ kind: 'notice-signin', section, height: 184 });
+        return rows;
+    }
+    if (section.isLoading && section.items.length === 0) {
+        rows.push({ kind: 'notice-loading', section, height: 72 });
+        return rows;
+    }
+    const hasFailure = section.error;
+    if (hasFailure && section.items.length === 0) {
+        rows.push({ kind: 'notice-error', section, height: 72 });
+        return rows;
+    }
+    const songs = section.songs ?? [];
+    const hasSongs = songs.length > 0;
+    if (section.items.length === 0 && !hasSongs) {
+        rows.push({ kind: 'notice-empty', section, height: 72 });
+        return rows;
+    }
+    if (hasFailure) {
+        rows.push({ kind: 'notice-error', section, height: 72 });
+    }
+    if (section.refreshNotice && !hasFailure) {
+        rows.push({ kind: 'status-refresh', section, height: 34 });
+    }
+    if (section.reachedEnd && !hasFailure) {
+        rows.push({ kind: 'status-end', section, height: 34 });
+    }
+    if (hasSongs) {
+        for (let i = 0; i < songs.length; i += 1) {
+            rows.push({
+                kind: 'track-row',
+                section,
+                item: songs[i],
+                trackIndex: i,
+                height: TRACK_ROW_HEIGHT_PX,
+            });
+        }
+        if (section.hasMore || section.moreCursor || section.moreError) {
+            rows.push({ kind: 'pagination-footer', section, height: 64 });
+        }
+    }
+    if (section.items.length > 0) {
+        const gridColumns = isBandcampMusicFeedSection(section) ? Math.min(columns, 5) : columns;
+        const cardRowHeight = measuredCardRowHeight ?? computeGalleryGridRowHeight(gridInnerWidth, gridColumns);
+        const chunks = chunkItemsIntoRows(section.items, gridColumns);
+        for (let rowIdx = 0; rowIdx < chunks.length; rowIdx += 1) {
+            rows.push({
+                kind: 'card-grid-row',
+                section,
+                items: chunks[rowIdx],
+                startIndex: rowIdx * gridColumns,
+                gridColumns,
+                showSourceBadge,
+                height: cardRowHeight,
+            });
+        }
+        if (!hasSongs && (section.hasMore || section.moreCursor || section.moreError)) {
+            rows.push({ kind: 'pagination-footer', section, height: 64 });
+        }
+    }
+    return rows;
+};
+
+interface VirtualStreamingRowProps {
+    rows: readonly StreamingVirtualRow[];
+    currentTrackKey: string | null;
+    selectedCollection: ProviderCollection | null;
+    onPlaySectionSong: (sectionId: string, song: SongResult) => void;
+    onSelectCollection: (collection: ProviderCollection) => void;
+    onLoadMoreSection: (section: StreamingSectionBlock) => void;
+    renderSectionHead: (section: StreamingSectionBlock, options?: { viewAll?: boolean }) => React.ReactNode;
+    onTriggerWebLogin: (providerId: OnlineProviderId) => void;
+    onTriggerQrLogin: (providerId: OnlineProviderId, anchor?: HTMLElement | null) => void;
+    onTriggerCookieLogin: (providerId: OnlineProviderId) => void;
+    onRefresh: () => void;
+    onRefreshProvider?: (providerId: OnlineProviderId) => void;
+}
+
+function StreamingVirtualListRow({
+    index,
+    style,
+    rows,
+    currentTrackKey,
+    selectedCollection,
+    onPlaySectionSong,
+    onSelectCollection,
+    onLoadMoreSection,
+    renderSectionHead,
+    onTriggerWebLogin,
+    onTriggerQrLogin,
+    onTriggerCookieLogin,
+    onRefresh,
+    onRefreshProvider,
+}: RowComponentProps<VirtualStreamingRowProps>) {
+    const { t } = useTranslation();
+    if (index < 0 || index >= rows.length) return <div style={style} />;
+    const row = rows[index];
+
+    const rowStyle: React.CSSProperties = {
+        ...style,
+        ...GUTTER_STYLE,
+        boxSizing: 'border-box',
+    };
+
+    switch (row.kind) {
+        case 'spacer':
+            return <div style={style} aria-hidden="true" />;
+
+        case 'section-head':
+            return (
+                <div
+                    style={rowStyle}
+                    data-testid={`android-source-section-${row.section.providerId}`}
+                    data-section-id={row.section.id}
+                >
+                    {renderSectionHead(row.section)}
+                </div>
+            );
+
+        case 'notice-signin': {
+            const usesWebLogin = (() => {
+                try {
+                    return omni.confirmsLoginInBrowser(row.section.providerId);
+                } catch {
+                    return false;
+                }
+            })();
+            const hasCookieForm = Boolean(omni.getLoginForm(row.section.providerId));
+            return (
+                <div style={rowStyle} className="py-1.5">
+                    <div className="android-notice">
+                        <div className="android-notice-title">
+                            {t('android.streaming.sectionSignInTitle', { provider: row.section.providerLabel })}
+                        </div>
+                        <p className="android-body-text mt-1">
+                            {t('android.streaming.sectionSignInHint', { provider: row.section.providerLabel })}
+                        </p>
+                        <div className="android-notice-actions">
+                            {usesWebLogin ? (
+                                <button
+                                    type="button"
+                                    data-testid={`android-signin-web-${row.section.providerId}`}
+                                    onClick={() => onTriggerWebLogin(row.section.providerId)}
+                                    className="android-chrome-button is-primary"
+                                >
+                                    <Globe size={16} />
+                                    <span>{t('android.actions.webLogin')}</span>
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    data-testid="android-qr-login-btn"
+                                    onClick={event => onTriggerQrLogin(row.section.providerId, event.currentTarget)}
+                                    className="android-chrome-button is-primary"
+                                >
+                                    <QrCode size={16} />
+                                    <span>{t('android.actions.qrLogin')}</span>
+                                </button>
+                            )}
+                            {(hasCookieForm || !usesWebLogin) && (
+                                <button
+                                    type="button"
+                                    data-testid={`android-signin-cookie-${row.section.providerId}`}
+                                    onClick={() => onTriggerCookieLogin(row.section.providerId)}
+                                    className="android-chrome-button"
+                                >
+                                    <KeyRound size={16} />
+                                    <span>{t('android.actions.cookieLogin')}</span>
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        case 'notice-loading':
+            return (
+                <div style={rowStyle} className="py-1.5">
+                    <div className="android-notice android-body-text flex items-center gap-2.5">
+                        <Loader2 size={18} className="animate-spin" />
+                        <span>{t('android.meta.loadingTracks')}</span>
+                    </div>
+                </div>
+            );
+
+        case 'notice-error':
+            return (
+                <div style={rowStyle} className="py-1.5" data-section-id={row.section.id}>
+                    <div role="alert" className="android-notice android-body-text flex items-center justify-between gap-3">
+                        <span>{t('android.meta.loadFailed')}</span>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (isBandcampMusicFeedSection(row.section)) void retryMusicFeed();
+                                else if (onRefreshProvider && isMusicSubsection(row.section)) onRefreshProvider(row.section.providerId);
+                                else onRefresh();
+                            }}
+                            className="android-chrome-button"
+                        >
+                            <RefreshCw size={14} />
+                            <span>{t('android.actions.retry')}</span>
+                        </button>
+                    </div>
+                </div>
+            );
+
+        case 'notice-empty':
+            return (
+                <div style={rowStyle} className="py-1.5">
+                    <div className="android-notice android-body-text">
+                        {t('android.streaming.sectionEmpty', { provider: row.section.providerLabel })}
+                    </div>
+                </div>
+            );
+
+        case 'status-refresh':
+            return (
+                <div style={rowStyle} className="flex items-center" data-section-id={row.section.id}>
+                    <div role="status" data-testid="android-feed-refresh-notice" className="android-body-text">
+                        {t(`android.streaming.refresh${row.section.refreshNotice === 'new' ? 'New' : 'Unchanged'}`)}
+                    </div>
+                </div>
+            );
+
+        case 'status-end':
+            return (
+                <div style={rowStyle} className="flex items-center" data-section-id={row.section.id}>
+                    <div role="status" className="android-body-text">{t('android.streaming.batch.end')}</div>
+                </div>
+            );
+
+        case 'track-row': {
+            const isActive = currentTrackKey !== null && getPlaybackSongKey(row.item.song) === currentTrackKey;
+            return (
+                <div style={rowStyle} data-section-id={row.section.id}>
+                    <VirtualTrackRow
+                        sectionId={row.section.id}
+                        item={row.item}
+                        trackIndex={row.trackIndex}
+                        isActive={isActive}
+                        onPlaySectionSong={onPlaySectionSong}
+                    />
+                </div>
+            );
+        }
+
+        case 'card-grid-row':
+            return (
+                <div style={rowStyle} data-section-id={row.section.id}>
+                    <div
+                        className="android-gallery-grid"
+                        style={{ gridTemplateColumns: `repeat(${row.gridColumns}, minmax(0, 1fr))` }}
+                    >
+                        {row.items.map((item, colIdx) => {
+                            const isSelected = selectedCollection !== null
+                                && selectedCollection.id === item.collection.id
+                                && selectedCollection.type === item.collection.type
+                                && selectedCollection.providerId === item.providerId;
+                            return (
+                                <AndroidStreamingCard
+                                    key={`${item.providerId}:${item.collection.type}:${item.collection.id}:${row.startIndex + colIdx}`}
+                                    item={item}
+                                    isSelected={isSelected}
+                                    showSourceBadge={row.showSourceBadge}
+                                    onSelect={onSelectCollection}
+                                />
+                            );
+                        })}
+                    </div>
+                </div>
+            );
+
+        case 'pagination-footer': {
+            const hasMore = Boolean(row.section.hasMore || row.section.moreCursor) && !row.section.moreError;
+            if (!hasMore) {
+                return row.section.moreError ? (
+                    <div style={rowStyle} className="py-1.5" data-section-id={row.section.id}>
+                        <div role="alert" className="android-notice android-body-text flex items-center justify-between gap-3">
+                            <span>{t('android.meta.loadFailed')}</span>
+                            <button
+                                type="button"
+                                data-testid="android-feed-more-retry-btn"
+                                onClick={() => { void retryMusicFeed(); }}
+                                className="android-chrome-button"
+                            >
+                                <RefreshCw size={14} />
+                                <span>{t('android.actions.retry')}</span>
+                            </button>
+                        </div>
+                    </div>
+                ) : <div style={style} />;
+            }
+            const displayTotal = resolveSectionDisplayCount(row.section);
+            const loadedCount = row.section.items.length;
+            const buttonLabel = displayTotal > loadedCount
+                ? t('android.streaming.loadMoreProgress', { loaded: loadedCount, total: displayTotal })
+                : t('android.streaming.loadMore');
+            return (
+                <div style={rowStyle} className="flex flex-col items-center justify-center" data-section-id={row.section.id}>
+                    <button
+                        type="button"
+                        data-testid="android-load-more-btn"
+                        data-section-id={row.section.id}
+                        disabled={row.section.isLoadingMore}
+                        onClick={() => onLoadMoreSection(row.section)}
+                        className="android-chrome-button tabular-nums"
+                    >
+                        {row.section.isLoadingMore && <Loader2 size={15} className="animate-spin" />}
+                        <span>{buttonLabel}</span>
+                    </button>
+                </div>
+            );
+        }
+    }
+}
+
 export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListProps> = ({
     sections,
     columns,
@@ -591,9 +1105,37 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
     const pendingAnchor = useRef<HTMLElement | null>(null);
     const [queueLoadingProvider, setQueueLoadingProvider] = useState<OnlineProviderId | null>(null);
+    const [virtualContainerEl, setVirtualContainerEl] = useState<HTMLDivElement | null>(null);
     const accordionScrollRef = useRef<HTMLDivElement | null>(null);
+    const [accordionScrollEl, setAccordionScrollEl] = useState<HTMLDivElement | null>(null);
+    const setAccordionScrollNode = useCallback((node: HTMLDivElement | null) => {
+        accordionScrollRef.current = node;
+        setAccordionScrollEl(node);
+    }, []);
     const singleScrollRef = useRef<HTMLDivElement | null>(null);
-    const carouselExpandedScrollRef = useRef<HTMLDivElement | null>(null);
+    const containerWidth = useElementContentWidth(virtualContainerEl);
+    const accordionInnerWidth = useElementContentWidth(accordionScrollEl);
+    const gridInnerWidth = useMemo(() => {
+        const gutter = computeGalleryGridGutter();
+        return Math.max(120, Math.round(containerWidth - gutter * 2));
+    }, [containerWidth]);
+
+    const sectionQueuesRef = useRef<Map<string, SongResult[]>>(new Map());
+    useMemo(() => {
+        const map = new Map<string, SongResult[]>();
+        for (const section of sections) {
+            if (section.songs && section.songs.length > 0) {
+                map.set(section.id, section.songs.map(item => item.song));
+            }
+        }
+        sectionQueuesRef.current = map;
+    }, [sections]);
+
+    const handlePlaySectionSong = useCallback((sectionId: string, song: SongResult) => {
+        onPlaySong?.(song, sectionQueuesRef.current.get(sectionId));
+    }, [onPlaySong]);
+
+    const currentTrackKey = currentTrack ? getPlaybackSongKey(currentTrack) : null;
 
     const providerGroups = useMemo(
         () => groupStreamingSectionsByProvider(sections),
@@ -627,17 +1169,17 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         }
     }, [resolvedAccordionId]);
 
-    const alignSubsection = (subsection: HTMLElement | null) => {
+    const alignSubsection = useCallback((subsection: HTMLElement | null) => {
         const container = accordionScrollRef.current;
         if (!subsection || !container?.contains(subsection)) return;
         const offset = parseFloat(getComputedStyle(subsection).getPropertyValue('--android-provider-height')) || 0;
         container.scrollTop += subsection.getBoundingClientRect().top - container.getBoundingClientRect().top - offset;
-    };
+    }, []);
 
     useLayoutEffect(() => {
         alignSubsection(pendingAnchor.current);
         pendingAnchor.current = null;
-    }, [collapsed]);
+    }, [alignSubsection, collapsed]);
 
     const handleLoadMoreSection = useCallback((section: StreamingSectionBlock) => {
         if (section.isLoadingMore || section.isLoading) return;
@@ -678,7 +1220,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     }, [onPlaySong, queueLoadingProvider]);
 
     /** Feed-header actions: Bandcamp's "one song per album" queue and the section's own refresh button. */
-    const renderFeedActions = (section: StreamingSectionBlock) => {
+    const renderFeedActions = useCallback((section: StreamingSectionBlock) => {
         const queueBusy = queueLoadingProvider === section.providerId;
         const refreshing = Boolean(section.isRefreshing);
         const showQueue = isBandcampMusicFeedSection(section);
@@ -729,7 +1271,12 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 )}
             </>
         );
-    };
+    }, [alignSubsection, handlePlayBandcampQueue, onRefreshProvider, queueLoadingProvider, t]);
+
+    const accordionLayoutSignal = useMemo(
+        () => `${resolvedAccordionId ?? ''}:${collapsed.size}:${sections.map(s => `${s.id}:${s.items.length}:${s.songs?.length ?? 0}`).join(',')}`,
+        [collapsed.size, resolvedAccordionId, sections],
+    );
 
     const renderSectionStatusOrGrid = (
         section: StreamingSectionBlock,
@@ -847,30 +1394,21 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                         onPlaySong={onPlaySong}
                         scrollRootRef={scrollRootRef}
                         onLoadMoreSection={handleLoadMoreSection}
+                        layoutSignal={accordionLayoutSignal}
                     />
                 )}
                 {section.items.length > 0 && (
                     <>
-                        <div
-                            className="android-gallery-grid"
-                            style={{ gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))` }}
-                        >
-                            {section.items.map((item, idx) => {
-                                const isSelected = selectedCollection !== null
-                                    && selectedCollection.id === item.collection.id
-                                    && selectedCollection.type === item.collection.type
-                                    && selectedCollection.providerId === item.providerId;
-                                return (
-                                    <AndroidStreamingCard
-                                        key={`${item.providerId}:${item.collection.type}:${item.collection.id}:${idx}`}
-                                        item={item}
-                                        isSelected={isSelected}
-                                        showSourceBadge={showSourceBadges && scrollRootRef !== accordionScrollRef}
-                                        onSelect={onSelectCollection}
-                                    />
-                                );
-                            })}
-                        </div>
+                        <WindowedSectionGrid
+                            items={section.items}
+                            gridColumns={gridColumns}
+                            fallbackWidth={scrollRootRef === accordionScrollRef ? accordionInnerWidth : gridInnerWidth}
+                            showSourceBadge={showSourceBadges && scrollRootRef !== accordionScrollRef}
+                            selectedCollection={selectedCollection}
+                            onSelectCollection={onSelectCollection}
+                            scrollRootRef={scrollRootRef}
+                            layoutSignal={accordionLayoutSignal}
+                        />
                         {!hasSongs && (
                             <SectionPaginationFooter
                                 section={section}
@@ -884,7 +1422,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         );
     };
 
-    const renderOptionalFeedSignInButton = (section: StreamingSectionBlock) => {
+    const renderOptionalFeedSignInButton = useCallback((section: StreamingSectionBlock) => {
         if (section.signedIn || section.needsSignIn) return null;
         const usesWebLogin = (() => {
             try {
@@ -913,7 +1451,138 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 <span>{t('android.actions.signInRequired')}</span>
             </button>
         );
-    };
+    }, [onTriggerQrLogin, onTriggerWebLogin, t]);
+
+    /** 分区标题行：平台头像 + 标题 + 数量；右边是「全部 N ›」或登录入口。 */
+    const renderSectionHead = useCallback((section: StreamingSectionBlock, options: { viewAll?: boolean } = {}) => {
+        const displayCount = resolveSectionDisplayCount(section);
+        return (
+            <div className="android-section-head">
+                <div className="flex min-w-0 items-center gap-2.5">
+                    <StreamingProviderBadge
+                        providerId={section.providerId}
+                        providerMark={section.providerMark}
+                        avatarUrl={section.providerAvatarUrl}
+                    />
+                    <h2 className="android-section-title">
+                        {formatStreamingSectionHeading(section.providerLabel, section.title)}
+                    </h2>
+                    {!section.needsSignIn && displayCount > 0 && (
+                        <span data-testid="android-section-count" className="android-section-count">
+                            {displayCount}
+                        </span>
+                    )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                    {renderFeedActions(section)}
+                    {options.viewAll
+                        ? (displayCount > 0 || section.items.length > 0) && (
+                            <button
+                                type="button"
+                                data-testid="android-carousel-all-btn"
+                                data-section-id={section.id}
+                                onClick={() => onExpandedCarouselSectionChange(section.id)}
+                                className="android-view-all"
+                            >
+                                <span>{t('android.streaming.viewAllCount', { count: displayCount })}</span>
+                                <ChevronRight size={14} />
+                            </button>
+                        )
+                        : renderOptionalFeedSignInButton(section)}
+                </div>
+            </div>
+        );
+    }, [onExpandedCarouselSectionChange, renderFeedActions, renderOptionalFeedSignInButton, t]);
+
+    const scrollBottomPadding = computeStreamingBottomPadding({
+        hasMiniPlayer,
+        useLeftRail,
+    });
+    const scrollBottomPaddingPx = computeStreamingBottomPaddingPx({
+        hasMiniPlayer,
+        useLeftRail,
+    });
+
+    const isSingleMode = sections.length === 1 && !(layoutMode === 'accordion' && isMusicSubsection(sections[0]));
+    const isAccordionMode = !isSingleMode && layoutMode === 'accordion';
+    const activeVirtualSection = isSingleMode
+        ? sections[0]
+        : (!isAccordionMode ? expandedCarouselSection : null);
+    const activeVirtualGridColumns = activeVirtualSection && isBandcampMusicFeedSection(activeVirtualSection)
+        ? Math.min(columns, 5)
+        : columns;
+    const [virtualRenderedKey, setVirtualRenderedKey] = useState('0:0');
+    const { rowStride: measuredVirtualCardRowHeight } = useMeasuredGalleryRowStride(
+        virtualContainerEl,
+        gridInnerWidth,
+        activeVirtualGridColumns,
+        `${activeVirtualSection?.id ?? ''}:${activeVirtualSection?.items.length ?? 0}:${virtualRenderedKey}`,
+    );
+
+    const virtualRows = useMemo<StreamingVirtualRow[]>(() => {
+        if (sections.length === 0) return [];
+        const rows: StreamingVirtualRow[] = [];
+
+        if (isSingleMode) {
+            const onlySection = sections[0];
+            rows.push({ kind: 'section-head', section: onlySection, height: 52 });
+            rows.push(...buildSectionContentVirtualRows(
+                onlySection,
+                columns,
+                gridInnerWidth,
+                showSourceBadges,
+                measuredVirtualCardRowHeight,
+            ));
+            rows.push({ kind: 'spacer', height: scrollBottomPaddingPx });
+            return rows;
+        }
+
+        if (!isAccordionMode && expandedCarouselSection !== null) {
+            rows.push(...buildSectionContentVirtualRows(
+                expandedCarouselSection,
+                columns,
+                gridInnerWidth,
+                showSourceBadges,
+                measuredVirtualCardRowHeight,
+            ));
+            rows.push({ kind: 'spacer', height: scrollBottomPaddingPx });
+            return rows;
+        }
+
+        return rows;
+    }, [
+        columns,
+        expandedCarouselSection,
+        gridInnerWidth,
+        isAccordionMode,
+        isSingleMode,
+        measuredVirtualCardRowHeight,
+        scrollBottomPaddingPx,
+        sections,
+        showSourceBadges,
+    ]);
+
+    const getRowHeight = useCallback(
+        (index: number) => virtualRows[index]?.height ?? 64,
+        [virtualRows],
+    );
+
+    const handleRowsRendered = useCallback((visibleRows: { startIndex: number; stopIndex: number }) => {
+        const nextKey = `${visibleRows.startIndex}:${visibleRows.stopIndex}`;
+        setVirtualRenderedKey(prev => (prev === nextKey ? prev : nextKey));
+        const scanEnd = Math.min(virtualRows.length - 1, visibleRows.stopIndex + PAGINATION_LOOKAHEAD_ROWS);
+        const triggered = new Set<string>();
+        for (let i = Math.max(0, visibleRows.startIndex); i <= scanEnd; i += 1) {
+            const row = virtualRows[i];
+            if (row.kind !== 'pagination-footer') continue;
+            const section = row.section;
+            if (triggered.has(section.id)) continue;
+            if (section.isLoadingMore || section.isLoading || section.moreError) continue;
+            if (!section.hasMore && !section.moreCursor) continue;
+            triggered.add(section.id);
+            handleLoadMoreSection(section);
+        }
+    }, [handleLoadMoreSection, virtualRows]);
 
     const renderMusicSubsection = (section: StreamingSectionBlock) => {
         const open = !collapsed.has(section.id);
@@ -969,46 +1638,33 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         );
     };
 
-    /** 分区标题行：平台头像 + 标题 + 数量；右边是「全部 N ›」或登录入口。 */
-    const renderSectionHead = (section: StreamingSectionBlock, options: { viewAll?: boolean } = {}) => {
-        const displayCount = resolveSectionDisplayCount(section);
-        return (
-            <div className="android-section-head">
-                <div className="flex min-w-0 items-center gap-2.5">
-                    <StreamingProviderBadge
-                        providerId={section.providerId}
-                        providerMark={section.providerMark}
-                        avatarUrl={section.providerAvatarUrl}
-                    />
-                    <h2 className="android-section-title">
-                        {formatStreamingSectionHeading(section.providerLabel, section.title)}
-                    </h2>
-                    {!section.needsSignIn && displayCount > 0 && (
-                        <span data-testid="android-section-count" className="android-section-count">
-                            {displayCount}
-                        </span>
-                    )}
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                    {renderFeedActions(section)}
-                    {options.viewAll
-                        ? (displayCount > 0 || section.items.length > 0) && (
-                            <button
-                                type="button"
-                                data-testid="android-carousel-all-btn"
-                                data-section-id={section.id}
-                                onClick={() => onExpandedCarouselSectionChange(section.id)}
-                                className="android-view-all"
-                            >
-                                <span>{t('android.streaming.viewAllCount', { count: displayCount })}</span>
-                                <ChevronRight size={14} />
-                            </button>
-                        )
-                        : renderOptionalFeedSignInButton(section)}
-                </div>
-            </div>
-        );
-    };
+    const virtualRowProps = useMemo<VirtualStreamingRowProps>(() => ({
+        rows: virtualRows,
+        currentTrackKey,
+        selectedCollection,
+        onPlaySectionSong: handlePlaySectionSong,
+        onSelectCollection,
+        onLoadMoreSection: handleLoadMoreSection,
+        renderSectionHead,
+        onTriggerWebLogin,
+        onTriggerQrLogin,
+        onTriggerCookieLogin,
+        onRefresh,
+        onRefreshProvider,
+    }), [
+        currentTrackKey,
+        handleLoadMoreSection,
+        handlePlaySectionSong,
+        onRefresh,
+        onRefreshProvider,
+        onSelectCollection,
+        onTriggerCookieLogin,
+        onTriggerQrLogin,
+        onTriggerWebLogin,
+        renderSectionHead,
+        selectedCollection,
+        virtualRows,
+    ]);
 
     if (sections.length === 0) {
         return (
@@ -1018,41 +1674,37 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         );
     }
 
-    const scrollBottomPadding = computeStreamingBottomPadding({
-        hasMiniPlayer,
-        useLeftRail,
-    });
-
-    // Single-section fast path: render full grid directly without redundant accordion bars or "All ›" detour.
-    if (sections.length === 1 && !(layoutMode === 'accordion' && isMusicSubsection(sections[0]))) {
+    // Single-section fast path: render virtualized full grid directly without redundant accordion bars or "All ›" detour.
+    if (isSingleMode) {
         const onlySection = sections[0];
         return (
             <div
-                ref={singleScrollRef}
+                ref={setVirtualContainerEl}
                 data-testid="android-streaming-sections"
                 data-layout-mode="single"
-                className="android-scroll flex-1 overflow-y-auto pt-1"
-                style={{ ...GUTTER_STYLE, paddingBottom: scrollBottomPadding }}
+                data-section-id={onlySection.id}
+                className="android-scroll flex min-h-0 flex-1 flex-col overflow-hidden pt-1"
             >
-                <section
-                    data-testid={`android-source-section-${onlySection.providerId}`}
-                    data-section-id={onlySection.id}
-                    className="space-y-4"
-                >
-                    {renderSectionHead(onlySection)}
-                    {renderSectionStatusOrGrid(onlySection, singleScrollRef)}
-                </section>
+                <List
+                    className="flex-1"
+                    rowComponent={StreamingVirtualListRow}
+                    rowCount={virtualRows.length}
+                    rowHeight={getRowHeight}
+                    rowProps={virtualRowProps}
+                    overscanCount={4}
+                    onRowsRendered={handleRowsRendered}
+                />
             </div>
         );
     }
 
-    // Scheme 1: Platform-Grouped Accordion in one unified vertical scroll flow.
+    // Scheme 1: Platform-Grouped Accordion in one unified vertical scroll flow with windowed section grids/lists.
     // 平台栏不再上下钉死：每个平台一根栏，按顺序排在同一个滚动容器里，展开的那一个把内容紧跟在自己下面。
     // 这样展开后往下滑，上面的栏和下面的栏都跟着滚出视口——接多少个流媒体都不会把中间的展示区夹扁。
-    if (layoutMode === 'accordion') {
+    if (isAccordionMode) {
         return (
             <div
-                ref={accordionScrollRef}
+                ref={setAccordionScrollNode}
                 data-testid="android-streaming-sections"
                 data-layout-mode="accordion"
                 className="android-scroll flex-1 overflow-y-auto"
@@ -1141,8 +1793,8 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         );
     }
 
-    // Scheme 3 Expanded Sub-View: full multi-column vertical grid with sticky back bar & infinite pagination.
-    if (expandedCarouselSection) {
+    // Scheme 3 Expanded Sub-View: full multi-column virtualized vertical grid with sticky back bar & infinite pagination.
+    if (expandedCarouselSection !== null) {
         const displayCount = resolveSectionDisplayCount(expandedCarouselSection);
         return (
             <div
@@ -1186,13 +1838,20 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 </div>
 
                 <div
-                    ref={carouselExpandedScrollRef}
+                    ref={setVirtualContainerEl}
                     data-testid="android-carousel-expanded-body"
                     data-section-id={expandedCarouselSection.id}
-                    className="android-scroll min-h-0 flex-1 overflow-y-auto pt-5"
-                    style={{ ...GUTTER_STYLE, paddingBottom: scrollBottomPadding }}
+                    className="android-scroll flex min-h-0 flex-1 flex-col overflow-hidden pt-5"
                 >
-                    {renderSectionStatusOrGrid(expandedCarouselSection, carouselExpandedScrollRef)}
+                    <List
+                        className="flex-1"
+                        rowComponent={StreamingVirtualListRow}
+                        rowCount={virtualRows.length}
+                        rowHeight={getRowHeight}
+                        rowProps={virtualRowProps}
+                        overscanCount={4}
+                        onRowsRendered={handleRowsRendered}
+                    />
                 </div>
             </div>
         );

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { MotionValue } from 'framer-motion';
-import { PlayerState, type SongResult, type LyricData } from '../../../types';
+import { PlayerState, type SongResult, type LyricData, type Theme } from '../../../types';
 import type { OmniCollection, OmniProviderId } from '../../../types/onlineMusic';
 import LatticePlaybackProvider, { type LatticePlaybackActions } from './LatticePlaybackProvider';
 import { LatticeTransportContext, type LatticeTransport } from './LatticeTransportContext';
@@ -17,6 +17,7 @@ import { useAppViewStore } from '../../../stores/useAppViewStore';
 import { countRender } from '../../../dev/renderCount';
 import '../../wall/wall.css';
 import './Lattice.css';
+import LatticeLyricsHost from './lyrics/LatticeLyricsHost';
 import LatticeLyricsProvider from './lyrics/LatticeLyricsProvider';
 import type { LatticeLyricSource } from './lyrics/types';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
@@ -43,8 +44,11 @@ import { cancelAndroidWebViewMemoryTrim, isAndroidApp, scheduleAndroidWebViewMem
 type LatticeProps = {
     controls: LatticePlaybackActions;
     lyrics: LyricData | null;
-    lyricSource: LatticeLyricSource;
-    lyricKeywordColoringEnabled: boolean;
+    lyricSource?: LatticeLyricSource;
+    lyricKeywordColoringEnabled?: boolean;
+    lyricTheme?: Theme;
+    lyricSubtitleTheme?: Theme;
+    hideTranslationSubtitle?: boolean;
     currentSong: SongResult | null;
     playerState: PlayerState;
     currentTime: MotionValue<number>;
@@ -73,7 +77,10 @@ export default function Lattice({
     controls,
     lyrics,
     lyricSource,
-    lyricKeywordColoringEnabled,
+    lyricKeywordColoringEnabled = false,
+    lyricTheme,
+    lyricSubtitleTheme,
+    hideTranslationSubtitle = false,
     currentSong,
     playerState,
     currentTime,
@@ -222,12 +229,8 @@ export default function Lattice({
         [canTogglePlayback, currentSong, currentTime, playbackDuration, playerState],
     );
 
-    return (
-        <LatticeTransportContext.Provider value={transport}>
-        <LatticePlaybackProvider actions={controls} currentSong={currentSong} queue={queue} lyrics={lyrics}
-            currentTime={currentTime} lyricCurrentTime={lyricCurrentTime} duration={playbackDuration} onSeek={onSeek} isDaylight={isDaylight}>
-        <LatticeLyricsProvider source={lyricSource} songKey={currentSong ? getPlaybackSongKey(currentSong) : ''}
-            keywordColoringEnabled={lyricKeywordColoringEnabled}>
+    const songKey = currentSong ? getPlaybackSongKey(currentSong) : '';
+    const wallContent = (
         <main
             id="main-content"
             tabIndex={-1}
@@ -300,7 +303,26 @@ export default function Lattice({
                 </div>
             ))}
         </main>
-        </LatticeLyricsProvider>
+    );
+
+    return (
+        <LatticeTransportContext.Provider value={transport}>
+        <LatticePlaybackProvider actions={controls} currentSong={currentSong} queue={queue} lyrics={lyrics}
+            currentTime={currentTime} lyricCurrentTime={lyricCurrentTime} duration={playbackDuration} onSeek={onSeek} isDaylight={isDaylight}>
+        {lyricSource ? (
+            <LatticeLyricsProvider source={lyricSource} songKey={songKey} keywordColoringEnabled={lyricKeywordColoringEnabled}>
+                {wallContent}
+            </LatticeLyricsProvider>
+        ) : lyricTheme && lyricSubtitleTheme ? (
+            <LatticeLyricsHost
+                theme={lyricTheme}
+                subtitleTheme={lyricSubtitleTheme}
+                hideTranslationSubtitle={hideTranslationSubtitle}
+                songKey={songKey}
+            >
+                {wallContent}
+            </LatticeLyricsHost>
+        ) : wallContent}
         </LatticePlaybackProvider>
         </LatticeTransportContext.Provider>
     );

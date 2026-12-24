@@ -44,7 +44,7 @@ import { useBackgroundLyricHoldStore } from '../app/backgroundThrottling/backgro
 // has this app's stores to subscribe to. The subscription boundary is this file, not deeper.
 
 /** What only App.tsx can supply: the theme bundle it derives, and the flags it computes. */
-type VisualizerRendererModelDeps = {
+export type VisualizerRendererModelDeps = {
     /** Built from `appStyle` + the active theme, which are not store state. */
     theme: Theme;
     subtitleTheme: Theme;

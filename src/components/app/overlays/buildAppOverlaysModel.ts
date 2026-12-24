@@ -2,7 +2,8 @@ import type React from 'react';
 import type { MotionValue } from 'framer-motion';
 import type FloatingPlayerControls from '../../FloatingPlayerControls';
 import type SearchWorkspace from '../search/SearchWorkspace';
-import type DevDebugOverlay from '../../DevDebugOverlay';
+import type DevDebugOverlayHost from './DevDebugOverlayHost';
+import type { DevDebugOverlayHostProps } from './DevDebugOverlayHost';
 import type MemoryMonitorWindow from '../../debug/MemoryMonitorWindow';
 import type NowPlayingToast from './NowPlayingToast';
 import { PlayerState } from '../../../types';
@@ -20,7 +21,11 @@ import type { PlayerControlSlotActionId } from '../../../types/playerControlSlot
 
 type SearchOverlayProps = React.ComponentProps<typeof SearchWorkspace>;
 type FloatingControlsProps = React.ComponentProps<typeof FloatingPlayerControls>;
-type DebugOverlayProps = React.ComponentProps<typeof DevDebugOverlay>;
+type DebugOverlayProps = React.ComponentProps<typeof DevDebugOverlayHost>;
+export type DevDebugOverlayDeps = Omit<
+    DevDebugOverlayHostProps,
+    'currentTime' | 'lyricCurrentTime' | 'isDaylight' | 'onClose'
+>;
 type MemoryMonitorProps = React.ComponentProps<typeof MemoryMonitorWindow>;
 type NowPlayingToastProps = React.ComponentProps<typeof NowPlayingToast>;
 
@@ -92,7 +97,7 @@ export type AppOverlaysDeps = {
     resolveSearchResultDisplay: NonNullable<SearchOverlayProps['resolveTrackDisplay']>;
     /** 本地曲库里有没有歌（搜索页据此列不列「本地」来源）。 */
     hasLocalSongs: boolean;
-    devDebugSnapshot: any;
+    devDebugOverlayDeps?: DevDebugOverlayDeps | null;
     effectiveLoopMode: 'off' | 'all' | 'one';
     canToggleCurrentPlayback: boolean;
     isNowPlayingControlDisabled: boolean;
@@ -145,7 +150,7 @@ export const buildAppOverlaysModel = ({
     isDevDebugOverlayVisible,
     isMemoryMonitorVisible,
     memoryMonitorShortcutLabel,
-    devDebugSnapshot,
+    devDebugOverlayDeps,
     currentTime,
     lyricCurrentTime,
     currentSong,
@@ -244,9 +249,9 @@ export const buildAppOverlaysModel = ({
         // reads exactly like the switch in Settings having lost its setting. This overlay is the
         // only console the packaged build has, and the pages it could not be opened from are the
         // ones where a problem stops you ever reaching the player.
-        debugOverlay: isDevDebugOverlayVisible && devDebugSnapshot
+        debugOverlay: isDevDebugOverlayVisible && devDebugOverlayDeps
             ? {
-                snapshot: devDebugSnapshot,
+                ...devDebugOverlayDeps,
                 currentTime,
                 lyricCurrentTime,
                 isDaylight,
