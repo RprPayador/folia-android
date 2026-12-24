@@ -35,8 +35,8 @@ import { Menu, kitTransition, useKitReducedMotion, type MenuItem } from '../../k
 const TILE_MAX = 36;
 const TILE_MIN = 24;
 const GAP = 4;
-/** 一排除了格子以外占的宽：外框内边距 24、浮岛内边距 12、命令面板前的分隔线 13。 */
-const ISLAND_CHROME = 24 + 12 + 13;
+/** 一排除了格子以外占的宽：外框内边距 24、浮岛左留白 4、浮岛内边距 12、命令面板前的分隔线 13。 */
+const ISLAND_CHROME = 24 + 4 + 12 + 13;
 const tileFor = (width: number) => {
     if (width <= 0) return TILE_MAX;
     const fit = Math.floor((width - ISLAND_CHROME - GAP * (CAPSULE_ISLAND_MAX - 1)) / (CAPSULE_ISLAND_MAX + 1));
@@ -369,7 +369,7 @@ const PlayerControlLayoutEditor: React.FC = () => {
                             : t('options.playerControlLayoutCount', { count: islandCount, max: CAPSULE_ISLAND_MAX })}
                     </span>
                 </div>
-                <div ref={islandRef} className="flex min-h-[48px] items-center">
+                <div ref={islandRef} className="flex min-h-[52px] items-center pl-1 pt-2">
                     <div className="flex max-w-full items-center rounded-full bg-[var(--st-card)] p-1.5 shadow-[0_2px_10px_rgba(0,0,0,0.18)]">
                         <div
                             ref={islandTilesRef}
@@ -426,9 +426,10 @@ const PlayerControlLayoutEditor: React.FC = () => {
                                             <button
                                                 type="button"
                                                 tabIndex={-1}
+                                                data-control-remove={id}
                                                 aria-label={t('options.playerControlLayoutRemove', { name: label(id) })}
                                                 title={t('options.playerControlLayoutRemove', { name: label(id) })}
-                                                className="absolute -left-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--st-t3)] text-[color:var(--st-card)] hover:bg-[var(--st-t2)]"
+                                                className="absolute -left-2 -top-2 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--st-t3)] text-[color:var(--st-card)] outline-none hover:bg-[var(--st-t2)] focus-visible:ring-2 focus-visible:ring-[var(--st-accent)] after:absolute after:-inset-1 after:content-['']"
                                                 onPointerDown={event => event.stopPropagation()}
                                                 onClick={() => removeFromIsland(id)}
                                             >

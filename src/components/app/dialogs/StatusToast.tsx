@@ -52,6 +52,7 @@ export const StatusToast: React.FC<{ toast: AppStatusToast }> = ({ toast }) => {
 
     const cancel = toast.onCancel && toast.cancelLabel ? toast.onCancel : undefined;
     const action = toast.onAction && toast.actionLabel ? toast.onAction : undefined;
+    const isError = toast.type === 'error';
 
     return (
         <motion.div
@@ -61,8 +62,9 @@ export const StatusToast: React.FC<{ toast: AppStatusToast }> = ({ toast }) => {
             animate={calm ? { opacity: 1, transition: { duration: 0.15 } } : { opacity: 1, y: 0, transition: { duration: 0.32, ease: EASE_OUT } }}
             exit={calm ? { opacity: 0, transition: { duration: 0.15 } } : { opacity: 0, y: -10, transition: { duration: 0.22, ease: EASE_IN } }}
             className={`status-toast${toast.activity ? ' has-activity' : ''}${isDaylight ? ' is-daylight' : ''}${cancel || action ? ' has-buttons' : ''}${open ? ' is-open' : ''}${calm ? ' is-calm' : ''}${isPresent ? '' : ' is-leaving'}`}
-            role={toast.activity ? 'status' : undefined}
-            aria-live={toast.activity ? 'polite' : undefined}
+            role={isPresent ? (isError ? 'alert' : 'status') : undefined}
+            aria-live={isPresent ? (isError ? 'assertive' : 'polite') : 'off'}
+            aria-atomic="false"
             onPointerEnter={() => rest(true)}
             onPointerLeave={() => rest(false)}
             onFocus={() => rest(true)}
@@ -75,20 +77,20 @@ export const StatusToast: React.FC<{ toast: AppStatusToast }> = ({ toast }) => {
                 {toast.activity ? <LoadingBars size={24} status={toast.activity} className={toast.activity === 'error' ? (isDaylight ? 'text-red-500' : 'text-red-400') : toast.activity === 'success' ? (isDaylight ? 'text-green-600' : 'text-green-400') : ''} /> : toast.providerId
                     ? <PlatformMark providerId={toast.providerId} size={20} />
                     : toast.type === 'error'
-                        ? <AlertCircle size={18} className={`shrink-0 ${isDaylight ? 'text-red-500' : 'text-red-400'}`} />
+                        ? <AlertCircle size={18} aria-hidden="true" className={`shrink-0 ${isDaylight ? 'text-red-500' : 'text-red-400'}`} />
                         : toast.type === 'success'
-                            ? <CheckCircle2 size={18} className={`shrink-0 ${isDaylight ? 'text-green-600' : 'text-green-400'}`} />
-                            : <Sparkles size={18} className={`shrink-0 ${isDaylight ? 'text-blue-600' : 'text-blue-400'}`} />}
+                            ? <CheckCircle2 size={18} aria-hidden="true" className={`shrink-0 ${isDaylight ? 'text-green-600' : 'text-green-400'}`} />
+                            : <Sparkles size={18} aria-hidden="true" className={`shrink-0 ${isDaylight ? 'text-blue-600' : 'text-blue-400'}`} />}
                 <span className="status-toast-title">{toast.text}</span>
                 {toast.note && (
                     <>
-                        <span aria-hidden className="status-toast-sep" />
+                        <span aria-hidden="true" className="status-toast-sep" />
                         <span className="status-toast-note">{toast.note}</span>
                     </>
                 )}
                 {quote && <span ref={chipRef} className="status-toast-chip">{quote.code ?? quote.text}</span>}
                 {(cancel || action) && (
-                    <span className="status-toast-buttons">
+                    <span className="status-toast-buttons" aria-live="off">
                         {cancel && (
                             <button type="button" onClick={cancel} className="status-toast-button is-ghost">
                                 {toast.cancelLabel}
@@ -98,15 +100,15 @@ export const StatusToast: React.FC<{ toast: AppStatusToast }> = ({ toast }) => {
                             <button type="button" onClick={action} aria-label={`${toast.actionLabel} ${countdown.text}`} className="status-toast-button is-skip">
                                 <span>
                                     {toast.actionLabel}
-                                    <span className="status-toast-seconds">{countdown.seconds}</span>
+                                    <span className="status-toast-seconds" aria-live="off">{countdown.seconds}</span>
                                 </span>
-                                <span aria-hidden className="status-toast-fill" style={{ animationDuration: `${countdown.totalMs}ms` }}>
+                                <span aria-hidden="true" className="status-toast-fill" style={{ animationDuration: `${countdown.totalMs}ms` }}>
                                     {toast.actionLabel}
                                 </span>
                             </button>
                         ) : (
                             <button type="button" onClick={action} className="status-toast-button is-primary">
-                                {toast.actionIcon && <toast.actionIcon size={14} className={isDaylight ? 'text-amber-300' : 'text-amber-500'} />}
+                                {toast.actionIcon && <toast.actionIcon size={14} aria-hidden="true" className={isDaylight ? 'text-amber-300' : 'text-amber-500'} />}
                                 {toast.actionLabel}
                             </button>
                         ))}
@@ -114,11 +116,11 @@ export const StatusToast: React.FC<{ toast: AppStatusToast }> = ({ toast }) => {
                 )}
             </div>
             {opens && (
-                <div className="status-toast-more">
+                <div className="status-toast-more" aria-live="off">
                     <div className="status-toast-more-in">
                         <div className="status-toast-more-row">
                             {quoteHasMore && <span className="status-toast-quote">“{quote?.text}”</span>}
-                            {countdown && <span className="status-toast-countdown">{countdown.text}</span>}
+                            {countdown && <span className="status-toast-countdown" aria-live="off">{countdown.text}</span>}
                         </div>
                     </div>
                 </div>
