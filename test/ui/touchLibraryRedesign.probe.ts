@@ -482,6 +482,20 @@ const measure = async (page: Page, label: string) => {
                 }
             }
         }
+        // Guard against stretched gallery rows pushing `.android-gallery-eyebrow` (order: 1; margin-top: auto)
+        // far below `.android-gallery-sub` with an abnormal vertical blank gap.
+        allCards.forEach(({ card }) => {
+            const sub = card.querySelector<HTMLElement>('.android-gallery-sub');
+            const eyebrow = card.querySelector<HTMLElement>('.android-gallery-eyebrow');
+            if (!sub || !eyebrow) return;
+            const subRect = sub.getBoundingClientRect();
+            const eyebrowRect = eyebrow.getBoundingClientRect();
+            if (subRect.height <= 0 || eyebrowRect.height <= 0) return;
+            const verticalGap = eyebrowRect.top - subRect.bottom;
+            if (verticalGap > 10) {
+                cardOverflows.push(`eyebrow-gap:${Math.round(verticalGap)}`);
+            }
+        });
         const truncatedSubTabs: string[] = [];
         document.querySelectorAll<HTMLElement>('[data-testid="android-streaming-subtabs"] [role="tab"]').forEach(tab => {
             if (tab.scrollWidth - tab.clientWidth > 1) {
