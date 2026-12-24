@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Check, FileAudio, Loader2, Piano, Search, X } from 'lucide-react';
+import { Check, FileAudio, Loader2, Piano, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { LocalSong } from '../../types';
 import type { LocalLibraryAssignment } from '../../types/localLibrary';
@@ -17,7 +17,7 @@ import {
 import { DurationMatchBadge } from './DurationMatchBadge';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { useConfirmDialog } from '../shared/useConfirmDialog';
-import { IconButton } from '../shared/IconButton';
+import { Sheet } from '../shared/Sheet';
 import { useCrossSourceParticipants } from '../../hooks/useCrossSourceParticipants';
 import { omni } from '../../services/onlineMusic/omni';
 
@@ -150,16 +150,20 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
         }
     };
     const busy = applying || restoringLocalInfo || markingPureMusic;
-    const panelTheme = isDaylight ? 'border-black/10 bg-white text-zinc-900' : 'border-white/10 bg-zinc-950 text-white';
 
     return (
-        <div data-folia-keyboard-window="true" className="fixed inset-0 z-[140] flex items-center justify-center bg-black/65 p-4 backdrop-blur-xl">
-            <div role="dialog" aria-modal="true" className={`${panelTheme} flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border shadow-2xl`}>
-                <header className="flex items-center justify-between border-b border-current/10 px-5 py-4">
-                    <div className="min-w-0">
-                        <h3 className="truncate text-lg font-bold">{t('localMusic.manualMetadataMatch')}</h3>
-                        <p className="mt-1 truncate text-xs opacity-60">{song.title || song.importedMetadata.title}</p>
-                        <div className="mt-1 flex min-w-0 items-center gap-2">
+        <>
+            <Sheet
+                isOpen
+                onClose={onClose}
+                isDaylight={isDaylight}
+                size="m"
+                body="fill"
+                title={t('localMusic.manualMetadataMatch')}
+                subtitle={(
+                    <span className="flex flex-col gap-1">
+                        <span className="truncate">{song.title || song.importedMetadata.title}</span>
+                        <span className="flex min-w-0 items-center gap-2">
                             <span title={song.fileName} className="flex min-w-0 items-center gap-1 text-[11px] text-[color:var(--text-tertiary)]">
                                 <FileAudio size={12} className="shrink-0" />
                                 <span className="shrink-0">{t('localMusic.filename')}:</span>
@@ -175,11 +179,11 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
                                     {t('localMusic.statusPureMusic')}
                                 </span>
                             )}
-                        </div>
-                    </div>
-                    <IconButton aria-label={t('ui.close')} onClick={onClose} className="rounded-full p-2 hover:bg-current/10"><X size={19} aria-hidden="true" /></IconButton>
-                </header>
-                <div className="flex min-h-0 flex-1 flex-col gap-4 p-5">
+                        </span>
+                    </span>
+                )}
+            >
+                <div className="flex min-h-0 flex-1 flex-col gap-4">
                     <div className="flex gap-2">
                         {sources.map(item => (
                             <button key={item} type="button" onClick={() => { setSource(item); setResults([]); setSelected(null); }} className={`rounded-full px-4 py-2 text-xs font-bold ${source === item ? 'bg-blue-500 text-white' : 'bg-current/10'}`}>
@@ -188,10 +192,10 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
                         ))}
                     </div>
                     <form onSubmit={event => { event.preventDefault(); void search(); }} className="flex gap-2">
-                        <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-current/10 px-3">
+                        <label className="focus-ring-within flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-current/10 px-3">
                             <span className="sr-only">{t('localMusic.searchMetadataLabel')}</span>
                             <Search size={15} className="opacity-45" aria-hidden="true" />
-                            <input value={query} onChange={event => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent py-3 text-sm outline-none" />
+                            <input value={query} onChange={event => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent py-3 text-sm" />
                         </label>
                         <button type="submit" disabled={searching || !query.trim()} className="rounded-xl bg-blue-500 px-4 text-sm font-bold text-white disabled:opacity-40">
                             {searching ? <Loader2 size={16} className="animate-spin" /> : t('localMusic.search')}
@@ -279,8 +283,8 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
                         </button>
                     </div>
                 </div>
-            </div>
+            </Sheet>
             {confirmDialog}
-        </div>
+        </>
     );
 };

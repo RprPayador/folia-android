@@ -20,6 +20,8 @@ import { FILTER_VIEW_COMMAND_ID } from './commands/filterViewCommand';
 import { CAPSULE_HANDBACK_DELAY_MS, capsuleBodyHeight, installOpenPointerTracker, listArrowStep, readCapsuleFrame, type CapsuleFrame } from './capsuleFrame';
 import CommandPaletteCapsuleFrame from './CommandPaletteCapsuleFrame';
 import { useCapsulePaletteStore } from '../../stores/useCapsulePaletteStore';
+import { useComboboxAria } from '../shared/useComboboxAria';
+import { useDialogFocusTrap } from '../shared/useDialogFocusTrap';
 
 // src/components/command-palette/CommandPalette.tsx
 // Full-screen command input overlay with autocomplete and keyboard execution.
@@ -245,6 +247,32 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
     // Only the plain match list turns upside down; a surface lays itself out and the all-commands
     // list reads top to bottom.
     const isReversedList = isCapsuleFrame && !surface && !isShowingAllCommands && matches.length > 0;
+    const dialogRef = useRef<HTMLDivElement>(null);
+    const dialogLabel = t('commandPalette.dialogLabel', { defaultValue: 'Command palette' });
+    const inputLabel = activeCommand
+        ? (activeCommand.activeTitle?.(context) || getCommandTitle(activeCommand, t))
+        : t('commandPalette.inputLabel', { defaultValue: 'Command palette' });
+    const showsSyntaxHints = syntaxSuggestions.length > 0;
+    const showsMatchList = !isInlineFrame && !isShowingAllCommands && !surfaceBody && matches.length > 0;
+    const matchCombobox = useComboboxAria({
+        isExpanded: isOpen && showsMatchList && !showsSyntaxHints,
+        optionCount: matches.length,
+        activeIndex,
+    });
+    const syntaxCombobox = useComboboxAria({
+        isExpanded: isOpen && showsSyntaxHints,
+        optionCount: syntaxSuggestions.length,
+        activeIndex: syntaxIndex,
+    });
+    const activeCombobox = showsSyntaxHints ? syntaxCombobox : matchCombobox;
+
+    useDialogFocusTrap({
+        isActive: isOpen && !isInlineFrame,
+        containerRef: dialogRef,
+        autoFocus: false,
+        restoreFocus: true,
+        shouldTrapTab: () => syntaxSuggestions.length === 0,
+    });
     // The bar hides the moment the panel takes its place, and comes back only near the end of the
     // fold, so the two cross over in one spot instead of both being on screen while one shrinks.
     useEffect(() => {
@@ -289,9 +317,8 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
             autoCapitalize="none"
             spellCheck={false}
             name="folia-command-palette-query"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={matches.length > 0}
+            aria-label={inputLabel}
+            {...activeCombobox.inputProps}
             disabled={isExecuting}
             className={className}
             style={{ color: 'var(--text-primary)' }}
@@ -466,6 +493,8 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                 syntaxIndex={syntaxIndex}
                 onAcceptSuggestion={acceptSyntaxSuggestion}
                 onHoverSuggestion={setSyntaxIndex}
+                syntaxListboxProps={syntaxCombobox.listboxProps}
+                getSyntaxOptionProps={syntaxCombobox.getOptionProps}
                 pendingAction={inlineAction}
                 isDaylight={isDaylight}
                 theme={theme}
@@ -475,7 +504,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
 
     const headerRow = (
-        <div className={`flex items-center gap-3 px-4 py-3 ${capsuleFrame ? 'border-t' : 'border-b'}`} style={{ borderColor: isDaylight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.10)' }}>
+        <div className={`focus-ring-within flex items-center gap-3 px-4 py-3 ${capsuleFrame ? 'border-t' : 'border-b'}`} style={{ borderColor: isDaylight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.10)' }}>
             {isExecuting ? (
                 <Loader2 size={18} className="animate-spin opacity-60 text-zinc-400" />
             ) : (
@@ -505,7 +534,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                     </button>
                 </div>
             )}
-            {renderQueryInput('min-w-0 flex-1 bg-transparent py-2 text-sm outline-none placeholder:text-[color:var(--text-tertiary)] disabled:opacity-50')}
+            {renderQueryInput('min-w-0 flex-1 bg-transparent py-2 text-sm placeholder:text-[color:var(--text-tertiary)] disabled:opacity-50')}
             <button
                 type="button"
                 onClick={() => setIsShowingAllCommands(current => !current)}
@@ -548,6 +577,8 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                     isDaylight={isDaylight}
                     theme={theme}
                     t={t}
+                    listboxProps={syntaxCombobox.listboxProps}
+                    getOptionProps={syntaxCombobox.getOptionProps}
                 />
                 {isShowingAllCommands ? (
                     <CommandPaletteAllCommandsList
@@ -582,69 +613,76 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                         <div className="text-sm">{t('commandPalette.empty') || 'No matching command'}</div>
                     </div>
                 ) : (
-                    matches.map((match, index) => {
-                        const isActive = index === activeIndex;
-                        const groupLabel = t(groupLabelKey[match.command.group] || 'commandPalette.groupOther') || match.command.group;
-                        const title = getCommandTitle(match.command, t);
-                        const displayDescription = match.previewText || getCommandDescription(match.command, t);
-                        const commandHint = registeredCommandIds.has(match.command.id) ? primaryTermOf(match.command) : null;
-                        const Icon = match.command.icon ?? Command;
-                        return (
-                            <button
-                                key={match.command.id}
-                                ref={isActive ? activeMatchRowRef : undefined}
-                                type="button"
-                                disabled={isExecuting}
-                                onMouseEnter={() => {
-                                    if (!isExecuting) {
-                                        onActiveIndexChange(index);
-                                    }
-                                }}
-                                onClick={() => {
-                                    if (!isExecuting) {
-                                        onActiveIndexChange(index);
-                                        void onExecuteMatch(index);
-                                    }
-                                }}
-                                className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors ${isActive ? itemActiveBg : itemIdleBg} disabled:opacity-50 disabled:pointer-events-none`}
-                            >
-                                <div
-                                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border"
-                                    style={{
-                                        borderColor: isDaylight ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.12)',
-                                        color: theme.accentColor,
+                    <div
+                        {...matchCombobox.listboxProps}
+                        aria-label={t('commandPalette.resultsLabel', { defaultValue: 'Command results' })}
+                        className={isReversedList ? 'flex flex-col-reverse' : undefined}
+                    >
+                        {matches.map((match, index) => {
+                            const isActive = index === activeIndex;
+                            const groupLabel = t(groupLabelKey[match.command.group] || 'commandPalette.groupOther') || match.command.group;
+                            const title = getCommandTitle(match.command, t);
+                            const displayDescription = match.previewText || getCommandDescription(match.command, t);
+                            const commandHint = registeredCommandIds.has(match.command.id) ? primaryTermOf(match.command) : null;
+                            const Icon = match.command.icon ?? Command;
+                            return (
+                                <button
+                                    key={match.command.id}
+                                    ref={isActive ? activeMatchRowRef : undefined}
+                                    type="button"
+                                    {...matchCombobox.getOptionProps(index)}
+                                    disabled={isExecuting}
+                                    onMouseEnter={() => {
+                                        if (!isExecuting) {
+                                            onActiveIndexChange(index);
+                                        }
                                     }}
+                                    onClick={() => {
+                                        if (!isExecuting) {
+                                            onActiveIndexChange(index);
+                                            void onExecuteMatch(index);
+                                        }
+                                    }}
+                                    className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors ${isActive ? itemActiveBg : itemIdleBg} disabled:opacity-50 disabled:pointer-events-none`}
                                 >
-                                    <Icon size={16} />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-2">
-                                        <span className="truncate text-sm font-medium">{title}</span>
-                                        {commandHint && (
-                                            <span
-                                                className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] ${isDaylight ? 'bg-black/8 text-zinc-700' : 'bg-white/10 text-zinc-200'
-                                                    }`}
-                                            >
-                                                {commandHint}
+                                    <div
+                                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border"
+                                        style={{
+                                            borderColor: isDaylight ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.12)',
+                                            color: theme.accentColor,
+                                        }}
+                                    >
+                                        <Icon size={16} />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex items-center gap-2">
+                                            <span className="truncate text-sm font-medium">{title}</span>
+                                            {commandHint && (
+                                                <span
+                                                    className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] ${isDaylight ? 'bg-black/8 text-zinc-700' : 'bg-white/10 text-zinc-200'
+                                                        }`}
+                                                >
+                                                    {commandHint}
+                                                </span>
+                                            )}
+                                            <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[color:var(--text-tertiary)]">
+                                                {groupLabel}
                                             </span>
-                                        )}
-                                        <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[color:var(--text-tertiary)]">
-                                            {groupLabel}
-                                        </span>
+                                        </div>
+                                        <div className="mt-0.5 truncate text-xs text-[color:var(--text-tertiary)]">
+                                            {displayDescription}
+                                        </div>
                                     </div>
-                                    <div className="mt-0.5 truncate text-xs text-[color:var(--text-tertiary)]">
-                                        {displayDescription}
-                                    </div>
-                                </div>
-                                {isActive && (
-                                    <div className="hidden items-center gap-1 text-xs text-[color:var(--text-tertiary)] sm:flex">
-                                        <CornerDownLeft size={13} />
-                                        {t('commandPalette.run') || 'Run'}
-                                    </div>
-                                )}
-                            </button>
-                        );
-                    })
+                                    {isActive && (
+                                        <div className="hidden items-center gap-1 text-xs text-[color:var(--text-tertiary)] sm:flex">
+                                            <CornerDownLeft size={13} />
+                                            {t('commandPalette.run') || 'Run'}
+                                        </div>
+                                    )}
+                                </button>
+                            );
+                        })}
+                    </div>
                 )}
             </div>
         </>
@@ -718,6 +756,8 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                 pinnedRow={pinnedRow}
                 panel={panelBox}
                 onOpened={blurInputOnTouch}
+                dialogLabel={dialogLabel}
+                dialogRef={dialogRef}
             />
         );
     }
@@ -736,6 +776,12 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onMouseDown={onClose}
                 >
                     <motion.div
+                        ref={dialogRef}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={dialogLabel}
+                        tabIndex={-1}
+                        style={{ outline: 'none' }}
                         className="w-full max-w-2xl"
                         initial={{ opacity: 0, y: 18, scale: 0.98 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}

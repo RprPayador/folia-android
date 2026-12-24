@@ -1,6 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
+import type { ComboboxListboxAriaProps, ComboboxOptionAriaProps } from '../../../../components/shared/useComboboxAria';
 
 // src/library/suites/grid/home/HomeSearchHistory.tsx
 // 首页搜索框点开时贴在它下面的搜索历史：一条一个标签，标签本身点了就再搜一次，
@@ -16,6 +17,10 @@ type HomeSearchHistoryProps = {
     /** 铺满它所在的那一块：紧凑档的搜索层占满整条页头，历史面板也跟着同宽，不再固定 288px。 */
     stretch?: boolean;
     className?: string;
+    activeIndex?: number;
+    onHover?: (index: number) => void;
+    listboxProps?: ComboboxListboxAriaProps;
+    getOptionProps?: (index: number) => ComboboxOptionAriaProps;
 };
 
 /** 让输入框保持焦点：面板上的点击不用先 blur 再 click。 */
@@ -29,6 +34,10 @@ export const HomeSearchHistory: React.FC<HomeSearchHistoryProps> = ({
     isDaylight,
     stretch = false,
     className = '',
+    activeIndex = -1,
+    onHover,
+    listboxProps,
+    getOptionProps,
 }) => {
     const { t } = useTranslation();
 
@@ -38,6 +47,9 @@ export const HomeSearchHistory: React.FC<HomeSearchHistoryProps> = ({
     const chip = isDaylight
         ? 'border-black/10 bg-black/[0.04] hover:bg-black/[0.08]'
         : 'border-white/10 bg-white/[0.06] hover:bg-white/[0.12]';
+    const activeChip = isDaylight
+        ? 'border-black/25 bg-black/[0.10]'
+        : 'border-white/25 bg-white/[0.14]';
 
     return (
         <div
@@ -58,33 +70,42 @@ export const HomeSearchHistory: React.FC<HomeSearchHistoryProps> = ({
                     {t('home.searchHistoryClear')}
                 </button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-                {items.map(item => (
-                    <span
-                        key={item}
-                        className={`inline-flex min-w-0 max-w-full items-center rounded-full border transition-colors ${chip}`}
-                    >
-                        <button
-                            type="button"
-                            onMouseDown={keepFocus}
-                            onClick={() => onPick(item)}
-                            title={item}
-                            className="min-w-0 truncate py-1 pl-2.5 pr-1 text-xs"
+            <div
+                className="flex flex-wrap gap-1.5"
+                {...listboxProps}
+                aria-label={listboxProps ? t('home.searchHistory') : undefined}
+            >
+                {items.map((item, index) => {
+                    const isActive = index === activeIndex;
+                    return (
+                        <span
+                            key={item}
+                            className={`inline-flex min-w-0 max-w-full items-center rounded-full border transition-colors ${isActive ? activeChip : chip}`}
                         >
-                            {item}
-                        </button>
-                        <button
-                            type="button"
-                            onMouseDown={keepFocus}
-                            onClick={() => onRemove(item)}
-                            aria-label={t('home.searchHistoryRemove', { query: item })}
-                            title={t('home.searchHistoryRemove', { query: item })}
-                            className="mr-1 grid h-4 w-4 shrink-0 place-items-center rounded-full opacity-45 transition-opacity hover:opacity-100"
-                        >
-                            <X size={10} />
-                        </button>
-                    </span>
-                ))}
+                            <button
+                                type="button"
+                                {...getOptionProps?.(index)}
+                                onMouseDown={keepFocus}
+                                onMouseEnter={() => onHover?.(index)}
+                                onClick={() => onPick(item)}
+                                title={item}
+                                className="min-w-0 truncate py-1 pl-2.5 pr-1 text-xs"
+                            >
+                                {item}
+                            </button>
+                            <button
+                                type="button"
+                                onMouseDown={keepFocus}
+                                onClick={() => onRemove(item)}
+                                aria-label={t('home.searchHistoryRemove', { query: item })}
+                                title={t('home.searchHistoryRemove', { query: item })}
+                                className="mr-1 grid h-4 w-4 shrink-0 place-items-center rounded-full opacity-45 transition-opacity hover:opacity-100"
+                            >
+                                <X size={10} />
+                            </button>
+                        </span>
+                    );
+                })}
             </div>
         </div>
     );

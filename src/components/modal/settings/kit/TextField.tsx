@@ -6,7 +6,7 @@ import { useRowAria } from './Row';
 // onCommit, which runs when the field loses focus or Enter is pressed, once for each text typed.
 
 /** The surface of a settings field; the number field and the text area draw the same one. Focus is marked by the border. */
-export const FIELD_SURFACE_CLASS = 'st-t-fast max-w-full rounded-lg border border-transparent bg-[var(--st-fill)] text-[color:var(--st-t1)] outline-none transition-colors placeholder:text-[color:var(--st-t3)] focus-within:border-[var(--st-accent)]';
+export const FIELD_SURFACE_CLASS = 'focus-ring-within st-t-fast max-w-full rounded-lg border border-transparent bg-[var(--st-fill)] text-[color:var(--st-t1)] transition-colors placeholder:text-[color:var(--st-t3)] focus-within:border-[var(--st-accent)]';
 
 /** A field of one line. */
 export const FIELD_CLASS = `${FIELD_SURFACE_CLASS} h-8 text-[13px]`;

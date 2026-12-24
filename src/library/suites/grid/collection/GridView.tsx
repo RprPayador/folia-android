@@ -1923,7 +1923,7 @@ export const GridView: React.FC<GridViewProps> = ({
                                                     void handleSourceEditToggle();
                                                 }
                                             }}
-                                            className="w-full rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-xl font-bold outline-none transition-colors focus:border-sky-400"
+                                            className="w-full rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-xl font-bold transition-colors focus:border-sky-400"
                                             style={{ color: 'var(--text-primary)' }}
                                             autoFocus
                                         />

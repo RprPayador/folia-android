@@ -124,3 +124,27 @@ export const isCommandPaletteShortcut = (event: KeyboardEvent): boolean => (
 export const hasOpenSheet = () => Boolean(
     document.querySelector('[data-folia-sheet="true"]')
 );
+
+const SKIP_LINK_SELECTOR = '[data-testid="skip-to-main-content"]';
+
+/**
+ * Whether a bare Tab keydown should yield to the browser so the SkipLink can receive focus
+ * on initial load (from document body/root) and be tabbed away from when already focused.
+ */
+export const shouldYieldTabToSkipLink = (
+    event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey' | 'target'>,
+): boolean => {
+    if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) {
+        return false;
+    }
+    if (event.target instanceof Element && event.target.closest(SKIP_LINK_SELECTOR)) {
+        return true;
+    }
+    if (event.shiftKey || typeof document === 'undefined') {
+        return false;
+    }
+    const active = document.activeElement;
+    const isAtDocumentRoot = (event.target === null || event.target === document.body || event.target === document.documentElement)
+        && (!active || active === document.body || active === document.documentElement);
+    return isAtDocumentRoot && document.querySelector(SKIP_LINK_SELECTOR) !== null;
+};

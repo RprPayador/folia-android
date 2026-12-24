@@ -962,6 +962,9 @@ export default {
       "输入一个功能或命令试试看"
     ],
     "destination": "命令台",
+    "dialogLabel": "命令面板",
+    "inputLabel": "命令面板",
+    "resultsLabel": "命令结果",
     "close": "关闭命令台",
     "runPinnedCommand": "执行快捷命令：{{command}}",
     "empty": "没有匹配的命令",
@@ -7923,5 +7926,13 @@ export default {
     "integration": {
       "desktopOnlyNote": "Discord Rich Presence、本地 OBS 浏览器源服务与本地歌词 HTTP 服务依赖桌面常驻进程，仅适用于桌面端；Navidrome、同步服务、听歌报告与网页舞台模式均已在 Android 端完整支持。"
     }
+  },
+  "a11y": {
+    "skipToContent": "跳至主要内容",
+    "playerPanel": "播放面板",
+    "playbackControls": "播放控制",
+    "playerViewHeading": "正在播放",
+    "latticeViewHeading": "队列墙",
+    "homeViewHeading": "音乐资料库"
   }
 } as const;

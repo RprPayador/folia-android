@@ -217,7 +217,7 @@ const PlaylistSelectionDialog: React.FC<PlaylistSelectionDialogProps> = ({
             )}
 
             {regular.length > SEARCH_THRESHOLD && (
-                <label className="st-t-fast mb-2.5 flex h-9 shrink-0 items-center gap-2 rounded-lg border border-transparent bg-[var(--st-fill)] px-3 transition-colors focus-within:border-[var(--st-accent)]">
+                <label className="focus-ring-within st-t-fast mb-2.5 flex h-9 shrink-0 items-center gap-2 rounded-lg border border-transparent bg-[var(--st-fill)] px-3 transition-colors focus-within:border-[var(--st-accent)]">
                     <Search size={14} className="shrink-0 text-[color:var(--st-t3)]" />
                     <input
                         data-autofocus
@@ -226,7 +226,7 @@ const PlaylistSelectionDialog: React.FC<PlaylistSelectionDialogProps> = ({
                         onChange={(event) => setQuery(event.target.value)}
                         placeholder={t('playlist.searchPlaylists')}
                         aria-label={t('playlist.searchPlaylists')}
-                        className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-[color:var(--st-t1)] outline-none placeholder:text-[color:var(--st-t3)]"
+                        className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-[color:var(--st-t1)] placeholder:text-[color:var(--st-t3)]"
                     />
                 </label>
             )}
@@ -305,7 +305,7 @@ const PlaylistSelectionDialog: React.FC<PlaylistSelectionDialogProps> = ({
                             placeholder={t('localMusic.enterPlaylistName')}
                             aria-label={t('localMusic.enterPlaylistName')}
                             disabled={isCreating}
-                            className="st-t-fast h-9 min-w-0 flex-1 rounded-lg border border-transparent bg-[var(--st-fill)] px-3 text-[13px] text-[color:var(--st-t1)] outline-none transition-colors placeholder:text-[color:var(--st-t3)] focus:border-[var(--st-accent)]"
+                            className="st-t-fast h-9 min-w-0 flex-1 rounded-lg border border-transparent bg-[var(--st-fill)] px-3 text-[13px] text-[color:var(--st-t1)] transition-colors placeholder:text-[color:var(--st-t3)] focus:border-[var(--st-accent)]"
                         />
                         <SheetButton variant="primary" onClick={() => void confirmCreate()} disabled={isCreating || !draftName.trim()}>
                             {isCreating ? <Loader2 size={14} className="animate-spin" /> : t('playlist.createAndAdd')}

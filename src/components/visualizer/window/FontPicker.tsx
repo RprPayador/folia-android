@@ -278,7 +278,7 @@ export const FontPicker: React.FC<FontPickerProps> = ({
                                 placeholder={t('options.searchSystemFont')}
                                 aria-label={t('options.searchSystemFont')}
                                 spellCheck={false}
-                                className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-[color:var(--st-t3)]"
+                                className="min-w-0 flex-1 bg-transparent placeholder:text-[color:var(--st-t3)]"
                             />
                         </label>
                     )}

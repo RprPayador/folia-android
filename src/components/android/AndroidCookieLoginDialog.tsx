@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     ClipboardPaste,
@@ -15,6 +15,7 @@ import type { LibraryAccountController } from '../../library/core/account/accoun
 import type { OnlineProviderId } from '../../types/onlineMusic';
 import { omni } from '../../services/onlineMusic/omni';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
+import { useDialogA11y } from '../shared/useDialogA11y';
 import { readText } from '../../utils/system/clipboard';
 import {
     extractSourceVerificationUrl,
@@ -55,6 +56,15 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     const [verifyLinkError, setVerifyLinkError] = useState(false);
     const [clipboardFeedback, setClipboardFeedback] = useState<string | null>(null);
     const mountedRef = useRef(true);
+    const panelRef = useRef<HTMLDivElement>(null);
+    const titleId = useId();
+
+    useDialogA11y({
+        isOpen,
+        panelRef,
+        onClose,
+        closeDisabled: isSubmitting,
+    });
 
     useEffect(() => {
         mountedRef.current = true;
@@ -211,15 +221,19 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
 
     return (
         <div
+            data-folia-keyboard-window="true"
             data-testid="android-cookie-login-dialog"
             data-provider-id={providerId}
             className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 px-4 py-6"
-            role="dialog"
-            aria-modal="true"
-            aria-label={dialogTitle}
             onClick={onClose}
         >
             <div
+                ref={panelRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={titleId}
+                tabIndex={-1}
+                style={{ outline: 'none' }}
                 className={`max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border p-5 shadow-2xl sm:p-6 ${panelClass}`}
                 onClick={event => event.stopPropagation()}
             >
@@ -228,7 +242,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                         <span className={`flex h-10 w-10 items-center justify-center rounded-2xl ${isDaylight ? 'bg-zinc-900/8 text-zinc-900' : 'bg-white/10 text-white'}`}>
                             <KeyRound size={19} />
                         </span>
-                        <h2 className="text-lg font-semibold tracking-tight">{dialogTitle}</h2>
+                        <h2 id={titleId} className="text-lg font-semibold tracking-tight">{dialogTitle}</h2>
                     </div>
                     <button
                         type="button"
@@ -325,7 +339,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                 autoCapitalize="off"
                                 spellCheck={false}
                                 data-testid="android-dialog-verify-link-input"
-                                className={`min-h-[40px] min-w-0 flex-1 rounded-xl border px-3 text-xs outline-none transition-colors ${inputClass}`}
+                                className={`min-h-[40px] min-w-0 flex-1 rounded-xl border px-3 text-xs transition-colors ${inputClass}`}
                             />
                             <button
                                 type="button"
@@ -383,7 +397,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                             autoCapitalize="off"
                             spellCheck={false}
                             disabled={isSubmitting}
-                            className={`min-h-[46px] w-full rounded-2xl border py-2.5 pl-4 pr-14 text-sm outline-none transition-colors ${inputClass}`}
+                            className={`min-h-[46px] w-full rounded-2xl border py-2.5 pl-4 pr-14 text-sm transition-colors ${inputClass}`}
                         />
                         <button
                             type="button"

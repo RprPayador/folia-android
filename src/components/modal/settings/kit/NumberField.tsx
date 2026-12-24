@@ -89,7 +89,7 @@ export const NumberField: React.FC<NumberFieldProps> = ({ value, onChange, min, 
                         stepBy(event.key === 'ArrowUp' ? 1 : -1);
                     }
                 }}
-                className="min-w-0 flex-1 bg-transparent text-center tabular-nums outline-none placeholder:text-[color:var(--st-t3)] disabled:cursor-not-allowed"
+                className="min-w-0 flex-1 bg-transparent text-center tabular-nums placeholder:text-[color:var(--st-t3)] disabled:cursor-not-allowed"
             />
             {stepButton(1)}
         </span>

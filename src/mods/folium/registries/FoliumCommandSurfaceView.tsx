@@ -33,7 +33,7 @@ const FoliumCommandSurfaceView: React.FC<FoliumCommandSurfaceViewProps> = ({ com
     const token: FoliumParamFieldToken = useMemo(() => ({
         label: 'text-xs opacity-70 truncate',
         readonlyLabel: 'text-xs opacity-60 font-mono',
-        input: 'w-full rounded-lg px-2.5 py-1.5 text-xs outline-none min-w-0',
+        input: 'w-full rounded-lg px-2.5 py-1.5 text-xs min-w-0',
         inputStyle: { backgroundColor: colorWithAlpha(theme.backgroundColor, 0.3), border: `1px solid ${fieldBorder}`, color: 'var(--text-primary)' },
         rangeStyle: { accentColor: theme.accentColor },
         toggleOn: '',

@@ -962,6 +962,9 @@ export default {
       "Thử xem: nhập một tính năng hoặc lệnh"
     ],
     "destination": "Bảng lệnh",
+    "dialogLabel": "Bảng lệnh",
+    "inputLabel": "Bảng lệnh",
+    "resultsLabel": "Kết quả lệnh",
     "close": "Đóng bảng lệnh",
     "runPinnedCommand": "Chạy lệnh đã ghim: {{command}}",
     "empty": "Không tìm thấy lệnh phù hợp",
@@ -7925,5 +7928,13 @@ export default {
     "integration": {
       "desktopOnlyNote": "Discord Rich Presence, máy chủ OBS Browser Source nội bộ và Lyric HTTP API nội bộ chỉ khả dụng trên desktop. Navidrome, Sync Server, Scrobble và Chế độ Sân khấu Web đều hoạt động trên Android."
     }
+  },
+  "a11y": {
+    "skipToContent": "Chuyển đến nội dung chính",
+    "playerPanel": "Bảng điều khiển phát nhạc",
+    "playbackControls": "Điều khiển phát nhạc",
+    "playerViewHeading": "Đang phát",
+    "latticeViewHeading": "Tường hàng đợi",
+    "homeViewHeading": "Thư viện nhạc"
   }
 } as const;

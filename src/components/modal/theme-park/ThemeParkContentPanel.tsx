@@ -106,7 +106,7 @@ const ThemeParkContentPanel: React.FC<ThemeParkContentPanelProps> = ({
                             placeholder={t('theme.wordColorWordPlaceholder')}
                             aria-label={t('theme.wordColorWordPlaceholder')}
                             autoFocus={index === addedIndex}
-                            className="st-t-fast h-8 min-w-0 flex-1 rounded-lg bg-transparent px-1.5 text-[13px] text-[color:var(--st-t1)] outline-none transition-colors placeholder:text-[color:var(--st-t3)] focus:bg-[var(--st-fill)]"
+                            className="st-t-fast h-8 min-w-0 flex-1 rounded-lg bg-transparent px-1.5 text-[13px] text-[color:var(--st-t1)] transition-colors placeholder:text-[color:var(--st-t3)] focus:bg-[var(--st-fill)]"
                             spellCheck={false}
                         />
                         <span className="shrink-0 font-mono text-xs text-[color:var(--st-t2)]">

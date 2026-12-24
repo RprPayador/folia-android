@@ -3366,7 +3366,7 @@
   },
   "src/components/modal/LocalLibraryEntityPanel.tsx": {
     "@stylistic/indent": {
-      "count": 151
+      "count": 117
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3

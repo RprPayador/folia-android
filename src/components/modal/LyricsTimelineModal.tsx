@@ -1,8 +1,9 @@
-import React, { useMemo, useState, useRef, useEffect } from 'react';
+import React, { useId, useMemo, useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence, MotionValue, useMotionValueEvent } from 'framer-motion';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LyricData, Theme } from '../../types';
+import { useDialogA11y } from '../shared/useDialogA11y';
 import { IconButton } from '../shared/IconButton';
 
 interface LyricsTimelineModalProps {
@@ -57,7 +58,14 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
     const scrollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const userScrollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const isAutoScrolling = useRef(false);
-    const windowRef = useRef<HTMLDivElement>(null);
+    const panelRef = useRef<HTMLDivElement>(null);
+    const titleId = useId();
+
+    useDialogA11y({
+        isOpen,
+        panelRef,
+        onClose,
+    });
 
     // Track active line
     useMotionValueEvent(currentTime, "change", (latest) => {
@@ -72,27 +80,6 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
     useEffect(() => {
         setActiveLineIndex(-1);
     }, [lyrics]);
-
-    // Close on Escape key
-    useEffect(() => {
-        if (!isOpen) return undefined;
-
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape' || event.repeat) return;
-            // The command palette can open above the timeline; its Escape is its own.
-            const target = event.target;
-            if (target instanceof Element) {
-                const owner = target.closest('[data-folia-keyboard-window="true"]');
-                if (owner && owner !== windowRef.current) return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
-            onClose();
-        };
-
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onClose]);
 
     // Handle user scroll
     const handleScroll = () => {
@@ -217,7 +204,6 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
         <AnimatePresence>
             {isOpen && (
                 <motion.div
-                    ref={windowRef}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
@@ -226,6 +212,12 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
                     onClick={onClose}
                 >
                     <motion.div
+                        ref={panelRef}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby={titleId}
+                        tabIndex={-1}
+                        style={{ outline: 'none' }}
                         initial={{ scale: 0.9, opacity: 0 }}
                         animate={{ scale: 1, opacity: 1 }}
                         exit={{ scale: 0.9, opacity: 0 }}
@@ -234,7 +226,7 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
                     >
                         {/* Header */}
                         <div className="flex justify-between items-center mb-8 flex-shrink-0">
-                            <h2 className={`text-2xl font-bold ${headerText}`}>{t('timeline.title')}</h2>
+                            <h2 id={titleId} className={`text-2xl font-bold ${headerText}`}>{t('timeline.title')}</h2>
                             <IconButton
                                 aria-label={t('ui.close')}
                                 onClick={onClose}

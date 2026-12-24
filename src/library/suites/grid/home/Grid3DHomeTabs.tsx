@@ -38,7 +38,10 @@ export const Grid3DHomeTabs: React.FC<Grid3DHomeTabsProps> = ({
     return (
         <div className={`relative ${navPillBg} backdrop-blur-md p-1 rounded-3xl scale-90 md:scale-100 origin-center max-w-full`}>
             {/* 窄窗口里放不下一行时折成两行（圆角是 3xl：一行时仍是胶囊形）。 */}
-            <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-0" role="navigation">
+            <nav
+                className="inline-flex max-w-full flex-wrap items-center justify-center gap-0"
+                aria-label={t('home.navMenu')}
+            >
                 {groups.map((group) => {
                     return (
                         <span key={group.key} title={group.disabledReason || group.label} className="inline-flex">
@@ -102,7 +105,7 @@ export const Grid3DHomeTabs: React.FC<Grid3DHomeTabsProps> = ({
                         </span>
                     </button>
                 )}
-            </div>
+            </nav>
         </div>
     );
 };

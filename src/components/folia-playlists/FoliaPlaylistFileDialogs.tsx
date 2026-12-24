@@ -382,7 +382,7 @@ export const FoliaPlaylistImportDialog: React.FC<{
                                 }}
                                 placeholder={t('localMusic.enterPlaylistName')}
                                 aria-label={t('localMusic.enterPlaylistName')}
-                                className="st-t-fast h-9 w-full rounded-lg border border-transparent bg-[var(--st-fill)] px-3 text-[13px] text-[color:var(--st-t1)] outline-none transition-colors placeholder:text-[color:var(--st-t3)] focus:border-[var(--st-accent)] disabled:opacity-60"
+                                className="st-t-fast h-9 w-full rounded-lg border border-transparent bg-[var(--st-fill)] px-3 text-[13px] text-[color:var(--st-t1)] transition-colors placeholder:text-[color:var(--st-t3)] focus:border-[var(--st-accent)] disabled:opacity-60"
                             />
                         </label>
                         <div className="flex flex-col gap-1" data-folia-file-summary>

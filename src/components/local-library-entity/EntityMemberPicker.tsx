@@ -68,14 +68,14 @@ export const EntityMemberPicker = ({ memberSongs, selectedSongIds, onToggle, isD
 
     return (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div className={`flex items-center gap-3 rounded-2xl border px-4 py-3 transition-all duration-200 ${inputTheme}`}>
+            <div className={`focus-ring-within flex items-center gap-3 rounded-2xl border px-4 py-3 transition-all duration-200 ${inputTheme}`}>
                 <Search size={16} className="text-blue-500 opacity-80" />
                 <input
                     value={query}
                     onChange={event => setQuery(event.target.value)}
                     placeholder={t('localMusic.searchEntitySongs')}
                     aria-label={t('localMusic.searchEntitySongs')}
-                    className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+                    className="min-w-0 flex-1 bg-transparent text-[13px]"
                 />
             </div>
 

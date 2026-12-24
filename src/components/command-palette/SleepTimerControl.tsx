@@ -60,7 +60,7 @@ const SleepTimerNumberField: React.FC<NumberFieldProps> = ({ isDaylight, label, 
             onChange={handleChange}
             onFocus={(event) => event.currentTarget.select()}
             aria-label={label}
-            className={`w-16 rounded-lg border px-3 py-2 text-center text-sm outline-none transition-colors ${isDaylight
+            className={`w-16 rounded-lg border px-3 py-2 text-center text-sm transition-colors ${isDaylight
                 ? 'border-black/10 bg-white/60 text-zinc-900'
                 : 'border-white/10 bg-black/40 text-white'
                 }`}
