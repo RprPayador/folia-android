@@ -236,18 +236,105 @@ export function useMeasuredGalleryRowStride(
     };
 }
 
+const parseCssPx = (raw: string | null | undefined): number => {
+    if (!raw) return 0;
+    const parsed = parseFloat(raw.trim());
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+};
+
+/**
+ * Resolves the effective bottom safe-area inset in pixels from `--folia-safe-bottom`
+ * (covering both CSS `env(safe-area-inset-bottom)` and native-injected `--android-safe-bottom`).
+ * Returns `0` in non-DOM environments.
+ */
+export function readSafeAreaBottomPx(probeEl?: HTMLElement | null): number {
+    if (typeof document === 'undefined') return 0;
+    const root = document.documentElement;
+    if (!root) return 0;
+
+    let resolved = parseCssPx(root.style.getPropertyValue('--android-safe-bottom'));
+    resolved = Math.max(resolved, parseCssPx(root.style.getPropertyValue('--folia-safe-bottom')));
+
+    if (typeof getComputedStyle === 'function') {
+        const rootStyle = getComputedStyle(root);
+        resolved = Math.max(
+            resolved,
+            parseCssPx(rootStyle.getPropertyValue('--android-safe-bottom')),
+            parseCssPx(rootStyle.getPropertyValue('--folia-safe-bottom')),
+        );
+        if (probeEl) {
+            resolved = Math.max(resolved, parseCssPx(getComputedStyle(probeEl).paddingBottom));
+        }
+    }
+
+    return resolved;
+}
+
+/**
+ * Subscribes to the live bottom safe-area inset (`--folia-safe-bottom` / `--android-safe-bottom`),
+ * reacting to native style mutations on `document.documentElement` and viewport resizes.
+ */
+export function useSafeAreaBottomPx(): number {
+    const [safeBottomPx, setSafeBottomPx] = useState<number>(() => readSafeAreaBottomPx());
+
+    useLayoutEffect(() => {
+        if (typeof document === 'undefined' || !document.documentElement) return undefined;
+
+        let probeEl: HTMLDivElement | null = null;
+        if (document.body) {
+            probeEl = document.createElement('div');
+            probeEl.setAttribute('aria-hidden', 'true');
+            probeEl.style.cssText = 'position:fixed;bottom:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-bottom:var(--folia-safe-bottom,0px);';
+            document.body.appendChild(probeEl);
+        }
+
+        const sync = () => {
+            const next = readSafeAreaBottomPx(probeEl);
+            setSafeBottomPx(prev => (Math.abs(prev - next) <= 0.5 ? prev : next));
+        };
+
+        sync();
+
+        let observer: MutationObserver | null = null;
+        if (typeof MutationObserver !== 'undefined') {
+            observer = new MutationObserver(sync);
+            observer.observe(document.documentElement, {
+                attributes: true,
+                attributeFilter: ['style', 'data-android-immersive'],
+            });
+        }
+
+        const win = typeof window !== 'undefined' ? window : null;
+        win?.addEventListener('resize', sync);
+        const visualViewport = win?.visualViewport ?? null;
+        visualViewport?.addEventListener('resize', sync);
+
+        return () => {
+            observer?.disconnect();
+            win?.removeEventListener('resize', sync);
+            visualViewport?.removeEventListener('resize', sync);
+            probeEl?.remove();
+        };
+    }, []);
+
+    return safeBottomPx;
+}
+
 /** Numeric bottom clearance (px) matching computeStreamingBottomPadding for virtualized bottom spacer rows. */
 export function computeStreamingBottomPaddingPx({
     hasMiniPlayer,
     useLeftRail,
+    safeBottomPx = 0,
 }: {
     hasMiniPlayer: boolean;
     useLeftRail: boolean;
+    safeBottomPx?: number;
 }): number {
-    if (useLeftRail) {
-        return hasMiniPlayer ? 80 : 28;
-    }
-    return hasMiniPlayer ? 118 : 58;
+    const base = useLeftRail
+        ? (hasMiniPlayer ? 80 : 28)
+        : (hasMiniPlayer ? 118 : 58);
+    const safe = Number.isFinite(safeBottomPx) && safeBottomPx > 0 ? Math.ceil(safeBottomPx) : 0;
+    return base + safe;
 }
 
 /** Splits a flat array into fixed-size rows for virtualized multi-column grids. */

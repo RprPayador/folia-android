@@ -1390,7 +1390,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 }
 
 .android-subtabs.is-compact .android-subtab {
-    min-height: 34px;
+    min-height: 44px;
     flex: 1 0 auto;
     padding: 0 10px;
     font-size: 12px;
@@ -1406,10 +1406,53 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     .android-subtabs.is-compact .android-tab-full { display: none; }
     .android-subtabs.is-compact .android-tab-short { display: inline; }
     .android-subtabs.is-compact .android-subtab {
-        min-height: 40px;
+        min-height: 44px;
         padding: 0 6px;
         letter-spacing: normal;
     }
+}
+
+/* 手机横屏（如 844x390）：收紧顶栏垂直内边距与子标签宽度，优先启用短文案避免触发堆叠换行。 */
+.android-touch-home[data-android-viewport="phone-landscape"] .android-home-header {
+    gap: 0 4px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] .android-home-title {
+    font-size: 17px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] .android-home-subtabs .android-tab-full {
+    display: none;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] .android-home-subtabs .android-tab-short {
+    display: inline;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] .android-home-subtabs .android-subtab {
+    gap: 4px;
+    padding: 0 10px;
+    letter-spacing: 0.02em;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail {
+    --android-rail-pad-top: 8px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail > div:first-child {
+    gap: 6px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail [data-testid="android-rail-footer"] {
+    margin-top: 4px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-rail-item,
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-rail-ai-btn,
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-rail-settings-btn {
+    min-height: 44px;
 }
 
 .android-sheet-backdrop { background: rgb(0 0 0 / 45%); }
@@ -1490,6 +1533,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 
 /* 按下去只有封面微缩一下（合成器 transform），卡片本身不动。 */
 .android-gallery-card:active .android-gallery-cover img { transform: scale(0.97); }
+.android-gallery-card:active .android-gallery-cover .android-gallery-empty { transform: scale(0.97); }
 
 /* 选中态：与 Lattice 正在播放的海报同一道强调色内描边。 */
 .android-gallery-card.is-selected .android-gallery-cover::after {
@@ -1506,6 +1550,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     height: 100%;
     place-items: center;
     color: var(--android-ink-faint);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .android-gallery-eyebrow {
@@ -1643,7 +1688,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 /* Feed 分区标题行右侧的动作（队列播放 / 单独刷新）：与「全部 N ›」同一行的轻按钮，不带圆角盒子。 */
 .android-feed-action {
     display: inline-flex;
-    min-height: 40px;
+    min-height: 44px;
     flex: none;
     align-items: center;
     justify-content: center;
@@ -1663,7 +1708,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-feed-action svg { width: 15px; height: 15px; flex: none; }
 .android-feed-action:active { color: var(--android-ink); background: var(--android-fill-soft); }
 .android-feed-action:disabled { opacity: 0.55; cursor: default; }
-.android-feed-action.is-icon { width: 40px; padding: 0; }
+.android-feed-action.is-icon { width: 44px; padding: 0; }
 
 .android-feed-track-list { display: flex; flex-direction: column; }
 
@@ -1786,7 +1831,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     place-items: center;
 }
 
-.android-music-bar .android-feed-action { width: 44px; min-height: 43px; color: var(--android-ink); }
+.android-music-bar .android-feed-action { width: 44px; min-height: 44px; color: var(--android-ink); }
 .android-music-bar .android-feed-action svg { width: 18px; height: 18px; }
 .android-music-bar .android-chrome-button { font-size: 12px; padding: 0 6px; }
 
@@ -1818,18 +1863,23 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-underline-input:focus { border-bottom-color: var(--android-accent); }
 .android-underline-input::placeholder { color: var(--android-ink-faint); }
 
-/* ---------- 悬浮迷你播放器：纯投影的纸，没有 1px 描边 ---------- */
+/* ---------- 悬浮迷你播放器：发丝描边、同心圆角、按压反馈与底部细进度条 ---------- */
 
 .android-mini-player {
     display: flex;
     align-items: center;
     gap: 6px;
+    overflow: hidden;
     padding: 4px 6px 4px 4px;
-    border: 0;
+    border: 1px solid var(--android-rule);
     border-radius: 14px;
     color: var(--android-ink);
     background: var(--android-paper);
     box-shadow: var(--android-shadow);
+}
+
+.android-mini-player .android-chrome-button.is-icon {
+    border-radius: 10px;
 }
 
 .android-mini-open {
@@ -1839,13 +1889,20 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     flex: 1 1 auto;
     align-items: center;
     gap: 12px;
-    padding: 0;
+    padding: 0 4px 0 0;
     border: 0;
+    border-radius: 10px;
     color: inherit;
     text-align: left;
     background: transparent;
     cursor: pointer;
     touch-action: manipulation;
+    transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.android-mini-open:active {
+    background: var(--android-fill-soft);
+    transform: scale(0.985);
 }
 
 .android-mini-cover {
@@ -1855,7 +1912,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     flex: none;
     overflow: hidden;
     place-items: center;
-    border-radius: 4px;
+    border-radius: 10px;
     color: var(--android-ink-faint);
     background: var(--android-fill-soft);
 }
@@ -1863,6 +1920,24 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-mini-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .android-mini-title { overflow: hidden; font-size: 14px; font-weight: 700; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .android-mini-artist { overflow: hidden; color: var(--android-ink-soft); font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+
+.android-mini-progress {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 2px;
+    pointer-events: none;
+    background: var(--android-hairline);
+}
+
+.android-mini-progress-fill {
+    width: 100%;
+    height: 100%;
+    transform-origin: left center;
+    transform: scaleX(0);
+    background: var(--android-accent);
+}
 
 /* ---------- 专辑 / 歌单详情：大封面抬头 + 氛围底色 + 发丝线曲目列表 ---------- */
 
@@ -2004,7 +2079,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-track-tag.is-warning { border-color: var(--android-warning-border); color: #f59e0b; }
 
 @media (prefers-reduced-motion: reduce) {
-    .android-touch-home :is(.android-chrome-button, .android-gallery-cover img, .android-rail-item, .android-rail-item::before, .android-subtab, .android-accordion-bar) {
+    .android-touch-home :is(.android-chrome-button, .android-gallery-cover img, .android-gallery-empty, .android-mini-open, .android-rail-item, .android-rail-item::before, .android-subtab, .android-accordion-bar) {
         transition: none;
     }
 }
@@ -2051,7 +2126,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 }
 
 .android-home-header:not(.has-subtabs) .android-home-trigger {
-    min-height: 38px;
+    min-height: 44px;
 }
 
 .android-home-trigger.is-open { background: var(--android-fill-active); }

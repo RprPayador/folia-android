@@ -30,7 +30,8 @@ import { useLibraryAccountProviders } from '../../library/core/account/useLibrar
 import { omni } from '../../services/onlineMusic/omni';
 import { createAndroidSourceProxyClient } from '../../services/androidSourceProxy';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
-import { usePlaybackStore } from '../../stores/usePlaybackStore';
+import { selectDisplayDuration, usePlaybackStore } from '../../stores/usePlaybackStore';
+import { currentTime as playbackCurrentTime } from '../../stores/motionSignals';
 import { useLibraryPlayerOcclusionStore } from '../../stores/useLibraryPlayerOcclusionStore';
 import { openSettings } from '../../stores/useSettingsModalStore';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
@@ -118,6 +119,39 @@ const MINI_COVER_PX = 96;
 const LEFT_RAIL_WIDTH_PX = 216;
 const MINI_PLAYER_RAIL_GAP_PX = 24;
 const HEADER_GROUP_GAP_PX = 8;
+const MOBILE_SHEET_ANCHOR_GAP_PX = 6;
+
+/** Zero-rerender 2px progress bar driven directly by the shared `currentTime` MotionValue. */
+const MiniPlayerProgressBar: React.FC<{ fallbackDurationSec: number }> = React.memo(function MiniPlayerProgressBar({
+    fallbackDurationSec,
+}) {
+    const storeDuration = usePlaybackStore(selectDisplayDuration);
+    const effectiveDuration = storeDuration > 0 ? storeDuration : fallbackDurationSec;
+    const fillRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        const apply = (timeSec: number) => {
+            const node = fillRef.current;
+            if (!node) return;
+            const ratio = effectiveDuration > 0 && Number.isFinite(timeSec)
+                ? Math.max(0, Math.min(1, timeSec / effectiveDuration))
+                : 0;
+            node.style.transform = `scaleX(${ratio})`;
+        };
+        apply(playbackCurrentTime.get());
+        return playbackCurrentTime.on('change', apply);
+    }, [effectiveDuration]);
+
+    return (
+        <div
+            data-testid="android-mini-progress"
+            className="android-mini-progress"
+            aria-hidden="true"
+        >
+            <div ref={fillRef} className="android-mini-progress-fill" />
+        </div>
+    );
+});
 
 interface SubmenuSourceAvatarProps {
     providerId: OnlineProviderId;
@@ -467,8 +501,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             className={`android-subtab${active ? ' is-active' : ''}`}
                         >
                             {tab.icon}
-                            <span className={compact ? 'android-tab-full' : 'truncate'}>{tab.label}</span>
-                            {compact && <span className="android-tab-short">{t(`android.streaming.shortTabs.${tab.id}`)}</span>}
+                            <span className="android-tab-full truncate">{tab.label}</span>
+                            <span className="android-tab-short">{t(`android.streaming.shortTabs.${tab.id}`)}</span>
                         </button>
                     );
                 })}
@@ -486,7 +520,39 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const headerTitleGroupRef = useRef<HTMLDivElement | null>(null);
     const headerSubTabsRef = useRef<HTMLDivElement | null>(null);
     const headerActionsRef = useRef<HTMLDivElement | null>(null);
+    const mobileSubTabsStripRef = useRef<HTMLDivElement | null>(null);
     const [isSubTabsStacked, setIsSubTabsStacked] = useState(false);
+    const [mobileSheetTopPx, setMobileSheetTopPx] = useState<number | null>(null);
+
+    useLayoutEffect(() => {
+        if (useLeftRail || activeSection !== 'streaming' || !isMobileStreamingMenuOpen) {
+            setMobileSheetTopPx(null);
+            return undefined;
+        }
+        const updateAnchor = () => {
+            const anchorEl = mobileSubTabsStripRef.current ?? headerRef.current;
+            const mainEl = headerRef.current?.closest('main');
+            if (!anchorEl || !mainEl) return;
+            const anchorRect = anchorEl.getBoundingClientRect();
+            const mainRect = mainEl.getBoundingClientRect();
+            const bottomOffset = anchorRect.bottom - mainRect.top;
+            if (bottomOffset <= 0) return;
+            const next = Math.ceil(bottomOffset + MOBILE_SHEET_ANCHOR_GAP_PX);
+            setMobileSheetTopPx(prev => (prev === next ? prev : next));
+        };
+        updateAnchor();
+        let observer: ResizeObserver | null = null;
+        if (typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(updateAnchor);
+            if (headerRef.current) observer.observe(headerRef.current);
+            if (mobileSubTabsStripRef.current) observer.observe(mobileSubTabsStripRef.current);
+        }
+        window.addEventListener('resize', updateAnchor);
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener('resize', updateAnchor);
+        };
+    }, [activeSection, isMobileStreamingMenuOpen, selectedSourceIds.length, useLeftRail, viewport.height, viewport.width]);
 
     useLayoutEffect(() => {
         const header = headerRef.current;
@@ -589,16 +655,25 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 />
                             )}
                             <span className="android-source-name">{label}</span>
-                            <span
-                                data-testid={`android-submenu-status-${provider.providerId}`}
-                                data-signed-in={signedIn ? 'true' : 'false'}
-                                className={`android-source-status ${signedIn ? 'is-signed-in' : 'is-signed-out'}`}
-                                title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
-                            />
-                            {variant === 'mobile' && (
-                                <span className="android-body-text ml-auto min-w-0 truncate text-xs">
-                                    {signedIn ? provider.user!.nickname : t('android.sources.statusSignedOut')}
+                            {variant === 'mobile' ? (
+                                <span className="android-source-meta android-body-text">
+                                    <span
+                                        data-testid={`android-submenu-status-${provider.providerId}`}
+                                        data-signed-in={signedIn ? 'true' : 'false'}
+                                        className={`android-source-status ${signedIn ? 'is-signed-in' : 'is-signed-out'}`}
+                                        title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
+                                    />
+                                    <span className="min-w-0 truncate text-xs">
+                                        {signedIn ? provider.user!.nickname : t('android.sources.statusSignedOut')}
+                                    </span>
                                 </span>
+                            ) : (
+                                <span
+                                    data-testid={`android-submenu-status-${provider.providerId}`}
+                                    data-signed-in={signedIn ? 'true' : 'false'}
+                                    className={`android-source-status ${signedIn ? 'is-signed-in' : 'is-signed-out'}`}
+                                    title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
+                                />
                             )}
                         </button>
 
@@ -645,7 +720,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     right: `calc(var(--folia-safe-right) + ${splitRightOffset}px)`,
                     bottom: useLeftRail
                         ? 'calc(var(--folia-safe-bottom) + 16px)'
-                        : 'calc(var(--folia-safe-bottom) + 54px)',
+                        : 'calc(var(--folia-safe-bottom) + 62px)',
                 }}
             >
                 <button
@@ -689,6 +764,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         {isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
                     </button>
                 )}
+                <MiniPlayerProgressBar
+                    fallbackDurationSec={currentTrack.durationMs && currentTrack.durationMs > 0 ? currentTrack.durationMs / 1000 : 0}
+                />
             </div>
         );
     };
@@ -707,7 +785,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     className="android-rail android-rail-scroll relative z-50 flex shrink-0 flex-col items-stretch justify-between overflow-y-auto"
                     style={{
                         width: `calc(${LEFT_RAIL_WIDTH_PX}px + var(--folia-safe-left))`,
-                        paddingTop: 'calc(var(--folia-safe-top) + 18px)',
+                        paddingTop: 'calc(var(--folia-safe-top) + var(--android-rail-pad-top, 18px))',
                         paddingLeft: 'var(--folia-safe-left)',
                     }}
                 >
@@ -956,6 +1034,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     {/* Compact secondary view switcher for phone portrait only */}
                     {!useLeftRail && activeSection === 'streaming' && selectedSourceIds.length > 0 && (
                         <div
+                            ref={mobileSubTabsStripRef}
                             data-testid="android-mobile-subtabs-strip"
                             className="android-mobile-subtabs-strip shrink-0"
                         >
@@ -973,7 +1052,13 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             />
                             <div
                                 data-testid="android-mobile-streaming-panel"
-                                style={{ top: 'calc(var(--folia-safe-top) + 60px)' }}
+                                style={{
+                                    top: mobileSheetTopPx !== null
+                                        ? `${mobileSheetTopPx}px`
+                                        : (selectedSourceIds.length > 0
+                                            ? 'calc(var(--folia-safe-top) + 96px)'
+                                            : 'calc(var(--folia-safe-top) + 56px)'),
+                                }}
                                 className="android-sheet absolute left-3 right-3 z-50 px-4 pb-2 pt-1"
                             >
                                 <div className="flex items-center justify-between">
