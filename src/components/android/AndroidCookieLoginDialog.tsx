@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
     ClipboardPaste,
@@ -219,7 +220,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         ? 'border-black/12 bg-white text-zinc-800 hover:bg-zinc-100'
         : 'border-white/15 bg-white/[0.06] text-zinc-100 hover:bg-white/[0.12]';
 
-    return (
+    const dialog = (
         <div
             data-folia-keyboard-window="true"
             data-testid="android-cookie-login-dialog"
@@ -437,6 +438,8 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
             </div>
         </div>
     );
+
+    return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
 };
 
 export default AndroidCookieLoginDialog;

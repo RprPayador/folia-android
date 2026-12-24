@@ -356,6 +356,27 @@ html[data-android-app='true'] .lattice-root.is-daylight .lattice-sections-list {
     background: rgb(250 250 252 / 96%);
 }
 
+html[data-android-app='true'] .status-toast-portal {
+    --android-toast-bottom-offset: 16px;
+    top: auto;
+    bottom: calc(var(--folia-safe-bottom, 0px) + var(--android-toast-bottom-offset));
+    padding-left: calc(var(--folia-safe-left, 0px) + 16px);
+    padding-right: calc(var(--folia-safe-right, 0px) + 16px);
+}
+
+/* 首页存在底栏或悬浮迷你播放器且未处于全屏播放/弹窗态时，自动抬升底部提示条避让。 */
+html[data-android-app='true']:not([data-android-stage]):not(:has([data-android-settings='true'], [data-android-studio='true'], [data-folia-sheet='true'])):has(.android-bottom-nav) .status-toast-portal {
+    --android-toast-bottom-offset: 64px;
+}
+
+html[data-android-app='true']:not([data-android-stage]):not(:has([data-android-settings='true'], [data-android-studio='true'], [data-folia-sheet='true'])):has(.android-mini-player) .status-toast-portal {
+    --android-toast-bottom-offset: 78px;
+}
+
+html[data-android-app='true']:not([data-android-stage]):not(:has([data-android-settings='true'], [data-android-studio='true'], [data-folia-sheet='true'])):has(.android-bottom-nav):has(.android-mini-player) .status-toast-portal {
+    --android-toast-bottom-offset: 116px;
+}
+
 html[data-android-app='true'] .status-toast {
     --toast-glass: rgba(20, 20, 26, 0.92);
     backdrop-filter: none;
@@ -363,6 +384,32 @@ html[data-android-app='true'] .status-toast {
 
 html[data-android-app='true'] .status-toast.is-daylight {
     --toast-glass: rgba(252, 252, 254, 0.94);
+}
+
+html[data-android-app='true'] .status-toast.has-buttons {
+    padding: 6px 8px 6px 16px;
+}
+
+html[data-android-app='true'] .status-toast.has-buttons .status-toast-line {
+    min-height: 44px;
+}
+
+html[data-android-app='true'] .status-toast-buttons {
+    align-items: center;
+    gap: 6px;
+}
+
+html[data-android-app='true'] .status-toast-button {
+    height: auto;
+    min-height: 44px;
+    padding: 0 16px;
+    font-size: 13px;
+    line-height: 1.2;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .status-toast-button.is-ghost {
+    padding: 0 14px;
 }
 
 /* Android 悬浮与弹窗玻璃降级：移除实时 backdrop-filter 与滤镜重绘开销，保持可读性与原视觉对比度。 */
@@ -837,16 +884,9 @@ html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam
     }
 }
 
-@media (max-width: 640px) {
-    /* Android 全屏播放页：窄屏顶栏左侧有方形封面与曲目信息，状态提示下移到顶栏下方避免重叠。 */
-    html[data-android-stage='fullscreen'] .status-toast {
-        margin-top: calc(var(--folia-safe-top, 0px) + 46px);
-    }
-}
-
 /* ---------- Android Settings & Studio Touch Redesign ----------
    Scoped exclusively to html[data-android-app='true'] so desktop density stays untouched.
-   Upgrades hit targets to >=40-44px, prevents horizontal overflow on 360px/390px phones,
+   Upgrades hit targets to >=44px, prevents horizontal overflow on 360px/390px phones,
    and keeps popovers / select lists finger-friendly without sticky touch hover states. */
 html[data-android-app='true'] .st-window {
     -webkit-tap-highlight-color: transparent;
@@ -859,9 +899,36 @@ html[data-android-app='true'] .st-window .st-row {
     padding-bottom: 12px;
 }
 
-html[data-android-app='true'] .st-window .st-row button:not([role='switch']):not(.st-swatch):not([aria-label='Details']):not(.st-focus-inside),
-html[data-android-app='true'] .st-window .st-row [role='combobox'] {
-    min-height: 40px;
+html[data-android-app='true'] .st-window .st-row button:not([role='switch']):not(.st-swatch):not(.st-focus-inside),
+html[data-android-app='true'] .st-window .st-row [role='combobox'],
+html[data-android-app='true'] .st-window .st-btn {
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+}
+
+/* 行内 Info 说明按钮与 Toggle 开关：保持原有 18px / 40x24px 视觉尺寸，外扩 44x44px 透明点击盒且不撑高行高。 */
+html[data-android-app='true'] .st-window .st-row .st-info-btn {
+    position: relative;
+    z-index: 1;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin: -13px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-toggle {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin: -10px -2px;
     touch-action: manipulation;
 }
 
@@ -869,15 +936,17 @@ html[data-android-app='true'] .st-window .st-row input[type='text'],
 html[data-android-app='true'] .st-window .st-row input[type='password'],
 html[data-android-app='true'] .st-window .st-row input[type='number'],
 html[data-android-app='true'] .st-window .st-row input[type='url'] {
-    min-height: 40px;
+    min-height: 44px;
     font-size: 14px;
     max-width: 100%;
 }
 
+html[data-android-app='true'] .st-window .st-tab-btn,
 html[data-android-app='true'] .st-window [role='tablist'] button,
 html[data-android-app='true'] .st-window header nav button,
-html[data-android-app='true'] .st-window header [aria-current] {
-    min-height: 42px;
+html[data-android-app='true'] .st-window .st-tabs-action,
+html[data-android-app='true'] .st-window .st-tabs-action button {
+    min-height: 44px;
     font-size: 14px;
 }
 
@@ -933,10 +1002,6 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
         flex: 1 1 auto;
         width: 100%;
         min-width: 0;
-    }
-
-    html[data-android-app='true'] .st-window .st-row [role='combobox'] {
-        min-height: 44px;
     }
 }
 
