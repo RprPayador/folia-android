@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
     ClipboardPaste,
@@ -24,6 +25,7 @@ import {
     recognizeClipboardAuthText,
     supportsSourceVerificationLink,
 } from './androidSourceAuthHelpers';
+import './android.css';
 
 // Unified Android sign-in dialog: in-app WebView login, external browser open,
 // email verification link / clipboard recognition, and masked manual Cookie fallback without logging secrets.
@@ -85,7 +87,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         }
     }, [isOpen, providerId]);
 
-    if (!isOpen) return null;
+    if (!isOpen || typeof document === 'undefined') return null;
 
     const providerLabel = omni.getProviderLabel(providerId);
     const loginForm = omni.getLoginForm(providerId);
@@ -202,29 +204,18 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         }
     };
 
-    const panelClass = isDaylight
-        ? 'bg-white text-zinc-900 border-black/10'
-        : 'bg-[#121218] text-[#e4e4e7] border-white/12';
-    const surfaceClass = isDaylight
-        ? 'border-black/10 bg-zinc-50'
-        : 'border-white/10 bg-white/[0.04]';
-    const subtleText = isDaylight ? 'text-zinc-600' : 'text-zinc-400';
-    const inputClass = isDaylight
-        ? 'bg-zinc-100 text-zinc-900 border-zinc-300 focus:border-zinc-900'
-        : 'bg-zinc-950 text-zinc-100 border-white/15 focus:border-white/50';
-    const submitClass = isDaylight
-        ? 'bg-zinc-900 text-white'
-        : 'bg-white text-zinc-950';
-    const secondaryBtnClass = isDaylight
-        ? 'border-black/12 bg-white text-zinc-800 hover:bg-zinc-100'
-        : 'border-white/15 bg-white/[0.06] text-zinc-100 hover:bg-white/[0.12]';
-
-    return (
+    return createPortal(
         <div
             data-folia-keyboard-window="true"
             data-testid="android-cookie-login-dialog"
             data-provider-id={providerId}
-            className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 px-4 py-6"
+            className={`android-surface-tokens${isDaylight ? ' is-daylight' : ''} android-sheet-backdrop fixed inset-0 z-[260] flex items-center justify-center`}
+            style={{
+                paddingTop: 'calc(var(--folia-safe-top, 0px) + 16px)',
+                paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 16px)',
+                paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
+                paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
+            }}
             onClick={onClose}
         >
             <div
@@ -234,12 +225,12 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                 aria-labelledby={titleId}
                 tabIndex={-1}
                 style={{ outline: 'none' }}
-                className={`max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border p-5 shadow-2xl sm:p-6 ${panelClass}`}
+                className="android-dialog-panel flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border p-5 sm:p-6"
                 onClick={event => event.stopPropagation()}
             >
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex shrink-0 items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                        <span className={`flex h-10 w-10 items-center justify-center rounded-2xl ${isDaylight ? 'bg-zinc-900/8 text-zinc-900' : 'bg-white/10 text-white'}`}>
+                        <span className="android-dialog-icon-badge flex h-10 w-10 items-center justify-center rounded-[14px]">
                             <KeyRound size={19} />
                         </span>
                         <h2 id={titleId} className="text-lg font-semibold tracking-tight">{dialogTitle}</h2>
@@ -254,188 +245,191 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                     </button>
                 </div>
 
-                {supportsWebLogin && (
-                    <div
-                        data-testid="android-dialog-weblogin-section"
-                        className={`mt-4 rounded-2xl border p-3.5 ${surfaceClass}`}
-                    >
-                        <p className={`text-xs leading-relaxed ${subtleText}`}>
-                            {t('android.cookieDialog.webLoginNote', { provider: providerLabel })}
-                        </p>
-                        <button
-                            type="button"
-                            disabled={isWebLoginBusy || isSubmitting}
-                            data-testid={`android-dialog-weblogin-btn-${providerId}`}
-                            onClick={() => {
-                                onClose();
-                                void onTriggerWebLogin?.(providerId);
-                            }}
-                            className={`android-touch-target mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-4 text-sm font-semibold transition-opacity disabled:opacity-40 ${submitClass}`}
+                <div className="android-scroll min-h-0 flex-1 overflow-y-auto pt-4">
+                    {supportsWebLogin && (
+                        <div
+                            data-testid="android-dialog-weblogin-section"
+                            className="android-dialog-section rounded-[14px] border p-3.5"
                         >
-                            {isWebLoginBusy ? <Loader2 size={16} className="animate-spin" /> : <Globe size={16} />}
-                            <span>{t('android.cookieDialog.webLoginAction', { provider: providerLabel })}</span>
-                        </button>
-
-                        {hasExternalBrowserUrl && (
-                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                                <button
-                                    type="button"
-                                    data-testid={`android-dialog-external-browser-btn-${providerId}`}
-                                    onClick={() => { void handleOpenExternalBrowser(); }}
-                                    className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${secondaryBtnClass}`}
-                                >
-                                    <ExternalLink size={14} />
-                                    <span>{t('android.cookieDialog.openExternalBrowser')}</span>
-                                </button>
-                            </div>
-                        )}
-
-                        {hasExternalBrowserUrl && (
-                            <p
-                                data-testid="android-dialog-sandbox-note"
-                                className={`mt-2.5 text-[11px] leading-relaxed ${subtleText}`}
-                            >
-                                {t('android.cookieDialog.externalSandboxNote', { provider: providerLabel })}
+                            <p className="android-dialog-subtle text-xs leading-relaxed">
+                                {t('android.cookieDialog.webLoginNote', { provider: providerLabel })}
                             </p>
-                        )}
-                    </div>
-                )}
-
-                {supportsVerifyLink && (
-                    <div
-                        data-testid="android-dialog-verify-link-section"
-                        className={`mt-3 rounded-2xl border p-3.5 ${surfaceClass}`}
-                    >
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                                <Link2 size={14} />
-                                <span>{t('android.cookieDialog.verifyLinkTitle')}</span>
-                            </span>
                             <button
                                 type="button"
-                                data-testid="android-dialog-clipboard-btn"
-                                onClick={() => { void handleRecognizeClipboard(); }}
-                                className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors ${secondaryBtnClass}`}
-                            >
-                                <ClipboardPaste size={12} />
-                                <span>{t('android.cookieDialog.recognizeClipboard')}</span>
-                            </button>
-                        </div>
-                        <p className={`mt-1 text-[11px] leading-relaxed ${subtleText}`}>
-                            {t('android.cookieDialog.verifyLinkHint', { provider: providerLabel })}
-                        </p>
-                        <div className="mt-2.5 flex items-center gap-2">
-                            <input
-                                type="url"
-                                aria-label={t('android.cookieDialog.verifyLinkTitle')}
-                                value={verifyLinkInput}
-                                onChange={event => {
-                                    setVerifyLinkInput(event.target.value);
-                                    if (verifyLinkError) setVerifyLinkError(false);
+                                disabled={isWebLoginBusy || isSubmitting}
+                                data-testid={`android-dialog-weblogin-btn-${providerId}`}
+                                onClick={() => {
+                                    onClose();
+                                    void onTriggerWebLogin?.(providerId);
                                 }}
-                                placeholder={t('android.cookieDialog.verifyLinkPlaceholder', { provider: providerLabel })}
+                                className="android-touch-target android-dialog-primary-btn mt-3 inline-flex w-full items-center justify-center gap-2 rounded-[14px] px-4 text-sm font-semibold transition-opacity disabled:opacity-40"
+                            >
+                                {isWebLoginBusy ? <Loader2 size={16} className="animate-spin" /> : <Globe size={16} />}
+                                <span>{t('android.cookieDialog.webLoginAction', { provider: providerLabel })}</span>
+                            </button>
+
+                            {hasExternalBrowserUrl && (
+                                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                                    <button
+                                        type="button"
+                                        data-testid={`android-dialog-external-browser-btn-${providerId}`}
+                                        onClick={() => { void handleOpenExternalBrowser(); }}
+                                        className="android-dialog-secondary-btn inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors"
+                                    >
+                                        <ExternalLink size={14} />
+                                        <span>{t('android.cookieDialog.openExternalBrowser')}</span>
+                                    </button>
+                                </div>
+                            )}
+
+                            {hasExternalBrowserUrl && (
+                                <p
+                                    data-testid="android-dialog-sandbox-note"
+                                    className="android-dialog-subtle mt-2.5 text-[11px] leading-relaxed"
+                                >
+                                    {t('android.cookieDialog.externalSandboxNote', { provider: providerLabel })}
+                                </p>
+                            )}
+                        </div>
+                    )}
+
+                    {supportsVerifyLink && (
+                        <div
+                            data-testid="android-dialog-verify-link-section"
+                            className="android-dialog-section mt-3 rounded-[14px] border p-3.5"
+                        >
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                                    <Link2 size={14} />
+                                    <span>{t('android.cookieDialog.verifyLinkTitle')}</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    data-testid="android-dialog-clipboard-btn"
+                                    onClick={() => { void handleRecognizeClipboard(); }}
+                                    className="android-dialog-secondary-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors"
+                                >
+                                    <ClipboardPaste size={13} />
+                                    <span>{t('android.cookieDialog.recognizeClipboard')}</span>
+                                </button>
+                            </div>
+                            <p className="android-dialog-subtle mt-1 text-[11px] leading-relaxed">
+                                {t('android.cookieDialog.verifyLinkHint', { provider: providerLabel })}
+                            </p>
+                            <div className="mt-2.5 flex items-center gap-2">
+                                <input
+                                    type="url"
+                                    aria-label={t('android.cookieDialog.verifyLinkTitle')}
+                                    value={verifyLinkInput}
+                                    onChange={event => {
+                                        setVerifyLinkInput(event.target.value);
+                                        if (verifyLinkError) setVerifyLinkError(false);
+                                    }}
+                                    placeholder={t('android.cookieDialog.verifyLinkPlaceholder', { provider: providerLabel })}
+                                    autoComplete="off"
+                                    autoCorrect="off"
+                                    autoCapitalize="off"
+                                    spellCheck={false}
+                                    data-testid="android-dialog-verify-link-input"
+                                    className="android-dialog-input min-h-[44px] min-w-0 flex-1 rounded-xl border px-3 text-xs transition-colors"
+                                />
+                                <button
+                                    type="button"
+                                    disabled={!verifyLinkInput.trim() || isWebLoginBusy || isSubmitting}
+                                    data-testid={`android-dialog-open-verify-link-${providerId}`}
+                                    onClick={handleOpenVerifyLinkInApp}
+                                    className="android-dialog-primary-btn min-h-[44px] shrink-0 rounded-xl px-3.5 text-xs font-semibold transition-opacity disabled:opacity-40"
+                                >
+                                    {t('android.cookieDialog.openVerifyLinkAction')}
+                                </button>
+                            </div>
+                            {verifyLinkError && (
+                                <p className="android-warning-text mt-1.5 text-[11px] font-medium">
+                                    {t('android.cookieDialog.verifyLinkInvalid', { provider: providerLabel })}
+                                </p>
+                            )}
+                            {clipboardFeedback && (
+                                <p
+                                    data-testid="android-dialog-clipboard-feedback"
+                                    className="android-dialog-subtle mt-1.5 text-[11px]"
+                                >
+                                    {clipboardFeedback}
+                                </p>
+                            )}
+                        </div>
+                    )}
+
+                    {supportsWebLogin && (
+                        <div className="mt-4 flex items-center gap-3">
+                            <div className="android-dialog-divider h-px flex-1" />
+                            <span className="android-dialog-subtle text-xs font-medium">
+                                {t('android.cookieDialog.manualDivider')}
+                            </span>
+                            <div className="android-dialog-divider h-px flex-1" />
+                        </div>
+                    )}
+
+                    <p className="android-dialog-subtle mt-3 text-xs leading-relaxed sm:text-sm">
+                        {dialogDescription}
+                    </p>
+
+                    <form onSubmit={event => { void handleSubmit(event); }} className="mt-3.5 space-y-3.5">
+                        <div className="relative">
+                            <input
+                                type={showMasked ? 'text' : 'password'}
+                                aria-label={t('android.cookieDialog.cookieInputLabel')}
+                                value={cookieInput}
+                                onChange={event => {
+                                    setCookieInput(event.target.value);
+                                    if (hasError) setHasError(false);
+                                }}
+                                placeholder={inputPlaceholder}
                                 autoComplete="off"
                                 autoCorrect="off"
                                 autoCapitalize="off"
                                 spellCheck={false}
-                                data-testid="android-dialog-verify-link-input"
-                                className={`min-h-[40px] min-w-0 flex-1 rounded-xl border px-3 text-xs transition-colors ${inputClass}`}
+                                disabled={isSubmitting}
+                                className="android-dialog-input min-h-[46px] w-full rounded-[14px] border py-2.5 pl-4 pr-14 text-sm transition-colors"
                             />
                             <button
                                 type="button"
-                                disabled={!verifyLinkInput.trim() || isWebLoginBusy || isSubmitting}
-                                data-testid={`android-dialog-open-verify-link-${providerId}`}
-                                onClick={handleOpenVerifyLinkInApp}
-                                className={`min-h-[40px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-opacity disabled:opacity-40 ${submitClass}`}
+                                onClick={() => setShowMasked(prev => !prev)}
+                                aria-label={t('android.cookieDialog.title')}
+                                className="android-touch-target absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-xl opacity-70 hover:opacity-100"
                             >
-                                {t('android.cookieDialog.openVerifyLinkAction')}
+                                {showMasked ? <EyeOff size={18} /> : <Eye size={18} />}
                             </button>
                         </div>
-                        {verifyLinkError && (
-                            <p className="mt-1.5 text-[11px] font-medium text-amber-400">
-                                {t('android.cookieDialog.verifyLinkInvalid', { provider: providerLabel })}
-                            </p>
+
+                        {hasError && (
+                            <div className="android-warning-banner rounded-[14px] border px-3.5 py-2.5 text-xs font-medium sm:text-sm">
+                                {t('android.cookieDialog.invalid')}
+                            </div>
                         )}
-                        {clipboardFeedback && (
-                            <p
-                                data-testid="android-dialog-clipboard-feedback"
-                                className={`mt-1.5 text-[11px] ${subtleText}`}
+
+                        <div className="flex items-center justify-end gap-3 pt-1">
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                disabled={isSubmitting}
+                                className="android-touch-target android-dialog-subtle rounded-[14px] px-4 text-sm font-medium"
                             >
-                                {clipboardFeedback}
-                            </p>
-                        )}
-                    </div>
-                )}
-
-                {supportsWebLogin && (
-                    <div className="mt-4 flex items-center gap-3">
-                        <div className={`h-px flex-1 ${isDaylight ? 'bg-black/10' : 'bg-white/10'}`} />
-                        <span className={`text-xs font-medium ${subtleText}`}>
-                            {t('android.cookieDialog.manualDivider')}
-                        </span>
-                        <div className={`h-px flex-1 ${isDaylight ? 'bg-black/10' : 'bg-white/10'}`} />
-                    </div>
-                )}
-
-                <p className={`mt-3 text-xs leading-relaxed sm:text-sm ${subtleText}`}>
-                    {dialogDescription}
-                </p>
-
-                <form onSubmit={event => { void handleSubmit(event); }} className="mt-3.5 space-y-3.5">
-                    <div className="relative">
-                        <input
-                            type={showMasked ? 'text' : 'password'}
-                            aria-label={t('android.cookieDialog.cookieInputLabel')}
-                            value={cookieInput}
-                            onChange={event => {
-                                setCookieInput(event.target.value);
-                                if (hasError) setHasError(false);
-                            }}
-                            placeholder={inputPlaceholder}
-                            autoComplete="off"
-                            autoCorrect="off"
-                            autoCapitalize="off"
-                            spellCheck={false}
-                            disabled={isSubmitting}
-                            className={`min-h-[46px] w-full rounded-2xl border py-2.5 pl-4 pr-14 text-sm transition-colors ${inputClass}`}
-                        />
-                        <button
-                            type="button"
-                            onClick={() => setShowMasked(prev => !prev)}
-                            aria-label={t('android.cookieDialog.title')}
-                            className="android-touch-target absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-xl opacity-70 hover:opacity-100"
-                        >
-                            {showMasked ? <EyeOff size={18} /> : <Eye size={18} />}
-                        </button>
-                    </div>
-
-                    {hasError && (
-                        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/12 px-3.5 py-2.5 text-xs font-medium text-amber-300 sm:text-sm">
-                            {t('android.cookieDialog.invalid')}
+                                {t('android.actions.close')}
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={!cookieInput.trim() || isSubmitting}
+                                className="android-touch-target android-dialog-primary-btn inline-flex items-center justify-center gap-2 rounded-[14px] px-5 text-sm font-semibold transition-opacity disabled:opacity-40"
+                            >
+                                {isSubmitting && <Loader2 size={16} className="animate-spin" />}
+                                <span>{isSubmitting ? t('android.cookieDialog.verifying') : t('android.cookieDialog.submit')}</span>
+                            </button>
                         </div>
-                    )}
-
-                    <div className="flex items-center justify-end gap-3 pt-1">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            disabled={isSubmitting}
-                            className={`android-touch-target rounded-2xl px-4 text-sm font-medium ${subtleText}`}
-                        >
-                            {t('android.actions.close')}
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={!cookieInput.trim() || isSubmitting}
-                            className={`android-touch-target inline-flex items-center justify-center gap-2 rounded-2xl px-5 text-sm font-semibold transition-opacity disabled:opacity-40 ${submitClass}`}
-                        >
-                            {isSubmitting && <Loader2 size={16} className="animate-spin" />}
-                            <span>{isSubmitting ? t('android.cookieDialog.verifying') : t('android.cookieDialog.submit')}</span>
-                        </button>
-                    </div>
-                </form>
+                    </form>
+                </div>
             </div>
-        </div>
+        </div>,
+        document.body,
     );
 };
 
