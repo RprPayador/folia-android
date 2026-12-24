@@ -115,7 +115,10 @@ class SourceWebViewLoginDialog(
     private val onFinished: (authenticated: Boolean, cancelled: Boolean) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var persistingCookie = false
+    internal var mainDispatcher: (Runnable) -> Unit = { mainHandler.post(it) }
+    internal var lastErrorBannerMessage: String? = null
+    internal var persistingCookie = false
+        private set
     private var dialog: Dialog? = null
     private var pasteLinkDialog: AlertDialog? = null
     private var hostLifecycleObserver: DefaultLifecycleObserver? = null
@@ -766,8 +769,9 @@ class SourceWebViewLoginDialog(
     }
 
     private fun showInlineErrorBanner(message: String, showEmailFallbackAction: Boolean = false) {
-        mainHandler.post {
-            if (settled) return@post
+        mainDispatcher(Runnable {
+            if (settled) return@Runnable
+            lastErrorBannerMessage = message
             errorBannerText?.text = message
             errorEmailFallbackBtn?.visibility = if (showEmailFallbackAction && popupWebView != null) {
                 View.VISIBLE
@@ -775,7 +779,7 @@ class SourceWebViewLoginDialog(
                 View.GONE
             }
             errorBanner?.visibility = View.VISIBLE
-        }
+        })
     }
 
     private fun showGoogleWebViewBlockedBanner() {
@@ -1067,29 +1071,45 @@ class SourceWebViewLoginDialog(
                 null
             }
             if (isCapturedAuthCookieValid(rawCookie, policy.requiredCookieName) && !rawCookie.isNullOrBlank()) {
-                persistingCookie = true
-                stopPolling()
-                ioExecutor.execute {
-                    try {
-                        try {
-                            cookieManager.flush()
-                        } catch (_: Exception) {
-                            // Best-effort cookie flush off the main thread.
-                        }
-                        secretStore.saveCookie(policy.sourceId, rawCookie)
-                        mainHandler.post {
-                            finish(authenticated = true, cancelled = false)
-                        }
-                    } catch (_: Exception) {
-                        mainHandler.post {
-                            persistingCookie = false
-                            if (!settled) {
-                                startPolling()
-                            }
-                        }
-                    }
-                }
+                persistCapturedCookie(rawCookie) { cookieManager.flush() }
                 return
+            }
+        }
+    }
+
+    internal fun persistCapturedCookie(
+        rawCookie: String,
+        flushCookies: () -> Unit = { CookieManager.getInstance().flush() },
+    ) {
+        if (settled || persistingCookie) return
+        persistingCookie = true
+        stopPolling()
+        ioExecutor.execute {
+            try {
+                try {
+                    flushCookies()
+                } catch (_: Exception) {
+                    // Best-effort cookie flush off the main thread.
+                }
+                secretStore.saveCookie(policy.sourceId, rawCookie)
+                mainDispatcher(Runnable {
+                    finish(authenticated = true, cancelled = false)
+                })
+            } catch (err: Exception) {
+                Log.w(
+                    TAG,
+                    "[SourceWebViewLoginDialog] Failed to persist cookie for ${policy.sourceId}: ${err.javaClass.simpleName}",
+                )
+                val message = localized(
+                    "保存 ${policy.displayName} 登录凭证失败，请点「刷新检查」重试或关闭后重试。",
+                    "Failed to save ${policy.displayName} credentials securely. Tap Check to retry or close and try again.",
+                )
+                mainDispatcher(Runnable {
+                    persistingCookie = false
+                    if (!settled) {
+                        showInlineErrorBanner(message)
+                    }
+                })
             }
         }
     }

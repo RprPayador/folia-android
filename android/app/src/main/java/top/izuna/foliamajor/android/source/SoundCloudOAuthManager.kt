@@ -143,6 +143,7 @@ class SoundCloudOAuthManager(
     private val pendingSessionLock = Any()
     private val refreshGateLock = Any()
     private var inFlightRefresh: InFlightRefresh? = null
+    internal var warningLogger: (String) -> Unit = { msg -> Log.w(TAG, msg) }
 
     private class InFlightRefresh {
         val latch = CountDownLatch(1)
@@ -255,30 +256,39 @@ class SoundCloudOAuthManager(
             .post(form)
             .build()
 
-        return try {
+        val parsed = try {
             httpClient.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    Log.w(TAG, "[SoundCloudOAuth] Token exchange failed with HTTP ${response.code}")
+                    warningLogger("[SoundCloudOAuth] Token exchange failed with HTTP ${response.code}")
                     return SoundCloudOAuthExchangeResult.Failure(
                         code = "http-${response.code}",
                         message = "SoundCloud token exchange failed (${response.code})",
                     )
                 }
-                val parsed = parseTokenResponse(rawBody, clock())
+                parseTokenResponse(rawBody, clock())
                     ?: return SoundCloudOAuthExchangeResult.Failure(
                         code = "invalid-token-response",
                         message = "SoundCloud token endpoint returned an invalid payload",
                     )
-                persistTokens(parsed.accessToken, parsed.refreshToken, parsed.expiresAtMs)
-                SoundCloudOAuthExchangeResult.Success(
-                    expiresAtMs = parsed.expiresAtMs,
-                    hasRefreshToken = !parsed.refreshToken.isNullOrBlank(),
-                )
             }
         } catch (err: Exception) {
-            Log.w(TAG, "[SoundCloudOAuth] Token exchange network error: ${err.javaClass.simpleName}")
-            SoundCloudOAuthExchangeResult.Failure("network", "SoundCloud token exchange network error")
+            warningLogger("[SoundCloudOAuth] Token exchange network error: ${err.javaClass.simpleName}")
+            return SoundCloudOAuthExchangeResult.Failure("network", "SoundCloud token exchange network error")
+        }
+
+        return try {
+            persistTokens(parsed.accessToken, parsed.refreshToken, parsed.expiresAtMs)
+            SoundCloudOAuthExchangeResult.Success(
+                expiresAtMs = parsed.expiresAtMs,
+                hasRefreshToken = !parsed.refreshToken.isNullOrBlank(),
+            )
+        } catch (err: Exception) {
+            warningLogger("[SoundCloudOAuth] Token exchange storage error: ${err.javaClass.simpleName}")
+            SoundCloudOAuthExchangeResult.Failure(
+                code = "storage-error",
+                message = "Failed to save SoundCloud credentials securely",
+            )
         }
     }
 
@@ -382,28 +392,38 @@ class SoundCloudOAuthManager(
                 .post(form)
                 .build()
 
-            outcome = try {
+            val parsedRefresh = try {
                 httpClient.newCall(request).execute().use { response ->
                     val rawBody = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        Log.w(TAG, "[SoundCloudOAuth] Token refresh failed with HTTP ${response.code}")
+                        warningLogger("[SoundCloudOAuth] Token refresh failed with HTTP ${response.code}")
                         if (response.code == 400 || response.code == 401) {
                             secretStore.clearOAuthMetadata(SOURCE_ID)
                         }
-                        AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+                        null
                     } else {
-                        val parsed = parseTokenResponse(rawBody, clock())
-                        if (parsed == null) {
-                            AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
-                        } else {
-                            persistTokens(parsed.accessToken, parsed.refreshToken ?: refreshTokenToUse, parsed.expiresAtMs)
-                            AuthCookieResolution(cookie = "oauth_token=${parsed.accessToken}", refreshed = true)
-                        }
+                        parseTokenResponse(rawBody, clock())
                     }
                 }
             } catch (err: Exception) {
-                Log.w(TAG, "[SoundCloudOAuth] Token refresh network error: ${err.javaClass.simpleName}")
+                warningLogger("[SoundCloudOAuth] Token refresh network error: ${err.javaClass.simpleName}")
+                null
+            }
+
+            outcome = if (parsedRefresh == null) {
                 AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+            } else {
+                try {
+                    persistTokens(
+                        parsedRefresh.accessToken,
+                        parsedRefresh.refreshToken ?: refreshTokenToUse,
+                        parsedRefresh.expiresAtMs,
+                    )
+                    AuthCookieResolution(cookie = "oauth_token=${parsedRefresh.accessToken}", refreshed = true)
+                } catch (err: Exception) {
+                    warningLogger("[SoundCloudOAuth] Token refresh storage error: ${err.javaClass.simpleName}")
+                    AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+                }
             }
         } finally {
             synchronized(refreshGateLock) {

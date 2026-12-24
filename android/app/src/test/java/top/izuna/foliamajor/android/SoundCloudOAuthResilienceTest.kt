@@ -14,6 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
+import top.izuna.foliamajor.android.ai.KeystoreStorageException
 import top.izuna.foliamajor.android.ai.SecretCipher
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
@@ -539,5 +540,104 @@ class SoundCloudOAuthResilienceTest {
         assertTrue(script.contains("\"authenticated\":true"))
         assertTrue(script.contains("\"seq\":$seq2"))
         assertNotNull(script)
+    }
+
+    @Test
+    fun completeAuthorizationAndRefreshClassifyStorageErrorsSeparatelyFromNetworkErrors() {
+        val nowMs = 1_750_000_000_000L
+        val storage = ThreadSafeMapStorage()
+        val baseCipher = newAesCipher()
+        var failEncrypt = false
+        val toggleableCipher = object : SecretCipher {
+            override fun encrypt(plaintext: String): String {
+                if (failEncrypt) throw KeystoreStorageException("Simulated Keystore write failure")
+                return baseCipher.encrypt(plaintext)
+            }
+
+            override fun decrypt(ciphertext: String): String? = baseCipher.decrypt(ciphertext)
+        }
+        val store = AndroidSourceSecretStore(storage, toggleableCipher)
+        val pendingStorage = ThreadSafeMapStorage()
+
+        val tokenClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"fresh-access-token-888","refresh_token":"fresh-refresh-token-888","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val warningLogs = mutableListOf<String>()
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = pendingStorage,
+            httpClient = tokenClient,
+            clock = { nowMs },
+        ).apply {
+            warningLogger = { msg -> warningLogs.add(msg) }
+        }
+
+        // 1. completeAuthorizationFromUrl returns code == "storage-error" (not "network") when persistTokens fails.
+        val authUrl = manager.beginAuthorization()
+        val state = URI(authUrl).rawQuery.split('&')
+            .first { it.startsWith("state=") }
+            .substringAfter("state=")
+        failEncrypt = true
+        val exchangeResult = manager.completeAuthorizationFromUrl(
+            "${SoundCloudOAuthConfig.DEFAULT_REDIRECT_URI}?code=valid_code_123&state=$state",
+        )
+        assertTrue("Expected Failure result, got $exchangeResult", exchangeResult is SoundCloudOAuthExchangeResult.Failure)
+        val failure = exchangeResult as SoundCloudOAuthExchangeResult.Failure
+        assertEquals("storage-error", failure.code)
+        assertTrue(warningLogs.any { it.contains("storage error", ignoreCase = true) })
+        assertFalse(warningLogs.any { it.contains("network error", ignoreCase = true) })
+
+        // 2. Seed valid tokens, then fail encryption during refreshTokenIfNeeded -> logs storage error and returns false.
+        warningLogs.clear()
+        failEncrypt = false
+        store.saveCookie("soundcloud", "oauth_token=expiring-access-token-123")
+        store.saveOAuthMetadata("soundcloud", "old-refresh-token-123", nowMs - 5_000L)
+
+        failEncrypt = true
+        val refreshed = manager.refreshTokenIfNeeded(failedToken = null)
+        assertFalse("refreshTokenIfNeeded must return false when storage fails", refreshed)
+        assertTrue(
+            "Expected explicit storage error log, got: $warningLogs",
+            warningLogs.any { it.contains("Token refresh storage error") },
+        )
+        assertFalse(
+            "Storage failure must not be misclassified as network error: $warningLogs",
+            warningLogs.any { it.contains("Token refresh network error") },
+        )
+    }
+
+    @Test
+    fun sourceSecretStoreCleansUpCorruptedCiphertextAndMetadataOnDecryptFailure() {
+        val storage = ThreadSafeMapStorage()
+        val alwaysNullCipher = object : SecretCipher {
+            override fun encrypt(plaintext: String): String = "corrupted"
+            override fun decrypt(ciphertext: String): String? = null
+        }
+        val store = AndroidSourceSecretStore(storage, alwaysNullCipher)
+
+        storage.putString("enc_source_cookie_bandcamp", "corrupt-cookie-blob")
+        storage.putString("source_cookie_updated_bandcamp", "1750000000000")
+        storage.putString("enc_source_oauth_meta_soundcloud", "corrupt-oauth-blob")
+
+        assertNull(store.readCookie("bandcamp"))
+        assertNull("Corrupted cookie ciphertext must be removed", storage.getString("enc_source_cookie_bandcamp"))
+        assertNull("Stale updated timestamp must be removed with corrupted cookie", storage.getString("source_cookie_updated_bandcamp"))
+
+        assertNull(store.readOAuthMetadata("soundcloud"))
+        assertNull("Corrupted OAuth metadata ciphertext must be removed", storage.getString("enc_source_oauth_meta_soundcloud"))
     }
 }

@@ -32,12 +32,27 @@ class AndroidSourceSecretStore(
         private const val KEY_ALIAS = "folia_android_source_secret_v1"
         private val SOURCE_ID_REGEX = Regex("^[a-z][a-z0-9_-]{0,31}$")
 
+        @Volatile
+        private var sharedInstance: AndroidSourceSecretStore? = null
+        private val instanceLock = Any()
+
         fun create(context: Context): AndroidSourceSecretStore {
-            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            return AndroidSourceSecretStore(
-                storage = SharedPrefsKeyValueStorage(prefs),
-                cipher = AndroidKeystoreAesGcmCipher(KEY_ALIAS),
-            )
+            sharedInstance?.let { return it }
+            return synchronized(instanceLock) {
+                sharedInstance?.let { return@synchronized it }
+                val appContext = context.applicationContext ?: context
+                val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                AndroidSourceSecretStore(
+                    storage = SharedPrefsKeyValueStorage(prefs),
+                    cipher = AndroidKeystoreAesGcmCipher(KEY_ALIAS),
+                ).also { sharedInstance = it }
+            }
+        }
+
+        internal fun resetSharedInstanceForTest() {
+            synchronized(instanceLock) {
+                sharedInstance = null
+            }
         }
 
         fun isValidSourceId(sourceId: String): Boolean = SOURCE_ID_REGEX.matches(sourceId.trim())
@@ -128,14 +143,21 @@ class AndroidSourceSecretStore(
             } else {
                 val decoded = cipher.decrypt(encoded)?.trim().orEmpty()
                 if (decoded.isEmpty()) {
+                    storage.remove(oauthMetaPrefKey(cleanId))
                     null
                 } else {
                     try {
                         val json = org.json.JSONObject(decoded)
                         val refresh = json.optString("refreshToken", "").trim().ifEmpty { null }
                         val expiresAt = if (json.has("expiresAtMs")) json.optLong("expiresAtMs", 0L).takeIf { it > 0L } else null
-                        if (refresh == null && expiresAt == null) null else SourceOAuthMetadata(refresh, expiresAt)
+                        if (refresh == null && expiresAt == null) {
+                            storage.remove(oauthMetaPrefKey(cleanId))
+                            null
+                        } else {
+                            SourceOAuthMetadata(refresh, expiresAt)
+                        }
                     } catch (_: Exception) {
+                        storage.remove(oauthMetaPrefKey(cleanId))
                         null
                     }
                 }
@@ -164,7 +186,13 @@ class AndroidSourceSecretStore(
             val decoded = if (encoded == null) {
                 null
             } else {
-                cipher.decrypt(encoded)?.trim()?.ifEmpty { null }
+                val decrypted = cipher.decrypt(encoded)?.trim()?.ifEmpty { null }
+                if (decrypted == null) {
+                    storage.remove(cookiePrefKey(cleanId))
+                    storage.remove(updatedPrefKey(cleanId))
+                    updatedAtCache[cleanId] = CacheEntry(null)
+                }
+                decrypted
             }
             cookieCache[cleanId] = CacheEntry(decoded)
             decoded

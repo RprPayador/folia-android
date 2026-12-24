@@ -6,6 +6,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody
 import top.izuna.foliamajor.android.FoliaHttpClients
 import java.io.ByteArrayInputStream
 import java.io.Closeable
@@ -15,9 +16,11 @@ import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.regex.Matcher
 
 /**
  * Policy defining domain allowlist, cookie injection scope, and WebView login endpoints for one streaming source.
@@ -404,8 +407,45 @@ class AndroidSourceHttpProxy(
 
     companion object {
         private const val TAG = "FoliaSourceHttpProxy"
-        private const val MAX_BODY_CHARS = 2_000_000
+        internal const val MAX_BODY_CHARS = 2_000_000
+        private const val TEXT_READ_BUFFER_CHARS = 8_192
         internal const val MAX_BINARY_BYTES = 16 * 1024 * 1024
+        private const val REDACTED_TOKEN = "[REDACTED]"
+        private const val OAUTH_REDACTED_TOKEN = "OAuth [REDACTED]"
+        internal val OAUTH_REDACT_REGEX = Regex("(?i)\\bOAuth\\s+[^;\\s\"'&]+")
+        private val REQUIRED_COOKIE_REGEX_CACHE = ConcurrentHashMap<String, Regex>()
+
+        internal fun requiredCookieRedactRegex(cookieName: String): Regex =
+            REQUIRED_COOKIE_REGEX_CACHE.computeIfAbsent(cookieName) { name ->
+                Regex("(?i)\\b${Regex.escape(name)}=[^;\\s\"'&]+")
+            }
+
+        /**
+         * Reads at most [maxChars] decoded characters from an OkHttp [ResponseBody] via streaming
+         * fixed-size chunks, stopping immediately once the bound is reached without buffering
+         * unbounded upstream payloads in heap memory.
+         */
+        internal fun readBoundedText(body: ResponseBody?, maxChars: Int = MAX_BODY_CHARS): String {
+            if (body == null || maxChars <= 0) return ""
+            val contentLength = body.contentLength()
+            val initialCapacity = when {
+                contentLength > 0L -> minOf(contentLength, maxChars.toLong()).toInt().coerceAtLeast(256)
+                else -> minOf(TEXT_READ_BUFFER_CHARS, maxChars)
+            }
+            val sb = StringBuilder(initialCapacity)
+            val buffer = CharArray(TEXT_READ_BUFFER_CHARS)
+            body.charStream().use { reader ->
+                var remaining = maxChars
+                while (remaining > 0) {
+                    val toRead = minOf(buffer.size, remaining)
+                    val count = reader.read(buffer, 0, toRead)
+                    if (count <= 0) break
+                    sb.append(buffer, 0, count)
+                    remaining -= count
+                }
+            }
+            return sb.toString()
+        }
         private const val MAX_REDIRECTS = 5
         internal const val DEFAULT_MAX_CONCURRENT_COVER_FETCHES = 4
         internal const val DEFAULT_COVER_ACQUIRE_TIMEOUT_MS = 8_000L
@@ -478,32 +518,169 @@ class AndroidSourceHttpProxy(
         }
 
         fun redactSecrets(text: String, savedCookie: String?, requiredCookieName: String? = null): String {
-            if (text.isEmpty()) return text
-            var redacted = text
+            val len = text.length
+            if (len == 0) return text
+
+            val startCharMask = BooleanArray(128)
+            var hasNonAsciiStart = false
+            startCharMask['o'.code] = true
+            startCharMask['O'.code] = true
+
+            val reqName = requiredCookieName?.takeIf { it.isNotBlank() }
+            val reqLen = reqName?.length ?: 0
+            val reqFirstLower = reqName?.get(0)?.lowercaseChar() ?: '\u0000'
+            val reqFirstUpper = reqName?.get(0)?.uppercaseChar() ?: '\u0000'
+            val reqReplacement = if (reqName != null) "$reqName=$REDACTED_TOKEN" else null
+            if (reqName != null) {
+                if (reqFirstLower.code < 128) {
+                    startCharMask[reqFirstLower.code] = true
+                } else {
+                    hasNonAsciiStart = true
+                }
+                if (reqFirstUpper.code < 128) {
+                    startCharMask[reqFirstUpper.code] = true
+                } else {
+                    hasNonAsciiStart = true
+                }
+            }
+
+            var asciiBuckets: Array<ArrayList<String>?>? = null
+            var nonAsciiLiterals: ArrayList<String>? = null
             if (!savedCookie.isNullOrBlank()) {
-                redacted = redacted.replace(savedCookie, "[REDACTED]")
-                for (pair in savedCookie.split(';')) {
-                    val idx = pair.indexOf('=')
-                    if (idx > 0) {
-                        val value = pair.substring(idx + 1).trim()
-                        if (value.length >= 6) {
-                            redacted = redacted.replace(value, "[REDACTED]")
-                        }
+                val seen = HashSet<String>()
+                val literals = ArrayList<String>()
+                if (seen.add(savedCookie)) {
+                    literals.add(savedCookie)
+                }
+                var start = 0
+                val cookieLen = savedCookie.length
+                while (start <= cookieLen) {
+                    val semi = savedCookie.indexOf(';', start)
+                    val end = if (semi < 0) cookieLen else semi
+                    val eq = savedCookie.indexOf('=', start)
+                    val candidate = if (eq in (start + 1) until end) {
+                        savedCookie.substring(eq + 1, end).trim()
                     } else {
-                        val bare = pair.trim()
-                        if (bare.length >= 6) {
-                            redacted = redacted.replace(bare, "[REDACTED]")
-                        }
+                        savedCookie.substring(start, end).trim()
+                    }
+                    if (candidate.length >= 6 && seen.add(candidate)) {
+                        literals.add(candidate)
+                    }
+                    if (semi < 0) break
+                    start = semi + 1
+                }
+                literals.sortByDescending { it.length }
+                for (lit in literals) {
+                    val firstCode = lit[0].code
+                    if (firstCode < 128) {
+                        startCharMask[firstCode] = true
+                        val buckets = asciiBuckets ?: arrayOfNulls<ArrayList<String>>(128).also { asciiBuckets = it }
+                        val list = buckets[firstCode] ?: ArrayList<String>(2).also { buckets[firstCode] = it }
+                        list.add(lit)
+                    } else {
+                        hasNonAsciiStart = true
+                        val list = nonAsciiLiterals ?: ArrayList<String>(2).also { nonAsciiLiterals = it }
+                        list.add(lit)
                     }
                 }
             }
-            if (!requiredCookieName.isNullOrBlank()) {
-                val pattern = Regex("(?i)\\b${Regex.escape(requiredCookieName)}=[^;\\s\"'&]+")
-                redacted = pattern.replace(redacted, "$requiredCookieName=[REDACTED]")
+
+            var oauthMatcher: Matcher? = null
+            var cookieMatcher: Matcher? = null
+            var sb: StringBuilder? = null
+            var lastCopyIdx = 0
+            var i = 0
+
+            while (i < len) {
+                val ch = text[i]
+                val code = ch.code
+                if (code < 128) {
+                    if (!startCharMask[code]) {
+                        i += 1
+                        continue
+                    }
+                } else if (!hasNonAsciiStart) {
+                    i += 1
+                    continue
+                }
+
+                var bestLen = 0
+                var bestReplacement: String? = null
+
+                val bucket = if (code < 128) asciiBuckets?.get(code) else nonAsciiLiterals
+                if (bucket != null) {
+                    for (j in 0 until bucket.size) {
+                        val lit = bucket[j]
+                        val litLen = lit.length
+                        if (i + litLen <= len && text.regionMatches(i, lit, 0, litLen)) {
+                            bestLen = litLen
+                            bestReplacement = REDACTED_TOKEN
+                            break
+                        }
+                    }
+                }
+
+                if (
+                    reqName != null &&
+                    (ch == reqFirstLower || ch == reqFirstUpper || ch.lowercaseChar() == reqFirstLower) &&
+                    i + reqLen + 1 < len &&
+                    text[i + reqLen] == '=' &&
+                    text.regionMatches(i, reqName, 0, reqLen, ignoreCase = true)
+                ) {
+                    val matcher = cookieMatcher ?: requiredCookieRedactRegex(reqName)
+                        .toPattern()
+                        .matcher(text)
+                        .useTransparentBounds(true)
+                        .also { cookieMatcher = it }
+                    matcher.region(i, len)
+                    if (matcher.lookingAt()) {
+                        val matchLen = matcher.end() - i
+                        if (matchLen > bestLen) {
+                            bestLen = matchLen
+                            bestReplacement = reqReplacement
+                        }
+                    }
+                }
+
+                if (
+                    (ch == 'o' || ch == 'O') &&
+                    i + 6 < len &&
+                    text[i + 5].isWhitespace() &&
+                    text.regionMatches(i, "oauth", 0, 5, ignoreCase = true)
+                ) {
+                    val matcher = oauthMatcher ?: OAUTH_REDACT_REGEX
+                        .toPattern()
+                        .matcher(text)
+                        .useTransparentBounds(true)
+                        .also { oauthMatcher = it }
+                    matcher.region(i, len)
+                    if (matcher.lookingAt()) {
+                        val matchLen = matcher.end() - i
+                        if (matchLen > bestLen) {
+                            bestLen = matchLen
+                            bestReplacement = OAUTH_REDACTED_TOKEN
+                        }
+                    }
+                }
+
+                if (bestLen > 0) {
+                    val out = sb ?: StringBuilder(len).also { sb = it }
+                    if (i > lastCopyIdx) {
+                        out.append(text, lastCopyIdx, i)
+                    }
+                    out.append(bestReplacement)
+                    i += bestLen
+                    lastCopyIdx = i
+                } else {
+                    i += 1
+                }
             }
-            val oauthPattern = Regex("(?i)\\bOAuth\\s+[^;\\s\"'&]+")
-            redacted = oauthPattern.replace(redacted, "OAuth [REDACTED]")
-            return redacted
+
+            val out = sb ?: return text
+            if (lastCopyIdx < len) {
+                out.append(text, lastCopyIdx, len)
+            }
+            return out.toString()
         }
     }
 
@@ -713,8 +890,7 @@ class AndroidSourceHttpProxy(
                             }
                         }
 
-                        val rawBody = response.body?.string().orEmpty()
-                        val bounded = if (rawBody.length > MAX_BODY_CHARS) rawBody.substring(0, MAX_BODY_CHARS) else rawBody
+                        val bounded = readBoundedText(response.body, MAX_BODY_CHARS)
                         return SourceProxyResponse(
                             ok = response.isSuccessful,
                             status = response.code,
