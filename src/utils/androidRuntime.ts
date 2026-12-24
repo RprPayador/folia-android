@@ -321,6 +321,12 @@ export const isAndroidApp = (): boolean => {
     return import.meta.env.MODE !== 'test' && String(import.meta.env.VITE_ANDROID_APP || '') === 'true';
 };
 
+/** True when the current runtime mounts PonderHost and supports interactive Ponder tutorials. */
+export const supportsPonder = (): boolean => !isAndroidApp();
+
+/** True when the current runtime mounts ScratchpadHost and supports the scratchpad drawer. */
+export const supportsScratchpad = (): boolean => !isAndroidApp();
+
 /** Same-origin path intercepted by Android's native WebViewClient for bundled sources. */
 export const resolveAndroidNativeSourceApiBase = (sourceId: string): string => {
     if (!isAndroidApp()) return '';

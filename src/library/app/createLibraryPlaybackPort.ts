@@ -4,6 +4,7 @@ import { resolveNavidromePlaybackCarrier } from '../../utils/appPlaybackGuards';
 import type { HomeSurfaceProps } from '../../components/app/home/homeSurfaceTypes';
 import { collectToScratchpad } from '../../stores/useScratchpadStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../stores/useAddToPlaylistStore';
+import { supportsScratchpad } from '../../utils/androidRuntime';
 
 // src/library/app/createLibraryPlaybackPort.ts
 // 把首页 surface 上的播放回调装配成 Library Core 的播放端口。核心层只说「播这首、以这些为队列」，
@@ -47,9 +48,13 @@ export const createLibraryPlaybackPort = (surface: PlaybackSurface): LibraryPlay
     // fb3：宿主的播放开关原样转交（「留在原处」时网格卡片上正在播放的那首的播放键用它）。
     togglePlayback: surface.onTogglePlayback,
     // 速记簿：收进来不动队列（提示由速记簿自己报）。
-    collectTracks: (tracks, origin) => {
-        collectToScratchpad(tracks, origin);
-    },
+    ...(supportsScratchpad()
+        ? {
+            collectTracks: (tracks, origin) => {
+                collectToScratchpad(tracks, origin);
+            },
+        }
+        : {}),
     // 卡片上的「收藏到歌单」：应用的歌单选择器（与播放页的星标同一个），按歌自己的来源列歌单，在线歌还有「我喜欢」。
     pickPlaylistFor: tracks => {
         if (tracks.length > 0) openAddSongsToPlaylist(tracks);

@@ -22,6 +22,9 @@ import CommandPaletteCapsuleFrame from './CommandPaletteCapsuleFrame';
 import { useCapsulePaletteStore } from '../../stores/useCapsulePaletteStore';
 import { useComboboxAria } from '../shared/useComboboxAria';
 import { useDialogFocusTrap } from '../shared/useDialogFocusTrap';
+import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
+import { isAndroidApp } from '../../utils/androidRuntime';
+import { useAndroidUiStore } from '../android/androidUiStore';
 
 // src/components/command-palette/CommandPalette.tsx
 // Full-screen command input overlay with autocomplete and keyboard execution.
@@ -393,6 +396,28 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
 
         return () => window.clearInterval(interval);
     }, [activeCommand, isOpen, query]);
+
+    useEffect(() => {
+        if (!isAndroidApp()) {
+            return undefined;
+        }
+        useAndroidUiStore.getState().setCommandPaletteOpen(isOpen);
+        return () => {
+            useAndroidUiStore.getState().setCommandPaletteOpen(false);
+        };
+    }, [isOpen]);
+
+    useAndroidBackDismiss(isOpen, () => {
+        if (isShowingAllCommands) {
+            setIsShowingAllCommands(false);
+            return true;
+        }
+        if (surface?.onEscape?.(surfaceArgs)) {
+            return true;
+        }
+        onClose();
+        return true;
+    });
 
     useEffect(() => {
         if (!isOpen) {

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { collectToScratchpad } from '../../../stores/useScratchpadStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../../stores/useAddToPlaylistStore';
 import { isStagePlaybackSong } from '../../../utils/appPlaybackGuards';
+import { supportsScratchpad } from '../../../utils/androidRuntime';
 import type { LatticeSongTile } from './latticeModel';
 
 // src/components/app/lattice/LatticeQuickActions.tsx
@@ -27,7 +28,7 @@ const LatticeQuickActions = ({ tile, width, expanded }: LatticeQuickActionsProps
     if (width < LATTICE_QUICK_ACTIONS_MIN_WIDTH) return null;
     const { song } = tile;
     const buttons = [
-        ...(!isStagePlaybackSong(song)
+        ...(supportsScratchpad() && !isStagePlaybackSong(song)
             ? [{
                 id: 'collect',
                 label: t('scratchpad.collect'),

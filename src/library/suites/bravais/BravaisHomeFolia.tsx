@@ -5,6 +5,7 @@ import type { LocalLibraryGroup, LocalSong } from '../../../types';
 import type { FoliaPlaylistSummary } from '../../../types/foliaPlaylist';
 import { openFoliaPlaylistDialog } from '../../../components/folia-playlists/foliaPlaylistDialogStore';
 import { useScratchpadStore } from '../../../stores/useScratchpadStore';
+import { supportsScratchpad } from '../../../utils/androidRuntime';
 import { openSongNoteTag } from '../../../components/song-notes/songNoteNavigation';
 import { songNoteTagOfCard, useSongNoteTagCards } from '../../../components/song-notes/useSongNoteTagCards';
 import { FOLIA_HOME_SECTIONS, isFoliaHomeSection, useFoliaHomeSectionStore } from '../../core/home/foliaHomeSection';
@@ -75,7 +76,7 @@ export const BravaisHomeFolia: React.FC<{
         if (id === 'folia-new-playlist') openFoliaPlaylistDialog('create');
         else if (id === 'folia-reorder-playlists') openFoliaPlaylistDialog('reorder');
         else if (id === 'folia-import-playlist') playlistFileInputRef.current?.click();
-        else if (id === 'folia-open-scratchpad') useScratchpadStore.getState().setOpen(true);
+        else if (id === 'folia-open-scratchpad' && supportsScratchpad()) useScratchpadStore.getState().setOpen(true);
     };
     const runActionRef = useRef(runAction);
     runActionRef.current = runAction;
@@ -154,7 +155,7 @@ export const BravaisHomeFolia: React.FC<{
                 meta={meta}
                 sections={sections}
                 onSelectSection={selectSection}
-                menu={menu}
+                menu={menu.length > 0 ? menu : undefined}
                 panelTitle={t(onTags ? 'home.foliaSectionTags' : 'home.foliaTitle')}
                 onOpen={onOpen}
                 bounded={onTags}
