@@ -34,6 +34,12 @@ enum class BrowserLaunchMode(val wireValue: String) {
     NONE("none"),
 }
 
+enum class SoundCloudWebLoginRoute {
+    OAUTH_CUSTOM_TABS,
+    OAUTH_NOT_CONFIGURED,
+    EMBEDDED_WEBVIEW,
+}
+
 data class BrowserTarget(
     val packageName: String,
     val supportsCustomTabs: Boolean,
@@ -494,16 +500,28 @@ class SoundCloudOAuthManager(
             return SoundCloudOAuthExchangeResult.Failure("invalid-callback", "Callback URL does not match redirect_uri")
         }
         val params = parseCallbackUrl(rawCallbackUrl)
-        val pending = consumePendingSession()
-            ?: return SoundCloudOAuthExchangeResult.Failure("missing-session", "OAuth login session expired or not found")
+        val pending = synchronized(pendingSessionLock) {
+            val activeSession = readValidPendingSession()
+                ?: return SoundCloudOAuthExchangeResult.Failure(
+                    "missing-session",
+                    "OAuth login session expired or not found",
+                )
+            val incomingState = params.state?.trim().orEmpty()
+            if (incomingState.isEmpty() || !MessageDigest.isEqual(
+                    incomingState.toByteArray(Charsets.UTF_8),
+                    activeSession.state.toByteArray(Charsets.UTF_8),
+                )
+            ) {
+                return SoundCloudOAuthExchangeResult.Failure("state-mismatch", "OAuth state mismatch")
+            }
+            pendingStorage.remove(PENDING_SESSION_KEY)
+            activeSession
+        }
 
         if (!params.error.isNullOrBlank()) {
             val cleanCode = params.error.trim()
             val cleanMsg = params.errorDescription?.trim().orEmpty().ifEmpty { cleanCode }
             return SoundCloudOAuthExchangeResult.Failure(cleanCode, cleanMsg)
-        }
-        if (params.state.isNullOrBlank() || params.state != pending.state) {
-            return SoundCloudOAuthExchangeResult.Failure("state-mismatch", "OAuth state mismatch")
         }
         val code = params.code?.trim().orEmpty()
         if (code.isEmpty()) {
@@ -733,14 +751,6 @@ class SoundCloudOAuthManager(
         }
     }
 
-    private fun consumePendingSession(): SoundCloudOAuthPendingSession? {
-        synchronized(pendingSessionLock) {
-            val session = readValidPendingSession()
-            pendingStorage.remove(PENDING_SESSION_KEY)
-            return session
-        }
-    }
-
     private data class ParsedTokenPayload(
         val accessToken: String,
         val refreshToken: String?,
@@ -875,6 +885,28 @@ class SoundCloudOAuthManager(
                 error = map["error"]?.trim()?.ifEmpty { null },
                 errorDescription = map["error_description"]?.trim()?.ifEmpty { null },
             )
+        }
+
+        /**
+         * Determines the native login route for `openSourceWebLogin`.
+         * For SoundCloud primary login (no verification URL and no explicit WebView fallback),
+         * returns `OAUTH_NOT_CONFIGURED` instead of silently falling back to embedded WebView when
+         * `FOLIA_SOUNDCLOUD_OAUTH_CLIENT_ID` is absent.
+         */
+        fun resolveWebLoginRoute(
+            sourceId: String,
+            hasSafeInitialUrl: Boolean,
+            preferEmbeddedWebView: Boolean,
+            isOAuthConfigured: Boolean,
+        ): SoundCloudWebLoginRoute {
+            if (!sourceId.equals(SOURCE_ID, ignoreCase = true) || hasSafeInitialUrl || preferEmbeddedWebView) {
+                return SoundCloudWebLoginRoute.EMBEDDED_WEBVIEW
+            }
+            return if (isOAuthConfigured) {
+                SoundCloudWebLoginRoute.OAUTH_CUSTOM_TABS
+            } else {
+                SoundCloudWebLoginRoute.OAUTH_NOT_CONFIGURED
+            }
         }
 
         private fun parseTokenResponse(rawJson: String, nowMs: Long): ParsedTokenPayload? {

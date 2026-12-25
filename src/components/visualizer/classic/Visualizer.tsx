@@ -17,6 +17,7 @@ import { getGlowWordLineContainerMotion, resolveGlowWordRenderProfile } from '..
 import { buildGlowWordLayoutVariants, glowWordBodyVariants } from '../glowWordVariants';
 import { getGlowWordOverflow, getGlowWordPairGap, measureGlowWordWidth as measureWordWidth, type GlowWordPlacement } from '../glowWordOverlap';
 import { OVERLAP_FIT_LINE_ATTRIBUTE, useOverlapFit } from '../useOverlapFit';
+import SplitStageFocusLyrics, { IntroBreathingDots } from './SplitStageFocusLyrics';
 
 // This mode is the most straightforward lyric pipeline in the folder.
 // First we ask runtime which line is active right now, then read renderHints from that line,
@@ -70,6 +71,31 @@ const isCJK = (text: string) => /[\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af]/.test
 /** How the shown line leaves when the text is hidden, rather than replaced by the next line. */
 const TEXT_HIDDEN_EXIT = { opacity: 0, transition: { duration: 0.2, ease: 'easeOut' as const } };
 
+/** Subscribes to `html[data-android-stage='split-landscape']` without coupling visualizers to Android UI stores. */
+const useIsAndroidSplitLandscapeStage = (disabled: boolean): boolean => {
+    const [isSplit, setIsSplit] = useState(() => (
+        !disabled && typeof document !== 'undefined'
+            ? document.documentElement.getAttribute('data-android-stage') === 'split-landscape'
+            : false
+    ));
+
+    useEffect(() => {
+        if (disabled || typeof document === 'undefined') {
+            setIsSplit(false);
+            return undefined;
+        }
+        const root = document.documentElement;
+        const sync = () => setIsSplit(root.getAttribute('data-android-stage') === 'split-landscape');
+        sync();
+        if (typeof MutationObserver === 'undefined') return undefined;
+        const observer = new MutationObserver(sync);
+        observer.observe(root, { attributes: true, attributeFilter: ['data-android-stage'] });
+        return () => observer.disconnect();
+    }, [disabled]);
+
+    return isSplit;
+};
+
 const Visualizer: React.FC<VisualizerProps> = (props) => {
     const {
         currentTime,
@@ -87,15 +113,23 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
         subtitleUpcomingLyricsBlur,
         isPlayerChromeHidden = false,
         hideTranslationSubtitle = false,
+        showSubtitleTranslation = true,
+        subtitleContentMode,
         subtitleOverlayLayout,
         classicTuning,
+        isDaylight = false,
+        isPreviewMode = false,
+        staticMode = false,
+        onLyricLineSeek,
     } = props;
     const { t } = useTranslation();
+    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
     const resolvedClassicTuning = useMemo(() => resolveClassicTuning(classicTuning), [classicTuning]);
     const {
         activeLine,
         recentCompletedLine,
         nextLines,
+        introPreviewLines,
     } = useVisualizerRuntime({
         currentTime,
         currentLineIndex,
@@ -347,98 +381,151 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
             audioBands={audioBands}
             sharedProps={props}
         >
-            {/* Main Container */}
-            <motion.div
-                ref={lyricAreaRef}
-                className="relative z-10 w-full h-[70vh] flex items-center justify-center p-8 pointer-events-none will-change-transform"
-                animate={lyricContainerFloat?.animate}
-                transition={lyricContainerFloat?.transition}
-            >
-                {/* A line hidden because the text is (a window over the player) only fades: the next line's
-                    exit grows and blurs it, and this layer covers most of the screen. */}
-                <AnimatePresence mode='popLayout' custom={!showText}>
-                    {showText && activeLine && (
-                        <motion.div
-                            key={activeLine.startTime}
-                            initial={activeLineContainerMotion.initial}
-                            animate={activeLineContainerMotion.animate}
-                            custom={!showText}
-                            variants={{ leave: (hidden: boolean) => (hidden ? TEXT_HIDDEN_EXIT : activeLineContainerMotion.exit) }}
-                            exit="leave"
-                            // An RTL line (Uyghur, Arabic...) flows its words from the right.
-                            dir={resolveLyricTextDirection(activeLine.fullText)}
-                            className={`flex flex-wrap w-full max-w-6xl content-center ${lineConfig.justifyContent} ${lineConfig.alignItems}`}
-                            {...{ [OVERLAP_FIT_LINE_ATTRIBUTE]: activeLine.startTime }}
-                            style={{
-                                perspective: `${lineConfig.perspective}px`,
-                                // The overlap fit measures the content: the rows are centred either way.
-                                minHeight: lineConfig.rowGap === undefined ? '300px' : undefined,
-                                rowGap: lineConfig.rowGap,
-                                paddingTop: lineConfig.reachTop,
-                                paddingBottom: lineConfig.reachBottom,
-                            }}
-                        >
-                            {displayWords.map((word, idx) => {
-                                const config = wordConfigs[idx] || { id: `fallback-${idx}`, x: 0, y: 0, rotate: 0, scale: 1, marginRight: '0.5rem', alignSelf: 'auto', passedRotate: 0 };
+            {isAndroidSplitStage ? (
+                <SplitStageFocusLyrics
+                    currentTime={currentTime}
+                    lines={lines}
+                    activeLine={activeLine}
+                    introPreviewLines={introPreviewLines}
+                    theme={theme}
+                    subtitleTheme={subtitleTheme}
+                    isDaylight={isDaylight}
+                    showText={showText}
+                    lyricsFontScale={lyricsFontScale}
+                    upcomingFontSize={upcomingFontSize}
+                    translationFontSize={translationFontSize}
+                    hideTranslationSubtitle={hideTranslationSubtitle}
+                    showSubtitleTranslation={showSubtitleTranslation}
+                    subtitleContentMode={subtitleContentMode}
+                    onLyricLineSeek={onLyricLineSeek}
+                />
+            ) : (
+                <>
+                    {/* Main Container */}
+                    <motion.div
+                        ref={lyricAreaRef}
+                        className="relative z-10 w-full h-[70vh] flex items-center justify-center p-8 pointer-events-none will-change-transform"
+                        animate={lyricContainerFloat?.animate}
+                        transition={lyricContainerFloat?.transition}
+                    >
+                        {/* A line hidden because the text is (a window over the player) only fades: the next line's
+                            exit grows and blurs it, and this layer covers most of the screen. */}
+                        <AnimatePresence mode='popLayout' custom={!showText}>
+                            {showText && activeLine && (
+                                <motion.div
+                                    key={activeLine.startTime}
+                                    initial={activeLineContainerMotion.initial}
+                                    animate={activeLineContainerMotion.animate}
+                                    custom={!showText}
+                                    variants={{ leave: (hidden: boolean) => (hidden ? TEXT_HIDDEN_EXIT : activeLineContainerMotion.exit) }}
+                                    exit="leave"
+                                    // An RTL line (Uyghur, Arabic...) flows its words from the right.
+                                    dir={resolveLyricTextDirection(activeLine.fullText)}
+                                    className={`flex flex-wrap w-full max-w-6xl content-center ${lineConfig.justifyContent} ${lineConfig.alignItems}`}
+                                    {...{ [OVERLAP_FIT_LINE_ATTRIBUTE]: activeLine.startTime }}
+                                    style={{
+                                        perspective: `${lineConfig.perspective}px`,
+                                        // The overlap fit measures the content: the rows are centred either way.
+                                        minHeight: lineConfig.rowGap === undefined ? '300px' : undefined,
+                                        rowGap: lineConfig.rowGap,
+                                        paddingTop: lineConfig.reachTop,
+                                        paddingBottom: lineConfig.reachBottom,
+                                    }}
+                                >
+                                    {displayWords.map((word, idx) => {
+                                        const config = wordConfigs[idx] || { id: `fallback-${idx}`, x: 0, y: 0, rotate: 0, scale: 1, marginRight: '0.5rem', alignSelf: 'auto', passedRotate: 0 };
 
-                                const activeColor = resolveWordColor(word.text, theme.wordColors, theme.accentColor);
+                                        const activeColor = resolveWordColor(word.text, theme.wordColors, theme.accentColor);
 
-                                return (
-                                    <GlowWord
-                                        key={`${word.text}-${idx}-${activeLine.startTime}`}
-                                        word={word}
-                                        config={config}
-                                        currentTime={currentTime}
-                                        theme={theme}
-                                        layoutVariants={layoutVariants}
-                                        bodyVariants={bodyVariants}
-                                        baseColor={theme.primaryColor}
-                                        activeColor={activeColor}
-                                        renderProfile={activeWordRenderProfile!}
-                                        isChorus={activeLine.isChorus}
-                                        fontSize={mainFontSize}
-                                        layoutStyle={{ marginInlineEnd: config.marginRight, alignSelf: config.alignSelf }}
-                                    />
-                                );
-                            })}
-                        </motion.div>
-                    )}
+                                        return (
+                                            <GlowWord
+                                                key={`${word.text}-${idx}-${activeLine.startTime}`}
+                                                word={word}
+                                                config={config}
+                                                currentTime={currentTime}
+                                                theme={theme}
+                                                layoutVariants={layoutVariants}
+                                                bodyVariants={bodyVariants}
+                                                baseColor={theme.primaryColor}
+                                                activeColor={activeColor}
+                                                renderProfile={activeWordRenderProfile!}
+                                                isChorus={activeLine.isChorus}
+                                                fontSize={mainFontSize}
+                                                layoutStyle={{ marginInlineEnd: config.marginRight, alignSelf: config.alignSelf }}
+                                            />
+                                        );
+                                    })}
+                                </motion.div>
+                            )}
 
-                    {showText && !activeLine && (
-                        <motion.div
-                            key="empty"
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            className="text-2xl opacity-50 absolute"
-                            style={{
-                                color: theme.secondaryColor,
-                                fontSize: emptyFontSize,
-                            }}
-                        >
-                            {t('ui.waitingForMusic')}
-                        </motion.div>
-                    )}
-                </AnimatePresence>
-            </motion.div>
+                            {showText && !activeLine && (
+                                introPreviewLines.length > 0 ? (
+                                    <motion.div
+                                        key="intro-preview"
+                                        data-testid="classic-intro-preview"
+                                        initial={{ opacity: 0, y: 8 }}
+                                        animate={{ opacity: 1, y: 0 }}
+                                        exit={{ opacity: 0, y: -8 }}
+                                        className="flex max-w-4xl flex-col items-center gap-4 text-center"
+                                    >
+                                        <IntroBreathingDots color={theme.accentColor || theme.primaryColor} centered />
+                                        <div className="flex flex-col items-center gap-2.5">
+                                            {introPreviewLines.slice(0, 2).map((line, index) => (
+                                                <p
+                                                    key={`${line.startTime}-${index}`}
+                                                    dir={resolveLyricTextDirection(line.fullText)}
+                                                    className="leading-snug tracking-tight"
+                                                    style={{
+                                                        color: index === 0 ? theme.primaryColor : theme.secondaryColor,
+                                                        opacity: index === 0 ? 0.9 : 0.56,
+                                                        fontFamily: resolveThemeFontStack(theme),
+                                                        fontSize: index === 0 ? emptyFontSize : upcomingFontSize,
+                                                        fontWeight: resolveThemeFontWeight(theme, index === 0 ? 600 : 400),
+                                                    }}
+                                                >
+                                                    {line.fullText}
+                                                </p>
+                                            ))}
+                                        </div>
+                                    </motion.div>
+                                ) : (
+                                    <motion.div
+                                        key="empty"
+                                        initial={{ opacity: 0 }}
+                                        animate={{ opacity: 1 }}
+                                        exit={{ opacity: 0 }}
+                                        className="text-2xl opacity-50 absolute"
+                                        style={{
+                                            color: theme.secondaryColor,
+                                            fontSize: emptyFontSize,
+                                        }}
+                                    >
+                                        {t('ui.waitingForMusic')}
+                                    </motion.div>
+                                )
+                            )}
+                        </AnimatePresence>
+                    </motion.div>
 
-            <VisualizerSubtitleOverlay
-                showText={showText}
-                activeLine={activeLine}
-                recentCompletedLine={recentCompletedLine}
-                nextLines={nextLines}
-                theme={theme}
-                subtitleTheme={subtitleTheme}
-                translationFontSize={translationFontSize}
-                upcomingFontSize={upcomingFontSize}
-                subtitleOverlayOpacity={subtitleOverlayOpacity}
-                subtitleOverlayBackground={subtitleOverlayBackground}
-                subtitleUpcomingLyricsBlur={subtitleUpcomingLyricsBlur}
-                subtitleFontScale={subtitleFontScale}
-                isPlayerChromeHidden={isPlayerChromeHidden}
-                hideTranslationSubtitle={hideTranslationSubtitle}
-                subtitleOverlayLayout={subtitleOverlayLayout}
-            />
+                    <VisualizerSubtitleOverlay
+                        showText={showText}
+                        activeLine={activeLine}
+                        recentCompletedLine={recentCompletedLine}
+                        nextLines={nextLines}
+                        theme={theme}
+                        subtitleTheme={subtitleTheme}
+                        translationFontSize={translationFontSize}
+                        upcomingFontSize={upcomingFontSize}
+                        subtitleOverlayOpacity={subtitleOverlayOpacity}
+                        subtitleOverlayBackground={subtitleOverlayBackground}
+                        subtitleUpcomingLyricsBlur={subtitleUpcomingLyricsBlur}
+                        subtitleFontScale={subtitleFontScale}
+                        isPlayerChromeHidden={isPlayerChromeHidden}
+                        hideTranslationSubtitle={hideTranslationSubtitle}
+                        subtitleOverlayLayout={subtitleOverlayLayout}
+                    />
+                </>
+            )}
         </VisualizerShell>
     );
 };

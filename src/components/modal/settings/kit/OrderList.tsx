@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Reorder } from 'framer-motion';
-import { GripVertical } from 'lucide-react';
+import { ChevronLeft, ChevronRight, GripVertical } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { kitTransition, useKitReducedMotion } from './motion';
 import { useRowAria } from './Row';
@@ -48,9 +48,9 @@ export const OrderList = <T extends string>({ items, onChange }: OrderListProps<
         }
     };
 
-    /** The chip the keyboard moved: React moves the element of a chip that went later, which takes its focus. */
-    const movedRef = useRef<T | null>(null);
-    const moveBy = (id: T, step: 1 | -1) => {
+    /** The chip (and optional stepper button) moved: React moves the element of a chip that went later, which takes its focus. */
+    const movedRef = useRef<{ id: T; control?: 'prev' | 'next' } | null>(null);
+    const moveBy = (id: T, step: 1 | -1, control?: 'prev' | 'next') => {
         const from = order.indexOf(id);
         const to = from + step;
         if (to < 0 || to >= order.length) {
@@ -58,7 +58,7 @@ export const OrderList = <T extends string>({ items, onChange }: OrderListProps<
         }
         const next = [...order];
         next.splice(to, 0, ...next.splice(from, 1));
-        movedRef.current = id;
+        movedRef.current = { id, control };
         draft(next);
         hand(next);
     };
@@ -68,9 +68,19 @@ export const OrderList = <T extends string>({ items, onChange }: OrderListProps<
             return;
         }
         movedRef.current = null;
-        [...(listRef.current?.children ?? [])]
-            .find((chip): chip is HTMLElement => chip instanceof HTMLElement && chip.dataset.orderItem === moved)
-            ?.focus();
+        const chip = [...(listRef.current?.children ?? [])]
+            .find((node): node is HTMLElement => node instanceof HTMLElement && node.dataset.orderItem === moved.id);
+        if (!chip) {
+            return;
+        }
+        const button = moved.control
+            ? chip.querySelector<HTMLButtonElement>(`button[data-order-move="${moved.control}"]`)
+            : null;
+        if (button && !button.disabled) {
+            button.focus();
+        } else {
+            chip.focus();
+        }
     }, [order]);
 
     const labels = new Map(items.map(item => [item.id, item.label]));
@@ -96,6 +106,9 @@ export const OrderList = <T extends string>({ items, onChange }: OrderListProps<
                     aria-label={t('options.settingsOrderItem', { name: labels.get(id), position: index + 1, count: order.length })}
                     onDragEnd={drop}
                     onKeyDown={(event: React.KeyboardEvent) => {
+                        if (event.target !== event.currentTarget) {
+                            return;
+                        }
                         const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp'
                             ? -1
                             : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : 0;
@@ -113,10 +126,42 @@ export const OrderList = <T extends string>({ items, onChange }: OrderListProps<
                     dragTransition={reduced ? { bounceStiffness: 1000000, bounceDamping: 10000000 } : undefined}
                     // A sideways drag is the chip's; an up or down swipe still scrolls the page.
                     style={{ touchAction: 'pan-y' }}
-                    className="st-t-fast flex h-8 shrink-0 cursor-grab select-none items-center gap-2 rounded-lg bg-[var(--st-fill)] pl-2.5 pr-1.5 font-mono text-[13px] text-[color:var(--st-t1)] transition-[background-color,box-shadow] hover:bg-[var(--st-fill2)] active:cursor-grabbing active:bg-[var(--st-raise)] active:shadow-[0_6px_16px_rgba(0,0,0,0.28)]"
+                    className="st-t-fast flex h-8 shrink-0 cursor-grab select-none items-center gap-1.5 rounded-lg bg-[var(--st-fill)] pl-2.5 pr-1.5 font-mono text-[13px] text-[color:var(--st-t1)] transition-[background-color,box-shadow] hover:bg-[var(--st-fill2)] active:cursor-grabbing active:bg-[var(--st-raise)] active:shadow-[0_6px_16px_rgba(0,0,0,0.28)]"
                 >
                     <span aria-hidden className="font-sans text-xs text-[color:var(--st-t3)]">{index + 1}</span>
-                    {labels.get(id)}
+                    <span>{labels.get(id)}</span>
+                    <span className="flex items-center gap-0.5">
+                        <button
+                            type="button"
+                            disabled={index === 0}
+                            data-order-move="prev"
+                            aria-label={t('options.settingsOrderMoveLeft', { name: labels.get(id) })}
+                            title={t('options.settingsOrderMoveLeft', { name: labels.get(id) })}
+                            onPointerDown={event => event.stopPropagation()}
+                            onClick={event => {
+                                event.stopPropagation();
+                                moveBy(id, -1, 'prev');
+                            }}
+                            className="flex h-5 w-5 items-center justify-center rounded text-[color:var(--st-t3)] outline-none transition-colors hover:bg-[var(--st-fill2)] hover:text-[color:var(--st-t1)] focus-visible:ring-2 focus-visible:ring-[var(--st-accent)] disabled:pointer-events-none disabled:opacity-30"
+                        >
+                            <ChevronLeft aria-hidden size={13} />
+                        </button>
+                        <button
+                            type="button"
+                            disabled={index === order.length - 1}
+                            data-order-move="next"
+                            aria-label={t('options.settingsOrderMoveRight', { name: labels.get(id) })}
+                            title={t('options.settingsOrderMoveRight', { name: labels.get(id) })}
+                            onPointerDown={event => event.stopPropagation()}
+                            onClick={event => {
+                                event.stopPropagation();
+                                moveBy(id, 1, 'next');
+                            }}
+                            className="flex h-5 w-5 items-center justify-center rounded text-[color:var(--st-t3)] outline-none transition-colors hover:bg-[var(--st-fill2)] hover:text-[color:var(--st-t1)] focus-visible:ring-2 focus-visible:ring-[var(--st-accent)] disabled:pointer-events-none disabled:opacity-30"
+                        >
+                            <ChevronRight aria-hidden size={13} />
+                        </button>
+                    </span>
                     <GripVertical aria-hidden size={14} className="text-[color:var(--st-t3)]" />
                 </Reorder.Item>
             ))}

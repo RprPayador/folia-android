@@ -33,6 +33,7 @@ import {
     computeStreamingBottomPaddingPx,
     useElementContentWidth,
     useMeasuredGalleryRowStride,
+    useSafeAreaBottomPx,
     useWindowedRange,
 } from './androidVirtualLayout';
 
@@ -226,7 +227,7 @@ export const computeStreamingBottomPadding = ({
             ? 'calc(var(--folia-safe-bottom) + 80px)'
             : 'calc(var(--folia-safe-bottom) + 28px)';
     }
-    // 手机竖屏：底栏 44px + 2px；有歌时迷你播放条再往上 54px + 自身 52px。两种情况都只多留 12px。
+    // 手机竖屏：底栏 50px + 8px；有歌时迷你播放条抬升至 62px + 自身 52px，底部保留 118px 清空区。
     return hasMiniPlayer
         ? 'calc(var(--folia-safe-bottom) + 118px)'
         : 'calc(var(--folia-safe-bottom) + 58px)';
@@ -359,7 +360,7 @@ const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
                 data-section-id={section.id}
                 disabled={section.isLoadingMore}
                 onClick={() => onLoadMoreSection(section)}
-                className="android-chrome-button tabular-nums"
+                className="android-chrome-button is-outlined tabular-nums"
             >
                 {section.isLoadingMore && <Loader2 size={15} className="animate-spin" />}
                 <span>{buttonLabel}</span>
@@ -755,15 +756,15 @@ const VirtualTrackRow = React.memo(function VirtualTrackRow({
 
 type StreamingVirtualRow =
     | { kind: 'section-head'; section: StreamingSectionBlock; height: number }
-    | { kind: 'notice-signin'; section: StreamingSectionBlock; height: number }
-    | { kind: 'notice-loading'; section: StreamingSectionBlock; height: number }
-    | { kind: 'notice-error'; section: StreamingSectionBlock; height: number }
-    | { kind: 'notice-empty'; section: StreamingSectionBlock; height: number }
-    | { kind: 'status-refresh'; section: StreamingSectionBlock; height: number }
-    | { kind: 'status-end'; section: StreamingSectionBlock; height: number }
+    | { kind: 'notice-signin'; section: StreamingSectionBlock; height: number; measureKey: string }
+    | { kind: 'notice-loading'; section: StreamingSectionBlock; height: number; measureKey: string }
+    | { kind: 'notice-error'; section: StreamingSectionBlock; height: number; measureKey: string }
+    | { kind: 'notice-empty'; section: StreamingSectionBlock; height: number; measureKey: string }
+    | { kind: 'status-refresh'; section: StreamingSectionBlock; height: number; measureKey: string }
+    | { kind: 'status-end'; section: StreamingSectionBlock; height: number; measureKey: string }
     | { kind: 'track-row'; section: StreamingSectionBlock; item: StreamingSongItem; trackIndex: number; height: number }
     | { kind: 'card-grid-row'; section: StreamingSectionBlock; items: readonly StreamingCardItem[]; startIndex: number; gridColumns: number; showSourceBadge: boolean; height: number }
-    | { kind: 'pagination-footer'; section: StreamingSectionBlock; height: number }
+    | { kind: 'pagination-footer'; section: StreamingSectionBlock; height: number; measureKey: string }
     | { kind: 'spacer'; height: number };
 
 const buildSectionContentVirtualRows = (
@@ -775,29 +776,34 @@ const buildSectionContentVirtualRows = (
 ): StreamingVirtualRow[] => {
     const rows: StreamingVirtualRow[] = [];
     if (section.needsSignIn) {
-        rows.push({ kind: 'notice-signin', section, height: 184 });
+        rows.push({ kind: 'notice-signin', section, height: 184, measureKey: `${section.id}:notice-signin` });
         return rows;
     }
     if (section.isLoading && section.items.length === 0) {
-        rows.push({ kind: 'notice-loading', section, height: 72 });
+        rows.push({ kind: 'notice-loading', section, height: 80, measureKey: `${section.id}:notice-loading` });
         return rows;
     }
     const hasFailure = section.error;
     if (hasFailure && section.items.length === 0) {
-        rows.push({ kind: 'notice-error', section, height: 72 });
+        rows.push({ kind: 'notice-error', section, height: 104, measureKey: `${section.id}:notice-error:empty` });
         return rows;
     }
     const songs = section.songs ?? [];
     const hasSongs = songs.length > 0;
     if (section.items.length === 0 && !hasSongs) {
-        rows.push({ kind: 'notice-empty', section, height: 72 });
+        rows.push({ kind: 'notice-empty', section, height: 80, measureKey: `${section.id}:notice-empty` });
         return rows;
     }
     if (hasFailure) {
-        rows.push({ kind: 'notice-error', section, height: 72 });
+        rows.push({ kind: 'notice-error', section, height: 104, measureKey: `${section.id}:notice-error:inline` });
     }
     if (section.refreshNotice && !hasFailure) {
-        rows.push({ kind: 'status-refresh', section, height: 34 });
+        rows.push({
+            kind: 'status-refresh',
+            section,
+            height: 34,
+            measureKey: `${section.id}:status-refresh:${section.refreshNotice}`,
+        });
     }
     if (hasSongs) {
         for (let i = 0; i < songs.length; i += 1) {
@@ -810,9 +816,14 @@ const buildSectionContentVirtualRows = (
             });
         }
         if (section.hasMore || section.moreCursor || section.moreError) {
-            rows.push({ kind: 'pagination-footer', section, height: 64 });
+            rows.push({
+                kind: 'pagination-footer',
+                section,
+                height: section.moreError ? 104 : 64,
+                measureKey: `${section.id}:pagination-footer:${section.moreError ? 'error' : 'more'}`,
+            });
         } else if (section.reachedEnd && !hasFailure) {
-            rows.push({ kind: 'status-end', section, height: 34 });
+            rows.push({ kind: 'status-end', section, height: 34, measureKey: `${section.id}:status-end` });
         }
     }
     if (section.items.length > 0) {
@@ -832,13 +843,50 @@ const buildSectionContentVirtualRows = (
         }
         if (!hasSongs) {
             if (section.hasMore || section.moreCursor || section.moreError) {
-                rows.push({ kind: 'pagination-footer', section, height: 64 });
+                rows.push({
+                    kind: 'pagination-footer',
+                    section,
+                    height: section.moreError ? 104 : 64,
+                    measureKey: `${section.id}:pagination-footer:${section.moreError ? 'error' : 'more'}`,
+                });
             } else if (section.reachedEnd && !hasFailure) {
-                rows.push({ kind: 'status-end', section, height: 34 });
+                rows.push({ kind: 'status-end', section, height: 34, measureKey: `${section.id}:status-end` });
             }
         }
     }
     return rows;
+};
+
+/** Observes the natural rendered height of a single variable-height virtual status/footer row. */
+const MeasuredVariableRow: React.FC<{
+    measureKey: string;
+    onMeasureRowHeight: (key: string, height: number) => void;
+    className?: string;
+    children: React.ReactNode;
+}> = ({ measureKey, onMeasureRowHeight, className, children }) => {
+    const contentRef = useRef<HTMLDivElement | null>(null);
+
+    useLayoutEffect(() => {
+        const node = contentRef.current;
+        if (!node) return undefined;
+        const measure = () => {
+            const height = Math.ceil(node.getBoundingClientRect().height);
+            if (height > 0) {
+                onMeasureRowHeight(measureKey, height);
+            }
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(measure);
+        observer.observe(node);
+        return () => observer.disconnect();
+    }, [measureKey, onMeasureRowHeight]);
+
+    return (
+        <div ref={contentRef} className={className}>
+            {children}
+        </div>
+    );
 };
 
 interface VirtualStreamingRowProps {
@@ -848,6 +896,7 @@ interface VirtualStreamingRowProps {
     onPlaySectionSong: (sectionId: string, song: SongResult) => void;
     onSelectCollection: (collection: ProviderCollection) => void;
     onLoadMoreSection: (section: StreamingSectionBlock) => void;
+    onMeasureRowHeight: (key: string, height: number) => void;
     renderSectionHead: (section: StreamingSectionBlock, options?: { viewAll?: boolean }) => React.ReactNode;
     onTriggerWebLogin: (providerId: OnlineProviderId) => void;
     onTriggerQrLogin: (providerId: OnlineProviderId, anchor?: HTMLElement | null) => void;
@@ -865,6 +914,7 @@ function StreamingVirtualListRow({
     onPlaySectionSong,
     onSelectCollection,
     onLoadMoreSection,
+    onMeasureRowHeight,
     renderSectionHead,
     onTriggerWebLogin,
     onTriggerQrLogin,
@@ -907,106 +957,142 @@ function StreamingVirtualListRow({
             })();
             const hasCookieForm = Boolean(omni.getLoginForm(row.section.providerId));
             return (
-                <div style={rowStyle} className="py-1.5">
-                    <div className="android-notice">
-                        <div className="android-notice-title">
-                            {t('android.streaming.sectionSignInTitle', { provider: row.section.providerLabel })}
+                <div style={rowStyle}>
+                    <MeasuredVariableRow
+                        measureKey={row.measureKey}
+                        onMeasureRowHeight={onMeasureRowHeight}
+                        className="py-1.5"
+                    >
+                        <div className="android-notice">
+                            <div className="android-notice-title">
+                                {t('android.streaming.sectionSignInTitle', { provider: row.section.providerLabel })}
+                            </div>
+                            <p className="android-body-text mt-1">
+                                {t('android.streaming.sectionSignInHint', { provider: row.section.providerLabel })}
+                            </p>
+                            <div className="android-notice-actions">
+                                {usesWebLogin ? (
+                                    <button
+                                        type="button"
+                                        data-testid={`android-signin-web-${row.section.providerId}`}
+                                        onClick={() => onTriggerWebLogin(row.section.providerId)}
+                                        className="android-chrome-button is-primary"
+                                    >
+                                        <Globe size={16} />
+                                        <span>{t('android.actions.webLogin')}</span>
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        data-testid="android-qr-login-btn"
+                                        onClick={event => onTriggerQrLogin(row.section.providerId, event.currentTarget)}
+                                        className="android-chrome-button is-primary"
+                                    >
+                                        <QrCode size={16} />
+                                        <span>{t('android.actions.qrLogin')}</span>
+                                    </button>
+                                )}
+                                {(hasCookieForm || !usesWebLogin) && (
+                                    <button
+                                        type="button"
+                                        data-testid={`android-signin-cookie-${row.section.providerId}`}
+                                        onClick={() => onTriggerCookieLogin(row.section.providerId)}
+                                        className="android-chrome-button"
+                                    >
+                                        <KeyRound size={16} />
+                                        <span>{t('android.actions.cookieLogin')}</span>
+                                    </button>
+                                )}
+                            </div>
                         </div>
-                        <p className="android-body-text mt-1">
-                            {t('android.streaming.sectionSignInHint', { provider: row.section.providerLabel })}
-                        </p>
-                        <div className="android-notice-actions">
-                            {usesWebLogin ? (
-                                <button
-                                    type="button"
-                                    data-testid={`android-signin-web-${row.section.providerId}`}
-                                    onClick={() => onTriggerWebLogin(row.section.providerId)}
-                                    className="android-chrome-button is-primary"
-                                >
-                                    <Globe size={16} />
-                                    <span>{t('android.actions.webLogin')}</span>
-                                </button>
-                            ) : (
-                                <button
-                                    type="button"
-                                    data-testid="android-qr-login-btn"
-                                    onClick={event => onTriggerQrLogin(row.section.providerId, event.currentTarget)}
-                                    className="android-chrome-button is-primary"
-                                >
-                                    <QrCode size={16} />
-                                    <span>{t('android.actions.qrLogin')}</span>
-                                </button>
-                            )}
-                            {(hasCookieForm || !usesWebLogin) && (
-                                <button
-                                    type="button"
-                                    data-testid={`android-signin-cookie-${row.section.providerId}`}
-                                    onClick={() => onTriggerCookieLogin(row.section.providerId)}
-                                    className="android-chrome-button"
-                                >
-                                    <KeyRound size={16} />
-                                    <span>{t('android.actions.cookieLogin')}</span>
-                                </button>
-                            )}
-                        </div>
-                    </div>
+                    </MeasuredVariableRow>
                 </div>
             );
         }
 
         case 'notice-loading':
             return (
-                <div style={rowStyle} className="py-1.5">
-                    <div className="android-notice android-body-text flex items-center gap-2.5">
-                        <Loader2 size={18} className="animate-spin" />
-                        <span>{t('android.meta.loadingTracks')}</span>
-                    </div>
+                <div style={rowStyle}>
+                    <MeasuredVariableRow
+                        measureKey={row.measureKey}
+                        onMeasureRowHeight={onMeasureRowHeight}
+                        className="py-1.5"
+                    >
+                        <div className="android-notice android-body-text flex items-center gap-2.5">
+                            <Loader2 size={18} className="animate-spin" />
+                            <span>{t('android.meta.loadingTracks')}</span>
+                        </div>
+                    </MeasuredVariableRow>
                 </div>
             );
 
         case 'notice-error':
             return (
-                <div style={rowStyle} className="py-1.5" data-section-id={row.section.id}>
-                    <div role="alert" className="android-notice android-body-text flex items-center justify-between gap-3">
-                        <span>{t('android.meta.loadFailed')}</span>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                if (isBandcampMusicFeedSection(row.section)) void retryMusicFeed();
-                                else if (onRefreshProvider && isMusicSubsection(row.section)) onRefreshProvider(row.section.providerId);
-                                else onRefresh();
-                            }}
-                            className="android-chrome-button"
-                        >
-                            <RefreshCw size={14} />
-                            <span>{t('android.actions.retry')}</span>
-                        </button>
-                    </div>
+                <div style={rowStyle} data-section-id={row.section.id}>
+                    <MeasuredVariableRow
+                        measureKey={row.measureKey}
+                        onMeasureRowHeight={onMeasureRowHeight}
+                        className="py-1.5"
+                    >
+                        <div role="alert" className="android-notice android-body-text flex items-center justify-between gap-3">
+                            <span>{t('android.meta.loadFailed')}</span>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (isBandcampMusicFeedSection(row.section)) void retryMusicFeed();
+                                    else if (onRefreshProvider && isMusicSubsection(row.section)) onRefreshProvider(row.section.providerId);
+                                    else onRefresh();
+                                }}
+                                className="android-chrome-button"
+                            >
+                                <RefreshCw size={14} />
+                                <span>{t('android.actions.retry')}</span>
+                            </button>
+                        </div>
+                    </MeasuredVariableRow>
                 </div>
             );
 
         case 'notice-empty':
             return (
-                <div style={rowStyle} className="py-1.5">
-                    <div className="android-notice android-body-text">
-                        {t('android.streaming.sectionEmpty', { provider: row.section.providerLabel })}
-                    </div>
+                <div style={rowStyle}>
+                    <MeasuredVariableRow
+                        measureKey={row.measureKey}
+                        onMeasureRowHeight={onMeasureRowHeight}
+                        className="py-1.5"
+                    >
+                        <div className="android-notice android-body-text">
+                            {t('android.streaming.sectionEmpty', { provider: row.section.providerLabel })}
+                        </div>
+                    </MeasuredVariableRow>
                 </div>
             );
 
         case 'status-refresh':
             return (
-                <div style={rowStyle} className="flex items-center" data-section-id={row.section.id}>
-                    <div role="status" data-testid="android-feed-refresh-notice" className="android-body-text">
-                        {t(`android.streaming.refresh${row.section.refreshNotice === 'new' ? 'New' : 'Unchanged'}`)}
-                    </div>
+                <div style={rowStyle} data-section-id={row.section.id}>
+                    <MeasuredVariableRow
+                        measureKey={row.measureKey}
+                        onMeasureRowHeight={onMeasureRowHeight}
+                        className="flex items-center py-1"
+                    >
+                        <div role="status" data-testid="android-feed-refresh-notice" className="android-body-text">
+                            {t(`android.streaming.refresh${row.section.refreshNotice === 'new' ? 'New' : 'Unchanged'}`)}
+                        </div>
+                    </MeasuredVariableRow>
                 </div>
             );
 
         case 'status-end':
             return (
-                <div style={rowStyle} className="flex items-center" data-section-id={row.section.id}>
-                    <div role="status" className="android-body-text">{t('android.streaming.batch.end')}</div>
+                <div style={rowStyle} data-section-id={row.section.id}>
+                    <MeasuredVariableRow
+                        measureKey={row.measureKey}
+                        onMeasureRowHeight={onMeasureRowHeight}
+                        className="flex items-center py-1"
+                    >
+                        <div role="status" className="android-body-text">{t('android.streaming.batch.end')}</div>
+                    </MeasuredVariableRow>
                 </div>
             );
 
@@ -1055,19 +1141,25 @@ function StreamingVirtualListRow({
             const hasMore = Boolean(row.section.hasMore || row.section.moreCursor) && !row.section.moreError;
             if (!hasMore) {
                 return row.section.moreError ? (
-                    <div style={rowStyle} className="py-1.5" data-section-id={row.section.id}>
-                        <div role="alert" className="android-notice android-body-text flex items-center justify-between gap-3">
-                            <span>{t('android.meta.loadFailed')}</span>
-                            <button
-                                type="button"
-                                data-testid="android-feed-more-retry-btn"
-                                onClick={() => { void retryMusicFeed(); }}
-                                className="android-chrome-button"
-                            >
-                                <RefreshCw size={14} />
-                                <span>{t('android.actions.retry')}</span>
-                            </button>
-                        </div>
+                    <div style={rowStyle} data-section-id={row.section.id}>
+                        <MeasuredVariableRow
+                            measureKey={row.measureKey}
+                            onMeasureRowHeight={onMeasureRowHeight}
+                            className="py-1.5"
+                        >
+                            <div role="alert" className="android-notice android-body-text flex items-center justify-between gap-3">
+                                <span>{t('android.meta.loadFailed')}</span>
+                                <button
+                                    type="button"
+                                    data-testid="android-feed-more-retry-btn"
+                                    onClick={() => { void retryMusicFeed(); }}
+                                    className="android-chrome-button"
+                                >
+                                    <RefreshCw size={14} />
+                                    <span>{t('android.actions.retry')}</span>
+                                </button>
+                            </div>
+                        </MeasuredVariableRow>
                     </div>
                 ) : <div style={style} />;
             }
@@ -1077,18 +1169,24 @@ function StreamingVirtualListRow({
                 ? t('android.streaming.loadMoreProgress', { loaded: loadedCount, total: displayTotal })
                 : t('android.streaming.loadMore');
             return (
-                <div style={rowStyle} className="flex flex-col items-center justify-center" data-section-id={row.section.id}>
-                    <button
-                        type="button"
-                        data-testid="android-load-more-btn"
-                        data-section-id={row.section.id}
-                        disabled={row.section.isLoadingMore}
-                        onClick={() => onLoadMoreSection(row.section)}
-                        className="android-chrome-button tabular-nums"
+                <div style={rowStyle} data-section-id={row.section.id}>
+                    <MeasuredVariableRow
+                        measureKey={row.measureKey}
+                        onMeasureRowHeight={onMeasureRowHeight}
+                        className="flex flex-col items-center justify-center py-2.5"
                     >
-                        {row.section.isLoadingMore && <Loader2 size={15} className="animate-spin" />}
-                        <span>{buttonLabel}</span>
-                    </button>
+                        <button
+                            type="button"
+                            data-testid="android-load-more-btn"
+                            data-section-id={row.section.id}
+                            disabled={row.section.isLoadingMore}
+                            onClick={() => onLoadMoreSection(row.section)}
+                            className="android-chrome-button is-outlined tabular-nums"
+                        >
+                            {row.section.isLoadingMore && <Loader2 size={15} className="animate-spin" />}
+                            <span>{buttonLabel}</span>
+                        </button>
+                    </MeasuredVariableRow>
                 </div>
             );
         }
@@ -1509,6 +1607,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         );
     }, [onExpandedCarouselSectionChange, renderFeedActions, renderOptionalFeedSignInButton, t]);
 
+    const safeBottomPx = useSafeAreaBottomPx();
     const scrollBottomPadding = computeStreamingBottomPadding({
         hasMiniPlayer,
         useLeftRail,
@@ -1516,7 +1615,16 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     const scrollBottomPaddingPx = computeStreamingBottomPaddingPx({
         hasMiniPlayer,
         useLeftRail,
+        safeBottomPx,
     });
+    const [measuredRowHeights, setMeasuredRowHeights] = useState<Record<string, number>>({});
+    const handleMeasureRowHeight = useCallback((key: string, height: number) => {
+        setMeasuredRowHeights(prev => {
+            const current = prev[key];
+            if (current !== undefined && Math.abs(current - height) <= 1) return prev;
+            return { ...prev, [key]: height };
+        });
+    }, []);
 
     const isSingleMode = sections.length === 1 && !(layoutMode === 'accordion' && isMusicSubsection(sections[0]));
     const isAccordionMode = !isSingleMode && layoutMode === 'accordion';
@@ -1578,8 +1686,16 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     ]);
 
     const getRowHeight = useCallback(
-        (index: number) => virtualRows[index]?.height ?? 64,
-        [virtualRows],
+        (index: number) => {
+            const row = virtualRows[index];
+            if (!row) return 64;
+            if ('measureKey' in row) {
+                const measured = measuredRowHeights[row.measureKey];
+                if (measured !== undefined && measured > 0) return measured;
+            }
+            return row.height;
+        },
+        [measuredRowHeights, virtualRows],
     );
 
     const handleRowsRendered = useCallback((visibleRows: { startIndex: number; stopIndex: number }) => {
@@ -1661,6 +1777,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         onPlaySectionSong: handlePlaySectionSong,
         onSelectCollection,
         onLoadMoreSection: handleLoadMoreSection,
+        onMeasureRowHeight: handleMeasureRowHeight,
         renderSectionHead,
         onTriggerWebLogin,
         onTriggerQrLogin,
@@ -1670,6 +1787,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     }), [
         currentTrackKey,
         handleLoadMoreSection,
+        handleMeasureRowHeight,
         handlePlaySectionSong,
         onRefresh,
         onRefreshProvider,

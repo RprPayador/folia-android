@@ -142,11 +142,13 @@
 .lattice-tools-island-search-input::placeholder { color: inherit; opacity: 0.45; }
 
 .lattice-tools-island-search-close {
+    position: relative;
     display: grid;
     width: 20px;
     height: 20px;
     flex: none;
     place-items: center;
+    margin-left: 2px;
     margin-right: 1px;
     padding: 0;
     border: 0;
@@ -158,10 +160,21 @@
     transition: background-color 140ms ease, opacity 140ms ease;
 }
 
+.lattice-tools-island-search-close::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
+}
+
 .lattice-tools-island-search-close:hover,
 .lattice-tools-island-search-close:focus-visible {
     background: rgb(255 255 255 / 12%);
     opacity: 1;
+}
+
+.lattice-tools-island-search-close:focus-visible {
+    outline: 2px solid var(--text-accent, currentColor);
+    outline-offset: 0;
 }
 
 .lattice-tools.is-daylight .lattice-tools-island-search-close:hover,
@@ -289,7 +302,7 @@
 
 .lattice-tools-island-handle {
     display: grid;
-    width: 18px;
+    width: 24px;
     height: 32px;
     flex: none;
     place-items: center;
@@ -403,8 +416,8 @@
 
 .lattice-tools-island-row-action {
     display: grid;
-    width: 26px;
-    height: 26px;
+    width: 24px;
+    height: 24px;
     place-items: center;
     padding: 0;
     border: 0;
@@ -416,16 +429,26 @@
     transition: background-color 140ms ease, opacity 140ms ease;
 }
 
-.lattice-tools-island-row-action:hover,
+.lattice-tools-island-row-action:disabled {
+    opacity: 0.28;
+    cursor: default;
+    pointer-events: none;
+}
+
+.lattice-tools-island-row-action:hover:not(:disabled),
 .lattice-tools-island-row-action:focus-visible {
     background: rgb(255 255 255 / 12%);
     opacity: 1;
 }
 
-.lattice-tools.is-daylight .lattice-tools-island-row-action:hover,
+.lattice-tools.is-daylight .lattice-tools-island-row-action:hover:not(:disabled),
 .lattice-tools.is-daylight .lattice-tools-island-row-action:focus-visible { background: rgb(0 0 0 / 8%); }
 
 .lattice-tools-island-row-action svg { width: 14px; height: 14px; }
+
+@media (hover: none) {
+    .lattice-tools-island-row-actions { display: flex; }
+}
 
 /* —— 幽灵行：跟着指针走（位置由 useQueueDragReorder 直接写 transform）—— */
 

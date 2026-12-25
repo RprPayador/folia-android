@@ -88,23 +88,34 @@
     }
 }
 
-/* Split Stage framing: positions the visualizer cleanly in the right 58% viewport, keeping both centered and
-   left-aligned lyric styles 100% unclipped.
+/* Split Stage framing: keep the visualizer backdrop full-bleed across 100% of the viewport so
+   there is never a 42% vertical seam, while constraining only the foreground lyric style layer and
+   harmony subtitle overlay to the right 58% safe zone.
    两种舞台之间的切换不再是瞬跳：左栏常驻挂载、靠 transform 滑进滑出（合成器动画），右边的歌词层改 left / width
    并用同一条曲线过渡（只在切换舞台那 0.42 秒里重排，之后不再动）。过渡只挂在播放页在场时（data-android-player-hud），
    离开播放页时属性被撤掉、几何立刻归位，不会在首页淡入的下面滑一下。 */
-html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] {
-    left: 42% !important;
-    width: 58% !important;
-}
-
+html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'],
 html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] {
     inset: 0 !important;
     width: 100% !important;
 }
 
-html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
-    /* 内联的 transition（墙后画面的模糊）只在首页用；播放页在场时以这条为准。 */
+html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-style],
+html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
+    left: 42% !important;
+    right: 0 !important;
+    width: 58% !important;
+}
+
+html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] [data-visualizer-style],
+html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+}
+
+html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-style],
+html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
     transition: left 420ms cubic-bezier(0.22, 1, 0.36, 1), width 420ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
@@ -115,9 +126,78 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
     contain: layout style;
 }
 
-.android-split-backdrop {
-    contain: strict;
-    will-change: auto;
+/* Android player overlay dual-theme semantic tokens (dark default + daylight). */
+.android-player-overlay {
+    --android-player-ink: #ffffff;
+    --android-player-ink-soft: rgba(255, 255, 255, 0.72);
+    --android-player-ink-muted: rgba(255, 255, 255, 0.52);
+    --android-player-focus-ring: rgba(255, 255, 255, 0.92);
+    --android-split-veil-bg: linear-gradient(
+        90deg,
+        rgba(8, 10, 18, 0.36) 0%,
+        rgba(8, 10, 18, 0.22) 56%,
+        rgba(8, 10, 18, 0.08) 82%,
+        rgba(8, 10, 18, 0) 100%
+    );
+    --android-glass-bg: rgba(255, 255, 255, 0.09);
+    --android-glass-bg-active: rgba(255, 255, 255, 0.18);
+    --android-glass-border: rgba(255, 255, 255, 0.14);
+    --android-dock-bg: rgba(14, 16, 26, 0.32);
+    --android-dock-border: rgba(255, 255, 255, 0.12);
+    --android-cover-shadow: 0 28px 60px -16px rgba(6, 8, 18, 0.68), 0 12px 24px -8px rgba(6, 8, 18, 0.42);
+    color: var(--android-player-ink);
+}
+
+.android-player-overlay.is-daylight {
+    --android-player-ink: #18181b;
+    --android-player-ink-soft: rgba(24, 24, 27, 0.72);
+    --android-player-ink-muted: rgba(24, 24, 27, 0.52);
+    --android-player-focus-ring: rgba(24, 24, 27, 0.88);
+    --android-split-veil-bg: linear-gradient(
+        90deg,
+        rgba(248, 246, 242, 0.58) 0%,
+        rgba(248, 246, 242, 0.38) 56%,
+        rgba(248, 246, 242, 0.12) 82%,
+        rgba(248, 246, 242, 0) 100%
+    );
+    --android-glass-bg: rgba(255, 255, 255, 0.52);
+    --android-glass-bg-active: rgba(24, 24, 27, 0.12);
+    --android-glass-border: rgba(24, 24, 27, 0.12);
+    --android-dock-bg: rgba(255, 255, 255, 0.48);
+    --android-dock-border: rgba(24, 24, 27, 0.10);
+    --android-cover-shadow: 0 24px 52px -16px rgba(24, 24, 27, 0.24), 0 10px 22px -8px rgba(24, 24, 27, 0.14);
+}
+
+.android-split-veil {
+    background: var(--android-split-veil-bg);
+}
+
+.android-glass-chrome {
+    background: var(--android-glass-bg);
+    border: 1px solid var(--android-glass-border);
+    color: var(--android-player-ink);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+}
+
+.android-glass-chrome:active {
+    background: var(--android-glass-bg-active);
+}
+
+.android-utility-dock {
+    background: var(--android-dock-bg);
+    border: 1px solid var(--android-dock-border);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+}
+
+.android-cover-frame {
+    box-shadow: var(--android-cover-shadow);
+}
+
+.android-player-overlay button:focus-visible {
+    outline: 2px solid var(--android-player-focus-ring);
+    outline-offset: 2px;
 }
 
 /* 左栏：关着时整块滑出视口并收起（visibility 延后到滑完），开着时滑回原位。 */
@@ -145,6 +225,19 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
 
 /* 进度条：填充与圆钮都落在 range 输入拇指真正映射到的位置（拇指 16px 宽，中心从 8px 走到 宽 - 8px），
    手指按到哪里，圆钮就在哪里。全部走合成器 transform，避免 4Hz 播放时钟和切歌时反复触发整栏 layout。 */
+.android-scrubber-input {
+    touch-action: none;
+}
+
+.android-scrubber-track {
+    transition: transform 140ms ease;
+    transform-origin: center;
+}
+
+.android-scrubber[data-scrubbing='true'] .android-scrubber-track {
+    transform: scaleY(1.75);
+}
+
 .android-scrubber-fill {
     transform: translateX(calc(-100% + 8px + (100% - 16px) * var(--android-scrubber-progress, 0)));
 }
@@ -155,11 +248,33 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
 
 .android-scrubber-thumb {
     transform: translate(50%, -50%);
+    transition: transform 140ms ease;
+}
+
+.android-scrubber[data-scrubbing='true'] .android-scrubber-thumb {
+    transform: translate(50%, -50%) scale(1.35);
+}
+
+.android-scrubber-bubble {
+    opacity: 0;
+    transform: translate(50%, 4px) scale(0.92);
+    transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.android-scrubber[data-scrubbing='true'] .android-scrubber-bubble {
+    opacity: 1;
+    transform: translate(50%, 0) scale(1);
 }
 
 .android-scrubber-input:focus-visible ~ .android-scrubber-track {
-    outline: 2px solid color-mix(in srgb, #fff 92%, transparent);
+    outline: 2px solid var(--android-player-focus-ring, color-mix(in srgb, #fff 92%, transparent));
     outline-offset: 4px;
+}
+
+/* 播放页退场动画期间屏蔽整层指针事件，避免重复点击或穿透卡死。 */
+.android-player-exiting,
+.android-player-exiting * {
+    pointer-events: none !important;
 }
 
 /* Keep desktop floating controls & right panel handle strictly inert on Android player screens. */
@@ -356,6 +471,27 @@ html[data-android-app='true'] .lattice-root.is-daylight .lattice-sections-list {
     background: rgb(250 250 252 / 96%);
 }
 
+html[data-android-app='true'] .status-toast-portal {
+    --android-toast-bottom-offset: 16px;
+    top: auto;
+    bottom: calc(var(--folia-safe-bottom, 0px) + var(--android-toast-bottom-offset));
+    padding-left: calc(var(--folia-safe-left, 0px) + 16px);
+    padding-right: calc(var(--folia-safe-right, 0px) + 16px);
+}
+
+/* 首页存在底栏或悬浮迷你播放器且未处于全屏播放/弹窗态时，自动抬升底部提示条避让。 */
+html[data-android-app='true']:not([data-android-stage]):not(:has([data-android-settings='true'], [data-android-studio='true'], [data-folia-sheet='true'])):has(.android-bottom-nav) .status-toast-portal {
+    --android-toast-bottom-offset: 64px;
+}
+
+html[data-android-app='true']:not([data-android-stage]):not(:has([data-android-settings='true'], [data-android-studio='true'], [data-folia-sheet='true'])):has(.android-mini-player) .status-toast-portal {
+    --android-toast-bottom-offset: 78px;
+}
+
+html[data-android-app='true']:not([data-android-stage]):not(:has([data-android-settings='true'], [data-android-studio='true'], [data-folia-sheet='true'])):has(.android-bottom-nav):has(.android-mini-player) .status-toast-portal {
+    --android-toast-bottom-offset: 116px;
+}
+
 html[data-android-app='true'] .status-toast {
     --toast-glass: rgba(20, 20, 26, 0.92);
     backdrop-filter: none;
@@ -363,6 +499,32 @@ html[data-android-app='true'] .status-toast {
 
 html[data-android-app='true'] .status-toast.is-daylight {
     --toast-glass: rgba(252, 252, 254, 0.94);
+}
+
+html[data-android-app='true'] .status-toast.has-buttons {
+    padding: 6px 8px 6px 16px;
+}
+
+html[data-android-app='true'] .status-toast.has-buttons .status-toast-line {
+    min-height: 44px;
+}
+
+html[data-android-app='true'] .status-toast-buttons {
+    align-items: center;
+    gap: 6px;
+}
+
+html[data-android-app='true'] .status-toast-button {
+    height: auto;
+    min-height: 44px;
+    padding: 0 16px;
+    font-size: 13px;
+    line-height: 1.2;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .status-toast-button.is-ghost {
+    padding: 0 14px;
 }
 
 /* Android 悬浮与弹窗玻璃降级：移除实时 backdrop-filter 与滤镜重绘开销，保持可读性与原视觉对比度。 */
@@ -837,16 +999,9 @@ html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam
     }
 }
 
-@media (max-width: 640px) {
-    /* Android 全屏播放页：窄屏顶栏左侧有方形封面与曲目信息，状态提示下移到顶栏下方避免重叠。 */
-    html[data-android-stage='fullscreen'] .status-toast {
-        margin-top: calc(var(--folia-safe-top, 0px) + 46px);
-    }
-}
-
 /* ---------- Android Settings & Studio Touch Redesign ----------
    Scoped exclusively to html[data-android-app='true'] so desktop density stays untouched.
-   Upgrades hit targets to >=40-44px, prevents horizontal overflow on 360px/390px phones,
+   Upgrades hit targets to >=44px, prevents horizontal overflow on 360px/390px phones,
    and keeps popovers / select lists finger-friendly without sticky touch hover states. */
 html[data-android-app='true'] .st-window {
     -webkit-tap-highlight-color: transparent;
@@ -859,9 +1014,36 @@ html[data-android-app='true'] .st-window .st-row {
     padding-bottom: 12px;
 }
 
-html[data-android-app='true'] .st-window .st-row button:not([role='switch']):not(.st-swatch):not([aria-label='Details']):not(.st-focus-inside),
-html[data-android-app='true'] .st-window .st-row [role='combobox'] {
-    min-height: 40px;
+html[data-android-app='true'] .st-window .st-row button:not([role='switch']):not(.st-swatch):not(.st-focus-inside),
+html[data-android-app='true'] .st-window .st-row [role='combobox'],
+html[data-android-app='true'] .st-window .st-btn {
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+}
+
+/* 行内 Info 说明按钮与 Toggle 开关：保持原有 18px / 40x24px 视觉尺寸，外扩 44x44px 透明点击盒且不撑高行高。 */
+html[data-android-app='true'] .st-window .st-row .st-info-btn {
+    position: relative;
+    z-index: 1;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin: -13px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-toggle {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin: -10px -2px;
     touch-action: manipulation;
 }
 
@@ -869,15 +1051,17 @@ html[data-android-app='true'] .st-window .st-row input[type='text'],
 html[data-android-app='true'] .st-window .st-row input[type='password'],
 html[data-android-app='true'] .st-window .st-row input[type='number'],
 html[data-android-app='true'] .st-window .st-row input[type='url'] {
-    min-height: 40px;
+    min-height: 44px;
     font-size: 14px;
     max-width: 100%;
 }
 
+html[data-android-app='true'] .st-window .st-tab-btn,
 html[data-android-app='true'] .st-window [role='tablist'] button,
 html[data-android-app='true'] .st-window header nav button,
-html[data-android-app='true'] .st-window header [aria-current] {
-    min-height: 42px;
+html[data-android-app='true'] .st-window .st-tabs-action,
+html[data-android-app='true'] .st-window .st-tabs-action button {
+    min-height: 44px;
     font-size: 14px;
 }
 
@@ -934,10 +1118,6 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
         width: 100%;
         min-width: 0;
     }
-
-    html[data-android-app='true'] .st-window .st-row [role='combobox'] {
-        min-height: 44px;
-    }
 }
 
 @supports not (color: color-mix(in srgb, #000, #fff)) {
@@ -959,11 +1139,20 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 
 @media (prefers-reduced-motion: reduce) {
     html[data-android-stage] [data-testid='player-visual-surface'],
+    html[data-android-stage] [data-testid='player-visual-surface'] [data-visualizer-style],
+    html[data-android-stage] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'],
     .android-split-panel,
-    .android-hud-in {
+    .android-hud-in,
+    .android-scrubber-track,
+    .android-scrubber-thumb,
+    .android-scrubber-bubble {
         transition: none;
         animation: none;
     }
+}
+
+html[data-reduce-motion~='uiMicroMotion'] :is(.android-scrubber-track, .android-scrubber-thumb, .android-scrubber-bubble) {
+    transition: none;
 }
 
 
@@ -1082,6 +1271,14 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 }
 
 .android-chrome-button.is-primary { background: var(--android-fill-primary); }
+.android-chrome-button.is-outlined {
+    border: 1px solid var(--android-rule);
+    background: var(--android-fill-soft);
+    padding: 0 18px;
+}
+.android-chrome-button.is-outlined:active:not(:disabled) {
+    background: var(--android-fill-active);
+}
 .android-chrome-button:disabled { opacity: 0.35; cursor: default; }
 .android-chrome-button:focus-visible { outline: 2px solid var(--android-accent); outline-offset: 2px; }
 
@@ -1390,7 +1587,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 }
 
 .android-subtabs.is-compact .android-subtab {
-    min-height: 34px;
+    min-height: 44px;
     flex: 1 0 auto;
     padding: 0 10px;
     font-size: 12px;
@@ -1406,10 +1603,53 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     .android-subtabs.is-compact .android-tab-full { display: none; }
     .android-subtabs.is-compact .android-tab-short { display: inline; }
     .android-subtabs.is-compact .android-subtab {
-        min-height: 40px;
+        min-height: 44px;
         padding: 0 6px;
         letter-spacing: normal;
     }
+}
+
+/* 手机横屏（如 844x390）：收紧顶栏垂直内边距与子标签宽度，优先启用短文案避免触发堆叠换行。 */
+.android-touch-home[data-android-viewport="phone-landscape"] .android-home-header {
+    gap: 0 4px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] .android-home-title {
+    font-size: 17px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] .android-home-subtabs .android-tab-full {
+    display: none;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] .android-home-subtabs .android-tab-short {
+    display: inline;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] .android-home-subtabs .android-subtab {
+    gap: 4px;
+    padding: 0 10px;
+    letter-spacing: 0.02em;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail {
+    --android-rail-pad-top: 8px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail > div:first-child {
+    gap: 6px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail [data-testid="android-rail-footer"] {
+    margin-top: 4px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-rail-item,
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-rail-ai-btn,
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-rail-settings-btn {
+    min-height: 44px;
 }
 
 .android-sheet-backdrop { background: rgb(0 0 0 / 45%); }
@@ -1490,6 +1730,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 
 /* 按下去只有封面微缩一下（合成器 transform），卡片本身不动。 */
 .android-gallery-card:active .android-gallery-cover img { transform: scale(0.97); }
+.android-gallery-card:active .android-gallery-cover .android-gallery-empty { transform: scale(0.97); }
 
 /* 选中态：与 Lattice 正在播放的海报同一道强调色内描边。 */
 .android-gallery-card.is-selected .android-gallery-cover::after {
@@ -1506,6 +1747,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     height: 100%;
     place-items: center;
     color: var(--android-ink-faint);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .android-gallery-eyebrow {
@@ -1643,7 +1885,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 /* Feed 分区标题行右侧的动作（队列播放 / 单独刷新）：与「全部 N ›」同一行的轻按钮，不带圆角盒子。 */
 .android-feed-action {
     display: inline-flex;
-    min-height: 40px;
+    min-height: 44px;
     flex: none;
     align-items: center;
     justify-content: center;
@@ -1663,7 +1905,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-feed-action svg { width: 15px; height: 15px; flex: none; }
 .android-feed-action:active { color: var(--android-ink); background: var(--android-fill-soft); }
 .android-feed-action:disabled { opacity: 0.55; cursor: default; }
-.android-feed-action.is-icon { width: 40px; padding: 0; }
+.android-feed-action.is-icon { width: 44px; padding: 0; }
 
 .android-feed-track-list { display: flex; flex-direction: column; }
 
@@ -1786,7 +2028,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     place-items: center;
 }
 
-.android-music-bar .android-feed-action { width: 44px; min-height: 43px; color: var(--android-ink); }
+.android-music-bar .android-feed-action { width: 44px; min-height: 44px; color: var(--android-ink); }
 .android-music-bar .android-feed-action svg { width: 18px; height: 18px; }
 .android-music-bar .android-chrome-button { font-size: 12px; padding: 0 6px; }
 
@@ -1818,18 +2060,23 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-underline-input:focus { border-bottom-color: var(--android-accent); }
 .android-underline-input::placeholder { color: var(--android-ink-faint); }
 
-/* ---------- 悬浮迷你播放器：纯投影的纸，没有 1px 描边 ---------- */
+/* ---------- 悬浮迷你播放器：发丝描边、同心圆角、按压反馈与底部细进度条 ---------- */
 
 .android-mini-player {
     display: flex;
     align-items: center;
     gap: 6px;
+    overflow: hidden;
     padding: 4px 6px 4px 4px;
-    border: 0;
+    border: 1px solid var(--android-rule);
     border-radius: 14px;
     color: var(--android-ink);
     background: var(--android-paper);
     box-shadow: var(--android-shadow);
+}
+
+.android-mini-player .android-chrome-button.is-icon {
+    border-radius: 10px;
 }
 
 .android-mini-open {
@@ -1839,13 +2086,20 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     flex: 1 1 auto;
     align-items: center;
     gap: 12px;
-    padding: 0;
+    padding: 0 4px 0 0;
     border: 0;
+    border-radius: 10px;
     color: inherit;
     text-align: left;
     background: transparent;
     cursor: pointer;
     touch-action: manipulation;
+    transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.android-mini-open:active {
+    background: var(--android-fill-soft);
+    transform: scale(0.985);
 }
 
 .android-mini-cover {
@@ -1855,7 +2109,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     flex: none;
     overflow: hidden;
     place-items: center;
-    border-radius: 4px;
+    border-radius: 10px;
     color: var(--android-ink-faint);
     background: var(--android-fill-soft);
 }
@@ -1863,6 +2117,24 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-mini-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .android-mini-title { overflow: hidden; font-size: 14px; font-weight: 700; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .android-mini-artist { overflow: hidden; color: var(--android-ink-soft); font-size: 12px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+
+.android-mini-progress {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 2px;
+    pointer-events: none;
+    background: var(--android-hairline);
+}
+
+.android-mini-progress-fill {
+    width: 100%;
+    height: 100%;
+    transform-origin: left center;
+    transform: scaleX(0);
+    background: var(--android-accent);
+}
 
 /* ---------- 专辑 / 歌单详情：大封面抬头 + 氛围底色 + 发丝线曲目列表 ---------- */
 
@@ -2004,7 +2276,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 .android-track-tag.is-warning { border-color: var(--android-warning-border); color: #f59e0b; }
 
 @media (prefers-reduced-motion: reduce) {
-    .android-touch-home :is(.android-chrome-button, .android-gallery-cover img, .android-rail-item, .android-rail-item::before, .android-subtab, .android-accordion-bar) {
+    .android-touch-home :is(.android-chrome-button, .android-gallery-cover img, .android-gallery-empty, .android-mini-open, .android-rail-item, .android-rail-item::before, .android-subtab, .android-accordion-bar) {
         transition: none;
     }
 }
@@ -2051,7 +2323,7 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 }
 
 .android-home-header:not(.has-subtabs) .android-home-trigger {
-    min-height: 38px;
+    min-height: 44px;
 }
 
 .android-home-trigger.is-open { background: var(--android-fill-active); }

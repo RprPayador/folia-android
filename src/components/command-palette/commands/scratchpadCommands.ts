@@ -5,6 +5,7 @@ import { collectToScratchpad, toggleScratchpad } from '../../../stores/useScratc
 import { isStagePlaybackSong } from '../../../utils/appPlaybackGuards';
 import { selectDisplaySong, usePlaybackStore } from '../../../stores/usePlaybackStore';
 import { useScratchpadSettingsStore } from '../../../stores/useScratchpadSettingsStore';
+import { supportsScratchpad } from '../../../utils/androidRuntime';
 
 // src/components/command-palette/commands/scratchpadCommands.ts
 // 速记簿的命令：开合左边的抽屉，把正在播的这首记进去（不动队列），这两条都能绑全局快捷键；
@@ -19,7 +20,7 @@ export const scratchpadCommands: CommandPaletteCommand[] = [
         'Slide out the scratchpad: songs to hear or sort out later',
         ['scratchpad', 'later', 'listen later', 'notebook', '速记簿', '稍后再听', '暂存', '记事本'],
         () => toggleScratchpad(),
-        { icon: NotebookPen, openHotkey: { key: 'j', ctrl: true }, executeShortcut: 'j' },
+        { icon: NotebookPen, openHotkey: { key: 'j', ctrl: true }, executeShortcut: 'j', isAvailable: supportsScratchpad },
     ),
     createToggleCommand(
         'scratchpad-collect-current',
@@ -35,7 +36,7 @@ export const scratchpadCommands: CommandPaletteCommand[] = [
         {
             icon: NotebookPen,
             executeShortcut: 's',
-            isAvailable: context => (context ? Boolean(context.shared.currentSong && !isStagePlaybackSong(context.shared.currentSong)) : true),
+            isAvailable: context => supportsScratchpad() && (context ? Boolean(context.shared.currentSong && !isStagePlaybackSong(context.shared.currentSong)) : true),
         },
     ),
     createToggleCommand(
@@ -45,7 +46,7 @@ export const scratchpadCommands: CommandPaletteCommand[] = [
         'The tab on the left edge that opens the scratchpad',
         ['scratchpad tab', 'side tab', 'edge handle', 'hide tab', '速记簿', '悬浮标签', '左侧标签', '把手'],
         () => useScratchpadSettingsStore.getState().toggleShowHandle(),
-        { icon: PanelLeft },
+        { icon: PanelLeft, isAvailable: supportsScratchpad },
     ),
     createSettingsAnchorCommand(
         'settings-scratchpad',
@@ -53,5 +54,6 @@ export const scratchpadCommands: CommandPaletteCommand[] = [
         'Whether the side tab shows, and how high it sits',
         ['scratchpad', 'side tab height', 'edge handle', '速记簿', '悬浮标签高度', '把手位置'],
         'scratchpadSettings',
+        { isAvailable: supportsScratchpad },
     ),
 ];

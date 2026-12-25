@@ -2,19 +2,40 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // test/unit/electron/videoExportFileWriter.test.ts
 
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+type VideoExportPathAuthorizer = {
+    issue: (input: { filePath: string; extension?: string; senderId: number }) => { filePath: string; exportToken: string };
+    consume: (input: { exportToken: unknown; senderId: number }) => string;
+    clearForSender: (senderId: number) => void;
+    clearAll: () => void;
+    size: () => number;
+};
+
 const {
     PART_FILE_SUFFIX,
+    normalizeVideoExportPath,
+    createVideoExportPathAuthorizer,
     createVideoExportFileWriter,
 } = require('../../../electron/videoExportFileWriter.cjs') as {
     PART_FILE_SUFFIX: string;
+    normalizeVideoExportPath: (filePath: string, extension?: string) => string;
+    createVideoExportPathAuthorizer: (options?: {
+        ttlMs?: number;
+        maxPending?: number;
+        now?: () => number;
+    }) => VideoExportPathAuthorizer;
     createVideoExportFileWriter: (options?: {
         finalizeFile?: (handle: fs.promises.FileHandle) => Promise<boolean>;
         logger?: { warn: (...args: unknown[]) => void };
+        pathAuthorizer?: VideoExportPathAuthorizer | null;
     }) => {
         open: (filePath: string) => Promise<string>;
+        openAuthorized: (exportToken: unknown, senderId: number) => Promise<string>;
         append: (id: string, data: unknown) => Promise<number>;
         finish: (id: string) => Promise<{ filePath: string; bytesWritten: number; finalized: boolean }>;
         abort: (id: string) => Promise<boolean>;
@@ -143,5 +164,126 @@ describe('videoExportFileWriter', () => {
         expect(await writer.finish(id)).toEqual({ filePath: target, bytesWritten: 2, finalized: false });
         expect([...fs.readFileSync(target)]).toEqual([4, 5]);
         expect(warnings).toHaveLength(1);
+    });
+});
+
+describe('videoExportPathAuthorizer & IPC authorization', () => {
+    let dir: string;
+
+    beforeEach(() => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'folia-video-export-auth-'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('rejects arbitrary paths and forged tokens without creating any file', async () => {
+        const authorizer = createVideoExportPathAuthorizer();
+        const writer = createVideoExportFileWriter({ pathAuthorizer: authorizer });
+        const unauthorizedPath = path.join(dir, 'canary-outside-dialog.txt');
+
+        await expect(writer.openAuthorized(unauthorizedPath, 1)).rejects.toThrow(/unauthorized/i);
+        await expect(writer.openAuthorized('', 1)).rejects.toThrow(/unauthorized/i);
+        await expect(writer.openAuthorized('0'.repeat(32), 1)).rejects.toThrow(/unauthorized/i);
+        expect(fs.existsSync(unauthorizedPath)).toBe(false);
+        expect(fs.existsSync(`${unauthorizedPath}${PART_FILE_SUFFIX}`)).toBe(false);
+    });
+
+    it('enforces one-time token consumption and rejects second use', async () => {
+        const authorizer = createVideoExportPathAuthorizer();
+        const writer = createVideoExportFileWriter({ pathAuthorizer: authorizer });
+        const chosenPath = path.join(dir, 'recording.webm');
+        const { filePath, exportToken } = authorizer.issue({
+            filePath: chosenPath,
+            extension: 'webm',
+            senderId: 42,
+        });
+
+        expect(filePath).toBe(chosenPath);
+        const sessionId = await writer.openAuthorized(exportToken, 42);
+        await writer.append(sessionId, bytes(10, 20, 30));
+        const finished = await writer.finish(sessionId);
+        expect(finished).toEqual({ filePath: chosenPath, bytesWritten: 3, finalized: false });
+        expect([...fs.readFileSync(chosenPath)]).toEqual([10, 20, 30]);
+
+        await expect(writer.openAuthorized(exportToken, 42)).rejects.toThrow(/unauthorized/i);
+    });
+
+    it('normalizes dialog paths to the chosen video extension (.webm / .mp4)', async () => {
+        const authorizer = createVideoExportPathAuthorizer();
+        const writer = createVideoExportFileWriter({ pathAuthorizer: authorizer });
+
+        const webmPath = normalizeVideoExportPath(path.join(dir, 'escape.txt'), 'webm');
+        expect(webmPath).toBe(path.join(dir, 'escape.txt.webm'));
+
+        const mp4Grant = authorizer.issue({
+            filePath: path.join(dir, 'clip'),
+            extension: 'mp4',
+            senderId: 7,
+        });
+        expect(mp4Grant.filePath).toBe(path.join(dir, 'clip.mp4'));
+
+        const sessionId = await writer.openAuthorized(mp4Grant.exportToken, 7);
+        await writer.append(sessionId, bytes(1, 2));
+        const result = await writer.finish(sessionId);
+        expect(result.filePath).toBe(path.join(dir, 'clip.mp4'));
+        expect(fs.existsSync(path.join(dir, 'clip.mp4'))).toBe(true);
+    });
+
+    it('rejects tokens from another sender, expired tokens, and superseded or cleared tokens', () => {
+        let nowMs = 1_000;
+        const authorizer = createVideoExportPathAuthorizer({
+            ttlMs: 500,
+            maxPending: 2,
+            now: () => nowMs,
+        });
+
+        const first = authorizer.issue({
+            filePath: path.join(dir, 'first.webm'),
+            extension: 'webm',
+            senderId: 1,
+        });
+        // Opening the save dialog again in the same window supersedes the unconsumed token.
+        const second = authorizer.issue({
+            filePath: path.join(dir, 'second.webm'),
+            extension: 'webm',
+            senderId: 1,
+        });
+        expect(authorizer.size()).toBe(1);
+        expect(() => authorizer.consume({ exportToken: first.exportToken, senderId: 1 })).toThrow(/unauthorized/i);
+
+        // Wrong sender is rejected without consuming the token for the real owner.
+        expect(() => authorizer.consume({ exportToken: second.exportToken, senderId: 2 })).toThrow(/does not belong/i);
+
+        // Clearing on reload/close revokes pending tokens for that sender.
+        authorizer.clearForSender(1);
+        expect(authorizer.size()).toBe(0);
+        expect(() => authorizer.consume({ exportToken: second.exportToken, senderId: 1 })).toThrow(/unauthorized/i);
+
+        // Expiration revokes tokens past ttlMs.
+        const expiring = authorizer.issue({
+            filePath: path.join(dir, 'expiring.webm'),
+            extension: 'webm',
+            senderId: 1,
+        });
+        nowMs += 600;
+        expect(() => authorizer.consume({ exportToken: expiring.exportToken, senderId: 1 })).toThrow(/unauthorized/i);
+    });
+
+    it('wires main.cjs, preload.cjs, and useElectronVideoExportController through exportToken', () => {
+        const mainCjs = fs.readFileSync(path.join(rootDir, 'electron/main.cjs'), 'utf8');
+        const preloadCjs = fs.readFileSync(path.join(rootDir, 'electron/preload.cjs'), 'utf8');
+        const controllerTs = fs.readFileSync(path.join(rootDir, 'src/hooks/useElectronVideoExportController.ts'), 'utf8');
+
+        expect(mainCjs).toContain('createVideoExportPathAuthorizer()');
+        expect(mainCjs).toContain('videoExportPathAuthorizer.issue(');
+        expect(mainCjs).toContain('videoExportFileWriter.openAuthorized(exportToken, event.sender.id)');
+        expect(mainCjs).not.toContain('return videoExportFileWriter.open(filePath);');
+        expect(mainCjs).toContain('videoExportPathAuthorizer.clearForSender(');
+        expect(mainCjs).toContain('videoExportPathAuthorizer.clearAll();');
+
+        expect(preloadCjs).toContain("openVideoExportFile: (exportToken) => ipcRenderer.invoke('video-export-open-file', exportToken)");
+        expect(controllerTs).toContain('electron.openVideoExportFile(saveResult.exportToken)');
     });
 });

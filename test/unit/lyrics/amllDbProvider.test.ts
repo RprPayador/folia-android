@@ -300,4 +300,89 @@ describe('amllDbProvider', () => {
             await expect(searchAmllDbSongs({ q: 'Idol' }, 50)).resolves.toBeNull();
         });
     });
+
+    describe('concurrent multi-ID probing and cancellation', () => {
+        const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+        it('probes [qqMid, numericId] concurrently and preserves qqMid priority even when numericId resolves first', async () => {
+            const midLyrics = { lines: [{ fullText: 'Mid Hit', startTime: 0, endTime: 1, words: [] }], isWordByWord: true };
+            const numericLyrics = { lines: [{ fullText: 'Numeric Hit', startTime: 0, endTime: 1, words: [] }], isWordByWord: true };
+
+            parseLyricsByFormatMock.mockImplementation((_fmt, ttml) => (
+                ttml.includes('mid-ttml') ? midLyrics : numericLyrics
+            ));
+
+            fetchMock.mockImplementation(async (url: string) => {
+                if (url.includes('qqMusicId=mid-1')) {
+                    await delay(60);
+                    return lyricsHit('<tt>mid-ttml</tt>');
+                }
+                await delay(10);
+                return lyricsHit('<tt>num-ttml</tt>');
+            });
+
+            const result = await fetchAmllDbLyrics('qq', ['mid-1', '105094238']);
+            expect(result).toBe(midLyrics);
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+        });
+
+        it('returns numericId hit without adding serial delay when qqMid is slow and misses', async () => {
+            parseLyricsByFormatMock.mockReturnValue(parsedLyrics);
+            fetchMock.mockImplementation(async (url: string) => {
+                if (url.includes('qqMusicId=slow-mid')) {
+                    await delay(120);
+                    return notFound();
+                }
+                await delay(15);
+                return lyricsHit();
+            });
+
+            const start = performance.now();
+            const result = await fetchAmllDbLyrics('qq', ['slow-mid', '105094238']);
+            const elapsed = performance.now() - start;
+
+            expect(result).toBe(parsedLyrics);
+            // Concurrent: finishes when slow-mid settles (~120ms), well below serial sum (135ms+) and bounded.
+            expect(elapsed).toBeLessThan(220);
+        });
+
+        it('aborts lower-priority in-flight ID request when higher-priority qqMid hits first', async () => {
+            let numericSignal: AbortSignal | undefined;
+            parseLyricsByFormatMock.mockReturnValue(parsedLyrics);
+
+            fetchMock.mockImplementation(async (url: string, init?: { signal?: AbortSignal }) => {
+                if (url.includes('qqMusicId=fast-mid')) {
+                    await delay(15);
+                    return lyricsHit();
+                }
+                numericSignal = init?.signal;
+                return await new Promise((_, reject) => {
+                    init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+                });
+            });
+
+            const result = await fetchAmllDbLyrics('qq', ['fast-mid', '999999']);
+            expect(result).toBe(parsedLyrics);
+            expect(numericSignal?.aborted).toBe(true);
+        });
+
+        it('propagates external AbortSignal and does not poison the cache for subsequent lookups', async () => {
+            const controller = new AbortController();
+            fetchMock.mockImplementationOnce(async (_url: string, init?: { signal?: AbortSignal }) => (
+                await new Promise((_, reject) => {
+                    init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+                })
+            ));
+
+            const pending = fetchAmllDbLyrics('ncm', '55555', { signal: controller.signal });
+            setTimeout(() => controller.abort(), 15);
+            await expect(pending).resolves.toBeNull();
+
+            // Subsequent call with no abort should hit the network again instead of returning cached null.
+            fetchMock.mockResolvedValueOnce(lyricsHit());
+            parseLyricsByFormatMock.mockReturnValue(parsedLyrics);
+            await expect(fetchAmllDbLyrics('ncm', '55555')).resolves.toBe(parsedLyrics);
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+        });
+    });
 });

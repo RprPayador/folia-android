@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { List, type RowComponentProps } from 'react-window';
 import { ArrowLeft, Disc3, Loader2, Music2, Play, RefreshCw } from 'lucide-react';
@@ -13,6 +13,7 @@ import { extractRepresentativeColorsFromPixels } from '../../utils/colorPalette'
 import { getSongTag } from '../../services/onlineMusic/songAvailability';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
+import { useSafeAreaBottomPx } from './androidVirtualLayout';
 
 // 专辑 / 歌单详情：与海报视图同一种画廊语言——大封面抬头、封面取色的氛围底、发丝线曲目列表、正在播放的高亮。
 // 平板横屏是右侧分屏，手机竖屏是整屏；两边只差抬头那一行的返回键带不带文字。
@@ -21,7 +22,7 @@ const TRACKS_PAGE_SIZE = 100;
 const HERO_COVER_PX = 256;
 const TRACK_THUMB_PX = 96;
 const TRACK_ROW_HEIGHT = 66;
-const HERO_ROW_HEIGHT = 196;
+const HERO_ROW_HEIGHT = 212;
 const HERO_ROW_DESCRIPTION_EXTRA = 24;
 const FOOTER_BASE_HEIGHT = 144;
 const FOOTER_LOAD_MORE_EXTRA = 56;
@@ -174,7 +175,7 @@ interface DetailListRowProps {
     videoTagLabel: string;
     hasMore: boolean;
     isLoadingMore: boolean;
-    refreshLabel: string;
+    loadMoreLabel: string;
     heroNode: React.ReactNode;
     onPlayTrack: (song: SongResult) => void;
     onLoadMore: () => void;
@@ -200,14 +201,14 @@ const DetailListRow = ({
     videoTagLabel,
     hasMore,
     isLoadingMore,
-    refreshLabel,
+    loadMoreLabel,
     heroNode,
     onPlayTrack,
     onLoadMore,
 }: RowComponentProps<DetailListRowProps>): React.ReactElement | null => {
     if (index === 0) {
         return (
-            <div style={style} className="px-4">
+            <div style={style} className="px-[var(--android-gutter,16px)]">
                 {heroNode}
             </div>
         );
@@ -220,7 +221,7 @@ const DetailListRow = ({
         const sourceBadgeLabel = showTrackSourceBadges ? resolveTrackSourceBadge(song, localSourceLabel) : null;
         const statusTagLabel = getSongTag(song, { unavailable: unavailableTagLabel, video: videoTagLabel }) || null;
         return (
-            <div style={style} className="px-4">
+            <div style={style} className="px-[var(--android-gutter,16px)]">
                 <DetailTrackRow
                     song={song}
                     index={trackIndex}
@@ -234,7 +235,7 @@ const DetailListRow = ({
         );
     }
     return (
-        <div style={style} className="px-4">
+        <div style={style} className="px-[var(--android-gutter,16px)]">
             {hasMore && (
                 <div className="flex justify-center pt-4">
                     <button
@@ -244,7 +245,7 @@ const DetailListRow = ({
                         className="android-chrome-button is-primary"
                     >
                         {isLoadingMore && <Loader2 size={15} className="animate-spin" />}
-                        <span>{refreshLabel}</span>
+                        <span>{loadMoreLabel}</span>
                     </button>
                 </div>
             )}
@@ -268,6 +269,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const [hasError, setHasError] = useState(false);
     const [hasMore, setHasMore] = useState(false);
     const [nextOffset, setNextOffset] = useState(0);
+    const [isStickyTitleVisible, setIsStickyTitleVisible] = useState(false);
     const requestGenRef = useRef(0);
     const tracksRef = useRef(tracks);
     tracksRef.current = tracks;
@@ -351,6 +353,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     }, [buildOmniCollection, collection.id, collection.providerData?.localAlbumName, collection.providerData?.localArtistName, collection.type, effectiveProviderId]);
 
     useEffect(() => {
+        setIsStickyTitleVisible(false);
         void loadInitial();
     }, [loadInitial]);
 
@@ -405,13 +408,18 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const countLabel = tracks.length > 0 ? tracks.length : (collection.trackCount ?? 0);
     const unknownArtistLabel = t('player.unknownArtist');
     const refreshLabel = t('android.actions.refresh');
+    const loadMoreLabel = t('android.streaming.loadMore');
     const showTrackSourceBadges = collection.type === 'folia_playlist';
     const localSourceLabel = t('android.nav.local');
     const unavailableTagLabel = t('status.songUnavailableTag');
     const videoTagLabel = t('status.songVideoTag');
 
+    const [heroEl, setHeroEl] = useState<HTMLDivElement | null>(null);
+    const [measuredHeroHeight, setMeasuredHeroHeight] = useState<number | null>(null);
+    const safeBottomPx = useSafeAreaBottomPx();
+
     const heroNode = useMemo(() => (
-        <div className="android-detail-hero">
+        <div ref={setHeroEl} className="android-detail-hero">
             <div className="android-detail-cover">
                 {coverSrc ? (
                     <img
@@ -466,8 +474,34 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         </div>
     ), [collection.name, countLabel, coverSrc, extraDescription, onPlaySong, sourceLabel, sourceMark, subtitle, t, tracks.length]);
 
-    const heroHeight = HERO_ROW_HEIGHT + (extraDescription ? HERO_ROW_DESCRIPTION_EXTRA : 0);
-    const footerHeight = FOOTER_BASE_HEIGHT + (hasMore ? FOOTER_LOAD_MORE_EXTRA : 0);
+    useLayoutEffect(() => {
+        if (!heroEl) return undefined;
+        const measure = () => {
+            const rect = heroEl.getBoundingClientRect();
+            const style = typeof getComputedStyle === 'function' ? getComputedStyle(heroEl) : null;
+            const marginTop = style ? parseFloat(style.marginTop) || 0 : 0;
+            const marginBottom = style ? parseFloat(style.marginBottom) || 0 : 0;
+            const total = Math.ceil(rect.height + marginTop + marginBottom);
+            if (total <= 0) return;
+            setMeasuredHeroHeight(prev => (prev !== null && Math.abs(prev - total) <= 1 ? prev : total));
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(measure);
+        observer.observe(heroEl);
+        return () => observer.disconnect();
+    }, [collection.id, collection.name, extraDescription, heroEl, subtitle, tracks.length]);
+
+    const fallbackHeroHeight = HERO_ROW_HEIGHT + (extraDescription ? HERO_ROW_DESCRIPTION_EXTRA : 0);
+    const heroHeight = measuredHeroHeight ?? fallbackHeroHeight;
+    const stickyTitleThreshold = Math.max(96, heroHeight - 72);
+    const footerHeight = FOOTER_BASE_HEIGHT
+        + (hasMore ? FOOTER_LOAD_MORE_EXTRA : 0)
+        + (Number.isFinite(safeBottomPx) && safeBottomPx > 0 ? Math.ceil(safeBottomPx) : 0);
+    const handleDetailScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
+        const shouldShow = event.currentTarget.scrollTop >= stickyTitleThreshold;
+        setIsStickyTitleVisible(prev => (prev === shouldShow ? prev : shouldShow));
+    }, [stickyTitleThreshold]);
     const getRowHeight = useCallback((index: number) => {
         if (index === 0) return heroHeight;
         if (index <= tracks.length) return TRACK_ROW_HEIGHT;
@@ -484,7 +518,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         videoTagLabel,
         hasMore,
         isLoadingMore,
-        refreshLabel,
+        loadMoreLabel,
         heroNode,
         onPlayTrack: handlePlayTrack,
         onLoadMore: handleLoadMoreClick,
@@ -495,8 +529,8 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         hasMore,
         heroNode,
         isLoadingMore,
+        loadMoreLabel,
         localSourceLabel,
-        refreshLabel,
         showTrackSourceBadges,
         tracks,
         unavailableTagLabel,
@@ -517,23 +551,32 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         >
             {ambientTint && <div className="android-detail-ambient" aria-hidden="true" />}
 
-            {/* 抬头一行：返回 + 刷新，都是无框按钮 */}
-            <div className="relative flex shrink-0 items-center justify-between gap-2 px-4 py-2">
+            {/* 抬头一行：返回 + 滚动吸顶标题 + 刷新 */}
+            <div className="relative flex shrink-0 items-center justify-between gap-2 px-[var(--android-gutter,16px)] py-2">
                 <button
                     type="button"
                     onClick={onClose}
                     data-testid="android-collection-detail-back"
                     aria-label={t('android.actions.backToLibrary')}
-                    className="android-chrome-button"
+                    className="android-chrome-button shrink-0"
                 >
                     <ArrowLeft size={20} />
                     {!isSplitPane && <span>{t('android.actions.backToLibrary')}</span>}
                 </button>
+                <div
+                    data-testid="android-collection-sticky-title"
+                    aria-hidden={!isStickyTitleVisible}
+                    className={`min-w-0 flex-1 truncate text-center text-sm font-bold tracking-tight transition-opacity duration-200 ${
+                        isStickyTitleVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+                    }`}
+                >
+                    {collection.name}
+                </div>
                 <button
                     type="button"
                     onClick={() => { void loadInitial(); }}
                     aria-label={refreshLabel}
-                    className="android-chrome-button is-icon"
+                    className="android-chrome-button is-icon shrink-0"
                 >
                     <RefreshCw size={19} className={isLoading ? 'animate-spin' : ''} />
                 </button>
@@ -541,7 +584,12 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
 
             {/* 抬头 + 曲目列表 */}
             {isLoading || hasError || tracks.length === 0 ? (
-                <div className="android-scroll relative min-h-0 flex-1 overflow-y-auto px-4 pb-36">
+                <div
+                    data-testid="android-collection-nonlist-scroll"
+                    onScroll={handleDetailScroll}
+                    className="android-scroll relative min-h-0 flex-1 overflow-y-auto px-[var(--android-gutter,16px)]"
+                    style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 144px)' }}
+                >
                     {heroNode}
                     <div className="android-notice android-body-text">
                         {isLoading ? (
@@ -580,6 +628,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                         rowProps={rowProps}
                         overscanCount={6}
                         defaultHeight={680}
+                        onScroll={handleDetailScroll}
                         style={{ height: '100%', width: '100%' }}
                     />
                 </div>

@@ -9587,7 +9587,7 @@
       "count": 2
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
-      "count": 2
+      "count": 1
     }
   },
   "src/services/localCoverAssetUrl.ts": {
@@ -9617,9 +9617,6 @@
     }
   },
   "src/services/localLibraryAvailability.ts": {
-    "@stylistic/indent": {
-      "count": 14
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }

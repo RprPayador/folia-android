@@ -10,6 +10,7 @@ import {
 } from './binaryAssetStore';
 import { lyricProxyWebUrl } from './lyricProxy';
 import { isCoverFetchedThroughProxy } from '../utils/coverUrl';
+import { fetchCoverThroughQueue, type CoverProxyFetchOptions } from '../utils/coverProxyQueue';
 
 interface StoredCoverDescriptor extends BinaryAssetWriteResult { }
 
@@ -30,8 +31,11 @@ const buildCoverRequestUrl = (coverUrl: string): string => {
 };
 
 // Also used where a remote cover's bytes are wanted once (a local collection cover taken from a song).
-export const fetchCoverBlob = async (coverUrl: string): Promise<Blob> => {
-    const response = await fetch(buildCoverRequestUrl(coverUrl), { mode: 'cors' });
+export const fetchCoverBlob = async (coverUrl: string, options: CoverProxyFetchOptions = {}): Promise<Blob> => {
+    const response = await fetchCoverThroughQueue(buildCoverRequestUrl(coverUrl), {
+        priority: options.priority ?? 'high',
+        signal: options.signal,
+    });
     if (response.ok === false) throw new Error(`Cover request failed: ${response.status}`);
     return await response.blob();
 };

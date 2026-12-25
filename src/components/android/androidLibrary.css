@@ -34,6 +34,10 @@
     background: var(--library-page);
 }
 
+.android-touch-home .android-detail {
+    --android-gutter: clamp(14px, 3vw, 42px);
+}
+
 .android-touch-home > .android-rail {
     background: var(--library-edge);
     box-shadow: inset -1px 0 var(--android-hairline);
@@ -76,6 +80,18 @@
 .android-touch-home > .android-rail .android-rail-item::before,
 .android-touch-home > .android-bottom-nav .android-bottom-nav-item::before {
     background: var(--library-mark);
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-library-brand {
+    padding: 2px 14px 2px 18px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-library-brand > strong {
+    font-size: 18px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-rail-rule {
+    margin-block: 6px;
 }
 
 .android-touch-home > .android-rail .android-rail-rule {
@@ -198,6 +214,8 @@
 
 .android-touch-home .android-catalog > .android-home-header .android-home-trigger {
     min-height: 44px;
+    margin-left: -8px;
+    padding-inline: 8px;
     border-radius: 4px;
 }
 
@@ -248,8 +266,8 @@
 
 .android-touch-home .android-catalog > .android-sheet .android-sheet-row .android-source-toggle {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
-    gap: 0 8px;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    gap: 2px 8px;
     padding-block: 6px;
 }
 
@@ -265,8 +283,12 @@
     overflow-wrap: anywhere;
 }
 
-.android-touch-home .android-catalog > .android-sheet .android-source-toggle > .android-body-text {
-    grid-column: 3 / -1;
+.android-touch-home .android-catalog > .android-sheet .android-source-toggle > .android-source-meta {
+    grid-column: 3;
+    display: inline-flex;
+    min-width: 0;
+    align-items: center;
+    gap: 6px;
     margin: 0;
     color: var(--library-note);
 }
@@ -287,6 +309,7 @@
 }
 
 .android-touch-home .android-catalog > .android-scroll .android-accordion-bar.is-expanded {
+    padding-right: 0;
     color: var(--android-ink);
     background: var(--library-page);
     border-color: transparent;
@@ -381,12 +404,15 @@
 }
 
 .android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-title {
-    display: block;
+    display: -webkit-box;
     font-size: clamp(14px, 1.1vw, 16px);
     font-weight: 650;
+    line-height: 1.3;
     letter-spacing: -0.012em;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
 }
 
 .android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-sub {
@@ -397,8 +423,7 @@
 
 .android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow {
     order: 1;
-    margin-top: auto;
-    padding-top: 2px;
+    padding-top: 4px;
     gap: 5px;
     color: var(--library-note);
     font-size: 11px;
@@ -464,4 +489,31 @@
     color: var(--library-mark);
     opacity: 1;
     stroke-width: 1.5;
+}
+
+/* 迷你播放器在触控曲库内复用暖纸表面与标记色进度条。 */
+.android-touch-home > .android-mini-player {
+    background: var(--library-edge);
+}
+
+.android-touch-home > .android-mini-player .android-mini-progress-fill {
+    background: var(--library-mark);
+}
+
+/* 平板横屏分屏详情页与左栏曲库保持同一暖纸表面、发丝左边界与反白实心主按钮。 */
+.android-touch-home .android-detail.is-split {
+    background: var(--library-page);
+    border-left: 1px solid var(--android-rule);
+    box-shadow: -10px 0 32px rgb(0 0 0 / 22%);
+}
+
+.android-touch-home.is-daylight .android-detail.is-split {
+    box-shadow: -10px 0 32px rgb(42 35 27 / 10%);
+}
+
+.android-touch-home .android-detail .android-chrome-button.is-primary {
+    border-radius: 4px;
+    font-weight: 550;
+    color: var(--library-page);
+    background: var(--android-ink);
 }
