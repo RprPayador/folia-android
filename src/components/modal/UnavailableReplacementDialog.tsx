@@ -51,14 +51,14 @@ const UnavailableReplacementDialog: React.FC<UnavailableReplacementDialogProps> 
         const artistText = metadata?.artists.map(artist => artist.name).join(', ') || '';
         const albumText = metadata?.album?.name || '';
         const cardClass = tone === 'muted'
-            ? (isDaylight ? 'border-black/8 bg-black/[0.025]' : 'border-white/10 bg-white/[0.025]')
-            : (isDaylight ? 'border-black/8 bg-black/[0.045]' : 'border-white/10 bg-white/[0.05]');
+            ? 'border-[var(--st-line)] bg-[var(--st-fill)]'
+            : 'border-[var(--st-line)] bg-[var(--st-card)]';
         const titleClass = tone === 'muted'
-            ? (isDaylight ? 'text-zinc-500' : 'text-zinc-400')
-            : (isDaylight ? 'text-zinc-700' : 'text-zinc-200');
+            ? 'text-[color:var(--st-t2)]'
+            : 'text-[color:var(--st-t1)]';
         const metaClass = tone === 'muted'
-            ? (isDaylight ? 'text-zinc-400' : 'text-zinc-500')
-            : (isDaylight ? 'text-zinc-500' : 'text-zinc-400');
+            ? 'text-[color:var(--st-t3)]'
+            : 'text-[color:var(--st-t2)]';
 
         return (
             <div className={`rounded-2xl border px-4 py-3 ${cardClass}`}>
@@ -104,7 +104,7 @@ const UnavailableReplacementDialog: React.FC<UnavailableReplacementDialogProps> 
             <div className="space-y-3">
                 {renderSongCard(originalSong, 'muted')}
                 <div className="flex justify-center">
-                    <ArrowDown size={18} className={isDaylight ? 'text-zinc-500' : 'text-zinc-400'} />
+                    <ArrowDown size={18} className="text-[color:var(--st-t3)]" />
                 </div>
                 {renderSongCard(replacementSong, 'normal')}
             </div>

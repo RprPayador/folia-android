@@ -83,7 +83,7 @@ const TextInputDialog: React.FC<TextInputDialogProps> = ({
                     }
                 }}
                 placeholder={placeholder}
-                className="st-t-fast h-9 w-full rounded-lg border border-transparent bg-[var(--st-fill)] px-3 text-[13px] text-[color:var(--st-t1)] transition-colors placeholder:text-[color:var(--st-t3)] focus:border-[var(--st-accent)]"
+                className="st-t-fast h-9 w-full touch-manipulation rounded-lg border border-transparent bg-[var(--st-fill)] px-3 text-[13px] text-[color:var(--st-t1)] transition-colors placeholder:text-[color:var(--st-t3)] focus:border-[var(--st-accent)]"
             />
         </ThemedDialog>
     );

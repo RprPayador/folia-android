@@ -881,6 +881,127 @@ html[data-android-app='true'] .st-window header [aria-current] {
     font-size: 14px;
 }
 
+/* Shared Sheet / ThemedDialog touch targets: >=44px on Android & coarse pointers without affecting desktop density or SettingsModal .st-row layout. */
+html[data-android-app='true'] .st-window .st-sheet-close {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-sheet-button,
+html[data-android-app='true'] .st-window.st-sheet footer button {
+    height: auto;
+    min-height: 44px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-sheet-header-actions button {
+    height: auto;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window.st-sheet [role='tablist'] button {
+    height: auto;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window.st-sheet .st-sheet-body input[type='text'],
+html[data-android-app='true'] .st-window.st-sheet .st-sheet-body input[type='search'],
+html[data-android-app='true'] .st-window.st-sheet .st-sheet-body input[type='password'],
+html[data-android-app='true'] .st-window.st-sheet .st-sheet-body input[type='number'],
+html[data-android-app='true'] .st-window.st-sheet .st-sheet-body input[type='url'],
+html[data-android-app='true'] .st-window.st-sheet .st-sheet-body input[type='email'],
+html[data-android-app='true'] .st-window.st-sheet .st-sheet-body input:not([type]) {
+    height: auto;
+    min-height: 44px;
+    font-size: 14px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window.st-sheet .st-sheet-body label:has(> input[type='search'], > input[type='text']) {
+    height: auto;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window.st-sheet .st-sheet-body button:not(.st-row):not([role='switch']):not(.st-swatch):not([aria-label='Details']) {
+    height: auto;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-playlist-picker-add {
+    opacity: 1;
+}
+
+@media (pointer: coarse) {
+    .st-window .st-sheet-close {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+
+    .st-window .st-sheet-button,
+    .st-window.st-sheet footer button {
+        height: auto;
+        min-height: 44px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        touch-action: manipulation;
+    }
+
+    .st-window .st-sheet-header-actions button {
+        height: auto;
+        min-width: 44px;
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+
+    .st-window.st-sheet [role='tablist'] button {
+        height: auto;
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+
+    .st-window.st-sheet .st-sheet-body input[type='text'],
+    .st-window.st-sheet .st-sheet-body input[type='search'],
+    .st-window.st-sheet .st-sheet-body input[type='password'],
+    .st-window.st-sheet .st-sheet-body input[type='number'],
+    .st-window.st-sheet .st-sheet-body input[type='url'],
+    .st-window.st-sheet .st-sheet-body input[type='email'],
+    .st-window.st-sheet .st-sheet-body input:not([type]) {
+        height: auto;
+        min-height: 44px;
+        font-size: 14px;
+        touch-action: manipulation;
+    }
+
+    .st-window.st-sheet .st-sheet-body label:has(> input[type='search'], > input[type='text']) {
+        height: auto;
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+
+    .st-window.st-sheet .st-sheet-body button:not(.st-row):not([role='switch']):not(.st-swatch):not([aria-label='Details']) {
+        height: auto;
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+
+    .st-window .st-playlist-picker-add {
+        opacity: 1;
+    }
+}
+
 html[data-android-app='true'] .st-window .st-slider {
     height: 28px;
     touch-action: pan-x;

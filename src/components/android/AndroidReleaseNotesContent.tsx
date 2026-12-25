@@ -115,7 +115,7 @@ export const AndroidReleaseNotesContent: React.FC = () => {
                     data-testid="android-release-dialog-check-btn"
                     disabled={updateStatus === 'checking'}
                     onClick={() => void checkForUpdates()}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--st-fill)] px-3 text-xs font-medium text-[color:var(--st-t1)] transition-colors hover:bg-[var(--st-fill2)] disabled:opacity-50"
+                    className="st-t-fast inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-lg bg-[var(--st-fill)] px-3 text-xs font-medium text-[color:var(--st-t1)] transition-[background-color,color,opacity,scale] hover:bg-[var(--st-fill2)] enabled:active:scale-[0.97] enabled:active:bg-[var(--st-fill2)] disabled:opacity-50"
                 >
                     <RefreshCw size={13} className={updateStatus === 'checking' ? 'animate-spin' : undefined} />
                     <span>
@@ -128,7 +128,7 @@ export const AndroidReleaseNotesContent: React.FC = () => {
                     type="button"
                     data-testid="android-release-dialog-open-github"
                     onClick={() => void openOutsideLink(latestRelease?.htmlUrl ?? ANDROID_RELEASES_URL)}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-[color:var(--st-accent)] transition-colors hover:bg-[var(--st-fill)]"
+                    className="st-t-fast inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-[color:var(--st-accent)] transition-[background-color,color,opacity,scale] hover:bg-[var(--st-fill)] active:scale-[0.97] active:bg-[var(--st-fill2)]"
                 >
                     <span>{t('android.updates.openReleasesPage')}</span>
                     <ExternalLink size={13} />
