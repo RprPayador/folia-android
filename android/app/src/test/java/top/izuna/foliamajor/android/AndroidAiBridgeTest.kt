@@ -1,5 +1,8 @@
 package top.izuna.foliamajor.android
 
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -9,18 +12,29 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import okio.Buffer
 import top.izuna.foliamajor.android.ai.AiProxyRequest
 import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
+import top.izuna.foliamajor.android.ai.AndroidKeystoreAesGcmCipher
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
+import top.izuna.foliamajor.android.ai.KeystoreKeyBackend
+import top.izuna.foliamajor.android.ai.KeystoreStorageException
 import top.izuna.foliamajor.android.ai.SecretCipher
+import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import java.io.File
+import java.lang.reflect.Proxy
 import java.nio.charset.StandardCharsets
+import java.security.InvalidKeyException
+import java.security.ProviderException
+import java.security.UnrecoverableKeyException
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -28,6 +42,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 class AndroidAiBridgeTest {
 
@@ -445,6 +460,205 @@ class AndroidAiBridgeTest {
         val xml = configFile.readText(StandardCharsets.UTF_8)
         assertTrue(xml.contains("""cleartextTrafficPermitted="true""""))
         assertTrue(xml.contains("""<certificates src="system" />"""))
+    }
+
+    private class FakeKeystoreBackend(
+        private val failGetKeyOnce: (() -> Exception)? = null,
+        private val failEncryptOnce: (() -> Exception)? = null,
+        private val failEncryptAlways: (() -> Exception)? = null,
+        private val failDecryptOnce: (() -> Exception)? = null,
+        private val generateDelayMs: Long = 0L,
+    ) : KeystoreKeyBackend {
+        private val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
+        private val keys = HashMap<String, SecretKey>()
+        val generateCount = AtomicInteger(0)
+        val deleteCount = AtomicInteger(0)
+        private val getFailTriggered = AtomicInteger(0)
+        private val encryptFailTriggered = AtomicInteger(0)
+        private val decryptFailTriggered = AtomicInteger(0)
+
+        fun seedKey(alias: String): SecretKey = keyGen.generateKey().also { keys[alias] = it }
+
+        fun hasKey(alias: String): Boolean = keys.containsKey(alias)
+
+        override fun getKey(alias: String): SecretKey? {
+            if (failGetKeyOnce != null && getFailTriggered.getAndIncrement() == 0) {
+                throw failGetKeyOnce.invoke()
+            }
+            return keys[alias]
+        }
+
+        override fun generateKey(alias: String): SecretKey {
+            if (generateDelayMs > 0L) {
+                Thread.sleep(generateDelayMs)
+            }
+            generateCount.incrementAndGet()
+            return keyGen.generateKey().also { keys[alias] = it }
+        }
+
+        override fun deleteKey(alias: String) {
+            deleteCount.incrementAndGet()
+            keys.remove(alias)
+        }
+
+        override fun encrypt(plaintextBytes: ByteArray, key: SecretKey): String {
+            failEncryptAlways?.let { throw it.invoke() }
+            if (failEncryptOnce != null && encryptFailTriggered.getAndIncrement() == 0) {
+                throw failEncryptOnce.invoke()
+            }
+            return super.encrypt(plaintextBytes, key)
+        }
+
+        override fun decrypt(iv: ByteArray, payload: ByteArray, key: SecretKey): String {
+            if (failDecryptOnce != null && decryptFailTriggered.getAndIncrement() == 0) {
+                throw failDecryptOnce.invoke()
+            }
+            return super.decrypt(iv, payload, key)
+        }
+    }
+
+    @Test
+    fun keystoreCipherSelfHealsOnInvalidationExceptionsAndThrowsClassifiedErrorOnPersistentFailure() {
+        val getKeyErrors: List<() -> Exception> = listOf(
+            { UnrecoverableKeyException("Keystore key unrecoverable") },
+            { ProviderException("OEM TEE keymaster error") },
+        )
+        for ((index, errorFactory) in getKeyErrors.withIndex()) {
+            val alias = "test_recover_get_$index"
+            val backend = FakeKeystoreBackend(failGetKeyOnce = errorFactory)
+            backend.seedKey(alias)
+            val cipher = AndroidKeystoreAesGcmCipher(alias, backend)
+
+            val encrypted = cipher.encrypt("sk-recover-secret-$index")
+            assertEquals("sk-recover-secret-$index", cipher.decrypt(encrypted))
+            assertEquals("Expected invalidated alias deletion", 1, backend.deleteCount.get())
+            assertEquals("Expected single key regeneration", 1, backend.generateCount.get())
+        }
+
+        val encryptErrors: List<() -> Exception> = listOf(
+            { KeyPermanentlyInvalidatedException() },
+            { InvalidKeyException("Key invalidated") },
+            { ProviderException("Keystore cipher init failed") },
+        )
+        for ((index, errorFactory) in encryptErrors.withIndex()) {
+            val alias = "test_recover_enc_$index"
+            val backend = FakeKeystoreBackend(failEncryptOnce = errorFactory)
+            backend.seedKey(alias)
+            val cipher = AndroidKeystoreAesGcmCipher(alias, backend)
+
+            val encrypted = cipher.encrypt("sk-enc-recover-$index")
+            assertEquals("sk-enc-recover-$index", cipher.decrypt(encrypted))
+            assertEquals("Expected invalidated alias deletion", 1, backend.deleteCount.get())
+            assertEquals("Expected single key regeneration", 1, backend.generateCount.get())
+        }
+
+        // Persistent hardware Keystore failure retries at most once and throws KeystoreStorageException without plaintext.
+        val persistentAlias = "test_persistent_failure"
+        val persistentBackend = FakeKeystoreBackend(failEncryptAlways = { ProviderException("Hardware TEE dead") })
+        persistentBackend.seedKey(persistentAlias)
+        val persistentCipher = AndroidKeystoreAesGcmCipher(persistentAlias, persistentBackend)
+        try {
+            persistentCipher.encrypt("sk-super-secret-plaintext-never-leak")
+            fail("Expected KeystoreStorageException on persistent Keystore failure")
+        } catch (err: KeystoreStorageException) {
+            assertFalse(
+                "Exception message must never leak plaintext",
+                err.message.orEmpty().contains("sk-super-secret-plaintext-never-leak"),
+            )
+            assertEquals("Retry must delete old alias at most once", 1, persistentBackend.deleteCount.get())
+            assertEquals("Retry must regenerate key at most once", 1, persistentBackend.generateCount.get())
+        }
+
+        // Decrypt encountering key invalidation deletes the broken alias and returns null.
+        val decryptAlias = "test_decrypt_invalidation"
+        val decryptBackend = FakeKeystoreBackend(failDecryptOnce = { KeyPermanentlyInvalidatedException() })
+        decryptBackend.seedKey(decryptAlias)
+        val decryptCipher = AndroidKeystoreAesGcmCipher(decryptAlias, decryptBackend)
+        val validCiphertext = decryptCipher.encrypt("sk-will-be-invalidated")
+        assertNull(decryptCipher.decrypt(validCiphertext))
+        assertEquals(1, decryptBackend.deleteCount.get())
+        assertFalse("Invalidated key alias must be removed from Keystore", decryptBackend.hasKey(decryptAlias))
+    }
+
+    @Test
+    fun concurrentFirstGetOrCreateKeyGeneratesOnceAndStoreFactoriesReturnProcessSingletons() {
+        val alias = "test_concurrent_alias_${System.nanoTime()}"
+        val backend = FakeKeystoreBackend(generateDelayMs = 40L)
+        val cipherA = AndroidKeystoreAesGcmCipher(alias, backend)
+        val cipherB = AndroidKeystoreAesGcmCipher(alias, backend)
+
+        val workers = 8
+        val startGate = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(workers)
+        try {
+            val futures = (0 until workers).map { idx ->
+                executor.submit<SecretKey> {
+                    startGate.await(3, TimeUnit.SECONDS)
+                    if (idx % 2 == 0) cipherA.getOrCreateKey() else cipherB.getOrCreateKey()
+                }
+            }
+            startGate.countDown()
+            val keys = futures.map { it.get(5, TimeUnit.SECONDS) }
+            assertEquals("Concurrent first access across instances must generate key only once", 1, backend.generateCount.get())
+            assertTrue(keys.all { it === keys.first() })
+        } finally {
+            executor.shutdownNow()
+        }
+
+        val fakePrefs = Proxy.newProxyInstance(
+            SharedPreferences::class.java.classLoader,
+            arrayOf(SharedPreferences::class.java),
+        ) { _, method, _ ->
+            when (method.returnType) {
+                Boolean::class.javaPrimitiveType -> false
+                Int::class.javaPrimitiveType -> 0
+                Long::class.javaPrimitiveType -> 0L
+                Float::class.javaPrimitiveType -> 0f
+                else -> null
+            }
+        } as SharedPreferences
+
+        val fakeAppContext = object : ContextWrapper(null) {
+            override fun getApplicationContext() = this
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = fakePrefs
+        }
+
+        AndroidKeystoreSecretStore.resetSharedInstanceForTest()
+        AndroidSourceSecretStore.resetSharedInstanceForTest()
+        try {
+            val aiStore1 = AndroidKeystoreSecretStore.create(fakeAppContext)
+            val aiStore2 = AndroidKeystoreSecretStore.create(fakeAppContext)
+            assertSame(aiStore1, aiStore2)
+
+            val sourceStore1 = AndroidSourceSecretStore.create(fakeAppContext)
+            val sourceStore2 = AndroidSourceSecretStore.create(fakeAppContext)
+            assertSame(sourceStore1, sourceStore2)
+        } finally {
+            AndroidKeystoreSecretStore.resetSharedInstanceForTest()
+            AndroidSourceSecretStore.resetSharedInstanceForTest()
+        }
+    }
+
+    @Test
+    fun readApiKeyRemovesCorruptedCiphertextAndOpenAiEndpointWhenDecryptReturnsNull() {
+        val storage = MapStorage()
+        val alwaysNullCipher = object : SecretCipher {
+            override fun encrypt(plaintext: String): String = "corrupt-ciphertext"
+            override fun decrypt(ciphertext: String): String? = null
+        }
+        val store = AndroidKeystoreSecretStore(storage, alwaysNullCipher)
+
+        storage.putString("enc_openai_api_key", "corrupt-openai-blob")
+        storage.putString("openai_api_key_endpoint", "https://api.openai.com")
+        storage.putString("enc_gemini_api_key", "corrupt-gemini-blob")
+
+        assertNull(store.readApiKey(AndroidKeystoreSecretStore.KEY_OPENAI))
+        assertNull("Corrupted OpenAI ciphertext must be removed", storage.getString("enc_openai_api_key"))
+        assertNull("Bound OpenAI endpoint must be removed with corrupted key", storage.getString("openai_api_key_endpoint"))
+
+        assertNull(store.readApiKey(AndroidKeystoreSecretStore.KEY_GEMINI))
+        assertNull("Corrupted Gemini ciphertext must be removed", storage.getString("enc_gemini_api_key"))
+        assertNotNull(store.getStatus())
     }
 
     @Test

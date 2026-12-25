@@ -301,6 +301,143 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
 
         expect(document.body.querySelector('[data-testid="android-dialog-weblogin-btn-bandcamp"]')).not.toBeNull();
         expect(document.body.querySelector('[data-testid="android-dialog-embedded-webview-fallback"]')).toBeNull();
+        expect(document.body.querySelector('[data-testid="android-dialog-fallback-disclosure"]')).toBeNull();
+    });
+
+    it('collapses SoundCloud secondary fallbacks by default, toggles via summary, and auto-expands on browser recovery', async () => {
+        const onClose = vi.fn();
+        const onTriggerWebLogin = vi.fn().mockResolvedValueOnce({
+            sourceId: 'soundcloud',
+            status: 'failed' as const,
+            hasCookie: false,
+            updatedAt: null,
+            errorCode: 'no_browser_available',
+            browserPackage: null,
+            url: 'https://secure.soundcloud.com/authorize?client_id=test&state=expand',
+        });
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: fakeAccount,
+                    isDaylight: false,
+                    onClose,
+                    onTriggerWebLogin,
+                }),
+            );
+        });
+
+        const disclosure = document.body.querySelector('[data-testid="android-dialog-fallback-disclosure"]') as HTMLDetailsElement | null;
+        const summary = document.body.querySelector('[data-testid="android-dialog-fallback-summary"]') as HTMLElement | null;
+        expect(disclosure).not.toBeNull();
+        expect(summary).not.toBeNull();
+        expect(disclosure?.open).toBe(false);
+
+        // Clicking summary toggles open -> true and back to false.
+        await act(async () => {
+            summary?.click();
+        });
+        expect(disclosure?.open).toBe(true);
+
+        await act(async () => {
+            summary?.click();
+        });
+        expect(disclosure?.open).toBe(false);
+
+        // Triggering no_browser_available recovery auto-expands the secondary disclosure panel.
+        const primaryBtn = document.body.querySelector('[data-testid="android-dialog-weblogin-btn-soundcloud"]') as HTMLButtonElement | null;
+        await act(async () => {
+            primaryBtn?.click();
+            await Promise.resolve();
+        });
+        expect(document.body.querySelector('[data-testid="android-dialog-no-browser-recovery"]')).not.toBeNull();
+        expect(disclosure?.open).toBe(true);
+    });
+
+    it('auto-closes and clears recovery state when matching ANDROID_SOURCE_AUTH_REFRESHED_EVENT arrives', async () => {
+        const onClose = vi.fn();
+        const onClearBrowserRecovery = vi.fn();
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: fakeAccount,
+                    isDaylight: false,
+                    onClose,
+                    onTriggerWebLogin: vi.fn(),
+                    initialBrowserRecovery: {
+                        errorCode: 'no_browser_available',
+                        url: 'https://secure.soundcloud.com/authorize?client_id=test&state=async-ok',
+                    },
+                    onClearBrowserRecovery,
+                }),
+            );
+        });
+
+        expect(document.body.querySelector('[data-testid="android-dialog-no-browser-recovery"]')).not.toBeNull();
+
+        // Ignore mismatched provider or unauthenticated refresh events.
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, {
+                detail: { sourceId: 'bandcamp', authenticated: true, seq: 90 },
+            }));
+            window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, {
+                detail: { sourceId: 'soundcloud', authenticated: false, seq: 91 },
+            }));
+        });
+        expect(onClose).not.toHaveBeenCalled();
+
+        // Matching authenticated refresh event clears recovery state and closes dialog.
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, {
+                detail: { sourceId: 'soundcloud', authenticated: true, seq: 92 },
+            }));
+        });
+        expect(onClearBrowserRecovery).toHaveBeenCalledTimes(1);
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('displays localized error feedback for non-no_browser_available OAuth failures without closing', async () => {
+        const onClose = vi.fn();
+        const onTriggerWebLogin = vi.fn().mockResolvedValueOnce({
+            sourceId: 'soundcloud',
+            status: 'failed' as const,
+            hasCookie: false,
+            updatedAt: null,
+            errorCode: 'token_exchange_failed',
+            errorMessage: 'SoundCloud token exchange failed (500)',
+            browserPackage: null,
+            url: null,
+        });
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: fakeAccount,
+                    isDaylight: false,
+                    onClose,
+                    onTriggerWebLogin,
+                }),
+            );
+        });
+
+        const primaryBtn = document.body.querySelector('[data-testid="android-dialog-weblogin-btn-soundcloud"]') as HTMLButtonElement | null;
+        await act(async () => {
+            primaryBtn?.click();
+            await Promise.resolve();
+        });
+
+        expect(onClose).not.toHaveBeenCalled();
+        expect(document.body.querySelector('[data-testid="android-dialog-no-browser-recovery"]')).toBeNull();
+        const errorBox = document.body.querySelector('[data-testid="android-dialog-oauth-error"]');
+        expect(errorBox).not.toBeNull();
+        expect(errorBox?.textContent?.trim().length).toBeGreaterThan(0);
     });
 
     const setInputValue = (input: HTMLInputElement, value: string) => {
