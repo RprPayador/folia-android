@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android
 
+import android.content.ContextWrapper
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -272,6 +273,124 @@ class SoundCloudOAuthAntiHijackTest {
         val exchange = manager.completeAuthorizationFromUrl(callbackUrl)
         assertTrue("Retry PKCE exchange must succeed", exchange is SoundCloudOAuthExchangeResult.Success)
         assertEquals("oauth_token=retry-ok-token-999", secretStore.readCookie("soundcloud"))
+        assertFalse(manager.hasActivePendingSession())
+    }
+
+    @Test
+    fun failedLaunchPreservesPendingSessionForRecoveryCallbackWithinTtl() {
+        val secretStore = newSecretStore()
+        val pendingStorage = MapStorage()
+        var nowMs = 1_760_000_000_000L
+
+        val tokenClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"recovered-token-456","refresh_token":"recovered-refresh-456","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = secretStore,
+            pendingStorage = pendingStorage,
+            httpClient = tokenClient,
+            clock = { nowMs },
+        )
+
+        val launchResult = manager.launchAuthorizationDetailed(ContextWrapper(null)) { _, authorizeUrl ->
+            BrowserLaunchResult(
+                launched = false,
+                mode = BrowserLaunchMode.NONE,
+                browserPackage = null,
+                errorCode = BrowserLaunchResult.ERROR_NO_BROWSER_AVAILABLE,
+                url = authorizeUrl,
+            )
+        }
+
+        assertFalse(launchResult.launched)
+        assertEquals(BrowserLaunchResult.ERROR_NO_BROWSER_AVAILABLE, launchResult.errorCode)
+        assertTrue("Recovery URL must be returned", launchResult.url.isNotBlank())
+        assertTrue(
+            "Pending PKCE session must be preserved when returning copyable recoveryUrl",
+            manager.hasActivePendingSession(),
+        )
+
+        // User copies the recovery URL, authorizes in another browser, and returns within 10-minute TTL.
+        nowMs += 30_000L
+        val recoveredState = extractQueryParam(launchResult.url, "state")
+        assertNotNull(recoveredState)
+        val callbackUrl = "${SoundCloudOAuthConfig.DEFAULT_REDIRECT_URI}?code=recovered_code_456&state=$recoveredState"
+        val exchange = manager.completeAuthorizationFromUrl(callbackUrl)
+
+        assertTrue("Recovery callback exchange must succeed instead of missing-session", exchange is SoundCloudOAuthExchangeResult.Success)
+        assertEquals("oauth_token=recovered-token-456", secretStore.readCookie("soundcloud"))
+        assertFalse(manager.hasActivePendingSession())
+    }
+
+    @Test
+    fun subsequentBeginAuthorizationOverwritesPreservedRecoverySession() {
+        val secretStore = newSecretStore()
+        val pendingStorage = MapStorage()
+        var nowMs = 1_760_000_000_000L
+
+        val tokenClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"overwrite-token-789","refresh_token":"overwrite-refresh-789","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = secretStore,
+            pendingStorage = pendingStorage,
+            httpClient = tokenClient,
+            clock = { nowMs },
+        )
+
+        val firstLaunch = manager.launchAuthorizationDetailed(ContextWrapper(null)) { _, authorizeUrl ->
+            BrowserLaunchResult(
+                launched = false,
+                mode = BrowserLaunchMode.NONE,
+                browserPackage = null,
+                errorCode = BrowserLaunchResult.ERROR_NO_BROWSER_AVAILABLE,
+                url = authorizeUrl,
+            )
+        }
+        assertTrue(manager.hasActivePendingSession())
+        val firstState = extractQueryParam(firstLaunch.url, "state")
+        assertNotNull(firstState)
+
+        // User fixes default browser and retries without manually clearing the preserved session.
+        nowMs += 5_000L
+        val secondAuthUrl = manager.beginAuthorization()
+        assertTrue(manager.hasActivePendingSession())
+        val secondState = extractQueryParam(secondAuthUrl, "state")
+        assertNotNull(secondState)
+        assertFalse("Retry must generate a fresh state", firstState == secondState)
+
+        val callbackUrl = "${SoundCloudOAuthConfig.DEFAULT_REDIRECT_URI}?code=fresh_retry_code&state=$secondState"
+        val exchange = manager.completeAuthorizationFromUrl(callbackUrl)
+        assertTrue("Overwritten PKCE session must complete cleanly", exchange is SoundCloudOAuthExchangeResult.Success)
+        assertEquals("oauth_token=overwrite-token-789", secretStore.readCookie("soundcloud"))
         assertFalse(manager.hasActivePendingSession())
     }
 

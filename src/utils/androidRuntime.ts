@@ -159,6 +159,7 @@ export interface AndroidSourceAuthStatus {
 export interface AndroidSourceWebLoginResult extends AndroidSourceAuthStatus {
     status: 'authenticated' | 'cancelled' | 'failed';
     errorCode?: string | null;
+    errorMessage?: string | null;
     browserPackage?: string | null;
     url?: string | null;
 }
