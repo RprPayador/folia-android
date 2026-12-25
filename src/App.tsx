@@ -128,7 +128,7 @@ import { useElectronVideoExportController } from './hooks/useElectronVideoExport
 import { useElectronWindowPlaybackHandoff } from './components/app/playback/restore/useElectronWindowPlaybackHandoff';
 import { useMediaSessionBridge } from './hooks/useMediaSessionBridge';
 import { useAndroidNativeBridge } from './hooks/useAndroidNativeBridge';
-import { isAndroidApp } from './utils/androidRuntime';
+import { isAndroidApp, supportsPonder, supportsScratchpad } from './utils/androidRuntime';
 import { useAndroidUiStore } from './components/android/androidUiStore';
 import { closeLoginWindow, useLoginWindowStore } from './components/login/loginWindowStore';
 
@@ -3093,7 +3093,7 @@ export default function App() {
 
             {/* 思索教程。常驻的只有悬停探测和提示胶囊；教程层自己走 React.lazy，
                 animejs 不进 bootstrap chunk。 */}
-            {!isAndroidApp() && <PonderHost theme={theme} isDaylight={isDaylight} />}
+            {supportsPonder() && <PonderHost theme={theme} isDaylight={isDaylight} />}
 
             {!isAndroidApp() && currentView === 'player' && !(isLyricMatchOpen && isLocalPlaybackSong(currentSong)) && (
                 <PlayerPanel model={playerPanelModel} />
@@ -3153,7 +3153,7 @@ export default function App() {
             />
 
             {/* 速记簿：左缘的把手与滑出的抽屉，非模态，三个视图里都在；播放页隐藏 UI 时把手跟着藏起来。 */}
-            {!isAndroidApp() && (
+            {supportsScratchpad() && (
                 <ScratchpadHost
                     isDaylight={isDaylight}
                     playback={scratchpadPlayback}

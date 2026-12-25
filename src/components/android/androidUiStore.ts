@@ -97,6 +97,7 @@ interface AndroidUiState {
     isQueueSheetOpen: boolean;
     isStylePickerOpen: boolean;
     isQualityPickerOpen: boolean;
+    isCommandPaletteOpen: boolean;
     keepScreenOn: boolean;
     setActiveSection: (section: AndroidHomeSection) => void;
     setActiveTab: (tab: AndroidStreamingSubTab) => void;
@@ -116,6 +117,7 @@ interface AndroidUiState {
     setQueueSheetOpen: (open: boolean) => void;
     setStylePickerOpen: (open: boolean) => void;
     setQualityPickerOpen: (open: boolean) => void;
+    setCommandPaletteOpen: (open: boolean) => void;
     setKeepScreenOn: (enabled: boolean) => void;
     closeTopOverlay: (currentView?: 'home' | 'player' | 'lattice') => boolean;
 }
@@ -136,6 +138,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     isQueueSheetOpen: false,
     isStylePickerOpen: false,
     isQualityPickerOpen: false,
+    isCommandPaletteOpen: false,
     keepScreenOn: false,
     setActiveSection: activeSection => set({
         activeSection,
@@ -188,6 +191,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     setQueueSheetOpen: isQueueSheetOpen => set({ isQueueSheetOpen }),
     setStylePickerOpen: isStylePickerOpen => set({ isStylePickerOpen }),
     setQualityPickerOpen: isQualityPickerOpen => set({ isQualityPickerOpen }),
+    setCommandPaletteOpen: isCommandPaletteOpen => set({ isCommandPaletteOpen }),
     setKeepScreenOn: keepScreenOn => set({ keepScreenOn }),
     closeTopOverlay: (currentView = 'home') => {
         const state = get();
