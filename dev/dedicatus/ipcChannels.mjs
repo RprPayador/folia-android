@@ -85,6 +85,7 @@ export const IPC_CHANNELS = {
     'remove-audio-cache': { level: 'first-party', why: '删音频缓存文件（firstParty）' },
     'remove-cover-cache': { level: 'first-party', why: '删封面缓存文件（firstParty）' },
     'remove-local-cover-asset': { level: 'first-party', why: '删本地歌曲封面（firstParty）' },
+    'remove-local-cover-assets': { level: 'first-party', why: '批量删本地歌曲封面（firstParty）' },
     'report-device-pixel-ratio': { level: 'first-party', why: '现状：有来源校验' },
     'reset-cache-directory': { level: 'first-party', why: '改缓存目录（firstParty）' },
     'run-login-self-check': { level: 'first-party', why: '登录自检只给第一方窗口，别处回 null（loginBackendIpc.cjs 的 guarded，宿主注入 isTrustedSender；#654）' },

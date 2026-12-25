@@ -3,8 +3,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Menu as MenuIcon, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useReducedMotionFor } from '../../../../hooks/useReducedMotionFor';
-import { isAndroidApp, registerAndroidBackHandler } from '../../../../utils/androidRuntime';
-import { tabTarget } from '../../../shared/sheetKeys';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { useDialogA11y } from '../../../shared/useDialogA11y';
 import { kitTransition } from '../kit/motion';
 import SettingsSearchField from './SettingsSearchField';
 import SettingsSideList from './SettingsSideList';
@@ -33,8 +33,6 @@ type SettingsCompactNavProps = {
 };
 
 const DRAWER_ID = 'settings-nav-drawer';
-/** What Tab stops at inside the drawer. */
-const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
 export const SettingsCompactNav: React.FC<SettingsCompactNavProps> = ({
     groups,
@@ -69,45 +67,14 @@ export const SettingsCompactNav: React.FC<SettingsCompactNavProps> = ({
         menuRef.current?.focus({ preventScroll: true });
     };
 
-    // 抽屉开着时 Escape 只收起抽屉。挂在 window 的捕获阶段：弹窗自己的 Escape 在冒泡阶段，
-    // 而焦点不一定在抽屉里（点了抽屉里的空白处焦点就落到 body），挂在抽屉元素上会漏掉。
-    useEffect(() => {
-        if (!isOpen) return;
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape' || event.isComposing) return;
-            event.preventDefault();
-            event.stopPropagation();
-            setIsOpen(false);
-            menuRef.current?.focus({ preventScroll: true });
-        };
-        window.addEventListener('keydown', handleKeyDown, true);
-        return () => window.removeEventListener('keydown', handleKeyDown, true);
-    }, [isOpen]);
-
-    // Android hardware/gesture Back closes the category drawer before propagating to SettingsModal.
-    useEffect(() => {
-        if (!isAndroid || !isOpen) return undefined;
-        return registerAndroidBackHandler(() => {
-            setIsOpen(false);
-            menuRef.current?.focus({ preventScroll: true });
-            return true;
-        });
-    }, [isAndroid, isOpen]);
-
-    // Tab 只在这个抽屉里转：鼠标点不到遮罩后面的顶栏和内容，键盘也不该跑出去。
-    const handleDrawerKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-        if (event.key !== 'Tab' || !drawerRef.current) {
-            return;
-        }
-        const focusables = [...drawerRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-        const current = focusables.indexOf(document.activeElement as HTMLElement);
-        const target = tabTarget(focusables.length, current, event.shiftKey);
-        if (target === null) {
-            return;
-        }
-        event.preventDefault();
-        focusables[target]?.focus();
-    };
+    // 抽屉开着时通过 useDialogA11y 进顶层栈：Escape、Tab 与 Android 返回键都只作用于抽屉本身。
+    useDialogA11y({
+        isOpen,
+        panelRef: drawerRef,
+        onClose: close,
+        autoFocus: false,
+        restoreFocus: false,
+    });
 
     return (
         <>
@@ -169,12 +136,13 @@ export const SettingsCompactNav: React.FC<SettingsCompactNavProps> = ({
                             role="dialog"
                             aria-modal="true"
                             aria-label={navLabel}
-                            onKeyDown={handleDrawerKeyDown}
+                            tabIndex={-1}
                             data-testid="settings-nav-drawer"
                             initial={{ x: '-100%' }}
                             animate={{ x: 0 }}
                             exit={{ x: '-100%' }}
                             transition={kitTransition('unfold', calm)}
+                            style={{ outline: 'none' }}
                             className={`absolute inset-y-0 left-0 flex flex-col shadow-[0_18px_48px_rgba(0,0,0,0.35)] ${isAndroid ? 'w-[276px] max-w-[84vw]' : 'w-[248px] max-w-[82%]'}`}
                         >
                             <SettingsSideList

@@ -13,9 +13,12 @@ const NAV = 'src/components/modal/settings/navigation/SettingsCompactNav.tsx';
 const SIDE_LIST = 'src/components/modal/settings/navigation/SettingsSideList.tsx';
 
 describe('settings navigation in the compact window', () => {
-    it('keeps the wide side list on wide screens and swaps in the menu bar below 768px', () => {
+    it('keeps the wide side list on wide screens and swaps in the menu bar below 768px (or <500px height on Android)', () => {
         const modal = read('src/components/modal/SettingsModal.tsx');
-        expect(modal).toContain("useMediaQuery('(min-width: 768px)')");
+        expect(modal).toContain("'(min-width: 768px)'");
+        expect(modal).toContain("'(min-width: 768px) and (min-height: 500px)'");
+        expect(modal).toContain('grid-cols-[264px_minmax(0,1fr)]');
+        expect(modal).toContain('md:grid-cols-[212px_minmax(0,1fr)]');
         // 两个分支都钉住：宽屏是侧栏本身，紧凑档换成顶栏 + 抽屉。
         expect(modal).toMatch(/isWideSettingsLayout \? \(\s*<SettingsSideList/);
         expect(modal).toMatch(/\) : \(\s*<SettingsCompactNav/);
@@ -23,7 +26,7 @@ describe('settings navigation in the compact window', () => {
 
     it('puts the menu button to the left of the search field, and the close button to its right', () => {
         const nav = read(NAV);
-        const menuAt = nav.indexOf('<MenuIcon size={16} />');
+        const menuAt = nav.indexOf('data-testid="settings-nav-toggle"');
         const searchAt = nav.indexOf('<SettingsSearchField');
         const closeAt = nav.indexOf('data-testid="settings-close"');
         expect(menuAt).toBeGreaterThan(-1);

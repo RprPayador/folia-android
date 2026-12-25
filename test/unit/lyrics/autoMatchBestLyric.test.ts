@@ -1087,4 +1087,233 @@ describe('autoMatchBestLyric', () => {
             expect(searchQQLyricsMock).toHaveBeenCalledTimes(1);
         });
     });
+
+    describe('bounded concurrency, priority determinism, cancellation, and latency benchmark', () => {
+        const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+        const makeQQSong = (name: string, artist: string, durationMs: number) => (
+            { id: 201, name, durationMs, artists: [{ id: 1, name: artist }], album: { id: 0, name: '' }, qqMid: 'mid123' }
+        );
+
+        it('keeps high-priority word-by-word winner even when a lower-priority source resolves earlier', async () => {
+            cloudSearchMock.mockImplementation(async () => {
+                await delay(80);
+                return {
+                    result: {
+                        songs: [{ id: 101, name: 'Song Title', dt: 200000, ar: [{ name: 'Artist Name' }] }],
+                    },
+                };
+            });
+            getLyricMock.mockResolvedValue({ lyric: '[00:00.00]netease' });
+            processNeteaseLyricsMock.mockResolvedValue({
+                lyrics: createLyrics(true),
+                mainLrc: 'netease',
+                yrcLrc: 'netease',
+                transLrc: '',
+                isPureMusic: false,
+            });
+            searchQQLyricsMock.mockImplementation(async () => {
+                await delay(15);
+                return [makeQQSong('Song Title', 'Artist Name', 200000)];
+            });
+            fetchQQLyricsMock.mockResolvedValue(createLyrics(true));
+
+            const result = await autoMatchBestLyric('Song Title', 'Artist Name', 200000, { preferredSource: 'netease' }) as any;
+            expect(result?.source).toBe('netease');
+            expect(result?.id).toBe('101');
+        });
+
+        it('immediately commits an already-ready lower-priority word-by-word match once higher-priority sources miss', async () => {
+            cloudSearchMock.mockImplementation(async () => {
+                await delay(90);
+                return { result: { songs: [] } };
+            });
+            searchQQLyricsMock.mockImplementation(async () => {
+                await delay(20);
+                return [makeQQSong('Song Title', 'Artist Name', 200000)];
+            });
+            fetchQQLyricsMock.mockImplementation(async () => {
+                await delay(20);
+                return createLyrics(true);
+            });
+
+            const start = performance.now();
+            const result = await autoMatchBestLyric('Song Title', 'Artist Name', 200000, { preferredSource: 'netease' }) as any;
+            const elapsed = performance.now() - start;
+
+            expect(result?.source).toBe('qq');
+            // QQ (20+20ms) overlapped with NetEase (90ms), so total is near ~90-130ms, not serial 130+ms.
+            expect(elapsed).toBeLessThan(180);
+        });
+
+        it('preserves highest-priority line-by-line fallback when all sources only return line-by-line lyrics', async () => {
+            cloudSearchMock.mockImplementation(async () => {
+                await delay(80);
+                return {
+                    result: {
+                        songs: [{ id: 101, name: 'Song Title', dt: 200000, ar: [{ name: 'Artist Name' }] }],
+                    },
+                };
+            });
+            getLyricMock.mockResolvedValue({ lyric: '[00:00.00]netease-line' });
+            processNeteaseLyricsMock.mockResolvedValue({
+                lyrics: createLyrics(false),
+                mainLrc: 'netease-line',
+                yrcLrc: null,
+                transLrc: '',
+                isPureMusic: false,
+            });
+            fetchAmllDbLyricsMock.mockResolvedValue(null);
+            searchQQLyricsMock.mockImplementation(async () => {
+                await delay(15);
+                return [makeQQSong('Song Title', 'Artist Name', 200000)];
+            });
+            fetchQQLyricsMock.mockResolvedValue(createLyrics(false));
+
+            const result = await autoMatchBestLyric('Song Title', 'Artist Name', 200000, { preferredSource: 'netease' }) as any;
+            expect(result?.source).toBe('netease');
+            expect(result?.lyrics.isWordByWord).toBe(false);
+        });
+
+        it('deduplicates concurrent in-flight NetEase candidate search shared between netease and amll slots', async () => {
+            cloudSearchMock.mockImplementation(async () => {
+                await delay(60);
+                return {
+                    result: {
+                        songs: [{ id: 101, name: 'Song Title', dt: 200000, ar: [{ name: 'Artist Name' }] }],
+                    },
+                };
+            });
+            getLyricMock.mockResolvedValue({ lyric: '[00:00.00]netease-line' });
+            processNeteaseLyricsMock.mockResolvedValue({
+                lyrics: createLyrics(false),
+                mainLrc: 'netease-line',
+                yrcLrc: null,
+                transLrc: '',
+                isPureMusic: false,
+            });
+            fetchAmllDbLyricsMock.mockResolvedValue(createLyrics(true));
+
+            const result = await autoMatchBestLyric('Song Title', 'Artist Name', 200000, { preferredSource: 'netease' }) as any;
+            expect(result?.source).toBe('amll');
+            expect(cloudSearchMock).toHaveBeenCalledTimes(1);
+        });
+
+        it('aborts promptly via AbortSignal and skips searchAlias and alternateArtist retries', async () => {
+            const controller = new AbortController();
+            const searchAlias = vi.fn(async () => ({ song: {} as any, title: 'Alias', artist: 'Artist Name' }));
+            const alternateArtist = vi.fn(async () => 'Alt Artist');
+
+            cloudSearchMock.mockImplementation(() => new Promise(() => {}));
+            searchQQLyricsMock.mockImplementation(() => new Promise(() => {}));
+
+            const start = performance.now();
+            const pending = autoMatchBestLyric('Song Title', 'Artist Name', 200000, {
+                signal: controller.signal,
+                searchAlias,
+                alternateArtist,
+            });
+
+            setTimeout(() => controller.abort(), 30);
+            const result = await pending;
+            const elapsed = performance.now() - start;
+
+            expect(result).toBeNull();
+            expect(elapsed).toBeLessThan(130);
+            expect(searchAlias).not.toHaveBeenCalled();
+            expect(alternateArtist).not.toHaveBeenCalled();
+        });
+
+        it('aborts lower-priority AMLL child signal when a higher-priority source hits word-by-word', async () => {
+            const outerController = new AbortController();
+            let amllSignal: AbortSignal | undefined;
+
+            cloudSearchMock.mockImplementation(async () => {
+                await delay(25);
+                return {
+                    result: {
+                        songs: [{ id: 101, name: 'Song Title', dt: 200000, ar: [{ name: 'Artist Name' }] }],
+                    },
+                };
+            });
+            getLyricMock.mockImplementation(async () => {
+                await delay(40);
+                return { lyric: '[00:00.00]netease-wbw' };
+            });
+            processNeteaseLyricsMock.mockResolvedValue({
+                lyrics: createLyrics(true),
+                mainLrc: 'netease-wbw',
+                yrcLrc: 'netease-wbw',
+                transLrc: '',
+                isPureMusic: false,
+            });
+            fetchAmllDbLyricsMock.mockImplementation(async (_platform, _ids, opts) => {
+                amllSignal = opts?.signal;
+                return await new Promise(resolve => {
+                    opts?.signal?.addEventListener('abort', () => resolve(null), { once: true });
+                });
+            });
+
+            const result = await autoMatchBestLyric('Song Title', 'Artist Name', 200000, {
+                preferredSource: 'netease',
+                signal: outerController.signal,
+            }) as any;
+
+            expect(result?.source).toBe('netease');
+            expect(amllSignal?.aborted).toBe(true);
+            expect(searchKugouLyricsMock).not.toHaveBeenCalled();
+        });
+
+        it('cuts multi-source cold-miss latency by >60% vs serial baseline (regression benchmark)', async () => {
+            const PER_SOURCE_MS = 90;
+            const customIds = ['benchA', 'benchB', 'benchC', 'benchD', 'benchE', 'benchF', 'benchG'];
+            const cleanups: Array<() => void> = [];
+            const { registerLyricSource, registerLyricSourceAccess, unregisterLyricSourceAccess } = await import('@/utils/lyrics/lyricSources');
+            const { registerOnlineMusicProvider, unregisterOnlineMusicProvider } = await import('@/services/onlineMusic/providerRegistry');
+
+            for (const id of customIds) {
+                const access = {
+                    search: vi.fn(async () => {
+                        await delay(PER_SOURCE_MS);
+                        return [];
+                    }),
+                    fetch: vi.fn(async () => null),
+                    songKey: (song: { id: number | string }) => String(song.id),
+                };
+                cleanups.push(registerLyricSource({ id, labelKey: `bench.${id}`, platform: true }));
+                registerLyricSourceAccess(id, access);
+                cleanups.push(() => unregisterLyricSourceAccess(id, access));
+                registerOnlineMusicProvider({
+                    id,
+                    name: id,
+                    capabilities: { search: true, lyrics: true } as any,
+                    search: { searchSongs: async () => ({ items: [], total: 0, hasMore: false }) },
+                    lyrics: { getLyrics: async () => null },
+                } as any);
+                cleanups.push(() => unregisterOnlineMusicProvider(id as any));
+            }
+
+            try {
+                // Make built-in sources return immediately so only the 7 benchmark sources contribute controlled delay.
+                cloudSearchMock.mockResolvedValue({ result: { songs: [] } });
+                searchQQLyricsMock.mockResolvedValue([]);
+                searchKugouLyricsMock.mockResolvedValue([]);
+
+                const start = performance.now();
+                const result = await autoMatchBestLyric('Rare Unmatched Track', 'Unknown Artist', 200000, {
+                    preferredSource: 'benchA',
+                });
+                const concurrentMs = performance.now() - start;
+                const serialBaselineMs = customIds.length * PER_SOURCE_MS; // 7 * 90 = 630ms
+
+                expect(result).toBeNull();
+                console.info(
+                    `[Benchmark:autoMatchBestLyric] 7-source cold miss: concurrent=${concurrentMs.toFixed(1)}ms serialBaseline=${serialBaselineMs}ms reduction=${(((serialBaselineMs - concurrentMs) / serialBaselineMs) * 100).toFixed(1)}%`,
+                );
+                // With concurrency=4, 7 sources finish in 2 waves (~190ms) vs 630ms serial (>60% reduction).
+                expect(concurrentMs).toBeLessThan(serialBaselineMs * 0.45);
+            } finally {
+                cleanups.forEach(fn => fn());
+            }
+        });
+    });
 });

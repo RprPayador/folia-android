@@ -16,7 +16,7 @@ import SearchResultsList from './SearchResultsList';
 import SearchComposition from './SearchComposition';
 import SearchTabs, { useSearchSourceLabel } from './SearchTabs';
 import { useCollectionNavigationStore } from '../../../stores/useCollectionNavigationStore';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidApp, supportsScratchpad } from '../../../utils/androidRuntime';
 import { useAndroidUiStore } from '../../android/androidUiStore';
 import { useSearchSources } from './searchSources';
 import { collectToScratchpad } from '../../../stores/useScratchpadStore';
@@ -130,7 +130,9 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
     const useClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
     const hasCollection = shouldSearchYieldToCollection(hasCollectionInStack, isAndroidApp(), useClassicGrid);
     const getSourceLabel = useSearchSourceLabel();
+    const scratchpadSupported = supportsScratchpad();
     const collectTrack = useCallback((track: UnifiedSong) => {
+        if (!supportsScratchpad()) return;
         collectToScratchpad([track], submittedQuery.trim() ? { label: t('scratchpad.originSearch', { query: submittedQuery.trim() }) } : undefined);
     }, [submittedQuery, t]);
     const saveTrackToPlaylist = useCallback((track: UnifiedSong) => {
@@ -308,7 +310,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                                         onScrollTopChange={setSearchScrollTop}
                                         onPlayTrack={onPlayTrack}
                                         onAddTrackToQueue={onAddTrackToQueue}
-                                        onCollectTrack={collectTrack}
+                                        onCollectTrack={scratchpadSupported ? collectTrack : undefined}
                                         canSaveTrackToPlaylist={canOpenPlaylistPickerFor}
                                         onSaveTrackToPlaylist={saveTrackToPlaylist}
                                         onOpenArtist={onOpenArtist}

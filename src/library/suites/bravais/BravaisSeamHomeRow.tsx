@@ -131,8 +131,8 @@ const BravaisSeamHomeRow: React.FC<{
     );
 
     return (
-        <div ref={rowRef} className={`bravais-seam-home-row${compact ? ' is-compact' : ''}${short ? ' has-short-tabs' : ''}`} data-bravais-home-seam
-            data-bravais-home-fit={fit.level} data-bravais-home-shortcuts={hasRowJumps ? (shortcutsInRow ? 'column' : 'menu') : undefined}>
+        <div ref={rowRef} className={`bravais-seam-home-row${compact ? ' is-compact' : ''}${short ? ' has-short-tabs' : ''}${fit.overflowing ? ' is-wrapped' : ''}`} data-bravais-home-seam
+            data-bravais-home-fit={fit.level} data-bravais-home-wrapped={fit.overflowing ? 'true' : undefined} data-bravais-home-shortcuts={hasRowJumps ? (shortcutsInRow ? 'column' : 'menu') : undefined}>
             <button type="button" className="bravais-seam-icon" data-bravais-seam-action="hide" onClick={() => setLevel('hidden')}
                 aria-label={t('libraryBravais.seamFold')} title={t('libraryBravais.seamFold')}>
                 <FoldHorizontal aria-hidden />

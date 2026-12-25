@@ -67,7 +67,7 @@ import { playbackFade } from '../../../../services/playbackFade';
 import { getProviderSongMetadata } from '../../../../services/onlineMusic/songMetadata';
 import { setStatusMessage as setStatusMsg, beginStatusLoading, completeStatusLoading, failStatusLoading, cancelStatusLoading, reviseStatusLoading, withStatusLoadingResult } from '../../../../stores/useStatusMessageStore';
 import { setAudioSrc, setCachedCoverUrl, setCurrentLineIndex, setCurrentSong, setDuration, setIsFmMode, setPlayQueue, setPlayerState, startLoadingToPlay, usePlaybackStore } from '../../../../stores/usePlaybackStore';
-import { askedSongKeyRef, askForSong, keepSongsOfProvidersStanding, playsDroppedSoFar, providerDropsSoFar, providerPlaysDroppedSoFar, showSong, startOfAskedSong, startPlay, withdrawAsk } from '../currentSong';
+import { askedSongKeyRef, askForSong, keepSongsOfProvidersStanding, playsDroppedSoFar, providerDropsSoFar, providerPlaysDroppedSoFar, showSong, startOfAskedSong, startPlay, subscribeAskedSongChange, withdrawAsk } from '../currentSong';
 import { personalFmEndingsSoFar } from '../personalFmEndings';
 import { loadOnlineSongAudio } from '../source/songAudioSource';
 import { onlineFailureToast } from '../source/onlineFailureToast';
@@ -1138,10 +1138,19 @@ export function usePlaybackQueueController({
             }
         };
 
+        const lyricAbortController = new AbortController();
+        const syncLyricAbort = () => {
+            if (askedSongKeyRef.current !== songKey || startOfAskedSong() !== askedStart) {
+                lyricAbortController.abort();
+            }
+        };
+        const unsubscribeAskedSong = subscribeAskedSongChange(syncLyricAbort);
+        syncLyricAbort();
         try {
             await loadOnlineSongLyrics(song, prefetched, userId, {
                 initialOnlineLyricsState: onlineLyricsState,
                 isCurrent: () => askedSongKeyRef.current === songKey,
+                signal: lyricAbortController.signal,
                 onLyrics: resolvedLyrics => setLyrics(resolvedLyrics),
                 onPureMusicChange: isPureMusic => {
                     setCurrentSong(prev => {
@@ -1180,6 +1189,8 @@ export function usePlaybackQueueController({
             setLyrics(null);
             setIsLyricsLoading(false);
             if (askedSongKeyRef.current === songKey) supplyLyricsAfterEmptyLoad();
+        } finally {
+            unsubscribeAskedSong();
         }
 
         try {

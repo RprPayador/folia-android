@@ -8,6 +8,7 @@ import type { GridViewCollectionDescriptor } from '../../../../components/app/ho
 import { openFoliaPlaylistDialog } from '../../../../components/folia-playlists/foliaPlaylistDialogStore';
 import { useDebouncedFocusSync } from '../../../../hooks/useDebouncedFocusSync';
 import { useScratchpadStore } from '../../../../stores/useScratchpadStore';
+import { supportsScratchpad } from '../../../../utils/androidRuntime';
 import type { LibraryHomeActionsController, LibraryHomeListState } from '../../../core/home/homeModel.contract';
 import type { LibraryDeclaredActions } from '../../../core/suite/suite.contract';
 import { resolveFoliaHomeActions, type FoliaHomeActionId } from '../../../core/home/foliaHomeModel';
@@ -85,7 +86,7 @@ export const FoliaGrid3DView: React.FC<FoliaGrid3DViewProps> = ({
         if (id === 'folia-new-playlist') openFoliaPlaylistDialog('create');
         else if (id === 'folia-reorder-playlists') openFoliaPlaylistDialog('reorder');
         else if (id === 'folia-import-playlist') playlistFileInputRef.current?.click();
-        else if (id === 'folia-open-scratchpad') useScratchpadStore.getState().setOpen(true);
+        else if (id === 'folia-open-scratchpad' && supportsScratchpad()) useScratchpadStore.getState().setOpen(true);
     };
     // 标签页签只留「打开速记簿」（新建、排序、导入是歌单的事）。
     const foliaActions = resolveFoliaHomeActions({ reorderableCount: folia.reorderableCount, importingPlaylist: actionState.importingPlaylist })

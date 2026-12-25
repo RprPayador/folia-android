@@ -9,7 +9,9 @@ import { selectDisplayLyrics, usePlaybackStore } from '../../../../stores/usePla
 import {
     audioBands,
     audioPower,
+    beatImpact,
     currentTime,
+    downbeatImpact,
     handoffLyricCurrentTime,
     handoffProgress,
     hasAudioAnalysisDemand,
@@ -160,34 +162,43 @@ export function usePlaybackVisualizerBridge({
     // renders from that same change, and a frame late it would draw the incoming track's lyrics from
     // the outgoing track's clock and line (or the last blend's finished hand-off at the next one's start).
     useEffect(() => usePlaybackStore.subscribe((state, previous) => {
-        if (state.transitionDisplay === previous.transitionDisplay) return;
-        if (previous.transitionDisplay === null) {
-            handoffProgress.set(0);
-            handoffLineIndexRef.current = -1;
-            setHandoffLineIndex(-1);
-            return;
+        if (state.transitionDisplay !== previous.transitionDisplay) {
+            if (previous.transitionDisplay === null) {
+                handoffProgress.set(0);
+                handoffLineIndexRef.current = -1;
+                setHandoffLineIndex(-1);
+            } else if (state.transitionDisplay === null) {
+                // Handed over: the picture is now the incoming track, and its clock runs on from its own deck.
+                // Only the session knows which way the blend went. A cancel keeps the outgoing deck's clock, and
+                // a skip mid-blend loads some other track onto the deck that was incoming, so both are left to
+                // the ordinary song change. Read from the deck here rather than from the frame loop's last
+                // hand-off: that loop does not run while the window is hidden.
+                // The hand-off itself is left where it stood: what plays along it (the background change, the
+                // Monet cover) lets go of it at a settle or a cancel and plays the rest from there on the clock,
+                // and a set here would snap it to the end first.
+                const incoming = audioRef.current;
+                if (state.transitionEnd === 'handedOver' && incoming) {
+                    const clock = readIncomingLyricClock(
+                        incoming.currentTime + lyricClipStartSec(incoming),
+                        incomingOffsetMsRef.current,
+                        state.lyrics?.lines,
+                    );
+                    displayOffsetMsRef.current = incomingOffsetMsRef.current;
+                    currentTime.set(incoming.currentTime);
+                    lyricCurrentTime.set(clock.lyricTimeSec);
+                    currentLineIndexRef.current = clock.lineIndex;
+                    setCurrentLineIndex(clock.lineIndex);
+                }
+            }
         }
-        if (state.transitionDisplay !== null) return;
-        // Handed over: the picture is now the incoming track, and its clock runs on from its own deck.
-        // Only the session knows which way the blend went. A cancel keeps the outgoing deck's clock, and
-        // a skip mid-blend loads some other track onto the deck that was incoming, so both are left to
-        // the ordinary song change. Read from the deck here rather than from the frame loop's last
-        // hand-off: that loop does not run while the window is hidden.
-        // The hand-off itself is left where it stood: what plays along it (the background change, the
-        // Monet cover) lets go of it at a settle or a cancel and plays the rest from there on the clock,
-        // and a set here would snap it to the end first.
-        const incoming = audioRef.current;
-        if (state.transitionEnd !== 'handedOver' || !incoming) return;
-        const clock = readIncomingLyricClock(
-            incoming.currentTime + lyricClipStartSec(incoming),
-            incomingOffsetMsRef.current,
-            state.lyrics?.lines,
-        );
-        displayOffsetMsRef.current = incomingOffsetMsRef.current;
-        currentTime.set(incoming.currentTime);
-        lyricCurrentTime.set(clock.lyricTimeSec);
-        currentLineIndexRef.current = clock.lineIndex;
-        setCurrentLineIndex(clock.lineIndex);
+        if (
+            state.playerState !== previous.playerState
+            || state.playbackRoute !== previous.playbackRoute
+            || state.activePlaybackContext !== previous.activePlaybackContext
+            || state.transitionDisplay !== previous.transitionDisplay
+        ) {
+            wakeLoopRef.current?.();
+        }
     }), [audioRef, lyricClipStartSec]);
 
     // The frame loop moves the read-head only while the deck plays. A deck that loads or seeks while
@@ -217,6 +228,7 @@ export function usePlaybackVisualizerBridge({
                 displayOffsetMsRef.current,
                 displayedLyrics?.lines,
             );
+            currentTime.set(element.currentTime);
             lyricCurrentTime.set(clock.lyricTimeSec);
             if (displayedLyrics && clock.lineIndex !== currentLineIndexRef.current) {
                 currentLineIndexRef.current = clock.lineIndex;
@@ -263,22 +275,81 @@ export function usePlaybackVisualizerBridge({
         stageLyricsSession,
     };
 
-    const updateLoop = useCallback(() => {
+    const idleSettledRef = useRef(false);
+    const wakeLoopRef = useRef<(() => void) | null>(null);
+
+    const shouldRunFrameLoop = useCallback((): boolean => {
+        const store = usePlaybackStore.getState();
         const {
-            activePlaybackContext: currentPlaybackContext,
-            duration: currentDuration,
-            effectiveLoopMode: currentLoopMode,
-            incomingLyrics: currentIncomingLyrics,
-            isExternalActive: currentExternalActive,
-            isExternalRouteActive: currentExternalRouteActive,
-            isHifiActive: currentHifiActive,
             isNowPlayingStageActive: currentNowPlayingStageActive,
             isPlayerCapStageActive: currentPlayerCapStageActive,
-            lyrics: currentLyrics,
-            playerState: currentPlayerState,
             stageActiveEntryKind: currentStageActiveEntryKind,
             stageLyricsSession: currentStageLyricsSession,
         } = loopStateRef.current;
+
+        const currentHifiActive = store.playbackRoute === 'hifi';
+        const currentExternalRouteActive = store.playbackRoute === 'external';
+        const currentExternalActive = currentExternalRouteActive && isExternalPlaybackSounding();
+        const displayElement = getDisplayElement?.() ?? null;
+        const audioElement = displayElement ?? audioRef.current;
+        const isActuallyPlaying = !currentHifiActive
+            && !currentExternalActive
+            && Boolean(audioElement && !audioElement.paused && !audioElement.ended);
+        const hasActiveTransition = isTransitionAudible()
+            || Boolean(displayElement)
+            || store.transitionDisplay !== null;
+        const isStageClockActive = currentNowPlayingStageActive
+            || currentPlayerCapStageActive
+            || (store.activePlaybackContext === 'stage' && currentStageActiveEntryKind === 'lyrics' && Boolean(currentStageLyricsSession));
+
+        return isActuallyPlaying
+            || store.playerState === PlayerState.PLAYING
+            || hasActiveTransition
+            || currentHifiActive
+            || currentExternalActive
+            || isStageClockActive;
+    }, [audioRef, getDisplayElement, isTransitionAudible]);
+
+    // Writes a single stable resting frame when entering idle so downstream springs settle cleanly and stop recalculating.
+    const settleIdleSignals = useCallback(() => {
+        if (idleSettledRef.current) return;
+        idleSettledRef.current = true;
+
+        audioPower.set(0);
+        audioBands.bass.set(0);
+        audioBands.lowMid.set(0);
+        audioBands.mid.set(0);
+        audioBands.vocal.set(0);
+        audioBands.treble.set(0);
+        if (audioBands.spectrum && audioBands.spectrum.get().length !== 0) {
+            audioBands.spectrum.set(EMPTY_SPECTRUM);
+        }
+        if (beatFxWantedRef.current && !isBackgroundLyricHeld()) {
+            tickBeatFx(null, analyserRef.current?.context);
+            if (beatImpact.get() !== 0) beatImpact.set(0);
+            if (downbeatImpact.get() !== 0) downbeatImpact.set(0);
+        }
+    }, [analyserRef]);
+
+    const updateLoop = useCallback(() => {
+        const store = usePlaybackStore.getState();
+        const {
+            duration: currentDuration,
+            effectiveLoopMode: currentLoopMode,
+            incomingLyrics: currentIncomingLyrics,
+            isNowPlayingStageActive: currentNowPlayingStageActive,
+            isPlayerCapStageActive: currentPlayerCapStageActive,
+            lyrics: currentLyrics,
+            stageActiveEntryKind: currentStageActiveEntryKind,
+            stageLyricsSession: currentStageLyricsSession,
+        } = loopStateRef.current;
+        const currentPlaybackContext = store.activePlaybackContext;
+        const currentPlayerState = store.playerState;
+        const currentHifiActive = store.playbackRoute === 'hifi';
+        const currentExternalRouteActive = store.playbackRoute === 'external';
+        const currentExternalActive = currentExternalRouteActive && isExternalPlaybackSounding();
+
+        idleSettledRef.current = false;
 
         // 后台节流 holds the lyric animation while the window is minimised or hidden: the clocks below
         // keep running, while the lyric read-head, the line and the audio bands stay where they are
@@ -489,30 +560,84 @@ export function usePlaybackVisualizerBridge({
         syncStageLyricsClock,
     ]);
 
-    // Every frame normally; while 后台节流 holds the lyrics, a slow timer that keeps only the clocks. The
-    // moment the hold lets go, one pass runs at once, so the lyrics have caught up before anything reads them.
+    // Event-driven frame loop: runs on demand while audio, transitions, external/HiFi routes, or Stage clocks are active.
+    // When idle (paused or occluded with no active clock), writes one resting frame and stops scheduling rAF/timers.
     useEffect(() => {
         let heldTimer: number | undefined;
-        const tick = () => {
-            updateLoop();
-            schedule();
-        };
-        const schedule = () => {
-            if (isBackgroundLyricHeld()) {
-                heldTimer = window.setTimeout(tick, HELD_TICK_MS);
-            } else {
-                animationFrameRef.current = requestAnimationFrame(tick);
-            }
-        };
+        let isScheduled = false;
+
         const cancel = () => {
             if (animationFrameRef.current) {
                 cancelAnimationFrame(animationFrameRef.current);
                 animationFrameRef.current = 0;
             }
-            window.clearTimeout(heldTimer);
+            if (heldTimer !== undefined) {
+                window.clearTimeout(heldTimer);
+                heldTimer = undefined;
+            }
+            isScheduled = false;
         };
 
-        schedule();
+        const schedule = () => {
+            if (isScheduled) return;
+            isScheduled = true;
+            if (isBackgroundLyricHeld()) {
+                heldTimer = window.setTimeout(() => {
+                    heldTimer = undefined;
+                    isScheduled = false;
+                    tick();
+                }, HELD_TICK_MS);
+            } else {
+                animationFrameRef.current = requestAnimationFrame(() => {
+                    animationFrameRef.current = 0;
+                    isScheduled = false;
+                    tick();
+                });
+            }
+        };
+
+        const tick = () => {
+            if (!shouldRunFrameLoop()) {
+                cancel();
+                settleIdleSignals();
+                return;
+            }
+            updateLoop();
+            if (shouldRunFrameLoop()) {
+                schedule();
+            } else {
+                cancel();
+                settleIdleSignals();
+            }
+        };
+
+        const syncLoopActivity = () => {
+            if (shouldRunFrameLoop()) {
+                if (!isScheduled) {
+                    tick();
+                }
+            } else {
+                cancel();
+                settleIdleSignals();
+            }
+        };
+
+        wakeLoopRef.current = syncLoopActivity;
+        syncLoopActivity();
+
+        const onMediaPlay = (event: Event) => {
+            const active = audioRef.current;
+            const display = getDisplayElement?.() ?? null;
+            if ((active && event.target === active) || (display && event.target === display)) {
+                syncLoopActivity();
+            }
+        };
+
+        if (typeof document !== 'undefined') {
+            document.addEventListener('play', onMediaPlay, true);
+            document.addEventListener('playing', onMediaPlay, true);
+        }
+
         const unsubscribeHold = useBackgroundLyricHoldStore.subscribe((state, previous) => {
             if (state.held === previous.held) return;
             // A song change while held set the line in the store (-1) behind this loop's back; compare
@@ -521,10 +646,20 @@ export function usePlaybackVisualizerBridge({
             cancel();
             tick();
         });
+
         return () => {
+            wakeLoopRef.current = null;
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('play', onMediaPlay, true);
+                document.removeEventListener('playing', onMediaPlay, true);
+            }
             unsubscribeHold();
             cancel();
             setHeldLyricTime(null);
         };
-    }, [animationFrameRef, updateLoop]);
+    }, [animationFrameRef, audioRef, getDisplayElement, settleIdleSignals, shouldRunFrameLoop, updateLoop]);
+
+    useEffect(() => {
+        wakeLoopRef.current?.();
+    }, [isNowPlayingStageActive, isPlayerCapStageActive, stageActiveEntryKind, stageLyricsSession]);
 }

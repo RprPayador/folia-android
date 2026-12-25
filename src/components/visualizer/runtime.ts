@@ -36,7 +36,12 @@ interface VisualizerRuntimeState {
     recentCompletedLine: Line | null;
     upcomingLine: Line | null;
     nextLines: Line[];
+    introPreviewLines: Line[];
+    introCountdownSeconds: number | null;
 }
+
+/** Returns true when a lyric string contains at least one readable letter or digit (including CJK). */
+export const hasReadableLyricText = (text?: string | null): boolean => Boolean(text && /[\p{L}\p{N}]/u.test(text));
 
 // This only matters when there is no active line.
 // It is mainly here so subtitle overlays can keep showing the last translation during small gaps.
@@ -91,6 +96,41 @@ export const getUpcomingLines = (
     }
 
     return lines.slice(currentLineIndex + 1, currentLineIndex + 1 + count);
+};
+
+// Before the first vocal line (intro or long interlude when currentLineIndex < 0), collect up to
+// `count` readable upcoming lines so the stage can present an opening lyric preview instead of empty space.
+export const getIntroPreviewLines = (
+    lines: Line[],
+    currentTime: number,
+    count = 3,
+): Line[] => {
+    if (lines.length === 0 || count <= 0) {
+        return [];
+    }
+
+    const preview: Line[] = [];
+    for (const line of lines) {
+        if (line.startTime > currentTime && hasReadableLyricText(line.fullText)) {
+            preview.push(line);
+            if (preview.length >= count) {
+                break;
+            }
+        }
+    }
+    return preview;
+};
+
+/** Seconds remaining until the first intro preview line begins, or null when none are queued. */
+export const getIntroCountdownSeconds = (
+    introPreviewLines: readonly Line[],
+    currentTime: number,
+): number | null => {
+    const first = introPreviewLines[0];
+    if (!first) {
+        return null;
+    }
+    return Math.max(0, first.startTime - currentTime);
 };
 
 // The lines after the one the bottom subtitle shows: the active line, or in a gap the line just sung
@@ -168,11 +208,23 @@ export const useVisualizerRuntime = ({
         [currentLineIndex, lines, recentCompletedLine]
     );
 
+    const introPreviewLines = useMemo(
+        () => (currentLineIndex < 0 && !activeLine ? getIntroPreviewLines(lines, currentTimeValue, 3) : []),
+        [activeLine, currentLineIndex, currentTimeValue, lines]
+    );
+
+    const introCountdownSeconds = useMemo(
+        () => getIntroCountdownSeconds(introPreviewLines, currentTimeValue),
+        [currentTimeValue, introPreviewLines]
+    );
+
     return {
         currentTimeValue,
         activeLine,
         recentCompletedLine,
         upcomingLine,
         nextLines,
+        introPreviewLines,
+        introCountdownSeconds,
     };
 };

@@ -35,6 +35,7 @@ const env = vi.hoisted(() => ({
     emptyLoadsSupplied: 0,
     lyricCallbacks: new Map<string, {
         isCurrent: () => boolean;
+        signal?: AbortSignal;
         onPureMusicChange: (isPureMusic: boolean) => void;
         onStateChange: (state: unknown) => void;
     }>(),
@@ -739,5 +740,24 @@ describe('playSong and the audio address (online)', () => {
         await queue.playSong(songA, [songA, songB]);
         expect(status()).toMatchObject({ type: 'error', text: 'failure.noAudio', countdown: { text: 'failure.skipCountdown' }, persistent: true });
         expect(watch.take().filter(line => !line.startsWith('wait audio source 1'))).toEqual([]);
+    });
+
+    it('aborts the previous song\'s loadOnlineSongLyrics AbortSignal immediately when switching tracks', async () => {
+        const { queue } = mount();
+        const lyricsGateA = deferred<void>();
+        env.lyricsGate.set('1', lyricsGateA.promise);
+
+        const firstPlay = queue.playSong(songA, [songA, songB]);
+        await vi.waitFor(() => expect(env.lyricCallbacks.has('1')).toBe(true));
+
+        const signalA = env.lyricCallbacks.get('1')?.signal;
+        expect(signalA).toBeDefined();
+        expect(signalA?.aborted).toBe(false);
+
+        await queue.playSong(songB, [songA, songB]);
+        expect(signalA?.aborted).toBe(true);
+
+        lyricsGateA.resolve();
+        await firstPlay;
     });
 });

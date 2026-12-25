@@ -16,6 +16,8 @@ const ALLOWED_MIME_TYPES = new Set([
 const OPFS_ROOT_DIRECTORY = 'folia-cache';
 const OPFS_LOCAL_COVER_DIRECTORY = 'local-cover-assets';
 const LOCAL_COVER_THUMBNAIL_SIZES = [512, 1024] as const;
+const LOCAL_COVER_REMOVE_CONCURRENCY = 6;
+const ELECTRON_BULK_REMOVE_CHUNK_SIZE = 200;
 
 export interface LocalCoverBinaryWriteResult {
   backend: LocalCoverAssetBackend;
@@ -151,6 +153,58 @@ export const writeLocalCoverBinary = async (
   return { backend: 'opfs', mimeType, size: value.size };
 };
 
+const isNotFoundError = (error: unknown): boolean => (
+  typeof error === 'object'
+  && error !== null
+  && 'name' in error
+  && (error as { name?: unknown }).name === 'NotFoundError'
+);
+
+const removeOpfsEntryIfPresent = async (
+  directory: FileSystemDirectoryHandle,
+  entryName: string,
+): Promise<void> => {
+  try {
+    await directory.removeEntry(entryName);
+  } catch (error) {
+    if (isNotFoundError(error)) return;
+    throw error;
+  }
+};
+
+const removeOpfsAssetEntries = async (
+  directory: FileSystemDirectoryHandle,
+  assetId: string,
+): Promise<void> => {
+  const names = getFileNames(assetId);
+  if (!names) return;
+  const results = await Promise.allSettled([
+    removeOpfsEntryIfPresent(directory, names.data),
+    removeOpfsEntryIfPresent(directory, names.metadata),
+    ...LOCAL_COVER_THUMBNAIL_SIZES.map(size => (
+      removeOpfsEntryIfPresent(directory, `${names.data}.${size}.webp`)
+    )),
+  ]);
+  const firstFailure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+  if (firstFailure) throw firstFailure.reason;
+};
+
+const runWithConcurrency = async <T>(
+  items: readonly T[],
+  concurrency: number,
+  task: (item: T) => Promise<void>,
+): Promise<void> => {
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      await task(items[index]);
+    }
+  };
+  const workerCount = Math.min(concurrency, items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+};
+
 export const removeLocalCoverBinary = async (assetId: string): Promise<void> => {
   if (!isValidLocalCoverAssetId(assetId)) return;
   if (hasElectronBridge()) {
@@ -167,6 +221,47 @@ export const removeLocalCoverBinary = async (assetId: string): Promise<void> => 
       directory.removeEntry(`${names.data}.${size}.webp`).catch(() => undefined)
     )),
   ]);
+};
+
+// Removes multiple cover binaries using chunked Electron IPC (with bounded fallback) or a single OPFS directory handle.
+export const removeLocalCoverBinaries = async (assetIds: Iterable<string>): Promise<void> => {
+  const uniqueIds = Array.from(new Set(Array.from(assetIds).filter(isValidLocalCoverAssetId)));
+  if (uniqueIds.length === 0) return;
+
+  if (hasElectronBridge()) {
+    const removeBatch = window.electron?.removeLocalCoverAssets;
+    if (typeof removeBatch === 'function') {
+      for (let index = 0; index < uniqueIds.length; index += ELECTRON_BULK_REMOVE_CHUNK_SIZE) {
+        const chunk = uniqueIds.slice(index, index + ELECTRON_BULK_REMOVE_CHUNK_SIZE);
+        try {
+          await removeBatch(chunk);
+        } catch (error) {
+          console.warn('[LocalCoverBinaryStore] Failed to remove local cover asset batch via Electron IPC', error);
+        }
+      }
+      return;
+    }
+    const removeSingle = window.electron?.removeLocalCoverAsset;
+    if (typeof removeSingle !== 'function') return;
+    await runWithConcurrency(uniqueIds, LOCAL_COVER_REMOVE_CONCURRENCY, async assetId => {
+      try {
+        await removeSingle(assetId);
+      } catch (error) {
+        console.warn(`[LocalCoverBinaryStore] Failed to remove ${assetId} via Electron IPC`, error);
+      }
+    });
+    return;
+  }
+
+  const directory = await getOpfsDirectory(false);
+  if (!directory) return;
+  await runWithConcurrency(uniqueIds, LOCAL_COVER_REMOVE_CONCURRENCY, async assetId => {
+    try {
+      await removeOpfsAssetEntries(directory, assetId);
+    } catch (error) {
+      console.warn(`[LocalCoverBinaryStore] Failed to remove ${assetId} from OPFS`, error);
+    }
+  });
 };
 
 export const clearLocalCoverBinaries = async (): Promise<void> => {

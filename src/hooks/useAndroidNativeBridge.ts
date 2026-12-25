@@ -141,6 +141,7 @@ export const useAndroidNativeBridge = ({
     const isQueueSheetOpen = useAndroidUiStore(state => state.isQueueSheetOpen);
     const isStylePickerOpen = useAndroidUiStore(state => state.isStylePickerOpen);
     const isQualityPickerOpen = useAndroidUiStore(state => state.isQualityPickerOpen);
+    const isCommandPaletteOpen = useAndroidUiStore(state => state.isCommandPaletteOpen);
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
     const isMobileStreamingMenuOpen = useAndroidUiStore(state => state.isMobileStreamingMenuOpen);
     const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
@@ -148,8 +149,8 @@ export const useAndroidNativeBridge = ({
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
     const isSearchOpen = useSearchNavigationStore(state => state.isSearchOpen);
-    const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCookieDialogOpen
-        || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen || isSearchOpen;
+    const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCommandPaletteOpen
+        || isCookieDialogOpen || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen || isSearchOpen;
     const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen, isSearchOpen });
     // The last state asked of the native shell, not the last state it reported: a report can be stale
     // (an event from before a request that is still in flight), and trusting one would drop the next

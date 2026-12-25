@@ -232,6 +232,57 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         expect(onClose).toHaveBeenCalledTimes(1);
     });
 
+    it('surfaces an explicit OAuth Client ID not configured notice instead of silently falling back to embedded WebView', async () => {
+        const onClose = vi.fn();
+        const onTriggerWebLogin = vi.fn()
+            .mockResolvedValueOnce({
+                sourceId: 'soundcloud',
+                status: 'failed' as const,
+                hasCookie: false,
+                updatedAt: null,
+                errorCode: 'not_configured',
+                browserPackage: null,
+            })
+            .mockResolvedValueOnce(undefined);
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: fakeAccount,
+                    isDaylight: false,
+                    onClose,
+                    onTriggerWebLogin,
+                }),
+            );
+        });
+
+        const primaryBtn = document.body.querySelector('[data-testid="android-dialog-weblogin-btn-soundcloud"]') as HTMLButtonElement | null;
+        await act(async () => {
+            primaryBtn?.click();
+            await Promise.resolve();
+        });
+
+        expect(onTriggerWebLogin).toHaveBeenNthCalledWith(1, 'soundcloud');
+        expect(onClose).not.toHaveBeenCalled();
+
+        const notConfiguredBanner = document.body.querySelector('[data-testid="android-dialog-oauth-not-configured"]');
+        expect(notConfiguredBanner).not.toBeNull();
+        expect(notConfiguredBanner?.textContent).toContain('FOLIA_SOUNDCLOUD_OAUTH_CLIENT_ID');
+        expect(document.body.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]')).toBeNull();
+        expect(document.body.querySelector('[data-testid="android-dialog-no-browser-recovery"]')).toBeNull();
+
+        // Explicit WebView fallback remains directly accessible when user chooses it.
+        const fallbackBtn = document.body.querySelector('[data-testid="android-dialog-embedded-webview-btn-soundcloud"]') as HTMLButtonElement | null;
+        await act(async () => {
+            fallbackBtn?.click();
+            await Promise.resolve();
+        });
+        expect(onTriggerWebLogin).toHaveBeenNthCalledWith(2, 'soundcloud', { preferEmbeddedWebView: true });
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps non-SoundCloud providers on standard built-in WebView layout without SoundCloud fallback section', async () => {
         await act(async () => {
             root.render(

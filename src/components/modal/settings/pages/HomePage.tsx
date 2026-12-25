@@ -18,6 +18,7 @@ import { useOnlineProviderAccountStore } from '../../../../stores/useOnlineProvi
 import { SCRATCHPAD_HANDLE_STYLE_LABEL_KEYS, SCRATCHPAD_HANDLE_STYLES, useScratchpadSettingsStore } from '../../../../stores/useScratchpadSettingsStore';
 import { Button, Chips, Group, PictureChoice, Reveal, Row, Segmented, Slider, Toggle, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
 import { useAndroidUiStore, type AndroidStreamingMultiSourceLayout } from '../../../android/androidUiStore';
+import { supportsScratchpad } from '../../../../utils/androidRuntime';
 import { BRAVAIS_WALL_OPTIONS, BravaisWallGroup } from './BravaisWallGroup';
 import { GridCardsPreview, HomeCardStylePicture, ScratchpadHandleStylePicture } from './pictures';
 import { useSettingsPage } from './settingsPageContext';
@@ -42,7 +43,7 @@ const SUITE: SettingsGroupDef = { id: 'librarySuite', titleKey: 'options.library
 const HOME: SettingsGroupDef = { id: 'homeScreen', titleKey: 'options.settingsHeadingHome' };
 const GRID: SettingsGroupDef = { id: 'gridViewCardSettings', titleKey: 'options.gridViewCardSettings', available: isGridLibraryActive };
 const GRID_ONLY = { available: isGridLibraryActive };
-const SCRATCHPAD: SettingsGroupDef = { id: 'scratchpadSettings', titleKey: 'options.scratchpadSettings' };
+const SCRATCHPAD: SettingsGroupDef = { id: 'scratchpadSettings', titleKey: 'options.scratchpadSettings', available: supportsScratchpad };
 
 const O = {
     streamingMultiSourceLayout: option(
@@ -250,35 +251,37 @@ const HomePage: React.FC = () => {
                 </Group>
             )}
 
-            <Group def={SCRATCHPAD}>
-                <Row option={O.scratchpadShowHandle} note={t('options.scratchpadShowHandleDesc')}>
-                    <Toggle checked={scratchpad.showHandle} onChange={scratchpad.setShowHandle} />
-                </Row>
-                {/* The height and the look only mean anything while the tab is drawn. */}
-                <Reveal when={scratchpad.showHandle}>
-                    <Row sub option={O.scratchpadHandleStyle} note={t('options.scratchpadHandleStyleDesc')}>
-                        <PictureChoice
-                            value={scratchpad.handleStyle}
-                            options={SCRATCHPAD_HANDLE_STYLES.map(style => ({
-                                value: style,
-                                label: t(SCRATCHPAD_HANDLE_STYLE_LABEL_KEYS[style]),
-                                picture: <ScratchpadHandleStylePicture handleStyle={style} />,
-                            }))}
-                            onChange={scratchpad.setHandleStyle}
-                        />
+            {supportsScratchpad() && (
+                <Group def={SCRATCHPAD}>
+                    <Row option={O.scratchpadShowHandle} note={t('options.scratchpadShowHandleDesc')}>
+                        <Toggle checked={scratchpad.showHandle} onChange={scratchpad.setShowHandle} />
                     </Row>
-                    <Row sub option={O.scratchpadHandlePosition} note={t('options.scratchpadHandlePositionDesc')}>
-                        <Slider
-                            value={scratchpad.handlePosition}
-                            min={0}
-                            max={1}
-                            step={0.01}
-                            onChange={scratchpad.setHandlePosition}
-                            format={percent}
-                        />
-                    </Row>
-                </Reveal>
-            </Group>
+                    {/* The height and the look only mean anything while the tab is drawn. */}
+                    <Reveal when={scratchpad.showHandle}>
+                        <Row sub option={O.scratchpadHandleStyle} note={t('options.scratchpadHandleStyleDesc')}>
+                            <PictureChoice
+                                value={scratchpad.handleStyle}
+                                options={SCRATCHPAD_HANDLE_STYLES.map(style => ({
+                                    value: style,
+                                    label: t(SCRATCHPAD_HANDLE_STYLE_LABEL_KEYS[style]),
+                                    picture: <ScratchpadHandleStylePicture handleStyle={style} />,
+                                }))}
+                                onChange={scratchpad.setHandleStyle}
+                            />
+                        </Row>
+                        <Row sub option={O.scratchpadHandlePosition} note={t('options.scratchpadHandlePositionDesc')}>
+                            <Slider
+                                value={scratchpad.handlePosition}
+                                min={0}
+                                max={1}
+                                step={0.01}
+                                onChange={scratchpad.setHandlePosition}
+                                format={percent}
+                            />
+                        </Row>
+                    </Reveal>
+                </Group>
+            )}
         </>
     );
 };
