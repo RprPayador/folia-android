@@ -452,8 +452,10 @@ class SoundCloudOAuthManager(
 
     /**
      * Launches the SoundCloud OAuth authorize page via a package-locked real browser and returns a
-     * structured [BrowserLaunchResult]. Clears any pending PKCE session when launching fails so
-     * subsequent login retries are never blocked.
+     * structured [BrowserLaunchResult]. When launching fails but a copyable authorization URL is
+     * returned, the pending PKCE session is preserved within its [PENDING_SESSION_TTL_MS] window so
+     * manual browser recovery can complete the callback; subsequent [beginAuthorization] calls
+     * cleanly overwrite any prior session.
      */
     fun launchAuthorizationDetailed(
         context: Context,
@@ -470,10 +472,11 @@ class SoundCloudOAuthManager(
         }
         val authorizeUrl = beginAuthorization()
         val result = launcher(context, authorizeUrl)
-        if (!result.launched) {
+        val recoveryUrl = result.url.ifBlank { authorizeUrl }
+        if (!result.launched && recoveryUrl.isBlank()) {
             clearPendingSession()
         }
-        return if (result.url.isBlank()) result.copy(url = authorizeUrl) else result
+        return if (result.url.isBlank()) result.copy(url = recoveryUrl) else result
     }
 
     /** True when an in-flight OAuth PKCE session exists and has not expired. */

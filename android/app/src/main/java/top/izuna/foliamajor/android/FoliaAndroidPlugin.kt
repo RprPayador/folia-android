@@ -1836,9 +1836,14 @@ class FoliaAndroidPlugin : Plugin() {
             }
             if (authorizeUrl.isNullOrBlank()) {
                 val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
+                val failureCode = if (!soundCloudOAuthManager.isConfigured()) {
+                    BrowserLaunchResult.ERROR_NOT_CONFIGURED
+                } else {
+                    "oauth_failed"
+                }
                 failedCall?.let {
                     soundCloudOAuthManager.clearPendingSession()
-                    resolveSoundCloudOAuthCall(it, status = "failed")
+                    resolveSoundCloudOAuthCall(it, status = "failed", errorCode = failureCode)
                 }
                 return@submitNetworkTask
             }
@@ -1857,7 +1862,7 @@ class FoliaAndroidPlugin : Plugin() {
                     failedCall?.let {
                         submitIoTask(it) {
                             soundCloudOAuthManager.clearPendingSession()
-                            resolveSoundCloudOAuthCall(it, status = "failed")
+                            resolveSoundCloudOAuthCall(it, status = "failed", errorCode = "oauth_failed")
                         }
                     }
                     return@runOnUiThread
@@ -1866,14 +1871,17 @@ class FoliaAndroidPlugin : Plugin() {
                 if (!launchResult.launched) {
                     val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
                     failedCall?.let {
+                        val recoveryUrl = launchResult.url.ifBlank { authorizeUrl }
                         submitIoTask(it) {
-                            soundCloudOAuthManager.clearPendingSession()
+                            if (recoveryUrl.isBlank()) {
+                                soundCloudOAuthManager.clearPendingSession()
+                            }
                             resolveSoundCloudOAuthCall(
                                 call = it,
                                 status = "failed",
                                 errorCode = launchResult.errorCode ?: BrowserLaunchResult.ERROR_NO_BROWSER_AVAILABLE,
                                 browserPackage = launchResult.browserPackage,
-                                recoveryUrl = launchResult.url.ifBlank { authorizeUrl },
+                                recoveryUrl = recoveryUrl,
                             )
                         }
                     }
@@ -1896,6 +1904,7 @@ class FoliaAndroidPlugin : Plugin() {
         call: PluginCall,
         status: String,
         errorCode: String? = null,
+        errorMessage: String? = null,
         browserPackage: String? = null,
         recoveryUrl: String? = null,
     ) {
@@ -1906,6 +1915,9 @@ class FoliaAndroidPlugin : Plugin() {
                 put("status", status)
                 if (!errorCode.isNullOrBlank()) {
                     put("errorCode", errorCode)
+                }
+                if (!errorMessage.isNullOrBlank()) {
+                    put("errorMessage", errorMessage)
                 }
                 if (browserPackage != null) {
                     put("browserPackage", browserPackage)
@@ -1996,10 +2008,33 @@ class FoliaAndroidPlugin : Plugin() {
                         } else {
                             "failed"
                         }
-                        pendingCall?.let { resolveSoundCloudOAuthCall(it, status = outcome) }
+                        val normalizedErrorCode = if (outcome == "failed") {
+                            mapSoundCloudOAuthFailureCode(result.code)
+                        } else {
+                            null
+                        }
+                        pendingCall?.let {
+                            resolveSoundCloudOAuthCall(
+                                call = it,
+                                status = outcome,
+                                errorCode = normalizedErrorCode,
+                                errorMessage = if (outcome == "failed") result.message else null,
+                            )
+                        }
                     }
                 }
             })
+        }
+    }
+
+    private fun mapSoundCloudOAuthFailureCode(rawCode: String): String {
+        val normalized = rawCode.trim().lowercase(Locale.US)
+        return when {
+            normalized == "not-configured" -> BrowserLaunchResult.ERROR_NOT_CONFIGURED
+            normalized.startsWith("http-") ||
+                normalized == "network" ||
+                normalized == "invalid-token-response" -> "token_exchange_failed"
+            else -> "oauth_failed"
         }
     }
 
