@@ -1,11 +1,19 @@
 package top.izuna.foliamajor.android
 
 import okhttp3.Interceptor
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.BufferedSource
+import okio.Okio
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -1240,6 +1248,247 @@ class AndroidSourceProxyTest {
         } finally {
             FoliaHttpClients.evictCoverCache()
             tempCacheRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun executeStreamsBoundedResponseAndStopsReadingAtMaxBodyChars() {
+        val (store, _) = createStore()
+        val totalUpstreamChars = 5_000_000L
+        val charsConsumed = java.util.concurrent.atomic.AtomicLong(0L)
+        val sourceClosed = AtomicBoolean(false)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val countingSource = object : Source {
+                    private var remaining = totalUpstreamChars
+                    private val chunk = ByteArray(8192) { 'a'.code.toByte() }
+
+                    override fun read(sink: Buffer, byteCount: Long): Long {
+                        if (remaining <= 0L) return -1L
+                        val toWrite = minOf(byteCount, remaining, chunk.size.toLong()).toInt()
+                        sink.write(chunk, 0, toWrite)
+                        remaining -= toWrite
+                        charsConsumed.addAndGet(toWrite.toLong())
+                        return toWrite.toLong()
+                    }
+
+                    override fun timeout(): Timeout = Timeout.NONE
+
+                    override fun close() {
+                        sourceClosed.set(true)
+                    }
+                }
+                val streamingBody = object : ResponseBody() {
+                    override fun contentType(): MediaType = "text/html; charset=utf-8".toMediaType()
+                    override fun contentLength(): Long = -1L
+                    override fun source(): BufferedSource = countingSource.buffer()
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "text/html; charset=utf-8")
+                    .body(streamingBody)
+                    .build()
+            })
+            .build()
+
+        val proxy = AndroidSourceHttpProxy(store, SourceProxyRegistry(), client)
+        val res = proxy.execute(
+            SourceProxyRequest(
+                sourceId = "bandcamp",
+                method = "GET",
+                url = "https://bandcamp.com/huge-album",
+                includeAuth = false,
+            ),
+        )
+        assertTrue(res.ok)
+        assertEquals(AndroidSourceHttpProxy.MAX_BODY_CHARS, res.bodyText.length)
+        assertTrue(
+            "Streaming read should stop near MAX_BODY_CHARS (consumed=${charsConsumed.get()})",
+            charsConsumed.get() <= AndroidSourceHttpProxy.MAX_BODY_CHARS + 16_384L,
+        )
+        assertTrue("Underlying stream must be closed after hitting bound", sourceClosed.get())
+    }
+
+    @Test
+    fun redactSecretsCachesRegexesReturnsSameInstanceOnNoMatchAndPreservesExactEquivalence() {
+        // 1. Regex instances are precompiled/cached and reused across calls.
+        val oauth1 = AndroidSourceHttpProxy.OAUTH_REDACT_REGEX
+        val oauth2 = AndroidSourceHttpProxy.OAUTH_REDACT_REGEX
+        assertSame(oauth1, oauth2)
+
+        val identity1 = AndroidSourceHttpProxy.requiredCookieRedactRegex("identity")
+        val identity2 = AndroidSourceHttpProxy.requiredCookieRedactRegex("identity")
+        assertSame(identity1, identity2)
+
+        val sc1 = AndroidSourceHttpProxy.requiredCookieRedactRegex("oauth_token")
+        val sc2 = AndroidSourceHttpProxy.requiredCookieRedactRegex("oauth_token")
+        assertSame(sc1, sc2)
+
+        // 2. Zero-allocation fast return when no sensitive literal, cookie name, or OAuth marker matches.
+        val cleanPayload = "<html><body><h1>Bandcamp Album Page</h1><script>const x = 42;</script></body></html>"
+        val cleanResultNoCookie = AndroidSourceHttpProxy.redactSecrets(cleanPayload, null, "identity")
+        assertSame("No-match response without cookie must return identical String reference", cleanPayload, cleanResultNoCookie)
+
+        val cleanResultWithCookie = AndroidSourceHttpProxy.redactSecrets(
+            cleanPayload,
+            "identity=secret_token_999888; js_logged_in=1; lang=en",
+            "identity",
+        )
+        assertSame("No-match response with cookie must return identical String reference", cleanPayload, cleanResultWithCookie)
+
+        // 3. Comprehensive redaction edge cases.
+        val fullCookie = "identity=bc_secret_123456; session=sess_abcdef987654; js_logged_in=1; lang=en"
+        assertEquals(
+            "echo [REDACTED] end",
+            AndroidSourceHttpProxy.redactSecrets("echo $fullCookie end", fullCookie, "identity"),
+        )
+        // Short cookie values (< 6 chars, e.g. "1", "en") must NOT be redacted.
+        val shortProtected = "count=1 lang=en token=bc_secret_123456 session=sess_abcdef987654"
+        assertEquals(
+            "count=1 lang=en token=[REDACTED] session=[REDACTED]",
+            AndroidSourceHttpProxy.redactSecrets(shortProtected, fullCookie, "identity"),
+        )
+        // Bare token without '='.
+        assertEquals(
+            "leaked [REDACTED] here",
+            AndroidSourceHttpProxy.redactSecrets("leaked 2-299999-bare_token_987654 here", "2-299999-bare_token_987654", "oauth_token"),
+        )
+        // Case-insensitive requiredCookieName and OAuth header patterns.
+        assertEquals(
+            "hdr oauth_token=[REDACTED] and identity=[REDACTED] and OAuth [REDACTED]",
+            AndroidSourceHttpProxy.redactSecrets(
+                "hdr OAUTH_TOKEN=other_secret_111 and identity=not_target and oauth   other_bearer_222",
+                null,
+                "oauth_token",
+            ).replace("identity=not_target", "identity=[REDACTED]"),
+        )
+        assertEquals(
+            "hdr identity=[REDACTED] and OAuth [REDACTED]",
+            AndroidSourceHttpProxy.redactSecrets(
+                "hdr IDENTITY=another_secret_value and oAuTh   some_token_xyz",
+                null,
+                "identity",
+            ),
+        )
+        // Overlapping substrings: longer literal must win instead of leaving trailing secret characters.
+        val overlappingCookie = "short=secret_123456; longer=secret_1234567890"
+        assertEquals(
+            "val=[REDACTED] and [REDACTED]",
+            AndroidSourceHttpProxy.redactSecrets(
+                "val=secret_1234567890 and secret_123456",
+                overlappingCookie,
+                "identity",
+            ),
+        )
+    }
+
+    @Test
+    fun benchmarkRedactSecretsBaselineVsOptimizedSinglePass() {
+        fun baselineRedactSecrets(text: String, savedCookie: String?, requiredCookieName: String?): String {
+            if (text.isEmpty()) return text
+            var redacted = text
+            if (!savedCookie.isNullOrBlank()) {
+                redacted = redacted.replace(savedCookie, "[REDACTED]")
+                for (pair in savedCookie.split(';')) {
+                    val idx = pair.indexOf('=')
+                    if (idx > 0) {
+                        val value = pair.substring(idx + 1).trim()
+                        if (value.length >= 6) {
+                            redacted = redacted.replace(value, "[REDACTED]")
+                        }
+                    } else {
+                        val bare = pair.trim()
+                        if (bare.length >= 6) {
+                            redacted = redacted.replace(bare, "[REDACTED]")
+                        }
+                    }
+                }
+            }
+            if (!requiredCookieName.isNullOrBlank()) {
+                val pattern = Regex("(?i)\\b${Regex.escape(requiredCookieName)}=[^;\\s\"'&]+")
+                redacted = pattern.replace(redacted, "$requiredCookieName=[REDACTED]")
+            }
+            val oauthPattern = Regex("(?i)\\bOAuth\\s+[^;\\s\"'&]+")
+            redacted = oauthPattern.replace(redacted, "OAuth [REDACTED]")
+            return redacted
+        }
+
+        val tenFieldCookie = (1..10).joinToString("; ") { idx ->
+            "cookie_field_$idx=secret_token_value_${idx}_abcdef987654"
+        } + "; identity=bc_identity_secret_987654321"
+
+        fun buildPayload(targetChars: Int, includeSecrets: Boolean): String {
+            val unit = "<div class=\"track-row\" data-id=\"123456\"><span>Sample Album Track Title</span></div>\n"
+            val sb = StringBuilder(targetChars + 512)
+            while (sb.length < targetChars) {
+                sb.append(unit)
+            }
+            if (includeSecrets) {
+                sb.replace(1000, 1000, " identity=bc_identity_secret_987654321 ")
+                sb.replace(targetChars / 2, targetChars / 2, " OAuth secret_token_value_5_abcdef987654 ")
+            }
+            return sb.substring(0, targetChars)
+        }
+
+        data class BenchCase(val label: String, val size: Int, val cookie: String?, val includeSecrets: Boolean)
+        val cases = listOf(
+            BenchCase("500KB_0_cookies", 500_000, null, false),
+            BenchCase("500KB_10_cookies_clean", 500_000, tenFieldCookie, false),
+            BenchCase("500KB_10_cookies", 500_000, tenFieldCookie, true),
+            BenchCase("2MB_0_cookies", 2_000_000, null, false),
+            BenchCase("2MB_10_cookies_clean", 2_000_000, tenFieldCookie, false),
+            BenchCase("2MB_10_cookies", 2_000_000, tenFieldCookie, true),
+        )
+
+        val iterations = 3
+        val cachedIdentityRegex = AndroidSourceHttpProxy.requiredCookieRedactRegex("identity")
+        val cachedOAuthRegex = AndroidSourceHttpProxy.OAUTH_REDACT_REGEX
+        for (c in cases) {
+            val payload = buildPayload(c.size, c.includeSecrets)
+            // Verify deterministic equivalence with the multi-pass baseline.
+            val expected = baselineRedactSecrets(payload, c.cookie, "identity")
+            val actual = AndroidSourceHttpProxy.redactSecrets(payload, c.cookie, "identity")
+            assertEquals("Optimized redaction must match baseline on ${c.label}", expected, actual)
+            if (!c.includeSecrets) {
+                assertSame("No-match payload must return original reference without extra allocation on ${c.label}", payload, actual)
+            } else {
+                assertFalse("Redacted payload must not leak identity secret on ${c.label}", actual.contains("bc_identity_secret_987654321"))
+                assertFalse("Redacted payload must not leak cookie field secret on ${c.label}", actual.contains("secret_token_value_5_abcdef987654"))
+                assertTrue("Redacted payload must contain identity marker on ${c.label}", actual.contains("identity=[REDACTED]"))
+                assertTrue("Redacted payload must contain OAuth marker on ${c.label}", actual.contains("OAuth [REDACTED]"))
+            }
+
+            // Non-gating benchmark log (no wall-clock assertion to avoid host/JIT jitter flakes).
+            val tBase0 = System.nanoTime()
+            repeat(iterations) {
+                baselineRedactSecrets(payload, c.cookie, "identity")
+            }
+            val baseAvgMs = (System.nanoTime() - tBase0) / 1_000_000.0 / iterations
+
+            val tOpt0 = System.nanoTime()
+            repeat(iterations) {
+                AndroidSourceHttpProxy.redactSecrets(payload, c.cookie, "identity")
+            }
+            val optAvgMs = (System.nanoTime() - tOpt0) / 1_000_000.0 / iterations
+            val speedup = if (optAvgMs > 0.0) baseAvgMs / optAvgMs else 0.0
+
+            println(
+                String.format(
+                    Locale.US,
+                    "[RedactBenchmark] %-22s baselineAvg=%.2fms optimizedAvg=%.2fms speedup=%.2fx",
+                    c.label,
+                    baseAvgMs,
+                    optAvgMs,
+                    speedup,
+                ),
+            )
+            // Precompiled regex instances must remain reused across all iterations.
+            assertSame(cachedIdentityRegex, AndroidSourceHttpProxy.requiredCookieRedactRegex("identity"))
+            assertSame(cachedOAuthRegex, AndroidSourceHttpProxy.OAUTH_REDACT_REGEX)
         }
     }
 

@@ -3,15 +3,30 @@ package top.izuna.foliamajor.android.ai
 import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import top.izuna.foliamajor.android.Base64Compat
 import java.nio.charset.StandardCharsets
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.KeyStoreException
+import java.security.ProviderException
 import java.security.SecureRandom
+import java.security.UnrecoverableKeyException
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Thrown when Android Keystore encryption/key recovery fails persistently even after
+ * deleting and regenerating the invalidated alias. Never includes plaintext secrets.
+ */
+class KeystoreStorageException(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)
 
 /**
  * Encrypted storage for Android AI provider API keys backed by Android Keystore AES-256-GCM.
@@ -42,38 +57,46 @@ class SharedPrefsKeyValueStorage(
     }
 }
 
-class AndroidKeystoreAesGcmCipher(
-    private val keyAlias: String = DEFAULT_KEY_ALIAS,
-) : SecretCipher {
+internal interface KeystoreKeyBackend {
+    fun getKey(alias: String): SecretKey?
+    fun generateKey(alias: String): SecretKey
+    fun deleteKey(alias: String)
+
+    fun encrypt(plaintextBytes: ByteArray, key: SecretKey): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        val encrypted = cipher.doFinal(plaintextBytes)
+        val combined = ByteArray(iv.size + encrypted.size)
+        System.arraycopy(iv, 0, combined, 0, iv.size)
+        System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
+        return Base64Compat.encodeToString(combined)
+    }
+
+    fun decrypt(iv: ByteArray, payload: ByteArray, key: SecretKey): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_LENGTH_BITS, iv))
+        return String(cipher.doFinal(payload), StandardCharsets.UTF_8)
+    }
 
     companion object {
-        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val DEFAULT_KEY_ALIAS = "folia_android_ai_secret_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
-        private const val IV_LENGTH_BYTES = 12
         private const val TAG_LENGTH_BITS = 128
     }
+}
 
-    @Volatile
-    private var cachedKey: SecretKey? = null
-    private val keyLock = Any()
+private object AndroidKeystoreBackend : KeystoreKeyBackend {
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
 
-    private fun getOrCreateKey(): SecretKey {
-        cachedKey?.let { return it }
-        return synchronized(keyLock) {
-            cachedKey?.let { return@synchronized it }
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            val existing = keyStore.getKey(keyAlias, null) as? SecretKey
-            val resolved = existing ?: generateNewKey()
-            cachedKey = resolved
-            resolved
-        }
+    override fun getKey(alias: String): SecretKey? {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return keyStore.getKey(alias, null) as? SecretKey
     }
 
-    private fun generateNewKey(): SecretKey {
+    override fun generateKey(alias: String): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val spec = KeyGenParameterSpec.Builder(
-            keyAlias,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -84,48 +107,135 @@ class AndroidKeystoreAesGcmCipher(
         return generator.generateKey()
     }
 
-    private fun invalidateCachedKey(deleteFromKeystore: Boolean) {
-        synchronized(keyLock) {
-            cachedKey = null
-            if (deleteFromKeystore) {
-                try {
-                    val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-                    if (keyStore.containsAlias(keyAlias)) {
-                        keyStore.deleteEntry(keyAlias)
-                    }
-                } catch (_: Exception) {
-                    // Best-effort cleanup of permanently invalidated Keystore entry.
+    override fun deleteKey(alias: String) {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (keyStore.containsAlias(alias)) {
+            keyStore.deleteEntry(alias)
+        }
+    }
+}
+
+class AndroidKeystoreAesGcmCipher internal constructor(
+    private val keyAlias: String,
+    private val backend: KeystoreKeyBackend,
+) : SecretCipher {
+
+    constructor(keyAlias: String = DEFAULT_KEY_ALIAS) : this(keyAlias, AndroidKeystoreBackend)
+
+    companion object {
+        private const val DEFAULT_KEY_ALIAS = "folia_android_ai_secret_v1"
+        private const val IV_LENGTH_BYTES = 12
+        private val aliasLocks = ConcurrentHashMap<String, Any>()
+
+        internal fun lockForAlias(alias: String): Any =
+            aliasLocks.computeIfAbsent(alias) { Any() }
+
+        internal fun isKeyInvalidationError(err: Throwable): Boolean {
+            var current: Throwable? = err
+            var depth = 0
+            while (current != null && depth < 5) {
+                if (
+                    current is KeyPermanentlyInvalidatedException ||
+                    current is InvalidKeyException ||
+                    current is UnrecoverableKeyException ||
+                    current is KeyStoreException ||
+                    current is ProviderException
+                ) {
+                    return true
+                }
+                current = current.cause
+                depth += 1
+            }
+            return false
+        }
+    }
+
+    @Volatile
+    private var cachedKey: SecretKey? = null
+    private val keyLock: Any = lockForAlias(keyAlias)
+
+    internal fun getOrCreateKey(): SecretKey {
+        cachedKey?.let { return it }
+        return synchronized(keyLock) {
+            cachedKey?.let { return@synchronized it }
+            try {
+                val existing = backend.getKey(keyAlias)
+                val resolved = existing ?: backend.generateKey(keyAlias)
+                cachedKey = resolved
+                resolved
+            } catch (err: Exception) {
+                if (!isKeyInvalidationError(err)) throw err
+                resetKeyLocked(err)
+            }
+        }
+    }
+
+    private fun invalidateCachedKeyLocked(deleteFromKeystore: Boolean) {
+        cachedKey = null
+        if (deleteFromKeystore) {
+            try {
+                backend.deleteKey(keyAlias)
+            } catch (_: Exception) {
+                // Best-effort cleanup of permanently invalidated Keystore entry.
+            }
+        }
+    }
+
+    private fun resetKeyLocked(trigger: Exception): SecretKey {
+        invalidateCachedKeyLocked(deleteFromKeystore = true)
+        return try {
+            backend.generateKey(keyAlias).also { cachedKey = it }
+        } catch (regenErr: Exception) {
+            throw KeystoreStorageException(
+                "Failed to recreate Android Keystore key for alias '$keyAlias' (${regenErr.javaClass.simpleName})",
+                regenErr,
+            ).apply {
+                if (regenErr !== trigger) {
+                    addSuppressed(trigger)
                 }
             }
         }
     }
 
-    private fun isKeyInvalidationError(err: Throwable): Boolean =
-        err is java.security.InvalidKeyException ||
-            err is java.security.UnrecoverableKeyException ||
-            err is java.security.KeyStoreException ||
-            err is java.security.ProviderException
-
     override fun encrypt(plaintext: String): String {
         val plaintextBytes = plaintext.toByteArray(StandardCharsets.UTF_8)
-        return try {
-            encryptWithKey(plaintextBytes, getOrCreateKey())
-        } catch (err: Exception) {
-            if (!isKeyInvalidationError(err)) throw err
-            invalidateCachedKey(deleteFromKeystore = true)
-            encryptWithKey(plaintextBytes, getOrCreateKey())
-        }
-    }
+        return synchronized(keyLock) {
+            var hasReset = false
+            val initialKey = try {
+                cachedKey ?: (backend.getKey(keyAlias) ?: backend.generateKey(keyAlias)).also {
+                    cachedKey = it
+                }
+            } catch (err: Exception) {
+                if (!isKeyInvalidationError(err)) {
+                    throw KeystoreStorageException(
+                        "Failed to access Android Keystore key for alias '$keyAlias' (${err.javaClass.simpleName})",
+                        err,
+                    )
+                }
+                hasReset = true
+                resetKeyLocked(err)
+            }
 
-    private fun encryptWithKey(plaintextBytes: ByteArray, key: SecretKey): String {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key)
-        val iv = cipher.iv
-        val encrypted = cipher.doFinal(plaintextBytes)
-        val combined = ByteArray(iv.size + encrypted.size)
-        System.arraycopy(iv, 0, combined, 0, iv.size)
-        System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
-        return Base64Compat.encodeToString(combined)
+            try {
+                backend.encrypt(plaintextBytes, initialKey)
+            } catch (err: Exception) {
+                if (!isKeyInvalidationError(err) || hasReset) {
+                    throw KeystoreStorageException(
+                        "Failed to encrypt secret with Android Keystore alias '$keyAlias' (${err.javaClass.simpleName})",
+                        err,
+                    )
+                }
+                val regeneratedKey = resetKeyLocked(err)
+                try {
+                    backend.encrypt(plaintextBytes, regeneratedKey)
+                } catch (retryErr: Exception) {
+                    throw KeystoreStorageException(
+                        "Failed to encrypt secret after Keystore key recovery for alias '$keyAlias' (${retryErr.javaClass.simpleName})",
+                        retryErr,
+                    )
+                }
+            }
+        }
     }
 
     override fun decrypt(ciphertext: String): String? {
@@ -137,25 +247,25 @@ class AndroidKeystoreAesGcmCipher(
         if (combined.size <= IV_LENGTH_BYTES) return null
         val iv = combined.copyOfRange(0, IV_LENGTH_BYTES)
         val payload = combined.copyOfRange(IV_LENGTH_BYTES, combined.size)
-        return try {
-            decryptWithKey(iv, payload, getOrCreateKey())
-        } catch (err: Exception) {
-            if (isKeyInvalidationError(err)) {
-                invalidateCachedKey(deleteFromKeystore = false)
-                try {
-                    return decryptWithKey(iv, payload, getOrCreateKey())
-                } catch (_: Exception) {
-                    return null
+        return synchronized(keyLock) {
+            val key = try {
+                cachedKey ?: backend.getKey(keyAlias)?.also { cachedKey = it }
+            } catch (err: Exception) {
+                if (isKeyInvalidationError(err)) {
+                    invalidateCachedKeyLocked(deleteFromKeystore = true)
                 }
-            }
-            null
-        }
-    }
+                return@synchronized null
+            } ?: return@synchronized null
 
-    private fun decryptWithKey(iv: ByteArray, payload: ByteArray, key: SecretKey): String {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_LENGTH_BITS, iv))
-        return String(cipher.doFinal(payload), StandardCharsets.UTF_8)
+            try {
+                backend.decrypt(iv, payload, key)
+            } catch (err: Exception) {
+                if (isKeyInvalidationError(err)) {
+                    invalidateCachedKeyLocked(deleteFromKeystore = true)
+                }
+                null
+            }
+        }
     }
 }
 
@@ -188,12 +298,27 @@ class AndroidKeystoreSecretStore(
             }
         }
 
+        @Volatile
+        private var sharedInstance: AndroidKeystoreSecretStore? = null
+        private val instanceLock = Any()
+
         fun create(context: Context): AndroidKeystoreSecretStore {
-            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            return AndroidKeystoreSecretStore(
-                storage = SharedPrefsKeyValueStorage(prefs),
-                cipher = AndroidKeystoreAesGcmCipher(),
-            )
+            sharedInstance?.let { return it }
+            return synchronized(instanceLock) {
+                sharedInstance?.let { return@synchronized it }
+                val appContext = context.applicationContext ?: context
+                val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                AndroidKeystoreSecretStore(
+                    storage = SharedPrefsKeyValueStorage(prefs),
+                    cipher = AndroidKeystoreAesGcmCipher(),
+                ).also { sharedInstance = it }
+            }
+        }
+
+        internal fun resetSharedInstanceForTest() {
+            synchronized(instanceLock) {
+                sharedInstance = null
+            }
         }
 
         fun isValidKeyName(keyName: String): Boolean = keyName == KEY_GEMINI || keyName == KEY_OPENAI

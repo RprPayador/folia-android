@@ -8,12 +8,15 @@ import androidx.lifecycle.LifecycleOwner
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
+import top.izuna.foliamajor.android.ai.KeystoreStorageException
+import top.izuna.foliamajor.android.ai.SecretCipher
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.DialogInsetPadding
 import top.izuna.foliamajor.android.source.LoginBackAction
@@ -21,6 +24,8 @@ import top.izuna.foliamajor.android.source.RenderProcessGoneOutcome
 import top.izuna.foliamajor.android.source.RenderProcessGoneTarget
 import top.izuna.foliamajor.android.source.SourceProxyRegistry
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 
@@ -223,6 +228,52 @@ class SourceWebViewLoginDialogLifecycleTest {
         assertEquals(0, secondFinished.get())
         assertTrue(hostA.fakeLifecycle.observers.isEmpty())
         assertEquals(1, hostB.fakeLifecycle.observers.size)
+    }
+
+    @Test
+    fun persistCapturedCookieHandlesSaveExceptionWithoutUncaughtCrashAndShowsErrorBanner() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val failingCipher = object : SecretCipher {
+            override fun encrypt(plaintext: String): String {
+                throw KeystoreStorageException("Simulated Keystore failure")
+            }
+
+            override fun decrypt(ciphertext: String): String? = null
+        }
+        val failingStore = AndroidSourceSecretStore(MapStorage(), failingCipher)
+        val host = FakeHostActivity()
+        val finishedCount = AtomicInteger(0)
+        val directExecutor = object : AbstractExecutorService() {
+            override fun shutdown() {}
+            override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
+            override fun isShutdown(): Boolean = false
+            override fun isTerminated(): Boolean = false
+            override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = true
+            override fun execute(command: Runnable) {
+                command.run()
+            }
+        }
+
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = failingStore,
+            ioExecutor = directExecutor,
+        ) { _, _ ->
+            finishedCount.incrementAndGet()
+        }
+        dialog.mainDispatcher = { runnable -> runnable.run() }
+
+        // Must not throw when saveCookie fails; must display inline error banner and keep dialog open for retry/close.
+        dialog.persistCapturedCookie("identity=secret_cookie_value_123456") {}
+
+        assertEquals("Dialog must not finish on storage failure", 0, finishedCount.get())
+        assertFalse("persistingCookie flag must reset after failure", dialog.persistingCookie)
+        assertNotNull("Localized inline error banner must be triggered", dialog.lastErrorBannerMessage)
+        assertFalse(
+            "Error banner must never leak raw cookie plaintext",
+            dialog.lastErrorBannerMessage.orEmpty().contains("secret_cookie_value_123456"),
+        )
     }
 
     @Test
