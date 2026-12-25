@@ -691,7 +691,7 @@ describe('Android library virtualization and memoization', () => {
             expect(parseFloat(heroWrapper!.style.height)).toBe(224);
 
             // Virtualized footer row includes 144 + 34 = 178px safe-area clearance.
-            const listRows = Array.from(container.querySelectorAll<HTMLElement>('.android-scroll div.px-4'));
+            const listRows = Array.from(container.querySelectorAll<HTMLElement>('.android-scroll div[class*="px-[var(--android-gutter"]'));
             const footerRow = listRows[listRows.length - 1];
             expect(footerRow).not.toBeUndefined();
             expect(parseFloat(footerRow.style.height)).toBe(178);

@@ -86,12 +86,19 @@
 }
 
 .remote-queue-search__clear {
+  position: relative;
   display: grid;
   place-items: center;
   width: 20px;
   height: 20px;
   border-radius: 50%;
   color: rgba(var(--remote-ink), 0.56);
+}
+
+.remote-queue-search__clear::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
 }
 
 .remote-queue-search__clear:hover {

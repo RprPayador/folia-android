@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 
 // Process-wide shared OkHttpClient factory owning a single ConnectionPool, Dispatcher, and bounded cover disk Cache.
 object FoliaHttpClients {
-    private const val COVER_CACHE_DIR_NAME = "folia-cover-http-cache"
+    const val COVER_CACHE_DIR_NAME = "folia-cover-http-cache"
     const val COVER_CACHE_MAX_BYTES: Long = 32L * 1024L * 1024L // 32 MiB
 
     val connectionPool: ConnectionPool = ConnectionPool(8, 2, TimeUnit.MINUTES)
@@ -173,6 +173,44 @@ object FoliaHttpClients {
                 sharedCoverCache?.evictAll()
             } catch (_: Exception) {
                 // Ignore IO errors when cache dir is already cleared.
+            }
+        }
+        evictIdleConnections()
+    }
+
+    /**
+     * Best-effort eviction of the shared cover HTTP disk cache using [context]'s cache root.
+     * When the shared OkHttp Cache is active, evicts entries via OkHttp while preserving the live
+     * directory and journal; on cold start before initialization, removes any stale cache directory.
+     */
+    fun evictCoverCache(context: Context) {
+        evictCoverCacheForDir(context.applicationContext.cacheDir)
+    }
+
+    /** Pure-JVM-testable overload for evicting active or cold-start cover disk cache under [cacheRoot]. */
+    internal fun evictCoverCacheForDir(cacheRoot: File) {
+        val targetDir = File(cacheRoot, COVER_CACHE_DIR_NAME)
+        val canonicalPath = try {
+            targetDir.canonicalPath
+        } catch (_: Exception) {
+            targetDir.absolutePath
+        }
+        synchronized(coverCacheLock) {
+            val current = sharedCoverCache
+            if (current != null && sharedCoverCacheDirPath == canonicalPath) {
+                try {
+                    current.evictAll()
+                } catch (_: Exception) {
+                    // Ignore IO errors when cache dir is already cleared.
+                }
+            } else {
+                try {
+                    if (targetDir.exists()) {
+                        targetDir.deleteRecursively()
+                    }
+                } catch (_: Exception) {
+                    // Best-effort cleanup of uninitialized cold-start cache directory.
+                }
             }
         }
         evictIdleConnections()

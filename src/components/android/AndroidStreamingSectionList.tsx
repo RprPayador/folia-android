@@ -360,7 +360,7 @@ const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
                 data-section-id={section.id}
                 disabled={section.isLoadingMore}
                 onClick={() => onLoadMoreSection(section)}
-                className="android-chrome-button tabular-nums"
+                className="android-chrome-button is-outlined tabular-nums"
             >
                 {section.isLoadingMore && <Loader2 size={15} className="animate-spin" />}
                 <span>{buttonLabel}</span>
@@ -1181,7 +1181,7 @@ function StreamingVirtualListRow({
                             data-section-id={row.section.id}
                             disabled={row.section.isLoadingMore}
                             onClick={() => onLoadMoreSection(row.section)}
-                            className="android-chrome-button tabular-nums"
+                            className="android-chrome-button is-outlined tabular-nums"
                         >
                             {row.section.isLoadingMore && <Loader2 size={15} className="animate-spin" />}
                             <span>{buttonLabel}</span>

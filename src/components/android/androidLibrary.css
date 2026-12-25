@@ -34,6 +34,10 @@
     background: var(--library-page);
 }
 
+.android-touch-home .android-detail {
+    --android-gutter: clamp(14px, 3vw, 42px);
+}
+
 .android-touch-home > .android-rail {
     background: var(--library-edge);
     box-shadow: inset -1px 0 var(--android-hairline);

@@ -142,11 +142,13 @@
 .lattice-tools-island-search-input::placeholder { color: inherit; opacity: 0.45; }
 
 .lattice-tools-island-search-close {
+    position: relative;
     display: grid;
     width: 20px;
     height: 20px;
     flex: none;
     place-items: center;
+    margin-left: 2px;
     margin-right: 1px;
     padding: 0;
     border: 0;
@@ -158,10 +160,21 @@
     transition: background-color 140ms ease, opacity 140ms ease;
 }
 
+.lattice-tools-island-search-close::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
+}
+
 .lattice-tools-island-search-close:hover,
 .lattice-tools-island-search-close:focus-visible {
     background: rgb(255 255 255 / 12%);
     opacity: 1;
+}
+
+.lattice-tools-island-search-close:focus-visible {
+    outline: 2px solid var(--text-accent, currentColor);
+    outline-offset: 0;
 }
 
 .lattice-tools.is-daylight .lattice-tools-island-search-close:hover,
@@ -289,7 +302,7 @@
 
 .lattice-tools-island-handle {
     display: grid;
-    width: 18px;
+    width: 24px;
     height: 32px;
     flex: none;
     place-items: center;
