@@ -118,13 +118,25 @@ class FoliaBridgeWebViewClient(
             cacheMaxAgeSeconds: Int = 86400,
             contentType: String? = null,
             corsOrigin: String = "https://localhost",
+            retryAfterSeconds: Int? = null,
         ): Map<String, String> = LinkedHashMap<String, String>().apply {
+            val hasRetryAfter = retryAfterSeconds != null && retryAfterSeconds > 0
             put("Cache-Control", if (ok && !isPlaylist) "public, max-age=$cacheMaxAgeSeconds" else "no-store")
             put("Access-Control-Allow-Origin", corsOrigin)
             put("Access-Control-Allow-Credentials", "true")
-            put("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
+            put(
+                "Access-Control-Expose-Headers",
+                if (hasRetryAfter) {
+                    "Content-Range, Content-Length, Accept-Ranges, Retry-After"
+                } else {
+                    "Content-Range, Content-Length, Accept-Ranges"
+                },
+            )
             put("Cross-Origin-Resource-Policy", "cross-origin")
             put("Vary", "Origin")
+            if (hasRetryAfter) {
+                put("Retry-After", retryAfterSeconds.toString())
+            }
             if (!contentType.isNullOrBlank()) {
                 put("Content-Type", contentType)
             }
@@ -304,6 +316,7 @@ class FoliaBridgeWebViewClient(
                         cacheMaxAgeSeconds = 86400,
                         contentType = cover.contentType,
                         corsOrigin = corsOrigin,
+                        retryAfterSeconds = cover.retryAfterSeconds,
                     )
                     val reasonPhrase = when (cover.status) {
                         200 -> "OK"

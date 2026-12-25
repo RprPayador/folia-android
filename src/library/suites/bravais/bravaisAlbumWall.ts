@@ -125,12 +125,13 @@ export const shardPlacement = (spots: readonly BravaisCoverSpot[], seed: string,
 
 // ---- 切点缓存（按封面地址，含读不到的） ----
 const spotsByUrl = new Map<string, readonly BravaisCoverSpot[]>();
-const pending = new Set<string>();
+const pendingControllers = new Map<string, AbortController>();
+const activeHolders = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
 const MAX_ENTRIES = 400;
 
 const settle = (url: string, spots: readonly BravaisCoverSpot[]) => {
-    pending.delete(url);
+    pendingControllers.delete(url);
     spotsByUrl.set(url, spots);
     while (spotsByUrl.size > MAX_ENTRIES) {
         const oldest = spotsByUrl.keys().next().value as string | undefined;
@@ -141,11 +142,46 @@ const settle = (url: string, spots: readonly BravaisCoverSpot[]) => {
 };
 
 const requestSpots = (url: string) => {
-    if (spotsByUrl.has(url) || pending.has(url)) return;
-    pending.add(url);
-    void loadImagePixels(getSizedCoverUrl(url, SAMPLE_COVER_PX) || url, { silent: true })
+    if (spotsByUrl.has(url) || pendingControllers.has(url)) return;
+    const controller = new AbortController();
+    pendingControllers.set(url, controller);
+    void loadImagePixels(getSizedCoverUrl(url, SAMPLE_COVER_PX) || url, {
+        silent: true,
+        priority: 'low',
+        signal: controller.signal,
+    })
         .catch(() => null)
-        .then(pixels => settle(url, pixels ? findCoverSpots(pixels, Math.round(Math.sqrt(pixels.length / 4))) : FALLBACK_SPOTS));
+        .then((pixels) => {
+            if (controller.signal.aborted) {
+                if (pendingControllers.get(url) === controller) {
+                    pendingControllers.delete(url);
+                }
+                return;
+            }
+            settle(url, pixels ? findCoverSpots(pixels, Math.round(Math.sqrt(pixels.length / 4))) : FALLBACK_SPOTS);
+        });
+};
+
+/** 登记一个正在使用该封面切点的视图；最后一个卸载时取消仍在排队的低优先级取色请求。 */
+export const acquireBravaisCoverSpots = (url: string): (() => void) => {
+    activeHolders.set(url, (activeHolders.get(url) ?? 0) + 1);
+    requestSpots(url);
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        const remaining = (activeHolders.get(url) ?? 1) - 1;
+        if (remaining > 0) {
+            activeHolders.set(url, remaining);
+            return;
+        }
+        activeHolders.delete(url);
+        const controller = pendingControllers.get(url);
+        if (controller) {
+            pendingControllers.delete(url);
+            controller.abort();
+        }
+    };
 };
 
 const subscribeSpots = (url: string, listener: () => void) => {
@@ -166,7 +202,8 @@ export const useBravaisCoverSpots = (url: string | undefined): readonly BravaisC
     const subscribe = useCallback((listener: () => void) => (key ? subscribeSpots(key, listener) : NO_SUBSCRIPTION()), [key]);
     const spots = useSyncExternalStore(subscribe, () => (key ? spotsByUrl.get(key) : undefined));
     useEffect(() => {
-        if (key) requestSpots(key);
+        if (!key) return undefined;
+        return acquireBravaisCoverSpots(key);
     }, [key]);
     return spots;
 };
