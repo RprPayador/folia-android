@@ -75,9 +75,14 @@ export const createLibraryHomeActions = (port: LibraryHomePort): LibraryHomeActi
 
         importFolder: async () => {
             if (isHomeImportBusy(snapshot)) return BUSY;
-            const unavailable = resolveLocalUnavailableReason(port.localAvailability());
+            const availability = port.localAvailability();
+            const unavailable = resolveLocalUnavailableReason(availability);
             if (unavailable) {
-                port.notify({ kind: 'alert', message: unavailable });
+                if (availability.reason === 'android-bridge-unavailable') {
+                    port.notify({ kind: 'status', type: 'error', message: unavailable });
+                } else {
+                    port.notify({ kind: 'alert', message: unavailable });
+                }
                 return UNSUPPORTED;
             }
             patch({ importingFolder: true });
@@ -87,7 +92,11 @@ export const createLibraryHomeActions = (port: LibraryHomePort): LibraryHomeActi
                 return OK;
             } catch (error) {
                 console.error('[LibraryHome] Failed to import local folder:', error);
-                port.notify({ kind: 'alert', message: { key: 'localMusic.importNotSupported' } });
+                if (availability.mode === 'android-saf') {
+                    port.notify({ kind: 'status', type: 'error', message: { key: 'localMusic.androidImportFailed' } });
+                } else {
+                    port.notify({ kind: 'alert', message: { key: 'localMusic.importNotSupported' } });
+                }
                 return FAILED;
             } finally {
                 patch({ importingFolder: false });
