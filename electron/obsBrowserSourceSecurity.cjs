@@ -1,10 +1,11 @@
 'use strict';
 
 const crypto = require('crypto');
+const path = require('path');
 
 // electron/obsBrowserSourceSecurity.cjs
 // Security helpers for the local OBS browser source HTTP server: sanitized health payload,
-// strict local/dev CORS resolution, and constant-time token comparison.
+// strict local/dev CORS resolution, constant-time token comparison, and strict static path boundary checks.
 
 /** Returns only non-secret OBS browser source status fields for GET /obs/health. */
 function buildObsBrowserSourceHealth({ enabled, port, clientCount }) {
@@ -50,8 +51,60 @@ function timingSafeTokenEquals(candidate, expected) {
     return crypto.timingSafeEqual(candidateBuf, expectedBuf);
 }
 
+/** Returns true only when `targetPath` strictly resolves inside `rootDir` (not equal to `rootDir` or outside it). */
+function isPathWithinDirectory(rootDir, targetPath) {
+    if (typeof rootDir !== 'string' || !rootDir || typeof targetPath !== 'string' || !targetPath) {
+        return false;
+    }
+    const resolvedRoot = path.resolve(rootDir);
+    const resolvedTarget = path.resolve(targetPath);
+    const rel = path.relative(resolvedRoot, resolvedTarget);
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Resolves an OBS static HTTP pathname against `distRoot` with strict directory boundary checks.
+ * Returns `{ ok: true, filePath }` for valid in-root paths, `{ ok: false, statusCode: 400, reason }`
+ * for malformed percent-encoding or null bytes, and `{ ok: false, statusCode: 403, reason }` for
+ * paths that escape `distRoot` (including sibling `dist*` directories).
+ */
+function resolveObsStaticFilePath(distRoot, pathname) {
+    if (typeof distRoot !== 'string' || !distRoot || typeof pathname !== 'string') {
+        return { ok: false, statusCode: 400, reason: 'invalid-path' };
+    }
+    const normalizedPath = pathname === '/' || pathname === '/obs'
+        ? '/index.html'
+        : pathname;
+
+    let decodedPath;
+    try {
+        decodedPath = decodeURIComponent(normalizedPath);
+    } catch {
+        return { ok: false, statusCode: 400, reason: 'malformed-encoding' };
+    }
+
+    if (decodedPath.includes('\0')) {
+        return { ok: false, statusCode: 400, reason: 'null-byte' };
+    }
+
+    const resolvedDistRoot = path.resolve(distRoot);
+    const relativeCandidate = decodedPath.startsWith('/') ? `.${decodedPath}` : decodedPath;
+    const requestedPath = path.resolve(resolvedDistRoot, relativeCandidate);
+
+    if (!isPathWithinDirectory(resolvedDistRoot, requestedPath)) {
+        return { ok: false, statusCode: 403, reason: 'outside-root' };
+    }
+
+    return { ok: true, filePath: requestedPath };
+}
+
 module.exports = {
     buildObsBrowserSourceHealth,
+    isPathWithinDirectory,
     resolveObsCorsHeaders,
+    resolveObsStaticFilePath,
     timingSafeTokenEquals,
 };

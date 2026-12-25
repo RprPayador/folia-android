@@ -172,17 +172,26 @@ export const useBravaisPosterPalette = (urls: readonly string[], enabled: boolea
             return undefined;
         }
         let cancelled = false;
-        const sample = (url: string, count: number) => extractRepresentativeColors(getSizedCoverUrl(url, SAMPLE_COVER_PX), count).catch(() => [] as string[]);
+        const controller = new AbortController();
+        const sample = (url: string, count: number) => extractRepresentativeColors(
+            getSizedCoverUrl(url, SAMPLE_COVER_PX),
+            count,
+            { priority: 'low', signal: controller.signal },
+        ).catch(() => [] as string[]);
         // 专辑那套主要看第一张（专辑封面）：多取几个色，强调色才挑得到封面上那一小块亮色。
         Promise.all([Promise.all(urls.map(url => sample(url, 2))), urls[0] ? sample(urls[0], ALBUM_SAMPLE_COLORS) : []])
             .then(([perCover, lead]) => {
+                if (cancelled || controller.signal.aborted) return;
                 const colors = interleavePosterColors(perCover);
                 const artist = resolveBravaisPosterPalette(colors);
                 const next = artist ? { artist, album: resolveBravaisAlbumPalette([...colors, ...lead.filter(color => !colors.includes(color))]) } : null;
                 cache.set(key, next);
-                if (!cancelled) setPalette(next);
+                setPalette(next);
             });
-        return () => { cancelled = true; };
+        return () => {
+            cancelled = true;
+            controller.abort();
+        };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key 已经编码了 urls
     }, [key]);
     return palette;

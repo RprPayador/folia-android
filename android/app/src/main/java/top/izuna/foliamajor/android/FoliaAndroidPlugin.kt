@@ -19,6 +19,7 @@ import android.view.WindowManager
 import androidx.activity.result.ActivityResult
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsControllerCompat
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -30,6 +31,7 @@ import top.izuna.foliamajor.android.ai.AiCredentialStatus
 import top.izuna.foliamajor.android.ai.AiProxyRequest
 import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
+import top.izuna.foliamajor.android.local.AndroidSafLocalLibrary
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
@@ -49,6 +51,7 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -65,6 +68,7 @@ class FoliaAndroidPlugin : Plugin() {
         const val MEDIA_ACTION_BROWSER_EVENT = "folia-android-media-action"
         const val BACKGROUND_BROWSER_EVENT = "folia-android-background"
         const val SOURCE_AUTH_CHANGED_BROWSER_EVENT = "folia-android-source-auth-changed"
+        const val LOCAL_SCAN_PROGRESS_BROWSER_EVENT = "folia-android-local-scan-progress"
 
         @Volatile
         var activeInstance: FoliaAndroidPlugin? = null
@@ -89,10 +93,25 @@ class FoliaAndroidPlugin : Plugin() {
             return normalized in CHROMIUM_WEBVIEW_CACHE_DIRS || normalized.startsWith("org.chromium.")
         }
 
-        internal fun clearAppOwnedCacheDirectory(cacheDir: File?) {
+        internal fun clearAppOwnedCacheDirectory(
+            cacheDir: File?,
+            activePendingExportIds: Set<String> = emptySet(),
+            nowMs: Long = System.currentTimeMillis(),
+            shareProtectionWindowMs: Long = AndroidFileExportHelper.SHARE_PROTECTION_WINDOW_MS,
+        ) {
             if (cacheDir == null || !cacheDir.exists()) return
             cacheDir.listFiles()?.forEach { child ->
-                if (!isChromiumWebViewCacheDirectory(child)) {
+                if (isChromiumWebViewCacheDirectory(child)) {
+                    return@forEach
+                }
+                if (child.isDirectory && child.name == AndroidFileExportHelper.EXPORT_CACHE_SUBDIR) {
+                    AndroidFileExportHelper.cleanExportCacheForNativeClear(
+                        cacheDir = cacheDir,
+                        activePendingExportIds = activePendingExportIds,
+                        nowMs = nowMs,
+                        shareProtectionWindowMs = shareProtectionWindowMs,
+                    )
+                } else {
                     child.deleteRecursively()
                 }
             }
@@ -136,6 +155,21 @@ class FoliaAndroidPlugin : Plugin() {
         ): Boolean =
             result is SoundCloudOAuthExchangeResult.Failure &&
                 (result.code == "invalid-callback" || result.code == "state-mismatch")
+
+        internal fun buildLocalScanProgressDispatchScript(
+            active: Boolean,
+            folderName: String,
+            completedSongs: Int,
+            totalSongs: Int,
+        ): String {
+            val detail = JSONObject().apply {
+                put("active", active)
+                put("folderName", folderName)
+                put("completedSongs", completedSongs)
+                put("totalSongs", totalSongs)
+            }
+            return "(function(){window.dispatchEvent(new CustomEvent('$LOCAL_SCAN_PROGRESS_BROWSER_EVENT',{detail:$detail}));})();"
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -148,6 +182,9 @@ class FoliaAndroidPlugin : Plugin() {
     }
     private val sourceSecretStore: AndroidSourceSecretStore by lazy {
         AndroidSourceSecretStore.create(context)
+    }
+    private val safLocalLibrary: AndroidSafLocalLibrary by lazy {
+        AndroidSafLocalLibrary(context.applicationContext)
     }
     private val soundCloudOAuthManager: SoundCloudOAuthManager by lazy {
         SoundCloudOAuthManager.create(
@@ -179,8 +216,75 @@ class FoliaAndroidPlugin : Plugin() {
     private var soundCloudOAuthLaunchedAtMs: Long = 0L
     private var oauthResumeCancelRunnable: Runnable? = null
 
+    private val isDestroyed = AtomicBoolean(false)
+    private val exportLock = Any()
+    private var activeExportId: String? = null
+    private var activeStagedServer: AndroidStagedExportServer? = null
+
+    internal fun activePendingExportIdsSnapshot(): Set<String> = synchronized(exportLock) {
+        activeExportId?.let { setOf(it) } ?: emptySet()
+    }
+
+    internal fun tryAcquireExportSlot(exportId: String): Boolean = synchronized(exportLock) {
+        if (activeExportId != null) {
+            return false
+        }
+        activeExportId = exportId
+        true
+    }
+
+    internal fun releaseExportSlot(exportId: String? = null) {
+        val serverToClose = synchronized(exportLock) {
+            if (exportId != null && activeExportId != exportId) {
+                return
+            }
+            val server = activeStagedServer
+            activeStagedServer = null
+            activeExportId = null
+            server
+        }
+        serverToClose?.close()
+    }
+
+    internal fun stripPayloadAndBindStagedId(
+        callData: JSObject,
+        stagedExportId: String,
+        safeFileName: String,
+        mimeType: String,
+    ) {
+        callData.remove("data")
+        callData.remove("encoding")
+        callData.put("stagedExportId", stagedExportId)
+        callData.put("fileName", safeFileName)
+        callData.put("mimeType", mimeType)
+    }
+
+    internal fun submitBackgroundTask(
+        onRejected: (() -> Unit)? = null,
+        task: () -> Unit,
+    ): Boolean {
+        if (isDestroyed.get() || aiExecutor.isShutdown) {
+            onRejected?.invoke()
+            return false
+        }
+        return try {
+            aiExecutor.execute {
+                if (isDestroyed.get()) {
+                    onRejected?.invoke()
+                    return@execute
+                }
+                task()
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            onRejected?.invoke()
+            false
+        }
+    }
+
     override fun load() {
         super.load()
+        isDestroyed.set(false)
         activeInstance = this
         MediaPlaybackService.actionListener = { action, positionMs ->
             dispatchMediaAction(action, positionMs)
@@ -191,9 +295,42 @@ class FoliaAndroidPlugin : Plugin() {
         (activity as? MainActivity)?.consumePendingVerificationLink()?.let { pending ->
             handleIncomingVerificationLink(pending)
         }
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (cacheDir != null) {
+            submitBackgroundTask {
+                AndroidFileExportHelper.cleanupStaleExportFiles(
+                    cacheDir = cacheDir,
+                    activePendingExportIds = activePendingExportIdsSnapshot(),
+                )
+            }
+        }
     }
 
-    override fun handleOnDestroy() {
+    public override fun handleOnDestroy() {
+        isDestroyed.set(true)
+        val (serverToAbort, preservedActiveIds) = synchronized(exportLock) {
+            val server = activeStagedServer
+            activeStagedServer = null
+            if (server != null) {
+                // Upload was still open before SAF launch: abort its pending file and release slot.
+                if (activeExportId == server.sessionId) {
+                    activeExportId = null
+                }
+                server to emptySet<String>()
+            } else {
+                // Keep any active SAF pending export file on disk in case Activity is recreated.
+                val ids = activeExportId?.let { setOf(it) } ?: emptySet()
+                null to ids
+            }
+        }
+        serverToAbort?.abort()
+        val safeCacheDir = runCatching { bridge?.context?.cacheDir }.getOrNull()
+        if (safeCacheDir != null) {
+            AndroidFileExportHelper.cleanupStaleExportFiles(
+                cacheDir = safeCacheDir,
+                activePendingExportIds = preservedActiveIds,
+            )
+        }
         SourceWebViewLoginDialog.dismissForHost(bridge?.activity)
         cancelOAuthResumeTimeout()
         synchronized(oauthLock) {
@@ -675,6 +812,168 @@ class FoliaAndroidPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun beginStagedExport(call: PluginCall) {
+        val expectedBytes = call.data.optLong("expectedBytes", -1L)
+        if (expectedBytes > AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES) {
+            call.resolve(
+                buildExportFailurePayload(
+                    "payload-too-large",
+                    "Export file exceeds the ${AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES / (1024 * 1024)} MiB Android limit",
+                ),
+            )
+            return
+        }
+
+        val sessionId = AndroidFileExportHelper.generateExportId(16)
+        if (!tryAcquireExportSlot(sessionId)) {
+            call.resolve(
+                buildExportFailurePayload(
+                    "export-in-progress",
+                    "Another file export is already in progress",
+                ),
+            )
+            return
+        }
+
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (cacheDir == null) {
+            releaseExportSlot(sessionId)
+            call.resolve(buildExportFailurePayload("write-failed", "Android cache directory is unavailable"))
+            return
+        }
+
+        submitBackgroundTask(
+            onRejected = {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, sessionId)
+                releaseExportSlot(sessionId)
+                call.resolve(buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
+            },
+        ) {
+            var server: AndroidStagedExportServer? = null
+            try {
+                AndroidFileExportHelper.cleanupStaleExportFiles(
+                    cacheDir = cacheDir,
+                    activePendingExportIds = activePendingExportIdsSnapshot(),
+                )
+                val created = AndroidStagedExportServer(
+                    cacheDir = cacheDir,
+                    sessionId = sessionId,
+                )
+                server = created
+                val registered = synchronized(exportLock) {
+                    if (isDestroyed.get() || activeExportId != sessionId) {
+                        false
+                    } else {
+                        activeStagedServer = created
+                        true
+                    }
+                }
+                if (!registered) {
+                    created.abort()
+                    releaseExportSlot(sessionId)
+                    call.resolve(buildExportFailurePayload("write-failed", "Export session was cancelled before start"))
+                    return@submitBackgroundTask
+                }
+
+                val started = submitBackgroundTask(
+                    onRejected = {
+                        created.abort()
+                        releaseExportSlot(sessionId)
+                        call.resolve(buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
+                    },
+                ) {
+                    created.start { runnable -> runnable.run() }
+                }
+                if (!started) {
+                    return@submitBackgroundTask
+                }
+
+                call.resolve(JSObject().apply {
+                    put("status", "ready")
+                    put("sessionId", created.sessionId)
+                    put("uploadUrl", created.uploadUrl)
+                    put("token", created.token)
+                    put("maxBytes", created.maxBytes)
+                })
+            } catch (err: Exception) {
+                server?.abort()
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, sessionId)
+                releaseExportSlot(sessionId)
+                call.resolve(buildExportFailurePayload("write-failed", err.message ?: "Failed to initialize staged export"))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun commitStagedExport(call: PluginCall) {
+        val sessionId = call.getString("sessionId")?.trim().orEmpty()
+        val safeFileName = AndroidFileExportHelper.sanitizeExportFileName(call.getString("fileName"))
+        val mimeType = AndroidFileExportHelper.normalizeMimeType(call.getString("mimeType"))
+
+        if (!AndroidFileExportHelper.isValidExportId(sessionId)) {
+            call.resolve(buildExportFailurePayload("missing-payload", "Invalid staged export session"))
+            return
+        }
+
+        val serverToClose = synchronized(exportLock) {
+            if (activeExportId != sessionId) {
+                null
+            } else {
+                val server = activeStagedServer
+                activeStagedServer = null
+                server
+            }
+        }
+        serverToClose?.close()
+
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (cacheDir == null) {
+            releaseExportSlot(sessionId)
+            call.resolve(buildExportFailurePayload("write-failed", "Android cache directory is unavailable"))
+            return
+        }
+
+        val pendingFile = AndroidFileExportHelper.pendingExportFile(cacheDir, sessionId)
+        if (!pendingFile.isFile) {
+            AndroidFileExportHelper.deletePendingExportFile(cacheDir, sessionId)
+            releaseExportSlot(sessionId)
+            call.resolve(buildExportFailurePayload("missing-payload", "Staged export payload is missing"))
+            return
+        }
+
+        stripPayloadAndBindStagedId(call.data, sessionId, safeFileName, mimeType)
+        launchSafOrShareFallback(call, sessionId, safeFileName, mimeType)
+    }
+
+    @PluginMethod
+    fun abortStagedExport(call: PluginCall) {
+        val sessionId = call.getString("sessionId")?.trim().orEmpty()
+        val serverToAbort = synchronized(exportLock) {
+            val server = activeStagedServer
+            if (server != null && (sessionId.isEmpty() || server.sessionId == sessionId)) {
+                activeStagedServer = null
+                if (activeExportId == server.sessionId) {
+                    activeExportId = null
+                }
+                server
+            } else {
+                if (sessionId.isNotEmpty() && activeExportId == sessionId) {
+                    activeExportId = null
+                }
+                null
+            }
+        }
+        serverToAbort?.abort()
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (AndroidFileExportHelper.isValidExportId(sessionId)) {
+            AndroidFileExportHelper.deletePendingExportFile(cacheDir, sessionId)
+        }
+        call.resolve(JSObject().apply {
+            put("aborted", true)
+        })
+    }
+
+    @PluginMethod
     fun exportFile(call: PluginCall) {
         val safeFileName = AndroidFileExportHelper.sanitizeExportFileName(call.getString("fileName"))
         val mimeType = AndroidFileExportHelper.normalizeMimeType(call.getString("mimeType"))
@@ -710,42 +1009,121 @@ class FoliaAndroidPlugin : Plugin() {
             return
         }
 
+        val exportId = AndroidFileExportHelper.generateExportId(16)
+        if (!tryAcquireExportSlot(exportId)) {
+            call.resolve(
+                buildExportFailurePayload(
+                    "export-in-progress",
+                    "Another file export is already in progress",
+                ),
+            )
+            return
+        }
+
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (cacheDir == null) {
+            releaseExportSlot(exportId)
+            call.resolve(buildExportFailurePayload("write-failed", "Android cache directory is unavailable"))
+            return
+        }
+
+        submitBackgroundTask(
+            onRejected = {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
+            },
+        ) {
+            try {
+                AndroidFileExportHelper.cleanupStaleExportFiles(
+                    cacheDir = cacheDir,
+                    activePendingExportIds = activePendingExportIdsSnapshot(),
+                )
+                AndroidFileExportHelper.stagePendingExportPayload(cacheDir, exportId, data, encoding)
+                stripPayloadAndBindStagedId(call.data, exportId, safeFileName, mimeType)
+                launchSafOrShareFallback(call, exportId, safeFileName, mimeType)
+            } catch (err: AndroidFileExportHelper.PayloadTooLargeException) {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("payload-too-large", err.message ?: "Export payload too large"))
+            } catch (err: IllegalArgumentException) {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("invalid-payload", err.message ?: "Invalid export payload"))
+            } catch (err: Exception) {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("write-failed", err.message ?: "Failed to stage exported file"))
+            }
+        }
+    }
+
+    private fun launchSafOrShareFallback(
+        call: PluginCall,
+        exportId: String,
+        safeFileName: String,
+        mimeType: String,
+    ) {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mimeType
             putExtra(Intent.EXTRA_TITLE, safeFileName)
         }
-
-        try {
-            startActivityForResult(call, intent, "handleExportFileResult")
-        } catch (_: ActivityNotFoundException) {
-            shareStagedExportFile(call, safeFileName, mimeType, encoding, data)
-        } catch (err: Exception) {
-            call.resolve(buildExportFailurePayload("picker-failed", err.message ?: "Failed to open Android save picker"))
+        runOnMainThread {
+            if (isDestroyed.get()) {
+                AndroidFileExportHelper.deletePendingExportFile(runCatching { context.cacheDir }.getOrNull(), exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("picker-failed", "Plugin destroyed before opening save picker"))
+                return@runOnMainThread
+            }
+            try {
+                startActivityForResult(call, intent, "handleExportFileResult")
+            } catch (_: ActivityNotFoundException) {
+                shareStagedExportFile(call, exportId, safeFileName, mimeType)
+            } catch (err: Exception) {
+                AndroidFileExportHelper.deletePendingExportFile(runCatching { context.cacheDir }.getOrNull(), exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("picker-failed", err.message ?: "Failed to open Android save picker"))
+            }
         }
     }
 
     @ActivityCallback
     private fun handleExportFileResult(call: PluginCall?, result: ActivityResult) {
         if (call == null) return
+        val stagedExportId = call.getString("stagedExportId")
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
         val targetUri = result.data?.data
         if (result.resultCode != Activity.RESULT_OK || targetUri == null) {
+            AndroidFileExportHelper.deletePendingExportFile(cacheDir, stagedExportId)
+            releaseExportSlot(stagedExportId)
             call.resolve(JSObject().apply {
                 put("status", "cancelled")
             })
             return
         }
 
-        val encoding = call.getString("encoding")?.trim()?.lowercase() ?: "utf8"
-        val data = call.getString("data")
-        if (data == null) {
+        if (cacheDir == null || !AndroidFileExportHelper.isValidExportId(stagedExportId)) {
+            AndroidFileExportHelper.deletePendingExportFile(cacheDir, stagedExportId)
+            releaseExportSlot(stagedExportId)
             call.resolve(buildExportFailurePayload("missing-payload", "Export payload is missing"))
             return
         }
 
-        aiExecutor.execute {
+        val exportId = stagedExportId!!
+        submitBackgroundTask(
+            onRejected = {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
+            },
+        ) {
             try {
-                val bytes = AndroidFileExportHelper.decodePayload(data, encoding)
+                val pendingFile = AndroidFileExportHelper.pendingExportFile(cacheDir, exportId)
+                if (!pendingFile.isFile) {
+                    call.resolve(buildExportFailurePayload("missing-payload", "Staged export payload is missing"))
+                    return@submitBackgroundTask
+                }
                 val outputStream = try {
                     context.contentResolver.openOutputStream(targetUri, "wt")
                 } catch (_: Exception) {
@@ -753,10 +1131,10 @@ class FoliaAndroidPlugin : Plugin() {
                 } ?: context.contentResolver.openOutputStream(targetUri)
                 if (outputStream == null) {
                     call.resolve(buildExportFailurePayload("open-stream-failed", "Could not open destination file for writing"))
-                    return@execute
+                    return@submitBackgroundTask
                 }
                 val bytesWritten = outputStream.use { out ->
-                    AndroidFileExportHelper.writeBytesToStream(bytes, out)
+                    AndroidFileExportHelper.copyFileToStream(pendingFile, out)
                 }
                 call.resolve(JSObject().apply {
                     put("status", "saved")
@@ -769,21 +1147,42 @@ class FoliaAndroidPlugin : Plugin() {
                 call.resolve(buildExportFailurePayload("invalid-payload", err.message ?: "Invalid export payload"))
             } catch (err: Exception) {
                 call.resolve(buildExportFailurePayload("write-failed", err.message ?: "Failed to write exported file"))
+            } finally {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
             }
         }
     }
 
     private fun shareStagedExportFile(
         call: PluginCall,
+        exportId: String,
         fileName: String,
         mimeType: String,
-        encoding: String,
-        data: String,
     ) {
-        aiExecutor.execute {
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (cacheDir == null) {
+            releaseExportSlot(exportId)
+            call.resolve(buildExportFailurePayload("write-failed", "Android cache directory is unavailable"))
+            return
+        }
+
+        submitBackgroundTask(
+            onRejected = {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
+            },
+        ) {
             try {
-                val bytes = AndroidFileExportHelper.decodePayload(data, encoding)
-                val staged = AndroidFileExportHelper.stageCacheExportFile(context.cacheDir, fileName, bytes)
+                val pendingFile = AndroidFileExportHelper.pendingExportFile(cacheDir, exportId)
+                val staged = AndroidFileExportHelper.movePendingToShareExportFile(
+                    cacheDir = cacheDir,
+                    pendingFile = pendingFile,
+                    fileName = fileName,
+                    exportId = exportId,
+                )
+                val bytesWritten = staged.length()
                 val contentUri = FileProvider.getUriForFile(
                     context,
                     "${context.packageName}.fileprovider",
@@ -804,15 +1203,21 @@ class FoliaAndroidPlugin : Plugin() {
                         call.resolve(JSObject().apply {
                             put("status", "saved")
                             put("uri", contentUri.toString())
-                            put("bytesWritten", bytes.size)
+                            put("bytesWritten", bytesWritten)
                         })
                     } catch (err: Exception) {
                         call.resolve(buildExportFailurePayload("share-failed", err.message ?: "Failed to share exported file"))
+                    } finally {
+                        releaseExportSlot(exportId)
                     }
                 }
             } catch (err: AndroidFileExportHelper.PayloadTooLargeException) {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
                 call.resolve(buildExportFailurePayload("payload-too-large", err.message ?: "Export payload too large"))
             } catch (err: Exception) {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
                 call.resolve(buildExportFailurePayload("write-failed", err.message ?: "Failed to stage exported file"))
             }
         }
@@ -852,7 +1257,9 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun getStorageInfo(call: PluginCall) {
-        aiExecutor.execute {
+        submitBackgroundTask(
+            onRejected = { call.reject("Plugin destroyed before inspecting Android storage") },
+        ) {
             try {
                 call.resolve(buildStorageInfoPayload())
             } catch (err: Exception) {
@@ -863,7 +1270,9 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun clearNativeCache(call: PluginCall) {
-        aiExecutor.execute {
+        submitBackgroundTask(
+            onRejected = { call.reject("Plugin destroyed before clearing Android cache") },
+        ) {
             try {
                 FoliaHttpClients.evictCoverCache()
                 val act = bridge?.activity
@@ -884,7 +1293,10 @@ class FoliaAndroidPlugin : Plugin() {
                         Thread.currentThread().interrupt()
                     }
                 }
-                clearAppOwnedCacheDirectory(context.cacheDir)
+                clearAppOwnedCacheDirectory(
+                    cacheDir = context.cacheDir,
+                    activePendingExportIds = activePendingExportIdsSnapshot(),
+                )
                 call.resolve(buildStorageInfoPayload())
             } catch (err: Exception) {
                 call.reject("Failed to clear Android cache directory", err)
@@ -901,7 +1313,7 @@ class FoliaAndroidPlugin : Plugin() {
      */
     @PluginMethod
     fun trimWebViewMemory(call: PluginCall) {
-        aiExecutor.execute {
+        submitBackgroundTask {
             FoliaHttpClients.evictIdleConnections()
         }
         activity?.runOnUiThread {
@@ -1050,14 +1462,27 @@ class FoliaAndroidPlugin : Plugin() {
             call.reject("Android activity is not available for WebView login")
             return
         }
-        if (
-            sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true) &&
-            safeInitialUrl == null &&
-            !preferEmbeddedWebView &&
-            soundCloudOAuthManager.isConfigured()
+        when (
+            SoundCloudOAuthManager.resolveWebLoginRoute(
+                sourceId = sourceId,
+                hasSafeInitialUrl = safeInitialUrl != null,
+                preferEmbeddedWebView = preferEmbeddedWebView,
+                isOAuthConfigured = soundCloudOAuthManager.isConfigured(),
+            )
         ) {
-            startSoundCloudCustomTabsOAuth(act, call)
-            return
+            top.izuna.foliamajor.android.source.SoundCloudWebLoginRoute.OAUTH_CUSTOM_TABS -> {
+                startSoundCloudCustomTabsOAuth(act, call)
+                return
+            }
+            top.izuna.foliamajor.android.source.SoundCloudWebLoginRoute.OAUTH_NOT_CONFIGURED -> {
+                resolveSoundCloudOAuthCall(
+                    call = call,
+                    status = "failed",
+                    errorCode = BrowserLaunchResult.ERROR_NOT_CONFIGURED,
+                )
+                return
+            }
+            top.izuna.foliamajor.android.source.SoundCloudWebLoginRoute.EMBEDDED_WEBVIEW -> Unit
         }
         prepareEmbeddedWebLogin(sourceId)
         val resolvedOnce = AtomicBoolean(false)
@@ -1500,6 +1925,276 @@ class FoliaAndroidPlugin : Plugin() {
             })
         } catch (err: Exception) {
             call.reject("Failed to open official source app", err)
+        }
+    }
+
+    private fun emitLocalScanProgress(active: Boolean, folderName: String, completedSongs: Int, totalSongs: Int) {
+        val payload = JSObject().apply {
+            put("active", active)
+            put("folderName", folderName)
+            put("completedSongs", completedSongs)
+            put("totalSongs", totalSongs)
+        }
+        val script = buildLocalScanProgressDispatchScript(active, folderName, completedSongs, totalSongs)
+        val deliver = Runnable {
+            try {
+                bridge?.webView?.evaluateJavascript(script, null)
+            } catch (_: Exception) {
+                // Fall through to Capacitor listener channel.
+            }
+            try {
+                notifyListeners("localLibraryScanProgress", payload, false)
+            } catch (_: Exception) {
+                // Ignore if bridge is tearing down.
+            }
+        }
+        runOnMainThread { deliver.run() }
+    }
+
+    @PluginMethod
+    fun pickLocalDirectory(call: PluginCall) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+            )
+        }
+        try {
+            startActivityForResult(call, intent, "handlePickLocalDirectoryResult")
+        } catch (_: ActivityNotFoundException) {
+            call.resolve(JSObject().apply {
+                put("status", "failed")
+                put("reason", "picker-unavailable")
+                put("message", "Android document tree picker is unavailable on this device")
+            })
+        } catch (err: Exception) {
+            call.resolve(JSObject().apply {
+                put("status", "failed")
+                put("reason", "picker-failed")
+                put("message", err.message ?: "Failed to open Android folder picker")
+            })
+        }
+    }
+
+    @ActivityCallback
+    private fun handlePickLocalDirectoryResult(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val treeUri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || treeUri == null) {
+            call.resolve(JSObject().apply {
+                put("status", "cancelled")
+            })
+            return
+        }
+        aiExecutor.execute {
+            try {
+                val persisted = safLocalLibrary.persistTreePermission(treeUri)
+                val displayName = safLocalLibrary.resolveTreeDisplayName(treeUri)
+                call.resolve(JSObject().apply {
+                    put("status", "selected")
+                    put("treeUri", treeUri.toString())
+                    put("displayName", displayName)
+                    put("persisted", persisted)
+                })
+            } catch (err: Exception) {
+                call.resolve(JSObject().apply {
+                    put("status", "failed")
+                    put("reason", "persist-failed")
+                    put("message", err.message ?: "Failed to persist folder permission")
+                })
+            }
+        }
+    }
+
+    @PluginMethod
+    fun listLocalDirectories(call: PluginCall) {
+        aiExecutor.execute {
+            try {
+                val dirs = safLocalLibrary.listAuthorizedDirectories()
+                val arr = JSArray()
+                for (dir in dirs) {
+                    arr.put(JSObject().apply {
+                        put("treeUri", dir.treeUri)
+                        put("displayName", dir.displayName)
+                        put("readable", dir.readable)
+                    })
+                }
+                call.resolve(JSObject().apply {
+                    put("directories", arr)
+                })
+            } catch (err: Exception) {
+                call.reject("Failed to list authorized local directories", err)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun checkLocalDirectoryPermission(call: PluginCall) {
+        val treeUri = call.getString("treeUri")?.trim().orEmpty()
+        if (treeUri.isEmpty()) {
+            call.resolve(JSObject().apply {
+                put("granted", false)
+                put("readable", false)
+                put("displayName", "")
+            })
+            return
+        }
+        aiExecutor.execute {
+            try {
+                val info = safLocalLibrary.checkTreePermission(treeUri)
+                call.resolve(JSObject().apply {
+                    put("granted", info.readable)
+                    put("readable", info.readable)
+                    put("displayName", info.displayName)
+                })
+            } catch (err: Exception) {
+                call.reject("Failed to check local directory permission", err)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun releaseLocalDirectory(call: PluginCall) {
+        val treeUri = call.getString("treeUri")?.trim().orEmpty()
+        if (treeUri.isEmpty()) {
+            call.resolve(JSObject().apply { put("released", false) })
+            return
+        }
+        aiExecutor.execute {
+            val released = safLocalLibrary.releaseTreePermission(treeUri)
+            call.resolve(JSObject().apply { put("released", released) })
+        }
+    }
+
+    @PluginMethod
+    fun scanLocalDirectory(call: PluginCall) {
+        val treeUri = call.getString("treeUri")?.trim().orEmpty()
+        if (treeUri.isEmpty()) {
+            call.reject("treeUri is required")
+            return
+        }
+        val rootFolderName = call.getString("rootFolderName")?.trim()
+        val ignoredFolderPaths = LinkedHashSet<String>()
+        val rawIgnored = call.getArray("ignoredFolderPaths")
+        if (rawIgnored != null) {
+            for (i in 0 until rawIgnored.length()) {
+                val path = rawIgnored.optString(i, "").trim()
+                if (path.isNotEmpty()) ignoredFolderPaths.add(path)
+            }
+        }
+        val knownSignatures = LinkedHashMap<String, String>()
+        val rawKnown = call.getObject("knownSignatures")
+        if (rawKnown != null) {
+            val keys = rawKnown.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = rawKnown.optString(key, "")
+                if (value.isNotEmpty()) knownSignatures[key] = value
+            }
+        }
+
+        aiExecutor.execute {
+            var activeFolder = rootFolderName.orEmpty()
+            var lastCompleted = 0
+            var lastTotal = 0
+            try {
+                val result = safLocalLibrary.scanTree(
+                    treeUriString = treeUri,
+                    rootFolderNameOverride = rootFolderName,
+                    ignoredFolderPaths = ignoredFolderPaths,
+                    knownSignatures = knownSignatures,
+                ) { completed, total, folder ->
+                    activeFolder = folder
+                    lastCompleted = completed
+                    lastTotal = total
+                    emitLocalScanProgress(true, folder, completed, total)
+                }
+                emitLocalScanProgress(false, result.rootFolderName, result.audioTracks.size, result.audioTracks.size)
+
+                val filesArr = JSArray()
+                for (file in result.files) {
+                    filesArr.put(JSObject().apply {
+                        put("name", file.name)
+                        put("relativePath", file.relativePath)
+                        put("kind", file.kind)
+                        put("size", file.size)
+                        put("lastModified", file.lastModified)
+                        put("documentUri", file.documentUri)
+                        put("mimeType", file.mimeType)
+                    })
+                }
+
+                val tracksArr = JSArray()
+                for (track in result.audioTracks) {
+                    tracksArr.put(JSObject().apply {
+                        put("documentUri", track.documentUri)
+                        put("fileName", track.fileName)
+                        put("folderName", track.folderName)
+                        put("relativePath", track.relativePath)
+                        put("size", track.size)
+                        put("lastModified", track.lastModified)
+                        put("mimeType", track.mimeType)
+                        put("reused", track.reused)
+                        put("durationMs", track.durationMs)
+                        put("bitrate", track.bitrate)
+                        if (track.title != null) put("title", track.title)
+                        if (track.artist != null) put("artist", track.artist)
+                        if (track.albumArtist != null) put("albumArtist", track.albumArtist)
+                        if (track.album != null) put("album", track.album)
+                        if (track.trackNumber != null) put("trackNumber", track.trackNumber)
+                        if (track.discNumber != null) put("discNumber", track.discNumber)
+                        put("hasEmbeddedCover", track.hasEmbeddedCover)
+                    })
+                }
+
+                val lyricsArr = JSArray()
+                for (lyric in result.lyrics) {
+                    lyricsArr.put(JSObject().apply {
+                        put("name", lyric.name)
+                        put("relativePath", lyric.relativePath)
+                        put("kind", lyric.kind)
+                        put("size", lyric.size)
+                        put("lastModified", lyric.lastModified)
+                        put("content", lyric.content)
+                    })
+                }
+
+                val coversArr = JSArray()
+                for (cover in result.covers) {
+                    coversArr.put(JSObject().apply {
+                        put("name", cover.name)
+                        put("relativePath", cover.relativePath)
+                        put("folderName", cover.folderName)
+                        put("size", cover.size)
+                        put("lastModified", cover.lastModified)
+                        put("documentUri", cover.documentUri)
+                        put("mimeType", cover.mimeType)
+                    })
+                }
+
+                val unreadableArr = JSArray()
+                for (path in result.unreadablePaths) {
+                    unreadableArr.put(path)
+                }
+
+                call.resolve(JSObject().apply {
+                    put("treeUri", result.treeUri)
+                    put("rootFolderName", result.rootFolderName)
+                    put("relevantFileCount", result.relevantFileCount)
+                    put("ignoreRuleCount", result.ignoreRuleCount)
+                    put("unreadablePaths", unreadableArr)
+                    put("files", filesArr)
+                    put("audioTracks", tracksArr)
+                    put("lyrics", lyricsArr)
+                    put("covers", coversArr)
+                })
+            } catch (err: Exception) {
+                if (lastTotal > 0 || activeFolder.isNotEmpty()) {
+                    emitLocalScanProgress(false, activeFolder, lastCompleted, lastTotal)
+                }
+                call.reject("Failed to scan local directory", err)
+            }
         }
     }
 }

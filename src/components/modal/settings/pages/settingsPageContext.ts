@@ -64,7 +64,7 @@ export type SettingsPageContextValue = {
         onToggleCustomThemePreferred: (enabled: boolean) => void;
         onToggleSongThemeAutoSwitch: (enabled: boolean) => void;
         onToggleSongThemeAutoGenerate: (enabled: boolean) => void;
-        onChangeThemeGenerationSource: (source: ThemeGenerationSource) => void;
+        onChangeThemeGenerationSource: (source: ThemeGenerationSource, options?: { silent?: boolean }) => void;
     };
     /** Opens the lyric animation workbench over the dialog. */
     onOpenVisPlayground: () => void;

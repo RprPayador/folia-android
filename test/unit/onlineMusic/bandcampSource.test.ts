@@ -22,6 +22,7 @@ import {
     type BandcampSourceEnv,
     type BandcampTransport,
 } from '../../../sources/bandcamp/core';
+import { resetBandcampRuntimeCache } from '../../../sources/bandcamp/core/bandcampProvider';
 
 // Unit tests for Bandcamp HTML/JSON parsers and Folium 2 source behavior (mocked local fixtures, no live network).
 
@@ -1124,10 +1125,9 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
 
         const def = createSource(createTestEnv(transport));
         const page1 = await def.capabilities['library@1']!.getUserAlbums!('4242', 60, 0);
-        expect(collectionTokens).toHaveLength(2);
-        expect(collectionTokens[1]).toBe('1700000100:100:a::');
-        expect(wishlistTokens).toHaveLength(2);
-        expect(wishlistTokens[1]).toBe('1700000200:1100:a::');
+        // On-demand cursor pagination: first page (60 items) fetches only 1 page per stream (2 POSTs total).
+        expect(collectionTokens).toHaveLength(1);
+        expect(wishlistTokens).toHaveLength(1);
 
         // First page (60 items) surfaces BOTH Collection (30) and Wishlist (30) with authoritative group totals.
         expect(page1.total).toBe(240);
@@ -1139,10 +1139,23 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
         expect(p1Collections[0].data?.collectionGroupTotal).toBe(125);
         expect(p1Wishlists[0].data?.collectionGroupTotal).toBe(115);
 
-        // Drain all remaining pages from cache without extra HTTP calls.
-        const all = [...page1.items];
-        let cursor = page1.nextOffset ?? 0;
-        let hasMore = page1.hasMore;
+        // Pages 2 & 3 (offsets 60 and 120) are served from the 200-item local buffer with 0 extra HTTP calls.
+        const page2 = await def.capabilities['library@1']!.getUserAlbums!('4242', 60, page1.nextOffset ?? 0);
+        expect(page2.items).toHaveLength(60);
+        expect(page2.hasMore).toBe(true);
+        expect(collectionTokens).toHaveLength(1);
+        expect(wishlistTokens).toHaveLength(1);
+
+        const page3 = await def.capabilities['library@1']!.getUserAlbums!('4242', 60, page2.nextOffset ?? 0);
+        expect(page3.items).toHaveLength(60);
+        expect(page3.hasMore).toBe(true);
+        expect(collectionTokens).toHaveLength(1);
+        expect(wishlistTokens).toHaveLength(1);
+
+        // Page 4 (offset 180) exhausts the local buffer and fetches page 2 for both streams along lastToken.
+        const all = [...page1.items, ...page2.items, ...page3.items];
+        let cursor = page3.nextOffset ?? 0;
+        let hasMore = page3.hasMore;
         while (hasMore) {
             const next = await def.capabilities['library@1']!.getUserAlbums!('4242', 60, cursor);
             all.push(...next.items);
@@ -1150,10 +1163,229 @@ describe('Bandcamp Folium 2 source lifecycle', () => {
             hasMore = next.hasMore;
         }
         expect(all).toHaveLength(240);
+        expect(new Set(all.map(item => item.id)).size).toBe(240);
         expect(all.filter(item => item.data?.collectionGroup === 'collection')).toHaveLength(125);
         expect(all.filter(item => item.data?.collectionGroup === 'wishlist')).toHaveLength(115);
         expect(collectionTokens).toHaveLength(2);
+        expect(collectionTokens[1]).toBe('1700000100:100:a::');
         expect(wishlistTokens).toHaveLength(2);
+        expect(wishlistTokens[1]).toBe('1700000200:1100:a::');
+    });
+
+    it('reuses first-page TTL cache, coalesces concurrent offset=0 calls, and invalidates on TTL/reset/login/fan switch', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+
+            const makePage = (prefix: string, start: number, count: number) => (
+                Array.from({ length: count }, (_, idx) => {
+                    const n = start + idx;
+                    return {
+                        tralbum_id: n,
+                        tralbum_type: 'a',
+                        band_name: `${prefix} Artist ${n}`,
+                        item_title: `${prefix} Album ${n}`,
+                        item_url: `https://label.bandcamp.com/album/${prefix.toLowerCase()}-${n}`,
+                        item_art_id: 600000 + n,
+                        num_streamable_tracks: 4,
+                    };
+                })
+            );
+
+            let collectionCalls = 0;
+            let wishlistCalls = 0;
+            let blockFirstCollection = true;
+            let markFirstCollectionStarted!: () => void;
+            const firstCollectionStarted = new Promise<void>(resolve => {
+                markFirstCollectionStarted = resolve;
+            });
+            let releaseFirstCollection!: () => void;
+            const firstCollectionGate = new Promise<void>(resolve => {
+                releaseFirstCollection = resolve;
+            });
+            let currentFanId = '4242';
+
+            const transport: BandcampTransport = {
+                request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                    if (req.url.includes('/api/fan/2/collection_summary')) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            statusText: 'OK',
+                            bodyText: JSON.stringify({
+                                fan_id: Number(currentFanId),
+                                collection_summary: {
+                                    fan_id: Number(currentFanId),
+                                    username: `fan${currentFanId}`,
+                                    name: `Fan ${currentFanId}`,
+                                },
+                            }),
+                        };
+                    }
+                    if (req.url.includes('/api/fancollection/1/collection_items')) {
+                        collectionCalls += 1;
+                        if (blockFirstCollection) {
+                            blockFirstCollection = false;
+                            markFirstCollectionStarted();
+                            await firstCollectionGate;
+                        }
+                        return {
+                            ok: true,
+                            status: 200,
+                            statusText: 'OK',
+                            bodyText: JSON.stringify({
+                                more_available: true,
+                                last_token: `tok-col-${collectionCalls}`,
+                                collection_count: 150,
+                                items: makePage('Col', 1, 100),
+                            }),
+                        };
+                    }
+                    if (req.url.includes('/api/fancollection/1/wishlist_items')) {
+                        wishlistCalls += 1;
+                        return {
+                            ok: true,
+                            status: 200,
+                            statusText: 'OK',
+                            bodyText: JSON.stringify({
+                                more_available: true,
+                                last_token: `tok-wish-${wishlistCalls}`,
+                                wishlist_count: 150,
+                                items: makePage('Wish', 1001, 100),
+                            }),
+                        };
+                    }
+                    return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+                }),
+                getAuthStatus: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+                saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+                clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+                openWebLogin: async () => ({ status: 'authenticated', hasCookie: true, updatedAt: Date.now() }),
+            };
+
+            const def = createSource(createTestEnv(transport));
+
+            // 1. Concurrent offset=0 calls coalesce into a single pair of POST requests (2 total).
+            const firstConcurrent = Promise.all([
+                def.capabilities['library@1']!.getUserAlbums!('4242', 60, 0),
+                def.capabilities['library@1']!.getUserAlbums!('4242', 60, 0),
+            ]);
+            await firstCollectionStarted;
+            releaseFirstCollection();
+            const [resA, resB] = await firstConcurrent;
+            expect(resA.items).toHaveLength(60);
+            expect(resB.items).toHaveLength(60);
+            expect(collectionCalls).toBe(1);
+            expect(wishlistCalls).toBe(1);
+
+            // 2. Repeated offset=0 call within 5-minute TTL hits cache with 0 extra HTTP calls.
+            vi.advanceTimersByTime(4 * 60 * 1000);
+            const cachedPage = await def.capabilities['library@1']!.getUserAlbums!('4242', 60, 0);
+            expect(cachedPage.items).toHaveLength(60);
+            expect(collectionCalls).toBe(1);
+            expect(wishlistCalls).toBe(1);
+
+            // 3. TTL expiration (> 5 min) invalidates session and re-fetches from initial cursor.
+            vi.advanceTimersByTime(2 * 60 * 1000);
+            await def.capabilities['library@1']!.getUserAlbums!('4242', 60, 0);
+            expect(collectionCalls).toBe(2);
+            expect(wishlistCalls).toBe(2);
+
+            // 4. resetBandcampRuntimeCache invalidates session.
+            resetBandcampRuntimeCache();
+            await def.capabilities['library@1']!.getUserAlbums!('4242', 60, 0);
+            expect(collectionCalls).toBe(3);
+            expect(wishlistCalls).toBe(3);
+
+            // 5. Re-login via submitLoginForm invalidates session.
+            await def.capabilities['auth@1']!.submitLoginForm!({ cookie: 'identity=fresh-cookie' });
+            await def.capabilities['library@1']!.getUserAlbums!('4242', 60, 0);
+            expect(collectionCalls).toBe(4);
+            expect(wishlistCalls).toBe(4);
+
+            // 6. Switching fanId invalidates previous fan's session.
+            currentFanId = '9999';
+            await def.capabilities['library@1']!.getUserAlbums!('9999', 60, 0);
+            expect(collectionCalls).toBe(5);
+            expect(wishlistCalls).toBe(5);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('reduces large-library (10 pages x 2 streams) first-page POST count from 20 to 2', async () => {
+        const TOTAL_PAGES = 10;
+        const PAGE_SIZE = 100;
+        let collectionPosts = 0;
+        let wishlistPosts = 0;
+
+        const makePageItems = (prefix: string, pageNum: number) => (
+            Array.from({ length: PAGE_SIZE }, (_, idx) => {
+                const n = (pageNum - 1) * PAGE_SIZE + idx + 1;
+                return {
+                    tralbum_id: (prefix === 'Wish' ? 100_000 : 0) + n,
+                    tralbum_type: 'a',
+                    band_name: `${prefix} Artist ${n}`,
+                    item_title: `${prefix} Album ${n}`,
+                    item_url: `https://label.bandcamp.com/album/${prefix.toLowerCase()}-${n}`,
+                    item_art_id: 700000 + n,
+                    num_streamable_tracks: 3,
+                };
+            })
+        );
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/api/fancollection/1/collection_items')) {
+                    collectionPosts += 1;
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            more_available: collectionPosts < TOTAL_PAGES,
+                            last_token: `col-page-${collectionPosts}`,
+                            collection_count: TOTAL_PAGES * PAGE_SIZE,
+                            items: makePageItems('Col', collectionPosts),
+                        }),
+                    };
+                }
+                if (req.url.includes('/api/fancollection/1/wishlist_items')) {
+                    wishlistPosts += 1;
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            more_available: wishlistPosts < TOTAL_PAGES,
+                            last_token: `wish-page-${wishlistPosts}`,
+                            wishlist_count: TOTAL_PAGES * PAGE_SIZE,
+                            items: makePageItems('Wish', wishlistPosts),
+                        }),
+                    };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'authenticated', hasCookie: true, updatedAt: Date.now() }),
+        };
+
+        const def = createSource(createTestEnv(transport));
+        const firstPage = await def.capabilities['library@1']!.getUserAlbums!('4242', 60, 0);
+
+        // Before optimization: 20 POSTs (10 collection + 10 wishlist). After optimization: 2 POSTs total.
+        expect(collectionPosts).toBe(1);
+        expect(wishlistPosts).toBe(1);
+        expect(collectionPosts + wishlistPosts).toBe(2);
+        expect(firstPage.items).toHaveLength(60);
+        expect(firstPage.total).toBe(2000);
+        expect(firstPage.hasMore).toBe(true);
+        expect(firstPage.items.filter(item => item.data?.collectionGroup === 'collection')).toHaveLength(30);
+        expect(firstPage.items.filter(item => item.data?.collectionGroup === 'wishlist')).toHaveLength(30);
+        expect(firstPage.items[0].data?.collectionGroupTotal).toBe(1000);
+        expect(firstPage.items[1].data?.collectionGroupTotal).toBe(1000);
     });
 });
 

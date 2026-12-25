@@ -205,6 +205,12 @@ describe('home row fit (horizontal home strip)', () => {
     it('scrolls the nav only when even single-character tabs do not fit', () => {
         expect(fit(200).overflowing).toBe(true);
         expect(fit(300, 80).overflowing).toBe(true);
+        expect(resolveSeamRowFit({
+            available: 100,
+            extras: 0,
+            nav: { titled: 200, untitled: 180, noShortcuts: 140, short: 60 },
+            account,
+        }).overflowing).toBe(true);
     });
 
     it('gives the page tools way one cell at a time after the account name and before the tab names', () => {

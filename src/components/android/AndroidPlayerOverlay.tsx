@@ -77,6 +77,7 @@ export interface AndroidPlayerOverlayProps {
     onPlaySong: (song: SongResult, queue: SongResult[]) => void;
     onOpenLattice?: () => void;
     onOpenSettings?: () => void;
+    isDaylight?: boolean;
     bgMode?: ThemeMode;
     hasAiTheme?: boolean;
     hasCustomTheme?: boolean;
@@ -108,7 +109,6 @@ const formatClock = (seconds: number): string => {
 
 const LARGE_ARTWORK_PX = 600;
 const HEADER_ARTWORK_PX = 256;
-const BACKDROP_ARTWORK_PX = 96;
 const QUEUE_ROW_HEIGHT = 62;
 
 export interface FullscreenTrackInfoLayout {
@@ -191,6 +191,7 @@ interface QueueDrawerRowProps {
     playQueue: SongResult[];
     currentSongKey: string | null;
     unknownArtistLabel: string;
+    isDaylight: boolean;
     onSelectSong: (song: SongResult) => void;
 }
 
@@ -200,6 +201,7 @@ const QueueDrawerRow = ({
     playQueue,
     currentSongKey,
     unknownArtistLabel,
+    isDaylight,
     onSelectSong,
 }: RowComponentProps<QueueDrawerRowProps>): React.ReactElement | null => {
     const song = playQueue.at(index);
@@ -212,15 +214,17 @@ const QueueDrawerRow = ({
                 type="button"
                 onClick={() => onSelectSong(song)}
                 className={`android-list-row flex h-[56px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left ${
-                    isActive ? 'bg-white/14 font-semibold text-white' : 'active:bg-white/10'
+                    isActive
+                        ? (isDaylight ? 'bg-zinc-900/10 font-semibold text-zinc-900' : 'bg-white/14 font-semibold text-white')
+                        : (isDaylight ? 'text-zinc-800 active:bg-zinc-900/8' : 'active:bg-white/10')
                 }`}
             >
-                <span className="w-7 shrink-0 text-center text-xs tabular-nums text-white/65">
+                <span className={`w-7 shrink-0 text-center text-xs tabular-nums ${isDaylight ? 'text-zinc-500' : 'text-white/65'}`}>
                     {index + 1}
                 </span>
                 <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium sm:text-[15px]">{song.name}</div>
-                    <div className="truncate text-xs text-white/70">
+                    <div className={`truncate text-xs ${isDaylight ? 'text-zinc-500' : 'text-white/70'}`}>
                         {getSongArtistLabel(song) || unknownArtistLabel}
                     </div>
                 </div>
@@ -256,12 +260,14 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
     onSeek,
     seekLabel,
     compact = false,
+    isDaylight = false,
 }: {
     currentTime: MotionValue<number>;
     safeDuration: number;
     onSeek: (timeSec: number) => void;
     seekLabel: string;
     compact?: boolean;
+    isDaylight?: boolean;
 }) {
     const [displaySec, setDisplaySec] = useState(() => currentTime.get());
     const [scrubbingSec, setScrubbingSec] = useState<number | null>(null);
@@ -342,7 +348,7 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
 
     return (
         <div className="flex w-full items-center gap-2.5">
-            <span className="w-9 shrink-0 text-right text-[11px] font-medium tabular-nums text-white/70">
+            <span className={`w-9 shrink-0 text-right text-[11px] font-medium tabular-nums ${isDaylight ? 'text-zinc-600' : 'text-white/70'}`}>
                 {formatClock(activeTimeSec)}
             </span>
             <div
@@ -376,17 +382,17 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
                     }}
                     className="android-scrubber-input absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
                 />
-                <div className="android-scrubber-track h-1 w-full overflow-hidden rounded-full bg-white/25">
-                    <div className="android-scrubber-fill h-full w-full rounded-full bg-white" />
+                <div className={`android-scrubber-track h-1 w-full overflow-hidden rounded-full ${isDaylight ? 'bg-zinc-900/18' : 'bg-white/25'}`}>
+                    <div className={`android-scrubber-fill h-full w-full rounded-full ${isDaylight ? 'bg-zinc-900' : 'bg-white'}`} />
                 </div>
                 <div
                     aria-hidden="true"
                     className="android-scrubber-thumb-track pointer-events-none absolute inset-y-0 left-2 right-2"
                 >
-                    <span className="android-scrubber-thumb absolute right-0 top-1/2 h-3.5 w-3.5 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.45)]" />
+                    <span className={`android-scrubber-thumb absolute right-0 top-1/2 h-3.5 w-3.5 rounded-full ${isDaylight ? 'bg-zinc-900 shadow-[0_1px_6px_rgba(0,0,0,0.28)]' : 'bg-white shadow-[0_1px_6px_rgba(0,0,0,0.45)]'}`} />
                 </div>
             </div>
-            <span className="w-9 shrink-0 text-[11px] font-medium tabular-nums text-white/70">
+            <span className={`w-9 shrink-0 text-[11px] font-medium tabular-nums ${isDaylight ? 'text-zinc-600' : 'text-white/70'}`}>
                 {formatClock(safeDuration)}
             </span>
         </div>
@@ -419,6 +425,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
     onPlaySong,
     onOpenLattice,
     onOpenSettings,
+    isDaylight = false,
     bgMode = 'default',
     hasAiTheme = false,
     hasCustomTheme = false,
@@ -473,7 +480,6 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
     const rawArtwork = coverUrl || (currentSong ? getSongCoverUrl(currentSong) : '') || '';
     const largeArtwork = rawArtwork ? getSizedCoverUrl(rawArtwork, LARGE_ARTWORK_PX) : '';
     const headerArtwork = rawArtwork ? getSizedCoverUrl(rawArtwork, HEADER_ARTWORK_PX) : '';
-    const backdropArtwork = canSplitLandscape && rawArtwork ? getSizedCoverUrl(rawArtwork, BACKDROP_ARTWORK_PX) : '';
     const artistLabel = currentSong ? (getSongArtistLabel(currentSong) || t('player.unknownArtist')) : '';
     const albumLabel = currentSong ? getSongAlbumLabel(currentSong) : '';
     const safeDuration = Number.isFinite(duration) && duration > 0
@@ -552,8 +558,9 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         playQueue,
         currentSongKey,
         unknownArtistLabel,
+        isDaylight,
         onSelectSong: handleQueueSelectSong,
-    }), [currentSongKey, handleQueueSelectSong, playQueue, unknownArtistLabel]);
+    }), [currentSongKey, handleQueueSelectSong, isDaylight, playQueue, unknownArtistLabel]);
     const queueListHeight = computeAndroidQueueListHeight(
         viewport.height,
         playQueue.length,
@@ -570,6 +577,20 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         };
     }, [t]);
 
+    // Semantic surface classes shared across dark and daylight themes.
+    const likeDisabledClass = isDaylight
+        ? 'cursor-not-allowed border-zinc-900/8 bg-zinc-900/[0.04] text-zinc-900/35'
+        : 'cursor-not-allowed border-white/8 bg-white/[0.04] text-white/38';
+    const likeNeutralClass = isDaylight
+        ? 'border-zinc-900/12 bg-white/55 text-zinc-800 active:scale-95 active:bg-zinc-900/10'
+        : 'border-white/14 bg-white/[0.09] text-white/90 active:scale-95 active:bg-white/20';
+    const cloudLikedClass = isDaylight
+        ? 'border-rose-500/35 bg-rose-500/12 text-rose-700 active:scale-95'
+        : 'border-rose-400/45 bg-rose-500/22 text-rose-200 active:scale-95';
+    const localLikedClass = isDaylight
+        ? 'border-amber-600/35 bg-amber-500/14 text-amber-800 active:scale-95'
+        : 'border-amber-300/45 bg-amber-400/20 text-amber-100 active:scale-95';
+
     // Elapsed — thin track — remaining on one row; the thumb's own position is drawn at the exact value the
     // invisible range input maps to (see .android-scrubber in android.css), so what is touched is what moves.
     const renderScrubber = (compact = false) => (
@@ -579,6 +600,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             onSeek={onSeek}
             seekLabel={t('android.actions.seekProgress')}
             compact={compact}
+            isDaylight={isDaylight}
         />
     );
 
@@ -597,10 +619,10 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                 fullWidth ? 'w-full rounded-xl px-2.5' : 'shrink-0 rounded-full px-3.5'
             } ${
                 dualLikes.cloud.disabled
-                    ? 'cursor-not-allowed border-white/8 bg-white/[0.04] text-white/38'
+                    ? likeDisabledClass
                     : effectiveCloudLiked
-                        ? 'border-rose-400/45 bg-rose-500/22 text-rose-200 active:scale-95'
-                        : 'border-white/14 bg-white/[0.09] text-white/90 active:scale-95 active:bg-white/20'
+                        ? cloudLikedClass
+                        : likeNeutralClass
             }`}
         >
             <Heart size={15} fill={effectiveCloudLiked ? 'currentColor' : 'none'} className="shrink-0" />
@@ -625,10 +647,10 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                 fullWidth ? 'w-full rounded-xl px-2.5' : 'shrink-0 rounded-full px-3.5'
             } ${
                 dualLikes.local.disabled
-                    ? 'cursor-not-allowed border-white/8 bg-white/[0.04] text-white/38'
+                    ? likeDisabledClass
                     : effectiveLocalLiked
-                        ? 'border-amber-300/45 bg-amber-400/20 text-amber-100 active:scale-95'
-                        : 'border-white/14 bg-white/[0.09] text-white/90 active:scale-95 active:bg-white/20'
+                        ? localLikedClass
+                        : likeNeutralClass
             }`}
         >
             <FolderHeart size={15} className="shrink-0" />
@@ -648,8 +670,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                 fullWidth ? 'w-full rounded-xl px-2.5' : 'shrink-0 rounded-full px-3.5'
             } ${
                 !canAddCurrentToPlaylist
-                    ? 'cursor-not-allowed border-white/8 bg-white/[0.04] text-white/38'
-                    : 'border-white/14 bg-white/[0.09] text-white/90 active:scale-95 active:bg-white/20'
+                    ? likeDisabledClass
+                    : likeNeutralClass
             }`}
         >
             <ListPlus size={15} className="shrink-0" />
@@ -687,16 +709,22 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
     ) => {
         const isTabletMode = mode === 'tablet';
         const isCompactLandscape = mode === 'phone-landscape';
+        const iconTone = isDaylight ? 'text-zinc-900/90' : 'text-white/90';
         const skipButtonClass = isCompactLandscape
-            ? 'flex h-12 w-12 items-center justify-center rounded-full text-white/90 transition-transform active:scale-90'
-            : 'flex h-14 w-14 items-center justify-center rounded-full text-white/90 transition-transform active:scale-90';
+            ? `flex h-12 w-12 items-center justify-center rounded-full ${iconTone} transition-transform active:scale-90`
+            : `flex h-14 w-14 items-center justify-center rounded-full ${iconTone} transition-transform active:scale-90`;
         const playButtonClass = isTabletMode
-            ? 'h-[68px] w-[68px]'
+            ? 'h-[60px] w-[60px]'
             : isCompactLandscape
                 ? 'h-12 w-12'
                 : 'h-16 w-16';
-        const skipIconSize = isTabletMode ? 27 : isCompactLandscape ? 22 : 25;
-        const playIconSize = isTabletMode ? 27 : isCompactLandscape ? 22 : 26;
+        const playSurfaceClass = isDaylight
+            ? 'bg-zinc-900 text-white shadow-[0_8px_22px_rgba(24,24,27,0.22)]'
+            : isTabletMode
+                ? 'bg-white/92 text-zinc-950 shadow-[0_6px_20px_rgba(0,0,0,0.24)] ring-1 ring-white/25'
+                : 'bg-white text-zinc-950 shadow-[0_10px_28px_rgba(0,0,0,0.35)]';
+        const skipIconSize = isTabletMode ? 26 : isCompactLandscape ? 22 : 25;
+        const playIconSize = isTabletMode ? 25 : isCompactLandscape ? 22 : 26;
 
         return (
             <div className="flex w-full items-center justify-between gap-2">
@@ -705,7 +733,9 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     onClick={onToggleLoop}
                     aria-label={t('android.actions.loopMode')}
                     className={`android-touch-target flex items-center justify-center rounded-full transition-colors active:scale-90 ${
-                        loopMode === 'off' ? 'text-white/50' : 'text-white'
+                        loopMode === 'off'
+                            ? (isDaylight ? 'text-zinc-900/45' : 'text-white/50')
+                            : (isDaylight ? 'text-zinc-900' : 'text-white')
                     }`}
                 >
                     {loopMode === 'one' ? <Repeat1 size={21} /> : <Repeat size={21} />}
@@ -725,7 +755,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     onClick={onTogglePlay}
                     data-testid={isActiveSurface ? 'android-player-toggle-play' : undefined}
                     aria-label={isPlaying ? t('android.meta.paused') : t('android.meta.nowPlaying')}
-                    className={`flex items-center justify-center rounded-full bg-white text-zinc-950 shadow-[0_10px_28px_rgba(0,0,0,0.35)] transition-transform active:scale-95 ${playButtonClass}`}
+                    className={`flex items-center justify-center rounded-full transition-transform active:scale-95 ${playSurfaceClass} ${playButtonClass}`}
                 >
                     {isPlaying
                         ? <Pause size={playIconSize} fill="currentColor" />
@@ -747,7 +777,9 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     data-testid={isActiveSurface ? 'android-queue-btn' : undefined}
                     aria-label={t('android.actions.queue')}
                     className={`android-touch-target flex items-center justify-center rounded-full transition-colors active:scale-90 ${
-                        isQueueSheetOpen ? 'text-white' : 'text-white/75'
+                        isQueueSheetOpen
+                            ? (isDaylight ? 'text-zinc-900' : 'text-white')
+                            : (isDaylight ? 'text-zinc-900/70' : 'text-white/75')
                     }`}
                 >
                     <ListMusic size={21} />
@@ -762,7 +794,12 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
     ) => {
         if (mode === 'phone-portrait') {
             const tileBase = 'flex min-h-[54px] min-w-0 flex-col items-center justify-center gap-1 rounded-2xl border px-1.5 py-2 text-[11px] font-medium leading-none transition-colors active:scale-95';
-            const tileNeutral = 'border-white/10 bg-white/[0.08] text-white/92 active:bg-white/20';
+            const tileNeutral = isDaylight
+                ? 'border-zinc-900/12 bg-white/55 text-zinc-900 active:bg-zinc-900/10'
+                : 'border-white/10 bg-white/[0.08] text-white/92 active:bg-white/20';
+            const tileActive = isDaylight
+                ? 'border-amber-600/35 bg-amber-500/14 text-amber-800'
+                : 'border-amber-300/40 bg-amber-400/20 text-amber-100';
             return (
                 <div
                     data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
@@ -805,11 +842,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         onClick={() => setKeepScreenOn(!keepScreenOn)}
                         data-testid={isActiveSurface ? 'android-keep-screen-on-btn' : undefined}
                         aria-pressed={keepScreenOn}
-                        className={`${tileBase} ${
-                            keepScreenOn
-                                ? 'border-amber-300/40 bg-amber-400/20 text-amber-100'
-                                : tileNeutral
-                        }`}
+                        className={`${tileBase} ${keepScreenOn ? tileActive : tileNeutral}`}
                     >
                         <Sun size={18} className="shrink-0" />
                         <span className="w-full truncate text-center">{t('android.actions.keepScreenOn')}</span>
@@ -820,7 +853,12 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
 
         if (mode === 'phone-landscape') {
             const pillBase = 'inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-medium transition-colors active:scale-95';
-            const pillNeutral = 'border-white/10 bg-white/[0.08] text-white/92 active:bg-white/20';
+            const pillNeutral = isDaylight
+                ? 'border-zinc-900/12 bg-white/55 text-zinc-900 active:bg-zinc-900/10'
+                : 'border-white/10 bg-white/[0.08] text-white/92 active:bg-white/20';
+            const pillActive = isDaylight
+                ? 'border-amber-600/35 bg-amber-500/14 text-amber-800'
+                : 'border-amber-300/40 bg-amber-400/20 text-amber-100';
             return (
                 <div
                     data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
@@ -862,11 +900,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         onClick={() => setKeepScreenOn(!keepScreenOn)}
                         data-testid={isActiveSurface ? 'android-keep-screen-on-btn' : undefined}
                         aria-pressed={keepScreenOn}
-                        className={`${pillBase} ${
-                            keepScreenOn
-                                ? 'border-amber-300/40 bg-amber-400/20 text-amber-100'
-                                : pillNeutral
-                        }`}
+                        className={`${pillBase} ${keepScreenOn ? pillActive : pillNeutral}`}
                     >
                         <Sun size={15} className="shrink-0" />
                         <span className="truncate">{t('android.actions.keepScreenOn')}</span>
@@ -875,21 +909,32 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             );
         }
 
-        // Tablet fullscreen and tablet split-stage keep compact centered pills instead of stretching wide.
+        // Tablet fullscreen and tablet split-stage use a single-row equal-width translucent glass dock.
+        const dockItemBase = 'flex min-h-[48px] min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-medium leading-tight transition-colors active:scale-95';
+        const dockItemNeutral = isDaylight
+            ? 'text-zinc-800/85 hover:bg-zinc-900/[0.06] active:bg-zinc-900/12'
+            : 'text-white/80 hover:bg-white/[0.08] active:bg-white/15';
+        const dockItemActive = isDaylight
+            ? 'bg-amber-500/16 text-amber-800'
+            : 'bg-amber-400/18 text-amber-200';
+        const stageToggleLabel = isSplitLandscape ? t('android.actions.fullscreenLyrics') : t('android.actions.splitStage');
+
         return (
             <div
                 data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
-                className="flex w-full flex-wrap items-center justify-center gap-2"
+                className="android-utility-dock grid w-full grid-flow-col auto-cols-fr items-center gap-1 rounded-2xl p-1"
             >
                 {onOpenLattice && (
                     <button
                         type="button"
                         onClick={onOpenLattice}
                         data-testid={isActiveSurface ? 'android-player-lattice-btn' : undefined}
-                        className="inline-flex h-10 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-medium text-white/90 active:scale-95 active:bg-white/20"
+                        title={t('home.lattice')}
+                        aria-label={t('home.lattice')}
+                        className={`${dockItemBase} ${dockItemNeutral}`}
                     >
-                        <LayoutGrid size={15} />
-                        <span>{t('home.lattice')}</span>
+                        <LayoutGrid size={16} className="shrink-0" />
+                        <span className="w-full truncate text-center">{t('home.lattice')}</span>
                     </button>
                 )}
 
@@ -898,10 +943,12 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         type="button"
                         onClick={() => toggleStageStyle(isSplitLandscape)}
                         data-testid={isActiveSurface ? 'android-stage-mode-toggle' : undefined}
-                        className="inline-flex h-10 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-medium text-white/90 active:scale-95 active:bg-white/20"
+                        title={stageToggleLabel}
+                        aria-label={stageToggleLabel}
+                        className={`${dockItemBase} ${dockItemNeutral}`}
                     >
-                        {isSplitLandscape ? <Maximize2 size={15} /> : <Columns2 size={15} />}
-                        <span>{isSplitLandscape ? t('android.actions.fullscreenLyrics') : t('android.actions.splitStage')}</span>
+                        {isSplitLandscape ? <Maximize2 size={16} className="shrink-0" /> : <Columns2 size={16} className="shrink-0" />}
+                        <span className="w-full truncate text-center">{stageToggleLabel}</span>
                     </button>
                 )}
 
@@ -909,20 +956,24 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     type="button"
                     onClick={() => setStylePickerOpen(true)}
                     data-testid={isActiveSurface ? 'android-lyric-style-btn' : undefined}
-                    className="inline-flex h-10 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-medium text-white/90 active:scale-95 active:bg-white/20"
+                    title={t('android.actions.lyricStyle')}
+                    aria-label={t('android.actions.lyricStyle')}
+                    className={`${dockItemBase} ${dockItemNeutral}`}
                 >
-                    <Sparkles size={15} />
-                    <span>{t('android.actions.lyricStyle')}</span>
+                    <Sparkles size={16} className="shrink-0" />
+                    <span className="w-full truncate text-center">{t('android.actions.lyricStyle')}</span>
                 </button>
 
                 <button
                     type="button"
                     onClick={() => setQualityPickerOpen(true)}
                     data-testid={isActiveSurface ? 'android-quality-btn' : undefined}
-                    className="inline-flex h-10 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-medium text-white/90 active:scale-95 active:bg-white/20"
+                    title={t('android.actions.quality')}
+                    aria-label={t('android.actions.quality')}
+                    className={`${dockItemBase} ${dockItemNeutral}`}
                 >
-                    <SlidersHorizontal size={15} />
-                    <span>{t('android.actions.quality')}</span>
+                    <SlidersHorizontal size={16} className="shrink-0" />
+                    <span className="w-full truncate text-center">{t('android.actions.quality')}</span>
                 </button>
 
                 <button
@@ -930,14 +981,12 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     onClick={() => setKeepScreenOn(!keepScreenOn)}
                     data-testid={isActiveSurface ? 'android-keep-screen-on-btn' : undefined}
                     aria-pressed={keepScreenOn}
-                    className={`inline-flex h-10 min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium active:scale-95 ${
-                        keepScreenOn
-                            ? 'bg-amber-400/20 text-amber-100'
-                            : 'bg-white/10 text-white/90 active:bg-white/20'
-                    }`}
+                    title={t('android.actions.keepScreenOn')}
+                    aria-label={t('android.actions.keepScreenOn')}
+                    className={`${dockItemBase} ${keepScreenOn ? dockItemActive : dockItemNeutral}`}
                 >
-                    <Sun size={15} />
-                    <span>{t('android.actions.keepScreenOn')}</span>
+                    <Sun size={16} className="shrink-0" />
+                    <span className="w-full truncate text-center">{t('android.actions.keepScreenOn')}</span>
                 </button>
             </div>
         );
@@ -945,7 +994,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
 
     const renderStyleGroup = (title: string, styles: ReadonlyArray<{ mode: VisualizerMode; label: string }>) => (
         <div className="space-y-2">
-            <div className="text-xs font-semibold tracking-wide text-white/60">{title}</div>
+            <div className={`text-xs font-semibold tracking-wide ${isDaylight ? 'text-zinc-500' : 'text-white/60'}`}>{title}</div>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 {styles.map(style => {
                     const active = style.mode === visualizerMode;
@@ -959,8 +1008,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                             }}
                             className={`android-touch-target rounded-2xl border px-3 py-2.5 text-sm font-medium transition-colors ${
                                 active
-                                    ? 'border-white bg-white text-zinc-950 font-semibold'
-                                    : 'border-white/12 bg-white/6 text-white/85'
+                                    ? (isDaylight ? 'border-zinc-900 bg-zinc-900 text-white font-semibold' : 'border-white bg-white text-zinc-950 font-semibold')
+                                    : (isDaylight ? 'border-zinc-900/12 bg-zinc-900/[0.04] text-zinc-800' : 'border-white/12 bg-white/6 text-white/85')
                             }`}
                         >
                             {style.label}
@@ -971,8 +1020,17 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         </div>
     );
 
+    const sheetBackdropClass = isDaylight ? 'bg-zinc-950/35' : 'bg-black/70';
+    const sheetSurfaceClass = isDaylight
+        ? 'border-zinc-900/12 bg-[#f8f7f4] text-zinc-900'
+        : 'border-white/12 bg-[#121218] text-white';
+
     return (
-        <div className="pointer-events-none fixed inset-0 z-[75] text-white" data-testid="android-player-overlay">
+        <div
+            className={`android-player-overlay pointer-events-none fixed inset-0 z-[75] ${isDaylight ? 'is-daylight text-zinc-900' : 'text-white'}`}
+            data-testid="android-player-overlay"
+            data-daylight={isDaylight ? 'true' : 'false'}
+        >
             {/* Fullscreen Lyrics HUD (default on phone portrait/landscape & tablet portrait). Mounted only while it is the
                 stage, so its controls are the only ones on screen; it fades in where the split panel has slid away. */}
             {!isSplitLandscape && (
@@ -989,16 +1047,18 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     >
                         <div
                             aria-hidden="true"
-                            className={`pointer-events-none fixed inset-x-0 top-0 h-32 bg-gradient-to-b from-black/60 via-black/25 to-transparent transition-opacity duration-300 ${
-                                hudVisible ? 'opacity-100' : 'opacity-0'
-                            }`}
+                            className={`pointer-events-none fixed inset-x-0 top-0 h-32 bg-gradient-to-b transition-opacity duration-300 ${
+                                isDaylight
+                                    ? 'from-[#f6f4ef]/80 via-[#f6f4ef]/35 to-transparent'
+                                    : 'from-black/60 via-black/25 to-transparent'
+                            } ${hudVisible ? 'opacity-100' : 'opacity-0'}`}
                         />
                         <button
                             type="button"
                             onClick={onBack}
                             data-testid="android-player-back"
                             aria-label={t('android.actions.backToLibrary')}
-                            className={`android-touch-target relative z-10 inline-flex shrink-0 items-center justify-center rounded-full bg-black/45 text-white transition-opacity duration-300 active:scale-95 ${hudFade(hudVisible)}`}
+                            className={`android-touch-target android-glass-chrome relative z-10 inline-flex shrink-0 items-center justify-center rounded-full transition-opacity duration-300 active:scale-95 ${hudFade(hudVisible)}`}
                         >
                             <ChevronLeft size={22} />
                         </button>
@@ -1021,7 +1081,9 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                 >
                                     <div
                                         data-testid="android-fullscreen-track-cover"
-                                        className={`shrink-0 overflow-hidden border border-white/15 bg-white/10 shadow-[0_6px_18px_rgba(0,0,0,0.38)] transition-[width,height,border-radius] duration-300 ease-out ${trackInfoLayout.coverClass}`}
+                                        className={`shrink-0 overflow-hidden border shadow-[0_6px_18px_rgba(0,0,0,0.28)] transition-[width,height,border-radius] duration-300 ease-out ${
+                                            isDaylight ? 'border-zinc-900/12 bg-zinc-900/10' : 'border-white/15 bg-white/10'
+                                        } ${trackInfoLayout.coverClass}`}
                                     >
                                         {headerArtwork ? (
                                             <img src={headerArtwork} alt="" decoding="async" className="h-full w-full object-cover" />
@@ -1034,13 +1096,21 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                     <div className="min-w-0 flex-1">
                                         <div
                                             data-testid="android-fullscreen-track-title"
-                                            className={`truncate font-semibold leading-snug tracking-tight text-white [text-shadow:0_1px_10px_rgba(0,0,0,0.58)] transition-[font-size] duration-300 ease-out ${trackInfoLayout.titleClass}`}
+                                            className={`truncate font-semibold leading-snug tracking-tight transition-[font-size] duration-300 ease-out ${
+                                                isDaylight
+                                                    ? 'text-zinc-900 [text-shadow:0_1px_10px_rgba(255,255,255,0.65)]'
+                                                    : 'text-white [text-shadow:0_1px_10px_rgba(0,0,0,0.58)]'
+                                            } ${trackInfoLayout.titleClass}`}
                                         >
                                             {currentSong?.name ?? ''}
                                         </div>
                                         <div
                                             data-testid="android-fullscreen-track-artist"
-                                            className={`truncate leading-snug text-white/75 [text-shadow:0_1px_8px_rgba(0,0,0,0.52)] transition-[font-size] duration-300 ease-out ${trackInfoLayout.artistClass}`}
+                                            className={`truncate leading-snug transition-[font-size] duration-300 ease-out ${
+                                                isDaylight
+                                                    ? 'text-zinc-700 [text-shadow:0_1px_8px_rgba(255,255,255,0.55)]'
+                                                    : 'text-white/75 [text-shadow:0_1px_8px_rgba(0,0,0,0.52)]'
+                                            } ${trackInfoLayout.artistClass}`}
                                         >
                                             {artistLabel}
                                         </div>
@@ -1054,7 +1124,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                 type="button"
                                 onClick={onOpenSettings}
                                 aria-label={t('android.actions.settings')}
-                                className={`android-touch-target relative z-10 flex shrink-0 items-center justify-center rounded-full bg-black/45 text-white transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                                className={`android-touch-target android-glass-chrome relative z-10 flex shrink-0 items-center justify-center rounded-full transition-opacity duration-300 ${hudFade(hudVisible)}`}
                             >
                                 <Settings size={20} />
                             </button>
@@ -1063,7 +1133,11 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
 
                     <footer
                         data-testid="android-player-footer"
-                        className={`android-hud-in fixed inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/85 via-black/50 to-transparent transition-opacity duration-300 ${
+                        className={`android-hud-in fixed inset-x-0 bottom-0 z-10 bg-gradient-to-t transition-opacity duration-300 ${
+                            isDaylight
+                                ? 'from-[#f6f4ef]/90 via-[#f6f4ef]/55 to-transparent'
+                                : 'from-black/85 via-black/50 to-transparent'
+                        } ${
                             isPhoneLandscape ? 'pt-6' : 'pt-10'
                         } ${hudFade(hudVisible)}`}
                         style={{
@@ -1108,40 +1182,31 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             )}
 
             {/* Split Stage — Tablet Landscape Left 42% panel. Always mounted: it slides in and out on the compositor
-                (transform), in step with the lyric surface's own geometry transition. The artwork itself, blurred and
-                darkened, is the panel's ground, so the two halves read as one picture instead of a black slab. */}
+                (transform), in step with the lyric surface's own geometry transition. Uses a subtle horizontal fade
+                veil over the unified full-bleed visualizer background (zero 42% seam, dark & daylight aware). */}
             <aside
                 data-testid="android-split-stage-left"
                 inert={!isSplitLandscape}
-                className={`android-split-panel fixed inset-y-0 left-0 z-10 flex w-[42%] flex-col justify-between overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}`}
+                className={`android-split-panel fixed inset-y-0 left-0 z-10 flex w-[42%] flex-col overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}`}
                 style={{
-                    paddingTop: 'calc(var(--folia-safe-top) + 16px)',
-                    paddingBottom: 'calc(var(--folia-safe-bottom) + 20px)',
+                    paddingTop: 'calc(var(--folia-safe-top) + 14px)',
+                    paddingBottom: 'calc(var(--folia-safe-bottom) + 16px)',
                     paddingLeft: 'calc(var(--folia-safe-left) + 24px)',
                 }}
             >
-                {backdropArtwork && (
-                    <img
-                        aria-hidden="true"
-                        src={backdropArtwork}
-                        alt=""
-                        decoding="async"
-                        className="android-split-backdrop pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-md saturate-125"
-                    />
-                )}
                 <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/60 via-black/50 to-black/75"
+                    className="android-split-veil pointer-events-none absolute inset-0"
                 />
 
-                <div className={`relative z-10 flex items-center justify-between gap-2 transition-opacity duration-300 ${hudFade(hudVisible)}`}>
+                <div className={`relative z-10 flex shrink-0 items-center justify-between gap-2 transition-opacity duration-300 ${hudFade(hudVisible)}`}>
                     <button
                         type="button"
                         onClick={onBack}
                         data-testid={isSplitLandscape ? 'android-player-back' : undefined}
-                        className="android-touch-target inline-flex items-center gap-1.5 rounded-full bg-black/35 px-4 text-sm font-medium text-white active:scale-95"
+                        className="android-glass-chrome inline-flex min-h-[44px] min-w-[44px] items-center gap-1 rounded-full px-3 text-[13px] font-medium transition-colors active:scale-95"
                     >
-                        <ChevronLeft size={20} />
+                        <ChevronLeft size={18} />
                         <span>{t('android.actions.backToLibrary')}</span>
                     </button>
                     {onOpenSettings && (
@@ -1149,16 +1214,19 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                             type="button"
                             onClick={onOpenSettings}
                             aria-label={t('android.actions.settings')}
-                            className="android-touch-target flex items-center justify-center rounded-full bg-black/35 text-white/90"
+                            className="android-glass-chrome flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full transition-colors active:scale-95"
                         >
-                            <Settings size={20} />
+                            <Settings size={18} />
                         </button>
                     )}
                 </div>
 
-                <div className="relative z-10 my-auto flex flex-col items-center py-2">
-                    <div className="relative aspect-square w-full max-w-[268px]">
-                        <div className="relative h-full w-full overflow-hidden rounded-[28px] border border-white/15 bg-zinc-900 shadow-[0_24px_64px_rgba(0,0,0,0.6)]">
+                {/* Unified centered vertical rhythm stack: keeps cover, metadata, likes, scrubber, transport & dock cohesive. */}
+                <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center py-2">
+                    <div className="relative aspect-square w-[min(clamp(280px,34vw,400px),41vh)] max-w-full">
+                        <div className={`android-cover-frame relative h-full w-full overflow-hidden rounded-[26px] border ${
+                            isDaylight ? 'border-zinc-900/12 bg-zinc-200' : 'border-white/15 bg-zinc-900'
+                        }`}>
                             {largeArtwork ? (
                                 <img
                                     src={largeArtwork}
@@ -1174,37 +1242,38 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         </div>
                     </div>
 
-                    <div className="mt-4 w-full max-w-[360px] text-center">
+                    <div className="mt-4 w-full max-w-[420px] text-center">
                         <h2 className="truncate text-xl font-bold tracking-tight sm:text-2xl">
                             {currentSong?.name ?? 'Folia'}
                         </h2>
-                        <p className="mt-1 truncate text-sm text-white/75 sm:text-[15px]">
+                        <p className={`mt-1 truncate text-sm sm:text-[15px] ${isDaylight ? 'text-zinc-600' : 'text-white/75'}`}>
                             {artistLabel}{albumLabel ? ` · ${albumLabel}` : ''}
                         </p>
                     </div>
 
-                    <div className={`mt-3 w-full max-w-[400px] transition-opacity duration-300 ${hudFade(hudVisible)}`}>
+                    <div className={`mt-3 w-full max-w-[420px] transition-opacity duration-300 ${hudFade(hudVisible)}`}>
                         {renderDualLikeRow('tablet', isSplitLandscape)}
                     </div>
-                </div>
 
-                <div className={`relative z-10 mx-auto w-full max-w-[520px] space-y-2 transition-opacity duration-300 ${hudFade(hudVisible)}`}>
-                    <div className="mx-auto w-full max-w-[400px] space-y-1">
+                    <div className={`mt-4 w-full max-w-[420px] space-y-2 transition-opacity duration-300 ${hudFade(hudVisible)}`}>
                         {renderScrubber(false)}
                         {renderTransportRow('tablet', isSplitLandscape)}
                     </div>
-                    {renderActionBar('tablet', isSplitLandscape)}
+
+                    <div className={`mt-4 w-full max-w-[460px] transition-opacity duration-300 ${hudFade(hudVisible)}`}>
+                        {renderActionBar('tablet', isSplitLandscape)}
+                    </div>
                 </div>
             </aside>
 
             {/* Lyric Style Quick-Switcher Sheet grouped by Mobile GPU Cost */}
             {isStylePickerOpen && (
                 <div
-                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+                    className={`pointer-events-auto fixed inset-0 z-30 flex items-end justify-center sm:items-center sm:p-4 ${sheetBackdropClass}`}
                     onClick={() => setStylePickerOpen(false)}
                 >
                     <div
-                        className="max-h-[78vh] w-full max-w-lg overflow-hidden rounded-t-3xl border border-white/12 bg-[#121218] p-5 shadow-2xl sm:rounded-3xl"
+                        className={`max-h-[78vh] w-full max-w-lg overflow-hidden rounded-t-3xl border p-5 shadow-2xl sm:rounded-3xl ${sheetSurfaceClass}`}
                         style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 18px)' }}
                         onClick={event => event.stopPropagation()}
                     >
@@ -1223,10 +1292,14 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                             {(onGenerateTheme || onOpenThemePark || onSelectThemeMode) && (
                                 <div
                                     data-testid="android-player-theme-section"
-                                    className="space-y-2.5 rounded-2xl border border-white/12 bg-white/[0.04] p-3.5"
+                                    className={`space-y-2.5 rounded-2xl border p-3.5 ${
+                                        isDaylight ? 'border-zinc-900/12 bg-zinc-900/[0.04]' : 'border-white/12 bg-white/[0.04]'
+                                    }`}
                                 >
                                     <div className="flex items-center justify-between gap-2">
-                                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-white/75">
+                                        <span className={`inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide ${
+                                            isDaylight ? 'text-zinc-700' : 'text-white/75'
+                                        }`}>
                                             <Palette size={14} />
                                             {t('android.ai.playerThemeTitle')}
                                         </span>
@@ -1238,7 +1311,9 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                                     setStylePickerOpen(false);
                                                     onOpenAiSettings();
                                                 }}
-                                                className="min-h-[36px] rounded-lg px-2 text-xs font-medium text-white/70 active:bg-white/10"
+                                                className={`min-h-[36px] rounded-lg px-2 text-xs font-medium ${
+                                                    isDaylight ? 'text-zinc-600 active:bg-zinc-900/10' : 'text-white/70 active:bg-white/10'
+                                                }`}
                                             >
                                                 {t('options.settingsPageAi')}
                                             </button>
@@ -1258,8 +1333,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                                     onClick={() => onSelectThemeMode(item.id)}
                                                     className={`min-h-[42px] rounded-xl border px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                                                         bgMode === item.id
-                                                            ? 'border-white bg-white font-semibold text-zinc-950'
-                                                            : 'border-white/12 bg-white/[0.06] text-white/85'
+                                                            ? (isDaylight ? 'border-zinc-900 bg-zinc-900 font-semibold text-white' : 'border-white bg-white font-semibold text-zinc-950')
+                                                            : (isDaylight ? 'border-zinc-900/12 bg-zinc-900/[0.05] text-zinc-800' : 'border-white/12 bg-white/[0.06] text-white/85')
                                                     }`}
                                                 >
                                                     {item.label}
@@ -1274,7 +1349,9 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                                 data-testid="android-player-generate-theme-btn"
                                                 disabled={!currentSong || isGeneratingTheme}
                                                 onClick={() => void onGenerateTheme()}
-                                                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-zinc-950 transition-transform active:scale-95 disabled:opacity-50"
+                                                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-transform active:scale-95 disabled:opacity-50 ${
+                                                    isDaylight ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-950'
+                                                }`}
                                             >
                                                 <Sparkles size={14} className={isGeneratingTheme ? 'animate-spin' : undefined} />
                                                 <span className="truncate">
@@ -1290,7 +1367,9 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                                     setStylePickerOpen(false);
                                                     onOpenThemePark();
                                                 }}
-                                                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.08] px-3 text-xs font-medium text-white active:scale-95"
+                                                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-medium active:scale-95 ${
+                                                    isDaylight ? 'border-zinc-900/14 bg-zinc-900/[0.06] text-zinc-900' : 'border-white/15 bg-white/[0.08] text-white'
+                                                }`}
                                             >
                                                 <Palette size={14} />
                                                 <span className="truncate">{t('options.openThemePark')}</span>
@@ -1309,11 +1388,11 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             {/* Audio Quality Picker Sheet */}
             {isQualityPickerOpen && (
                 <div
-                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]"
+                    className={`pointer-events-auto fixed inset-0 z-30 flex items-end justify-center pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)] ${sheetBackdropClass}`}
                     onClick={() => setQualityPickerOpen(false)}
                 >
                     <div
-                        className="flex max-h-[78vh] w-full max-w-sm flex-col overflow-hidden rounded-t-3xl border border-white/12 bg-[#121218] p-5 shadow-2xl sm:rounded-3xl"
+                        className={`flex max-h-[78vh] w-full max-w-sm flex-col overflow-hidden rounded-t-3xl border p-5 shadow-2xl sm:rounded-3xl ${sheetSurfaceClass}`}
                         style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 18px)' }}
                         onClick={event => event.stopPropagation()}
                     >
@@ -1334,7 +1413,9 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         </div>
                         <div className="android-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto" data-testid="android-quality-options">
                             {qualityPicker.options.length === 0 ? (
-                                <p className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/70">
+                                <p className={`rounded-2xl border px-4 py-3 text-sm ${
+                                    isDaylight ? 'border-zinc-900/10 bg-zinc-900/[0.04] text-zinc-600' : 'border-white/10 bg-white/5 text-white/70'
+                                }`}>
                                     {t('android.likes.nonOnlineShort')}
                                 </p>
                             ) : qualityPicker.options.map(option => {
@@ -1350,8 +1431,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                         }}
                                         className={`android-touch-target flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-sm font-medium ${
                                             active
-                                                ? 'border-white bg-white text-zinc-950 font-semibold'
-                                                : 'border-white/12 bg-white/6 text-white/90'
+                                                ? (isDaylight ? 'border-zinc-900 bg-zinc-900 text-white font-semibold' : 'border-white bg-white text-zinc-950 font-semibold')
+                                                : (isDaylight ? 'border-zinc-900/12 bg-zinc-900/[0.04] text-zinc-800' : 'border-white/12 bg-white/6 text-white/90')
                                         }`}
                                     >
                                         <span>{t(option.labelKey)}</span>
@@ -1366,11 +1447,11 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             {/* Play Queue Drawer */}
             {isQueueSheetOpen && (
                 <div
-                    className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/70 pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]"
+                    className={`pointer-events-auto fixed inset-0 z-30 flex items-end justify-center pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)] ${sheetBackdropClass}`}
                     onClick={() => setQueueSheetOpen(false)}
                 >
                     <div
-                        className="flex max-h-[78vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-white/12 bg-[#121218] p-5 shadow-2xl sm:rounded-3xl"
+                        className={`flex max-h-[78vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border p-5 shadow-2xl sm:rounded-3xl ${sheetSurfaceClass}`}
                         style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 16px)' }}
                         onClick={event => event.stopPropagation()}
                     >
@@ -1389,7 +1470,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         </div>
                         <div className="min-h-0 flex-1 overflow-hidden">
                             {playQueue.length === 0 ? (
-                                <div className="py-12 text-center text-sm text-white/60">
+                                <div className={`py-12 text-center text-sm ${isDaylight ? 'text-zinc-500' : 'text-white/60'}`}>
                                     {t('android.meta.queueEmpty')}
                                 </div>
                             ) : (

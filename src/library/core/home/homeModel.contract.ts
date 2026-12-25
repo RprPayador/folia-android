@@ -84,10 +84,11 @@ export type LibraryHomeOnlineSource = {
     hasPersonalFmModes: boolean;
 };
 
-/** 本地曲库能不能用（浏览器要安全上下文与文件系统 API）。 */
+/** 本地曲库能不能用（浏览器要安全上下文与文件系统 API，Android 走原生 SAF 桥）。 */
 export type LibraryHomeLocalAvailability = {
     supported: boolean;
-    reason: 'insecure-http' | 'file-system-api-unavailable' | null;
+    reason: 'insecure-http' | 'file-system-api-unavailable' | 'android-bridge-unavailable' | null;
+    mode?: 'desktop' | 'android-saf';
 };
 
 /** 在线首页数据的归属：哪个 provider 的哪个账户。换了归属，旧数据与还在路上的应答都作废。 */

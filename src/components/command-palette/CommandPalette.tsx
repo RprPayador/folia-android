@@ -22,6 +22,9 @@ import CommandPaletteCapsuleFrame from './CommandPaletteCapsuleFrame';
 import { useCapsulePaletteStore } from '../../stores/useCapsulePaletteStore';
 import { useComboboxAria } from '../shared/useComboboxAria';
 import { useDialogFocusTrap } from '../shared/useDialogFocusTrap';
+import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
+import { isAndroidApp } from '../../utils/androidRuntime';
+import { useAndroidUiStore } from '../android/androidUiStore';
 
 // src/components/command-palette/CommandPalette.tsx
 // Full-screen command input overlay with autocomplete and keyboard execution.
@@ -395,6 +398,28 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
     }, [activeCommand, isOpen, query]);
 
     useEffect(() => {
+        if (!isAndroidApp()) {
+            return undefined;
+        }
+        useAndroidUiStore.getState().setCommandPaletteOpen(isOpen);
+        return () => {
+            useAndroidUiStore.getState().setCommandPaletteOpen(false);
+        };
+    }, [isOpen]);
+
+    useAndroidBackDismiss(isOpen, () => {
+        if (isShowingAllCommands) {
+            setIsShowingAllCommands(false);
+            return true;
+        }
+        if (surface?.onEscape?.(surfaceArgs)) {
+            return true;
+        }
+        onClose();
+        return true;
+    });
+
+    useEffect(() => {
         if (!isOpen) {
             return;
         }
@@ -564,7 +589,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                 no measurement, no content-driven height. commandPaletteSizing.spec.ts guards it. */}
             <div
                 data-testid="command-palette-body"
-                className={`overflow-y-auto p-2 ${capsuleFrame ? '' : 'h-[min(496px,50vh)]'} ${isReversedList ? 'flex flex-col-reverse' : ''}`}
+                className={`overflow-x-hidden overflow-y-auto p-2 ${capsuleFrame ? '' : 'h-[min(496px,50vh)]'} ${isReversedList ? 'flex flex-col-reverse' : ''}`}
                 // 胶囊模式另加「胶囊上方放得下」这一条上限，仍由 CSS 解出；匹配列表倒着排，第一名贴着底部的输入框。
                 style={capsuleFrame ? { height: capsuleBodyHeight(capsuleFrame) } : undefined}
                 onTouchStart={() => inputRef.current?.blur()}
@@ -655,17 +680,17 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                                         <Icon size={16} />
                                     </div>
                                     <div className="min-w-0 flex-1">
-                                        <div className="flex items-center gap-2">
-                                            <span className="truncate text-sm font-medium">{title}</span>
+                                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                            <span className="min-w-0 max-w-full truncate text-sm font-medium">{title}</span>
                                             {commandHint && (
                                                 <span
-                                                    className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] ${isDaylight ? 'bg-black/8 text-zinc-700' : 'bg-white/10 text-zinc-200'
+                                                    className={`min-w-0 max-w-full shrink-0 truncate rounded-md px-1.5 py-0.5 font-mono text-[10px] ${isDaylight ? 'bg-black/8 text-zinc-700' : 'bg-white/10 text-zinc-200'
                                                         }`}
                                                 >
                                                     {commandHint}
                                                 </span>
                                             )}
-                                            <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[color:var(--text-tertiary)]">
+                                            <span className="min-w-0 max-w-full shrink-0 truncate rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[color:var(--text-tertiary)]">
                                                 {groupLabel}
                                             </span>
                                         </div>

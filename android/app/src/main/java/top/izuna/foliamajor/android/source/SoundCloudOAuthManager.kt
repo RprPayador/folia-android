@@ -34,6 +34,12 @@ enum class BrowserLaunchMode(val wireValue: String) {
     NONE("none"),
 }
 
+enum class SoundCloudWebLoginRoute {
+    OAUTH_CUSTOM_TABS,
+    OAUTH_NOT_CONFIGURED,
+    EMBEDDED_WEBVIEW,
+}
+
 data class BrowserTarget(
     val packageName: String,
     val supportsCustomTabs: Boolean,
@@ -876,6 +882,28 @@ class SoundCloudOAuthManager(
                 error = map["error"]?.trim()?.ifEmpty { null },
                 errorDescription = map["error_description"]?.trim()?.ifEmpty { null },
             )
+        }
+
+        /**
+         * Determines the native login route for `openSourceWebLogin`.
+         * For SoundCloud primary login (no verification URL and no explicit WebView fallback),
+         * returns `OAUTH_NOT_CONFIGURED` instead of silently falling back to embedded WebView when
+         * `FOLIA_SOUNDCLOUD_OAUTH_CLIENT_ID` is absent.
+         */
+        fun resolveWebLoginRoute(
+            sourceId: String,
+            hasSafeInitialUrl: Boolean,
+            preferEmbeddedWebView: Boolean,
+            isOAuthConfigured: Boolean,
+        ): SoundCloudWebLoginRoute {
+            if (!sourceId.equals(SOURCE_ID, ignoreCase = true) || hasSafeInitialUrl || preferEmbeddedWebView) {
+                return SoundCloudWebLoginRoute.EMBEDDED_WEBVIEW
+            }
+            return if (isOAuthConfigured) {
+                SoundCloudWebLoginRoute.OAUTH_CUSTOM_TABS
+            } else {
+                SoundCloudWebLoginRoute.OAUTH_NOT_CONFIGURED
+            }
         }
 
         private fun parseTokenResponse(rawJson: String, nowMs: Long): ParsedTokenPayload? {
