@@ -859,4 +859,142 @@ class MediaPlaybackServicePolicyTest {
             chunkedClient.dispatcher.executorService.shutdownNow()
         }
     }
+
+    @Test
+    fun repostNotificationAfterPermissionGrantForcesNotifyEvenWhenVisualKeyUnchanged() {
+        val previousService = MediaPlaybackService.activeInstance
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.pendingForegroundStart = false
+            val service = TestMediaPlaybackService().apply {
+                onMainThread = true
+                isPlaying = true
+                isForeground = false
+            }
+            MediaPlaybackService.activeInstance = service
+
+            // Initial publish promotes to foreground and caches lastPublishedVisualKey.
+            service.publishNotification()
+            assertTrue(service.isForeground)
+            assertEquals(1, service.startForegroundCount)
+            assertEquals(0, service.notifyCount)
+
+            // Regular publish with identical visual key is skipped.
+            service.publishNotification()
+            assertEquals(0, service.notifyCount)
+
+            // Permission grant forces notification repost via performNotify().
+            MediaPlaybackService.repostNotificationAfterPermissionGrant()
+            assertEquals(1, service.notifyCount)
+            assertEquals(1, service.startForegroundCount)
+        } finally {
+            MediaPlaybackService.activeInstance = previousService
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun repostNotificationAfterPermissionGrantPostsOffMainThreadAndPromotesPlayingSession() {
+        val previousService = MediaPlaybackService.activeInstance
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.pendingForegroundStart = false
+            val bgService = TestMediaPlaybackService().apply {
+                onMainThread = false
+                isPlaying = true
+                isForeground = true
+            }
+            MediaPlaybackService.activeInstance = bgService
+
+            MediaPlaybackService.repostNotificationAfterPermissionGrant()
+
+            assertEquals(0, bgService.notifyCount)
+            assertEquals(1, bgService.postedRunnables.size)
+
+            bgService.postedRunnables.removeAt(0).run()
+            assertEquals(1, bgService.notifyCount)
+
+            // Active playing session not yet in foreground should promote via startForeground.
+            val nonForegroundPlaying = TestMediaPlaybackService().apply {
+                onMainThread = true
+                isPlaying = true
+                isForeground = false
+            }
+            MediaPlaybackService.activeInstance = nonForegroundPlaying
+
+            MediaPlaybackService.repostNotificationAfterPermissionGrant()
+            assertTrue(nonForegroundPlaying.isForeground)
+            assertEquals(1, nonForegroundPlaying.startForegroundCount)
+        } finally {
+            MediaPlaybackService.activeInstance = previousService
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun repostNotificationAfterPermissionGrantIsSafeNoOpWhenInactiveOrDestroyed() {
+        val previousService = MediaPlaybackService.activeInstance
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.pendingForegroundStart = false
+
+            // No running service.
+            MediaPlaybackService.activeInstance = null
+            MediaPlaybackService.repostNotificationAfterPermissionGrant()
+
+            // Idle service (neither foreground nor playing).
+            val idleService = TestMediaPlaybackService().apply {
+                onMainThread = true
+                isPlaying = false
+                isForeground = false
+            }
+            MediaPlaybackService.activeInstance = idleService
+            MediaPlaybackService.repostNotificationAfterPermissionGrant()
+            assertEquals(0, idleService.startForegroundCount)
+            assertEquals(0, idleService.notifyCount)
+
+            // Destroyed service.
+            val destroyedService = TestMediaPlaybackService().apply {
+                onMainThread = true
+                isPlaying = true
+                isForeground = true
+                isDestroyed = true
+            }
+            MediaPlaybackService.activeInstance = destroyedService
+            MediaPlaybackService.repostNotificationAfterPermissionGrant()
+            assertEquals(0, destroyedService.startForegroundCount)
+            assertEquals(0, destroyedService.notifyCount)
+        } finally {
+            MediaPlaybackService.activeInstance = previousService
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun mainActivityOnlyTriggersNotificationRepostOnDeniedToGrantedTransition() {
+        assertTrue(
+            MainActivity.shouldRepostNotificationOnPermissionChange(
+                previouslyGranted = false,
+                currentlyGranted = true,
+            ),
+        )
+        assertFalse(
+            MainActivity.shouldRepostNotificationOnPermissionChange(
+                previouslyGranted = true,
+                currentlyGranted = true,
+            ),
+        )
+        assertFalse(
+            MainActivity.shouldRepostNotificationOnPermissionChange(
+                previouslyGranted = true,
+                currentlyGranted = false,
+            ),
+        )
+        assertFalse(
+            MainActivity.shouldRepostNotificationOnPermissionChange(
+                previouslyGranted = false,
+                currentlyGranted = false,
+            ),
+        )
+    }
 }

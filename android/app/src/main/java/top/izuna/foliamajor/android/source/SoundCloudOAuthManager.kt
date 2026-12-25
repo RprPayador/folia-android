@@ -498,16 +498,28 @@ class SoundCloudOAuthManager(
             return SoundCloudOAuthExchangeResult.Failure("invalid-callback", "Callback URL does not match redirect_uri")
         }
         val params = parseCallbackUrl(rawCallbackUrl)
-        val pending = consumePendingSession()
-            ?: return SoundCloudOAuthExchangeResult.Failure("missing-session", "OAuth login session expired or not found")
+        val pending = synchronized(pendingSessionLock) {
+            val activeSession = readValidPendingSession()
+                ?: return SoundCloudOAuthExchangeResult.Failure(
+                    "missing-session",
+                    "OAuth login session expired or not found",
+                )
+            val incomingState = params.state?.trim().orEmpty()
+            if (incomingState.isEmpty() || !MessageDigest.isEqual(
+                    incomingState.toByteArray(Charsets.UTF_8),
+                    activeSession.state.toByteArray(Charsets.UTF_8),
+                )
+            ) {
+                return SoundCloudOAuthExchangeResult.Failure("state-mismatch", "OAuth state mismatch")
+            }
+            pendingStorage.remove(PENDING_SESSION_KEY)
+            activeSession
+        }
 
         if (!params.error.isNullOrBlank()) {
             val cleanCode = params.error.trim()
             val cleanMsg = params.errorDescription?.trim().orEmpty().ifEmpty { cleanCode }
             return SoundCloudOAuthExchangeResult.Failure(cleanCode, cleanMsg)
-        }
-        if (params.state.isNullOrBlank() || params.state != pending.state) {
-            return SoundCloudOAuthExchangeResult.Failure("state-mismatch", "OAuth state mismatch")
         }
         val code = params.code?.trim().orEmpty()
         if (code.isEmpty()) {
@@ -753,14 +765,6 @@ class SoundCloudOAuthManager(
                 pendingStorage.remove(PENDING_SESSION_KEY)
                 null
             }
-        }
-    }
-
-    private fun consumePendingSession(): SoundCloudOAuthPendingSession? {
-        synchronized(pendingSessionLock) {
-            val session = readValidPendingSession()
-            pendingStorage.remove(PENDING_SESSION_KEY)
-            return session
         }
     }
 
