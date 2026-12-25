@@ -176,6 +176,17 @@ class AndroidKeystoreSecretStore(
         private const val PREF_GEMINI_ENC = "enc_gemini_api_key"
         private const val PREF_OPENAI_ENC = "enc_openai_api_key"
         private const val PREF_OPENAI_ENDPOINT = "openai_api_key_endpoint"
+        private const val MIN_CIPHERTEXT_BYTES = 12 // AES-GCM 12-byte IV minimum
+
+        internal fun hasValidCiphertextPayload(encoded: String?): Boolean {
+            val trimmed = encoded?.trim().orEmpty()
+            if (trimmed.isEmpty()) return false
+            return try {
+                Base64Compat.decode(trimmed).size > MIN_CIPHERTEXT_BYTES
+            } catch (_: Exception) {
+                false
+            }
+        }
 
         fun create(context: Context): AndroidKeystoreSecretStore {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -243,9 +254,18 @@ class AndroidKeystoreSecretStore(
     @Synchronized
     fun readApiKey(keyName: String): String? {
         if (!isValidKeyName(keyName)) return null
-        val encoded = storage.getString(prefKeyFor(keyName)) ?: return null
+        val prefKey = prefKeyFor(keyName)
+        val encoded = storage.getString(prefKey) ?: return null
         val decoded = cipher.decrypt(encoded)?.trim().orEmpty()
-        return decoded.ifEmpty { null }
+        if (decoded.isEmpty()) {
+            // Self-heal corrupted or undecryptable ciphertext so subsequent getStatus() accurately reports unconfigured.
+            storage.remove(prefKey)
+            if (keyName == KEY_OPENAI) {
+                storage.remove(PREF_OPENAI_ENDPOINT)
+            }
+            return null
+        }
+        return decoded
     }
 
     @Synchronized
@@ -253,8 +273,8 @@ class AndroidKeystoreSecretStore(
 
     @Synchronized
     fun getStatus(): AiCredentialStatus {
-        val geminiOk = readApiKey(KEY_GEMINI) != null
-        val openaiOk = readApiKey(KEY_OPENAI) != null
+        val geminiOk = hasValidCiphertextPayload(storage.getString(PREF_GEMINI_ENC))
+        val openaiOk = hasValidCiphertextPayload(storage.getString(PREF_OPENAI_ENC))
         return AiCredentialStatus(
             geminiConfigured = geminiOk,
             openaiConfigured = openaiOk,

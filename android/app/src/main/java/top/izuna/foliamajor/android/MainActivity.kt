@@ -62,12 +62,17 @@ class MainActivity : BridgeActivity() {
     val lightSystemBarsRequested: Boolean
         get() = systemBarsTracker.isLightSystemBars()
 
-    private val neteaseBridge = NeteaseBridge(httpClient = FoliaHttpClients.neteaseClient())
+    private val httpScopeTag = Any()
+    private val neteaseBridge = NeteaseBridge(
+        httpClient = FoliaHttpClients.neteaseClient(),
+        requestTag = httpScopeTag,
+    )
     private val coverSourceProxy: AndroidSourceHttpProxy by lazy {
         AndroidSourceHttpProxy(
             secretStore = AndroidSourceSecretStore.create(applicationContext),
             baseClient = FoliaHttpClients.sourceApiClient(),
             coverClient = FoliaHttpClients.coverClient(applicationContext),
+            requestTag = httpScopeTag,
         )
     }
     private val localMediaProxy: AndroidLocalMediaProxy by lazy {
@@ -507,6 +512,7 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onDestroy() {
+        FoliaHttpClients.cancelByTag(httpScopeTag)
         neteaseBridge.close()
         SourceWebViewLoginDialog.dismissForHost(this)
         super.onDestroy()
