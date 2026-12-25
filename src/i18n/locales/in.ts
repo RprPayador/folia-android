@@ -7780,6 +7780,8 @@ export default {
       "officialAppNotFound": "Aplikasi resmi {{provider}} tidak terpasang di perangkat ini",
       "externalSandboxNote": "Karena sandbox Android memisahkan cookie antar aplikasi dan browser, sesi login eksternal tidak dapat disinkronkan otomatis ke Folia. Gunakan masuk WebView dalam aplikasi, tempel tautan verifikasi di bawah, atau tempel Cookie.",
       "cookieInputLabel": "Cookie Masuk",
+      "showCookie": "Tampilkan cookie masuk",
+      "hideCookie": "Sembunyikan cookie masuk",
       "verifyLinkTitle": "Tautan Verifikasi Email",
       "verifyLinkHint": "Salin tautan verifikasi email {{provider}} lalu tempel di sini (atau bagikan langsung ke Folia) agar terbuka di dalam aplikasi.",
       "verifyLinkPlaceholder": "Tempel tautan verifikasi {{provider}} (https://...)",

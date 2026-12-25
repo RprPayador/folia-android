@@ -4,10 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { motionValue } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AndroidCookieLoginDialog } from '@/components/android/AndroidCookieLoginDialog';
+import i18n from '@/i18n/config';
 import { useAndroidNativeBridge } from '@/hooks/useAndroidNativeBridge';
 import type { LibraryAccountController } from '@/library/core/account/account.contract';
 import { omni } from '@/services/onlineMusic/omni';
 import { PlayerState } from '@/types';
+import * as clipboard from '@/utils/system/clipboard';
 import {
     ANDROID_SOURCE_AUTH_CHANGED_EVENT,
     ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
@@ -248,5 +250,207 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
 
         expect(container.querySelector('[data-testid="android-dialog-weblogin-btn-bandcamp"]')).not.toBeNull();
         expect(container.querySelector('[data-testid="android-dialog-embedded-webview-fallback"]')).toBeNull();
+    });
+
+    const setInputValue = (input: HTMLInputElement, value: string) => {
+        const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+        descriptor?.set?.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    it('exposes accurate toggle label/pressed state, error ARIA linkage, and live regions across form interactions', async () => {
+        const failingAccount = {
+            submitFormLogin: vi.fn(async () => ({ outcome: 'refresh-failed' })),
+        } as unknown as LibraryAccountController;
+        vi.spyOn(clipboard, 'copyText').mockResolvedValue(undefined);
+        vi.spyOn(clipboard, 'readText').mockResolvedValue('');
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: failingAccount,
+                    isDaylight: false,
+                    onClose: vi.fn(),
+                    onTriggerWebLogin: vi.fn(),
+                    initialBrowserRecovery: {
+                        errorCode: 'no_browser_available',
+                        url: 'https://secure.soundcloud.com/authorize?client_id=test',
+                    },
+                }),
+            );
+        });
+
+        // 1. Cookie visibility toggle button: accurate aria-label, aria-pressed, and aria-hidden icon.
+        const cookieInput = container.querySelector('input[type="password"]') as HTMLInputElement | null;
+        const toggleBtn = cookieInput?.parentElement?.querySelector('button[type="button"]') as HTMLButtonElement | null;
+        expect(cookieInput).not.toBeNull();
+        expect(toggleBtn).not.toBeNull();
+        expect(toggleBtn?.getAttribute('aria-label')).toBe(i18n.t('android.cookieDialog.showCookie'));
+        expect(toggleBtn?.getAttribute('aria-label')).not.toBe(i18n.t('android.cookieDialog.title'));
+        expect(toggleBtn?.getAttribute('aria-pressed')).toBe('false');
+        expect(toggleBtn?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+
+        await act(async () => {
+            toggleBtn?.click();
+        });
+        expect(cookieInput?.type).toBe('text');
+        expect(toggleBtn?.getAttribute('aria-label')).toBe(i18n.t('android.cookieDialog.hideCookie'));
+        expect(toggleBtn?.getAttribute('aria-pressed')).toBe('true');
+        expect(toggleBtn?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+
+        // 2. Live regions for no-browser recovery alert, recovery copy feedback, and clipboard feedback.
+        const recoveryPanel = container.querySelector('[data-testid="android-dialog-no-browser-recovery"]');
+        expect(recoveryPanel?.getAttribute('role')).toBe('alert');
+
+        const recoveryFeedback = container.querySelector('[data-testid="android-dialog-copy-recovery-feedback"]');
+        expect(recoveryFeedback?.getAttribute('role')).toBe('status');
+        expect(recoveryFeedback?.getAttribute('aria-live')).toBe('polite');
+        expect(recoveryFeedback?.getAttribute('aria-atomic')).toBe('true');
+        expect(recoveryFeedback?.className).toContain('sr-only');
+
+        const copyRecoveryBtn = container.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]') as HTMLButtonElement | null;
+        await act(async () => {
+            copyRecoveryBtn?.click();
+            await Promise.resolve();
+        });
+        expect(recoveryFeedback?.textContent).toBe(i18n.t('android.cookieDialog.noBrowserCopied'));
+        expect(recoveryFeedback?.className).not.toContain('sr-only');
+
+        const clipboardFeedback = container.querySelector('[data-testid="android-dialog-clipboard-feedback"]');
+        expect(clipboardFeedback?.getAttribute('role')).toBe('status');
+        expect(clipboardFeedback?.getAttribute('aria-live')).toBe('polite');
+        expect(clipboardFeedback?.getAttribute('aria-atomic')).toBe('true');
+        expect(clipboardFeedback?.className).toContain('sr-only');
+
+        const clipboardBtn = container.querySelector('[data-testid="android-dialog-clipboard-btn"]') as HTMLButtonElement | null;
+        await act(async () => {
+            clipboardBtn?.click();
+            await Promise.resolve();
+        });
+        expect(clipboardFeedback?.textContent).toBe(i18n.t('android.cookieDialog.clipboardEmpty'));
+        expect(clipboardFeedback?.className).not.toContain('sr-only');
+
+        // 3. Verify link input: aria-invalid / aria-describedby / role="alert" lifecycle.
+        const verifyInput = container.querySelector('[data-testid="android-dialog-verify-link-input"]') as HTMLInputElement | null;
+        const openVerifyBtn = container.querySelector('[data-testid="android-dialog-open-verify-link-soundcloud"]') as HTMLButtonElement | null;
+        expect(verifyInput?.getAttribute('aria-invalid')).toBeNull();
+        expect(verifyInput?.getAttribute('aria-describedby')).toBeNull();
+
+        await act(async () => {
+            setInputValue(verifyInput!, 'not-a-valid-link');
+        });
+        await act(async () => {
+            openVerifyBtn?.click();
+        });
+        const verifyErrorId = verifyInput?.getAttribute('aria-describedby');
+        expect(verifyInput?.getAttribute('aria-invalid')).toBe('true');
+        expect(verifyErrorId).toBeTruthy();
+        const verifyErrorEl = verifyErrorId ? document.getElementById(verifyErrorId) : null;
+        expect(verifyErrorEl?.getAttribute('role')).toBe('alert');
+
+        await act(async () => {
+            setInputValue(verifyInput!, 'https://soundcloud.com/verify');
+        });
+        expect(verifyInput?.getAttribute('aria-invalid')).toBeNull();
+        expect(verifyInput?.getAttribute('aria-describedby')).toBeNull();
+        expect(verifyErrorId ? document.getElementById(verifyErrorId) : null).toBeNull();
+
+        // 4. Cookie input: aria-invalid / aria-describedby / role="alert" lifecycle.
+        expect(cookieInput?.getAttribute('aria-invalid')).toBeNull();
+        expect(cookieInput?.getAttribute('aria-describedby')).toBeNull();
+
+        await act(async () => {
+            setInputValue(cookieInput!, 'oauth_token=bad');
+        });
+        const form = cookieInput?.closest('form');
+        await act(async () => {
+            form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await Promise.resolve();
+        });
+        const cookieErrorId = cookieInput?.getAttribute('aria-describedby');
+        expect(cookieInput?.getAttribute('aria-invalid')).toBe('true');
+        expect(cookieErrorId).toBeTruthy();
+        const cookieErrorEl = cookieErrorId ? document.getElementById(cookieErrorId) : null;
+        expect(cookieErrorEl?.getAttribute('role')).toBe('alert');
+
+        await act(async () => {
+            setInputValue(cookieInput!, 'oauth_token=updated');
+        });
+        expect(cookieInput?.getAttribute('aria-invalid')).toBeNull();
+        expect(cookieInput?.getAttribute('aria-describedby')).toBeNull();
+        expect(cookieErrorId ? document.getElementById(cookieErrorId) : null).toBeNull();
+    });
+
+    it('applies high-contrast dark amber classes in daylight mode without low-contrast light amber text', async () => {
+        const failingAccount = {
+            submitFormLogin: vi.fn(async () => ({ outcome: 'refresh-failed' })),
+        } as unknown as LibraryAccountController;
+        vi.spyOn(clipboard, 'copyText').mockResolvedValue(undefined);
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: failingAccount,
+                    isDaylight: true,
+                    onClose: vi.fn(),
+                    onTriggerWebLogin: vi.fn(),
+                    initialBrowserRecovery: {
+                        errorCode: 'no_browser_available',
+                        url: 'https://secure.soundcloud.com/authorize?client_id=test',
+                    },
+                }),
+            );
+        });
+
+        // Trigger recovery copy feedback, verify link error, and cookie error in daylight mode.
+        const copyRecoveryBtn = container.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]') as HTMLButtonElement | null;
+        await act(async () => {
+            copyRecoveryBtn?.click();
+            await Promise.resolve();
+        });
+
+        const verifyInput = container.querySelector('[data-testid="android-dialog-verify-link-input"]') as HTMLInputElement | null;
+        const openVerifyBtn = container.querySelector('[data-testid="android-dialog-open-verify-link-soundcloud"]') as HTMLButtonElement | null;
+        await act(async () => {
+            setInputValue(verifyInput!, 'invalid-url');
+        });
+        await act(async () => {
+            openVerifyBtn?.click();
+        });
+
+        const cookieInput = container.querySelector('input[type="password"]') as HTMLInputElement | null;
+        await act(async () => {
+            setInputValue(cookieInput!, 'bad_cookie');
+        });
+        await act(async () => {
+            cookieInput?.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await Promise.resolve();
+        });
+
+        const recoveryPanel = container.querySelector('[data-testid="android-dialog-no-browser-recovery"]') as HTMLElement | null;
+        const recoveryFeedback = container.querySelector('[data-testid="android-dialog-copy-recovery-feedback"]') as HTMLElement | null;
+        const fallbackBox = container.querySelector('[data-testid="android-dialog-embedded-webview-fallback"]') as HTMLElement | null;
+        const verifyErrorId = verifyInput?.getAttribute('aria-describedby');
+        const verifyErrorEl = verifyErrorId ? document.getElementById(verifyErrorId) : null;
+        const cookieErrorId = cookieInput?.getAttribute('aria-describedby');
+        const cookieErrorEl = cookieErrorId ? document.getElementById(cookieErrorId) : null;
+
+        expect(recoveryPanel?.className).toContain('bg-amber-50');
+        expect(recoveryPanel?.className).toContain('text-amber-900');
+        expect(copyRecoveryBtn?.className).toContain('bg-amber-100');
+        expect(copyRecoveryBtn?.className).toContain('text-amber-900');
+        expect(copyRecoveryBtn?.className).toContain('hover:bg-amber-200');
+        expect(recoveryFeedback?.className).toContain('text-amber-800');
+        expect(fallbackBox?.querySelector('div')?.className).toContain('text-amber-800');
+        expect(verifyErrorEl?.className).toContain('text-amber-800');
+        expect(cookieErrorEl?.className).toContain('bg-amber-50');
+        expect(cookieErrorEl?.className).toContain('text-amber-900');
+
+        const dialogHtml = container.innerHTML;
+        expect(dialogHtml).not.toMatch(/text-amber-(100|200|300|400)/);
     });
 });

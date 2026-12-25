@@ -7782,6 +7782,8 @@ export default {
       "officialAppNotFound": "Chưa cài đặt ứng dụng chính thức {{provider}} trên thiết bị này",
       "externalSandboxNote": "Do cơ chế cô lập sandbox của Android, cookie từ trình duyệt ngoài hoặc ứng dụng chính thức không thể tự đồng bộ vào Folia. Hãy dùng WebView trong ứng dụng, dán liên kết xác minh bên dưới hoặc dán Cookie.",
       "cookieInputLabel": "Cookie đăng nhập",
+      "showCookie": "Hiện cookie đăng nhập",
+      "hideCookie": "Ẩn cookie đăng nhập",
       "verifyLinkTitle": "Liên kết xác minh Email",
       "verifyLinkHint": "Sao chép liên kết xác minh {{provider}} trong email và dán vào đây (hoặc chia sẻ trực tiếp sang Folia) để hoàn tất đăng nhập ngay trong ứng dụng.",
       "verifyLinkPlaceholder": "Dán liên kết xác minh {{provider}} (https://...)",
