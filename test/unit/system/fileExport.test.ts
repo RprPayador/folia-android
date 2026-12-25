@@ -2,8 +2,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     ANDROID_FILE_EXPORT_MAX_BYTES,
+    ANDROID_TEXT_STAGED_THRESHOLD_BYTES,
     exportBlobFile,
     exportTextFile,
+    measureUtf8ByteLength,
 } from '../../../src/utils/system/fileExport';
 
 // test/unit/system/fileExport.test.ts
@@ -111,5 +113,148 @@ describe('fileExport', () => {
         expect(clickSpy).toHaveBeenCalledTimes(1);
         expect(document.querySelector('a')).toBeNull();
         expect(revokeSpy).not.toThrow;
+    });
+
+    it('measureUtf8ByteLength matches TextEncoder across ASCII, CJK, emoji, and lone surrogates', () => {
+        const samples = [
+            '',
+            'hello world',
+            '凝彩参数-画布图片备份.zip',
+            '🎵🎶😀🚀',
+            `prefix-\uD83D-middle-\uDC00-suffix`,
+        ];
+        const encoder = new TextEncoder();
+        for (const sample of samples) {
+            expect(measureUtf8ByteLength(sample)).toBe(encoder.encode(sample).byteLength);
+        }
+    });
+
+    it('streams binary Blobs via loopback staged upload without calling exportFile when supported', async () => {
+        const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x11, 0x22, 0x33, 0x44]);
+        const exportFile = vi.fn(async () => ({ status: 'saved' as const }));
+        const beginStagedExport = vi.fn(async () => ({
+            status: 'ready' as const,
+            sessionId: 'session-abc12345',
+            uploadUrl: 'http://127.0.0.1:41234/upload/session-abc12345',
+            token: 'secret-token-xyz',
+            maxBytes: ANDROID_FILE_EXPORT_MAX_BYTES,
+        }));
+        const commitStagedExport = vi.fn(async () => ({
+            status: 'saved' as const,
+            uri: 'content://downloads/tempera.zip',
+            bytesWritten: zipBytes.byteLength,
+        }));
+        const abortStagedExport = vi.fn(async () => ({ aborted: true }));
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+            new Response(JSON.stringify({ ok: true, bytesWritten: zipBytes.byteLength }), { status: 200 }),
+        );
+
+        setAndroidPlugin({ exportFile, beginStagedExport, commitStagedExport, abortStagedExport });
+        const blob = new Blob([zipBytes], { type: 'application/zip' });
+        const result = await exportBlobFile(blob, 'tempera-backup.zip', 'application/zip');
+
+        expect(result).toEqual({
+            status: 'saved',
+            uri: 'content://downloads/tempera.zip',
+            bytesWritten: zipBytes.byteLength,
+        });
+        expect(exportFile).not.toHaveBeenCalled();
+        expect(beginStagedExport).toHaveBeenCalledWith({
+            fileName: 'tempera-backup.zip',
+            mimeType: 'application/zip',
+            expectedBytes: zipBytes.byteLength,
+        });
+        expect(fetchSpy).toHaveBeenCalledWith(
+            'http://127.0.0.1:41234/upload/session-abc12345',
+            expect.objectContaining({
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/octet-stream',
+                    'X-Folia-Export-Token': 'secret-token-xyz',
+                },
+                body: blob,
+            }),
+        );
+        expect(commitStagedExport).toHaveBeenCalledWith({
+            sessionId: 'session-abc12345',
+            fileName: 'tempera-backup.zip',
+            mimeType: 'application/zip',
+        });
+        expect(abortStagedExport).not.toHaveBeenCalled();
+    });
+
+    it('routes large UTF-8 text (> 256 KiB) to staged loopback upload while keeping small text on exportFile', async () => {
+        const exportFile = vi.fn(async () => ({ status: 'saved' as const, bytesWritten: 5 }));
+        const beginStagedExport = vi.fn(async () => ({
+            status: 'ready' as const,
+            sessionId: 'session-large-txt',
+            uploadUrl: 'http://127.0.0.1:41235/upload/session-large-txt',
+            token: 'token-large',
+        }));
+        const commitStagedExport = vi.fn(async () => ({ status: 'saved' as const, bytesWritten: ANDROID_TEXT_STAGED_THRESHOLD_BYTES + 10 }));
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+            new Response(JSON.stringify({ ok: true }), { status: 200 }),
+        );
+        setAndroidPlugin({ exportFile, beginStagedExport, commitStagedExport });
+
+        await exportTextFile('small', 'small.lrc', 'text/plain;charset=utf-8');
+        expect(exportFile).toHaveBeenCalledTimes(1);
+        expect(beginStagedExport).not.toHaveBeenCalled();
+
+        const largeText = 'a'.repeat(ANDROID_TEXT_STAGED_THRESHOLD_BYTES + 10);
+        const largeResult = await exportTextFile(largeText, 'large.lrc', 'text/plain;charset=utf-8');
+        expect(largeResult.status).toBe('saved');
+        expect(beginStagedExport).toHaveBeenCalledTimes(1);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(commitStagedExport).toHaveBeenCalledTimes(1);
+    });
+
+    it('propagates export-in-progress failure from beginStagedExport without starting upload', async () => {
+        const beginStagedExport = vi.fn(async () => ({
+            status: 'failed' as const,
+            reason: 'export-in-progress',
+            message: 'Another file export is already in progress',
+        }));
+        const commitStagedExport = vi.fn(async () => ({ status: 'saved' as const }));
+        const fetchSpy = vi.spyOn(globalThis, 'fetch');
+        setAndroidPlugin({ beginStagedExport, commitStagedExport });
+
+        const result = await exportBlobFile(new Blob(['abc']), 'dup.zip', 'application/zip');
+
+        expect(result).toEqual({
+            status: 'failed',
+            reason: 'export-in-progress',
+            message: 'Another file export is already in progress',
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(commitStagedExport).not.toHaveBeenCalled();
+    });
+
+    it('aborts staged session and returns payload-too-large when loopback upload responds 413', async () => {
+        const beginStagedExport = vi.fn(async () => ({
+            status: 'ready' as const,
+            sessionId: 'session-413-test',
+            uploadUrl: 'http://127.0.0.1:41236/upload/session-413-test',
+            token: 'token-413',
+        }));
+        const commitStagedExport = vi.fn(async () => ({ status: 'saved' as const }));
+        const abortStagedExport = vi.fn(async () => ({ aborted: true }));
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+            new Response(
+                JSON.stringify({ error: 'payload-too-large', message: 'Export file exceeds the 24 MiB Android limit' }),
+                { status: 413, headers: { 'Content-Type': 'application/json' } },
+            ),
+        );
+        setAndroidPlugin({ beginStagedExport, commitStagedExport, abortStagedExport });
+
+        const result = await exportBlobFile(new Blob(['abc']), 'over.zip', 'application/zip');
+
+        expect(result).toEqual({
+            status: 'failed',
+            reason: 'payload-too-large',
+            message: 'Export file exceeds the 24 MiB Android limit',
+        });
+        expect(abortStagedExport).toHaveBeenCalledWith({ sessionId: 'session-413-test' });
+        expect(commitStagedExport).not.toHaveBeenCalled();
     });
 });

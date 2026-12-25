@@ -490,6 +490,7 @@ const prefetchSong = async (
                             album: metadata.album?.name,
                             preferredSource: settingsLyricSettings.preferredAlternativeLyricSource,
                             keepOwnWordTiming: settingsLyricSettings.keepProviderWordTiming,
+                            signal,
                             alternateArtist: () => omni.getAlternateArtistName(song),
                             searchAlias: () => omni.getLyricSearchAlias(song),
                             ...(ownLyricSource

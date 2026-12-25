@@ -3,7 +3,6 @@ package top.izuna.foliamajor.android.source
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.Dialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -11,13 +10,13 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -35,6 +34,12 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.activity.ComponentDialog
+import androidx.activity.OnBackPressedCallback
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.webkit.WebSettingsCompat
@@ -61,6 +66,38 @@ data class LoginNavigationDecision(
     val fallbackUrl: String? = null,
     val isOAuthHost: Boolean = false,
 )
+
+data class DialogInsetPadding(
+    val rootLeft: Int,
+    val rootTop: Int,
+    val rootRight: Int,
+    val rootBottom: Int,
+    val toolbarLeft: Int,
+    val toolbarTop: Int,
+    val toolbarRight: Int,
+    val toolbarBottom: Int,
+)
+
+enum class LoginBackAction {
+    POPUP_GO_BACK,
+    CLOSE_POPUP,
+    MAIN_GO_BACK,
+    DISMISS_DIALOG,
+}
+
+enum class RenderProcessGoneTarget {
+    POPUP,
+    MAIN,
+    STALE,
+}
+
+enum class RenderProcessGoneOutcome {
+    DESTROY_POPUP_AND_NOTIFY,
+    RECREATE_MAIN_WEBVIEW,
+    FINISH_FAILED,
+    IGNORE_STALE,
+    CLEANUP_ONLY,
+}
 
 data class SourceExternalAppInfo(
     val sourceId: String,
@@ -119,7 +156,7 @@ class SourceWebViewLoginDialog(
     internal var lastErrorBannerMessage: String? = null
     internal var persistingCookie = false
         private set
-    private var dialog: Dialog? = null
+    private var dialog: ComponentDialog? = null
     private var pasteLinkDialog: AlertDialog? = null
     private var hostLifecycleObserver: DefaultLifecycleObserver? = null
     private var webContainer: FrameLayout? = null
@@ -136,6 +173,7 @@ class SourceWebViewLoginDialog(
     private var errorEmailFallbackBtn: TextView? = null
 
     private var settled = false
+    private var mainRenderProcessGoneCount = 0
     private var pollRunnable: Runnable? = null
     private var soundCloudUpsellWatchdog: Runnable? = null
     private var googleBlockCheckRunnable: Runnable? = null
@@ -217,7 +255,7 @@ class SourceWebViewLoginDialog(
             return
         }
         activateHostBinding()
-        val dlg = object : Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
+        val dlg = object : ComponentDialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
             override fun onWindowFocusChanged(hasFocus: Boolean) {
                 super.onWindowFocusChanged(hasFocus)
                 if (hasFocus) {
@@ -231,14 +269,14 @@ class SourceWebViewLoginDialog(
         }
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dlg.setCancelable(true)
-        dlg.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                handleBackAction()
-                true
-            } else {
-                false
-            }
-        }
+        dlg.onBackPressedDispatcher.addCallback(
+            dlg,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    handleBackAction()
+                }
+            },
+        )
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -249,11 +287,13 @@ class SourceWebViewLoginDialog(
             )
         }
 
+        val toolbarHorizontalPad = dp(10)
+        val toolbarVerticalPad = dp(10)
         val toolbar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.parseColor("#14141a"))
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setPadding(toolbarHorizontalPad, toolbarVerticalPad, toolbarHorizontalPad, toolbarVerticalPad)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -463,7 +503,11 @@ class SourceWebViewLoginDialog(
             setOnClickListener {
                 errBanner.visibility = View.GONE
                 val active = popupWebView ?: webView
-                active?.reload()
+                if (active != null) {
+                    active.reload()
+                } else if (webContainer != null && !recreateMainWebView(policy.loginUrl)) {
+                    finish(authenticated = false, cancelled = false)
+                }
             }
         }
         errActions.addView(errEmailBtn)
@@ -508,6 +552,49 @@ class SourceWebViewLoginDialog(
         root.addView(container)
 
         dlg.setContentView(root)
+        dlg.window?.let { configureDialogWindowEdgeToEdge(it) }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
+            val systemBarsAndCutout = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val padding = computeDialogInsetPadding(
+                systemBarsAndCutoutLeft = systemBarsAndCutout.left,
+                systemBarsAndCutoutTop = systemBarsAndCutout.top,
+                systemBarsAndCutoutRight = systemBarsAndCutout.right,
+                systemBarsAndCutoutBottom = systemBarsAndCutout.bottom,
+                imeBottom = imeInsets.bottom,
+                baseToolbarHorizontalPx = toolbarHorizontalPad,
+                baseToolbarVerticalPx = toolbarVerticalPad,
+            )
+            if (
+                toolbar.paddingLeft != padding.toolbarLeft ||
+                toolbar.paddingTop != padding.toolbarTop ||
+                toolbar.paddingRight != padding.toolbarRight ||
+                toolbar.paddingBottom != padding.toolbarBottom
+            ) {
+                toolbar.setPadding(
+                    padding.toolbarLeft,
+                    padding.toolbarTop,
+                    padding.toolbarRight,
+                    padding.toolbarBottom,
+                )
+            }
+            if (
+                view.paddingLeft != padding.rootLeft ||
+                view.paddingTop != padding.rootTop ||
+                view.paddingRight != padding.rootRight ||
+                view.paddingBottom != padding.rootBottom
+            ) {
+                view.setPadding(
+                    padding.rootLeft,
+                    padding.rootTop,
+                    padding.rootRight,
+                    padding.rootBottom,
+                )
+            }
+            WindowInsetsCompat.CONSUMED
+        }
         dlg.setOnCancelListener { finish(authenticated = false, cancelled = true) }
         dlg.setOnDismissListener {
             finish(authenticated = false, cancelled = true)
@@ -529,6 +616,7 @@ class SourceWebViewLoginDialog(
 
         val startUrl = initialUrl?.takeIf { isVerificationUrlForSource(policy.sourceId, it) } ?: policy.loginUrl
         dlg.show()
+        ViewCompat.requestApplyInsets(root)
         if (clearExistingCookies) {
             ioExecutor.execute {
                 clearAuthSessionCookies(policy)
@@ -723,21 +811,145 @@ class SourceWebViewLoginDialog(
             }
 
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                if (view === popupWebView) {
-                    destroyPopupWebView()
-                    showInlineErrorBanner(
-                        localized(
-                            "第三方登录弹窗已异常关闭，请重试或改用邮箱密码 / 外部浏览器登录。",
-                            "The OAuth popup closed unexpectedly. Please retry, use email/password, or open in your external browser.",
-                        ),
-                    )
-                    return true
+                val target = when {
+                    view === popupWebView -> RenderProcessGoneTarget.POPUP
+                    view === webView -> RenderProcessGoneTarget.MAIN
+                    else -> RenderProcessGoneTarget.STALE
                 }
-                return false
+                val currentUrl = runCatching { view?.url }.getOrNull()
+                val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.didCrash() else null
+                val priorityAtExit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    detail?.rendererPriorityAtExit()
+                } else {
+                    null
+                }
+                return handleRenderProcessGone(
+                    target = target,
+                    currentUrl = currentUrl,
+                    didCrash = didCrash,
+                    priorityAtExit = priorityAtExit,
+                )
             }
         }
 
         return wv
+    }
+
+    @Suppress("DEPRECATION")
+    private fun configureDialogWindowEdgeToEdge(window: Window) {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+    }
+
+    /**
+     * Handles WebView renderer termination for popup, main, and stale instances without allowing
+     * the system to kill the shared host process (which also hosts MediaPlaybackService).
+     */
+    internal fun handleRenderProcessGone(
+        target: RenderProcessGoneTarget,
+        currentUrl: String?,
+        didCrash: Boolean?,
+        priorityAtExit: Int?,
+        recreateAction: (String) -> Boolean = ::recreateMainWebView,
+    ): Boolean {
+        Log.w(
+            TAG,
+            "[SourceWebViewLoginDialog] Render process gone for source=${policy.sourceId} " +
+                "target=$target didCrash=$didCrash priorityAtExit=$priorityAtExit",
+        )
+        val mainGoneCountAfterEvent = if (target == RenderProcessGoneTarget.MAIN && !settled && isHostAlive()) {
+            mainRenderProcessGoneCount += 1
+            mainRenderProcessGoneCount
+        } else {
+            mainRenderProcessGoneCount
+        }
+        val outcome = resolveRenderProcessGoneOutcome(
+            target = target,
+            settled = settled,
+            hostAlive = isHostAlive(),
+            mainGoneCountAfterEvent = mainGoneCountAfterEvent,
+        )
+        when (outcome) {
+            RenderProcessGoneOutcome.DESTROY_POPUP_AND_NOTIFY -> {
+                destroyPopupWebView()
+                showInlineErrorBanner(
+                    localized(
+                        "第三方登录弹窗已异常关闭，请重试或改用邮箱密码 / 外部浏览器登录。",
+                        "The OAuth popup closed unexpectedly. Please retry, use email/password, or open in your external browser.",
+                    ),
+                )
+            }
+            RenderProcessGoneOutcome.RECREATE_MAIN_WEBVIEW -> {
+                val recoveryUrl = resolveRenderProcessRecoveryUrl(currentUrl, policy)
+                destroyPopupWebView()
+                destroyWebView()
+                if (recreateAction(recoveryUrl)) {
+                    showInlineErrorBanner(
+                        localized(
+                            "登录页面渲染进程已异常退出并自动重启，可继续登录或切换外部浏览器。",
+                            "The login page renderer exited unexpectedly and has been restarted. You can continue signing in or open in your external browser.",
+                        ),
+                    )
+                } else {
+                    finish(authenticated = false, cancelled = false)
+                }
+            }
+            RenderProcessGoneOutcome.FINISH_FAILED -> {
+                destroyPopupWebView()
+                destroyWebView()
+                finish(authenticated = false, cancelled = false)
+            }
+            RenderProcessGoneOutcome.CLEANUP_ONLY -> {
+                destroyPopupWebView()
+                if (target == RenderProcessGoneTarget.MAIN) {
+                    destroyWebView()
+                }
+                if (!settled && !isHostAlive()) {
+                    finish(authenticated = false, cancelled = true)
+                }
+            }
+            RenderProcessGoneOutcome.IGNORE_STALE -> {
+                // Stale or already detached WebView; keep active dialog state untouched.
+            }
+        }
+        return true
+    }
+
+    private fun recreateMainWebView(targetUrl: String): Boolean {
+        if (settled || !isHostAlive()) return false
+        val container = webContainer ?: return false
+        cancelSoundCloudUpsellWatchdog()
+        destroyPopupWebView()
+        destroyWebView()
+        val replacement = try {
+            createConfiguredWebView(isPopup = false)
+        } catch (err: Throwable) {
+            Log.e(
+                TAG,
+                "[SourceWebViewLoginDialog] Failed to recreate login WebView for source=${policy.sourceId}",
+                err,
+            )
+            return false
+        }
+        webView = replacement
+        container.addView(
+            replacement,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        replacement.requestFocus()
+        replacement.loadUrl(targetUrl, buildLoginRequestHeaders())
+        startPolling()
+        return true
     }
 
     private fun buildGuidanceHint(sourceId: String): String = when (sourceId.lowercase(Locale.US)) {
@@ -746,8 +958,8 @@ class SourceWebViewLoginDialog(
             "For email verification, copy the email link and tap Paste Verify Link (or share it to Folia).",
         )
         "soundcloud" -> localized(
-            "Google 账号禁止在内置网页登录；请直接用邮箱密码登录，或点右上角「浏览器」用系统浏览器打开。",
-            "Google blocks sign-in inside WebViews. Use email & password here, or tap Browser above.",
+            "仅兜底：Google / SoundCloud 可能将内置网页拦截为不安全浏览器；建议返回使用「系统浏览器 / Custom Tabs 授权登录」，或点右上角「浏览器」用真实浏览器打开。",
+            "Fallback only: Google / SoundCloud may block embedded WebViews as insecure. Prefer returning to system browser / Custom Tabs OAuth, or tap Browser above.",
         )
         else -> localized(
             "登录成功后将自动保存凭证；如遇验证邮件可粘贴验证链接直接打开。",
@@ -847,15 +1059,23 @@ class SourceWebViewLoginDialog(
                     finish(authenticated = false, cancelled = true)
                     return@post
                 }
-                val currentUrl = popupWebView?.url ?: webView?.url.orEmpty()
+                val active = popupWebView ?: webView
+                val currentUrl = active?.url.orEmpty()
                 checkCookiesAndMaybeFinish(currentUrl)
                 if (settled || persistingCookie) return@post
 
                 inspectClipboardForVerificationLink()
 
+                if (active == null) {
+                    if (webContainer != null && !recreateMainWebView(policy.loginUrl)) {
+                        finish(authenticated = false, cancelled = false)
+                    }
+                    return@post
+                }
+
                 val elapsedMs = if (lastPausedAtMs > 0L) System.currentTimeMillis() - lastPausedAtMs else 0L
                 if (shouldReloadOnResume(policy.sourceId, currentUrl, elapsedMs)) {
-                    (popupWebView ?: webView)?.reload()
+                    active.reload()
                 }
             }
         }
@@ -870,28 +1090,35 @@ class SourceWebViewLoginDialog(
             errorBanner?.visibility = View.GONE
             clipboardBanner?.visibility = View.GONE
             destroyPopupWebView()
-            webView?.loadUrl(clean, buildLoginRequestHeaders())
+            val currentWebView = webView
+            if (currentWebView != null) {
+                currentWebView.loadUrl(clean, buildLoginRequestHeaders())
+            } else if (webContainer != null && !recreateMainWebView(clean)) {
+                finish(authenticated = false, cancelled = false)
+            }
         }
         return true
     }
 
-    private fun handleBackAction() {
+    internal fun handleBackAction() {
+        if (settled) return
         val popup = popupWebView
-        if (popup != null) {
-            if (popup.canGoBack()) {
-                popup.goBack()
-            } else {
+        val main = webView
+        when (
+            resolveBackAction(
+                hasPopupWebView = popup != null,
+                popupCanGoBack = popup?.canGoBack() == true,
+                mainCanGoBack = main?.canGoBack() == true,
+            )
+        ) {
+            LoginBackAction.POPUP_GO_BACK -> popup?.goBack()
+            LoginBackAction.CLOSE_POPUP -> {
                 destroyPopupWebView()
                 webView?.requestFocus()
                 checkCookiesAndMaybeFinish(webView?.url.orEmpty())
             }
-            return
-        }
-        val main = webView
-        if (main != null && main.canGoBack()) {
-            main.goBack()
-        } else {
-            finish(authenticated = false, cancelled = true)
+            LoginBackAction.MAIN_GO_BACK -> main?.goBack()
+            LoginBackAction.DISMISS_DIALOG -> finish(authenticated = false, cancelled = true)
         }
     }
 
@@ -908,7 +1135,11 @@ class SourceWebViewLoginDialog(
                 val active = popupWebView ?: webView
                 checkCookiesAndMaybeFinish(active?.url.orEmpty())
                 if (!settled && !persistingCookie) {
-                    active?.reload()
+                    if (active != null) {
+                        active.reload()
+                    } else if (webContainer != null && !recreateMainWebView(policy.loginUrl)) {
+                        finish(authenticated = false, cancelled = false)
+                    }
                 }
             }
         }
@@ -916,9 +1147,13 @@ class SourceWebViewLoginDialog(
 
     private fun openCurrentPageInExternalBrowser() {
         val candidate = resolveExternalBrowserUrl(popupWebView?.url ?: webView?.url, policy)
-        if (!CustomTabsLauncher.openUrl(activity, candidate)) {
+        val result = CustomTabsLauncher.openUrlDetailed(activity, candidate)
+        if (!result.launched) {
             showInlineErrorBanner(
-                localized("无法拉起系统浏览器，请检查设备默认浏览器设置。", "Could not open the system browser."),
+                localized(
+                    "未检测到可用真实浏览器，已阻止跳转到官方 App。请安装/启用浏览器，或在系统应用设置中关闭 SoundCloud 的「打开受支持的链接」后重试，也可返回弹窗复制登录链接。",
+                    "No usable real browser was found; bare launch was blocked to prevent app hijacking. Enable a browser or disable SoundCloud's \"Open supported links\" in system settings, or return to copy the login link.",
+                ),
             )
         }
     }
@@ -1061,7 +1296,7 @@ class SourceWebViewLoginDialog(
         val candidateUrls = buildList {
             add(policy.loginCookieDomain)
             addAll(policy.additionalCookieDomains)
-            if (isHttpCookieCheckUrl(currentUrl)) add(currentUrl)
+            if (isAllowedCookieCaptureUrl(currentUrl, policy)) add(currentUrl)
         }.distinct()
 
         for (candidate in candidateUrls) {
@@ -1166,6 +1401,95 @@ class SourceWebViewLoginDialog(
 
     companion object {
         private const val TAG = "FoliaSourceLogin"
+
+        const val MAX_MAIN_RENDERER_RECOVERY_ATTEMPTS = 1
+
+        /**
+         * Computes root and toolbar paddings for Edge-to-Edge dialog layout:
+         * - Top safe-area / display-cutout inset is added to the toolbar's top padding so the dark toolbar
+         *   background extends naturally behind the status bar.
+         * - Left/right safe-area insets and `max(systemBarsAndCutoutBottom, imeBottom)` (never summed)
+         *   are applied to the root container so bottom controls and login forms clear both gesture bars and IME.
+         */
+        fun computeDialogInsetPadding(
+            systemBarsAndCutoutLeft: Int,
+            systemBarsAndCutoutTop: Int,
+            systemBarsAndCutoutRight: Int,
+            systemBarsAndCutoutBottom: Int,
+            imeBottom: Int,
+            baseToolbarHorizontalPx: Int,
+            baseToolbarVerticalPx: Int,
+        ): DialogInsetPadding {
+            val safeLeft = maxOf(0, systemBarsAndCutoutLeft)
+            val safeTop = maxOf(0, systemBarsAndCutoutTop)
+            val safeRight = maxOf(0, systemBarsAndCutoutRight)
+            val safeBottom = maxOf(0, maxOf(systemBarsAndCutoutBottom, imeBottom))
+            val baseH = maxOf(0, baseToolbarHorizontalPx)
+            val baseV = maxOf(0, baseToolbarVerticalPx)
+            return DialogInsetPadding(
+                rootLeft = safeLeft,
+                rootTop = 0,
+                rootRight = safeRight,
+                rootBottom = safeBottom,
+                toolbarLeft = baseH,
+                toolbarTop = baseV + safeTop,
+                toolbarRight = baseH,
+                toolbarBottom = baseV,
+            )
+        }
+
+        /** Resolves back-navigation precedence across OAuth popup WebView, main WebView, and dialog dismissal. */
+        fun resolveBackAction(
+            hasPopupWebView: Boolean,
+            popupCanGoBack: Boolean,
+            mainCanGoBack: Boolean,
+        ): LoginBackAction = when {
+            hasPopupWebView && popupCanGoBack -> LoginBackAction.POPUP_GO_BACK
+            hasPopupWebView -> LoginBackAction.CLOSE_POPUP
+            mainCanGoBack -> LoginBackAction.MAIN_GO_BACK
+            else -> LoginBackAction.DISMISS_DIALOG
+        }
+
+        /** Decides how to handle a WebView renderer exit without crashing the host application process. */
+        fun resolveRenderProcessGoneOutcome(
+            target: RenderProcessGoneTarget,
+            settled: Boolean,
+            hostAlive: Boolean,
+            mainGoneCountAfterEvent: Int,
+            maxMainRecoveryAttempts: Int = MAX_MAIN_RENDERER_RECOVERY_ATTEMPTS,
+        ): RenderProcessGoneOutcome {
+            if (target == RenderProcessGoneTarget.STALE) {
+                return RenderProcessGoneOutcome.IGNORE_STALE
+            }
+            if (settled || !hostAlive) {
+                return RenderProcessGoneOutcome.CLEANUP_ONLY
+            }
+            return when (target) {
+                RenderProcessGoneTarget.POPUP -> RenderProcessGoneOutcome.DESTROY_POPUP_AND_NOTIFY
+                RenderProcessGoneTarget.MAIN -> {
+                    if (mainGoneCountAfterEvent <= maxMainRecoveryAttempts) {
+                        RenderProcessGoneOutcome.RECREATE_MAIN_WEBVIEW
+                    } else {
+                        RenderProcessGoneOutcome.FINISH_FAILED
+                    }
+                }
+                RenderProcessGoneTarget.STALE -> RenderProcessGoneOutcome.IGNORE_STALE
+            }
+        }
+
+        /**
+         * Chooses a safe HTTPS recovery URL after the main login WebView renderer terminates.
+         * Keeps only validated HTTPS URLs belonging to the source's authenticated cookie domains;
+         * falls back to [SourceProxyPolicy.loginUrl] otherwise.
+         */
+        fun resolveRenderProcessRecoveryUrl(
+            currentUrl: String?,
+            policy: SourceProxyPolicy,
+        ): String {
+            val trimmed = currentUrl?.trim().orEmpty()
+            if (trimmed.isEmpty()) return policy.loginUrl
+            return if (isAllowedCookieCaptureUrl(trimmed, policy)) trimmed else policy.loginUrl
+        }
 
         private val DEFAULT_IO_EXECUTOR: ExecutorService = Executors.newCachedThreadPool { runnable ->
             Thread(runnable, "folia-source-login-io").apply { isDaemon = true }
@@ -1345,7 +1669,31 @@ class SourceWebViewLoginDialog(
             return trimmed
         }
 
-        /** True only for HTTP(S) URLs safe to pass to Android CookieManager.getCookie() without URISyntaxException. */
+        /**
+         * True only when `rawUrl` is a valid HTTPS URL (without userinfo) whose normalized host
+         * is explicitly authorized for cookie attachment by `policy.shouldAttachCookie(host)`.
+         * Prevents cross-origin cookie capture and session fixation from untrusted HTTPS pages.
+         */
+        fun isAllowedCookieCaptureUrl(rawUrl: String?, policy: SourceProxyPolicy): Boolean {
+            val trimmed = rawUrl?.trim().orEmpty()
+            if (trimmed.isEmpty()) return false
+            val uri = try {
+                URI(trimmed)
+            } catch (_: Exception) {
+                return false
+            }
+            val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+            if (scheme != "https") return false
+            if (uri.rawUserInfo != null) return false
+            val host = uri.host?.lowercase(Locale.US).orEmpty()
+            if (host.isEmpty()) return false
+            return policy.shouldAttachCookie(host)
+        }
+
+        /**
+         * Syntax-only check for HTTP(S) URLs safe to pass to Android CookieManager.getCookie().
+         * Callers capturing authentication cookies MUST use [isAllowedCookieCaptureUrl] instead.
+         */
         fun isHttpCookieCheckUrl(rawUrl: String?): Boolean {
             val trimmed = rawUrl?.trim().orEmpty()
             return trimmed.startsWith("https://", ignoreCase = true) ||

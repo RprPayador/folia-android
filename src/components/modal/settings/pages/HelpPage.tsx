@@ -9,7 +9,7 @@ import { QQ_COMMUNITY_GROUP_NUMBER } from '../../../shared/qqCommunity';
 import { HELP_TAB_PLAYER_CONTROLS, HELP_TAB_PRIMARY_SHORTCUTS } from '../../userGuideContent';
 import { Button, CopyButton, CopyValue, Group, Keys, Row, type SettingsGroupDef } from '../kit';
 import { openOutsideLink } from '../../../../utils/system/outsideLink';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidApp, supportsPonder, supportsScratchpad } from '../../../../utils/androidRuntime';
 import { ANDROID_REPO_SLUG, ANDROID_REPO_URL } from '../../../../services/androidUpdateService';
 import { AndroidUpdateSection } from '../../../android/AndroidUpdateSection';
 import { useAndroidVersionInfo } from '../../../android/androidVersionStore';
@@ -104,6 +104,11 @@ type HelpPageProps = {
 const HelpPage: React.FC<HelpPageProps> = ({ onOpenReleaseNotes, onOpenAiHelp, onProjectLabelClick }) => {
     const { t } = useTranslation();
     const androidBuild = isAndroidApp();
+    const ponderSupported = supportsPonder();
+    const scratchpadSupported = supportsScratchpad();
+    const primaryShortcuts = scratchpadSupported
+        ? HELP_TAB_PRIMARY_SHORTCUTS
+        : HELP_TAB_PRIMARY_SHORTCUTS.filter(shortcut => shortcut.id !== 'scratchpad');
     const androidVersion = useAndroidVersionInfo();
 
     const shortCommit = __COMMIT_HASH__.split('/')[0] || __COMMIT_HASH__;
@@ -127,13 +132,15 @@ const HelpPage: React.FC<HelpPageProps> = ({ onOpenReleaseNotes, onOpenAiHelp, o
                         : t('help.releaseNotesDescription')}
                     onClick={onOpenReleaseNotes}
                 />
-                <Tile
-                    testId="help-page-ponder"
-                    icon={Lightbulb}
-                    title={t('help.ponder')}
-                    line={t('help.ponderDescription')}
-                    onClick={openPonderNavigation}
-                />
+                {ponderSupported && (
+                    <Tile
+                        testId="help-page-ponder"
+                        icon={Lightbulb}
+                        title={t('help.ponder')}
+                        line={t('help.ponderDescription')}
+                        onClick={openPonderNavigation}
+                    />
+                )}
             </div>
 
             {/* Each group is the first in a cell of its own, so the two headings stand level; the
@@ -141,7 +148,7 @@ const HelpPage: React.FC<HelpPageProps> = ({ onOpenReleaseNotes, onOpenAiHelp, o
             <div className={`${COLUMNS_CLASS} mt-2 gap-y-2`}>
                 <div>
                     <Group def={SHORTCUTS}>
-                        {HELP_TAB_PRIMARY_SHORTCUTS.map(shortcut => (
+                        {primaryShortcuts.map(shortcut => (
                             <KeyRow key={shortcut.id} label={t(shortcut.titleKey, shortcut.fallback)} withPrimaryModifier keys={[shortcut.key]} />
                         ))}
                     </Group>

@@ -616,6 +616,31 @@ class AndroidSourceProxyTest {
         assertFalse(SourceWebViewLoginDialog.isHttpCookieCheckUrl("about:blank"))
         assertFalse(SourceWebViewLoginDialog.isHttpCookieCheckUrl(""))
 
+        // 2b. Cookie capture domain hardening: only authorized HTTPS hosts matching policy.shouldAttachCookie are allowed.
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://bandcamp.com", bcPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://artist.bandcamp.com/login", bcPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://BANDCAMP.COM:443/login", bcPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://soundcloud.com/signin", scPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://secure.soundcloud.com/web-auth", scPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://m.soundcloud.com/login", scPolicy))
+        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://SECURE.SOUNDCLOUD.COM:443/authorize", scPolicy))
+
+        // Reject third-party HTTPS pages, OAuth intermediaries, HTTP plaintext, CDN hosts, userinfo spoofing, and malformed URIs.
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://untrusted.example/login-helper", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://untrusted.example/login-helper", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://accounts.google.com/o/oauth2/v2/auth", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("http://bandcamp.com/login", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("http://soundcloud.com/signin", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://f4.bcbits.com/", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://i1.sndcdn.com/artworks-0001.jpg", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://bandcamp.com@untrusted.example/login", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://soundcloud.com@untrusted.example/signin", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://evilbandcamp.com/login", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://evilsoundcloud.com/signin", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("about:blank", scPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("not a valid url", bcPolicy))
+        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("", scPolicy))
+
         // 3. Custom schemes are blocked, while intent:// with whitelisted HTTPS fallback extracts fallback URL.
         assertEquals(
             LoginUrlAction.BLOCK_CUSTOM_SCHEME,
@@ -1461,6 +1486,238 @@ class AndroidSourceProxyTest {
                 "Expected optimized redactSecrets (${optAvgMs}ms) to be faster than baseline (${baseAvgMs}ms) on ${c.label}",
                 optAvgMs < baseAvgMs,
             )
+        }
+    }
+
+    @Test
+    fun coverProxyFailsFastWith503AndRetryAfterAndRecoversAfterRelease() {
+        val (store, _) = createStore()
+        val registry = SourceProxyRegistry()
+        val coverClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "image/jpeg")
+                    .body(byteArrayOf(11, 22, 33, 44).toResponseBody("image/jpeg".toMediaType()))
+                    .build()
+            })
+            .build()
+        // Uses default coverAcquireTimeoutMs (non-blocking fail-fast).
+        val proxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = registry,
+            baseClient = coverClient,
+            maxConcurrentCoverFetches = 2,
+        )
+        val neteaseBridge = NeteaseBridge(httpClient = coverClient)
+        assertEquals(0L, AndroidSourceHttpProxy.DEFAULT_COVER_ACQUIRE_TIMEOUT_MS)
+
+        val held1 = proxy.openCoverMedia("https://p1.music.126.net/held1.jpg")
+        val held2 = proxy.openCoverMedia("https://p1.music.126.net/held2.jpg")
+        assertEquals(200, held1.status)
+        assertEquals(200, held2.status)
+
+        try {
+            val targetUrl = "https://p1.music.126.net/excess.jpg"
+            val startNanos = System.nanoTime()
+            val shed = FoliaBridgeWebViewClient.interceptLocalRequest(
+                host = "localhost",
+                path = FoliaBridgeWebViewClient.LYRIC_PROXY_PATH,
+                method = "GET",
+                encodedQuery = "url=https%3A%2F%2Fp1.music.126.net%2Fexcess.jpg",
+                targetUrlParam = targetUrl,
+                requestHeaders = mapOf("Origin" to "https://localhost"),
+                neteaseBridge = neteaseBridge,
+                sourceHttpProxy = proxy,
+            )
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+
+            assertNotNull(shed)
+            assertEquals(503, shed!!.statusCode)
+            assertEquals("Service Unavailable", shed.reasonPhrase)
+            assertEquals("no-store", shed.headers["Cache-Control"])
+            assertEquals(
+                AndroidSourceHttpProxy.DEFAULT_COVER_RETRY_AFTER_SECONDS.toString(),
+                shed.headers["Retry-After"],
+            )
+            assertEquals("https://localhost", shed.headers["Access-Control-Allow-Origin"])
+            assertTrue(
+                "503 response should expose Retry-After header",
+                shed.headers["Access-Control-Expose-Headers"]?.contains("Retry-After") == true,
+            )
+            assertTrue("Expected immediate fail-fast 503 (<250ms), took ${elapsedMs}ms", elapsedMs < 250L)
+            shed.stream?.close()
+
+            // Releasing one permit immediately restores cover loading to 200 OK without Retry-After.
+            held1.stream.close()
+            val recovered = FoliaBridgeWebViewClient.interceptLocalRequest(
+                host = "localhost",
+                path = FoliaBridgeWebViewClient.LYRIC_PROXY_PATH,
+                method = "GET",
+                encodedQuery = "url=https%3A%2F%2Fp1.music.126.net%2Frecovered.jpg",
+                targetUrlParam = "https://p1.music.126.net/recovered.jpg",
+                requestHeaders = mapOf("Origin" to "https://localhost"),
+                neteaseBridge = neteaseBridge,
+                sourceHttpProxy = proxy,
+            )
+            assertNotNull(recovered)
+            assertEquals(200, recovered!!.statusCode)
+            assertEquals("OK", recovered.reasonPhrase)
+            assertNull(recovered.headers["Retry-After"])
+            assertEquals(4, recovered.stream!!.use { it.readBytes() }.size)
+        } finally {
+            held1.stream.close()
+            held2.stream.close()
+        }
+    }
+
+    @Test
+    fun sharedWebViewInterceptPoolDoesNotStarveAudioOrNeteaseApiUnderCoverBurst() {
+        val (store, _) = createStore()
+        val registry = SourceProxyRegistry()
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                when {
+                    req.url.host.endsWith(".music.126.net") -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "image/jpeg")
+                        .body(byteArrayOf(1, 2, 3, 4).toResponseBody("image/jpeg".toMediaType()))
+                        .build()
+                    req.url.host.endsWith(".bcbits.com") -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "audio/mpeg")
+                        .body(byteArrayOf(9, 8, 7, 6, 5).toResponseBody("audio/mpeg".toMediaType()))
+                        .build()
+                    else -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "application/json")
+                        .body("""{"code":200,"songs":[]}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+            })
+            .build()
+
+        // Production-like defaults: 4 cover permits + default coverAcquireTimeoutMs.
+        // If coverAcquireTimeoutMs regresses to 8000ms synchronous blocking, the 4-thread pool below will starve.
+        val proxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = registry,
+            baseClient = mockClient,
+        )
+        val neteaseBridge = NeteaseBridge(httpClient = mockClient)
+
+        // Saturate all 4 cover permits with open streaming bodies (simulating 4 in-flight WebView cover reads).
+        val heldCovers = (1..AndroidSourceHttpProxy.DEFAULT_MAX_CONCURRENT_COVER_FETCHES).map { idx ->
+            val res = proxy.openCoverMedia("https://p1.music.126.net/inflight-$idx.jpg")
+            assertEquals(200, res.status)
+            res
+        }
+
+        val sharedWebViewIoPool = Executors.newFixedThreadPool(4)
+        try {
+            val burstStartedAt = System.nanoTime()
+            val burstFutures = (1..8).map { idx ->
+                val url = "https://p1.music.126.net/burst-$idx.jpg"
+                sharedWebViewIoPool.submit<LocalInterceptResponse?> {
+                    FoliaBridgeWebViewClient.interceptLocalRequest(
+                        host = "localhost",
+                        path = FoliaBridgeWebViewClient.LYRIC_PROXY_PATH,
+                        method = "GET",
+                        encodedQuery = "url=https%3A%2F%2Fp1.music.126.net%2Fburst-$idx.jpg",
+                        targetUrlParam = url,
+                        requestHeaders = mapOf("Origin" to "https://localhost"),
+                        neteaseBridge = neteaseBridge,
+                        sourceHttpProxy = proxy,
+                    )
+                }
+            }
+
+            // Enqueue audio stream + NetEase API requests onto the SAME bounded 4-thread WebView IO pool.
+            val audioFuture = sharedWebViewIoPool.submit<LocalInterceptResponse?> {
+                FoliaBridgeWebViewClient.interceptLocalRequest(
+                    host = "localhost",
+                    path = FoliaBridgeWebViewClient.SOURCE_MEDIA_PROXY_PATH,
+                    method = "GET",
+                    encodedQuery = "url=https%3A%2F%2Ft4.bcbits.com%2Fstream%2Fabc%2Fmp3-128%2F1",
+                    targetUrlParam = "https://t4.bcbits.com/stream/abc/mp3-128/1",
+                    requestHeaders = mapOf("Origin" to "https://localhost"),
+                    neteaseBridge = neteaseBridge,
+                    sourceHttpProxy = proxy,
+                )
+            }
+            val apiFuture = sharedWebViewIoPool.submit<LocalInterceptResponse?> {
+                FoliaBridgeWebViewClient.interceptLocalRequest(
+                    host = "localhost",
+                    path = "${FoliaBridgeWebViewClient.NETEASE_API_PREFIX}/login/status",
+                    method = "GET",
+                    encodedQuery = null,
+                    targetUrlParam = null,
+                    requestHeaders = mapOf("Origin" to "https://localhost"),
+                    neteaseBridge = neteaseBridge,
+                    sourceHttpProxy = proxy,
+                )
+            }
+
+            // Both audio stream and NetEase API must finish well within 1500ms without thread starvation.
+            val audioRes = audioFuture.get(1500, TimeUnit.MILLISECONDS)
+            val apiRes = apiFuture.get(1500, TimeUnit.MILLISECONDS)
+            val criticalElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - burstStartedAt)
+
+            assertNotNull(audioRes)
+            assertEquals(200, audioRes!!.statusCode)
+            assertEquals(5, audioRes.stream!!.use { it.readBytes() }.size)
+
+            assertNotNull(apiRes)
+            assertEquals(200, apiRes!!.statusCode)
+            assertTrue("Audio & API must not be starved by cover burst (took ${criticalElapsedMs}ms)", criticalElapsedMs < 1500L)
+
+            for (future in burstFutures) {
+                val res = future.get(1500, TimeUnit.MILLISECONDS)
+                assertNotNull(res)
+                assertEquals(503, res!!.statusCode)
+                assertEquals("no-store", res.headers["Cache-Control"])
+                assertEquals("1", res.headers["Retry-After"])
+                res.stream?.close()
+            }
+
+            // Drain held covers to EOF -> permits release -> subsequent cover request succeeds cleanly.
+            for (held in heldCovers) {
+                assertEquals(4, held.stream.use { it.readBytes() }.size)
+            }
+            val recoveredFuture = sharedWebViewIoPool.submit<LocalInterceptResponse?> {
+                FoliaBridgeWebViewClient.interceptLocalRequest(
+                    host = "localhost",
+                    path = FoliaBridgeWebViewClient.LYRIC_PROXY_PATH,
+                    method = "GET",
+                    encodedQuery = "url=https%3A%2F%2Fp1.music.126.net%2Fafter-release.jpg",
+                    targetUrlParam = "https://p1.music.126.net/after-release.jpg",
+                    requestHeaders = mapOf("Origin" to "https://localhost"),
+                    neteaseBridge = neteaseBridge,
+                    sourceHttpProxy = proxy,
+                )
+            }
+            val recovered = recoveredFuture.get(1500, TimeUnit.MILLISECONDS)
+            assertNotNull(recovered)
+            assertEquals(200, recovered!!.statusCode)
+            assertEquals(4, recovered.stream!!.use { it.readBytes() }.size)
+        } finally {
+            for (held in heldCovers) {
+                held.stream.close()
+            }
+            sharedWebViewIoPool.shutdownNow()
         }
     }
 }

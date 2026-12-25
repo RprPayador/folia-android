@@ -3,7 +3,9 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { motionValue } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AndroidCookieLoginDialog } from '@/components/android/AndroidCookieLoginDialog';
 import { useAndroidNativeBridge } from '@/hooks/useAndroidNativeBridge';
+import type { LibraryAccountController } from '@/library/core/account/account.contract';
 import { omni } from '@/services/onlineMusic/omni';
 import { PlayerState } from '@/types';
 import {
@@ -142,5 +144,160 @@ describe('useAndroidNativeBridge sourceAuthChanged resilience', () => {
         } finally {
             window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onRefreshed);
         }
+    });
+});
+
+describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser recovery', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+
+    const fakeAccount = {
+        submitFormLogin: vi.fn(async () => ({ outcome: 'signed-in' })),
+    } as unknown as LibraryAccountController;
+
+    beforeEach(() => {
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+        vi.spyOn(omni, 'getProviderLabel').mockImplementation((id: string) => (
+            id === 'soundcloud' ? 'SoundCloud' : 'Bandcamp'
+        ));
+        vi.spyOn(omni, 'getLoginForm').mockReturnValue(null);
+        vi.spyOn(omni, 'confirmsLoginInBrowser').mockReturnValue(true);
+    });
+
+    afterEach(() => {
+        act(() => {
+            root.unmount();
+        });
+        container.remove();
+        vi.restoreAllMocks();
+    });
+
+    it('promotes browser-locked Custom Tabs OAuth for SoundCloud, surfaces no_browser_available recovery, and exposes explicit WebView fallback', async () => {
+        const onClose = vi.fn();
+        const onTriggerWebLogin = vi.fn()
+            .mockResolvedValueOnce({
+                sourceId: 'soundcloud',
+                status: 'failed' as const,
+                hasCookie: false,
+                updatedAt: null,
+                errorCode: 'no_browser_available',
+                browserPackage: null,
+                url: 'https://secure.soundcloud.com/authorize?client_id=test&state=recover',
+            })
+            .mockResolvedValueOnce(undefined);
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: fakeAccount,
+                    isDaylight: false,
+                    onClose,
+                    onTriggerWebLogin,
+                }),
+            );
+        });
+
+        const primaryBtn = container.querySelector('[data-testid="android-dialog-weblogin-btn-soundcloud"]') as HTMLButtonElement | null;
+        const fallbackBox = container.querySelector('[data-testid="android-dialog-embedded-webview-fallback"]');
+        const fallbackBtn = container.querySelector('[data-testid="android-dialog-embedded-webview-btn-soundcloud"]') as HTMLButtonElement | null;
+
+        expect(primaryBtn).not.toBeNull();
+        expect(fallbackBox).not.toBeNull();
+        expect(fallbackBtn).not.toBeNull();
+
+        // Clicking primary CTA triggers browser-locked Custom Tabs OAuth without preferEmbeddedWebView.
+        await act(async () => {
+            primaryBtn?.click();
+            await Promise.resolve();
+        });
+        expect(onTriggerWebLogin).toHaveBeenNthCalledWith(1, 'soundcloud');
+        expect(onClose).not.toHaveBeenCalled();
+
+        // Actionable no-browser recovery panel with Copy Authorization Link button must appear.
+        const recoveryPanel = container.querySelector('[data-testid="android-dialog-no-browser-recovery"]');
+        const copyBtn = container.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]');
+        expect(recoveryPanel).not.toBeNull();
+        expect(copyBtn).not.toBeNull();
+
+        // Clicking explicit WebView fallback passes preferEmbeddedWebView: true.
+        await act(async () => {
+            fallbackBtn?.click();
+            await Promise.resolve();
+        });
+        expect(onTriggerWebLogin).toHaveBeenNthCalledWith(2, 'soundcloud', { preferEmbeddedWebView: true });
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('surfaces an explicit OAuth Client ID not configured notice instead of silently falling back to embedded WebView', async () => {
+        const onClose = vi.fn();
+        const onTriggerWebLogin = vi.fn()
+            .mockResolvedValueOnce({
+                sourceId: 'soundcloud',
+                status: 'failed' as const,
+                hasCookie: false,
+                updatedAt: null,
+                errorCode: 'not_configured',
+                browserPackage: null,
+            })
+            .mockResolvedValueOnce(undefined);
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: fakeAccount,
+                    isDaylight: false,
+                    onClose,
+                    onTriggerWebLogin,
+                }),
+            );
+        });
+
+        const primaryBtn = container.querySelector('[data-testid="android-dialog-weblogin-btn-soundcloud"]') as HTMLButtonElement | null;
+        await act(async () => {
+            primaryBtn?.click();
+            await Promise.resolve();
+        });
+
+        expect(onTriggerWebLogin).toHaveBeenNthCalledWith(1, 'soundcloud');
+        expect(onClose).not.toHaveBeenCalled();
+
+        const notConfiguredBanner = container.querySelector('[data-testid="android-dialog-oauth-not-configured"]');
+        expect(notConfiguredBanner).not.toBeNull();
+        expect(notConfiguredBanner?.textContent).toContain('FOLIA_SOUNDCLOUD_OAUTH_CLIENT_ID');
+        expect(container.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]')).toBeNull();
+        expect(container.querySelector('[data-testid="android-dialog-no-browser-recovery"]')).toBeNull();
+
+        // Explicit WebView fallback remains directly accessible when user chooses it.
+        const fallbackBtn = container.querySelector('[data-testid="android-dialog-embedded-webview-btn-soundcloud"]') as HTMLButtonElement | null;
+        await act(async () => {
+            fallbackBtn?.click();
+            await Promise.resolve();
+        });
+        expect(onTriggerWebLogin).toHaveBeenNthCalledWith(2, 'soundcloud', { preferEmbeddedWebView: true });
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps non-SoundCloud providers on standard built-in WebView layout without SoundCloud fallback section', async () => {
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'bandcamp',
+                    account: fakeAccount,
+                    isDaylight: false,
+                    onClose: vi.fn(),
+                    onTriggerWebLogin: vi.fn(),
+                }),
+            );
+        });
+
+        expect(container.querySelector('[data-testid="android-dialog-weblogin-btn-bandcamp"]')).not.toBeNull();
+        expect(container.querySelector('[data-testid="android-dialog-embedded-webview-fallback"]')).toBeNull();
     });
 });

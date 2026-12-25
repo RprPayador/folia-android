@@ -22,6 +22,8 @@ export const KIT_MOTION = {
     flash: 2.2,
     /** How long the pointer rests on a part before its tooltip shows. */
     tooltipDelay: 0.4,
+    /** How long a shown tooltip waits after pointer leave so the pointer can cross the gap onto it. */
+    tooltipCloseGrace: 0.15,
     /** How long a part keeps saying that something was done: the tick after a copy. */
     confirm: 1.6,
 } as const;

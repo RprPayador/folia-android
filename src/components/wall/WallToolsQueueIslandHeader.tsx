@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { useReducedMotionFor } from '../../hooks/useReducedMotionFor';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { openScratchpadQueueCanvas } from '../../stores/useScratchpadStore';
+import { supportsScratchpad } from '../../utils/androidRuntime';
 import type { WallToolsHost } from './wallToolsHost';
 
 // src/components/wall/WallToolsQueueIslandHeader.tsx
@@ -217,7 +218,7 @@ export function WallToolsQueueIslandHeader({ host, count, readOnly, canSave, ann
                         <span className="sr-only">{t('wallTools.queueStageReadOnly')}</span>
                     </span>
                 )}
-                {!naming && count > 0 && (
+                {supportsScratchpad() && !naming && count > 0 && (
                     <button
                         type="button"
                         className="lattice-tools-island-header-action"
@@ -225,6 +226,7 @@ export function WallToolsQueueIslandHeader({ host, count, readOnly, canSave, ann
                         aria-label={t('scratchpad.openQueueCanvas')}
                         title={t('scratchpad.openQueueCanvas')}
                         onClick={() => {
+                            if (!supportsScratchpad()) return;
                             stopClearPending();
                             openScratchpadQueueCanvas();
                             onOpenScratchpad();

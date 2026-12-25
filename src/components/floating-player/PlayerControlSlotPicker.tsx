@@ -5,6 +5,7 @@ import { Settings2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { capsuleGlassClass, capsuleGlassStyle } from './capsuleGlass';
 import { PLAYER_CONTROL_SLOT_OPTIONS, type PlayerControlSlotActionId } from './playerControlSlotActions';
+import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 
 // src/components/floating-player/PlayerControlSlotPicker.tsx
 // 在槽位正上方原地换按钮的小浮层：右键（触屏长按）槽位打开，选一个就换上，底部一行通往设置页。
@@ -46,6 +47,8 @@ const PlayerControlSlotPicker: React.FC<PlayerControlSlotPickerProps> = ({
     useEffect(() => {
         currentOptionRef.current?.focus({ preventScroll: true });
     }, []);
+
+    useAndroidBackDismiss(true, onClose);
 
     // 点浮层以外、按 Esc、窗口尺寸变了都收起：位置是打开时量的，尺寸一变就对不上了。
     useEffect(() => {
