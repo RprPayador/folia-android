@@ -92,11 +92,13 @@ export interface AndroidMediaStatePayload {
     isPlaying: boolean;
     durationMs: number;
     positionMs: number;
+    closeAckGeneration?: number;
 }
 
 export interface AndroidMediaActionEvent {
-    action: 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seekTo';
+    action: 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seekTo' | 'close';
     positionMs?: number;
+    closeGeneration?: number;
     seq?: number;
 }
 

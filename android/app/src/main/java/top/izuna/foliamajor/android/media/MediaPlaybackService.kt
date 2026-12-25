@@ -15,6 +15,7 @@ import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -33,13 +34,17 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import top.izuna.foliamajor.android.Base64Compat
 import top.izuna.foliamajor.android.FoliaHttpClients
 import top.izuna.foliamajor.android.MainActivity
+import top.izuna.foliamajor.android.R
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.URI
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 data class MediaPlaybackStateSnapshot(
@@ -50,6 +55,34 @@ data class MediaPlaybackStateSnapshot(
     val isPlaying: Boolean,
     val durationMs: Long,
     val positionMs: Long,
+    val closeAckGeneration: Long = 0L,
+)
+
+internal data class MediaMetadataSpec(
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val hasArtwork: Boolean,
+)
+
+internal data class MediaNotificationActionSpec(
+    val id: String,
+    val iconRes: Int,
+    val label: String,
+    val intentAction: String,
+    val requestCode: Int,
+)
+
+internal data class MediaNotificationLayoutSpec(
+    val actions: List<MediaNotificationActionSpec>,
+    val compactActionIndices: List<Int>,
+    val showCancelButton: Boolean,
+    val cancelIntentAction: String,
+    val deleteIntentAction: String,
+    val visibility: Int,
+    val category: String,
+    val ongoing: Boolean,
 )
 
 internal data class MediaNotificationVisualKey(
@@ -83,11 +116,13 @@ open class MediaPlaybackService : Service() {
 
         const val ACTION_UPDATE = "top.izuna.foliamajor.android.action.UPDATE"
         const val ACTION_CLEAR = "top.izuna.foliamajor.android.action.CLEAR"
+        const val ACTION_CLOSE = "top.izuna.foliamajor.android.action.CLOSE"
         const val ACTION_PLAY = "top.izuna.foliamajor.android.action.PLAY"
         const val ACTION_PAUSE = "top.izuna.foliamajor.android.action.PAUSE"
         const val ACTION_TOGGLE = "top.izuna.foliamajor.android.action.TOGGLE"
         const val ACTION_NEXT = "top.izuna.foliamajor.android.action.NEXT"
         const val ACTION_PREVIOUS = "top.izuna.foliamajor.android.action.PREVIOUS"
+        const val CUSTOM_ACTION_CLOSE = "top.izuna.foliamajor.android.custom_action.CLOSE"
 
         const val EXTRA_TITLE = "title"
         const val EXTRA_ARTIST = "artist"
@@ -96,6 +131,7 @@ open class MediaPlaybackService : Service() {
         const val EXTRA_IS_PLAYING = "isPlaying"
         const val EXTRA_DURATION_MS = "durationMs"
         const val EXTRA_POSITION_MS = "positionMs"
+        const val EXTRA_CLOSE_ACK_GENERATION = "closeAckGeneration"
         const val EXTRA_STARTED_FOREGROUND = "startedForeground"
 
         /**
@@ -137,6 +173,27 @@ open class MediaPlaybackService : Service() {
         @Volatile
         internal var pendingServiceStart: Boolean = false
 
+        private val closeGeneration = AtomicLong(0L)
+
+        @Volatile
+        internal var dismissedByUser: Boolean = false
+
+        internal fun currentCloseGeneration(): Long = closeGeneration.get()
+
+        internal fun resetCloseDismissal() {
+            dismissedByUser = false
+        }
+
+        internal fun shouldSuppressStateUpdate(
+            dismissed: Boolean,
+            activeCloseGeneration: Long,
+            state: MediaPlaybackStateSnapshot,
+        ): Boolean {
+            if (!dismissed) return false
+            if (!state.isPlaying) return true
+            return state.closeAckGeneration < activeCloseGeneration
+        }
+
         private val ALLOWED_ARTWORK_HOSTS = listOf(
             ".music.126.net",
             ".126.net",
@@ -149,7 +206,29 @@ open class MediaPlaybackService : Service() {
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
         const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
+        const val MAX_INLINE_ARTWORK_BYTES = 144 * 1024
+        const val MAX_INLINE_ARTWORK_BASE64_CHARS = 192 * 1024
         private const val ARTWORK_STREAM_BUFFER_BYTES = 8 * 1024
+
+        internal fun decodeInlineArtworkDataUrl(url: String?): ByteArray? {
+            if (url.isNullOrBlank() || !url.startsWith("data:image/", ignoreCase = true)) return null
+            val commaIdx = url.indexOf(',')
+            if (commaIdx <= 0) return null
+            val header = url.substring(0, commaIdx).lowercase(Locale.US)
+            val supportedMime = header == "data:image/jpeg;base64" ||
+                header == "data:image/jpg;base64" ||
+                header == "data:image/png;base64" ||
+                header == "data:image/webp;base64"
+            if (!supportedMime) return null
+            val payload = url.substring(commaIdx + 1).trim()
+            if (payload.isEmpty() || payload.length > MAX_INLINE_ARTWORK_BASE64_CHARS) return null
+            return try {
+                val decoded = Base64Compat.decode(payload)
+                if (decoded.isEmpty() || decoded.size > MAX_INLINE_ARTWORK_BYTES) null else decoded
+            } catch (_: Exception) {
+                null
+            }
+        }
 
         internal fun readBoundedBytes(
             input: InputStream,
@@ -201,6 +280,12 @@ open class MediaPlaybackService : Service() {
             ACTION_TOGGLE -> "toggle"
             ACTION_NEXT -> "next"
             ACTION_PREVIOUS -> "previous"
+            ACTION_CLOSE -> "close"
+            else -> null
+        }
+
+        fun resolveCustomAction(customAction: String?): String? = when (customAction) {
+            CUSTOM_ACTION_CLOSE -> "close"
             else -> null
         }
 
@@ -218,6 +303,20 @@ open class MediaPlaybackService : Service() {
         fun clampSeekPosition(positionMs: Long, durationMs: Long): Long {
             val nonNegative = positionMs.coerceAtLeast(0L)
             return if (durationMs > 0L) nonNegative.coerceAtMost(durationMs) else nonNegative
+        }
+
+        internal fun estimateCurrentPositionMs(
+            basePositionMs: Long,
+            durationMs: Long,
+            isPlaying: Boolean,
+            lastUpdateElapsedMs: Long,
+            nowElapsedMs: Long,
+        ): Long {
+            if (!isPlaying || lastUpdateElapsedMs <= 0L || nowElapsedMs <= lastUpdateElapsedMs) {
+                return clampSeekPosition(basePositionMs, durationMs)
+            }
+            val elapsed = nowElapsedMs - lastUpdateElapsedMs
+            return clampSeekPosition(basePositionMs + elapsed, durationMs)
         }
 
         internal fun shouldRepostNotification(
@@ -248,20 +347,32 @@ open class MediaPlaybackService : Service() {
          * transitions), and falls back to starting the service when it is not yet running.
          */
         fun dispatchStateUpdate(context: Context, state: MediaPlaybackStateSnapshot): Boolean {
+            if (shouldSuppressStateUpdate(dismissedByUser, closeGeneration.get(), state)) {
+                return false
+            }
+            if (dismissedByUser) {
+                dismissedByUser = false
+            }
             val running = activeInstance
             if (running != null && running.isAliveForUpdates()) {
                 running.postStateUpdate(state)
                 return true
+            }
+            val intentCoverUrl = if (state.coverUrl.length <= MAX_INLINE_ARTWORK_BASE64_CHARS + 64) {
+                state.coverUrl
+            } else {
+                ""
             }
             val intent = Intent(context, MediaPlaybackService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_TITLE, state.title)
                 putExtra(EXTRA_ARTIST, state.artist)
                 putExtra(EXTRA_ALBUM, state.album)
-                putExtra(EXTRA_COVER_URL, state.coverUrl)
+                putExtra(EXTRA_COVER_URL, intentCoverUrl)
                 putExtra(EXTRA_IS_PLAYING, state.isPlaying)
                 putExtra(EXTRA_DURATION_MS, state.durationMs)
                 putExtra(EXTRA_POSITION_MS, state.positionMs)
+                putExtra(EXTRA_CLOSE_ACK_GENERATION, state.closeAckGeneration)
             }
             return try {
                 if (state.isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -308,7 +419,7 @@ open class MediaPlaybackService : Service() {
             val running = activeInstance ?: return
             if (!running.isAliveForUpdates()) return
             val promote = Runnable {
-                if (running.isAliveForUpdates() && running.isPlaying && !running.isForeground) {
+                if (running.isAliveForUpdates() && !dismissedByUser && running.isPlaying && !running.isForeground) {
                     running.publishNotification(force = true)
                 }
             }
@@ -328,7 +439,7 @@ open class MediaPlaybackService : Service() {
             val running = activeInstance ?: return
             if (!running.isAliveForUpdates()) return
             val repost = Runnable {
-                if (running.isAliveForUpdates() && (running.isForeground || running.isPlaying)) {
+                if (running.isAliveForUpdates() && !dismissedByUser && (running.isForeground || running.isPlaying)) {
                     running.publishNotification(force = true)
                 }
             }
@@ -353,8 +464,9 @@ open class MediaPlaybackService : Service() {
     internal var currentArtwork: Bitmap? = null
     @Volatile
     internal var isPlaying: Boolean = false
-    private var durationMs: Long = 0L
-    private var positionMs: Long = 0L
+    internal var durationMs: Long = 0L
+    internal var positionMs: Long = 0L
+    internal var positionUpdatedAtElapsedMs: Long = 0L
     @Volatile
     internal var isForeground: Boolean = false
     @Volatile
@@ -486,46 +598,56 @@ open class MediaPlaybackService : Service() {
         )
         mediaSession = MediaSessionCompat(this, "FoliaMediaSession").apply {
             setSessionActivity(sessionActivityIntent)
-            setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() {
-                    handleControlAction("play")
-                }
-
-                override fun onPause() {
-                    handleControlAction("pause")
-                }
-
-                override fun onSkipToNext() {
-                    handleControlAction("next")
-                }
-
-                override fun onSkipToPrevious() {
-                    handleControlAction("previous")
-                }
-
-                override fun onSeekTo(pos: Long) {
-                    handleControlAction("seekTo", pos)
-                }
-
-                override fun onStop() {
-                    handleControlAction("stop")
-                }
-
-                override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
-                    val keyEvent = extractMediaKeyEvent(mediaButtonEvent)
-                    if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
-                        val mapped = resolveMediaButtonAction(keyEvent.keyCode, isPlaying)
-                        if (mapped != null) {
-                            handleControlAction(mapped)
-                            return true
-                        }
-                    }
-                    return super.onMediaButtonEvent(mediaButtonEvent)
-                }
-            }, mainHandler)
+            setCallback(createMediaSessionCallback(), mainHandler)
             isActive = true
         }
     }
+
+    internal fun createMediaSessionCallback(): MediaSessionCompat.Callback =
+        object : MediaSessionCompat.Callback() {
+            override fun onPlay() {
+                handleControlAction("play")
+            }
+
+            override fun onPause() {
+                handleControlAction("pause")
+            }
+
+            override fun onSkipToNext() {
+                handleControlAction("next")
+            }
+
+            override fun onSkipToPrevious() {
+                handleControlAction("previous")
+            }
+
+            override fun onSeekTo(pos: Long) {
+                handleControlAction("seekTo", pos)
+            }
+
+            override fun onStop() {
+                handleControlAction("stop")
+            }
+
+            override fun onCustomAction(action: String?, extras: Bundle?) {
+                val mapped = resolveCustomAction(action)
+                if (mapped != null) {
+                    handleControlAction(mapped)
+                }
+            }
+
+            override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
+                val keyEvent = extractMediaKeyEvent(mediaButtonEvent)
+                if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
+                    val mapped = resolveMediaButtonAction(keyEvent.keyCode, isPlaying)
+                    if (mapped != null) {
+                        handleControlAction(mapped)
+                        return true
+                    }
+                }
+                return super.onMediaButtonEvent(mediaButtonEvent)
+            }
+        }
 
     private fun extractMediaKeyEvent(intent: Intent?): KeyEvent? {
         if (intent == null) return null
@@ -572,6 +694,7 @@ open class MediaPlaybackService : Service() {
             addAction(ACTION_TOGGLE)
             addAction(ACTION_NEXT)
             addAction(ACTION_PREVIOUS)
+            addAction(ACTION_CLOSE)
             addAction(ACTION_CLEAR)
         }
         ContextCompat.registerReceiver(this, controlActionReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -589,6 +712,15 @@ open class MediaPlaybackService : Service() {
     }
 
     internal open fun isOnMainThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
+
+    internal open fun currentElapsedRealtimeMs(): Long = SystemClock.elapsedRealtime()
+
+    internal open fun resolveActionLabel(resId: Int, fallback: String): String = try {
+        val resolved: String? = getString(resId)
+        if (resolved.isNullOrBlank()) fallback else resolved
+    } catch (_: Exception) {
+        fallback
+    }
 
     internal open fun postToMain(runnable: Runnable) {
         mainHandler.post(runnable)
@@ -646,6 +778,12 @@ open class MediaPlaybackService : Service() {
         }
     }
 
+    internal open fun performSetMediaSessionActive(active: Boolean) {
+        if (::mediaSession.isInitialized) {
+            mediaSession.isActive = active
+        }
+    }
+
     private fun postStateUpdate(state: MediaPlaybackStateSnapshot) {
         if (isOnMainThread()) {
             applyStateUpdate(state)
@@ -685,21 +823,40 @@ open class MediaPlaybackService : Service() {
         if (!isAliveForUpdates()) return
         val listener = actionListener
         if (listener == null) {
+            if (rawAction == "close") {
+                closeGeneration.incrementAndGet()
+                dismissedByUser = true
+                transitionGraceUntilMs = 0L
+                isPlaying = false
+                positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
+                performSetPlaybackState(buildClearedPlaybackState())
+                performSetMediaSessionActive(false)
+            }
             initiateStop(satisfyPendingForeground = true)
             return
         }
         when (rawAction) {
             "toggle" -> handleControlAction(if (isPlaying) "pause" else "play")
             "play" -> {
-                if (::mediaSession.isInitialized && !mediaSession.isActive) mediaSession.isActive = true
+                performSetMediaSessionActive(true)
                 transitionGraceUntilMs = 0L
                 isPlaying = true
+                positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
                 syncPlaybackLocks(playing = true)
                 updateMediaSessionState()
                 publishNotification()
                 listener.invoke("play", null)
             }
             "pause", "stop" -> {
+                val nowMs = currentElapsedRealtimeMs()
+                positionMs = estimateCurrentPositionMs(
+                    basePositionMs = positionMs,
+                    durationMs = durationMs,
+                    isPlaying = isPlaying,
+                    lastUpdateElapsedMs = positionUpdatedAtElapsedMs,
+                    nowElapsedMs = nowMs,
+                )
+                positionUpdatedAtElapsedMs = nowMs
                 transitionGraceUntilMs = 0L
                 isPlaying = false
                 syncPlaybackLocks(playing = false)
@@ -708,28 +865,49 @@ open class MediaPlaybackService : Service() {
                 listener.invoke("pause", null)
             }
             "next", "previous" -> {
-                if (::mediaSession.isInitialized && !mediaSession.isActive) mediaSession.isActive = true
-                transitionGraceUntilMs = SystemClock.elapsedRealtime() + TRANSITION_ONGOING_GRACE_MS
+                performSetMediaSessionActive(true)
+                transitionGraceUntilMs = currentElapsedRealtimeMs() + TRANSITION_ONGOING_GRACE_MS
                 holdLocksForTransition()
                 listener.invoke(rawAction, null)
             }
             "seekTo" -> {
                 val clamped = clampSeekPosition(requestedPosMs ?: 0L, durationMs)
                 positionMs = clamped
+                positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
                 updateMediaSessionState()
                 listener.invoke("seekTo", clamped)
+            }
+            "close" -> {
+                closeGeneration.incrementAndGet()
+                dismissedByUser = true
+                transitionGraceUntilMs = 0L
+                isPlaying = false
+                positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
+                performSetPlaybackState(buildClearedPlaybackState())
+                performSetMediaSessionActive(false)
+                listener.invoke("close", null)
+                initiateStop(satisfyPendingForeground = true)
             }
         }
     }
 
     internal fun applyStateUpdate(state: MediaPlaybackStateSnapshot) {
         if (!isAliveForUpdates()) return
+        if (shouldSuppressStateUpdate(dismissedByUser, closeGeneration.get(), state)) {
+            if (pendingForegroundStart) {
+                initiateStop(satisfyPendingForeground = true)
+            }
+            return
+        }
+        if (dismissedByUser) {
+            dismissedByUser = false
+        }
         val cleanTitle = state.title.ifBlank { "Folia" }
         val cleanArtist = state.artist
         val cleanAlbum = state.album
         val cleanCoverUrl = state.coverUrl
         val dur = state.durationMs.coerceAtLeast(0L)
-        val pos = state.positionMs.coerceAtLeast(0L)
+        val pos = clampSeekPosition(state.positionMs, dur)
 
         val coverChanged = cleanCoverUrl != currentCoverUrl
         currentTitle = cleanTitle
@@ -738,19 +916,21 @@ open class MediaPlaybackService : Service() {
         isPlaying = state.isPlaying
         durationMs = dur
         positionMs = pos
+        positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
 
         if (coverChanged) {
             cancelActiveArtworkCall()
             currentCoverUrl = cleanCoverUrl
             currentArtwork = null
-            if (cleanCoverUrl.isNotBlank() && isAllowedArtworkUrl(cleanCoverUrl)) {
+            val inlineArtworkBytes = decodeInlineArtworkDataUrl(cleanCoverUrl)
+            if (inlineArtworkBytes != null) {
+                currentArtwork = decodeSampledArtwork(inlineArtworkBytes)
+            } else if (cleanCoverUrl.isNotBlank() && isAllowedArtworkUrl(cleanCoverUrl)) {
                 fetchArtworkAsync(cleanCoverUrl)
             }
         }
 
-        if (::mediaSession.isInitialized && !mediaSession.isActive) {
-            mediaSession.isActive = true
-        }
+        performSetMediaSessionActive(true)
         syncPlaybackLocks(state.isPlaying)
         updateMediaSessionMetadataIfChanged()
         updateMediaSessionState()
@@ -775,6 +955,7 @@ open class MediaPlaybackService : Service() {
                     isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false),
                     durationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L).coerceAtLeast(0L),
                     positionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L).coerceAtLeast(0L),
+                    closeAckGeneration = intent.getLongExtra(EXTRA_CLOSE_ACK_GENERATION, 0L).coerceAtLeast(0L),
                 )
                 applyStateUpdate(snapshot)
             }
@@ -922,6 +1103,31 @@ open class MediaPlaybackService : Service() {
         })
     }
 
+    internal fun buildMediaMetadataSpec(): MediaMetadataSpec = MediaMetadataSpec(
+        title = currentTitle,
+        artist = currentArtist,
+        album = currentAlbum,
+        durationMs = durationMs,
+        hasArtwork = currentArtwork != null,
+    )
+
+    internal fun buildMediaMetadata(
+        spec: MediaMetadataSpec = buildMediaMetadataSpec(),
+        artwork: Bitmap? = currentArtwork,
+    ): MediaMetadataCompat {
+        val builder = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, spec.title)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, spec.artist)
+            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, spec.album)
+        if (spec.durationMs > 0L) {
+            builder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, spec.durationMs)
+        }
+        artwork?.let {
+            builder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it)
+        }
+        return builder.build()
+    }
+
     private fun updateMediaSessionMetadataIfChanged(force: Boolean = false) {
         if (!isAliveForUpdates()) return
         val artIdentity = System.identityHashCode(currentArtwork)
@@ -929,28 +1135,35 @@ open class MediaPlaybackService : Service() {
         if (!force && signature == lastMetadataSignature) return
         lastMetadataSignature = signature
 
-        val builder = MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentArtist)
-            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, currentAlbum)
-            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
-        currentArtwork?.let {
-            builder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it)
-        }
-        performSetMetadata(builder.build())
+        performSetMetadata(buildMediaMetadata())
     }
+
+    internal fun buildCloseCustomAction(): PlaybackStateCompat.CustomAction =
+        PlaybackStateCompat.CustomAction.Builder(
+            CUSTOM_ACTION_CLOSE,
+            resolveActionLabel(R.string.media_action_close, "Close"),
+            R.drawable.ic_media_close,
+        ).build()
+
+    internal fun buildPlaybackState(updateTimeMs: Long = currentElapsedRealtimeMs()): PlaybackStateCompat {
+        val state = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
+        val speed = if (isPlaying) 1.0f else 0.0f
+        return PlaybackStateCompat.Builder()
+            .setActions(SUPPORTED_PLAYBACK_ACTIONS)
+            .setState(state, positionMs, speed, updateTimeMs)
+            .addCustomAction(buildCloseCustomAction())
+            .build()
+    }
+
+    internal fun buildClearedPlaybackState(updateTimeMs: Long = currentElapsedRealtimeMs()): PlaybackStateCompat =
+        PlaybackStateCompat.Builder()
+            .setActions(0L)
+            .setState(PlaybackStateCompat.STATE_NONE, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 0.0f, updateTimeMs)
+            .build()
 
     private fun updateMediaSessionState() {
         if (!isAliveForUpdates()) return
-        val state = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
-        val speed = if (isPlaying) 1.0f else 0.0f
-
-        performSetPlaybackState(
-            PlaybackStateCompat.Builder()
-                .setActions(SUPPORTED_PLAYBACK_ACTIONS)
-                .setState(state, positionMs, speed)
-                .build(),
-        )
+        performSetPlaybackState(buildPlaybackState())
     }
 
     private fun currentVisualKey(): MediaNotificationVisualKey = MediaNotificationVisualKey(
@@ -997,6 +1210,61 @@ open class MediaPlaybackService : Service() {
         }
     }
 
+    internal fun buildNotificationLayoutSpec(
+        nowElapsedMs: Long = currentElapsedRealtimeMs(),
+    ): MediaNotificationLayoutSpec {
+        val playPauseAction = if (isPlaying) {
+            MediaNotificationActionSpec(
+                id = "pause",
+                iconRes = android.R.drawable.ic_media_pause,
+                label = resolveActionLabel(R.string.media_action_pause, "Pause"),
+                intentAction = ACTION_PAUSE,
+                requestCode = 2,
+            )
+        } else {
+            MediaNotificationActionSpec(
+                id = "play",
+                iconRes = android.R.drawable.ic_media_play,
+                label = resolveActionLabel(R.string.media_action_play, "Play"),
+                intentAction = ACTION_PLAY,
+                requestCode = 2,
+            )
+        }
+        return MediaNotificationLayoutSpec(
+            actions = listOf(
+                MediaNotificationActionSpec(
+                    id = "previous",
+                    iconRes = android.R.drawable.ic_media_previous,
+                    label = resolveActionLabel(R.string.media_action_previous, "Previous"),
+                    intentAction = ACTION_PREVIOUS,
+                    requestCode = 1,
+                ),
+                playPauseAction,
+                MediaNotificationActionSpec(
+                    id = "next",
+                    iconRes = android.R.drawable.ic_media_next,
+                    label = resolveActionLabel(R.string.media_action_next, "Next"),
+                    intentAction = ACTION_NEXT,
+                    requestCode = 3,
+                ),
+                MediaNotificationActionSpec(
+                    id = "close",
+                    iconRes = R.drawable.ic_media_close,
+                    label = resolveActionLabel(R.string.media_action_close, "Close"),
+                    intentAction = ACTION_CLOSE,
+                    requestCode = 5,
+                ),
+            ),
+            compactActionIndices = listOf(0, 1, 2),
+            showCancelButton = true,
+            cancelIntentAction = ACTION_CLOSE,
+            deleteIntentAction = ACTION_CLOSE,
+            visibility = NotificationCompat.VISIBILITY_PUBLIC,
+            category = NotificationCompat.CATEGORY_TRANSPORT,
+            ongoing = resolveEffectiveOngoing(isPlaying, nowElapsedMs, transitionGraceUntilMs),
+        )
+    }
+
     private fun buildNotification(): Notification {
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -1008,33 +1276,39 @@ open class MediaPlaybackService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val prevIntent = broadcastActionIntent(ACTION_PREVIOUS, 1)
-        val playPauseIntent = broadcastActionIntent(if (isPlaying) ACTION_PAUSE else ACTION_PLAY, 2)
-        val nextIntent = broadcastActionIntent(ACTION_NEXT, 3)
-        val clearIntent = broadcastActionIntent(ACTION_CLEAR, 4)
+        val layout = buildNotificationLayoutSpec()
+        val deleteIntent = broadcastActionIntent(layout.deleteIntentAction, 4)
+        val cancelIntent = broadcastActionIntent(layout.cancelIntentAction, 5)
 
-        val playPauseIcon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-        val playPauseLabel = if (isPlaying) "Pause" else "Play"
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(resolveNotificationSmallIcon(isPlaying))
             .setContentTitle(currentTitle)
             .setContentText(currentArtist.ifBlank { currentAlbum })
             .setSubText(currentAlbum.takeIf { it.isNotBlank() && it != currentArtist })
             .setLargeIcon(currentArtwork)
             .setContentIntent(contentPending)
-            .setDeleteIntent(clearIntent)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDeleteIntent(deleteIntent)
+            .setVisibility(layout.visibility)
+            .setCategory(layout.category)
             .setOnlyAlertOnce(true)
-            .setOngoing(resolveEffectiveOngoing(isPlaying, SystemClock.elapsedRealtime(), transitionGraceUntilMs))
-            .addAction(android.R.drawable.ic_media_previous, "Previous", prevIntent)
-            .addAction(playPauseIcon, playPauseLabel, playPauseIntent)
-            .addAction(android.R.drawable.ic_media_next, "Next", nextIntent)
-            .setStyle(
-                MediaStyle()
-                    .setMediaSession(mediaSession.sessionToken)
-                    .setShowActionsInCompactView(0, 1, 2),
+            .setOngoing(layout.ongoing)
+
+        for (actionSpec in layout.actions) {
+            builder.addAction(
+                actionSpec.iconRes,
+                actionSpec.label,
+                broadcastActionIntent(actionSpec.intentAction, actionSpec.requestCode),
             )
+        }
+
+        val mediaStyle = MediaStyle()
+            .setMediaSession(mediaSession.sessionToken)
+            .setShowActionsInCompactView(*layout.compactActionIndices.toIntArray())
+            .setShowCancelButton(layout.showCancelButton)
+            .setCancelButtonIntent(cancelIntent)
+
+        return builder
+            .setStyle(mediaStyle)
             .build()
     }
 
@@ -1073,6 +1347,7 @@ open class MediaPlaybackService : Service() {
     internal fun stopForegroundAndRelease() {
         transitionGraceUntilMs = 0L
         isPlaying = false
+        positionUpdatedAtElapsedMs = 0L
         currentCoverUrl = ""
         currentArtwork = null
         cancelActiveArtworkCall()

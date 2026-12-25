@@ -437,6 +437,307 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
             isPlaying: true,
         }));
     });
+
+    it('syncs duration on audio metadata readiness and pushes position immediately on in-app seek while playing or paused', async () => {
+        const { plugin } = installNativePlugin();
+        const timeSignal = motionValue(0);
+        const audioListeners = new Map<string, Set<() => void>>();
+        const mockAudio = {
+            currentTime: 0,
+            duration: Number.NaN,
+            addEventListener: (event: string, fn: () => void) => {
+                if (!audioListeners.has(event)) audioListeners.set(event, new Set());
+                audioListeners.get(event)!.add(fn);
+            },
+            removeEventListener: (event: string, fn: () => void) => {
+                audioListeners.get(event)?.delete(fn);
+            },
+        };
+        const audioRef = { current: mockAudio as unknown as HTMLAudioElement };
+        const songWithoutDuration: SongResult = {
+            ...sampleSong,
+            durationMs: 0,
+        };
+
+        function Probe({ state, dur }: { state: PlayerState; dur: number }) {
+            useAndroidNativeBridge({
+                currentSong: songWithoutDuration,
+                cachedCoverUrl: null,
+                playerState: state,
+                duration: dur,
+                currentTime: timeSignal,
+                audioRef,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: PlayerState.PLAYING, dur: 0 }));
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            durationMs: 0,
+            positionMs: 0,
+        }));
+
+        // Once <audio> emits loadedmetadata/durationchange, durationMs syncs immediately.
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            mockAudio.duration = 240;
+            for (const fn of audioListeners.get('loadedmetadata') ?? []) fn();
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            durationMs: 240_000,
+        }));
+
+        // In-app seek while playing pushes exact position immediately without waiting 10s.
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            mockAudio.currentTime = 95.2;
+            timeSignal.set(95.2);
+            for (const fn of audioListeners.get('seeked') ?? []) fn();
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            durationMs: 240_000,
+            positionMs: 95_200,
+        }));
+
+        // In-app seek while paused also updates notification scrubber immediately.
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: PlayerState.PAUSED, dur: 240 }));
+            await Promise.resolve();
+        });
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            mockAudio.currentTime = 180.5;
+            timeSignal.set(180.5);
+            for (const fn of audioListeners.get('seeked') ?? []) fn();
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            isPlaying: false,
+            durationMs: 240_000,
+            positionMs: 180_500,
+        }));
+    });
+
+    it('pauses playback on close without resurrecting notification across pause, heartbeats, foreground resume, or seeks until resumed', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const { plugin, listeners } = installNativePlugin();
+        const onPause = vi.fn();
+        const timeSignal = motionValue(42);
+        const audioListeners = new Map<string, Set<() => void>>();
+        const mockAudio = {
+            currentTime: 42,
+            duration: 226,
+            addEventListener: (event: string, fn: () => void) => {
+                if (!audioListeners.has(event)) audioListeners.set(event, new Set());
+                audioListeners.get(event)!.add(fn);
+            },
+            removeEventListener: (event: string, fn: () => void) => {
+                audioListeners.get(event)?.delete(fn);
+            },
+        };
+        const audioRef = { current: mockAudio as unknown as HTMLAudioElement };
+
+        function Probe({ state }: { state: PlayerState }) {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: state,
+                duration: 226,
+                currentTime: timeSignal,
+                audioRef,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause,
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: PlayerState.PLAYING }));
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        plugin.updateMediaState.mockClear();
+
+        // Dual-channel close action invokes onPause once and suppresses subsequent pause/heartbeat syncs.
+        await act(async () => {
+            const closeEvent: AndroidMediaActionEvent = { seq: 50, action: 'close', closeGeneration: 3 };
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, { detail: closeEvent }));
+            for (const fn of listeners.mediaAction ?? []) fn(closeEvent);
+            await Promise.resolve();
+        });
+        expect(onPause).toHaveBeenCalledTimes(1);
+
+        // React commits PAUSED state from onPause(): must NOT call updateMediaState.
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: PlayerState.PAUSED }));
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+        // Advancing multiple 10s heartbeat windows must NOT resurrect the notification.
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(35_000);
+        });
+        expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+        // Returning from background to foreground while paused must NOT resurrect the notification.
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, { detail: { background: true } }));
+            window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, { detail: { background: false } }));
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+        // Seeking while paused and dismissed must NOT resurrect the notification.
+        await act(async () => {
+            mockAudio.currentTime = 100;
+            for (const fn of audioListeners.get('seeked') ?? []) fn();
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+        // Explicit playback resume re-enables sync and acknowledges closeGeneration.
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: PlayerState.PLAYING }));
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            isPlaying: true,
+            closeAckGeneration: 3,
+        }));
+    });
+
+    it('keeps notification dismissed when closed while already paused until playback resumes', async () => {
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const { plugin } = installNativePlugin();
+        const onPause = vi.fn();
+        const timeSignal = motionValue(10);
+
+        function Probe({ state }: { state: PlayerState }) {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: state,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause,
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: PlayerState.PAUSED }));
+            await Promise.resolve();
+        });
+        plugin.updateMediaState.mockClear();
+
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, {
+                detail: { seq: 61, action: 'close', closeGeneration: 4 },
+            }));
+            await Promise.resolve();
+        });
+        expect(onPause).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, { detail: { background: true } }));
+            window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, { detail: { background: false } }));
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: PlayerState.PLAYING }));
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            isPlaying: true,
+            closeAckGeneration: 4,
+        }));
+    });
+
+    it('resolves local /__folia_cover/ artwork into an inline base64 data URL for native notification artwork', async () => {
+        const { plugin } = installNativePlugin();
+        const timeSignal = motionValue(0);
+        const fakeJpeg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' });
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+            ok: true,
+            blob: async () => fakeJpeg,
+        } as unknown as Response);
+
+        function Probe() {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: '/__folia_cover/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?size=1024',
+                playerState: PlayerState.PLAYING,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+        });
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 30));
+        });
+
+        expect(fetchSpy).toHaveBeenCalledWith(
+            expect.stringContaining('/__folia_cover/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'),
+        );
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            coverUrl: expect.stringMatching(/^data:image\/jpeg;base64,/),
+        }));
+    });
 });
 
 describe('useMediaSessionBridge native Android coexistence', () => {
