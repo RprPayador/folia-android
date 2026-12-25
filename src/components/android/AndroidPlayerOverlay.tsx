@@ -16,8 +16,6 @@ import {
     Palette,
     Pause,
     Play,
-    Repeat,
-    Repeat1,
     Settings,
     SkipBack,
     SkipForward,
@@ -39,6 +37,7 @@ import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../stores/useAddToPlaylistStore';
 import { useDialogA11y } from '../shared/useDialogA11y';
 import { useWallChromeIdle } from '../wall/useWallChromeIdle';
+import { loopModeIcon, loopModeLabelName } from '../shared/loopModeDisplay';
 import { useReducedMotionFor } from '../../hooks/useReducedMotionFor';
 import { schedulePrewarmLatticeLyricsChunk } from '../app/lattice/lyrics/prewarmLatticeLyrics';
 import {
@@ -828,19 +827,24 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         const skipIconSize = isTabletMode ? 26 : isCompactLandscape ? 21 : 25;
         const playIconSize = isTabletMode ? 25 : isCompactLandscape ? 24 : 26;
 
+        const LoopIcon = loopModeIcon(loopMode);
+        const loopLabel = t(`player.${loopModeLabelName(loopMode)}`);
+
         return (
             <div className={isCompactLandscape ? 'flex shrink-0 items-center gap-1' : 'flex w-full items-center justify-between gap-2'}>
                 <button
                     type="button"
                     onClick={onToggleLoop}
-                    aria-label={t('android.actions.loopMode')}
+                    aria-label={loopLabel}
+                    aria-pressed={loopMode !== 'off'}
+                    title={loopLabel}
                     className={`android-touch-target flex items-center justify-center rounded-full transition-colors active:scale-90 ${
                         loopMode === 'off'
                             ? (isDaylight ? 'text-zinc-900/45' : 'text-white/50')
                             : (isDaylight ? 'text-zinc-900' : 'text-white')
                     }`}
                 >
-                    {loopMode === 'one' ? <Repeat1 size={21} /> : <Repeat size={21} />}
+                    <LoopIcon size={21} />
                 </button>
 
                 <button
@@ -1105,6 +1109,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         <button
                             key={style.mode}
                             type="button"
+                            aria-pressed={active}
                             onClick={() => {
                                 onVisualizerModeChange(style.mode);
                                 setStylePickerOpen(false);
@@ -1435,6 +1440,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                                         key={item.id}
                                                         type="button"
                                                         disabled={item.disabled}
+                                                        aria-pressed={bgMode === item.id}
                                                         onClick={() => onSelectThemeMode(item.id)}
                                                         className={`android-sheet-option min-h-[44px] rounded-xl border px-2 text-xs font-medium transition-[transform,background-color,border-color] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 ${
                                                             bgMode === item.id ? 'is-active' : ''
@@ -1544,6 +1550,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                         <button
                                             key={option.id}
                                             type="button"
+                                            aria-pressed={active}
                                             data-testid={`android-quality-option-${option.id}`}
                                             onClick={() => {
                                                 onAudioQualityChange(option.id);

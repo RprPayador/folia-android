@@ -19,6 +19,7 @@ import { useBravaisSeamRowFit } from './useBravaisSeamRowFit';
 import { BravaisSeamSourceIcon, shouldUsePhoneSourceTabIcons } from './BravaisSeamSourceIcon';
 import { isAndroidApp } from '../../../utils/androidRuntime';
 import { useAndroidViewport } from '../../../components/android/useAndroidViewport';
+import { useRovingTablist } from '../../../hooks/useRovingTablist';
 import './bravaisHome.css';
 import './bravaisSeamRow.css';
 
@@ -39,7 +40,16 @@ const RowTabs: React.FC<{
     iconMode: boolean;
     onSelect?: (key: string) => void;
     measure?: boolean;
-}> = ({ tabs, label, shorts, iconMode, onSelect, measure = false }) => {
+    idPrefix?: string;
+}> = ({ tabs, label, shorts, iconMode, onSelect, measure = false, idPrefix }) => {
+    const activeTabKey = tabs.find(tab => tab.active)?.key ?? null;
+    const { tablistProps, getTabProps } = useRovingTablist({
+        tabs: tabs.map(tab => ({ id: tab.key, disabled: tab.disabled })),
+        activeId: activeTabKey,
+        onSelect: key => onSelect?.(key),
+        orientation: 'horizontal',
+        idPrefix,
+    });
     if (tabs.length === 0) return null;
     const className = `bravais-seam-tabs${!iconMode && shorts ? ' is-short' : ''}${iconMode ? ' is-icon-tabs' : ''}`;
     if (measure) {
@@ -54,25 +64,27 @@ const RowTabs: React.FC<{
         );
     }
     return (
-        <div className={className} role="tablist" aria-label={label} aria-orientation="horizontal">
-            {tabs.map((tab, index) => (
-                <button
-                    key={tab.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab.active}
-                    aria-label={iconMode || shorts ? tab.label : undefined}
-                    title={tab.title ?? tab.label}
-                    disabled={tab.disabled}
-                    data-bravais-tab={tab.key}
-                    data-bravais-tab-icon={iconMode ? 'true' : undefined}
-                    data-bravais-tab-short={!iconMode && shorts ? 'true' : undefined}
-                    className={seamTabClassName(tab)}
-                    onClick={() => onSelect?.(tab.key)}
-                >
-                    {iconMode ? <BravaisSeamSourceIcon tabKey={tab.key} /> : (shorts ? shorts[index] : tab.label)}
-                </button>
-            ))}
+        <div className={className} {...tablistProps} aria-label={label}>
+            {tabs.map((tab, index) => {
+                const tabProps = getTabProps(tab.key);
+                return (
+                    <button
+                        key={tab.key}
+                        type="button"
+                        {...tabProps}
+                        aria-label={iconMode || shorts ? tab.label : undefined}
+                        title={tab.title ?? tab.label}
+                        disabled={tab.disabled}
+                        data-bravais-tab={tab.key}
+                        data-bravais-tab-icon={iconMode ? 'true' : undefined}
+                        data-bravais-tab-short={!iconMode && shorts ? 'true' : undefined}
+                        className={seamTabClassName(tab)}
+                        onClick={() => onSelect?.(tab.key)}
+                    >
+                        {iconMode ? <BravaisSeamSourceIcon tabKey={tab.key} /> : (shorts ? shorts[index] : tab.label)}
+                    </button>
+                );
+            })}
         </div>
     );
 };
@@ -82,7 +94,9 @@ const BravaisSeamHomeRow: React.FC<{
     compact: boolean;
     setLevel: (level: BravaisSeamLevel) => void;
     openShortcut?: (shortcut: BravaisHomeShortcut) => void;
-}> = ({ layer, compact, setLevel, openShortcut }) => {
+    tabsIdPrefix?: string;
+    sectionsIdPrefix?: string;
+}> = ({ layer, compact, setLevel, openShortcut, tabsIdPrefix, sectionsIdPrefix }) => {
     const { t } = useTranslation();
     const viewport = useAndroidViewport();
     const iconMode = shouldUsePhoneSourceTabIcons(isAndroidApp(), viewport.isTablet);
@@ -144,7 +158,7 @@ const BravaisSeamHomeRow: React.FC<{
                         {seam.title}
                     </div>
                 )}
-                <RowTabs tabs={tabs} label={seam.title} shorts={short ? shortLabels : null} iconMode={iconMode} onSelect={seam.onSelectTab} />
+                <RowTabs tabs={tabs} label={seam.title} shorts={short ? shortLabels : null} iconMode={iconMode} onSelect={seam.onSelectTab} idPrefix={tabsIdPrefix} />
                 {!compact && (
                     <div className="bravais-seam-home-row-body" data-bravais-home-body>
                         <AnimatePresence initial={false}>
@@ -152,7 +166,7 @@ const BravaisSeamHomeRow: React.FC<{
                         </AnimatePresence>
                         {sections && (
                             <div className="bravais-seam-sections-slot">
-                                <HomeSeamSections sections={sections} label={seam.meta} short={short} onSelect={home?.onSelectSection} orientation="horizontal" />
+                                <HomeSeamSections sections={sections} label={seam.meta} short={short} onSelect={home?.onSelectSection} orientation="horizontal" idPrefix={sectionsIdPrefix} />
                             </div>
                         )}
                         {shortcutsInRow && (

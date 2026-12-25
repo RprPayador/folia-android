@@ -36,11 +36,11 @@ export const buildOnlineGridTabs = (
 };
 
 /** 没有卡片列表的在线页上的二级页签：位置与 DesktopGrid3DSurface 的那一行相同（顶部胶囊正下方、同一条中线）。 */
-export const OnlineGridTabsRow: React.FC<{ tabs: DesktopGrid3DAction[]; isDaylight: boolean; label: string }> = ({ tabs, isDaylight, label }) => {
+export const OnlineGridTabsRow: React.FC<{ tabs: DesktopGrid3DAction[]; isDaylight: boolean; label: string; idPrefix?: string }> = ({ tabs, isDaylight, label, idPrefix }) => {
     if (tabs.length === 0) return null;
     return (
         <div className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center px-4" data-home-online-tabs>
-            <GridViewTabs tabs={tabs} isDaylight={isDaylight} label={label} />
+            <GridViewTabs tabs={tabs} isDaylight={isDaylight} label={label} idPrefix={idPrefix} />
         </div>
     );
 };

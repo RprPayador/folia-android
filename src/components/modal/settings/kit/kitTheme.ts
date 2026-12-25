@@ -52,9 +52,10 @@ export const settingsTokens = (isDaylight: boolean, theme?: Theme): CSSPropertie
         '--st-t3': mixInk(isDaylight ? 62 : 55),
         '--st-line': mixInk(8),
         '--st-line2': mixInk(16),
+        '--st-control-border': mixInk(isDaylight ? 50 : 40),
         '--st-fill': mixInk(7),
         '--st-fill2': mixInk(12),
-        '--st-track': mixInk(17),
+        '--st-track': mixInk(isDaylight ? 50 : 40),
         '--st-accent': accent,
         '--st-on-accent': onAccentColor(accent),
     } as CSSProperties;

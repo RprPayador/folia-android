@@ -2164,8 +2164,10 @@ export const GridView: React.FC<GridViewProps> = ({
                                 )}
                                 {canEditPlaylist && (
                                     <button
+                                        type="button"
                                         onClick={handleEditModeToggle}
                                         disabled={isSourceActionPending}
+                                        aria-pressed={isEditMode}
                                         // 思索靠这个属性认出它。类名会改，属性不会。
                                         data-ponder="grid-view-edit-mode"
                                         className={`w-full py-2.5 rounded-full text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${isEditMode ? 'bg-red-500/20 text-red-500 border border-red-500/30' : 'bg-zinc-800/10 dark:bg-zinc-100/10 hover:bg-zinc-900 hover:text-zinc-100 dark:hover:bg-zinc-100 dark:hover:text-zinc-900'}`}
@@ -2332,12 +2334,17 @@ export const GridView: React.FC<GridViewProps> = ({
                                 <button
                                     type="button"
                                     data-list-locate={isPlayingSongHere ? 'here' : 'elsewhere'}
-                                    title={t('playlist.locatePlaying')}
-                                    aria-label={t('playlist.locatePlaying')}
+                                    aria-pressed={isPlayingSongHere}
+                                    title={isPlayingSongHere ? `${t('playlist.locatePlaying')} (${t('a11y.playingSongInCurrentView')})` : t('playlist.locatePlaying')}
+                                    aria-label={isPlayingSongHere ? `${t('playlist.locatePlaying')} (${t('a11y.playingSongInCurrentView')})` : t('playlist.locatePlaying')}
                                     onClick={locateOnThisPage}
-                                    className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
+                                    className={`relative flex items-center justify-center p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition-colors ${isPlayingSongHere ? 'ring-2 ring-current' : ''}`}
+                                    style={isPlayingSongHere ? { color: theme.accentColor } : undefined}
                                 >
-                                    <Crosshair size={18} style={{ color: isPlayingSongHere ? theme.accentColor : undefined }} />
+                                    <Crosshair size={18} />
+                                    {isPlayingSongHere && (
+                                        <span aria-hidden="true" className="pointer-events-none absolute h-1.5 w-1.5 rounded-full bg-current" />
+                                    )}
                                 </button>
                             )}
                             {supportsLocalTrackSorting && (

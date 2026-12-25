@@ -49,6 +49,8 @@ export type ResolvedPlayerControlSlot = {
     filled: boolean;
     /** 是否处于「已开启」的高亮态（循环非 off、已喜爱）。 */
     active: boolean;
+    /** 是否为可切换开关态控件（仅循环与喜爱为 true，其余命令动作不暴露 aria-pressed）。 */
+    isToggle: boolean;
     disabled: boolean;
     /** anchor 是点下的那个按钮的位置：「记下这个时刻」把小框弹在它上方，其余动作用不上。 */
     onActivate: (anchor?: DOMRect) => void;
@@ -116,6 +118,7 @@ export const resolvePlayerControlSlot = (
                 icon: loopModeIcon(context.loopMode),
                 filled: false,
                 active: context.loopMode !== 'off',
+                isToggle: true,
                 disabled: false,
                 onActivate: () => {
                     // 切循环本身会弹一条模式提示，这一条要在它之后才盖得住。
@@ -129,6 +132,7 @@ export const resolvePlayerControlSlot = (
                 icon: SkipBack,
                 filled: false,
                 active: false,
+                isToggle: false,
                 disabled: !context.canPrev,
                 onActivate: context.onPrev,
                 labelKey: 'options.playerControlSlotAction_prev',
@@ -138,6 +142,7 @@ export const resolvePlayerControlSlot = (
                 icon: SkipForward,
                 filled: false,
                 active: false,
+                isToggle: false,
                 disabled: !context.canNext,
                 onActivate: context.onNext,
                 labelKey: 'options.playerControlSlotAction_next',
@@ -147,6 +152,7 @@ export const resolvePlayerControlSlot = (
                 icon: Shuffle,
                 filled: false,
                 active: false,
+                isToggle: false,
                 disabled: !context.canShuffle,
                 onActivate: context.onShuffle,
                 labelKey: 'options.playerControlSlotAction_shuffle',
@@ -156,6 +162,7 @@ export const resolvePlayerControlSlot = (
                 icon: Heart,
                 filled: context.isLiked,
                 active: context.isLiked,
+                isToggle: true,
                 disabled: context.likeDisabled,
                 onActivate: context.onLike,
                 labelKey: 'options.playerControlSlotAction_like',
@@ -165,6 +172,7 @@ export const resolvePlayerControlSlot = (
                 icon: Volume2,
                 filled: false,
                 active: false,
+                isToggle: false,
                 disabled: !context.canInvokeCommandById(PLAYER_CONTROL_SLOT_COMMAND_IDS.volume),
                 onActivate: () => context.invokeCommandById(PLAYER_CONTROL_SLOT_COMMAND_IDS.volume),
                 labelKey: 'options.playerControlSlotAction_volume',
@@ -174,6 +182,7 @@ export const resolvePlayerControlSlot = (
                 icon: ListMusic,
                 filled: false,
                 active: false,
+                isToggle: false,
                 disabled: !context.canInvokeCommandById(PLAYER_CONTROL_SLOT_COMMAND_IDS.queue),
                 onActivate: () => context.invokeCommandById(PLAYER_CONTROL_SLOT_COMMAND_IDS.queue),
                 labelKey: 'options.playerControlSlotAction_queue',
@@ -183,6 +192,7 @@ export const resolvePlayerControlSlot = (
                 icon: PanelsTopLeft,
                 filled: false,
                 active: false,
+                isToggle: false,
                 // The command hides itself on the wall, so the slot greys out there instead of
                 // offering a trip to the surface the user is already looking at.
                 disabled: !context.canInvokeCommandById(PLAYER_CONTROL_SLOT_COMMAND_IDS['song-wall']),
@@ -194,6 +204,7 @@ export const resolvePlayerControlSlot = (
                 icon: Timer,
                 filled: false,
                 active: false,
+                isToggle: false,
                 disabled: !context.canInvokeCommandById(PLAYER_CONTROL_SLOT_COMMAND_IDS['sleep-timer']),
                 onActivate: () => context.invokeCommandById(PLAYER_CONTROL_SLOT_COMMAND_IDS['sleep-timer']),
                 labelKey: 'options.playerControlSlotAction_sleepTimer',
@@ -203,6 +214,7 @@ export const resolvePlayerControlSlot = (
                 icon: Crosshair,
                 filled: false,
                 active: false,
+                isToggle: false,
                 disabled: !context.canInvokeCommandById(PLAYER_CONTROL_SLOT_COMMAND_IDS.locate),
                 onActivate: () => context.invokeCommandById(PLAYER_CONTROL_SLOT_COMMAND_IDS.locate),
                 labelKey: 'options.playerControlSlotAction_locate',
@@ -212,6 +224,7 @@ export const resolvePlayerControlSlot = (
                 icon: Pin,
                 filled: false,
                 active: false,
+                isToggle: false,
                 // 和命令同一套判断：没在播、或是外部播放器的舞台歌，就不能记。
                 disabled: !context.canInvokeCommandById(PLAYER_CONTROL_SLOT_COMMAND_IDS['mark-moment']),
                 onActivate: anchor => openSongNotePin(anchor),
@@ -227,6 +240,7 @@ export const resolvePlayerControlSlot = (
                 icon: option?.icon ?? LayoutGrid,
                 filled: false,
                 active: false,
+                isToggle: false,
                 disabled: !context.canInvokeCommandById(commandId),
                 onActivate: () => context.invokeCommandById(commandId),
                 labelKey: option?.labelKey ?? 'options.playerControlSlotAction_lyricStyle',
@@ -238,6 +252,7 @@ export const resolvePlayerControlSlot = (
                 icon: ChartBar,
                 filled: false,
                 active: false,
+                isToggle: false,
                 disabled: !context.hasLyrics,
                 onActivate: context.onToggleTimeline,
                 labelKey: 'options.playerControlSlotAction_lyricsTimeline',

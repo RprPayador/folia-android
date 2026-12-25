@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { AudioLines, Disc, SlidersHorizontal, ListMusic, FileAudio, FileText, Radio, Cloud } from 'lucide-react';
 import { locatePlayingSong } from './app/playing-song-locator/playingSongLocator';
 import { useTranslation } from 'react-i18next';
@@ -297,6 +297,7 @@ const UnifiedPanel: React.FC<UnifiedPanelProps> = ({
         locatePlayingSong();
     };
 
+    const panelTabsId = useId();
     // 关闭面板并导航回首页，同时打开设置页面
     const handleOpenSettings = () => {
         onToggle();
@@ -309,6 +310,8 @@ const UnifiedPanel: React.FC<UnifiedPanelProps> = ({
             hasHandle={showOpenPanelCloseButton && !hideToggleButton}
             isCover={isCover}
             tabKey={currentTab}
+            panelId={`${panelTabsId}-panel-${currentTab}`}
+            panelLabelledBy={`${panelTabsId}-tab-${currentTab}`}
             theme={theme}
             isDaylight={isDaylight}
             header={(
@@ -355,7 +358,15 @@ const UnifiedPanel: React.FC<UnifiedPanelProps> = ({
                     />
                 </SongHeader>
             )}
-            dock={<TabDock tabs={tabs} currentTab={currentTab} onTabChange={onTabChange} />}
+            dock={(
+                <TabDock
+                    tabs={tabs}
+                    currentTab={currentTab}
+                    onTabChange={onTabChange}
+                    ariaLabel={t('a11y.playerPanelTabs')}
+                    idPrefix={panelTabsId}
+                />
+            )}
             handle={(
                 <PanelHandle
                     isOpen={isOpen}

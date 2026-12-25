@@ -111,6 +111,7 @@ const CapsuleQuickActions: React.FC<CapsuleQuickActionsProps> = ({
                                 }`}
                                 title={title}
                                 aria-label={title}
+                                aria-pressed={button.isToggle ? button.active : undefined}
                             >
                                 <Icon size={iconSize} fill={button.filled ? 'currentColor' : 'none'} />
                             </button>

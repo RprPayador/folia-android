@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type MouseEvent } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, type CSSProperties, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { WallSlot } from '../../../components/wall/wallSlots';
 import { BRAVAIS_BLOCK_SHAPE, collectShapeSlots } from './bravaisWallShape';
@@ -56,6 +56,7 @@ import { useWallHandoffStore } from '../../../stores/useWallHandoffStore';
 import { usePlaybackStore } from '../../../stores/usePlaybackStore';
 import { resolveBravaisBackStep, selectBravaisHasCurrentSong, type BravaisBackStep } from './bravaisBack';
 import { resolveBravaisWallHandoffState, useBravaisWallHandoff } from './useBravaisWallHandoff';
+import { buildTablistIds } from '../../../hooks/useRovingTablist';
 import '../../../components/wall/wall.css';
 import './bravais.css';
 import './bravaisAppearance.css';
@@ -122,6 +123,8 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     onOpenLattice,
 }) => {
     const { t } = useTranslation();
+    const homeTabsId = useId();
+    const homeSectionsId = useId();
     // 交接会话：缝的开口、veil、颗粒与暗角、磁贴藏不藏都按它（纯计算）；排动画的 hook 在下面（要等显示）。
     const handoffSession = useWallHandoffStore(state => state.session);
     const handoff = resolveBravaisWallHandoffState(handoffSession);
@@ -643,6 +646,14 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
         albumPoster ? 'has-album-wall' : '',
     ].filter(Boolean).join(' ');
 
+    const isHomeSeam = seam.rendered.variant === 'home' || seam.rendered.variant === 'home-spine';
+    const renderedHomeTabs = isHomeSeam ? (seam.rendered.layer?.seam.tabs ?? []) : [];
+    const activeHomeTabKey = renderedHomeTabs.find(tab => tab.active)?.key ?? renderedHomeTabs.at(0)?.key ?? null;
+    const homeTabPanelIds = activeHomeTabKey ? buildTablistIds(homeTabsId, activeHomeTabKey) : null;
+    const renderedHomeSections = seam.rendered.variant === 'home' ? (seam.rendered.layer?.seam.home?.sections ?? []) : [];
+    const activeHomeSectionKey = renderedHomeSections.find(section => section.active)?.key ?? renderedHomeSections.at(0)?.key ?? null;
+    const homeSectionPanelIds = activeHomeSectionKey ? buildTablistIds(homeSectionsId, activeHomeSectionKey) : null;
+
     return (
         <section
             ref={rootRef}
@@ -686,6 +697,9 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
             <div
                 ref={fieldRef}
                 className="lattice-field bravais-field"
+                role={homeTabPanelIds ? 'tabpanel' : undefined}
+                id={homeTabPanelIds?.panelId}
+                aria-labelledby={homeTabPanelIds?.tabId}
                 tabIndex={-1}
                 onPointerDown={camera.pointer.onPointerDown}
                 onPointerMove={camera.pointer.onPointerMove}
@@ -697,25 +711,32 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
                 onClickCapture={camera.pointer.onClickCapture}
                 onClick={onFieldClick}
             >
-                <BravaisWall
-                    slots={view ? slots : []}
-                    display={display}
-                    anchorX={seam.anchor.x}
-                    anchorY={seam.anchor.y}
-                    reflow={focus.reflow}
-                    expandedSlotKey={focus.expandedSlotKey}
-                    focusedSlotKey={focus.focusedSlotKey}
-                    linkedKey={panelFor !== null && panelFor === display?.layer.key ? linkedKey : null}
-                    managingHidden={Boolean(display?.layer.seam.home?.manage)}
-                    pixelScale={(view?.scale ?? 1) * devicePixelRatio}
-                    reducedMotion={reducedTransitions}
-                    didDragRef={camera.pointer.didDragRef}
-                    handlers={interactions.handlers}
-                    leftRef={leftRef}
-                    rightRef={rightRef}
-                    plates={plates}
-                />
-                <BravaisWallHint ref={hintRef} hint={wallHint ?? lastWallHintRef.current} shown={wallHintShown} />
+                <div
+                    className="contents"
+                    role={homeSectionPanelIds ? 'tabpanel' : undefined}
+                    id={homeSectionPanelIds?.panelId}
+                    aria-labelledby={homeSectionPanelIds?.tabId}
+                >
+                    <BravaisWall
+                        slots={view ? slots : []}
+                        display={display}
+                        anchorX={seam.anchor.x}
+                        anchorY={seam.anchor.y}
+                        reflow={focus.reflow}
+                        expandedSlotKey={focus.expandedSlotKey}
+                        focusedSlotKey={focus.focusedSlotKey}
+                        linkedKey={panelFor !== null && panelFor === display?.layer.key ? linkedKey : null}
+                        managingHidden={Boolean(display?.layer.seam.home?.manage)}
+                        pixelScale={(view?.scale ?? 1) * devicePixelRatio}
+                        reducedMotion={reducedTransitions}
+                        didDragRef={camera.pointer.didDragRef}
+                        handlers={interactions.handlers}
+                        leftRef={leftRef}
+                        rightRef={rightRef}
+                        plates={plates}
+                    />
+                    <BravaisWallHint ref={hintRef} hint={wallHint ?? lastWallHintRef.current} shown={wallHintShown} />
+                </div>
             </div>
             <BravaisSeam
                 seamRef={seamRef}
@@ -736,6 +757,8 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
                 openList={openList}
                 panel={panelActions}
                 openShortcut={interactions.openShortcut}
+                homeTabsIdPrefix={homeTabsId}
+                homeSectionsIdPrefix={homeSectionsId}
             />
             <BravaisStageChrome
                 isDaylight={isDaylight}
