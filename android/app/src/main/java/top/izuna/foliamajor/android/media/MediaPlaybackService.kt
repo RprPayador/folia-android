@@ -311,6 +311,25 @@ open class MediaPlaybackService : Service() {
                 running.postToMain(promote)
             }
         }
+
+        /**
+         * Called from MainActivity when POST_NOTIFICATIONS is granted via runtime dialog or
+         * re-enabled in system settings so an active playback session immediately reposts its
+         * media notification, bypassing visual-key deduplication.
+         */
+        fun repostNotificationAfterPermissionGrant() {
+            val running = activeInstance ?: return
+            val repost = Runnable {
+                if (!running.isDestroyed && (running.isForeground || running.isPlaying)) {
+                    running.publishNotification(force = true)
+                }
+            }
+            if (running.isOnMainThread()) {
+                repost.run()
+            } else {
+                running.postToMain(repost)
+            }
+        }
     }
 
     private lateinit var mediaSession: MediaSessionCompat

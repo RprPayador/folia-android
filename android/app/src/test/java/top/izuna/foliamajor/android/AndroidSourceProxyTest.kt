@@ -830,22 +830,20 @@ class AndroidSourceProxyTest {
         assertTrue(state.length >= 20)
         assertTrue(manager.hasActivePendingSession())
 
-        // Wrong state fails and consumes pending session (one-time protection).
+        // Wrong state fails without consuming the pending session so forged callbacks cannot DoS login.
         val mismatch = manager.completeAuthorizationFromUrl(
             "folia://auth/soundcloud/callback?code=auth_code_1&state=wrong_state",
         )
         assertTrue(mismatch is SoundCloudOAuthExchangeResult.Failure)
-        assertFalse(manager.hasActivePendingSession())
+        assertEquals("state-mismatch", (mismatch as SoundCloudOAuthExchangeResult.Failure).code)
+        assertTrue(manager.hasActivePendingSession())
 
-        // Valid callback exchanges code for encrypted access + refresh tokens.
-        val authorizeUrl2 = manager.beginAuthorization()
-        val state2 = URI(authorizeUrl2).rawQuery.split('&')
-            .first { it.startsWith("state=") }
-            .substringAfter("state=")
+        // Valid callback using the surviving session exchanges code for encrypted access + refresh tokens.
         val exchangeResult = manager.completeAuthorizationFromUrl(
-            "folia://auth/soundcloud/callback?code=auth_code_ok_99&state=$state2",
+            "folia://auth/soundcloud/callback?code=auth_code_ok_99&state=$state",
         )
         assertTrue(exchangeResult is SoundCloudOAuthExchangeResult.Success)
+        assertFalse(manager.hasActivePendingSession())
         assertEquals("oauth_token=sc-access-token-initial-123456", store.readCookie("soundcloud"))
         assertEquals("sc-refresh-token-one-123456", store.readOAuthMetadata("soundcloud")?.refreshToken)
         assertTrue(recordedTokenBodies[0].contains("grant_type=authorization_code"))
