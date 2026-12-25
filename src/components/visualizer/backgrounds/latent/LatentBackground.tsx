@@ -6,9 +6,12 @@ import {
     DEFAULT_LATENT_BACKGROUND_TUNING,
     type AudioBands,
     type LatentBackgroundColorSource,
+    type LatentBackgroundDisplayMode,
     type LatentBackgroundTuning,
     type Theme,
 } from '../../../../types';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { hasExplicitStoredLatentDisplayMode } from './tuning';
 import { extractRepresentativeColors } from '../../../../utils/colorExtractor';
 import { getSizedCoverUrl } from '../../../../utils/coverUrl';
 import { updatePaperShaderUniforms } from '../../../../utils/paperShaderUniforms';
@@ -129,6 +132,21 @@ export const resolveLatentShaderColors = (
     };
 };
 
+/**
+ * On Android, suppress the default 4x4 halftone dithering shader pass so high-DPI tablet/phone
+ * screens render a smooth, grain-free MeshGradient unless the user explicitly enabled dithering.
+ */
+export const resolveEffectiveLatentDisplayMode = (
+    displayMode: LatentBackgroundDisplayMode,
+    isAndroid: boolean,
+    hasExplicitStoredDisplayMode: boolean,
+): LatentBackgroundDisplayMode => {
+    if (isAndroid && displayMode === 'both' && !hasExplicitStoredDisplayMode) {
+        return 'mesh';
+    }
+    return displayMode;
+};
+
 const LatentBackground: React.FC<LatentBackgroundProps> = ({
     theme,
     coverUrl,
@@ -159,8 +177,13 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
     const playingRef = useRef(paused ? 0 : 1);
     const [coverColors, setCoverColors] = useState<string[]>([]);
     const tuning = tuningOverride ?? DEFAULT_LATENT_BACKGROUND_TUNING;
-    const showDithering = tuning.displayMode !== 'mesh';
-    const showMesh = tuning.displayMode !== 'dithering';
+    const effectiveDisplayMode = resolveEffectiveLatentDisplayMode(
+        tuning.displayMode,
+        isAndroidApp(),
+        hasExplicitStoredLatentDisplayMode(),
+    );
+    const showDithering = effectiveDisplayMode !== 'mesh';
+    const showMesh = effectiveDisplayMode !== 'dithering';
     pausedRef.current = paused;
     staticModeRef.current = staticMode;
     // A copy mounted for a change of type is ready once the cover's colours are read.

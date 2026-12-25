@@ -1,8 +1,10 @@
 // @builtin-sources
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BravaisItem } from '@/library/suites/bravais/bravaisLayer';
+import * as colorExtractor from '@/utils/colorExtractor';
 import {
     BRAVAIS_ALBUM_MOSAIC_PX,
+    acquireBravaisCoverSpots,
     assignAlbumCoverArt,
     findCoverSpots,
     mosaicPlacement,
@@ -91,6 +93,47 @@ describe('placements', () => {
             expect(placement.y).toBeLessThanOrEqual(0);
             expect(placement.x + placement.size).toBeGreaterThanOrEqual(rect.width);
             expect(placement.y + placement.size).toBeGreaterThanOrEqual(rect.height);
+        }
+    });
+});
+
+describe('album wall cover spot scheduling', () => {
+    it('requests spots at low priority and aborts pending work when all holders release', async () => {
+        const signals: AbortSignal[] = [];
+        const priorities: Array<string | undefined> = [];
+        const spy = vi.spyOn(colorExtractor, 'loadImagePixels').mockImplementation((_url, options) => {
+            priorities.push(options?.priority);
+            if (options?.signal) signals.push(options.signal);
+            return new Promise<Uint8ClampedArray | null>((resolve) => {
+                options?.signal?.addEventListener('abort', () => resolve(null), { once: true });
+            });
+        });
+
+        try {
+            const url = 'https://p1.music.126.net/abort-test-cover.jpg';
+            const release1 = acquireBravaisCoverSpots(url);
+            const release2 = acquireBravaisCoverSpots(url);
+
+            expect(spy).toHaveBeenCalledTimes(1);
+            expect(priorities).toEqual(['low']);
+            expect(signals).toHaveLength(1);
+            expect(signals[0].aborted).toBe(false);
+
+            // Releasing only one of two holders keeps the request alive.
+            release1();
+            expect(signals[0].aborted).toBe(false);
+
+            // Releasing the last holder aborts the pending request.
+            release2();
+            expect(signals[0].aborted).toBe(true);
+            await Promise.resolve();
+
+            // Aborted requests must NOT poison the cache: re-acquiring starts a fresh load.
+            const release3 = acquireBravaisCoverSpots(url);
+            expect(spy).toHaveBeenCalledTimes(2);
+            release3();
+        } finally {
+            spy.mockRestore();
         }
     });
 });

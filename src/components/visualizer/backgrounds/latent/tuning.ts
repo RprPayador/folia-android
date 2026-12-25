@@ -57,6 +57,21 @@ export const resolveStoredLatentBackgroundTuning = (
     overlayOpacity: clampLatentNumber(parsed.overlayOpacity, DEFAULT_LATENT_BACKGROUND_TUNING.overlayOpacity, 0, 1),
 });
 
+const LATENT_BACKGROUND_STORAGE_KEY = 'latent_background_tuning';
+
+/** Returns true when the user has explicitly persisted a `displayMode` choice in localStorage. */
+export const hasExplicitStoredLatentDisplayMode = (): boolean => {
+    if (typeof window === 'undefined') return false;
+    try {
+        const raw = window.localStorage.getItem(LATENT_BACKGROUND_STORAGE_KEY);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw) as Partial<LatentBackgroundTuning> | null;
+        return parsed?.displayMode === 'dithering' || parsed?.displayMode === 'mesh' || parsed?.displayMode === 'both';
+    } catch {
+        return false;
+    }
+};
+
 export default defineBackgroundTuning<LatentBackgroundTuning>({
     mode: 'latent',
     defaults: DEFAULT_LATENT_BACKGROUND_TUNING,
@@ -64,7 +79,7 @@ export default defineBackgroundTuning<LatentBackgroundTuning>({
     settingsSetterKey: 'handleSetLatentBackgroundTuning',
     settingsResetterKey: 'handleResetLatentBackgroundTuning',
     storage: {
-        key: 'latent_background_tuning',
+        key: LATENT_BACKGROUND_STORAGE_KEY,
         read: resolveStoredLatentBackgroundTuning,
         merge: (held, patch) => resolveStoredLatentBackgroundTuning({ ...held, ...patch }),
         resetNotice: 'notifications.latentBgReset',

@@ -309,7 +309,7 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         );
         expect(detailSrc).toContain("t('android.streaming.loadMore')");
         expect(detailSrc).toContain('var(--android-gutter');
-        expect(detailSrc).toContain('var(--folia-safe-bottom, 0px)');
+        expect(detailSrc).toContain('var(--folia-safe-bottom');
     });
 
     it('applies outlined button styling to Bandcamp manual load-more buttons while preserving strict manual semantics', () => {

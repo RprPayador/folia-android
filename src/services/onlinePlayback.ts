@@ -208,6 +208,7 @@ export async function loadOnlineSongLyrics(
     userId: MediaId | null | undefined,
     callbacks: {
         isCurrent: () => boolean;
+        signal?: AbortSignal;
         onLyrics: (lyrics: LyricData | null) => void;
         onPureMusicChange?: (isPureMusic: boolean) => void;
         onStateChange?: (state: OnlineLyricsState | null) => void;
@@ -218,7 +219,8 @@ export async function loadOnlineSongLyrics(
         initialOnlineLyricsState?: OnlineLyricsState | null;
     }
 ): Promise<void> {
-    const { isCurrent, onLyrics, onPureMusicChange, onStateChange, onAutoMatchStart, onAutoMatchError, onDone, initialOnlineLyricsState } = callbacks;
+    const { isCurrent, signal, onLyrics, onPureMusicChange, onStateChange, onAutoMatchStart, onAutoMatchError, onDone, initialOnlineLyricsState } = callbacks;
+    const isAbortedOrStale = () => Boolean(signal?.aborted) || !isCurrent();
     // An item of a kind with no lyrics (a video, say: plan §4.4) is never asked for any, nor matched.
     const itemLyrics = itemTraits(song).lyrics;
     if (itemLyrics === 'none') {
@@ -234,7 +236,7 @@ export async function loadOnlineSongLyrics(
     const onlineLyricsState = hasPreloadedState ? initialOnlineLyricsState : await loadOnlineLyricsState(song);
     const initialSettingsLyricSettings = useLyricSettingsStore.getState();
 
-    if (!isCurrent()) return;
+    if (isAbortedOrStale()) return;
     if (!hasPreloadedState) {
         onStateChange?.(onlineLyricsState);
     }
@@ -249,7 +251,7 @@ export async function loadOnlineSongLyrics(
         : null;
     if (!preferredCachedLyrics && (hasAuthoritativeLyricsSelection || !initialSettingsLyricSettings.autoUseBestLyric)) {
         const cachedLyrics = await readCachedPlaybackLyrics(song, { refresh: !initialSettingsLyricSettings.autoUseBestLyric });
-        if (!isCurrent()) return;
+        if (isAbortedOrStale()) return;
         preferredCachedLyrics = resolveOnlineLyrics(onlineLyricsState, cachedLyrics);
     }
     // A platform whose own word timing is kept as it is (`prefersOwnWordByWord`) is not searched
@@ -325,7 +327,7 @@ export async function loadOnlineSongLyrics(
         })();
     const parsedLyrics = processed.lyrics;
 
-    if (!isCurrent()) return;
+    if (isAbortedOrStale()) return;
 
     let resolvedLyrics = resolveOnlineLyrics(onlineLyricsState, parsedLyrics);
     let finalState = onlineLyricsState;
@@ -345,6 +347,8 @@ export async function loadOnlineSongLyrics(
         if (resolvedLyrics) onLyrics(resolvedLyrics);
         onDone();
 
+        if (isAbortedOrStale()) return;
+
         try {
             onAutoMatchStart?.();
             const metadata = getProviderSongMetadata(song);
@@ -357,6 +361,7 @@ export async function loadOnlineSongLyrics(
                 keepOwnWordTiming: settingsLyricSettings.keepProviderWordTiming,
                 alternateArtist: () => omni.getAlternateArtistName(song),
                 searchAlias: () => omni.getLyricSearchAlias(song),
+                signal,
                 providerCandidate: ownLyricSource
                     ? {
                         providerId: ownLyricSource.id,
@@ -372,6 +377,7 @@ export async function loadOnlineSongLyrics(
                     }
                     : undefined
             });
+            if (isAbortedOrStale()) return;
             if (bestMatch && 'lyrics' in bestMatch && bestMatch.source !== ownProviderId) {
                 const overrideState: OnlineLyricsState = {
                     lyricsSource: 'online',
@@ -382,6 +388,7 @@ export async function loadOnlineSongLyrics(
                     matchedLyricsProviderPlatform: bestMatch.matchedLyricsProviderPlatform,
                 };
                 await saveOnlineLyricsState(song, overrideState);
+                if (isAbortedOrStale()) return;
                 resolvedLyrics = bestMatch.lyrics;
                 finalState = overrideState;
                 onStateChange?.(overrideState);
@@ -392,17 +399,19 @@ export async function loadOnlineSongLyrics(
                 // landed here and had its perfectly good lyrics thrown away as instrumental.
                 const pureMusic = markOnlineLyricsPureMusic(onlineLyricsState);
                 await saveOnlineLyricsState(song, pureMusic);
+                if (isAbortedOrStale()) return;
                 resolvedLyrics = null;
                 finalState = pureMusic;
                 onStateChange?.(pureMusic);
             }
         } catch (error) {
+            if (isAbortedOrStale()) return;
             console.warn('[OnlinePlayback] Failed to auto-match best lyric:', error);
-            if (isCurrent()) onAutoMatchError?.();
+            onAutoMatchError?.();
         }
     }
 
-    if (!isCurrent()) return;
+    if (isAbortedOrStale()) return;
 
     const resolvedText = resolvedLyrics?.lines.map(line => line.fullText).join('\n') ?? '';
     onPureMusicChange?.(

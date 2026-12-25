@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { LocalLibraryGroup, LocalSong } from '../../../types';
 import type { FoliaPlaylistSummary } from '../../../types/foliaPlaylist';
+import { supportsScratchpad } from '../../../utils/androidRuntime';
 import type { LibraryHomeListAction } from './homeModel.contract';
 import { getLocalCoverUrl, type LocalCoverAssetUrlResolver } from './localHomeModel';
 
@@ -59,5 +60,7 @@ export const resolveFoliaHomeActions = (
         pending: state.importingPlaylist,
         disabled: state.importingPlaylist,
     },
-    { id: 'folia-open-scratchpad', labelKey: 'scratchpad.open', pending: false, disabled: false },
+    ...(supportsScratchpad()
+        ? [{ id: 'folia-open-scratchpad' as const, labelKey: 'scratchpad.open', pending: false, disabled: false }]
+        : []),
 ];

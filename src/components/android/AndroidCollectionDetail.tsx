@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { List, type RowComponentProps } from 'react-window';
 import { ArrowLeft, Disc3, Loader2, Music2, Play, RefreshCw } from 'lucide-react';
@@ -13,6 +13,7 @@ import { extractRepresentativeColorsFromPixels } from '../../utils/colorPalette'
 import { getSongTag } from '../../services/onlineMusic/songAvailability';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
+import { useSafeAreaBottomPx } from './androidVirtualLayout';
 
 // 专辑 / 歌单详情：与海报视图同一种画廊语言——大封面抬头、封面取色的氛围底、发丝线曲目列表、正在播放的高亮。
 // 平板横屏是右侧分屏，手机竖屏是整屏；两边只差抬头那一行的返回键带不带文字。
@@ -21,7 +22,7 @@ const TRACKS_PAGE_SIZE = 100;
 const HERO_COVER_PX = 256;
 const TRACK_THUMB_PX = 96;
 const TRACK_ROW_HEIGHT = 66;
-const HERO_ROW_HEIGHT = 196;
+const HERO_ROW_HEIGHT = 212;
 const HERO_ROW_DESCRIPTION_EXTRA = 24;
 const FOOTER_BASE_HEIGHT = 144;
 const FOOTER_LOAD_MORE_EXTRA = 56;
@@ -413,8 +414,12 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const unavailableTagLabel = t('status.songUnavailableTag');
     const videoTagLabel = t('status.songVideoTag');
 
+    const [heroEl, setHeroEl] = useState<HTMLDivElement | null>(null);
+    const [measuredHeroHeight, setMeasuredHeroHeight] = useState<number | null>(null);
+    const safeBottomPx = useSafeAreaBottomPx();
+
     const heroNode = useMemo(() => (
-        <div className="android-detail-hero">
+        <div ref={setHeroEl} className="android-detail-hero">
             <div className="android-detail-cover">
                 {coverSrc ? (
                     <img
@@ -469,9 +474,30 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         </div>
     ), [collection.name, countLabel, coverSrc, extraDescription, onPlaySong, sourceLabel, sourceMark, subtitle, t, tracks.length]);
 
-    const heroHeight = HERO_ROW_HEIGHT + (extraDescription ? HERO_ROW_DESCRIPTION_EXTRA : 0);
+    useLayoutEffect(() => {
+        if (!heroEl) return undefined;
+        const measure = () => {
+            const rect = heroEl.getBoundingClientRect();
+            const style = typeof getComputedStyle === 'function' ? getComputedStyle(heroEl) : null;
+            const marginTop = style ? parseFloat(style.marginTop) || 0 : 0;
+            const marginBottom = style ? parseFloat(style.marginBottom) || 0 : 0;
+            const total = Math.ceil(rect.height + marginTop + marginBottom);
+            if (total <= 0) return;
+            setMeasuredHeroHeight(prev => (prev !== null && Math.abs(prev - total) <= 1 ? prev : total));
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(measure);
+        observer.observe(heroEl);
+        return () => observer.disconnect();
+    }, [collection.id, collection.name, extraDescription, heroEl, subtitle, tracks.length]);
+
+    const fallbackHeroHeight = HERO_ROW_HEIGHT + (extraDescription ? HERO_ROW_DESCRIPTION_EXTRA : 0);
+    const heroHeight = measuredHeroHeight ?? fallbackHeroHeight;
     const stickyTitleThreshold = Math.max(96, heroHeight - 72);
-    const footerHeight = FOOTER_BASE_HEIGHT + (hasMore ? FOOTER_LOAD_MORE_EXTRA : 0);
+    const footerHeight = FOOTER_BASE_HEIGHT
+        + (hasMore ? FOOTER_LOAD_MORE_EXTRA : 0)
+        + (Number.isFinite(safeBottomPx) && safeBottomPx > 0 ? Math.ceil(safeBottomPx) : 0);
     const handleDetailScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
         const shouldShow = event.currentTarget.scrollTop >= stickyTitleThreshold;
         setIsStickyTitleVisible(prev => (prev === shouldShow ? prev : shouldShow));
@@ -562,7 +588,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                     data-testid="android-collection-nonlist-scroll"
                     onScroll={handleDetailScroll}
                     className="android-scroll relative min-h-0 flex-1 overflow-y-auto px-[var(--android-gutter,16px)]"
-                    style={{ paddingBottom: 'calc(144px + var(--folia-safe-bottom, 0px))' }}
+                    style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 144px)' }}
                 >
                     {heroNode}
                     <div className="android-notice android-body-text">

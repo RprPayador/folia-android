@@ -4,6 +4,7 @@ import type { LocalLibraryAssignment, LocalLibraryEntity } from '../types/localL
 import type { LocalCoverAsset } from '../types/localCover';
 import { migrateLegacyLocalSongRecords } from './localLibraryV8Migration';
 import { getLocalSongAlbumContextKey } from '../utils/localLibraryNames';
+import { getDuplicateImportSongKey } from './foliaPlaylist/localSongDuplicates';
 
 // src/services/appDatabase.ts
 // Owns the complete typed Dexie schema for local songs, entities, and content-addressed cover assets.
@@ -123,6 +124,50 @@ export class AppDatabase extends Dexie {
       if (albumContextKey) song.albumContextKey = albumContextKey;
       else delete song.albumContextKey;
     }));
+
+    // duplicateImportKey: the normalized duplicate-import group key, so playlist favorite/add/repair paths
+    // resolve canonical local songs by index instead of scanning the entire local_music table.
+    const computeDuplicateImportKey = (song: LocalSong): string | null => {
+      try {
+        return getDuplicateImportSongKey(song);
+      } catch {
+        return null;
+      }
+    };
+
+    const syncDuplicateImportKey = (song: LocalSong): void => {
+      const duplicateImportKey = computeDuplicateImportKey(song);
+      if (duplicateImportKey) song.duplicateImportKey = duplicateImportKey;
+      else delete song.duplicateImportKey;
+    };
+
+    this.version(2).stores({
+      session: '',
+      api_cache: 'key',
+      user_cache: 'key',
+      media_cache: 'key',
+      metadata_cache: 'key',
+      local_music: 'id, localCoverAssetId, albumContextKey, duplicateImportKey',
+      theme_registry: 'fingerprint',
+      local_library_entities: 'id, kind, *normalizedAliases, mergedInto, needsReview, createdAt',
+      local_library_assignments: 'songId, *artistEntityIds, albumEntityId, artistOrigin, albumOrigin',
+      local_cover_assets: 'id',
+    }).upgrade(transaction => transaction.table<LocalSong, string>('local_music').toCollection().modify(song => {
+      syncDuplicateImportKey(song);
+    }));
+
+    this.local_music.hook('creating', (_primKey, obj) => {
+      syncDuplicateImportKey(obj);
+    });
+
+    this.local_music.hook('updating', (modifications, _primKey, obj) => {
+      const merged = { ...obj, ...modifications } as LocalSong;
+      const nextKey = computeDuplicateImportKey(merged);
+      if (nextKey) {
+        return obj.duplicateImportKey === nextKey ? undefined : { duplicateImportKey: nextKey };
+      }
+      return obj.duplicateImportKey === undefined ? undefined : { duplicateImportKey: undefined };
+    });
 
     this.on('versionchange', event => {
       this.close();

@@ -24,7 +24,7 @@ import { usePlayerSubtitleBottomPx, usePlayerSubtitleYieldsToDock } from '../../
 // reach the shared bottom subtitle in any visualizer mode.
 const hasReadableText = (text?: string | null): boolean => !!text && /[\p{L}\p{N}]/u.test(text);
 
-export const getUpcomingLyricsClassName = (blur = true): string => (
+export const getUpcomingLyricsClassName = (blur = false): string => (
     `truncate max-w-2xl mx-auto transition-all duration-500${blur ? ' blur-[1px]' : ''}`
 );
 
@@ -114,10 +114,10 @@ const VisualizerSubtitleOverlay: React.FC<VisualizerSubtitleOverlayProps> = ({
     translationFontSize,
     upcomingFontSize,
     subtitleFontScale = 1,
-    opacity = 0.6,
+    opacity = 0.85,
     subtitleOverlayOpacity,
     subtitleOverlayBackground = true,
-    subtitleUpcomingLyricsBlur = true,
+    subtitleUpcomingLyricsBlur = false,
     isPlayerChromeHidden = false,
     hideTranslationSubtitle = false,
     subtitleOverlayLayout,

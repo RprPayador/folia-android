@@ -65,4 +65,34 @@ class NativeCacheCleanupTest {
         FoliaAndroidPlugin.clearAppOwnedCacheDirectory(emptyDir)
         assertTrue(emptyDir.exists())
     }
+
+    @Test
+    fun preservesActivePendingAndRecentShareExportsWhileCleaningExpiredExports() {
+        val cacheDir = tempFolder.newFolder("export-aware-cache")
+        val nowMs = 20_000_000_000L
+        val activePendingId = "activePending123"
+        val inactivePendingId = "inactivePend456"
+
+        val activePending = AndroidFileExportHelper.stagePendingExportBytes(cacheDir, activePendingId, byteArrayOf(1, 2, 3))
+        val inactivePending = AndroidFileExportHelper.stagePendingExportBytes(cacheDir, inactivePendingId, byteArrayOf(4, 5, 6))
+
+        val recentShare = AndroidFileExportHelper.stageCacheExportFile(cacheDir, "recent.zip", byteArrayOf(7, 8), "recentShareId01")
+        recentShare.setLastModified(nowMs - 5L * 60L * 1000L) // 5 min ago (< 15 min window)
+        recentShare.parentFile?.setLastModified(nowMs - 5L * 60L * 1000L)
+
+        val expiredShare = AndroidFileExportHelper.stageCacheExportFile(cacheDir, "expired.zip", byteArrayOf(9, 10), "expiredShareId2")
+        expiredShare.setLastModified(nowMs - 20L * 60L * 1000L) // 20 min ago (> 15 min window)
+        expiredShare.parentFile?.setLastModified(nowMs - 20L * 60L * 1000L)
+
+        FoliaAndroidPlugin.clearAppOwnedCacheDirectory(
+            cacheDir = cacheDir,
+            activePendingExportIds = setOf(activePendingId),
+            nowMs = nowMs,
+        )
+
+        assertTrue("Active pending export file must be preserved", activePending.exists())
+        assertFalse("Inactive pending export file must be deleted", inactivePending.exists())
+        assertTrue("Share file within 15-minute protection window must be preserved", recentShare.exists())
+        assertFalse("Share file past 15-minute protection window must be deleted", expiredShare.exists())
+    }
 }

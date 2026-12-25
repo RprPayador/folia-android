@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { POPOVER_GUTTER, placePopover, type PopoverAlign, type PopoverPlace, type PopoverSide } from './popoverPlace';
+import { useAndroidBackDismiss } from '../../../../hooks/useAndroidBackDismiss';
 
 // src/components/modal/settings/kit/Popover.tsx
 // A layer that opens from a control: a menu, a grid of pictures, a colour picker. It is drawn in
@@ -62,6 +63,10 @@ export const Popover: React.FC<PopoverProps> = ({
     useLayoutEffect(() => {
         setHost(anchorRef.current?.closest<HTMLElement>('.st-window') ?? null);
     }, [anchorRef, open]);
+
+    useAndroidBackDismiss(open && Boolean(host), () => {
+        onCloseRef.current();
+    });
 
     // Opening: the layer is in the window by now and has its own size. Before the paint it is
     // placed, takes focus, and starts to listen for what closes it.
