@@ -150,7 +150,10 @@ test.describe('wall tools queue island', () => {
         await watchDelete(page);
         await openPanel(page);
         await row(page, 0).hover();
-        await expect(row(page, 0).locator('[data-queue-row-action]')).toHaveCount(1);
+        await expect(row(page, 0).locator('[data-queue-row-action="play-next"]')).toHaveCount(0);
+        await expect(row(page, 0).locator('[data-queue-row-action="remove"]')).toHaveCount(0);
+        await expect(row(page, 0).locator('[data-queue-row-action="move-up"]')).toBeDisabled();
+        await expect(row(page, 0).locator('[data-queue-row-action="move-down"]')).toBeEnabled();
         await expect(row(page, 0).getByRole('button', { name: 'Move to end', exact: true })).toBeVisible();
         await song(page, 0).focus();
         await page.keyboard.press('Delete');

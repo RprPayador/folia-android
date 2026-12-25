@@ -416,8 +416,8 @@
 
 .lattice-tools-island-row-action {
     display: grid;
-    width: 26px;
-    height: 26px;
+    width: 24px;
+    height: 24px;
     place-items: center;
     padding: 0;
     border: 0;
@@ -429,16 +429,26 @@
     transition: background-color 140ms ease, opacity 140ms ease;
 }
 
-.lattice-tools-island-row-action:hover,
+.lattice-tools-island-row-action:disabled {
+    opacity: 0.28;
+    cursor: default;
+    pointer-events: none;
+}
+
+.lattice-tools-island-row-action:hover:not(:disabled),
 .lattice-tools-island-row-action:focus-visible {
     background: rgb(255 255 255 / 12%);
     opacity: 1;
 }
 
-.lattice-tools.is-daylight .lattice-tools-island-row-action:hover,
+.lattice-tools.is-daylight .lattice-tools-island-row-action:hover:not(:disabled),
 .lattice-tools.is-daylight .lattice-tools-island-row-action:focus-visible { background: rgb(0 0 0 / 8%); }
 
 .lattice-tools-island-row-action svg { width: 14px; height: 14px; }
+
+@media (hover: none) {
+    .lattice-tools-island-row-actions { display: flex; }
+}
 
 /* —— 幽灵行：跟着指针走（位置由 useQueueDragReorder 直接写 transform）—— */
 

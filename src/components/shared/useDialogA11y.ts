@@ -18,6 +18,14 @@ export type UseDialogA11yOptions = {
     autoFocus?: boolean;
     /** Return focus to the element active before opening when closed. Defaults to true. */
     restoreFocus?: boolean;
+    /** Optional opener ref captured before mount (for deferred dialogs whose opener becomes inert first). */
+    returnFocusRef?: RefObject<HTMLElement | null>;
+    /** Close the dialog on Escape when it is topmost. Defaults to true. */
+    handleEscape?: boolean;
+    /** Register an Android hardware/gesture Back handler while open. Defaults to true. */
+    handleAndroidBack?: boolean;
+    /** Trap Tab/Shift+Tab inside panelRef when topmost. Defaults to true. */
+    trapFocus?: boolean;
 };
 
 export const useDialogA11y = ({
@@ -27,19 +35,30 @@ export const useDialogA11y = ({
     closeDisabled = false,
     autoFocus = true,
     restoreFocus = true,
+    returnFocusRef,
+    handleEscape = true,
+    handleAndroidBack = true,
+    trapFocus = true,
 }: UseDialogA11yOptions) => {
     const onCloseRef = useRef(onClose);
     onCloseRef.current = onClose;
     const closeDisabledRef = useRef(closeDisabled);
     closeDisabledRef.current = closeDisabled;
+    const handleEscapeRef = useRef(handleEscape);
+    handleEscapeRef.current = handleEscape;
+    const trapFocusRef = useRef(trapFocus);
+    trapFocusRef.current = trapFocus;
 
     // Capture what had focus before the dialog opened, before any child with autoFocus mounts.
     const openerRef = useRef<HTMLElement | null>(null);
     const wasOpenRef = useRef(false);
     if (isOpen && !wasOpenRef.current) {
-        openerRef.current = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
-            ? document.activeElement
-            : null;
+        const explicitOpener = returnFocusRef?.current;
+        openerRef.current = explicitOpener?.isConnected
+            ? explicitOpener
+            : (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : null);
     }
     wasOpenRef.current = isOpen;
 
@@ -75,6 +94,9 @@ export const useDialogA11y = ({
                 return;
             }
             if (event.key === 'Escape') {
+                if (!handleEscapeRef.current) {
+                    return;
+                }
                 // Another keyboard-owning window (e.g. CommandPalette or Ponder stage opened over this modal) owns Escape.
                 if (isOwnedByOtherKeyboardWindow(event)) {
                     return;
@@ -94,6 +116,9 @@ export const useDialogA11y = ({
                 return;
             }
             if (event.key === 'Tab') {
+                if (!trapFocusRef.current) {
+                    return;
+                }
                 // Focus is in another window that has the keyboard (e.g. Ponder stage opened over the dialog): Tab is that window's.
                 if (isOwnedByOtherKeyboardWindow(event)) {
                     return;
@@ -108,7 +133,7 @@ export const useDialogA11y = ({
         };
 
         document.addEventListener('keydown', handleKeyDown);
-        const unregisterAndroidBack = isAndroidApp()
+        const unregisterAndroidBack = handleAndroidBack && isAndroidApp()
             ? registerAndroidBackHandler(() => {
                 if (openDialogs[openDialogs.length - 1] !== token) {
                     return false;
@@ -136,5 +161,5 @@ export const useDialogA11y = ({
                 opener.focus({ preventScroll: true });
             }
         };
-    }, [autoFocus, isOpen, panelRef, restoreFocus]);
+    }, [autoFocus, handleAndroidBack, isOpen, panelRef, restoreFocus]);
 };

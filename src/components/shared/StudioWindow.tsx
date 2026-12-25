@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion, useIsPresent } from 'framer-motion';
 import { ChevronLeft } from 'lucide-react';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import type { Theme } from '../../types';
 import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
 import { Tooltip } from '../modal/settings/kit';
@@ -63,6 +64,8 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
     title, onBack, backLabel, slot, actions, stage, children, over, onOverClose, isDaylight, theme, ponderId,
 }) => {
     const isAndroid = isAndroidApp();
+    const isCompactLandscape = useMediaQuery('(min-width: 768px) and (max-height: 500px)');
+    const isAndroidCompactLandscape = isAndroid && isCompactLandscape;
     const reduced = useKitReducedMotion();
     // False from the moment the window starts to leave: nothing in it can be used then, and the
     // layer around it still takes the presses, so none falls through to the page behind.
@@ -176,7 +179,7 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
     return (
         <div
             className={isAndroid
-                ? 'fixed inset-0 z-[140] flex items-center justify-center p-0 md:p-4'
+                ? `fixed inset-0 z-[140] flex items-center justify-center ${isAndroidCompactLandscape ? 'p-0' : 'p-0 md:p-4'}`
                 : 'fixed inset-0 z-[140] flex items-center justify-center p-3 sm:p-5'}
             // Only a press that began on the dim layer closes: a slider let go outside the window does not.
             onMouseDown={(event) => {
@@ -209,7 +212,7 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
                 animate={{ opacity: 1, y: 0, scale: 1, transition: kitTransition('unfold', reduced) }}
                 exit={{ ...LEAVE_TO, transition: kitTransition('move', reduced) }}
                 className={isAndroid
-                    ? 'st-window st-window-android relative grid h-[100dvh] w-full grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-none bg-[var(--st-win)] text-[color:var(--st-t1)] md:h-[calc(100dvh-32px)] md:max-h-[820px] md:w-[min(1240px,calc(100vw-32px))] md:rounded-2xl md:shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'
+                    ? `st-window st-window-android relative grid h-[100dvh] w-full grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-none bg-[var(--st-win)] text-[color:var(--st-t1)]${isAndroidCompactLandscape ? '' : ' md:h-[calc(100dvh-32px)] md:max-h-[820px] md:w-[min(1240px,calc(100vw-32px))] md:rounded-2xl md:shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'}`
                     : 'st-window relative grid h-[780px] max-h-full w-[1240px] max-w-full grid-rows-[64px_minmax(0,1fr)] overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'}
                 // The window holds focus without a mark of its own.
                 style={{ outline: 'none', ...settingsTokens(isDaylight, theme), ...kitMotionTokens(reduced) }}
@@ -218,10 +221,12 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
                     <header
                         inert={hasOver}
                         className={isAndroid
-                            ? 'flex min-h-[58px] min-w-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-[var(--st-line)] px-3 pb-2.5 md:min-h-[64px] md:flex-nowrap md:border-b-0 md:px-5 md:pb-0'
+                            ? (isAndroidCompactLandscape
+                                ? 'flex min-h-[48px] min-w-0 flex-nowrap items-center gap-x-2 border-b border-[var(--st-line)] px-3 pb-1.5'
+                                : 'flex min-h-[58px] min-w-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-[var(--st-line)] px-3 pb-2.5 md:min-h-[64px] md:flex-nowrap md:border-b-0 md:px-5 md:pb-0')
                             : 'flex min-w-0 items-center gap-2 pl-4 pr-5'}
                         style={isAndroid ? {
-                            paddingTop: 'calc(var(--folia-safe-top, 0px) + 10px)',
+                            paddingTop: `calc(var(--folia-safe-top, 0px) + ${isAndroidCompactLandscape ? 6 : 10}px)`,
                             paddingLeft: 'calc(var(--folia-safe-left, 0px) + 12px)',
                             paddingRight: 'calc(var(--folia-safe-right, 0px) + 12px)',
                         } : undefined}
@@ -244,9 +249,13 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
                     {stage === undefined ? (
                         <div inert={hasOver} className="min-h-0 min-w-0 overflow-hidden">{children}</div>
                     ) : (
-                        <div inert={hasOver} className={`st-scroll flex min-h-0 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_420px] lg:overflow-hidden ${isAndroid ? 'android-scroll' : ''}`}>
-                            <section className={`flex min-w-0 shrink-0 flex-col gap-4 px-4 sm:px-6 lg:h-auto lg:min-h-0 ${isAndroid ? 'min-h-[max(250px,40vh)] pb-5 pt-3 lg:pt-0' : 'min-h-[max(380px,64vh)] pb-6'}`}>{stage}</section>
-                            <aside className="flex min-w-0 shrink-0 flex-col border-t border-[var(--st-line)] lg:min-h-0 lg:border-l lg:border-t-0">
+                        <div
+                            inert={hasOver}
+                            data-android-compact-landscape={isAndroidCompactLandscape ? 'true' : undefined}
+                            className={`st-scroll min-h-0 ${isAndroidCompactLandscape ? 'grid grid-cols-[minmax(0,1fr)_minmax(300px,46%)] overflow-hidden' : 'flex flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_420px] lg:overflow-hidden'} ${isAndroid ? 'android-scroll' : ''}`}
+                        >
+                            <section className={`flex min-w-0 shrink-0 flex-col gap-4 ${isAndroidCompactLandscape ? 'h-full min-h-0 overflow-y-auto px-3 pb-3 pt-2' : `px-4 sm:px-6 lg:h-auto lg:min-h-0 ${isAndroid ? 'min-h-[max(250px,40vh)] pb-5 pt-3 lg:pt-0' : 'min-h-[max(380px,64vh)] pb-6'}`}`}>{stage}</section>
+                            <aside className={`flex min-w-0 shrink-0 flex-col ${isAndroidCompactLandscape ? 'min-h-0 overflow-hidden border-l border-t-0 border-[var(--st-line)]' : 'border-t border-[var(--st-line)] lg:min-h-0 lg:border-l lg:border-t-0'}`}>
                                 {children}
                             </aside>
                         </div>
@@ -261,9 +270,11 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
 /** The part of the column under its tabs: it holds the open tab's groups and scrolls where the window is wide enough for two columns. */
 export const StudioColumnBody: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const isAndroid = isAndroidApp();
+    const isCompactLandscape = useMediaQuery('(min-width: 768px) and (max-height: 500px)');
+    const isAndroidCompactLandscape = isAndroid && isCompactLandscape;
     return (
         <div
-            className={`st-scroll px-4 sm:pl-6 sm:pr-3 lg:min-h-0 lg:flex-1 lg:overflow-y-scroll ${isAndroid ? 'android-scroll pb-[calc(var(--folia-safe-bottom,0px)+28px)]' : 'pb-10'}`}
+            className={`st-scroll px-4 sm:pl-6 sm:pr-3 ${isAndroidCompactLandscape ? 'min-h-0 flex-1 overflow-y-scroll' : 'lg:min-h-0 lg:flex-1 lg:overflow-y-scroll'} ${isAndroid ? 'android-scroll pb-[calc(var(--folia-safe-bottom,0px)+28px)]' : 'pb-10'}`}
         >
             {children}
         </div>

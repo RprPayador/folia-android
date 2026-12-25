@@ -61,7 +61,7 @@ export interface StreamingSectionBlock {
     isLoadingMore?: boolean;
     /** True while this platform's feed is being re-read from its own refresh button. */
     isRefreshing?: boolean;
-    batchAction?: 'retry';
+    batchAction?: 'latest' | 'retry';
     reachedEnd?: boolean;
     refreshNotice?: 'new' | 'unchanged' | null;
     moreError?: boolean;
@@ -873,7 +873,7 @@ export const useAndroidStreamingFeeds = ({
                     needsSignIn: false,
                     signedIn: true,
                     error: failed,
-                    batchAction: failed ? 'retry' : undefined,
+                    batchAction: failed ? 'retry' : 'latest',
                     reachedEnd: musicFeed?.reachedEnd,
                     refreshNotice: musicFeed?.refreshNotice,
                     moreError: musicFeed?.moreError,

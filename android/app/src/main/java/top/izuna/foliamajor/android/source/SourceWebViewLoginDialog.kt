@@ -743,8 +743,8 @@ class SourceWebViewLoginDialog(
             "For email verification, copy the email link and tap Paste Verify Link (or share it to Folia).",
         )
         "soundcloud" -> localized(
-            "Google 账号禁止在内置网页登录；请直接用邮箱密码登录，或点右上角「浏览器」用系统浏览器打开。",
-            "Google blocks sign-in inside WebViews. Use email & password here, or tap Browser above.",
+            "仅兜底：Google / SoundCloud 可能将内置网页拦截为不安全浏览器；建议返回使用「系统浏览器 / Custom Tabs 授权登录」，或点右上角「浏览器」用真实浏览器打开。",
+            "Fallback only: Google / SoundCloud may block embedded WebViews as insecure. Prefer returning to system browser / Custom Tabs OAuth, or tap Browser above.",
         )
         else -> localized(
             "登录成功后将自动保存凭证；如遇验证邮件可粘贴验证链接直接打开。",
@@ -912,9 +912,13 @@ class SourceWebViewLoginDialog(
 
     private fun openCurrentPageInExternalBrowser() {
         val candidate = resolveExternalBrowserUrl(popupWebView?.url ?: webView?.url, policy)
-        if (!CustomTabsLauncher.openUrl(activity, candidate)) {
+        val result = CustomTabsLauncher.openUrlDetailed(activity, candidate)
+        if (!result.launched) {
             showInlineErrorBanner(
-                localized("无法拉起系统浏览器，请检查设备默认浏览器设置。", "Could not open the system browser."),
+                localized(
+                    "未检测到可用真实浏览器，已阻止跳转到官方 App。请安装/启用浏览器，或在系统应用设置中关闭 SoundCloud 的「打开受支持的链接」后重试，也可返回弹窗复制登录链接。",
+                    "No usable real browser was found; bare launch was blocked to prevent app hijacking. Enable a browser or disable SoundCloud's \"Open supported links\" in system settings, or return to copy the login link.",
+                ),
             )
         }
     }
@@ -1057,7 +1061,7 @@ class SourceWebViewLoginDialog(
         val candidateUrls = buildList {
             add(policy.loginCookieDomain)
             addAll(policy.additionalCookieDomains)
-            if (isHttpCookieCheckUrl(currentUrl)) add(currentUrl)
+            if (isAllowedCookieCaptureUrl(currentUrl, policy)) add(currentUrl)
         }.distinct()
 
         for (candidate in candidateUrls) {
@@ -1325,7 +1329,31 @@ class SourceWebViewLoginDialog(
             return trimmed
         }
 
-        /** True only for HTTP(S) URLs safe to pass to Android CookieManager.getCookie() without URISyntaxException. */
+        /**
+         * True only when `rawUrl` is a valid HTTPS URL (without userinfo) whose normalized host
+         * is explicitly authorized for cookie attachment by `policy.shouldAttachCookie(host)`.
+         * Prevents cross-origin cookie capture and session fixation from untrusted HTTPS pages.
+         */
+        fun isAllowedCookieCaptureUrl(rawUrl: String?, policy: SourceProxyPolicy): Boolean {
+            val trimmed = rawUrl?.trim().orEmpty()
+            if (trimmed.isEmpty()) return false
+            val uri = try {
+                URI(trimmed)
+            } catch (_: Exception) {
+                return false
+            }
+            val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+            if (scheme != "https") return false
+            if (uri.rawUserInfo != null) return false
+            val host = uri.host?.lowercase(Locale.US).orEmpty()
+            if (host.isEmpty()) return false
+            return policy.shouldAttachCookie(host)
+        }
+
+        /**
+         * Syntax-only check for HTTP(S) URLs safe to pass to Android CookieManager.getCookie().
+         * Callers capturing authentication cookies MUST use [isAllowedCookieCaptureUrl] instead.
+         */
         fun isHttpCookieCheckUrl(rawUrl: String?): Boolean {
             val trimmed = rawUrl?.trim().orEmpty()
             return trimmed.startsWith("https://", ignoreCase = true) ||

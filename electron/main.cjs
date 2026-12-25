@@ -79,14 +79,16 @@ const { createWindowSystemMenuGuard } = require('./windowSystemMenu.cjs');
 const { createMacDockMenu } = require('./macDockMenu.cjs');
 const { createWindowsThumbar } = require('./windowsThumbar.cjs');
 const { createDisplaySleepBlocker } = require('./displaySleepBlocker.cjs');
-const { createVideoExportFileWriter } = require('./videoExportFileWriter.cjs');
+const { createVideoExportFileWriter, createVideoExportPathAuthorizer } = require('./videoExportFileWriter.cjs');
 const { finalizeVideoExportFile } = require('./videoExportMp4.cjs');
 const { createExportFfmpegResolver } = require('./alphaExport/exportFfmpeg.cjs');
 const { createApprovedFfmpegPathStore, isReservedExportFfmpegSettingKey } = require('./alphaExport/approvedFfmpegPath.cjs');
 const { registerAlphaExportIpc } = require('./alphaExport/alphaExportIpc.cjs');
 const {
   buildObsBrowserSourceHealth: formatObsBrowserSourceHealth,
+  isPathWithinDirectory,
   resolveObsCorsHeaders,
+  resolveObsStaticFilePath,
   timingSafeTokenEquals,
 } = require('./obsBrowserSourceSecurity.cjs');
 const { createLyricApi } = require('./lyricApi.cjs');
@@ -2607,7 +2609,11 @@ const backgroundThrottling = createBackgroundThrottling({
 });
 // Chromium's fragmented MP4 leaves the movie duration at the first fragment (#549); patch it
 // from the fragment timeline once recording ends.
-const videoExportFileWriter = createVideoExportFileWriter({ finalizeFile: finalizeVideoExportFile });
+const videoExportPathAuthorizer = createVideoExportPathAuthorizer();
+const videoExportFileWriter = createVideoExportFileWriter({
+  finalizeFile: finalizeVideoExportFile,
+  pathAuthorizer: videoExportPathAuthorizer,
+});
 // The ffmpeg of the transparent export (the user's choice in Settings, else a checked search), shared by
 // the host's own export and the mods' api.render.exportVideo.
 const exportApprovedFfmpegPath = createApprovedFfmpegPathStore({ getUserDataPath: () => app.getPath('userData') });
@@ -5144,28 +5150,33 @@ function sendObsBrowserSourceBootstrapEvents(res) {
 
 async function serveObsStaticFile(req, res, pathname) {
   const distRoot = path.resolve(__dirname, '../dist');
-  const normalizedPath = pathname === '/' || pathname === '/obs'
-    ? '/index.html'
-    : pathname;
-  const requestedPath = path.resolve(distRoot, `.${decodeURIComponent(normalizedPath)}`);
-
-  if (!requestedPath.startsWith(distRoot)) {
-    sendObsText(res, 403, 'Forbidden');
+  const resolved = resolveObsStaticFilePath(distRoot, pathname);
+  if (!resolved.ok) {
+    sendObsText(res, resolved.statusCode, resolved.statusCode === 400 ? 'Bad Request' : 'Forbidden');
     return;
   }
 
   try {
-    const stat = await fs.promises.stat(requestedPath);
+    const [realDistRoot, realRequestedPath] = await Promise.all([
+      fs.promises.realpath(distRoot),
+      fs.promises.realpath(resolved.filePath),
+    ]);
+    if (!isPathWithinDirectory(realDistRoot, realRequestedPath)) {
+      sendObsText(res, 403, 'Forbidden');
+      return;
+    }
+
+    const stat = await fs.promises.stat(realRequestedPath);
     if (!stat.isFile()) {
       sendObsText(res, 404, 'Not found');
       return;
     }
 
     res.writeHead(200, {
-      'Content-Type': getStaticContentType(requestedPath),
-      'Cache-Control': requestedPath.endsWith('index.html') ? 'no-store' : 'public, max-age=31536000, immutable',
+      'Content-Type': getStaticContentType(realRequestedPath),
+      'Cache-Control': realRequestedPath.endsWith('index.html') ? 'no-store' : 'public, max-age=31536000, immutable',
     });
-    fs.createReadStream(requestedPath).pipe(res);
+    fs.createReadStream(realRequestedPath).pipe(res);
   } catch {
     sendObsText(res, 404, 'Not found');
   }
@@ -6108,6 +6119,18 @@ function createWindow(options = {}) {
   }
 
   mainWindow = win;
+  const mainWindowWebContentsId = win.webContents.id;
+  win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
+      videoExportPathAuthorizer.clearForSender(mainWindowWebContentsId);
+    }
+  });
+  win.webContents.on('render-process-gone', () => {
+    videoExportPathAuthorizer.clearForSender(mainWindowWebContentsId);
+  });
+  win.webContents.on('destroyed', () => {
+    videoExportPathAuthorizer.clearForSender(mainWindowWebContentsId);
+  });
   isolateFirstPartyWindow(win);
   modSystem?.noteMainWindowChanged();
   if (useMacNativeTrafficLights) {
@@ -6725,6 +6748,7 @@ app.on('before-quit', (event) => {
   // An mpv download the quit cuts off is stopped: its partial files go now if there is time, or
   // with the installer's sweep of leftovers next time.
   hifiInstaller.cancel();
+  videoExportPathAuthorizer.clearAll();
   videoExportFileWriter.disposeSync();
   isAppQuitting = true;
   clearPendingWindowPlaybackHandoffRequests();
@@ -7383,6 +7407,10 @@ ipcMain.handle('save-local-cover-asset', firstParty('save-local-cover-asset', as
 
 ipcMain.handle('remove-local-cover-asset', firstParty('remove-local-cover-asset', async (_event, assetId) => {
   return localCoverAssetStore.remove(assetId);
+}));
+
+ipcMain.handle('remove-local-cover-assets', firstParty('remove-local-cover-assets', async (_event, assetIds) => {
+  return localCoverAssetStore.removeMany(assetIds);
 }));
 
 ipcMain.handle('clear-local-cover-assets', firstParty('clear-local-cover-assets', async () => {
@@ -8059,7 +8087,7 @@ ipcMain.handle('video-export-choose-path', async (event, defaultName, extension,
   }
 
   if (!mainWindow || mainWindow.isDestroyed()) {
-    return { canceled: true, filePath: null };
+    return { canceled: true, filePath: null, exportToken: null };
   }
 
   const safeExtension = extension === 'mp4' ? 'mp4' : 'webm';
@@ -8078,9 +8106,24 @@ ipcMain.handle('video-export-choose-path', async (event, defaultName, extension,
     filters: [{ name: safeDisplayName, extensions: [safeExtension] }],
   });
 
+  if (result.canceled || !result.filePath) {
+    return {
+      canceled: true,
+      filePath: null,
+      exportToken: null,
+    };
+  }
+
+  const authorized = videoExportPathAuthorizer.issue({
+    filePath: result.filePath,
+    extension: safeExtension,
+    senderId: event.sender.id,
+  });
+
   return {
-    canceled: result.canceled || !result.filePath,
-    filePath: result.filePath || null,
+    canceled: false,
+    filePath: authorized.filePath,
+    exportToken: authorized.exportToken,
   };
 });
 
@@ -8165,9 +8208,9 @@ const assertTrustedVideoExportWriter = (event) => {
   }
 };
 
-ipcMain.handle('video-export-open-file', (event, filePath) => {
+ipcMain.handle('video-export-open-file', (event, exportToken) => {
   assertTrustedVideoExportWriter(event);
-  return videoExportFileWriter.open(filePath);
+  return videoExportFileWriter.openAuthorized(exportToken, event.sender.id);
 });
 
 ipcMain.handle('video-export-append-chunk', (event, sessionId, data) => {
