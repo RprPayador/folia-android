@@ -39,6 +39,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.URI
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 data class MediaPlaybackStateSnapshot(
@@ -132,6 +133,9 @@ open class MediaPlaybackService : Service() {
 
         @Volatile
         internal var pendingForegroundStart: Boolean = false
+
+        @Volatile
+        internal var pendingServiceStart: Boolean = false
 
         private val ALLOWED_ARTWORK_HOSTS = listOf(
             ".music.126.net",
@@ -245,7 +249,7 @@ open class MediaPlaybackService : Service() {
          */
         fun dispatchStateUpdate(context: Context, state: MediaPlaybackStateSnapshot): Boolean {
             val running = activeInstance
-            if (running != null) {
+            if (running != null && running.isAliveForUpdates()) {
                 running.postStateUpdate(state)
                 return true
             }
@@ -265,11 +269,13 @@ open class MediaPlaybackService : Service() {
                     pendingForegroundStart = true
                     ContextCompat.startForegroundService(context, intent)
                 } else {
+                    pendingServiceStart = true
                     context.startService(intent)
                 }
                 true
             } catch (err: IllegalStateException) {
                 pendingForegroundStart = false
+                pendingServiceStart = false
                 Log.w(TAG, "Deferred starting MediaPlaybackService from restricted background state", err)
                 false
             }
@@ -277,11 +283,11 @@ open class MediaPlaybackService : Service() {
 
         fun dispatchClear(context: Context?) {
             val running = activeInstance
-            if (running != null) {
+            if (running != null && running.isAliveForUpdates()) {
                 running.postClear()
                 return
             }
-            if (context == null || !pendingForegroundStart) {
+            if (context == null || (!pendingForegroundStart && !pendingServiceStart)) {
                 return
             }
             val intent = Intent(context, MediaPlaybackService::class.java).apply {
@@ -290,7 +296,7 @@ open class MediaPlaybackService : Service() {
             try {
                 context.startService(intent)
             } catch (_: Exception) {
-                // Service not running
+                pendingServiceStart = false
             }
         }
 
@@ -300,8 +306,9 @@ open class MediaPlaybackService : Service() {
          */
         fun ensureForegroundForBackground() {
             val running = activeInstance ?: return
+            if (!running.isAliveForUpdates()) return
             val promote = Runnable {
-                if (!running.isDestroyed && running.isPlaying && !running.isForeground) {
+                if (running.isAliveForUpdates() && running.isPlaying && !running.isForeground) {
                     running.publishNotification(force = true)
                 }
             }
@@ -319,8 +326,9 @@ open class MediaPlaybackService : Service() {
          */
         fun repostNotificationAfterPermissionGrant() {
             val running = activeInstance ?: return
+            if (!running.isAliveForUpdates()) return
             val repost = Runnable {
-                if (!running.isDestroyed && (running.isForeground || running.isPlaying)) {
+                if (running.isAliveForUpdates() && (running.isForeground || running.isPlaying)) {
                     running.publishNotification(force = true)
                 }
             }
@@ -350,7 +358,11 @@ open class MediaPlaybackService : Service() {
     @Volatile
     internal var isForeground: Boolean = false
     @Volatile
+    internal var isStopping: Boolean = false
+    @Volatile
     internal var isDestroyed: Boolean = false
+    private val stopFinalized = AtomicBoolean(false)
+    private val artworkScopeTag = Any()
     @Volatile
     private var transitionGraceUntilMs: Long = 0L
     private var noisyReceiverRegistered: Boolean = false
@@ -360,11 +372,11 @@ open class MediaPlaybackService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeArtworkCall = AtomicReference<Call?>(null)
-    private val artworkClient: OkHttpClient by lazy {
+    private val artworkClientLazy = lazy {
         FoliaHttpClients.artworkClient(applicationContext)
     }
 
-    internal open fun artworkCallFactory(): Call.Factory = artworkClient
+    internal open fun artworkCallFactory(): Call.Factory = artworkClientLazy.value
 
     internal open fun decodeSampledArtwork(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -380,6 +392,50 @@ open class MediaPlaybackService : Service() {
 
     internal fun cancelActiveArtworkCall() {
         activeArtworkCall.getAndSet(null)?.cancel()
+    }
+
+    internal fun isAliveForUpdates(): Boolean = !isDestroyed && !isStopping
+
+    private fun markStoppingAndDetach() {
+        isStopping = true
+        if (activeInstance === this) {
+            activeInstance = null
+        }
+        pendingServiceStart = false
+    }
+
+    private fun finishStop(satisfyPendingForeground: Boolean) {
+        if (!stopFinalized.compareAndSet(false, true)) {
+            return
+        }
+        if (satisfyPendingForeground) {
+            satisfyPendingForegroundStartIfNeeded()
+        } else {
+            pendingForegroundStart = false
+        }
+        stopForegroundAndRelease()
+        performStopSelf()
+    }
+
+    internal fun initiateStop(satisfyPendingForeground: Boolean = true) {
+        markStoppingAndDetach()
+        finishStop(satisfyPendingForeground)
+    }
+
+    private fun cancelInFlightArtworkRequests() {
+        cancelActiveArtworkCall()
+        FoliaHttpClients.cancelByTag(artworkScopeTag)
+        if (artworkClientLazy.isInitialized()) {
+            val dispatcher = artworkClientLazy.value.dispatcher
+            if (dispatcher !== FoliaHttpClients.dispatcher) {
+                FoliaHttpClients.cancelByTag(artworkScopeTag, dispatcher)
+            }
+        }
+        onCancelArtworkRequests(artworkScopeTag)
+    }
+
+    internal open fun onCancelArtworkRequests(scopeTag: Any) {
+        // Test seam for cancelling requests on an injected OkHttpClient dispatcher.
     }
 
     private val deferredLockReleaseRunnable = Runnable {
@@ -400,9 +456,7 @@ open class MediaPlaybackService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             if (action == ACTION_CLEAR) {
-                satisfyPendingForegroundStartIfNeeded()
-                stopForegroundAndRelease()
-                performStopSelf()
+                initiateStop(satisfyPendingForeground = true)
                 return
             }
             val mapped = resolveControlActionFromIntentAction(action) ?: return
@@ -413,6 +467,7 @@ open class MediaPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
+        pendingServiceStart = false
         createNotificationChannel()
         initMediaSession()
         initLocks()
@@ -600,10 +655,9 @@ open class MediaPlaybackService : Service() {
     }
 
     internal fun postClear() {
+        markStoppingAndDetach()
         val clearTask = Runnable {
-            satisfyPendingForegroundStartIfNeeded()
-            stopForegroundAndRelease()
-            performStopSelf()
+            finishStop(satisfyPendingForeground = true)
         }
         if (isOnMainThread()) {
             clearTask.run()
@@ -628,12 +682,10 @@ open class MediaPlaybackService : Service() {
     }
 
     internal fun handleControlAction(rawAction: String, requestedPosMs: Long? = null) {
-        if (isDestroyed) return
+        if (!isAliveForUpdates()) return
         val listener = actionListener
         if (listener == null) {
-            satisfyPendingForegroundStartIfNeeded()
-            stopForegroundAndRelease()
-            performStopSelf()
+            initiateStop(satisfyPendingForeground = true)
             return
         }
         when (rawAction) {
@@ -671,7 +723,7 @@ open class MediaPlaybackService : Service() {
     }
 
     internal fun applyStateUpdate(state: MediaPlaybackStateSnapshot) {
-        if (isDestroyed) return
+        if (!isAliveForUpdates()) return
         val cleanTitle = state.title.ifBlank { "Folia" }
         val cleanArtist = state.artist
         val cleanAlbum = state.album
@@ -690,10 +742,9 @@ open class MediaPlaybackService : Service() {
         if (coverChanged) {
             cancelActiveArtworkCall()
             currentCoverUrl = cleanCoverUrl
-            if (isAllowedArtworkUrl(cleanCoverUrl)) {
+            currentArtwork = null
+            if (cleanCoverUrl.isNotBlank() && isAllowedArtworkUrl(cleanCoverUrl)) {
                 fetchArtworkAsync(cleanCoverUrl)
-            } else {
-                currentArtwork = null
             }
         }
 
@@ -712,9 +763,7 @@ open class MediaPlaybackService : Service() {
         }
         when (val action = intent?.action) {
             ACTION_CLEAR -> {
-                satisfyPendingForegroundStartIfNeeded()
-                stopForegroundAndRelease()
-                performStopSelf()
+                initiateStop(satisfyPendingForeground = true)
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
@@ -804,7 +853,7 @@ open class MediaPlaybackService : Service() {
     }
 
     internal fun applyFetchedArtwork(url: String, bitmap: Bitmap?) {
-        if (isDestroyed || url.isBlank() || url != currentCoverUrl) {
+        if (!isAliveForUpdates() || url.isBlank() || url != currentCoverUrl) {
             return
         }
         currentArtwork = bitmap
@@ -813,10 +862,11 @@ open class MediaPlaybackService : Service() {
     }
 
     private fun fetchArtworkAsync(url: String) {
-        if (isDestroyed || url != currentCoverUrl) return
+        if (!isAliveForUpdates() || url != currentCoverUrl) return
         val reqBuilder = try {
             Request.Builder()
                 .url(url)
+                .tag(artworkScopeTag)
                 .header("User-Agent", ARTWORK_USER_AGENT)
                 .header("Accept", "image/*,*/*;q=0.8")
                 .apply {
@@ -830,7 +880,7 @@ open class MediaPlaybackService : Service() {
 
         val call = artworkCallFactory().newCall(reqBuilder.build())
         activeArtworkCall.getAndSet(call)?.cancel()
-        if (isDestroyed || url != currentCoverUrl) {
+        if (!isAliveForUpdates() || url != currentCoverUrl) {
             activeArtworkCall.compareAndSet(call, null)
             call.cancel()
             return
@@ -839,13 +889,13 @@ open class MediaPlaybackService : Service() {
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 activeArtworkCall.compareAndSet(call, null)
-                // Keep previous or empty artwork on network errors or cancellation
+                // Keep empty artwork on network errors or cancellation
             }
 
             override fun onResponse(call: Call, response: Response) {
                 try {
                     response.use { res ->
-                        if (call.isCanceled() || isDestroyed || url != currentCoverUrl) return
+                        if (call.isCanceled() || !isAliveForUpdates() || url != currentCoverUrl) return
                         if (!res.isSuccessful) return
                         val body = res.body ?: return
                         val contentLength = body.contentLength()
@@ -853,18 +903,18 @@ open class MediaPlaybackService : Service() {
                         val bytes = readBoundedBytes(
                             input = body.byteStream(),
                             maxBytes = MAX_ARTWORK_BYTES,
-                            shouldAbort = { call.isCanceled() || isDestroyed || url != currentCoverUrl },
+                            shouldAbort = { call.isCanceled() || !isAliveForUpdates() || url != currentCoverUrl },
                         ) ?: return
                         if (bytes.isEmpty()) return
-                        if (call.isCanceled() || isDestroyed || url != currentCoverUrl) return
+                        if (call.isCanceled() || !isAliveForUpdates() || url != currentCoverUrl) return
                         val bitmap = decodeSampledArtwork(bytes) ?: return
-                        if (call.isCanceled() || isDestroyed || url != currentCoverUrl) return
+                        if (call.isCanceled() || !isAliveForUpdates() || url != currentCoverUrl) return
                         postToMain {
                             applyFetchedArtwork(url, bitmap)
                         }
                     }
                 } catch (_: Exception) {
-                    // Keep previous or empty artwork on decode or stream errors
+                    // Keep empty artwork on decode or stream errors
                 } finally {
                     activeArtworkCall.compareAndSet(call, null)
                 }
@@ -873,7 +923,7 @@ open class MediaPlaybackService : Service() {
     }
 
     private fun updateMediaSessionMetadataIfChanged(force: Boolean = false) {
-        if (isDestroyed) return
+        if (!isAliveForUpdates()) return
         val artIdentity = System.identityHashCode(currentArtwork)
         val signature = "$currentTitle|$currentArtist|$currentAlbum|$durationMs|$artIdentity"
         if (!force && signature == lastMetadataSignature) return
@@ -891,7 +941,7 @@ open class MediaPlaybackService : Service() {
     }
 
     private fun updateMediaSessionState() {
-        if (isDestroyed) return
+        if (!isAliveForUpdates()) return
         val state = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
         val speed = if (isPlaying) 1.0f else 0.0f
 
@@ -914,7 +964,7 @@ open class MediaPlaybackService : Service() {
     )
 
     internal fun publishNotification(force: Boolean = false) {
-        if (isDestroyed) return
+        if (!isAliveForUpdates()) return
         val nextKey = currentVisualKey()
         if (!shouldRepostNotification(isForeground, lastPublishedVisualKey, nextKey, force)) {
             return
@@ -934,9 +984,7 @@ open class MediaPlaybackService : Service() {
             } catch (err: Exception) {
                 if (foregroundMandatory) {
                     Log.w(TAG, "Mandatory startForeground failed; releasing locks and stopping service", err)
-                    pendingForegroundStart = false
-                    stopForegroundAndRelease()
-                    performStopSelf()
+                    initiateStop(satisfyPendingForeground = false)
                 } else {
                     Log.w(TAG, "startForeground fell back to NotificationManager.notify", err)
                     performNotify(notification)
@@ -1042,25 +1090,26 @@ open class MediaPlaybackService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        satisfyPendingForegroundStartIfNeeded()
-        stopForegroundAndRelease()
-        performStopSelf()
+        initiateStop(satisfyPendingForeground = true)
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         isDestroyed = true
+        isStopping = true
         cancelActiveArtworkCall()
         if (activeInstance === this) {
             activeInstance = null
         }
         pendingForegroundStart = false
+        pendingServiceStart = false
         unregisterControlActionReceiver()
         stopForegroundAndRelease()
         if (::mediaSession.isInitialized) {
             mediaSession.isActive = false
             mediaSession.release()
         }
+        cancelInFlightArtworkRequests()
         super.onDestroy()
     }
 

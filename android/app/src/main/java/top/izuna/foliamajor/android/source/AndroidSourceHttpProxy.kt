@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android.source
 
 import android.util.Log
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -403,6 +404,7 @@ class AndroidSourceHttpProxy(
     private val coverAcquireTimeoutMs: Long = DEFAULT_COVER_ACQUIRE_TIMEOUT_MS,
     private val streamRedirectHopTimeoutMs: Long = DEFAULT_STREAM_REDIRECT_HOP_TIMEOUT_MS,
     private val streamNegotiationDeadlineMs: Long = DEFAULT_STREAM_NEGOTIATION_DEADLINE_MS,
+    private val requestTag: Any? = null,
 ) {
     private val coverSemaphore = Semaphore(maxConcurrentCoverFetches.coerceAtLeast(1), true)
 
@@ -766,6 +768,7 @@ class AndroidSourceHttpProxy(
         var method = initialMethod
         var body = req.body
         var retriedAuthRefresh = false
+        var activeCall: Call? = null
 
         try {
             var hops = 0
@@ -785,6 +788,9 @@ class AndroidSourceHttpProxy(
                 }
 
                 val builder = Request.Builder().url(uri.toString())
+                if (requestTag != null) {
+                    builder.tag(requestTag)
+                }
                 for ((name, value) in policy.defaultHeaders) {
                     builder.header(name, value)
                 }
@@ -819,7 +825,9 @@ class AndroidSourceHttpProxy(
                     builder.get()
                 }
 
-                val response = client.newCall(builder.build()).execute()
+                val call = client.newCall(builder.build())
+                activeCall = call
+                val response = call.execute()
                 var shouldRetryAfterRefresh = false
                 try {
                     if (
@@ -930,16 +938,28 @@ class AndroidSourceHttpProxy(
                 errorMessage = "Source request timed out",
             )
         } catch (_: InterruptedIOException) {
+            val isCancelled = activeCall?.isCanceled() == true || Thread.currentThread().isInterrupted
             return SourceProxyResponse(
                 ok = false,
                 status = 0,
                 statusText = "",
                 bodyText = "",
                 durationMs = System.currentTimeMillis() - startedAt,
-                errorCode = "timeout",
-                errorMessage = "Source request timed out",
+                errorCode = if (isCancelled) "cancelled" else "timeout",
+                errorMessage = if (isCancelled) "Source request cancelled" else "Source request timed out",
             )
         } catch (err: Exception) {
+            if (activeCall?.isCanceled() == true) {
+                return SourceProxyResponse(
+                    ok = false,
+                    status = 0,
+                    statusText = "",
+                    bodyText = "",
+                    durationMs = System.currentTimeMillis() - startedAt,
+                    errorCode = "cancelled",
+                    errorMessage = "Source request cancelled",
+                )
+            }
             val safeMsg = redactSecrets(err.message ?: err.javaClass.simpleName, savedCookie, policy.requiredCookieName)
             return SourceProxyResponse(
                 ok = false,
@@ -1276,6 +1296,9 @@ class AndroidSourceHttpProxy(
             .url(uri.toString())
             .header("User-Agent", SourceProxyRegistry.DEFAULT_USER_AGENT)
             .header("Accept", acceptHeader)
+        if (requestTag != null) {
+            reqBuilder.tag(requestTag)
+        }
         if (isHead) {
             reqBuilder.head()
         } else {
