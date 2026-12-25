@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { askForSong, askedSongKeyRef, dropPlaysInFlight, makeSongCurrent, playsDroppedSoFar, replaceShownSong, showSong, startPlay, startRestore, withdrawAsk } from '@/components/app/playback/currentSong';
+import { askForSong, askedSongKeyRef, dropPlaysInFlight, makeSongCurrent, playsDroppedSoFar, replaceShownSong, showSong, startPlay, startRestore, subscribeAskedSongChange, withdrawAsk } from '@/components/app/playback/currentSong';
 import { setCurrentSong, usePlaybackStore } from '@/stores/usePlaybackStore';
 import type { SongResult } from '@/types';
 
@@ -227,5 +227,20 @@ describe('the current song module', () => {
         const second = startRestore();
         dropPlaysInFlight();
         expect(second()).toBe(false);
+    });
+
+    it('notifies subscribeAskedSongChange listeners on askForSong and dropPlaysInFlight until unsubscribed', () => {
+        const events: Array<string | null> = [];
+        const unsubscribe = subscribeAskedSongChange(() => {
+            events.push(askedSongKeyRef.current);
+        });
+
+        askForSong(songA);
+        askForSong(songB);
+        dropPlaysInFlight();
+        unsubscribe();
+        askForSong(songA);
+
+        expect(events).toEqual([keyA, keyB, keyB]);
     });
 });

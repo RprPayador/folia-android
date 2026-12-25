@@ -63,8 +63,8 @@ const CommandPaletteAllCommandsRow = ({
                 </div>
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-medium">{getCommandTitle(command, t)}</span>
-                        <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] opacity-50">{groupLabel}</span>
+                        <span className="min-w-0 truncate text-sm font-medium">{getCommandTitle(command, t)}</span>
+                        <span className="min-w-0 max-w-full shrink-0 truncate rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] opacity-50">{groupLabel}</span>
                     </div>
                     <div className="mt-0.5 truncate text-xs opacity-50">{getCommandDescription(command, t)}</div>
                 </div>

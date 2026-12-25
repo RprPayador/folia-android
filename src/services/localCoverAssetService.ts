@@ -7,6 +7,7 @@ import {
   hasLocalCoverBinary,
   isValidLocalCoverAssetId,
   normalizeLocalCoverMimeType,
+  removeLocalCoverBinaries,
   removeLocalCoverBinary,
   writeLocalCoverBinary,
 } from './localCoverBinaryStore';
@@ -16,6 +17,7 @@ import {
 
 const MIGRATION_BATCH_SIZE = 20;
 const ASSET_WRITE_CONCURRENCY = 3;
+const ASSET_CLEANUP_QUERY_CHUNK_SIZE = 200;
 const pendingPayloads = new Map<string, Blob>();
 let migrationPromise: Promise<void> | null = null;
 let migrationAbortController: AbortController | null = null;
@@ -145,15 +147,33 @@ export const prepareLocalSongsCoverAssets = async (songs: LocalSong[]): Promise<
   });
 };
 
+// Batch-checks remaining song references in one read transaction before deleting unreferenced binaries and descriptors.
 export const deleteUnreferencedLocalCoverAssets = async (assetIds: Iterable<string>): Promise<void> => {
   const uniqueIds = Array.from(new Set(Array.from(assetIds).filter(isValidLocalCoverAssetId)));
-  for (const assetId of uniqueIds) {
-    const remaining = await appDatabase.local_music.where('localCoverAssetId').equals(assetId).count();
-    if (remaining > 0) continue;
-    await removeLocalCoverBinary(assetId).catch(error => {
-      console.warn(`[LocalCoverAsset] Failed to remove ${assetId} from binary storage`, error);
-    });
-    await appDatabase.local_cover_assets.delete(assetId);
+  if (uniqueIds.length === 0) return;
+
+  const referencedIds = new Set<string>();
+  await appDatabase.transaction('r', appDatabase.local_music, async () => {
+    for (let index = 0; index < uniqueIds.length; index += ASSET_CLEANUP_QUERY_CHUNK_SIZE) {
+      const chunk = uniqueIds.slice(index, index + ASSET_CLEANUP_QUERY_CHUNK_SIZE);
+      const matchedKeys = await appDatabase.local_music
+        .where('localCoverAssetId')
+        .anyOf(chunk)
+        .keys();
+      for (const key of matchedKeys) {
+        if (typeof key === 'string') referencedIds.add(key);
+      }
+    }
+  });
+
+  const unreferencedIds = uniqueIds.filter(assetId => !referencedIds.has(assetId));
+  if (unreferencedIds.length === 0) return;
+
+  await removeLocalCoverBinaries(unreferencedIds).catch((error: unknown) => {
+    console.warn('[LocalCoverAsset] Failed to remove unreferenced local covers from binary storage', error);
+  });
+  await appDatabase.local_cover_assets.bulkDelete(unreferencedIds);
+  for (const assetId of unreferencedIds) {
     pendingPayloads.delete(assetId);
   }
 };

@@ -22,7 +22,7 @@ const clampSize = (min: number, preferred: number, max: number, scale: number): 
 export const resolveSubtitleFontSizes = (lyricsFontScale = 1): SubtitleFontSizes => {
     const scale = Number.isFinite(lyricsFontScale) && lyricsFontScale > 0 ? lyricsFontScale : 1;
     return {
-        translationFontSize: clampSize(1.125, 2.6, 1.25, scale),
-        upcomingFontSize: clampSize(0.875, 2, 1, scale),
+        translationFontSize: clampSize(1.125, 2.6, 1.625, scale),
+        upcomingFontSize: clampSize(1, 2.2, 1.5, scale),
     };
 };

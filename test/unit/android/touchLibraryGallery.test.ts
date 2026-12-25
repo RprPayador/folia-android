@@ -199,8 +199,8 @@ describe('touch library theme layer', () => {
     it('compacts the phone header, accordion bars, mini-player, and bottom nav into a thin chrome', () => {
         expect(compactHeaderBlock).toContain('padding-top: 4px;');
         expect(compactHeaderBlock).toContain('padding-bottom: 4px;');
-        expect(compactTriggerBlock).toContain('min-height: 38px;');
-        expect(compactSubtabBlock).toContain('min-height: 34px;');
+        expect(compactTriggerBlock).toContain('min-height: 44px;');
+        expect(compactSubtabBlock).toContain('min-height: 44px;');
         expect(compactSubtabBlock).toContain('padding: 0 10px;');
         expect(compactSubtabBlock).toContain('font-size: 12px;');
 
@@ -216,9 +216,36 @@ describe('touch library theme layer', () => {
         expect(bottomNavIconBlock).toContain('width: 18px; height: 18px;');
 
         expect(miniPlayerBlock).toContain('padding: 4px 6px 4px 4px;');
+        expect(miniPlayerBlock).toContain('border: 1px solid var(--android-rule);');
+        expect(miniPlayerBlock).toContain('overflow: hidden;');
         expect(miniOpenBlock).toContain('min-height: 42px;');
+        expect(miniOpenBlock).toContain('.android-mini-open:active');
         expect(miniCoverBlock).toContain('width: 38px;');
         expect(miniCoverBlock).toContain('height: 38px;');
+        expect(miniCoverBlock).toContain('border-radius: 10px;');
+    });
+
+    it('enforces 44px feed actions, coverless card feedback, 2-line gallery titles, flush accordion rules, and split detail parity', () => {
+        const libraryCss = readSource('androidLibrary.css');
+        const homeSource = readSource('AndroidHomeSurface.tsx');
+
+        expect(css).toContain('.android-feed-action.is-icon { width: 44px; padding: 0; }');
+        expect(css).toContain('.android-music-bar .android-feed-action { width: 44px; min-height: 44px;');
+        expect(css).toContain('.android-gallery-card:active .android-gallery-cover .android-gallery-empty { transform: scale(0.97); }');
+        expect(css).toContain('.android-mini-progress-fill');
+        expect(css).toContain('data-android-viewport="phone-landscape"');
+
+        expect(libraryCss).toContain('padding-right: 0;');
+        expect(libraryCss).toContain('-webkit-line-clamp: 2;');
+        expect(libraryCss).not.toContain('margin-top: auto;');
+        expect(libraryCss).toContain('.android-touch-home .android-detail.is-split');
+        expect(libraryCss).toContain('border-left: 1px solid var(--android-rule);');
+        expect(libraryCss).toContain('.android-touch-home .android-detail .android-chrome-button.is-primary');
+
+        expect(homeSource).toContain('calc(var(--folia-safe-bottom) + 62px)');
+        expect(homeSource).toContain('mobileSubTabsStripRef');
+        expect(homeSource).toContain('data-testid="android-mini-progress"');
+        expect(homeSource).toContain('playbackCurrentTime.on(\'change\'');
     });
 
     it('renders one unified accordion scroll flow instead of pinned top and bottom docks', () => {

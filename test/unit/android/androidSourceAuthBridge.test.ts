@@ -203,9 +203,9 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
             );
         });
 
-        const primaryBtn = container.querySelector('[data-testid="android-dialog-weblogin-btn-soundcloud"]') as HTMLButtonElement | null;
-        const fallbackBox = container.querySelector('[data-testid="android-dialog-embedded-webview-fallback"]');
-        const fallbackBtn = container.querySelector('[data-testid="android-dialog-embedded-webview-btn-soundcloud"]') as HTMLButtonElement | null;
+        const primaryBtn = document.body.querySelector('[data-testid="android-dialog-weblogin-btn-soundcloud"]') as HTMLButtonElement | null;
+        const fallbackBox = document.body.querySelector('[data-testid="android-dialog-embedded-webview-fallback"]');
+        const fallbackBtn = document.body.querySelector('[data-testid="android-dialog-embedded-webview-btn-soundcloud"]') as HTMLButtonElement | null;
 
         expect(primaryBtn).not.toBeNull();
         expect(fallbackBox).not.toBeNull();
@@ -220,12 +220,63 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         expect(onClose).not.toHaveBeenCalled();
 
         // Actionable no-browser recovery panel with Copy Authorization Link button must appear.
-        const recoveryPanel = container.querySelector('[data-testid="android-dialog-no-browser-recovery"]');
-        const copyBtn = container.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]');
+        const recoveryPanel = document.body.querySelector('[data-testid="android-dialog-no-browser-recovery"]');
+        const copyBtn = document.body.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]');
         expect(recoveryPanel).not.toBeNull();
         expect(copyBtn).not.toBeNull();
 
         // Clicking explicit WebView fallback passes preferEmbeddedWebView: true.
+        await act(async () => {
+            fallbackBtn?.click();
+            await Promise.resolve();
+        });
+        expect(onTriggerWebLogin).toHaveBeenNthCalledWith(2, 'soundcloud', { preferEmbeddedWebView: true });
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('surfaces an explicit OAuth Client ID not configured notice instead of silently falling back to embedded WebView', async () => {
+        const onClose = vi.fn();
+        const onTriggerWebLogin = vi.fn()
+            .mockResolvedValueOnce({
+                sourceId: 'soundcloud',
+                status: 'failed' as const,
+                hasCookie: false,
+                updatedAt: null,
+                errorCode: 'not_configured',
+                browserPackage: null,
+            })
+            .mockResolvedValueOnce(undefined);
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: fakeAccount,
+                    isDaylight: false,
+                    onClose,
+                    onTriggerWebLogin,
+                }),
+            );
+        });
+
+        const primaryBtn = document.body.querySelector('[data-testid="android-dialog-weblogin-btn-soundcloud"]') as HTMLButtonElement | null;
+        await act(async () => {
+            primaryBtn?.click();
+            await Promise.resolve();
+        });
+
+        expect(onTriggerWebLogin).toHaveBeenNthCalledWith(1, 'soundcloud');
+        expect(onClose).not.toHaveBeenCalled();
+
+        const notConfiguredBanner = document.body.querySelector('[data-testid="android-dialog-oauth-not-configured"]');
+        expect(notConfiguredBanner).not.toBeNull();
+        expect(notConfiguredBanner?.textContent).toContain('FOLIA_SOUNDCLOUD_OAUTH_CLIENT_ID');
+        expect(document.body.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]')).toBeNull();
+        expect(document.body.querySelector('[data-testid="android-dialog-no-browser-recovery"]')).toBeNull();
+
+        // Explicit WebView fallback remains directly accessible when user chooses it.
+        const fallbackBtn = document.body.querySelector('[data-testid="android-dialog-embedded-webview-btn-soundcloud"]') as HTMLButtonElement | null;
         await act(async () => {
             fallbackBtn?.click();
             await Promise.resolve();
@@ -248,8 +299,8 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
             );
         });
 
-        expect(container.querySelector('[data-testid="android-dialog-weblogin-btn-bandcamp"]')).not.toBeNull();
-        expect(container.querySelector('[data-testid="android-dialog-embedded-webview-fallback"]')).toBeNull();
+        expect(document.body.querySelector('[data-testid="android-dialog-weblogin-btn-bandcamp"]')).not.toBeNull();
+        expect(document.body.querySelector('[data-testid="android-dialog-embedded-webview-fallback"]')).toBeNull();
     });
 
     const setInputValue = (input: HTMLInputElement, value: string) => {
@@ -283,7 +334,7 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         });
 
         // 1. Cookie visibility toggle button: accurate aria-label, aria-pressed, and aria-hidden icon.
-        const cookieInput = container.querySelector('input[type="password"]') as HTMLInputElement | null;
+        const cookieInput = document.body.querySelector('input[type="password"]') as HTMLInputElement | null;
         const toggleBtn = cookieInput?.parentElement?.querySelector('button[type="button"]') as HTMLButtonElement | null;
         expect(cookieInput).not.toBeNull();
         expect(toggleBtn).not.toBeNull();
@@ -301,16 +352,16 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         expect(toggleBtn?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
 
         // 2. Live regions for no-browser recovery alert, recovery copy feedback, and clipboard feedback.
-        const recoveryPanel = container.querySelector('[data-testid="android-dialog-no-browser-recovery"]');
+        const recoveryPanel = document.body.querySelector('[data-testid="android-dialog-no-browser-recovery"]');
         expect(recoveryPanel?.getAttribute('role')).toBe('alert');
 
-        const recoveryFeedback = container.querySelector('[data-testid="android-dialog-copy-recovery-feedback"]');
+        const recoveryFeedback = document.body.querySelector('[data-testid="android-dialog-copy-recovery-feedback"]');
         expect(recoveryFeedback?.getAttribute('role')).toBe('status');
         expect(recoveryFeedback?.getAttribute('aria-live')).toBe('polite');
         expect(recoveryFeedback?.getAttribute('aria-atomic')).toBe('true');
         expect(recoveryFeedback?.className).toContain('sr-only');
 
-        const copyRecoveryBtn = container.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]') as HTMLButtonElement | null;
+        const copyRecoveryBtn = document.body.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]') as HTMLButtonElement | null;
         await act(async () => {
             copyRecoveryBtn?.click();
             await Promise.resolve();
@@ -318,13 +369,13 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         expect(recoveryFeedback?.textContent).toBe(i18n.t('android.cookieDialog.noBrowserCopied'));
         expect(recoveryFeedback?.className).not.toContain('sr-only');
 
-        const clipboardFeedback = container.querySelector('[data-testid="android-dialog-clipboard-feedback"]');
+        const clipboardFeedback = document.body.querySelector('[data-testid="android-dialog-clipboard-feedback"]');
         expect(clipboardFeedback?.getAttribute('role')).toBe('status');
         expect(clipboardFeedback?.getAttribute('aria-live')).toBe('polite');
         expect(clipboardFeedback?.getAttribute('aria-atomic')).toBe('true');
         expect(clipboardFeedback?.className).toContain('sr-only');
 
-        const clipboardBtn = container.querySelector('[data-testid="android-dialog-clipboard-btn"]') as HTMLButtonElement | null;
+        const clipboardBtn = document.body.querySelector('[data-testid="android-dialog-clipboard-btn"]') as HTMLButtonElement | null;
         await act(async () => {
             clipboardBtn?.click();
             await Promise.resolve();
@@ -333,8 +384,8 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         expect(clipboardFeedback?.className).not.toContain('sr-only');
 
         // 3. Verify link input: aria-invalid / aria-describedby / role="alert" lifecycle.
-        const verifyInput = container.querySelector('[data-testid="android-dialog-verify-link-input"]') as HTMLInputElement | null;
-        const openVerifyBtn = container.querySelector('[data-testid="android-dialog-open-verify-link-soundcloud"]') as HTMLButtonElement | null;
+        const verifyInput = document.body.querySelector('[data-testid="android-dialog-verify-link-input"]') as HTMLInputElement | null;
+        const openVerifyBtn = document.body.querySelector('[data-testid="android-dialog-open-verify-link-soundcloud"]') as HTMLButtonElement | null;
         expect(verifyInput?.getAttribute('aria-invalid')).toBeNull();
         expect(verifyInput?.getAttribute('aria-describedby')).toBeNull();
 
@@ -407,14 +458,14 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         });
 
         // Trigger recovery copy feedback, verify link error, and cookie error in daylight mode.
-        const copyRecoveryBtn = container.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]') as HTMLButtonElement | null;
+        const copyRecoveryBtn = document.body.querySelector('[data-testid="android-dialog-copy-recovery-url-btn"]') as HTMLButtonElement | null;
         await act(async () => {
             copyRecoveryBtn?.click();
             await Promise.resolve();
         });
 
-        const verifyInput = container.querySelector('[data-testid="android-dialog-verify-link-input"]') as HTMLInputElement | null;
-        const openVerifyBtn = container.querySelector('[data-testid="android-dialog-open-verify-link-soundcloud"]') as HTMLButtonElement | null;
+        const verifyInput = document.body.querySelector('[data-testid="android-dialog-verify-link-input"]') as HTMLInputElement | null;
+        const openVerifyBtn = document.body.querySelector('[data-testid="android-dialog-open-verify-link-soundcloud"]') as HTMLButtonElement | null;
         await act(async () => {
             setInputValue(verifyInput!, 'invalid-url');
         });
@@ -422,7 +473,7 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
             openVerifyBtn?.click();
         });
 
-        const cookieInput = container.querySelector('input[type="password"]') as HTMLInputElement | null;
+        const cookieInput = document.body.querySelector('input[type="password"]') as HTMLInputElement | null;
         await act(async () => {
             setInputValue(cookieInput!, 'bad_cookie');
         });
@@ -431,9 +482,9 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
             await Promise.resolve();
         });
 
-        const recoveryPanel = container.querySelector('[data-testid="android-dialog-no-browser-recovery"]') as HTMLElement | null;
-        const recoveryFeedback = container.querySelector('[data-testid="android-dialog-copy-recovery-feedback"]') as HTMLElement | null;
-        const fallbackBox = container.querySelector('[data-testid="android-dialog-embedded-webview-fallback"]') as HTMLElement | null;
+        const recoveryPanel = document.body.querySelector('[data-testid="android-dialog-no-browser-recovery"]') as HTMLElement | null;
+        const recoveryFeedback = document.body.querySelector('[data-testid="android-dialog-copy-recovery-feedback"]') as HTMLElement | null;
+        const fallbackBox = document.body.querySelector('[data-testid="android-dialog-embedded-webview-fallback"]') as HTMLElement | null;
         const verifyErrorId = verifyInput?.getAttribute('aria-describedby');
         const verifyErrorEl = verifyErrorId ? document.getElementById(verifyErrorId) : null;
         const cookieErrorId = cookieInput?.getAttribute('aria-describedby');
@@ -450,7 +501,8 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         expect(cookieErrorEl?.className).toContain('bg-amber-50');
         expect(cookieErrorEl?.className).toContain('text-amber-900');
 
-        const dialogHtml = container.innerHTML;
-        expect(dialogHtml).not.toMatch(/text-amber-(100|200|300|400)/);
+        const dialogRoot = document.body.querySelector('[data-testid="android-cookie-login-dialog"]');
+        expect(dialogRoot).not.toBeNull();
+        expect(dialogRoot?.innerHTML ?? '').not.toMatch(/text-amber-(100|200|300|400)/);
     });
 });
