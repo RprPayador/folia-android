@@ -41,6 +41,7 @@ data class AiProxyResponse(
 class AndroidAiHttpProxy(
     private val secretStore: AndroidKeystoreSecretStore,
     private val baseClient: OkHttpClient = defaultClient(),
+    private val requestTag: Any? = null,
 ) {
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -121,6 +122,9 @@ class AndroidAiHttpProxy(
             .build()
 
         val builder = Request.Builder().url(req.url.trim())
+        if (requestTag != null) {
+            builder.tag(requestTag)
+        }
         for ((name, value) in req.headers) {
             val lower = name.trim().lowercase()
             // Prevent caller headers from overriding injected auth credentials.
@@ -152,8 +156,9 @@ class AndroidAiHttpProxy(
             builder.get()
         }
 
+        val call = client.newCall(builder.build())
         return try {
-            client.newCall(builder.build()).execute().use { response ->
+            call.execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 val bounded = if (rawBody.length > MAX_BODY_CHARS) rawBody.substring(0, MAX_BODY_CHARS) else rawBody
                 AiProxyResponse(
@@ -175,16 +180,28 @@ class AndroidAiHttpProxy(
                 errorMessage = "AI request timed out",
             )
         } catch (err: InterruptedIOException) {
+            val isCancelled = call.isCanceled() || Thread.currentThread().isInterrupted
             AiProxyResponse(
                 ok = false,
                 status = 0,
                 statusText = "",
                 bodyText = "",
                 durationMs = System.currentTimeMillis() - startedAt,
-                errorCode = "timeout",
-                errorMessage = "AI request timed out",
+                errorCode = if (isCancelled) "cancelled" else "timeout",
+                errorMessage = if (isCancelled) "AI request cancelled" else "AI request timed out",
             )
         } catch (err: Exception) {
+            if (call.isCanceled()) {
+                return AiProxyResponse(
+                    ok = false,
+                    status = 0,
+                    statusText = "",
+                    bodyText = "",
+                    durationMs = System.currentTimeMillis() - startedAt,
+                    errorCode = "cancelled",
+                    errorMessage = "AI request cancelled",
+                )
+            }
             val msg = redactSecret(err.message ?: err.javaClass.simpleName, resolvedSecret)
             AiProxyResponse(
                 ok = false,

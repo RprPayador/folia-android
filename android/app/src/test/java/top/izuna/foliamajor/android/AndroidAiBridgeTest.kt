@@ -18,8 +18,15 @@ import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
+import top.izuna.foliamajor.android.ai.SecretCipher
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.KeyGenerator
 
 class AndroidAiBridgeTest {
@@ -438,5 +445,140 @@ class AndroidAiBridgeTest {
         val xml = configFile.readText(StandardCharsets.UTF_8)
         assertTrue(xml.contains("""cleartextTrafficPermitted="true""""))
         assertTrue(xml.contains("""<certificates src="system" />"""))
+    }
+
+    @Test
+    fun secretStoreGetStatusUsesZeroDecryptCallsAndSelfHealsCorruptedCiphertext() {
+        val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
+        val delegate = InMemoryAesGcmCipher(keyGen.generateKey())
+        val encryptCalls = AtomicInteger(0)
+        val decryptCalls = AtomicInteger(0)
+        val countingCipher = object : SecretCipher {
+            override fun encrypt(plaintext: String): String {
+                encryptCalls.incrementAndGet()
+                return delegate.encrypt(plaintext)
+            }
+            override fun decrypt(payload: String): String? {
+                decryptCalls.incrementAndGet()
+                return delegate.decrypt(payload)
+            }
+        }
+        val storage = MapStorage()
+        val store = AndroidKeystoreSecretStore(storage, countingCipher)
+
+        // Empty store -> 0 decrypt calls.
+        assertFalse(store.getStatus().openaiConfigured)
+        assertFalse(store.getStatus().geminiConfigured)
+        assertEquals(0, decryptCalls.get())
+
+        // saveApiKey -> 1 encrypt, 0 decrypt.
+        val saved = store.saveApiKey(
+            AndroidKeystoreSecretStore.KEY_OPENAI,
+            "sk-zero-decrypt-test-12345",
+            "https://api.openai.com/v1",
+        )
+        assertTrue(saved.openaiConfigured)
+        assertEquals(1, encryptCalls.get())
+        assertEquals(0, decryptCalls.get())
+
+        // Repeated getStatus() -> still 0 decrypt calls.
+        assertTrue(store.getStatus().openaiConfigured)
+        assertEquals(0, decryptCalls.get())
+
+        // readApiKey() decrypts once and returns plaintext.
+        assertEquals("sk-zero-decrypt-test-12345", store.readApiKey(AndroidKeystoreSecretStore.KEY_OPENAI))
+        assertEquals(1, decryptCalls.get())
+
+        // Corrupt stored ciphertext with valid-length Base64 (> 12 bytes) that fails AES-GCM auth tag.
+        val corruptedPayload = Base64.getEncoder().encodeToString(ByteArray(32) { 0x42 })
+        val secretKey = storage.backing.keys.first { it.contains("openai", ignoreCase = true) && !it.contains("endpoint", ignoreCase = true) }
+        storage.putString(secretKey, corruptedPayload)
+
+        // getStatus() remains zero-decrypt (metadata-only).
+        assertTrue(store.getStatus().openaiConfigured)
+        assertEquals(1, decryptCalls.get())
+
+        // readApiKey() catches decryption failure, returns null, and self-heals by removing the corrupted secret & endpoint.
+        assertNull(store.readApiKey(AndroidKeystoreSecretStore.KEY_OPENAI))
+        assertEquals(2, decryptCalls.get())
+        assertFalse(store.getStatus().openaiConfigured)
+        assertNull(store.getStatus().openaiEndpoint)
+        assertNull(storage.getString(secretKey))
+
+        // Too-short Base64 (<= 12 bytes) or invalid Base64 is rejected by getStatus() with 0 decrypt calls.
+        storage.putString(secretKey, Base64.getEncoder().encodeToString(ByteArray(12)))
+        assertFalse(store.getStatus().openaiConfigured)
+        storage.putString(secretKey, "!!!not-valid-base64!!!")
+        assertFalse(store.getStatus().openaiConfigured)
+        assertEquals(2, decryptCalls.get())
+    }
+
+    @Test
+    fun httpProxyCancelByTagReturnsCancelledInsteadOfTimeout() {
+        val (store, _) = createSecretStore()
+        store.saveApiKey(
+            AndroidKeystoreSecretStore.KEY_OPENAI,
+            "sk-cancel-test-12345",
+            "https://api.openai.com/v1",
+        )
+        val scopeTag = Any()
+        val dispatcher = okhttp3.Dispatcher()
+        val inFlight = CountDownLatch(1)
+
+        val client = OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .addInterceptor(Interceptor { chain ->
+                inFlight.countDown()
+                val call = chain.call()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!call.isCanceled() && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+                if (call.isCanceled()) {
+                    throw java.io.IOException("Canceled")
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"ok":true}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val proxy = AndroidAiHttpProxy(store, client, requestTag = scopeTag)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val resultRef = AtomicReference<top.izuna.foliamajor.android.ai.AiProxyResponse?>()
+            val done = CountDownLatch(1)
+            executor.execute {
+                try {
+                    resultRef.set(
+                        proxy.execute(
+                            AiProxyRequest(
+                                method = "POST",
+                                url = "https://api.openai.com/v1/chat/completions",
+                                body = "{}",
+                                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                                authScheme = "bearer",
+                                endpointUrl = "https://api.openai.com/v1",
+                            ),
+                        ),
+                    )
+                } finally {
+                    done.countDown()
+                }
+            }
+            assertTrue(inFlight.await(5, TimeUnit.SECONDS))
+            FoliaHttpClients.cancelByTag(client, scopeTag)
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            val res = resultRef.get()!!
+            assertFalse(res.ok)
+            assertEquals("cancelled", res.errorCode)
+        } finally {
+            executor.shutdownNow()
+            dispatcher.executorService.shutdownNow()
+        }
     }
 }
