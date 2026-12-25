@@ -1,6 +1,7 @@
 import React, { useId } from 'react';
 import { motion } from 'framer-motion';
 import { useReducedMotionFor } from '../../../../hooks/useReducedMotionFor';
+import { useRovingTablist } from '../../../../hooks/useRovingTablist';
 import { pillChromeClassesFor as gridChromeClassesFor } from '../../../../components/shared/pillChrome';
 
 // src/library/suites/grid/home/GridViewTabs.tsx
@@ -36,16 +37,29 @@ type GridViewTabsProps = {
     ponderId?: string;
     /** Names the group of options for a screen reader. */
     label?: string;
+    /** Optional shared id prefix so parent surfaces can pair tabs with a role="tabpanel". */
+    idPrefix?: string;
 };
 
 const SPRING = { type: 'spring', stiffness: 460, damping: 36, mass: 0.9 } as const;
 
-export const GridViewTabs: React.FC<GridViewTabsProps> = ({ tabs, isDaylight, onOpenMap, mapLabel, mapIcon, ponderId, label: groupLabel }) => {
+export const GridViewTabs: React.FC<GridViewTabsProps> = ({ tabs, isDaylight, onOpenMap, mapLabel, mapIcon, ponderId, label: groupLabel, idPrefix }) => {
     // Scoped per instance so two grids never share one sliding highlight.
     const highlightId = useId();
     const calm = useReducedMotionFor('uiMicroMotion');
     const transition = calm ? { duration: 0 } : SPRING;
     const chrome = gridChromeClassesFor(isDaylight);
+    const activeTabId = tabs.find(tab => tab.active)?.id ?? null;
+    const { tablistProps, getTabProps } = useRovingTablist({
+        tabs: tabs.map(tab => ({ id: tab.id, disabled: tab.disabled })),
+        activeId: activeTabId,
+        onSelect: id => {
+            const target = tabs.find(tab => tab.id === id);
+            if (target && !target.active) target.onClick();
+        },
+        orientation: 'horizontal',
+        idPrefix,
+    });
 
     return (
         <div className={`pointer-events-auto flex h-7 items-center rounded-full p-0.5 backdrop-blur-md ${chrome.pill}`}>
@@ -64,18 +78,18 @@ export const GridViewTabs: React.FC<GridViewTabsProps> = ({ tabs, isDaylight, on
             )}
             {onOpenMap && tabs.length > 0 && <span aria-hidden="true" className={`mx-1 h-3.5 w-px ${chrome.divider}`} />}
             {tabs.length > 0 && (
-                <div role="tablist" aria-label={groupLabel} data-ponder={ponderId} className="flex items-center">
+                <div {...tablistProps} aria-label={groupLabel} data-ponder={ponderId} className="flex items-center">
                     {tabs.map(tab => {
                         const label = typeof tab.label === 'string' ? tab.label : undefined;
                         const showLabel = tab.active || !tab.icon;
+                        const tabProps = getTabProps(tab.id);
                         return (
                             <motion.button
                                 key={tab.id}
                                 layout
                                 transition={transition}
                                 type="button"
-                                role="tab"
-                                aria-selected={Boolean(tab.active)}
+                                {...tabProps}
                                 aria-label={label}
                                 // The icon-only options need their name somewhere a pointer can reach.
                                 title={tab.title ?? (showLabel ? undefined : label)}

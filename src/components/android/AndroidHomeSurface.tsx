@@ -34,6 +34,7 @@ import { selectDisplayDuration, usePlaybackStore } from '../../stores/usePlaybac
 import { currentTime as playbackCurrentTime } from '../../stores/motionSignals';
 import { useLibraryPlayerOcclusionStore } from '../../stores/useLibraryPlayerOcclusionStore';
 import { openSettings } from '../../stores/useSettingsModalStore';
+import { useRovingTablist } from '../../hooks/useRovingTablist';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { useSearchNavigationStore } from '../../stores/useSearchNavigationStore';
 import { openLoginWindow } from '../login/loginWindowStore';
@@ -517,13 +518,21 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             ? streamingFeeds.albumSections
             : streamingFeeds.recommendedSections;
 
+    const streamingSubTablist = useRovingTablist({
+        tabs: streamingSubTabs.map(tab => ({ id: tab.id })),
+        activeId: effectiveSubTab,
+        onSelect: setActiveTab,
+        orientation: 'horizontal',
+    });
+
     const renderSubTabs = (compact: boolean, ref?: React.Ref<HTMLDivElement>) => {
         if (activeSection !== 'streaming' || selectedSourceIds.length === 0) return null;
         return (
             <div
                 ref={ref}
                 data-testid="android-streaming-subtabs"
-                role="tablist"
+                {...streamingSubTablist.tablistProps}
+                aria-label={t('a11y.streamingViews')}
                 className={`android-subtabs${compact ? ' is-compact' : ''}`}
             >
                 {streamingSubTabs.map(tab => {
@@ -532,8 +541,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         <button
                             key={tab.id}
                             type="button"
-                            role="tab"
-                            aria-selected={active}
+                            {...streamingSubTablist.getTabProps(tab.id)}
                             title={tab.label}
                             data-testid={`android-tab-${tab.id}`}
                             onClick={() => setActiveTab(tab.id)}
@@ -699,20 +707,28 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     <span
                                         data-testid={`android-submenu-status-${provider.providerId}`}
                                         data-signed-in={signedIn ? 'true' : 'false'}
+                                        aria-hidden="true"
                                         className={`android-source-status ${signedIn ? 'is-signed-in' : 'is-signed-out'}`}
                                         title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
                                     />
+                                    {signedIn && <span className="sr-only">{t('android.sources.statusSignedIn')}</span>}
                                     <span className="min-w-0 truncate text-xs">
                                         {signedIn ? provider.user!.nickname : t('android.sources.statusSignedOut')}
                                     </span>
                                 </span>
                             ) : (
-                                <span
-                                    data-testid={`android-submenu-status-${provider.providerId}`}
-                                    data-signed-in={signedIn ? 'true' : 'false'}
-                                    className={`android-source-status ${signedIn ? 'is-signed-in' : 'is-signed-out'}`}
-                                    title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
-                                />
+                                <>
+                                    <span
+                                        data-testid={`android-submenu-status-${provider.providerId}`}
+                                        data-signed-in={signedIn ? 'true' : 'false'}
+                                        aria-hidden="true"
+                                        className={`android-source-status ${signedIn ? 'is-signed-in' : 'is-signed-out'}`}
+                                        title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
+                                    />
+                                    <span className="sr-only">
+                                        {signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
+                                    </span>
+                                </>
                             )}
                         </button>
 
@@ -1143,33 +1159,38 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             onRescanFolders={() => { void homeResources.actions.refreshFolders(); }}
                         />
                     ) : (
-                        <AndroidStreamingSectionList
-                            sections={activeStreamingSections}
-                            columns={columns}
-                            layoutMode={streamingMultiSourceLayout}
-                            expandedCarouselSectionId={expandedCarouselSectionId}
-                            onExpandedCarouselSectionChange={setExpandedCarouselSectionId}
-                            hasMiniPlayer={Boolean(currentTrack)}
-                            useLeftRail={useLeftRail}
-                            showSourceBadges
-                            selectedCollection={selectedCollection}
-                            currentTrack={currentTrack}
-                            onPlaySong={onPlaySong}
-                            onSelectCollection={handleSelectCollection}
-                            onTriggerWebLogin={id => { void handleTriggerWebLogin(id); }}
-                            onTriggerQrLogin={handleTriggerQrLogin}
-                            onTriggerCookieLogin={handleTriggerCookieLogin}
-                            onRefresh={handleRefresh}
-                            onRefreshProvider={providerId => {
-                                void streamingFeeds.refreshProvider(providerId);
-                            }}
-                            onLoadMoreExplore={(providerId, sectionId, cursor) => {
-                                void streamingFeeds.loadMoreExploreSection(providerId, sectionId, cursor);
-                            }}
-                            onLoadMoreAlbums={providerId => {
-                                void streamingFeeds.loadMoreProviderAlbums(providerId);
-                            }}
-                        />
+                        <div
+                            className="flex min-h-0 flex-1 flex-col"
+                            {...(selectedSourceIds.length > 0 ? streamingSubTablist.getPanelProps(effectiveSubTab) : {})}
+                        >
+                            <AndroidStreamingSectionList
+                                sections={activeStreamingSections}
+                                columns={columns}
+                                layoutMode={streamingMultiSourceLayout}
+                                expandedCarouselSectionId={expandedCarouselSectionId}
+                                onExpandedCarouselSectionChange={setExpandedCarouselSectionId}
+                                hasMiniPlayer={Boolean(currentTrack)}
+                                useLeftRail={useLeftRail}
+                                showSourceBadges
+                                selectedCollection={selectedCollection}
+                                currentTrack={currentTrack}
+                                onPlaySong={onPlaySong}
+                                onSelectCollection={handleSelectCollection}
+                                onTriggerWebLogin={id => { void handleTriggerWebLogin(id); }}
+                                onTriggerQrLogin={handleTriggerQrLogin}
+                                onTriggerCookieLogin={handleTriggerCookieLogin}
+                                onRefresh={handleRefresh}
+                                onRefreshProvider={providerId => {
+                                    void streamingFeeds.refreshProvider(providerId);
+                                }}
+                                onLoadMoreExplore={(providerId, sectionId, cursor) => {
+                                    void streamingFeeds.loadMoreExploreSection(providerId, sectionId, cursor);
+                                }}
+                                onLoadMoreAlbums={providerId => {
+                                    void streamingFeeds.loadMoreProviderAlbums(providerId);
+                                }}
+                            />
+                        </div>
                     )}
                 </main>
 

@@ -129,6 +129,7 @@ const PlayerControlSlotButton: React.FC<PlayerControlSlotButtonProps> = ({
             onPointerLeave={cancelLongPress}
             disabled={controlsDisabled}
             aria-disabled={disabled}
+            aria-pressed={slot.isToggle ? slot.active : undefined}
             // 长按要换按钮，不能让 iOS 弹出系统的文本选择和长按菜单。
             className={`relative select-none rounded-full p-2 transition-colors [-webkit-touch-callout:none] ${stateClass} ${className}`}
             style={{

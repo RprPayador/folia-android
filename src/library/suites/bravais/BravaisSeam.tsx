@@ -51,6 +51,8 @@ type BravaisSeamProps = {
     panel?: BravaisPanelActions;
     /** 首页窄缝的直达入口（特殊集合）。 */
     openShortcut?: (shortcut: BravaisHomeShortcut) => void;
+    homeTabsIdPrefix?: string;
+    homeSectionsIdPrefix?: string;
 };
 
 const BravaisSeam: React.FC<BravaisSeamProps> = ({
@@ -72,6 +74,8 @@ const BravaisSeam: React.FC<BravaisSeamProps> = ({
     openList,
     panel,
     openShortcut,
+    homeTabsIdPrefix,
+    homeSectionsIdPrefix,
 }) => {
     const { t } = useTranslation();
     const width = contentWidth;
@@ -104,7 +108,15 @@ const BravaisSeam: React.FC<BravaisSeamProps> = ({
                             data-bravais-seam-leaving={hideLeaving || undefined}
                         >
                             <BravaisSeamNavigation.Provider value={navigation}>
-                                <BravaisSeamContent variant={variant} row={row} layer={layer} depth={navigation.depth} actions={{ setLevel, openList, panel, openShortcut, currentLayerKey }} />
+                                <BravaisSeamContent
+                                    variant={variant}
+                                    row={row}
+                                    layer={layer}
+                                    depth={navigation.depth}
+                                    actions={{ setLevel, openList, panel, openShortcut, currentLayerKey }}
+                                    homeTabsIdPrefix={homeTabsIdPrefix}
+                                    homeSectionsIdPrefix={homeSectionsIdPrefix}
+                                />
                             </BravaisSeamNavigation.Provider>
                         </motion.div>
                     </div>

@@ -7959,9 +7959,17 @@ export default {
   "a11y": {
     "skipToContent": "跳至主要内容",
     "playerPanel": "播放面板",
+    "playerPanelTabs": "播放面板标签页",
     "playbackControls": "播放控制",
     "playerViewHeading": "正在播放",
     "latticeViewHeading": "队列墙",
-    "homeViewHeading": "音乐资料库"
+    "homeViewHeading": "音乐资料库",
+    "streamingViews": "流媒体视图",
+    "remoteSheetTabs": "遥控窗口标签页",
+    "librarySections": "资料库分类",
+    "mute": "静音",
+    "unmute": "取消静音",
+    "tabNeedsAttention": "存在待处理提醒",
+    "playingSongInCurrentView": "当前播放曲目位于此视图"
   }
 } as const;

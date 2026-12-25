@@ -48,6 +48,10 @@ type PanelShellProps = {
     handle: React.ReactNode;
     /** The open tab's body. It may use --pn-tab-room, the height it can take before it scrolls here. */
     children: React.ReactNode;
+    /** Optional tabpanel DOM id paired with TabDock's aria-controls. */
+    panelId?: string;
+    /** Optional active tab DOM id for aria-labelledby on the tabpanel. */
+    panelLabelledBy?: string;
 };
 
 type PanelSurfaceProps = Omit<PanelShellProps, 'isOpen' | 'handle'> & {
@@ -59,7 +63,7 @@ type PanelSurfaceProps = Omit<PanelShellProps, 'isOpen' | 'handle'> & {
     onLayoutUpdate: () => void;
 };
 
-const PanelSurface: React.FC<PanelSurfaceProps> = ({ hasHandle, isCover, tabKey, theme, isDaylight, header, dock, children, isDocked, layoutRef, onLayoutUpdate }) => {
+const PanelSurface: React.FC<PanelSurfaceProps> = ({ hasHandle, isCover, tabKey, theme, isDaylight, header, dock, children, panelId, panelLabelledBy, isDocked, layoutRef, onLayoutUpdate }) => {
     const { t } = useTranslation();
     const reduced = useKitReducedMotion();
     const bottomBarBottomPx = usePlayerBottomBarBottomPx();
@@ -141,7 +145,14 @@ const PanelSurface: React.FC<PanelSurfaceProps> = ({ hasHandle, isCover, tabKey,
                     className="st-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
                     style={{ paddingTop: BODY_TOP_PX.under, paddingLeft: PADDING_PX }}
                 >
-                    <div ref={contentRef} key={tabKey} className="st-page-in">
+                    <div
+                        ref={contentRef}
+                        key={tabKey}
+                        id={panelId}
+                        role={panelId || panelLabelledBy ? 'tabpanel' : undefined}
+                        aria-labelledby={panelLabelledBy}
+                        className="st-page-in"
+                    >
                         {children}
                     </div>
                 </div>

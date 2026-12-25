@@ -7961,9 +7961,17 @@ export default {
   "a11y": {
     "skipToContent": "Chuyển đến nội dung chính",
     "playerPanel": "Bảng điều khiển phát nhạc",
+    "playerPanelTabs": "Thẻ bảng điều khiển phát nhạc",
     "playbackControls": "Điều khiển phát nhạc",
     "playerViewHeading": "Đang phát",
     "latticeViewHeading": "Tường hàng đợi",
-    "homeViewHeading": "Thư viện nhạc"
+    "homeViewHeading": "Thư viện nhạc",
+    "streamingViews": "Chế độ xem trực tuyến",
+    "remoteSheetTabs": "Thẻ điều khiển từ xa",
+    "librarySections": "Mục thư viện",
+    "mute": "Tắt tiếng",
+    "unmute": "Bật tiếng",
+    "tabNeedsAttention": "Cần chú ý",
+    "playingSongInCurrentView": "Bài hát đang phát ở chế độ xem này"
   }
 } as const;

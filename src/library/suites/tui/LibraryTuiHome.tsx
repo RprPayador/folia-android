@@ -12,6 +12,7 @@ import { useLibraryHomeDirectory } from '../../core/home/useLibraryHomeDirectory
 import { useLibraryHomeTabsRegistration } from '../../core/home/useLibraryHomeSurfaceRegistration';
 import { useNavidromeHomeSectionStore } from '../../core/home/navidrome/useNavidromeHomeSectionStore';
 import { useThemeSettingsStore } from '../../../stores/useThemeSettingsStore';
+import { useRovingTablist } from '../../../hooks/useRovingTablist';
 import { PRIMARY_MODIFIER_LABEL } from '../../../utils/platform';
 import { LibraryTuiLocalList, LibraryTuiNavidromeList, LibraryTuiOnlineList } from './LibraryTuiHomeLists';
 import type { LibraryTuiPromptRequest } from './LibraryTuiPrompt';
@@ -173,6 +174,22 @@ const LibraryTuiHome: React.FC<LibraryHomeSurfaceProps> = (props) => {
     const showBatchHints = activeSource === 'local';
     // 开发版的 suite 切换浮层在首页上贴着左下角：给它留出底部的一行，别盖住按键提示。
     const devSwitchGutter = import.meta.env.DEV ? 'pb-8' : '';
+    const activeSectionKey = sections.find(section => section.active)?.key ?? null;
+    const sourceTablist = useRovingTablist({
+        tabs: groups.map(group => ({ id: group.source, disabled: Boolean(group.disabledReason) })),
+        activeId: activeSource,
+        onSelect: (sourceId) => {
+            const group = groups.find(item => item.source === sourceId);
+            if (group) selectSource(group);
+        },
+        orientation: 'horizontal',
+    });
+    const sectionTablist = useRovingTablist({
+        tabs: sections.map(section => ({ id: section.key, disabled: Boolean(section.disabledReason) })),
+        activeId: activeSectionKey,
+        onSelect: selectSection,
+        orientation: 'horizontal',
+    });
     // 顶上让出桌面版自绘标题栏的拖拽区（h-8，盖在整个窗口最上面），否则来源页签点不到；网格的首页页头同样留了 p-8。
 
     return (
@@ -183,7 +200,7 @@ const LibraryTuiHome: React.FC<LibraryHomeSurfaceProps> = (props) => {
             style={{ backgroundColor: 'var(--bg-color)', color: 'var(--text-primary)' }}
         >
             <header className="shrink-0 border-b border-current/15 px-4 py-2 text-[13px]">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1" role="tablist" aria-label={t('libraryTui.homeSources')}>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1" {...sourceTablist.tablistProps} aria-label={t('libraryTui.homeSources')}>
                     <span className="font-bold" style={{ color: accentColor }}>{`folia · ${t('libraryTui.homeTitle')}`}</span>
                     {groups.map(group => {
                         const active = group.source === activeSource;
@@ -191,8 +208,7 @@ const LibraryTuiHome: React.FC<LibraryHomeSurfaceProps> = (props) => {
                             <button
                                 key={group.source}
                                 type="button"
-                                role="tab"
-                                aria-selected={active}
+                                {...sourceTablist.getTabProps(group.source)}
                                 data-tui-source={group.source}
                                 disabled={Boolean(group.disabledReason)}
                                 title={group.disabledReason || undefined}
@@ -208,13 +224,12 @@ const LibraryTuiHome: React.FC<LibraryHomeSurfaceProps> = (props) => {
                         <span className="ml-auto tabular-nums opacity-60" data-tui-scan>{`${t('options.scanProgress')} ${scanPercent}%`}</span>
                     ) : null}
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]" role="tablist">
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]" {...sectionTablist.tablistProps} aria-label={t('a11y.librarySections')}>
                     {sections.map(section => (
                         <button
                             key={section.key}
                             type="button"
-                            role="tab"
-                            aria-selected={section.active}
+                            {...sectionTablist.getTabProps(section.key)}
                             data-tui-section={section.key}
                             disabled={Boolean(section.disabledReason)}
                             title={section.disabledReason || undefined}
@@ -230,33 +245,40 @@ const LibraryTuiHome: React.FC<LibraryHomeSurfaceProps> = (props) => {
 
             <main id="main-content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <h1 className="sr-only">{t('a11y.homeViewHeading', { defaultValue: 'Music Library' })}</h1>
-                {activeSource === 'online' ? (
-                    <LibraryTuiOnlineList
-                        {...common}
-                        tab={tab}
-                        online={online}
-                        list={onlineList}
-                        account={account}
-                        accountsOpen={accountsOpen}
-                        onCloseAccounts={() => setAccountsOpen(false)}
-                    />
-                ) : activeSource === 'local' ? (
-                    <LibraryTuiLocalList
-                        {...common}
-                        localSongs={props.localSongs}
-                        catalog={props.localLibraryCatalog}
-                        activeRow={localMusicState.activeRow}
-                        setActiveRow={row => setLocalMusicState(previous => ({ ...previous, activeRow: row }))}
-                        treesResource={homeResources.localDirectoryTrees}
-                        directoryActions={directoryActions}
-                    />
-                ) : (
-                    <LibraryTuiNavidromeList
-                        {...common}
-                        overview={homeResources.navidromeOverview}
-                        onOpenSettings={props.onOpenSettings ? () => props.onOpenSettings?.('help') : undefined}
-                    />
-                )}
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden" {...sourceTablist.getPanelProps(activeSource)}>
+                    <div
+                        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+                        {...(activeSectionKey ? sectionTablist.getPanelProps(activeSectionKey) : {})}
+                    >
+                        {activeSource === 'online' ? (
+                            <LibraryTuiOnlineList
+                                {...common}
+                                tab={tab}
+                                online={online}
+                                list={onlineList}
+                                account={account}
+                                accountsOpen={accountsOpen}
+                                onCloseAccounts={() => setAccountsOpen(false)}
+                            />
+                        ) : activeSource === 'local' ? (
+                            <LibraryTuiLocalList
+                                {...common}
+                                localSongs={props.localSongs}
+                                catalog={props.localLibraryCatalog}
+                                activeRow={localMusicState.activeRow}
+                                setActiveRow={row => setLocalMusicState(previous => ({ ...previous, activeRow: row }))}
+                                treesResource={homeResources.localDirectoryTrees}
+                                directoryActions={directoryActions}
+                            />
+                        ) : (
+                            <LibraryTuiNavidromeList
+                                {...common}
+                                overview={homeResources.navidromeOverview}
+                                onOpenSettings={props.onOpenSettings ? () => props.onOpenSettings?.('help') : undefined}
+                            />
+                        )}
+                    </div>
+                </div>
             </main>
 
             <footer className="shrink-0 border-t border-current/10 px-4 py-1.5 text-[11px] opacity-50" data-tui-home-hints>

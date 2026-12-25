@@ -7962,9 +7962,17 @@ export default {
   "a11y": {
     "skipToContent": "Skip to main content",
     "playerPanel": "Player panel",
+    "playerPanelTabs": "Player panel tabs",
     "playbackControls": "Playback controls",
     "playerViewHeading": "Now Playing",
     "latticeViewHeading": "Queue Wall",
-    "homeViewHeading": "Music Library"
+    "homeViewHeading": "Music Library",
+    "streamingViews": "Streaming views",
+    "remoteSheetTabs": "Remote control views",
+    "librarySections": "Library sections",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "tabNeedsAttention": "Needs attention",
+    "playingSongInCurrentView": "Current song is in this view"
   }
 } as const;

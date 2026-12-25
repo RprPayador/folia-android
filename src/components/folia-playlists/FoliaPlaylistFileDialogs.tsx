@@ -73,7 +73,7 @@ const RadioGroup = <T extends string>({ labelId, name, value, options, busy, onC
                     >
                         <span
                             aria-hidden
-                            className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border ${checked ? 'border-[var(--st-accent)]' : 'border-[var(--st-line2)]'}`}
+                            className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border ${checked ? 'border-[var(--st-accent)]' : 'border-[var(--st-control-border)]'}`}
                         >
                             {checked && <span className="h-2 w-2 rounded-full bg-[var(--st-accent)]" />}
                         </span>
