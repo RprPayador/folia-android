@@ -21,6 +21,7 @@ import { useAndroidUiStore } from '../../android/androidUiStore';
 import { useSearchSources } from './searchSources';
 import { collectToScratchpad } from '../../../stores/useScratchpadStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../../stores/useAddToPlaylistStore';
+import { LiveStatus } from '../../shared/LiveStatus';
 import './search.css';
 
 // src/components/app/search/SearchWorkspace.tsx
@@ -263,16 +264,22 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
 
                         <div className="search-meta">
                             <span>{getSourceLabel(searchSourceTab)}</span>
-                            {!isSearching && resultCount > 0 && (
-                                <span>{t('search.resultCount', { n: countLabel })}</span>
-                            )}
+                            <LiveStatus
+                                as="span"
+                                politeness="polite"
+                                className="empty:-ml-3"
+                                announceKey={!isSearching && resultCount > 0 ? `${searchSourceTab}:${searchKind}:${submittedQuery}:${countLabel}` : undefined}
+                                data-testid="search-result-count-live"
+                            >
+                                {!isSearching && resultCount > 0 ? t('search.resultCount', { n: countLabel }) : null}
+                            </LiveStatus>
                         </div>
                     </header>
 
                     <div className="search-plane mx-auto min-h-0 w-full max-w-5xl flex-1">
                         {isSearching ? (
                             <div className="flex h-full items-center justify-center">
-                                <div className="search-loader" role="status" aria-label={t('localMusic.searching')}>
+                                <div className="search-loader" role="status" aria-live="polite" aria-label={t('localMusic.searching')}>
                                     <i />
                                     <i />
                                     <i />
@@ -281,7 +288,14 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                         ) : searchError && resultCount === 0 ? (
                             <div className="flex h-full flex-col items-center justify-center gap-6 text-center">
                                 <div className="search-void" aria-hidden="true" />
-                                <p className="text-sm font-semibold opacity-70">{t('search.error')}</p>
+                                <LiveStatus
+                                    as="p"
+                                    politeness="assertive"
+                                    className="text-sm font-semibold opacity-70"
+                                    data-testid="search-error-live"
+                                >
+                                    {t('search.error')}
+                                </LiveStatus>
                                 <button
                                     type="button"
                                     onClick={() => onSubmitSearch()}
@@ -293,9 +307,21 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                         ) : resultCount === 0 ? (
                             <div className="flex h-full flex-col items-center justify-center gap-6 text-center">
                                 <div className="search-void" aria-hidden="true" />
-                                <p className="text-sm font-semibold opacity-60">
-                                    {submittedQuery.trim() ? t('home.noResults') : t(PLACEHOLDER_KEYS[searchKind])}
-                                </p>
+                                {submittedQuery.trim() ? (
+                                    <LiveStatus
+                                        as="p"
+                                        politeness="polite"
+                                        announceKey={`${searchSourceTab}:${searchKind}:${submittedQuery.trim()}`}
+                                        className="text-sm font-semibold opacity-60"
+                                        data-testid="search-empty-live"
+                                    >
+                                        {t('home.noResults')}
+                                    </LiveStatus>
+                                ) : (
+                                    <p className="text-sm font-semibold opacity-60">
+                                        {t(PLACEHOLDER_KEYS[searchKind])}
+                                    </p>
+                                )}
                             </div>
                         ) : (
                             <div className="flex h-full flex-col">
@@ -320,7 +346,14 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                                 {/* 靠右放：底部正中是播放进度条，居中会被它压住。滚到底也会自己加载下一页，按钮留作手动的那一下。 */}
                                 {searchError ? (
                                     <div className="flex shrink-0 items-center justify-end gap-4 py-3 text-sm">
-                                        <span className="opacity-60">{t('search.error')}</span>
+                                        <LiveStatus
+                                            as="span"
+                                            politeness="assertive"
+                                            className="opacity-60"
+                                            data-testid="search-load-more-error-live"
+                                        >
+                                            {t('search.error')}
+                                        </LiveStatus>
                                         <button
                                             type="button"
                                             disabled={isLoadingMore}
