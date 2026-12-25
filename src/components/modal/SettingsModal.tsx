@@ -102,7 +102,7 @@ interface SettingsModalProps {
     onToggleCustomThemePreferred: (enabled: boolean) => void;
     onToggleSongThemeAutoSwitch: (enabled: boolean) => void;
     themeGenerationSource: ThemeGenerationSource;
-    onChangeThemeGenerationSource: (source: ThemeGenerationSource) => void;
+    onChangeThemeGenerationSource: (source: ThemeGenerationSource, options?: { silent?: boolean }) => void;
     onToggleSongThemeAutoGenerate: (enabled: boolean) => void;
     onToggleNavidrome?: (enabled: boolean) => void;
     loadLyricFilterPreview: () => Promise<LyricData | null>;
@@ -358,8 +358,12 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     };
     const contentScrollRef = useRef<HTMLDivElement>(null);
     // Matches the md: split of the window: under it the categories go into the drawer the menu
-    // button opens, and only that bar (menu button + search) stays on top.
-    const isWideSettingsLayout = useMediaQuery('(min-width: 768px)');
+    // button opens, and only that bar (menu button + search) stays on top. On Android, short
+    // landscape viewports (<500px tall, e.g. 844x390) also fall back to the single-column drawer.
+    const isAndroidLayout = hasAndroidRuntime();
+    const isWideSettingsLayout = useMediaQuery(
+        isAndroidLayout ? '(min-width: 768px) and (min-height: 500px)' : '(min-width: 768px)',
+    );
     const settingsAnchorStore = useSettingsAnchorStore();
     const settingsAnchors = useSettingsAnchorList(settingsAnchorStore);
 
@@ -485,7 +489,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 
     useEffect(() => {
         if (aiApiKeyStatus === 'missing' && themeGenerationSource === 'ai') {
-            onChangeThemeGenerationSource('cover');
+            onChangeThemeGenerationSource('cover', { silent: true });
         }
     }, [aiApiKeyStatus, onChangeThemeGenerationSource, themeGenerationSource]);
 
@@ -1388,7 +1392,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 tabIndex={-1}
                 data-android-settings={isAndroid ? 'true' : undefined}
                 className={isAndroid
-                    ? 'st-window st-window-android relative flex h-[100dvh] w-full flex-col overflow-hidden rounded-none bg-[var(--st-win)] text-[color:var(--st-t1)] md:grid md:h-[calc(100dvh-24px)] md:max-h-[860px] md:w-[min(1040px,calc(100vw-32px))] md:grid-cols-[232px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:rounded-2xl md:shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'
+                    ? `st-window st-window-android relative overflow-hidden bg-[var(--st-win)] text-[color:var(--st-t1)] ${isWideSettingsLayout
+                        ? 'grid h-[calc(100dvh-24px)] max-h-[860px] w-[min(1040px,calc(100vw-32px))] grid-cols-[264px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] rounded-2xl shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'
+                        : 'flex h-[100dvh] w-full flex-col rounded-none'}`
                     : 'st-window relative flex h-[90vh] w-full flex-col overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)] md:grid md:h-[86vh] md:w-[960px] md:grid-cols-[212px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]'}
                 style={{ outline: 'none', ...settingsTokens(isDaylight, theme), ...kitMotionTokens(reducedKitMotion) }}
                 onClick={(event) => event.stopPropagation()}

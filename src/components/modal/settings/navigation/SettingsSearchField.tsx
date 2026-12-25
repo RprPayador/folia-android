@@ -39,7 +39,7 @@ export const SettingsSearchField: React.FC<SettingsSearchFieldProps> = ({
     };
 
     return (
-        <div className={`focus-ring-within flex items-center gap-2 border border-transparent bg-[var(--st-fill)] text-[color:var(--st-t3)] transition-colors focus-within:border-[var(--st-line2)] ${isAndroid ? 'h-11 rounded-xl px-3' : 'h-8 rounded-lg px-2.5'} ${className}`}>
+        <label className={`focus-ring-within flex cursor-text items-center gap-2 bg-[var(--st-fill)] text-[color:var(--st-t3)] transition-colors ${isAndroid ? 'h-11 rounded-xl px-3 ring-1 ring-inset ring-transparent focus-within:ring-[var(--st-line2)]' : 'h-8 rounded-lg border border-transparent px-2.5 focus-within:border-[var(--st-line2)]'} ${className}`}>
             <Search size={isAndroid ? 16 : 14} className="shrink-0" />
             <input
                 type="search"
@@ -48,19 +48,22 @@ export const SettingsSearchField: React.FC<SettingsSearchFieldProps> = ({
                 onKeyDown={handleSearchKeyDown}
                 placeholder={t('options.settingsSearchPlaceholder')}
                 aria-label={t('options.settingsSearchPlaceholder')}
-                className={`min-w-0 flex-1 bg-transparent text-[color:var(--st-t1)] placeholder:text-[color:var(--st-t3)] [&::-webkit-search-cancel-button]:hidden ${isAndroid ? 'text-[14px]' : 'text-[13px]'}`}
+                className={`min-w-0 flex-1 bg-transparent text-[color:var(--st-t1)] placeholder:text-[color:var(--st-t3)] [&::-webkit-search-cancel-button]:hidden ${isAndroid ? 'h-full text-[14px]' : 'text-[13px]'}`}
             />
             {query && (
                 <button
                     type="button"
-                    onClick={() => onQueryChange('')}
+                    onClick={event => {
+                        event.preventDefault();
+                        onQueryChange('');
+                    }}
                     aria-label={t('options.settingsSearchClear')}
-                    className={`shrink-0 transition-colors hover:text-[color:var(--st-t1)] ${isAndroid ? 'grid h-8 w-8 place-items-center rounded-lg' : ''}`}
+                    className={`shrink-0 transition-colors hover:text-[color:var(--st-t1)] ${isAndroid ? '-mr-3 grid h-11 w-11 place-items-center rounded-xl' : ''}`}
                 >
                     <X size={isAndroid ? 16 : 14} />
                 </button>
             )}
-        </div>
+        </label>
     );
 };
 
