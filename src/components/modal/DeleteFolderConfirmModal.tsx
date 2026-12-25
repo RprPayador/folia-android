@@ -22,11 +22,6 @@ const DeleteFolderConfirmModal: React.FC<DeleteFolderConfirmModalProps> = ({
 }) => {
     const { t } = useTranslation();
 
-    const textPrimary = isDaylight ? 'text-zinc-900' : 'text-white';
-    const textSecondary = isDaylight ? 'text-zinc-500' : 'text-zinc-400';
-    const noteBg = isDaylight ? 'bg-blue-500/5 border-blue-500/10' : 'bg-blue-500/10 border-blue-500/20';
-    const noteText = isDaylight ? 'text-blue-600' : 'text-blue-200';
-
     return (
         <Sheet
             isOpen={isOpen}
@@ -34,7 +29,7 @@ const DeleteFolderConfirmModal: React.FC<DeleteFolderConfirmModalProps> = ({
             isDaylight={isDaylight}
             size="s"
             title={t('localMusic.deleteFolderTitle')}
-            titleLead={<AlertTriangle size={18} className="shrink-0 text-red-500" />}
+            titleLead={<AlertTriangle size={18} className="shrink-0 text-[color:var(--st-err)]" />}
             footer={(
                 <>
                     <SheetButton onClick={onCancel}>
@@ -53,16 +48,16 @@ const DeleteFolderConfirmModal: React.FC<DeleteFolderConfirmModalProps> = ({
             )}
         >
             <div className="space-y-3">
-                <p className={`text-sm ${textPrimary} opacity-85`}>
+                <p className="text-sm leading-5 text-[color:var(--st-t1)]">
                     {t('localMusic.deleteFolderMessage', { folderName })}
                 </p>
 
-                <p className={`text-xs ${textSecondary}`}>
+                <p className="text-xs leading-[18px] text-[color:var(--st-t2)]">
                     {t('localMusic.deleteFolderCount', { count: songCount })}
                 </p>
 
-                <div className={`${noteBg} border rounded-xl p-3.5`}>
-                    <p className={`text-xs leading-relaxed opacity-90 ${noteText}`}>
+                <div className="rounded-xl border border-[var(--st-line)] bg-[var(--st-fill)] p-3.5 shadow-[inset_3px_0_0_0_var(--st-accent)]">
+                    <p className="text-xs leading-relaxed text-[color:var(--st-t2)]">
                         {t('localMusic.deleteFolderNote')}
                     </p>
                 </div>

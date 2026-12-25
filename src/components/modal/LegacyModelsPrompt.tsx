@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { FolderOpen, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { SheetButton } from '../shared/Sheet';
 import ThemedDialog from '../shared/ThemedDialog';
 
 // src/components/modal/LegacyModelsPrompt.tsx
@@ -54,10 +55,6 @@ const LegacyModelsPrompt: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) =
         else setFailed(true);
     };
 
-    const buttonClass = isDaylight
-        ? 'rounded-xl border border-black/10 px-4 py-2 text-sm text-zinc-900 hover:bg-black/[0.04] flex items-center gap-1.5 disabled:opacity-50'
-        : 'rounded-xl border border-white/10 px-4 py-2 text-sm text-white hover:bg-white/[0.06] flex items-center gap-1.5 disabled:opacity-50';
-
     return (
         <ThemedDialog
             isOpen
@@ -70,41 +67,42 @@ const LegacyModelsPrompt: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) =
                 dir: found.dir,
             })}
             size="s"
-        >
-            {failed && (
-                <p className={`mb-3 text-sm ${isDaylight ? 'text-red-600' : 'text-red-400'}`}>
-                    {t('options.legacyModelsFailed')}
-                </p>
-            )}
-            <div className="flex flex-wrap items-center justify-end gap-2">
-                {/* Left and quieter: leaving them is an answer too, and also ends the prompt. */}
+            footerNote={(
+                /* Left and quieter: leaving them is an answer too, and also ends the prompt. */
                 <button
                     type="button"
                     disabled={busy}
                     onClick={() => void resolve('dismiss')}
-                    className={`mr-auto text-sm underline opacity-50 hover:opacity-80 disabled:opacity-30 ${isDaylight ? 'text-zinc-900' : 'text-white'}`}
+                    className="st-t-fast inline-flex min-h-8 touch-manipulation items-center text-[13px] text-[color:var(--st-t2)] underline transition-colors hover:text-[color:var(--st-t1)] active:opacity-75 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                     {t('options.legacyModelsKeep')}
                 </button>
-                <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void window.electron?.openLegacyModelsFolder?.()}
-                    className={buttonClass}
-                >
-                    <FolderOpen size={14} />
-                    {t('options.legacyModelsOpen')}
-                </button>
-                <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void resolve('delete')}
-                    className="rounded-xl bg-white px-4 py-2 text-sm font-medium text-zinc-900 hover:bg-white/90 flex items-center gap-1.5 disabled:opacity-50"
-                >
-                    <Trash2 size={14} />
-                    {t('options.legacyModelsDelete')}
-                </button>
-            </div>
+            )}
+            footer={(
+                <>
+                    <SheetButton
+                        disabled={busy}
+                        onClick={() => void window.electron?.openLegacyModelsFolder?.()}
+                    >
+                        <FolderOpen size={14} />
+                        {t('options.legacyModelsOpen')}
+                    </SheetButton>
+                    <SheetButton
+                        variant="danger"
+                        disabled={busy}
+                        onClick={() => void resolve('delete')}
+                    >
+                        <Trash2 size={14} />
+                        {t('options.legacyModelsDelete')}
+                    </SheetButton>
+                </>
+            )}
+        >
+            {failed && (
+                <p className="mt-3 text-sm text-[color:var(--st-err)]">
+                    {t('options.legacyModelsFailed')}
+                </p>
+            )}
         </ThemedDialog>
     );
 };

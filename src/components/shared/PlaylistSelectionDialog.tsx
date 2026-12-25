@@ -216,9 +216,9 @@ const PlaylistSelectionDialog: React.FC<PlaylistSelectionDialogProps> = ({
                                 data-playlist-picker-pane={pane.id}
                                 disabled={busy}
                                 onClick={() => { if (!selected) onPaneChange?.(pane.id); }}
-                                className={`st-focus-inside st-t-fast h-8 min-w-0 flex-1 truncate rounded-md px-3 text-[13px] transition-colors disabled:cursor-not-allowed ${selected
+                                className={`st-focus-inside st-t-fast h-8 min-w-0 flex-1 touch-manipulation truncate rounded-md px-3 text-[13px] transition-colors disabled:cursor-not-allowed ${selected
                                     ? 'bg-[var(--st-card)] font-semibold text-[color:var(--st-t1)] shadow-[0_0_0_1px_var(--st-line)]'
-                                    : 'text-[color:var(--st-t2)] enabled:hover:text-[color:var(--st-t1)]'}`}
+                                    : 'text-[color:var(--st-t2)] enabled:hover:text-[color:var(--st-t1)] enabled:active:bg-[var(--st-fill2)]'}`}
                             >
                                 {pane.label}
                             </button>
@@ -232,7 +232,7 @@ const PlaylistSelectionDialog: React.FC<PlaylistSelectionDialogProps> = ({
                 {...(showPanes && activePane ? paneTablist.getPanelProps(activePane) : {})}
             >
                 {regular.length > SEARCH_THRESHOLD && (
-                    <label className="focus-ring-within st-t-fast mb-2.5 flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[var(--st-control-border)] bg-[var(--st-fill)] px-3 transition-colors focus-within:border-[var(--st-accent)]">
+                    <label data-playlist-picker-search="" className="focus-ring-within st-t-fast mb-2.5 flex h-9 shrink-0 touch-manipulation items-center gap-2 rounded-lg border border-[var(--st-control-border)] bg-[var(--st-fill)] px-3 transition-colors focus-within:border-[var(--st-accent)]">
                         <Search size={14} className="shrink-0 text-[color:var(--st-t3)]" />
                         <input
                             data-autofocus
@@ -241,7 +241,7 @@ const PlaylistSelectionDialog: React.FC<PlaylistSelectionDialogProps> = ({
                             onChange={(event) => setQuery(event.target.value)}
                             placeholder={t('playlist.searchPlaylists')}
                             aria-label={t('playlist.searchPlaylists')}
-                            className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-[color:var(--st-t1)] placeholder:text-[color:var(--st-t3)]"
+                            className="h-full min-w-0 flex-1 touch-manipulation bg-transparent text-[13px] text-[color:var(--st-t1)] placeholder:text-[color:var(--st-t3)]"
                         />
                     </label>
                 )}
@@ -263,7 +263,7 @@ const PlaylistSelectionDialog: React.FC<PlaylistSelectionDialogProps> = ({
                                     ref={playlist.recent ? recentRef : undefined}
                                     onClick={() => void pick(playlist.id)}
                                     disabled={busy}
-                                    className="group st-row st-focus-inside st-t-fast relative flex min-h-14 w-full items-center gap-3 px-3 py-2 text-left transition-colors enabled:hover:bg-[var(--st-fill)] disabled:cursor-not-allowed disabled:opacity-60"
+                                    className="group st-row st-focus-inside st-t-fast relative flex min-h-14 w-full touch-manipulation items-center gap-3 px-3 py-2 text-left transition-colors enabled:hover:bg-[var(--st-fill)] enabled:active:bg-[var(--st-fill2)] disabled:cursor-not-allowed disabled:opacity-60"
                                 >
                                     {isLiked ? (
                                         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[color-mix(in_srgb,var(--st-accent)_18%,transparent)] text-[color:var(--st-accent)]">
@@ -287,7 +287,11 @@ const PlaylistSelectionDialog: React.FC<PlaylistSelectionDialogProps> = ({
                                     {isSubmitting
                                         ? <Loader2 size={16} className="shrink-0 animate-spin text-[color:var(--st-t2)]" />
                                         : !note && (
-                                            <Plus size={16} className="shrink-0 text-[color:var(--st-t3)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                                            <Plus
+                                                size={16}
+                                                data-playlist-picker-add=""
+                                                className="st-playlist-picker-add shrink-0 text-[color:var(--st-t3)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
+                                            />
                                         )}
                                 </button>
                             );
@@ -320,7 +324,7 @@ const PlaylistSelectionDialog: React.FC<PlaylistSelectionDialogProps> = ({
                                 placeholder={t('localMusic.enterPlaylistName')}
                                 aria-label={t('localMusic.enterPlaylistName')}
                                 disabled={isCreating}
-                                className="st-t-fast h-9 min-w-0 flex-1 rounded-lg border border-[var(--st-control-border)] bg-[var(--st-fill)] px-3 text-[13px] text-[color:var(--st-t1)] transition-colors placeholder:text-[color:var(--st-t3)] focus:border-[var(--st-accent)]"
+                                className="st-t-fast h-9 min-w-0 flex-1 touch-manipulation rounded-lg border border-[var(--st-control-border)] bg-[var(--st-fill)] px-3 text-[13px] text-[color:var(--st-t1)] transition-colors placeholder:text-[color:var(--st-t3)] focus:border-[var(--st-accent)]"
                             />
                             <SheetButton variant="primary" onClick={() => void confirmCreate()} disabled={isCreating || !draftName.trim()}>
                                 {isCreating ? <Loader2 size={14} className="animate-spin" /> : t('playlist.createAndAdd')}
@@ -332,7 +336,7 @@ const PlaylistSelectionDialog: React.FC<PlaylistSelectionDialogProps> = ({
                             onClick={() => (onCreateNamed ? setDraftName('') : onCreate?.())}
                             disabled={busy}
                             data-playlist-picker-create=""
-                            className="st-t-fast mt-3 flex h-10 w-full shrink-0 items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--st-line)] text-[13px] text-[color:var(--st-t2)] transition-colors enabled:hover:bg-[var(--st-fill)] enabled:hover:text-[color:var(--st-t1)] disabled:cursor-not-allowed disabled:opacity-40"
+                            className="st-t-fast mt-3 flex h-10 w-full shrink-0 touch-manipulation items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--st-line)] text-[13px] text-[color:var(--st-t2)] transition-colors enabled:hover:bg-[var(--st-fill)] enabled:hover:text-[color:var(--st-t1)] enabled:active:bg-[var(--st-fill2)] enabled:active:text-[color:var(--st-t1)] disabled:cursor-not-allowed disabled:opacity-40"
                         >
                             <Plus size={16} />
                             {label}

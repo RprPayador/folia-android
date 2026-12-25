@@ -253,7 +253,8 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
                 initial={cameFrom}
                 animate={{ opacity: 1, x: 0, y: 0, scale: 1, transition: kitTransition('unfold', reduced) }}
                 exit={exit}
-                className={`st-window relative flex max-h-[min(720px,100%)] max-w-full flex-col overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[var(--sheet-shadow),0_0_0_1px_var(--st-line2)] ${panelSizeClass}${underlay ? ' isolate' : ''}`}
+                className={`st-window st-sheet relative flex max-h-[min(720px,100%)] max-w-full flex-col overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[var(--sheet-shadow),0_0_0_1px_var(--st-line2)] ${panelSizeClass}${underlay ? ' isolate' : ''}`}
+                data-sheet-panel="true"
                 // The panel holds focus without a mark of its own.
                 style={{ outline: 'none', ...panelTokens(isDaylight, theme, reduced) }}
             >
@@ -272,16 +273,17 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
                             )}
                         </div>
                         {headerActions && (
-                            <div className="flex min-h-8 shrink-0 items-center gap-2">{headerActions}</div>
+                            <div className="st-sheet-header-actions flex min-h-8 shrink-0 items-center gap-2" data-sheet-header-actions="">{headerActions}</div>
                         )}
                         <Tooltip text={closeDisabled ? closeDisabledTip : closeTip} className={`inline-flex shrink-0 ${overlay ? 'relative z-20' : ''}`}>
                             <button
                                 type="button"
+                                data-sheet-close="true"
                                 onClick={requestClose}
                                 aria-label={t('ui.close')}
                                 // Not `disabled`: the dimmed X still takes the pointer and the keyboard, so its tip can show.
                                 aria-disabled={closeDisabled || undefined}
-                                className={`st-t-fast grid place-items-center text-[color:var(--st-t2)] transition-[background-color,color,opacity] ${isAndroid ? 'h-11 w-11 rounded-xl' : 'h-8 w-8 rounded-lg'} ${closeDisabled ? 'cursor-not-allowed opacity-40' : 'hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)]'}`}
+                                className={`st-sheet-close st-t-fast grid touch-manipulation place-items-center text-[color:var(--st-t2)] transition-[background-color,color,opacity,scale] ${isAndroid ? 'h-11 w-11 rounded-xl' : 'h-8 w-8 rounded-lg'} ${closeDisabled ? 'cursor-not-allowed opacity-40' : 'hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)] active:scale-[0.95] active:bg-[var(--st-fill2)] active:text-[color:var(--st-t1)]'}`}
                             >
                                 <X size={isAndroid ? 20 : 16} />
                             </button>
@@ -290,7 +292,7 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
 
                     <div
                         tabIndex={body === 'scroll' ? 0 : undefined}
-                        className={`min-h-0 flex-1 ${BODY_CLASS[body]}${isAndroid && body === 'scroll' ? ' android-scroll' : ''} ${body === 'panes' ? '' : `${isAndroidCompactHeight ? 'px-4' : 'px-6'} ${size === 's' ? (isAndroidCompactHeight ? 'pb-2.5 pt-1' : 'pb-4 pt-1') : (isAndroidCompactHeight ? 'pb-3 pt-1.5' : 'pb-5 pt-3')}`}`}
+                        className={`st-sheet-body min-h-0 flex-1 ${BODY_CLASS[body]}${isAndroid && body === 'scroll' ? ' android-scroll' : ''} ${body === 'panes' ? '' : `${isAndroidCompactHeight ? 'px-4' : 'px-6'} ${size === 's' ? (isAndroidCompactHeight ? 'pb-2.5 pt-1' : 'pb-4 pt-1') : (isAndroidCompactHeight ? 'pb-3 pt-1.5' : 'pb-5 pt-3')}`}`}
                     >
                         {children}
                     </div>
@@ -325,12 +327,12 @@ export const Sheet: React.FC<SheetProps> = ({ isOpen, ...frame }) => {
     );
 };
 
-const BUTTON_CLASS = 'st-t-fast inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg transition-[background-color,color,opacity,scale] enabled:active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
+const BUTTON_CLASS = 'st-sheet-button st-t-fast inline-flex shrink-0 touch-manipulation items-center justify-center gap-1.5 whitespace-nowrap rounded-lg transition-[background-color,color,opacity,scale] enabled:active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
 
 const BUTTON_VARIANT_CLASS = {
-    fill: 'bg-[var(--st-fill)] text-[color:var(--st-t1)] enabled:hover:bg-[var(--st-fill2)]',
-    primary: 'bg-[var(--st-accent)] text-[color:var(--st-on-accent)] enabled:hover:opacity-90',
-    danger: 'bg-[var(--st-err)] text-[color:var(--st-on-err)] enabled:hover:opacity-90',
+    fill: 'bg-[var(--st-fill)] text-[color:var(--st-t1)] enabled:hover:bg-[var(--st-fill2)] enabled:active:bg-[var(--st-fill2)]',
+    primary: 'bg-[var(--st-accent)] text-[color:var(--st-on-accent)] enabled:hover:opacity-90 enabled:active:opacity-80',
+    danger: 'bg-[var(--st-err)] text-[color:var(--st-on-err)] enabled:hover:opacity-90 enabled:active:opacity-80',
 } as const;
 
 type SheetButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'className' | 'type'> & {
@@ -344,6 +346,7 @@ export const SheetButton: React.FC<SheetButtonProps> = ({ variant, ...button }) 
     return (
         <button
             type="button"
+            data-sheet-button={variant ?? 'fill'}
             {...button}
             className={`${BUTTON_CLASS} ${isAndroid ? 'min-h-11 px-4 text-[14px]' : 'h-8 px-3 text-[13px]'} ${BUTTON_VARIANT_CLASS[variant ?? 'fill']}`}
         />
