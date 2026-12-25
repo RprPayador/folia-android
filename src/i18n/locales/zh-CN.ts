@@ -7793,6 +7793,8 @@ export default {
       "officialAppNotFound": "未检测到已安装的 {{provider}} 官方 App",
       "externalSandboxNote": "受 Android 应用沙盒隔离限制，外部浏览器或官方 App 的登录态无法自动同步到 Folia；建议使用软件内网页登录、下方粘贴验证链接或手动粘贴 Cookie。",
       "cookieInputLabel": "登录 Cookie",
+      "showCookie": "显示登录 Cookie",
+      "hideCookie": "隐藏登录 Cookie",
       "verifyLinkTitle": "邮箱验证链接直达",
       "verifyLinkHint": "收到 {{provider}} 邮箱验证邮件时，复制链接粘贴到此处（或从邮箱直接分享给 Folia），即可在软件内直接打开完成登录。",
       "verifyLinkPlaceholder": "粘贴 {{provider}} 验证链接 (https://...)",

@@ -7795,6 +7795,8 @@ export default {
       "officialAppNotFound": "The official {{provider}} app is not installed on this device",
       "externalSandboxNote": "Because Android sandboxes isolate cookies between apps and browsers, signing in externally cannot auto-sync into Folia. Use in-app WebView sign-in, paste a verification link below, or paste a cookie.",
       "cookieInputLabel": "Login Cookie",
+      "showCookie": "Show login cookie",
+      "hideCookie": "Hide login cookie",
       "verifyLinkTitle": "Email Verification Link",
       "verifyLinkHint": "Copy the {{provider}} verification link from your email and paste it here (or share it directly to Folia) to complete sign-in inside the app.",
       "verifyLinkPlaceholder": "Paste {{provider}} verification URL (https://...)",
