@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalLibrarySnapshot, LocalSong } from '@/types';
 import type { HomeSurfaceProps } from '@/components/app/home/homeSurfaceTypes';
@@ -66,7 +68,13 @@ import {
 } from '@/services/localMusicService';
 import { createLibraryHomePort } from '@/library/app/createLibraryHomePort';
 import { createLibraryHomeActions } from '@/library/core/home/libraryHomeActions.service';
-import { buildAndroidLocalMediaUrl, hasAndroidLocalLibraryBridge } from '@/utils/androidRuntime';
+import { useLocalFolderAccessStore } from '@/components/local-folder-access/localFolderAccessCheck';
+import {
+    ANDROID_LOCAL_MEDIA_PROXY_PATH,
+    ANDROID_LOCAL_MEDIA_QUERY_PARAMS,
+    buildAndroidLocalMediaUrl,
+    hasAndroidLocalLibraryBridge,
+} from '@/utils/androidRuntime';
 
 interface MockAndroidPlugin {
     pickLocalDirectory?: ReturnType<typeof vi.fn>;
@@ -381,5 +389,87 @@ describe('Android SAF local library bridge', () => {
         // Reauthorize restores access in place
         const reauthResult = await reauthorizeLocalRoot('Music');
         expect(reauthResult).toBe('restored');
+    });
+
+    it('keeps JS buildAndroidLocalMediaUrl and Kotlin AndroidLocalMediaProxy on the exact same query contract', () => {
+        const treeUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusic';
+        const docUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2F01.flac';
+
+        for (const kind of ['audio', 'cover', 'embeddedCover'] as const) {
+            const rawUrl = buildAndroidLocalMediaUrl(treeUri, docUri, kind);
+            const parsed = new URL(rawUrl, 'https://localhost');
+            expect(parsed.pathname).toBe(ANDROID_LOCAL_MEDIA_PROXY_PATH);
+            expect(parsed.searchParams.get(ANDROID_LOCAL_MEDIA_QUERY_PARAMS.treeUri)).toBe(treeUri);
+            expect(parsed.searchParams.get(ANDROID_LOCAL_MEDIA_QUERY_PARAMS.documentUri)).toBe(docUri);
+            expect(parsed.searchParams.get(ANDROID_LOCAL_MEDIA_QUERY_PARAMS.kind)).toBe(kind);
+            expect(parsed.searchParams.has('docUri')).toBe(false);
+        }
+
+        const repoRoot = path.resolve(__dirname, '../../..');
+        const helperSource = readFileSync(
+            path.join(repoRoot, 'android/app/src/main/java/top/izuna/foliamajor/android/local/AndroidLocalLibraryHelper.kt'),
+            'utf8',
+        );
+        const proxySource = readFileSync(
+            path.join(repoRoot, 'android/app/src/main/java/top/izuna/foliamajor/android/local/AndroidLocalMediaProxy.kt'),
+            'utf8',
+        );
+
+        expect(helperSource).toContain(`const val LOCAL_MEDIA_PROXY_PATH = "${ANDROID_LOCAL_MEDIA_PROXY_PATH}"`);
+        expect(helperSource).toContain(`const val QUERY_PARAM_TREE_URI = "${ANDROID_LOCAL_MEDIA_QUERY_PARAMS.treeUri}"`);
+        expect(helperSource).toContain(`const val QUERY_PARAM_DOCUMENT_URI = "${ANDROID_LOCAL_MEDIA_QUERY_PARAMS.documentUri}"`);
+        expect(helperSource).toContain(`const val QUERY_PARAM_KIND = "${ANDROID_LOCAL_MEDIA_QUERY_PARAMS.kind}"`);
+        expect(proxySource).toContain('AndroidLocalLibraryHelper.QUERY_PARAM_TREE_URI');
+        expect(proxySource).toContain('AndroidLocalLibraryHelper.QUERY_PARAM_DOCUMENT_URI');
+        expect(proxySource).toContain('AndroidLocalLibraryHelper.QUERY_PARAM_KIND');
+        expect(proxySource).not.toContain('"docUri"');
+    });
+
+    it('opens the local folder reauthorization prompt when Android refreshFolders hits a revoked SAF grant', async () => {
+        const treeUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusic';
+        const docUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2Fa.mp3';
+        const checkPerm = vi.fn().mockResolvedValue({ granted: false, readable: false, displayName: 'Music' });
+        useLocalFolderAccessStore.setState({ status: 'none', isOpen: false, rows: [] });
+
+        dbState.songs.set('song_1', {
+            id: 'song_1',
+            title: 'Track A',
+            fileName: 'a.mp3',
+            filePath: 'Music/a.mp3',
+            folderName: 'Music',
+            androidTreeUri: treeUri,
+            androidDocumentUri: docUri,
+            duration: 1000,
+            fileSize: 100,
+            mimeType: 'audio/mpeg',
+            addedAt: 1,
+        } as LocalSong);
+        dbState.cache.set('android_local_roots', {
+            Music: { treeUri, displayName: 'Music', addedAt: 1 },
+        });
+
+        installAndroidCapacitor({
+            pickLocalDirectory: vi.fn(),
+            checkLocalDirectoryPermission: checkPerm,
+            scanLocalDirectory: vi.fn(),
+        });
+
+        const port = createLibraryHomePort(() => ({
+            localSongs: Array.from(dbState.songs.values()),
+            onRefreshLocalSongs: vi.fn(),
+            onStatusMessage: vi.fn(),
+            onPlaySong: vi.fn(),
+        }) as unknown as HomeSurfaceProps);
+        const actions = createLibraryHomeActions(port);
+
+        const result = await actions.refreshFolders();
+        expect(result).toEqual({ ok: false, reason: 'failed' });
+
+        await vi.waitFor(() => {
+            const state = useLocalFolderAccessStore.getState();
+            expect(state.isOpen).toBe(true);
+            expect(state.status).toBe('owed');
+            expect(state.rows).toEqual([{ rootFolderName: 'Music', songCount: 1, result: null }]);
+        });
     });
 });

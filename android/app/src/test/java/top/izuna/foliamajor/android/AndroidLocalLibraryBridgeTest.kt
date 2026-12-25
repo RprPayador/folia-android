@@ -223,7 +223,10 @@ class AndroidLocalLibraryBridgeTest {
         val proxy = AndroidLocalMediaProxy(dataSource)
         val neteaseBridge = NeteaseBridge(httpClient = FoliaHttpClients.neteaseClient())
 
-        val query = "treeUri=${URLEncoder.encode(treeUri, "UTF-8")}&docUri=${URLEncoder.encode(docUri, "UTF-8")}&kind=audio"
+        val query = AndroidLocalLibraryHelper.buildLocalMediaUrl(treeUri, docUri, "audio").substringAfter('?')
+        assertTrue(query.contains("${AndroidLocalLibraryHelper.QUERY_PARAM_TREE_URI}="))
+        assertTrue(query.contains("${AndroidLocalLibraryHelper.QUERY_PARAM_DOCUMENT_URI}="))
+        assertFalse(query.contains("docUri="))
 
         // 1. OPTIONS preflight
         val optionsRes = FoliaBridgeWebViewClient.interceptLocalRequest(
@@ -297,7 +300,7 @@ class AndroidLocalLibraryBridgeTest {
         assertEquals("bytes */${payload.size}", invalidRangeRes.headers["Content-Range"])
 
         // 5. Unauthorized document returns 403 Forbidden
-        val unauthQuery = "treeUri=${URLEncoder.encode("content://com.android.externalstorage.documents/tree/primary%3ASecret", "UTF-8")}&docUri=${URLEncoder.encode(docUri, "UTF-8")}"
+        val unauthQuery = "treeUri=${URLEncoder.encode("content://com.android.externalstorage.documents/tree/primary%3ASecret", "UTF-8")}&documentUri=${URLEncoder.encode(docUri, "UTF-8")}"
         val forbiddenRes = FoliaBridgeWebViewClient.interceptLocalRequest(
             host = "localhost",
             path = FoliaBridgeWebViewClient.LOCAL_MEDIA_PROXY_PATH,
@@ -312,8 +315,24 @@ class AndroidLocalLibraryBridgeTest {
         assertNotNull(forbiddenRes)
         assertEquals(403, forbiddenRes!!.statusCode)
 
-        // 6. Embedded cover extraction returns 200 with detected PNG MIME
-        val coverQuery = "treeUri=${URLEncoder.encode(treeUri, "UTF-8")}&docUri=${URLEncoder.encode(docUri, "UTF-8")}&kind=embeddedCover"
+        // 6. Legacy/mismatched docUri query param (without canonical documentUri) returns 403 Forbidden
+        val legacyQuery = "treeUri=${URLEncoder.encode(treeUri, "UTF-8")}&docUri=${URLEncoder.encode(docUri, "UTF-8")}&kind=audio"
+        val legacyRes = FoliaBridgeWebViewClient.interceptLocalRequest(
+            host = "localhost",
+            path = FoliaBridgeWebViewClient.LOCAL_MEDIA_PROXY_PATH,
+            method = "GET",
+            encodedQuery = legacyQuery,
+            targetUrlParam = null,
+            requestHeaders = emptyMap(),
+            neteaseBridge = neteaseBridge,
+            sourceHttpProxy = null,
+            localMediaProxy = proxy,
+        )
+        assertNotNull(legacyRes)
+        assertEquals(403, legacyRes!!.statusCode)
+
+        // 7. Embedded cover extraction returns 200 with detected PNG MIME
+        val coverQuery = AndroidLocalLibraryHelper.buildLocalMediaUrl(treeUri, docUri, "embeddedCover").substringAfter('?')
         val coverRes = FoliaBridgeWebViewClient.interceptLocalRequest(
             host = "localhost",
             path = FoliaBridgeWebViewClient.LOCAL_MEDIA_PROXY_PATH,
@@ -330,7 +349,7 @@ class AndroidLocalLibraryBridgeTest {
         assertEquals("image/png", coverRes.mimeType)
         assertArrayEquals(pngCover, coverRes.body)
 
-        // 7. Scan progress dispatch script contains event name and fields
+        // 8. Scan progress dispatch script contains event name and fields
         val script = FoliaAndroidPlugin.buildLocalScanProgressDispatchScript(true, "Music", 4, 12)
         assertTrue(script.contains(FoliaAndroidPlugin.LOCAL_SCAN_PROGRESS_BROWSER_EVENT))
         assertTrue(script.contains("\"completedSongs\":4"))

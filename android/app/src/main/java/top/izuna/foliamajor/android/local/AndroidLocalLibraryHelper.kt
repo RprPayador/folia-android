@@ -52,6 +52,9 @@ internal data class ParsedSafDocumentUri(
 object AndroidLocalLibraryHelper {
 
     const val LOCAL_MEDIA_PROXY_PATH = "/__folia_local_media"
+    const val QUERY_PARAM_TREE_URI = "treeUri"
+    const val QUERY_PARAM_DOCUMENT_URI = "documentUri"
+    const val QUERY_PARAM_KIND = "kind"
     const val MAX_LYRIC_FILE_BYTES: Long = 1024L * 1024L
 
     private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "m4a", "wav", "ogg", "opus", "aac")
@@ -153,7 +156,7 @@ object AndroidLocalLibraryHelper {
         val encTree = URLEncoder.encode(treeUri, "UTF-8")
         val encDoc = URLEncoder.encode(documentUri, "UTF-8")
         val encKind = URLEncoder.encode(kind, "UTF-8")
-        return "$LOCAL_MEDIA_PROXY_PATH?treeUri=$encTree&docUri=$encDoc&kind=$encKind"
+        return "$LOCAL_MEDIA_PROXY_PATH?$QUERY_PARAM_TREE_URI=$encTree&$QUERY_PARAM_DOCUMENT_URI=$encDoc&$QUERY_PARAM_KIND=$encKind"
     }
 
     fun parsePositiveTrackIndex(raw: String?): Int? {

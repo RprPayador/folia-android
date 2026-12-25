@@ -100,9 +100,18 @@ class AndroidLocalMediaProxy(
             )
         }
 
-        val treeUri = FoliaBridgeWebViewClient.extractEncodedQueryParam(encodedQuery, "treeUri")?.trim().orEmpty()
-        val docUri = FoliaBridgeWebViewClient.extractEncodedQueryParam(encodedQuery, "docUri")?.trim().orEmpty()
-        val kind = FoliaBridgeWebViewClient.extractEncodedQueryParam(encodedQuery, "kind")?.trim()?.lowercase() ?: "audio"
+        val treeUri = FoliaBridgeWebViewClient.extractEncodedQueryParam(
+            encodedQuery,
+            AndroidLocalLibraryHelper.QUERY_PARAM_TREE_URI,
+        )?.trim().orEmpty()
+        val docUri = FoliaBridgeWebViewClient.extractEncodedQueryParam(
+            encodedQuery,
+            AndroidLocalLibraryHelper.QUERY_PARAM_DOCUMENT_URI,
+        )?.trim().orEmpty()
+        val kind = FoliaBridgeWebViewClient.extractEncodedQueryParam(
+            encodedQuery,
+            AndroidLocalLibraryHelper.QUERY_PARAM_KIND,
+        )?.trim()?.lowercase() ?: "audio"
 
         val authorizedTrees = dataSource.getAuthorizedTreeUris()
         if (!AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, docUri, authorizedTrees)) {

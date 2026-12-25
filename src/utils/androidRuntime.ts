@@ -24,6 +24,12 @@ export const ANDROID_SOURCE_AUTH_REFRESHED_EVENT = 'folia-android-source-auth-re
 export const ANDROID_LOCAL_SCAN_PROGRESS_EVENT = 'folia-android-local-scan-progress';
 /** Same-origin path intercepted by Android's native WebViewClient for SAF local media streaming. */
 export const ANDROID_LOCAL_MEDIA_PROXY_PATH = '/__folia_local_media';
+/** Canonical query parameter contract shared with AndroidLocalMediaProxy.kt. */
+export const ANDROID_LOCAL_MEDIA_QUERY_PARAMS = {
+    treeUri: 'treeUri',
+    documentUri: 'documentUri',
+    kind: 'kind',
+} as const;
 
 type AndroidBackHandler = () => boolean;
 const androidBackHandlers: AndroidBackHandler[] = [];
@@ -487,9 +493,9 @@ export const buildAndroidLocalMediaUrl = (
     kind: 'audio' | 'cover' | 'embeddedCover' = 'audio',
 ): string => {
     const params = new URLSearchParams({
-        treeUri,
-        documentUri,
-        kind,
+        [ANDROID_LOCAL_MEDIA_QUERY_PARAMS.treeUri]: treeUri,
+        [ANDROID_LOCAL_MEDIA_QUERY_PARAMS.documentUri]: documentUri,
+        [ANDROID_LOCAL_MEDIA_QUERY_PARAMS.kind]: kind,
     });
     return `${ANDROID_LOCAL_MEDIA_PROXY_PATH}?${params.toString()}`;
 };
