@@ -3115,6 +3115,7 @@ export default function App() {
                         onPlaySong={playerPanelModel.panelProps.queue.onPlaySong}
                         onOpenLattice={handleOpenLattice}
                         onOpenSettings={playerPanelModel.panelProps.playback.onOpenSettings}
+                        isDaylight={isDaylight}
                         bgMode={bgMode}
                         hasAiTheme={Boolean(aiTheme)}
                         hasCustomTheme={hasCustomTheme}
