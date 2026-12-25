@@ -7781,6 +7781,8 @@ export default {
       "noBrowserCopyAction": "Salin Tautan Otorisasi",
       "noBrowserCopied": "Tautan otorisasi disalin — tempel ke browser yang tersedia",
       "noBrowserCopyFailed": "Gagal menyalin tautan — periksa izin papan klip",
+      "oauthNotConfiguredTitle": "OAuth Client ID Belum Dikonfigurasi pada Build Ini",
+      "oauthNotConfiguredDescription": "APK ini dibuat tanpa FOLIA_SOUNDCLOUD_OAUTH_CLIENT_ID sehingga otorisasi OAuth Browser Sistem / Custom Tabs tidak dapat dimulai. Gunakan cadangan WebView bawaan di bawah, tautan verifikasi email, Cookie manual, atau versi rilis resmi yang sudah dikonfigurasi.",
       "openExternalBrowser": "Buka di Browser Eksternal",
       "externalBrowserFailed": "Tidak dapat membuka halaman masuk {{provider}} di browser eksternal",
       "openOfficialApp": "Buka Aplikasi {{provider}}",
