@@ -19,6 +19,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.getcapacitor.BridgeActivity
+import top.izuna.foliamajor.android.local.AndroidLocalMediaProxy
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.netease.NeteaseBridge
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
@@ -59,6 +60,9 @@ class MainActivity : BridgeActivity() {
             baseClient = FoliaHttpClients.sourceApiClient(),
             coverClient = FoliaHttpClients.coverClient(applicationContext),
         )
+    }
+    private val localMediaProxy: AndroidLocalMediaProxy by lazy {
+        AndroidLocalMediaProxy.create(applicationContext)
     }
     private val intentState = MainActivityIntentState()
     private var notificationPermissionRequested = false
@@ -338,7 +342,7 @@ class MainActivity : BridgeActivity() {
             // managers do not suspend Chromium's <audio> pipeline, AudioContext, or media controls.
             webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         }
-        bridge.webViewClient = FoliaBridgeWebViewClient(bridge, neteaseBridge, coverSourceProxy) {
+        bridge.webViewClient = FoliaBridgeWebViewClient(bridge, neteaseBridge, coverSourceProxy, localMediaProxy) {
             systemBarsTracker.markPageReloaded()
             systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
         }

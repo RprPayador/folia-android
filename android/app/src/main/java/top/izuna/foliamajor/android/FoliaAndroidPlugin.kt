@@ -19,6 +19,7 @@ import android.view.WindowManager
 import androidx.activity.result.ActivityResult
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsControllerCompat
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -30,6 +31,7 @@ import top.izuna.foliamajor.android.ai.AiCredentialStatus
 import top.izuna.foliamajor.android.ai.AiProxyRequest
 import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
+import top.izuna.foliamajor.android.local.AndroidSafLocalLibrary
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
@@ -66,6 +68,7 @@ class FoliaAndroidPlugin : Plugin() {
         const val MEDIA_ACTION_BROWSER_EVENT = "folia-android-media-action"
         const val BACKGROUND_BROWSER_EVENT = "folia-android-background"
         const val SOURCE_AUTH_CHANGED_BROWSER_EVENT = "folia-android-source-auth-changed"
+        const val LOCAL_SCAN_PROGRESS_BROWSER_EVENT = "folia-android-local-scan-progress"
 
         @Volatile
         var activeInstance: FoliaAndroidPlugin? = null
@@ -146,6 +149,21 @@ class FoliaAndroidPlugin : Plugin() {
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$SOURCE_AUTH_CHANGED_BROWSER_EVENT',{detail:$detail}));})();"
         }
+
+        internal fun buildLocalScanProgressDispatchScript(
+            active: Boolean,
+            folderName: String,
+            completedSongs: Int,
+            totalSongs: Int,
+        ): String {
+            val detail = JSONObject().apply {
+                put("active", active)
+                put("folderName", folderName)
+                put("completedSongs", completedSongs)
+                put("totalSongs", totalSongs)
+            }
+            return "(function(){window.dispatchEvent(new CustomEvent('$LOCAL_SCAN_PROGRESS_BROWSER_EVENT',{detail:$detail}));})();"
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -158,6 +176,9 @@ class FoliaAndroidPlugin : Plugin() {
     }
     private val sourceSecretStore: AndroidSourceSecretStore by lazy {
         AndroidSourceSecretStore.create(context)
+    }
+    private val safLocalLibrary: AndroidSafLocalLibrary by lazy {
+        AndroidSafLocalLibrary(context.applicationContext)
     }
     private val soundCloudOAuthManager: SoundCloudOAuthManager by lazy {
         SoundCloudOAuthManager.create(
@@ -1769,6 +1790,276 @@ class FoliaAndroidPlugin : Plugin() {
             })
         } catch (err: Exception) {
             call.reject("Failed to open official source app", err)
+        }
+    }
+
+    private fun emitLocalScanProgress(active: Boolean, folderName: String, completedSongs: Int, totalSongs: Int) {
+        val payload = JSObject().apply {
+            put("active", active)
+            put("folderName", folderName)
+            put("completedSongs", completedSongs)
+            put("totalSongs", totalSongs)
+        }
+        val script = buildLocalScanProgressDispatchScript(active, folderName, completedSongs, totalSongs)
+        val deliver = Runnable {
+            try {
+                bridge?.webView?.evaluateJavascript(script, null)
+            } catch (_: Exception) {
+                // Fall through to Capacitor listener channel.
+            }
+            try {
+                notifyListeners("localLibraryScanProgress", payload, false)
+            } catch (_: Exception) {
+                // Ignore if bridge is tearing down.
+            }
+        }
+        runOnMainThread { deliver.run() }
+    }
+
+    @PluginMethod
+    fun pickLocalDirectory(call: PluginCall) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+            )
+        }
+        try {
+            startActivityForResult(call, intent, "handlePickLocalDirectoryResult")
+        } catch (_: ActivityNotFoundException) {
+            call.resolve(JSObject().apply {
+                put("status", "failed")
+                put("reason", "picker-unavailable")
+                put("message", "Android document tree picker is unavailable on this device")
+            })
+        } catch (err: Exception) {
+            call.resolve(JSObject().apply {
+                put("status", "failed")
+                put("reason", "picker-failed")
+                put("message", err.message ?: "Failed to open Android folder picker")
+            })
+        }
+    }
+
+    @ActivityCallback
+    private fun handlePickLocalDirectoryResult(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val treeUri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || treeUri == null) {
+            call.resolve(JSObject().apply {
+                put("status", "cancelled")
+            })
+            return
+        }
+        aiExecutor.execute {
+            try {
+                val persisted = safLocalLibrary.persistTreePermission(treeUri)
+                val displayName = safLocalLibrary.resolveTreeDisplayName(treeUri)
+                call.resolve(JSObject().apply {
+                    put("status", "selected")
+                    put("treeUri", treeUri.toString())
+                    put("displayName", displayName)
+                    put("persisted", persisted)
+                })
+            } catch (err: Exception) {
+                call.resolve(JSObject().apply {
+                    put("status", "failed")
+                    put("reason", "persist-failed")
+                    put("message", err.message ?: "Failed to persist folder permission")
+                })
+            }
+        }
+    }
+
+    @PluginMethod
+    fun listLocalDirectories(call: PluginCall) {
+        aiExecutor.execute {
+            try {
+                val dirs = safLocalLibrary.listAuthorizedDirectories()
+                val arr = JSArray()
+                for (dir in dirs) {
+                    arr.put(JSObject().apply {
+                        put("treeUri", dir.treeUri)
+                        put("displayName", dir.displayName)
+                        put("readable", dir.readable)
+                    })
+                }
+                call.resolve(JSObject().apply {
+                    put("directories", arr)
+                })
+            } catch (err: Exception) {
+                call.reject("Failed to list authorized local directories", err)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun checkLocalDirectoryPermission(call: PluginCall) {
+        val treeUri = call.getString("treeUri")?.trim().orEmpty()
+        if (treeUri.isEmpty()) {
+            call.resolve(JSObject().apply {
+                put("granted", false)
+                put("readable", false)
+                put("displayName", "")
+            })
+            return
+        }
+        aiExecutor.execute {
+            try {
+                val info = safLocalLibrary.checkTreePermission(treeUri)
+                call.resolve(JSObject().apply {
+                    put("granted", info.readable)
+                    put("readable", info.readable)
+                    put("displayName", info.displayName)
+                })
+            } catch (err: Exception) {
+                call.reject("Failed to check local directory permission", err)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun releaseLocalDirectory(call: PluginCall) {
+        val treeUri = call.getString("treeUri")?.trim().orEmpty()
+        if (treeUri.isEmpty()) {
+            call.resolve(JSObject().apply { put("released", false) })
+            return
+        }
+        aiExecutor.execute {
+            val released = safLocalLibrary.releaseTreePermission(treeUri)
+            call.resolve(JSObject().apply { put("released", released) })
+        }
+    }
+
+    @PluginMethod
+    fun scanLocalDirectory(call: PluginCall) {
+        val treeUri = call.getString("treeUri")?.trim().orEmpty()
+        if (treeUri.isEmpty()) {
+            call.reject("treeUri is required")
+            return
+        }
+        val rootFolderName = call.getString("rootFolderName")?.trim()
+        val ignoredFolderPaths = LinkedHashSet<String>()
+        val rawIgnored = call.getArray("ignoredFolderPaths")
+        if (rawIgnored != null) {
+            for (i in 0 until rawIgnored.length()) {
+                val path = rawIgnored.optString(i, "").trim()
+                if (path.isNotEmpty()) ignoredFolderPaths.add(path)
+            }
+        }
+        val knownSignatures = LinkedHashMap<String, String>()
+        val rawKnown = call.getObject("knownSignatures")
+        if (rawKnown != null) {
+            val keys = rawKnown.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = rawKnown.optString(key, "")
+                if (value.isNotEmpty()) knownSignatures[key] = value
+            }
+        }
+
+        aiExecutor.execute {
+            var activeFolder = rootFolderName.orEmpty()
+            var lastCompleted = 0
+            var lastTotal = 0
+            try {
+                val result = safLocalLibrary.scanTree(
+                    treeUriString = treeUri,
+                    rootFolderNameOverride = rootFolderName,
+                    ignoredFolderPaths = ignoredFolderPaths,
+                    knownSignatures = knownSignatures,
+                ) { completed, total, folder ->
+                    activeFolder = folder
+                    lastCompleted = completed
+                    lastTotal = total
+                    emitLocalScanProgress(true, folder, completed, total)
+                }
+                emitLocalScanProgress(false, result.rootFolderName, result.audioTracks.size, result.audioTracks.size)
+
+                val filesArr = JSArray()
+                for (file in result.files) {
+                    filesArr.put(JSObject().apply {
+                        put("name", file.name)
+                        put("relativePath", file.relativePath)
+                        put("kind", file.kind)
+                        put("size", file.size)
+                        put("lastModified", file.lastModified)
+                        put("documentUri", file.documentUri)
+                        put("mimeType", file.mimeType)
+                    })
+                }
+
+                val tracksArr = JSArray()
+                for (track in result.audioTracks) {
+                    tracksArr.put(JSObject().apply {
+                        put("documentUri", track.documentUri)
+                        put("fileName", track.fileName)
+                        put("folderName", track.folderName)
+                        put("relativePath", track.relativePath)
+                        put("size", track.size)
+                        put("lastModified", track.lastModified)
+                        put("mimeType", track.mimeType)
+                        put("reused", track.reused)
+                        put("durationMs", track.durationMs)
+                        put("bitrate", track.bitrate)
+                        if (track.title != null) put("title", track.title)
+                        if (track.artist != null) put("artist", track.artist)
+                        if (track.albumArtist != null) put("albumArtist", track.albumArtist)
+                        if (track.album != null) put("album", track.album)
+                        if (track.trackNumber != null) put("trackNumber", track.trackNumber)
+                        if (track.discNumber != null) put("discNumber", track.discNumber)
+                        put("hasEmbeddedCover", track.hasEmbeddedCover)
+                    })
+                }
+
+                val lyricsArr = JSArray()
+                for (lyric in result.lyrics) {
+                    lyricsArr.put(JSObject().apply {
+                        put("name", lyric.name)
+                        put("relativePath", lyric.relativePath)
+                        put("kind", lyric.kind)
+                        put("size", lyric.size)
+                        put("lastModified", lyric.lastModified)
+                        put("content", lyric.content)
+                    })
+                }
+
+                val coversArr = JSArray()
+                for (cover in result.covers) {
+                    coversArr.put(JSObject().apply {
+                        put("name", cover.name)
+                        put("relativePath", cover.relativePath)
+                        put("folderName", cover.folderName)
+                        put("size", cover.size)
+                        put("lastModified", cover.lastModified)
+                        put("documentUri", cover.documentUri)
+                        put("mimeType", cover.mimeType)
+                    })
+                }
+
+                val unreadableArr = JSArray()
+                for (path in result.unreadablePaths) {
+                    unreadableArr.put(path)
+                }
+
+                call.resolve(JSObject().apply {
+                    put("treeUri", result.treeUri)
+                    put("rootFolderName", result.rootFolderName)
+                    put("relevantFileCount", result.relevantFileCount)
+                    put("ignoreRuleCount", result.ignoreRuleCount)
+                    put("unreadablePaths", unreadableArr)
+                    put("files", filesArr)
+                    put("audioTracks", tracksArr)
+                    put("lyrics", lyricsArr)
+                    put("covers", coversArr)
+                })
+            } catch (err: Exception) {
+                if (lastTotal > 0 || activeFolder.isNotEmpty()) {
+                    emitLocalScanProgress(false, activeFolder, lastCompleted, lastTotal)
+                }
+                call.reject("Failed to scan local directory", err)
+            }
         }
     }
 }

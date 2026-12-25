@@ -92,6 +92,7 @@ export const resolveOnlineTabUnavailableReason = (
 /** 本地曲库为什么不可用（可用时为 undefined）。 */
 export const resolveLocalUnavailableReason = (availability: LibraryHomeLocalAvailability): LibraryHomeMessage | undefined => {
     if (availability.supported) return undefined;
+    if (availability.reason === 'android-bridge-unavailable') return { key: 'localMusic.androidNativeRequired' };
     return { key: availability.reason === 'insecure-http' ? 'localMusic.insecureHttpDisabled' : 'localMusic.importNotSupported' };
 };
 
