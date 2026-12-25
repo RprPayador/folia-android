@@ -706,4 +706,235 @@ class NeteaseBridgeRegressionTest {
             deadlineBridge.close()
         }
     }
+
+    @Test
+    fun songUrlV1EnforcesSharedDeadlineAcrossXeapi460KeyRefreshAndRetry() {
+        val keyResponseJson = buildEncryptedXeapiKeyResponse("v-deadline-1")
+        val keyHits = AtomicInteger(0)
+        val xeapiHits = AtomicInteger(0)
+        val eapiHits = AtomicInteger(0)
+
+        val slow460Client = mockClient { url, _, _ ->
+            when {
+                url.contains("/api/bsr/sk/get") -> {
+                    keyHits.incrementAndGet()
+                    Thread.sleep(60)
+                    200 to keyResponseJson
+                }
+                url.contains("/xeapi/song/enhance/player/url/v1") -> {
+                    xeapiHits.incrementAndGet()
+                    Thread.sleep(75)
+                    200 to """{"code":-460,"msg":"cheating"}"""
+                }
+                url.contains("/eapi/song/enhance/player/url/v1") -> {
+                    eapiHits.incrementAndGet()
+                    Thread.sleep(75)
+                    200 to """{"code":200,"data":[{"id":100,"url":null,"code":404}]}"""
+                }
+                else -> 200 to """{"code":200}"""
+            }
+        }
+
+        // Total budget 170ms: initial key (60ms) + first XEAPI -460 (75ms) = 135ms, forced key refresh (60ms)
+        // exhausts budget so recursive XEAPI retry and lower tiers must not stack additional timeouts.
+        val bridge = NeteaseBridge(
+            httpClient = slow460Client,
+            songUrlDeadlineMs = 170L,
+            songUrlHedgeDelayMs = 10_000L,
+        )
+        try {
+            val startedMs = System.currentTimeMillis()
+            bridge.handleRequest("/song/url/v1", "id=100&level=jymaster&cookie=MUSIC_U%3DuserA")
+            val elapsedMs = System.currentTimeMillis() - startedMs
+
+            assertEquals("Recursive XEAPI retry must be skipped once shared deadline is exhausted", 1, xeapiHits.get())
+            assertTrue("Key exchange should run at most twice (initial + forced refresh), got ${keyHits.get()}", keyHits.get() <= 2)
+            assertEquals("EAPI should not run after deadline exhaustion", 0, eapiHits.get())
+            assertTrue("Total elapsed (${elapsedMs}ms) must remain tightly bounded by songUrlDeadlineMs", elapsedMs < 450L)
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun songUrlV1CrossRequestXeapiCooldownSkipsProbesAndRecoversAfterExpiryOrAccountSwitch() {
+        val keyResponseJson = buildEncryptedXeapiKeyResponse("v-cooldown-1")
+        val nowMs = AtomicLong(10_000L)
+        val xeapiHits = AtomicInteger(0)
+        val eapiHits = AtomicInteger(0)
+        var xeapiHealthy = false
+
+        val client = mockClient { url, _, _ ->
+            when {
+                url.contains("/api/bsr/sk/get") -> 200 to keyResponseJson
+                url.contains("/xeapi/song/enhance/player/url/v1") -> {
+                    xeapiHits.incrementAndGet()
+                    if (xeapiHealthy) {
+                        200 to """{"code":200,"data":[{"id":105,"url":"http://m8.music.126.net/xeapi-recovered.mp3","code":200}]}"""
+                    } else {
+                        200 to """{"code":-460,"msg":"risk control"}"""
+                    }
+                }
+                url.contains("/eapi/song/enhance/player/url/v1") -> {
+                    val hit = eapiHits.incrementAndGet()
+                    if (hit == 1) {
+                        // First tier missing -> forces downgrade to second tier in Call 1
+                        200 to """{"code":200,"data":[{"id":101,"url":null,"code":404}]}"""
+                    } else {
+                        200 to """{"code":200,"data":[{"id":101,"url":"http://m8.music.126.net/eapi-ok-$hit.mp3","code":200}]}"""
+                    }
+                }
+                else -> 200 to """{"code":200}"""
+            }
+        }
+
+        val bridge = NeteaseBridge(
+            httpClient = client,
+            xeapiCooldownMs = 5_000L,
+            songUrlHedgeDelayMs = 500L,
+            clockMs = { nowMs.get() },
+        )
+        try {
+            // Call 1 (userA): XEAPI returns -460 (1 initial + 1 key-retry = 2 hits) -> triggers cooldown.
+            // Lower tier in Call 1 must skip XEAPI and resolve via EAPI.
+            val res1 = bridge.handleRequest("/song/url/v1", "id=101&level=jymaster&https=true&cookie=MUSIC_U%3DuserA")
+            assertEquals(200, res1.statusCode)
+            assertTrue(res1.bodyJson.contains("https://m8.music.126.net/eapi-ok-2.mp3"))
+            assertEquals("XEAPI should only run on first tier before entering cooldown", 2, xeapiHits.get())
+            assertEquals(2, eapiHits.get())
+
+            // Call 2 (userA, still inside 5s cooldown): XEAPI must be skipped completely (0 new hits).
+            nowMs.addAndGet(2_000L)
+            val xeapiBeforeCall2 = xeapiHits.get()
+            val res2 = bridge.handleRequest("/song/url/v1", "id=102&level=lossless&https=true&cookie=MUSIC_U%3DuserA")
+            assertEquals(200, res2.statusCode)
+            assertTrue(res2.bodyJson.contains("https://m8.music.126.net/eapi-ok-3.mp3"))
+            assertEquals("Cooldown must suppress XEAPI on subsequent requests", xeapiBeforeCall2, xeapiHits.get())
+
+            // Call 3 (userB): account switch resets cooldown, so XEAPI is probed again (still unhealthy -> re-enters cooldown).
+            val xeapiBeforeUserB = xeapiHits.get()
+            val res3 = bridge.handleRequest("/song/url/v1", "id=103&level=exhigh&https=true&cookie=MUSIC_U%3DuserB")
+            assertEquals(200, res3.statusCode)
+            assertTrue("Account switch should reset XEAPI cooldown", xeapiHits.get() > xeapiBeforeUserB)
+
+            // Call 4 (userB, inside cooldown): skipped again.
+            val xeapiBeforeCall4 = xeapiHits.get()
+            bridge.handleRequest("/song/url/v1", "id=104&level=exhigh&https=true&cookie=MUSIC_U%3DuserB")
+            assertEquals("UserB cooldown must suppress XEAPI", xeapiBeforeCall4, xeapiHits.get())
+
+            // Advance past cooldown & make XEAPI healthy -> half-open probe succeeds and restores XEAPI.
+            nowMs.addAndGet(6_000L)
+            xeapiHealthy = true
+            val res5 = bridge.handleRequest("/song/url/v1", "id=105&level=exhigh&https=true&cookie=MUSIC_U%3DuserB")
+            assertEquals(200, res5.statusCode)
+            assertTrue(res5.bodyJson.contains("https://m8.music.126.net/xeapi-recovered.mp3"))
+            assertEquals("Half-open probe after cooldown expiry must probe XEAPI", xeapiBeforeCall4 + 1, xeapiHits.get())
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun songUrlV1StaggeredHedgingAvoidsAmplificationWhenFastAndCancelsSlowXeapiWhenEapiWins() {
+        val keyResponseJson = buildEncryptedXeapiKeyResponse("v-hedge-1")
+
+        // 1) Normal fast path: XEAPI finishes within hedge delay -> zero EAPI calls.
+        val fastXeapiHits = AtomicInteger(0)
+        val fastEapiHits = AtomicInteger(0)
+        val fastClient = mockClient { url, _, _ ->
+            when {
+                url.contains("/api/bsr/sk/get") -> 200 to keyResponseJson
+                url.contains("/xeapi/song/enhance/player/url/v1") -> {
+                    fastXeapiHits.incrementAndGet()
+                    200 to """{"code":200,"data":[{"id":201,"url":"http://m8.music.126.net/fast-xeapi.mp3","code":200}]}"""
+                }
+                url.contains("/eapi/song/enhance/player/url/v1") -> {
+                    fastEapiHits.incrementAndGet()
+                    200 to """{"code":200,"data":[{"id":201,"url":"http://m8.music.126.net/eapi-unused.mp3","code":200}]}"""
+                }
+                else -> 200 to """{"code":200}"""
+            }
+        }
+        val fastBridge = NeteaseBridge(httpClient = fastClient, songUrlHedgeDelayMs = 200L)
+        try {
+            val res = fastBridge.handleRequest("/song/url/v1", "id=201&level=exhigh&https=true&cookie=MUSIC_U%3DuserA")
+            assertEquals(200, res.statusCode)
+            assertTrue(res.bodyJson.contains("https://m8.music.126.net/fast-xeapi.mp3"))
+            assertEquals(1, fastXeapiHits.get())
+            assertEquals("Fast XEAPI within hedge delay must not trigger EAPI", 0, fastEapiHits.get())
+        } finally {
+            fastBridge.close()
+        }
+
+        // 2) Slow XEAPI path: XEAPI stalls beyond hedge delay -> EAPI hedges concurrently, wins, and cancels slow XEAPI.
+        val slowXeapiDelayMs = 1_500L
+        val hedgeDelayMs = 40L
+        val slowXeapiHits = AtomicInteger(0)
+        val hedgeEapiHits = AtomicInteger(0)
+        val xeapiCancelled = CountDownLatch(1)
+
+        val hedgeClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                val body = when {
+                    url.contains("/api/bsr/sk/get") -> keyResponseJson
+                    url.contains("/xeapi/song/enhance/player/url/v1") -> {
+                        slowXeapiHits.incrementAndGet()
+                        val deadline = System.currentTimeMillis() + slowXeapiDelayMs
+                        while (System.currentTimeMillis() < deadline) {
+                            if (chain.call().isCanceled() || Thread.currentThread().isInterrupted) {
+                                xeapiCancelled.countDown()
+                                throw IOException("Canceled")
+                            }
+                            try {
+                                Thread.sleep(10)
+                            } catch (_: InterruptedException) {
+                                xeapiCancelled.countDown()
+                                throw IOException("Interrupted")
+                            }
+                        }
+                        """{"code":200,"data":[{"id":202,"url":"http://m8.music.126.net/slow-xeapi.mp3","code":200}]}"""
+                    }
+                    url.contains("/eapi/song/enhance/player/url/v1") -> {
+                        hedgeEapiHits.incrementAndGet()
+                        Thread.sleep(15)
+                        """{"code":200,"data":[{"id":202,"url":"http://m8.music.126.net/hedge-eapi.mp3","code":200}]}"""
+                    }
+                    else -> """{"code":200}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody(jsonMediaType))
+                    .build()
+            })
+            .build()
+
+        val hedgeBridge = NeteaseBridge(
+            httpClient = hedgeClient,
+            songUrlDeadlineMs = 3_000L,
+            songUrlHedgeDelayMs = hedgeDelayMs,
+        )
+        try {
+            val startedMs = System.currentTimeMillis()
+            val res = hedgeBridge.handleRequest("/song/url/v1", "id=202&level=exhigh&https=true&cookie=MUSIC_U%3DuserA")
+            val elapsedMs = System.currentTimeMillis() - startedMs
+
+            assertEquals(200, res.statusCode)
+            assertTrue("Expected EAPI hedge to win with playable HTTPS URL", res.bodyJson.contains("https://m8.music.126.net/hedge-eapi.mp3"))
+            assertEquals(1, slowXeapiHits.get())
+            assertEquals(1, hedgeEapiHits.get())
+            assertTrue("Slow XEAPI call must be cancelled once EAPI wins", xeapiCancelled.await(1, TimeUnit.SECONDS))
+            assertTrue(
+                "Hedged resolution (${elapsedMs}ms) must beat serial wait (${slowXeapiDelayMs}ms)",
+                elapsedMs < 600L,
+            )
+            println("[Benchmark] Staggered hedge resolution: hedged=${elapsedMs}ms vs serial>=${slowXeapiDelayMs}ms")
+        } finally {
+            hedgeBridge.close()
+        }
+    }
 }

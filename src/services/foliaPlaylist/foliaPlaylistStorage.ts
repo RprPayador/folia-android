@@ -1,4 +1,5 @@
 import Dexie from 'dexie';
+import type { LocalSong } from '../../types';
 import type { FoliaPlaylist, FoliaPlaylistEntry, FoliaPlaylistSummary } from '../../types/foliaPlaylist';
 import { getFoliaEntryLocalSongId } from '../../utils/foliaPlaylistEntries';
 import { appDatabase } from '../appDatabase';
@@ -549,7 +550,22 @@ export const repairLocalEntryRows = async (removedSongIds: readonly string[] = [
     const localKeys = await db.entries.orderBy('localSongId').primaryKeys();
     if (localKeys.length === 0) return;
     const referenced = [...new Set(localKeys.flatMap(([, key]) => getFoliaEntryLocalSongId({ key }) ?? []))];
-    const { validSongById, canonicalByDuplicateKey } = buildLocalRepairIndex(await appDatabase.local_music.toArray(), removedSongIds);
+    const removedSet = new Set(removedSongIds);
+    const referencedRecords = (await appDatabase.local_music.bulkGet(referenced))
+        .filter((song): song is LocalSong => song !== undefined && !removedSet.has(song.id));
+    const duplicateKeys = [...new Set(
+        referencedRecords
+            .map(song => song.duplicateImportKey ?? getDuplicateImportSongKey(song))
+            .filter((key): key is string => Boolean(key)),
+    )];
+    const groupRecords = duplicateKeys.length > 0
+        ? (await appDatabase.local_music.where('duplicateImportKey').anyOf(duplicateKeys).toArray())
+            .filter(song => !removedSet.has(song.id))
+        : [];
+    const relevantById = new Map<string, LocalSong>();
+    for (const song of referencedRecords) relevantById.set(song.id, song);
+    for (const song of groupRecords) relevantById.set(song.id, song);
+    const { validSongById, canonicalByDuplicateKey } = buildLocalRepairIndex(Array.from(relevantById.values()), removedSongIds);
     const canonicalIdOf = (songId: string): string | null => {
         const song = validSongById.get(songId);
         if (!song) return null;

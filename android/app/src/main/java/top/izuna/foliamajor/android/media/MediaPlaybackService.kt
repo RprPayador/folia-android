@@ -28,12 +28,18 @@ import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import top.izuna.foliamajor.android.FoliaHttpClients
 import top.izuna.foliamajor.android.MainActivity
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.URI
-import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 data class MediaPlaybackStateSnapshot(
     val title: String,
@@ -137,6 +143,30 @@ open class MediaPlaybackService : Service() {
 
         private const val ARTWORK_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
+        private const val ARTWORK_STREAM_BUFFER_BYTES = 8 * 1024
+
+        internal fun readBoundedBytes(
+            input: InputStream,
+            maxBytes: Int = MAX_ARTWORK_BYTES,
+            shouldAbort: () -> Boolean = { false },
+        ): ByteArray? {
+            if (maxBytes < 0 || shouldAbort()) return null
+            val buffer = ByteArray(ARTWORK_STREAM_BUFFER_BYTES)
+            val output = ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                if (shouldAbort()) return null
+                val read = input.read(buffer)
+                if (read == -1) break
+                if (shouldAbort()) return null
+                total += read
+                if (total > maxBytes) return null
+                output.write(buffer, 0, read)
+            }
+            return output.toByteArray()
+        }
 
         fun isAllowedArtworkUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
@@ -329,9 +359,27 @@ open class MediaPlaybackService : Service() {
     private var lastMetadataSignature: String? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val artworkExecutor = Executors.newSingleThreadExecutor()
+    private val activeArtworkCall = AtomicReference<Call?>(null)
     private val artworkClient: OkHttpClient by lazy {
         FoliaHttpClients.artworkClient(applicationContext)
+    }
+
+    internal open fun artworkCallFactory(): Call.Factory = artworkClient
+
+    internal open fun decodeSampledArtwork(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sampleSize = 1
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxDim / sampleSize > 512) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    }
+
+    internal fun cancelActiveArtworkCall() {
+        activeArtworkCall.getAndSet(null)?.cancel()
     }
 
     private val deferredLockReleaseRunnable = Runnable {
@@ -640,11 +688,12 @@ open class MediaPlaybackService : Service() {
         positionMs = pos
 
         if (coverChanged) {
+            cancelActiveArtworkCall()
             currentCoverUrl = cleanCoverUrl
-            if (cleanCoverUrl.isBlank()) {
-                currentArtwork = null
-            } else if (isAllowedArtworkUrl(cleanCoverUrl)) {
+            if (isAllowedArtworkUrl(cleanCoverUrl)) {
                 fetchArtworkAsync(cleanCoverUrl)
+            } else {
+                currentArtwork = null
             }
         }
 
@@ -727,14 +776,14 @@ open class MediaPlaybackService : Service() {
         }
     }
 
-    private fun registerNoisyReceiver() {
+    internal open fun registerNoisyReceiver() {
         if (noisyReceiverRegistered) return
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         ContextCompat.registerReceiver(this, noisyReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         noisyReceiverRegistered = true
     }
 
-    private fun unregisterNoisyReceiver() {
+    internal open fun unregisterNoisyReceiver() {
         if (!noisyReceiverRegistered) return
         try {
             unregisterReceiver(noisyReceiver)
@@ -764,41 +813,63 @@ open class MediaPlaybackService : Service() {
     }
 
     private fun fetchArtworkAsync(url: String) {
-        artworkExecutor.execute {
-            if (isDestroyed || url != currentCoverUrl) return@execute
-            try {
-                val reqBuilder = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", ARTWORK_USER_AGENT)
-                    .header("Accept", "image/*,*/*;q=0.8")
-                resolveArtworkReferer(url)?.let { referer ->
-                    reqBuilder.header("Referer", referer)
-                }
-                artworkClient.newCall(reqBuilder.build()).execute().use { res ->
-                    if (!res.isSuccessful) return@execute
-                    val body = res.body ?: return@execute
-                    val contentLength = body.contentLength()
-                    if (contentLength > 2 * 1024 * 1024L) return@execute
-                    val bytes = body.bytes()
-                    if (bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) return@execute
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    var sampleSize = 1
-                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-                    while (maxDim / sampleSize > 512) {
-                        sampleSize *= 2
-                    }
-                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return@execute
-                    if (isDestroyed || url != currentCoverUrl) return@execute
-                    postToMain {
-                        applyFetchedArtwork(url, bitmap)
+        if (isDestroyed || url != currentCoverUrl) return
+        val reqBuilder = try {
+            Request.Builder()
+                .url(url)
+                .header("User-Agent", ARTWORK_USER_AGENT)
+                .header("Accept", "image/*,*/*;q=0.8")
+                .apply {
+                    resolveArtworkReferer(url)?.let { referer ->
+                        header("Referer", referer)
                     }
                 }
-            } catch (_: Exception) {
-                // Keep previous or empty artwork on network errors
-            }
+        } catch (_: Exception) {
+            return
         }
+
+        val call = artworkCallFactory().newCall(reqBuilder.build())
+        activeArtworkCall.getAndSet(call)?.cancel()
+        if (isDestroyed || url != currentCoverUrl) {
+            activeArtworkCall.compareAndSet(call, null)
+            call.cancel()
+            return
+        }
+
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                activeArtworkCall.compareAndSet(call, null)
+                // Keep previous or empty artwork on network errors or cancellation
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use { res ->
+                        if (call.isCanceled() || isDestroyed || url != currentCoverUrl) return
+                        if (!res.isSuccessful) return
+                        val body = res.body ?: return
+                        val contentLength = body.contentLength()
+                        if (contentLength > MAX_ARTWORK_BYTES.toLong()) return
+                        val bytes = readBoundedBytes(
+                            input = body.byteStream(),
+                            maxBytes = MAX_ARTWORK_BYTES,
+                            shouldAbort = { call.isCanceled() || isDestroyed || url != currentCoverUrl },
+                        ) ?: return
+                        if (bytes.isEmpty()) return
+                        if (call.isCanceled() || isDestroyed || url != currentCoverUrl) return
+                        val bitmap = decodeSampledArtwork(bytes) ?: return
+                        if (call.isCanceled() || isDestroyed || url != currentCoverUrl) return
+                        postToMain {
+                            applyFetchedArtwork(url, bitmap)
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Keep previous or empty artwork on decode or stream errors
+                } finally {
+                    activeArtworkCall.compareAndSet(call, null)
+                }
+            }
+        })
     }
 
     private fun updateMediaSessionMetadataIfChanged(force: Boolean = false) {
@@ -956,6 +1027,7 @@ open class MediaPlaybackService : Service() {
         isPlaying = false
         currentCoverUrl = ""
         currentArtwork = null
+        cancelActiveArtworkCall()
         lastPublishedVisualKey = null
         lastMetadataSignature = null
         clearMainCallbacks()
@@ -978,6 +1050,7 @@ open class MediaPlaybackService : Service() {
 
     override fun onDestroy() {
         isDestroyed = true
+        cancelActiveArtworkCall()
         if (activeInstance === this) {
             activeInstance = null
         }
@@ -988,7 +1061,6 @@ open class MediaPlaybackService : Service() {
             mediaSession.isActive = false
             mediaSession.release()
         }
-        artworkExecutor.shutdownNow()
         super.onDestroy()
     }
 

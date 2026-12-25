@@ -2,9 +2,21 @@ package top.izuna.foliamajor.android
 
 import android.app.Notification
 import android.content.Intent
+import android.graphics.Bitmap
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.view.KeyEvent
+import okhttp3.Call
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.BufferedSource
+import okio.buffer
+import okio.source
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,7 +26,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.izuna.foliamajor.android.media.MediaNotificationVisualKey
 import top.izuna.foliamajor.android.media.MediaPlaybackService
+import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class MediaPlaybackServicePolicyTest {
 
@@ -193,6 +214,16 @@ class MediaPlaybackServicePolicyTest {
         var clearMainCallbacksCount: Int = 0
         var setMetadataCount: Int = 0
         var onStopSelfCallback: (() -> Unit)? = null
+        var customCallFactory: Call.Factory? = null
+        var onDecodeBytes: ((ByteArray) -> Bitmap?)? = null
+
+        override fun artworkCallFactory(): Call.Factory = customCallFactory ?: super.artworkCallFactory()
+
+        override fun decodeSampledArtwork(bytes: ByteArray): Bitmap? = onDecodeBytes?.invoke(bytes) ?: super.decodeSampledArtwork(bytes)
+
+        override fun registerNoisyReceiver() {}
+
+        override fun unregisterNoisyReceiver() {}
 
         override fun isOnMainThread(): Boolean = onMainThread
 
@@ -519,6 +550,314 @@ class MediaPlaybackServicePolicyTest {
     fun notificationSmallIconReflectsActivePlayPauseState() {
         assertEquals(android.R.drawable.ic_media_play, MediaPlaybackService.resolveNotificationSmallIcon(isPlaying = true))
         assertEquals(android.R.drawable.ic_media_pause, MediaPlaybackService.resolveNotificationSmallIcon(isPlaying = false))
+    }
+
+    private fun allocateStubBitmap(): Bitmap {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val field = unsafeClass.getDeclaredField("theUnsafe")
+        field.isAccessible = true
+        val unsafe = field.get(null)
+        val allocateMethod = unsafeClass.getMethod("allocateInstance", Class::class.java)
+        return allocateMethod.invoke(unsafe, Bitmap::class.java) as Bitmap
+    }
+
+    private fun snapshotForCover(title: String, coverUrl: String): MediaPlaybackStateSnapshot =
+        MediaPlaybackStateSnapshot(
+            title = title,
+            artist = "Artist",
+            album = "Album",
+            coverUrl = coverUrl,
+            isPlaying = true,
+            durationMs = 180_000L,
+            positionMs = 0L,
+        )
+
+    @Test
+    fun trackSwitchCancelsSlowInFlightArtworkAndCompletesNewArtworkWithoutHeadOfLineBlocking() {
+        val urlA = "https://p1.music.126.net/slow-cover-a.jpg"
+        val urlB = "https://p1.music.126.net/fast-cover-b.jpg"
+        val slowDelayMs = 1_500L
+
+        val callAStarted = CountDownLatch(1)
+        val callACancelled = CountDownLatch(1)
+        val callBDecoded = CountDownLatch(1)
+        val decodedPayloads = CopyOnWriteArrayList<String>()
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                if (url == urlA) {
+                    callAStarted.countDown()
+                    val deadline = System.currentTimeMillis() + slowDelayMs
+                    while (System.currentTimeMillis() < deadline) {
+                        if (chain.call().isCanceled() || Thread.currentThread().isInterrupted) {
+                            callACancelled.countDown()
+                            throw IOException("Canceled")
+                        }
+                        try {
+                            Thread.sleep(10)
+                        } catch (_: InterruptedException) {
+                            callACancelled.countDown()
+                            throw IOException("Interrupted")
+                        }
+                    }
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body("cover-a".toResponseBody("image/jpeg".toMediaType()))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body("cover-b".toResponseBody("image/jpeg".toMediaType()))
+                        .build()
+                }
+            })
+            .build()
+
+        val service = TestMediaPlaybackService().apply {
+            customCallFactory = client
+            onDecodeBytes = { bytes ->
+                decodedPayloads.add(String(bytes, StandardCharsets.UTF_8))
+                callBDecoded.countDown()
+                null
+            }
+        }
+
+        try {
+            service.applyStateUpdate(snapshotForCover("Song A", urlA))
+            assertTrue("Expected slow request A to start", callAStarted.await(1, TimeUnit.SECONDS))
+
+            val switchStartedMs = System.currentTimeMillis()
+            service.applyStateUpdate(snapshotForCover("Song B", urlB))
+
+            assertTrue("Expected slow request A to be cancelled immediately on track switch", callACancelled.await(1, TimeUnit.SECONDS))
+            assertTrue("Expected fast request B to complete without waiting for A", callBDecoded.await(1, TimeUnit.SECONDS))
+            val switchElapsedMs = System.currentTimeMillis() - switchStartedMs
+
+            assertTrue("Switch to B (${switchElapsedMs}ms) must not block on A (${slowDelayMs}ms)", switchElapsedMs < 600L)
+            assertEquals(listOf("cover-b"), decodedPayloads.toList())
+            assertEquals(urlB, service.currentCoverUrl)
+
+            // Late callback for stale track A must be ignored and never overwrite track B.
+            val metadataCountBeforeStale = service.setMetadataCount
+            service.applyFetchedArtwork(urlA, null)
+            assertEquals(metadataCountBeforeStale, service.setMetadataCount)
+            println("[Benchmark] Track switch artwork readiness: async=${switchElapsedMs}ms vs serial>=${slowDelayMs}ms")
+        } finally {
+            service.onDestroy()
+            client.dispatcher.executorService.shutdownNow()
+        }
+    }
+
+    @Test
+    fun artworkInFlightCallIsPreservedOnSameCoverAndCancelledOnBlankInvalidStopOrDestroy() {
+        val urlA = "https://p1.music.126.net/track-a.jpg"
+        val urlB = "https://p1.music.126.net/track-b.jpg"
+        val urlC = "https://p1.music.126.net/track-c.jpg"
+        val urlD = "https://p1.music.126.net/track-d.jpg"
+
+        val startedMap = mapOf(
+            urlA to CountDownLatch(1),
+            urlB to CountDownLatch(1),
+            urlC to CountDownLatch(1),
+            urlD to CountDownLatch(1),
+        )
+        val cancelledMap = mapOf(
+            urlA to CountDownLatch(1),
+            urlB to CountDownLatch(1),
+            urlC to CountDownLatch(1),
+            urlD to CountDownLatch(1),
+        )
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                startedMap[url]?.countDown()
+                val deadline = System.currentTimeMillis() + 3_000L
+                while (System.currentTimeMillis() < deadline) {
+                    if (chain.call().isCanceled() || Thread.currentThread().isInterrupted) {
+                        cancelledMap[url]?.countDown()
+                        throw IOException("Canceled")
+                    }
+                    try {
+                        Thread.sleep(10)
+                    } catch (_: InterruptedException) {
+                        cancelledMap[url]?.countDown()
+                        throw IOException("Interrupted")
+                    }
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("late".toResponseBody("image/jpeg".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val service = TestMediaPlaybackService().apply {
+            customCallFactory = client
+        }
+
+        try {
+            // 1) Duplicate update with same coverUrl must NOT cancel in-flight request.
+            service.applyStateUpdate(snapshotForCover("Track A", urlA))
+            assertTrue(startedMap[urlA]!!.await(1, TimeUnit.SECONDS))
+            service.applyStateUpdate(snapshotForCover("Track A", urlA).copy(positionMs = 5_000L))
+            assertFalse("Same coverUrl update must not cancel active artwork call", cancelledMap[urlA]!!.await(60, TimeUnit.MILLISECONDS))
+
+            // 2) Switching to blank coverUrl cancels active call.
+            service.applyStateUpdate(snapshotForCover("No Cover", ""))
+            assertTrue("Blank coverUrl must cancel active artwork call", cancelledMap[urlA]!!.await(1, TimeUnit.SECONDS))
+
+            // 3) Switching to non-allowlisted URL cancels active call and clears stale artwork.
+            val staleArtwork = allocateStubBitmap()
+            service.applyStateUpdate(snapshotForCover("Track B", urlB))
+            assertTrue(startedMap[urlB]!!.await(1, TimeUnit.SECONDS))
+            service.applyFetchedArtwork(urlB, staleArtwork)
+            assertEquals(staleArtwork, service.currentArtwork)
+            val metadataCountBeforeUntrusted = service.setMetadataCount
+            val notifyCountBeforeUntrusted = service.notifyCount
+            service.applyStateUpdate(snapshotForCover("Disallowed", "https://evil.example.com/cover.jpg"))
+            assertTrue("Disallowed coverUrl must cancel active artwork call", cancelledMap[urlB]!!.await(1, TimeUnit.SECONDS))
+            assertNull("Switching to untrusted coverUrl must clear stale currentArtwork", service.currentArtwork)
+            assertEquals("https://evil.example.com/cover.jpg", service.currentCoverUrl)
+            assertTrue("Clearing stale artwork must update MediaSession metadata", service.setMetadataCount > metadataCountBeforeUntrusted)
+            assertTrue("Clearing stale artwork must repost notification", service.notifyCount > notifyCountBeforeUntrusted)
+
+            // 3b) Switching to non-HTTPS untrusted URL on same track metadata also clears stale artwork.
+            val staleArtwork2 = allocateStubBitmap()
+            service.currentCoverUrl = urlB
+            service.currentArtwork = staleArtwork2
+            service.applyStateUpdate(snapshotForCover("Track B", "http://p1.music.126.net/insecure-cover.jpg"))
+            assertNull("Switching to non-HTTPS coverUrl must clear stale currentArtwork", service.currentArtwork)
+
+            // 4) stopForegroundAndRelease() cancels active call.
+            service.applyStateUpdate(snapshotForCover("Track C", urlC))
+            assertTrue(startedMap[urlC]!!.await(1, TimeUnit.SECONDS))
+            service.stopForegroundAndRelease()
+            assertTrue("stopForegroundAndRelease must cancel active artwork call", cancelledMap[urlC]!!.await(1, TimeUnit.SECONDS))
+
+            // 5) onDestroy() cancels active call.
+            service.applyStateUpdate(snapshotForCover("Track D", urlD))
+            assertTrue(startedMap[urlD]!!.await(1, TimeUnit.SECONDS))
+            service.onDestroy()
+            assertTrue("onDestroy must cancel active artwork call", cancelledMap[urlD]!!.await(1, TimeUnit.SECONDS))
+        } finally {
+            service.onDestroy()
+            client.dispatcher.executorService.shutdownNow()
+        }
+    }
+
+    @Test
+    fun artworkStreamingReadEnforcesTwoMiBCapForChunkedUnknownLengthResponses() {
+        val exactLimit = ByteArray(MediaPlaybackService.MAX_ARTWORK_BYTES) { 0x2A }
+        val exactResult = MediaPlaybackService.readBoundedBytes(ByteArrayInputStream(exactLimit))
+        assertNotNull("Exact 2 MiB artwork must be accepted", exactResult)
+        assertEquals(MediaPlaybackService.MAX_ARTWORK_BYTES, exactResult!!.size)
+
+        // Streaming 10 MiB chunked payload (contentLength == -1L) must abort right after 2 MiB.
+        val totalStreamBytes = 10 * 1024 * 1024
+        val bytesReadDirect = AtomicInteger(0)
+        val countingOversizedStream = object : InputStream() {
+            private var remaining = totalStreamBytes
+            override fun read(): Int {
+                if (remaining <= 0) return -1
+                remaining--
+                bytesReadDirect.incrementAndGet()
+                return 0x55
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (remaining <= 0) return -1
+                val chunk = minOf(len, remaining)
+                b.fill(0x55, off, off + chunk)
+                remaining -= chunk
+                bytesReadDirect.addAndGet(chunk)
+                return chunk
+            }
+        }
+        val oversizedResult = MediaPlaybackService.readBoundedBytes(countingOversizedStream)
+        assertNull("Artwork exceeding 2 MiB by even 1 byte must be rejected", oversizedResult)
+        assertTrue(
+            "Streaming read must stop shortly after 2 MiB instead of reading full 10 MiB (read=${bytesReadDirect.get()})",
+            bytesReadDirect.get() <= MediaPlaybackService.MAX_ARTWORK_BYTES + 16 * 1024,
+        )
+
+        // End-to-end check via fetchArtworkAsync with OkHttp contentLength() == -1L (chunked).
+        val bytesReadHttp = AtomicInteger(0)
+        val responseClosed = CountDownLatch(1)
+        val decodeCalls = AtomicInteger(0)
+        val chunkedClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val rawStream = object : InputStream() {
+                    private var remaining = totalStreamBytes
+                    override fun read(): Int {
+                        if (remaining <= 0) return -1
+                        remaining--
+                        bytesReadHttp.incrementAndGet()
+                        return 0x7F
+                    }
+
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        if (remaining <= 0) return -1
+                        val chunk = minOf(len, remaining)
+                        b.fill(0x7F, off, off + chunk)
+                        remaining -= chunk
+                        bytesReadHttp.addAndGet(chunk)
+                        return chunk
+                    }
+
+                    override fun close() {
+                        responseClosed.countDown()
+                    }
+                }
+                val chunkedBody = object : ResponseBody() {
+                    override fun contentType() = "image/jpeg".toMediaType()
+                    override fun contentLength(): Long = -1L
+                    override fun source(): BufferedSource = rawStream.source().buffer()
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(chunkedBody)
+                    .build()
+            })
+            .build()
+
+        val service = TestMediaPlaybackService().apply {
+            customCallFactory = chunkedClient
+            onDecodeBytes = {
+                decodeCalls.incrementAndGet()
+                null
+            }
+        }
+
+        try {
+            service.applyStateUpdate(snapshotForCover("Chunked Oversized", "https://p1.music.126.net/oversized.jpg"))
+            assertTrue("Oversized chunked response body must be closed promptly", responseClosed.await(2, TimeUnit.SECONDS))
+            assertEquals("Oversized artwork must never reach bitmap decoding", 0, decodeCalls.get())
+            assertTrue(
+                "HTTP chunked stream must abort right after 2 MiB (read=${bytesReadHttp.get()})",
+                bytesReadHttp.get() <= MediaPlaybackService.MAX_ARTWORK_BYTES + 64 * 1024,
+            )
+            println("[Benchmark] Oversized 10 MiB chunked artwork aborted after ${bytesReadHttp.get()} bytes")
+        } finally {
+            service.onDestroy()
+            chunkedClient.dispatcher.executorService.shutdownNow()
+        }
     }
 
     @Test

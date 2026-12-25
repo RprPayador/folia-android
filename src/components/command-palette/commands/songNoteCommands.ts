@@ -5,6 +5,7 @@ import { useScratchpadStore } from '../../../stores/useScratchpadStore';
 import { isStagePlaybackSong } from '../../../utils/appPlaybackGuards';
 import { markSongMoment } from '../../song-notes/songNotePin';
 import { useSongNotesStore } from '../../song-notes/useSongNotesStore';
+import { supportsScratchpad } from '../../../utils/androidRuntime';
 
 // src/components/command-palette/commands/songNoteCommands.ts
 // 歌曲评论的命令（plan/music-notes-integration-plan.md「命令」）：
@@ -42,6 +43,6 @@ export const songNoteCommands: CommandPaletteCommand[] = [
             scratchpad.setExpanded(false);
             scratchpad.setOpen(true);
         },
-        { icon: MessageSquareQuote },
+        { icon: MessageSquareQuote, isAvailable: supportsScratchpad },
     ),
 ];

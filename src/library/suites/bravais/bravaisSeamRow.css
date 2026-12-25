@@ -444,6 +444,64 @@
     .bravais-seam .bravais-seam-home-row .bravais-seam-tools { gap: 2px; }
 }
 
+/* 极窄横条（<= 480px）或导航段空间不足以维持可读宽度时，启用双行重排（WCAG 2.2 SC 1.4.10 Reflow）：
+   导航段独占整行并允许页签与二级切换自然换行，取消隐藏滚动条与 24px 渐隐遮罩；折叠、账户与工具格排在相邻行。 */
+.bravais-seam .bravais-seam-home-row.is-wrapped {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 100%;
+    align-content: center;
+    row-gap: 6px;
+    padding: 6px 12px;
+    background: var(--bravais-seam-surface, var(--bravais-seam-paper));
+    box-shadow: var(--bravais-seam-shadow);
+}
+
+.bravais-seam .bravais-seam-home-row.is-wrapped > [data-bravais-seam-action='hide'] { margin-right: auto; }
+
+.bravais-seam .bravais-seam-home-row.is-wrapped > .bravais-seam-home-row-nav {
+    order: -1;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    overflow-x: visible;
+    overflow-y: visible;
+}
+
+.bravais-seam .bravais-seam-home-row.is-wrapped > .bravais-seam-home-row-nav.is-overflowing { mask-image: none; }
+
+.bravais-seam .bravais-seam-home-row.is-wrapped .bravais-seam-tabs,
+.bravais-seam .bravais-seam-home-row.is-wrapped .bravais-seam-sections { flex-wrap: wrap; }
+
+@container bravais-seam-row (max-width: 480px) {
+    .bravais-seam .bravais-seam-home-row {
+        flex-wrap: wrap;
+        height: auto;
+        min-height: 100%;
+        align-content: center;
+        row-gap: 6px;
+        padding: 6px 12px;
+        background: var(--bravais-seam-surface, var(--bravais-seam-paper));
+        box-shadow: var(--bravais-seam-shadow);
+    }
+
+    .bravais-seam .bravais-seam-home-row > [data-bravais-seam-action='hide'] { margin-right: auto; }
+
+    .bravais-seam .bravais-seam-home-row > .bravais-seam-home-row-nav {
+        order: -1;
+        flex: 1 0 100%;
+        flex-wrap: wrap;
+        gap: 6px 10px;
+        overflow-x: visible;
+        overflow-y: visible;
+    }
+
+    .bravais-seam .bravais-seam-home-row > .bravais-seam-home-row-nav.is-overflowing { mask-image: none; }
+
+    .bravais-seam .bravais-seam-home-row .bravais-seam-tabs,
+    .bravais-seam .bravais-seam-home-row .bravais-seam-sections { flex-wrap: wrap; }
+}
+
 /* WebView 110（Chromium 110）没有 color-mix()：悬停框与页签浅底会消失，这里换成中性灰（只在不支持的引擎里生效）。 */
 @supports not (color: color-mix(in srgb, #000, #fff)) {
     .bravais-seam .bravais-seam-home-row .bravais-seam-home-tab:hover:not(:disabled) {

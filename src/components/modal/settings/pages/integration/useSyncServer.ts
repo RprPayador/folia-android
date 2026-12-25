@@ -4,8 +4,8 @@ import { createSyncLibraryZipBlob, readSyncLibraryZipFile } from '../../../../..
 import { getSyncConfig, getSyncStatus, saveSyncConfig, setSyncStatus, subscribeSyncConfig, subscribeSyncStatus } from '../../../../../services/sync/syncConfig';
 import { exportSyncLibraryBundle, importSyncLibraryBundle, isSyncLibraryExportBundle, syncNow, testSyncProviderConnection } from '../../../../../services/sync/syncCoordinator';
 import { SYNC_PROVIDER, type SyncLibraryExportBundle, type SyncProviderConfig } from '../../../../../services/sync/syncTypes';
-import { createSafeObjectUrl } from '../../../../../utils/blobGuards';
 import { formatLocalDateTimeStamp } from '../../../../../utils/downloadFileName';
+import { exportBlobFile } from '../../../../../utils/system/fileExport';
 
 // src/components/modal/settings/pages/integration/useSyncServer.ts
 // The sync server form of the 连接与集成 page. The switch, the address and the token are a draft
@@ -134,17 +134,22 @@ export const useSyncServer = () => {
         }
     };
 
-    /** Writes the sync library to a zip file and hands it to the browser as a download. */
+    /** Writes the sync library to a zip file and exports it via the shared file export channel. */
     const exportLibrary = async () => {
         setAction('exporting');
+        setSummary(null);
         try {
-            const url = createSafeObjectUrl(createSyncLibraryZipBlob(await exportSyncLibraryBundle()));
-            if (!url) throw new TypeError('Sync export must produce a Blob');
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `folia-sync-${formatLocalDateTimeStamp()}.zip`;
-            link.click();
-            URL.revokeObjectURL(url);
+            const zipBlob = createSyncLibraryZipBlob(await exportSyncLibraryBundle());
+            const fileName = `folia-sync-${formatLocalDateTimeStamp()}.zip`;
+            const result = await exportBlobFile(zipBlob, fileName, 'application/zip');
+            if (result.status === 'cancelled') {
+                return;
+            }
+            if (result.status !== 'saved') {
+                setSyncStatus({ state: 'error', lastError: result.message || 'Sync library export failed' });
+            }
+        } catch (error) {
+            setSyncStatus({ state: 'error', lastError: errorText(error) });
         } finally {
             setAction('idle');
         }

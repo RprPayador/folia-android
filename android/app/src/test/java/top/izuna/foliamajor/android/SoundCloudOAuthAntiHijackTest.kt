@@ -22,6 +22,7 @@ import top.izuna.foliamajor.android.source.CustomTabsLauncher
 import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
 import top.izuna.foliamajor.android.source.SoundCloudOAuthExchangeResult
 import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
+import top.izuna.foliamajor.android.source.SoundCloudWebLoginRoute
 import java.net.URI
 import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
@@ -273,6 +274,55 @@ class SoundCloudOAuthAntiHijackTest {
         assertTrue("Retry PKCE exchange must succeed", exchange is SoundCloudOAuthExchangeResult.Success)
         assertEquals("oauth_token=retry-ok-token-999", secretStore.readCookie("soundcloud"))
         assertFalse(manager.hasActivePendingSession())
+    }
+
+    @Test
+    fun unconfiguredSoundCloudOAuthReturnsExplicitNotConfiguredRouteInsteadOfSilentWebViewFallback() {
+        assertEquals(
+            SoundCloudWebLoginRoute.OAUTH_NOT_CONFIGURED,
+            SoundCloudOAuthManager.resolveWebLoginRoute(
+                sourceId = "soundcloud",
+                hasSafeInitialUrl = false,
+                preferEmbeddedWebView = false,
+                isOAuthConfigured = false,
+            ),
+        )
+        assertEquals(
+            SoundCloudWebLoginRoute.OAUTH_CUSTOM_TABS,
+            SoundCloudOAuthManager.resolveWebLoginRoute(
+                sourceId = "soundcloud",
+                hasSafeInitialUrl = false,
+                preferEmbeddedWebView = false,
+                isOAuthConfigured = true,
+            ),
+        )
+        assertEquals(
+            SoundCloudWebLoginRoute.EMBEDDED_WEBVIEW,
+            SoundCloudOAuthManager.resolveWebLoginRoute(
+                sourceId = "soundcloud",
+                hasSafeInitialUrl = false,
+                preferEmbeddedWebView = true,
+                isOAuthConfigured = false,
+            ),
+        )
+        assertEquals(
+            SoundCloudWebLoginRoute.EMBEDDED_WEBVIEW,
+            SoundCloudOAuthManager.resolveWebLoginRoute(
+                sourceId = "soundcloud",
+                hasSafeInitialUrl = true,
+                preferEmbeddedWebView = false,
+                isOAuthConfigured = false,
+            ),
+        )
+        assertEquals(
+            SoundCloudWebLoginRoute.EMBEDDED_WEBVIEW,
+            SoundCloudOAuthManager.resolveWebLoginRoute(
+                sourceId = "bandcamp",
+                hasSafeInitialUrl = false,
+                preferEmbeddedWebView = false,
+                isOAuthConfigured = false,
+            ),
+        )
     }
 
     private fun extractQueryParam(url: String, key: String): String? {

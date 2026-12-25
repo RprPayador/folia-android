@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { extractThemeColorsFromPixels } from '../../../src/utils/colorExtractor';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { extractThemeColorsFromPixels, loadImagePixels } from '../../../src/utils/colorExtractor';
 import { hexToOklch, getHueDistance } from '../../../src/utils/themeColorMath';
 
 // test/unit/utils/colorExtractor.test.ts
@@ -49,5 +49,49 @@ describe('extractThemeColorsFromPixels', () => {
         expect(extractThemeColorsFromPixels(image([[255, 0, 0, 10], 50], [[20, 40, 60], 10]), 3)).toHaveLength(1);
         expect(extractThemeColorsFromPixels(new Uint8ClampedArray(), 3)).toEqual([]);
         expect(extractThemeColorsFromPixels(image([[20, 40, 60], 10]), 0)).toEqual([]);
+    });
+});
+
+describe('loadImagePixels cover proxy integration', () => {
+    const originalFetch = globalThis.fetch;
+
+    afterEach(() => {
+        globalThis.fetch = originalFetch;
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+
+    it('returns null immediately without fetching when signal is already aborted', async () => {
+        const fetchMock = vi.fn();
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+        const controller = new AbortController();
+        controller.abort();
+
+        const pixels = await loadImagePixels('/api/lyric-proxy?url=https%3A%2F%2Fp1.music.126.net%2Faborted.jpg', {
+            silent: true,
+            priority: 'low',
+            signal: controller.signal,
+        });
+        expect(pixels).toBeNull();
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('retries transient 503 responses on proxied cover URLs before returning null on exhausted failure', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn(() => Promise.resolve(new Response('', {
+            status: 503,
+            headers: { 'Retry-After': '0' },
+        })));
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+        const pending = loadImagePixels('/api/lyric-proxy?url=https%3A%2F%2Fp1.music.126.net%2F503-test.jpg', {
+            silent: true,
+            priority: 'low',
+        });
+        await vi.runAllTimersAsync();
+
+        await expect(pending).resolves.toBeNull();
+        expect(fetchMock).toHaveBeenCalledTimes(4); // 1 initial + 3 bounded retries
     });
 });

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle,
@@ -191,6 +192,13 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         }
         const result = await onTriggerWebLogin?.(providerId);
         if (!mountedRef.current) return;
+        if (result && result.status === 'failed' && result.errorCode === 'not_configured') {
+            setBrowserRecovery({
+                errorCode: 'not_configured',
+                url: null,
+            });
+            return;
+        }
         if (result && result.status === 'failed' && (result.errorCode === 'no_browser_available' || result.url)) {
             setBrowserRecovery({
                 errorCode: result.errorCode || 'no_browser_available',
@@ -308,7 +316,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         ? 'border-black/12 bg-white text-zinc-800 hover:bg-zinc-100'
         : 'border-white/15 bg-white/[0.06] text-zinc-100 hover:bg-white/[0.12]';
 
-    return (
+    const dialog = (
         <div
             data-folia-keyboard-window="true"
             data-testid="android-cookie-login-dialog"
@@ -368,43 +376,54 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                             </span>
                         </button>
 
-                        {browserRecovery && (
-                            <div
-                                data-testid="android-dialog-no-browser-recovery"
-                                className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/12 p-3 text-xs text-amber-200"
-                            >
-                                <div className="flex items-start gap-2">
-                                    <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-400" />
-                                    <div className="min-w-0 flex-1 space-y-1.5">
-                                        <p className="font-semibold text-amber-300">
-                                            {t('android.cookieDialog.noBrowserTitle')}
-                                        </p>
-                                        <p className="text-[11px] leading-relaxed text-amber-100/90">
-                                            {t('android.cookieDialog.noBrowserDescription', { provider: providerLabel })}
-                                        </p>
-                                        {browserRecovery.url && (
-                                            <button
-                                                type="button"
-                                                data-testid="android-dialog-copy-recovery-url-btn"
-                                                onClick={() => { void handleCopyRecoveryUrl(); }}
-                                                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-400/20 px-3 text-[11px] font-semibold text-amber-100 transition-colors hover:bg-amber-400/30"
-                                            >
-                                                <Copy size={13} />
-                                                <span>{t('android.cookieDialog.noBrowserCopyAction')}</span>
-                                            </button>
-                                        )}
-                                        {recoveryCopyFeedback && (
-                                            <p
-                                                data-testid="android-dialog-copy-recovery-feedback"
-                                                className="text-[11px] text-amber-200"
-                                            >
-                                                {recoveryCopyFeedback}
+                        {browserRecovery && (() => {
+                            const isOAuthNotConfigured = browserRecovery.errorCode === 'not_configured';
+                            return (
+                                <div
+                                    data-testid={
+                                        isOAuthNotConfigured
+                                            ? 'android-dialog-oauth-not-configured'
+                                            : 'android-dialog-no-browser-recovery'
+                                    }
+                                    className={`mt-3 rounded-xl border border-amber-500/40 p-3 text-xs ${isDaylight ? 'bg-amber-50 text-amber-950' : 'bg-amber-500/12 text-amber-200'}`}
+                                >
+                                    <div className="flex items-start gap-2">
+                                        <AlertTriangle size={15} className={`mt-0.5 shrink-0 ${isDaylight ? 'text-amber-600' : 'text-amber-400'}`} />
+                                        <div className="min-w-0 flex-1 space-y-1.5">
+                                            <p className={`font-semibold ${isDaylight ? 'text-amber-900' : 'text-amber-300'}`}>
+                                                {isOAuthNotConfigured
+                                                    ? t('android.cookieDialog.oauthNotConfiguredTitle')
+                                                    : t('android.cookieDialog.noBrowserTitle')}
                                             </p>
-                                        )}
+                                            <p className={`text-[11px] leading-relaxed ${isDaylight ? 'text-amber-900/90' : 'text-amber-100/90'}`}>
+                                                {isOAuthNotConfigured
+                                                    ? t('android.cookieDialog.oauthNotConfiguredDescription', { provider: providerLabel })
+                                                    : t('android.cookieDialog.noBrowserDescription', { provider: providerLabel })}
+                                            </p>
+                                            {!isOAuthNotConfigured && browserRecovery.url && (
+                                                <button
+                                                    type="button"
+                                                    data-testid="android-dialog-copy-recovery-url-btn"
+                                                    onClick={() => { void handleCopyRecoveryUrl(); }}
+                                                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-3 text-[11px] font-semibold transition-colors ${isDaylight ? 'border-amber-500/40 bg-amber-500/15 text-amber-950 hover:bg-amber-500/25' : 'border-amber-400/40 bg-amber-400/20 text-amber-100 hover:bg-amber-400/30'}`}
+                                                >
+                                                    <Copy size={13} />
+                                                    <span>{t('android.cookieDialog.noBrowserCopyAction')}</span>
+                                                </button>
+                                            )}
+                                            {recoveryCopyFeedback && (
+                                                <p
+                                                    data-testid="android-dialog-copy-recovery-feedback"
+                                                    className={`text-[11px] ${isDaylight ? 'text-amber-900' : 'text-amber-200'}`}
+                                                >
+                                                    {recoveryCopyFeedback}
+                                                </p>
+                                            )}
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-                        )}
+                            );
+                        })()}
 
                         {hasExternalBrowserUrl && (
                             <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -592,6 +611,8 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
             </div>
         </div>
     );
+
+    return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
 };
 
 export default AndroidCookieLoginDialog;

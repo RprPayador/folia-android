@@ -104,4 +104,11 @@ describe('startup experience gate', () => {
         expect(resolveStartupExperienceStep({ ...owed, isCurrentRelease: false, isPonderOnboardingOpen: true })).toBeNull();
         expect(resolveStartupExperienceStep({ ...owed, isCurrentRelease: false, isLocalFolderAccessPromptOpen: true })).toBeNull();
     });
+
+    it('lets Android open local-folder-access directly without waiting on desktop-only onboarding modals', () => {
+        const owed = { ...readyState, isAndroid: true, needsLocalFolderAccessPrompt: true };
+        expect(resolveStartupExperienceStep(owed)).toBe('local-folder-access');
+        expect(resolveStartupExperienceStep({ ...owed, isLocalFolderAccessPromptOpen: true })).toBeNull();
+        expect(resolveStartupExperienceStep({ ...readyState, isAndroid: true })).toBeNull();
+    });
 });

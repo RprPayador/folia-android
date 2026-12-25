@@ -48,7 +48,7 @@ export const Button: React.FC<ButtonProps> = ({ onClick, variant, icon: Icon, ti
                 aria-label={children ? undefined : tip}
                 // An icon alone says what it does, not to what: the row it sits in says that.
                 aria-describedby={children ? undefined : labelId}
-                className={`${BASE_CLASS} ${(children ? TEXT_CLASS : ICON_CLASS)[variant ?? 'fill']}`}
+                className={`st-btn ${children ? '' : 'st-icon-btn '}${BASE_CLASS} ${(children ? TEXT_CLASS : ICON_CLASS)[variant ?? 'fill']}`}
             >
                 {Icon && <Icon size={14} />}
                 {children}

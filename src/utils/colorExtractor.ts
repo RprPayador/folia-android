@@ -2,17 +2,36 @@ import { extractRepresentativeColorsFromPixels } from './colorPalette';
 import { isCoverFetchedThroughProxy } from './coverUrl';
 import { oklabDistance, oklabToSrgb, srgbToOklab, type Oklab } from './oklab';
 import { lyricProxyWebUrl } from '../services/lyricProxy';
+import {
+    coverProxyQueue,
+    isAbortError,
+    isCoverProxyUrl,
+    type CoverProxyPriority,
+} from './coverProxyQueue';
 
 // src/utils/colorExtractor.ts
 // Reads a cover's pixels and turns them into colours: identity colours for theme building
 // (extractColors) and population-weighted ones for backgrounds (extractRepresentativeColors).
+
+export interface CoverPixelLoadOptions {
+    silent?: boolean;
+    priority?: CoverProxyPriority;
+    signal?: AbortSignal;
+}
+
+interface PendingPixelRead {
+    promise: Promise<Uint8ClampedArray | null>;
+    waiters: number;
+    controller: AbortController | null;
+    promote: () => void;
+}
 
 const SAMPLE_SIZE = 50;
 const COLOR_CACHE_LIMIT = 64;
 
 let scratchCanvas: HTMLCanvasElement | null = null;
 let scratchCtx: CanvasRenderingContext2D | null = null;
-const pendingPixelReads = new Map<string, Promise<Uint8ClampedArray | null>>();
+const pendingPixelReads = new Map<string, PendingPixelRead>();
 const themeColorCache = new Map<string, string[]>();
 const representativeColorCache = new Map<string, string[]>();
 
@@ -66,54 +85,149 @@ export const resolveCorsSafeImageUrl = (imageUrl: string): string => {
     return lyricProxyWebUrl(httpsTarget);
 };
 
+const readPixelsFromImageElement = (
+    src: string,
+    { crossOrigin, silent }: { crossOrigin: boolean; silent: boolean },
+): Promise<Uint8ClampedArray | null> => new Promise<Uint8ClampedArray | null>((resolve) => {
+    const img = new Image();
+    if (crossOrigin) {
+        img.crossOrigin = 'Anonymous';
+    }
+
+    img.onload = () => {
+        const ctx = acquireSampleContext();
+        if (!ctx || !scratchCanvas) {
+            resolve(null);
+            return;
+        }
+
+        try {
+            // A 1000 px cover shrunk to 50 px with the default (low) filter is close to point
+            // sampling: single JPEG-noise pixels survive as outlier colours.
+            ctx.clearRect(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+            resolve(ctx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data);
+        } catch (error) {
+            // Drop a tainted shared canvas so subsequent CORS-clean covers can still be read.
+            resetSampleContext();
+            // 画布被跨源图片污染时 getImageData 抛错；不吞掉的话这个 Promise 永远不 resolve。
+            if (!silent) console.warn('Failed to read image pixels for color extraction', error);
+            resolve(null);
+        }
+    };
+
+    img.onerror = (e) => {
+        if (!silent) console.warn('Failed to load image for color extraction', e);
+        resolve(null);
+    };
+    img.src = src;
+});
+
+const readPixelsFromBlob = async (blob: Blob, silent: boolean): Promise<Uint8ClampedArray | null> => {
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+        return await readPixelsFromImageElement(objectUrl, { crossOrigin: false, silent });
+    } finally {
+        URL.revokeObjectURL(objectUrl);
+    }
+};
+
+const attachWaiter = (
+    requestUrl: string,
+    entry: PendingPixelRead,
+    signal?: AbortSignal,
+): Promise<Uint8ClampedArray | null> => {
+    if (!signal) {
+        return entry.promise;
+    }
+    if (signal.aborted) {
+        return Promise.resolve(null);
+    }
+    return new Promise<Uint8ClampedArray | null>((resolve) => {
+        let done = false;
+        const onAbort = () => {
+            if (done) return;
+            done = true;
+            entry.waiters = Math.max(0, entry.waiters - 1);
+            if (entry.waiters === 0 && entry.controller) {
+                entry.controller.abort();
+                if (pendingPixelReads.get(requestUrl) === entry) {
+                    pendingPixelReads.delete(requestUrl);
+                }
+            }
+            resolve(null);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        void entry.promise.then((pixels) => {
+            if (done) return;
+            done = true;
+            signal.removeEventListener('abort', onAbort);
+            resolve(pixels);
+        });
+    });
+};
+
 /**
  * 把图片缩到 50×50 读出像素（crossOrigin 匿名请求）。图片加载失败、没有 CORS 头、画布被污染（读像素抛
  * SecurityError）时都返回 null。silent：失败时不打 warn（墙上一批头像取色时用，失败只是回退）。
  */
-export const loadImagePixels = (imageUrl: string, { silent = false }: { silent?: boolean } = {}): Promise<Uint8ClampedArray | null> => {
+export const loadImagePixels = (
+    imageUrl: string,
+    { silent = false, priority = 'high', signal }: CoverPixelLoadOptions = {},
+): Promise<Uint8ClampedArray | null> => {
+    if (signal?.aborted) return Promise.resolve(null);
     const requestUrl = resolveCorsSafeImageUrl(imageUrl);
-    const inFlight = pendingPixelReads.get(requestUrl);
-    if (inFlight) return inFlight;
+    const existing = pendingPixelReads.get(requestUrl);
+    if (existing) {
+        if (priority === 'high') existing.promote();
+        existing.waiters += 1;
+        return attachWaiter(requestUrl, existing, signal);
+    }
 
-    const task = new Promise<Uint8ClampedArray | null>(resolve => {
-        const img = new Image();
-        img.crossOrigin = 'Anonymous';
+    const useProxyQueue = isCoverProxyUrl(requestUrl) && typeof fetch === 'function';
+    const controller = useProxyQueue && typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const handle = useProxyQueue
+        ? coverProxyQueue.enqueue(requestUrl, { priority, signal: controller?.signal })
+        : null;
 
-        img.onload = () => {
-            const ctx = acquireSampleContext();
-            if (!ctx || !scratchCanvas) {
-                resolve(null);
-                return;
+    const entry: PendingPixelRead = {
+        promise: Promise.resolve(null),
+        waiters: 1,
+        controller,
+        promote: () => handle?.promote(),
+    };
+
+    const task = (async (): Promise<Uint8ClampedArray | null> => {
+        if (!handle) {
+            return await readPixelsFromImageElement(requestUrl, { crossOrigin: true, silent });
+        }
+        try {
+            const response = await handle.promise;
+            if (!response.ok) {
+                if (!silent) console.warn(`[ColorExtractor] Failed to fetch image for color extraction: ${response.status}`);
+                return null;
             }
-
-            try {
-                // A 1000 px cover shrunk to 50 px with the default (low) filter is close to point
-                // sampling: single JPEG-noise pixels survive as outlier colours.
-                ctx.clearRect(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
-                ctx.imageSmoothingEnabled = true;
-                ctx.imageSmoothingQuality = 'high';
-                ctx.drawImage(img, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
-                resolve(ctx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data);
-            } catch (error) {
-                // Drop a tainted shared canvas so subsequent CORS-clean covers can still be read.
-                resetSampleContext();
-                // 画布被跨源图片污染时 getImageData 抛错；不吞掉的话这个 Promise 永远不 resolve。
-                if (!silent) console.warn('Failed to read image pixels for color extraction', error);
-                resolve(null);
+            const blob = await response.blob();
+            if (controller?.signal.aborted) return null;
+            return await readPixelsFromBlob(blob, silent);
+        } catch (error) {
+            if (isAbortError(error) || controller?.signal.aborted) {
+                return null;
             }
-        };
-
-        img.onerror = (e) => {
-            if (!silent) console.warn('Failed to load image for color extraction', e);
-            resolve(null);
-        };
-        img.src = requestUrl;
-    }).finally(() => {
-        pendingPixelReads.delete(requestUrl);
+            if (!silent) console.warn('[ColorExtractor] Failed to load image for color extraction', error);
+            return null;
+        }
+    })().finally(() => {
+        if (pendingPixelReads.get(requestUrl) === entry) {
+            pendingPixelReads.delete(requestUrl);
+        }
     });
 
-    pendingPixelReads.set(requestUrl, task);
-    return task;
+    entry.promise = task;
+    pendingPixelReads.set(requestUrl, entry);
+    return attachWaiter(requestUrl, entry, signal);
 };
 
 type Cluster = Oklab & { weight: number; };
@@ -240,11 +354,16 @@ export const extractThemeColorsFromPixels = (imageData: Uint8ClampedArray, count
     return picks.map(pick => toHex(oklabToSrgb(pick)));
 };
 
-export const extractColors = async (imageUrl: string, count: number = 5): Promise<string[]> => {
+export const extractColors = async (
+    imageUrl: string,
+    count: number = 5,
+    options: CoverPixelLoadOptions = {},
+): Promise<string[]> => {
     const cacheKey = `${count}:${imageUrl}`;
     const cached = getCachedPalette(themeColorCache, cacheKey);
     if (cached) return cached;
-    const pixels = await loadImagePixels(imageUrl);
+    const pixels = await loadImagePixels(imageUrl, options);
+    if (options.signal?.aborted) return [];
     const colors = pixels ? extractThemeColorsFromPixels(pixels, count) : [];
     setCachedPalette(themeColorCache, cacheKey, colors);
     return colors;
@@ -253,11 +372,13 @@ export const extractColors = async (imageUrl: string, count: number = 5): Promis
 export const extractRepresentativeColors = async (
     imageUrl: string,
     count: number = 5,
+    options: CoverPixelLoadOptions = {},
 ): Promise<string[]> => {
     const cacheKey = `${count}:${imageUrl}`;
     const cached = getCachedPalette(representativeColorCache, cacheKey);
     if (cached) return cached;
-    const pixels = await loadImagePixels(imageUrl);
+    const pixels = await loadImagePixels(imageUrl, options);
+    if (options.signal?.aborted) return [];
     const colors = pixels ? extractRepresentativeColorsFromPixels(pixels, count) : [];
     setCachedPalette(representativeColorCache, cacheKey, colors);
     return colors;

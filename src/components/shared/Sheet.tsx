@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import type { Theme } from '../../types';
+import { isAndroidApp } from '../../utils/androidRuntime';
 import { SettingsKitThemeContext, settingsTokens, useSettingsKitTheme } from '../modal/settings/kit/kitTheme';
 import { KIT_EASE, KIT_MOTION, kitMotionTokens, kitTransition, useKitReducedMotion } from '../modal/settings/kit/motion';
 import { Tooltip } from '../modal/settings/kit';
@@ -174,6 +176,11 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
     keepsHotkeys = false,
 }) => {
     const { t } = useTranslation();
+    const isAndroid = isAndroidApp();
+    const isCompactHeight = useMediaQuery('(max-height: 500px)');
+    const isAndroidCompactHeight = isAndroid && isCompactHeight;
+    const overlayInset = isAndroidCompactHeight ? 8 : 16;
+    const panelSizeClass = isAndroidCompactHeight && size === 'side' ? 'min-h-0 w-[772px]' : SIZE_CLASS[size];
     const kitTheme = useSettingsKitTheme();
     const isDaylight = isDaylightProp ?? kitTheme.isDaylight;
     const theme = kitTheme.theme;
@@ -215,11 +222,11 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
             style={{
                 ...overlayTokens(isDaylight, theme),
                 paddingTop: restHeight
-                    ? `max(calc(var(--folia-safe-top, 0px) + 16px), calc(50vh - ${restHeight / 2}px))`
-                    : 'calc(var(--folia-safe-top, 0px) + 16px)',
-                paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
-                paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 16px)',
-                paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
+                    ? `max(calc(var(--folia-safe-top, 0px) + ${overlayInset}px), calc(50vh - ${restHeight / 2}px))`
+                    : `calc(var(--folia-safe-top, 0px) + ${overlayInset}px)`,
+                paddingRight: `calc(var(--folia-safe-right, 0px) + ${overlayInset}px)`,
+                paddingBottom: `calc(var(--folia-safe-bottom, 0px) + ${overlayInset}px)`,
+                paddingLeft: `calc(var(--folia-safe-left, 0px) + ${overlayInset}px)`,
             }}
             onMouseDown={(event) => {
                 isMouseDownOnOverlayRef.current = event.target === event.currentTarget;
@@ -246,7 +253,7 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
                 initial={cameFrom}
                 animate={{ opacity: 1, x: 0, y: 0, scale: 1, transition: kitTransition('unfold', reduced) }}
                 exit={exit}
-                className={`st-window relative flex max-h-[min(720px,100%)] max-w-full flex-col overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[var(--sheet-shadow),0_0_0_1px_var(--st-line2)] ${SIZE_CLASS[size]}${underlay ? ' isolate' : ''}`}
+                className={`st-window relative flex max-h-[min(720px,100%)] max-w-full flex-col overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[var(--sheet-shadow),0_0_0_1px_var(--st-line2)] ${panelSizeClass}${underlay ? ' isolate' : ''}`}
                 // The panel holds focus without a mark of its own.
                 style={{ outline: 'none', ...panelTokens(isDaylight, theme, reduced) }}
             >
@@ -254,7 +261,7 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
                     {underlay && <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">{underlay}</div>}
                     {overlay && <div aria-hidden className="pointer-events-none absolute inset-0 z-10">{overlay}</div>}
                     {withAside(aside, <>
-                    <header className={`flex shrink-0 items-start gap-3 pl-6 pr-4 pt-4 ${body === 'panes' ? 'border-b border-[var(--st-line)] pb-3' : ''}`}>
+                    <header className={`flex shrink-0 items-start gap-3 ${isAndroidCompactHeight ? 'pl-4 pr-2.5 pt-2.5' : 'pl-6 pr-4 pt-4'} ${body === 'panes' ? `border-b border-[var(--st-line)] ${isAndroidCompactHeight ? 'pb-2' : 'pb-3'}` : ''}`}>
                         <div className={`st-t-fast min-w-0 flex-1 transition-opacity ${quiet ? 'opacity-0' : ''}`}>
                             <h2 id={titleId} className={`text-base font-semibold leading-8 ${titleLead ? 'flex items-center gap-2.5' : ''}`}>
                                 {titleLead}
@@ -274,22 +281,22 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
                                 aria-label={t('ui.close')}
                                 // Not `disabled`: the dimmed X still takes the pointer and the keyboard, so its tip can show.
                                 aria-disabled={closeDisabled || undefined}
-                                className={`st-t-fast grid h-8 w-8 place-items-center rounded-lg text-[color:var(--st-t2)] transition-[background-color,color,opacity] ${closeDisabled ? 'cursor-not-allowed opacity-40' : 'hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)]'}`}
+                                className={`st-t-fast grid place-items-center text-[color:var(--st-t2)] transition-[background-color,color,opacity] ${isAndroid ? 'h-11 w-11 rounded-xl' : 'h-8 w-8 rounded-lg'} ${closeDisabled ? 'cursor-not-allowed opacity-40' : 'hover:bg-[var(--st-fill)] hover:text-[color:var(--st-t1)]'}`}
                             >
-                                <X size={16} />
+                                <X size={isAndroid ? 20 : 16} />
                             </button>
                         </Tooltip>
                     </header>
 
                     <div
                         tabIndex={body === 'scroll' ? 0 : undefined}
-                        className={`min-h-0 flex-1 ${BODY_CLASS[body]} ${body === 'panes' ? '' : `px-6 ${size === 's' ? 'pb-4 pt-1' : 'pb-5 pt-3'}`}`}
+                        className={`min-h-0 flex-1 ${BODY_CLASS[body]}${isAndroid && body === 'scroll' ? ' android-scroll' : ''} ${body === 'panes' ? '' : `${isAndroidCompactHeight ? 'px-4' : 'px-6'} ${size === 's' ? (isAndroidCompactHeight ? 'pb-2.5 pt-1' : 'pb-4 pt-1') : (isAndroidCompactHeight ? 'pb-3 pt-1.5' : 'pb-5 pt-3')}`}`}
                     >
                         {children}
                     </div>
 
                     {(footer || footerNote) && (
-                        <footer className={`flex shrink-0 flex-wrap items-center justify-end gap-2 px-4 ${size === 's' ? 'pb-4 pt-1' : 'border-t border-[var(--st-line)] py-3'}`}>
+                        <footer className={`flex shrink-0 flex-wrap items-center justify-end gap-2 px-4 ${size === 's' ? (isAndroidCompactHeight ? 'pb-2.5 pt-1' : 'pb-4 pt-1') : `border-t border-[var(--st-line)] ${isAndroidCompactHeight ? 'py-2' : 'py-3'}`}`}>
                             {footerNote && (
                                 <div className="mr-auto min-w-0 flex-1 text-xs leading-[18px] text-[color:var(--st-t2)]">{footerNote}</div>
                             )}
@@ -318,7 +325,7 @@ export const Sheet: React.FC<SheetProps> = ({ isOpen, ...frame }) => {
     );
 };
 
-const BUTTON_CLASS = 'st-t-fast inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] transition-[background-color,color,opacity,scale] enabled:active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
+const BUTTON_CLASS = 'st-t-fast inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg transition-[background-color,color,opacity,scale] enabled:active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
 
 const BUTTON_VARIANT_CLASS = {
     fill: 'bg-[var(--st-fill)] text-[color:var(--st-t1)] enabled:hover:bg-[var(--st-fill2)]',
@@ -332,8 +339,15 @@ type SheetButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'cla
 };
 
 /** A button of a sheet's bottom line: filled by default, as the settings kit's button is. */
-export const SheetButton: React.FC<SheetButtonProps> = ({ variant, ...button }) => (
-    <button type="button" {...button} className={`${BUTTON_CLASS} ${BUTTON_VARIANT_CLASS[variant ?? 'fill']}`} />
-);
+export const SheetButton: React.FC<SheetButtonProps> = ({ variant, ...button }) => {
+    const isAndroid = isAndroidApp();
+    return (
+        <button
+            type="button"
+            {...button}
+            className={`${BUTTON_CLASS} ${isAndroid ? 'min-h-11 px-4 text-[14px]' : 'h-8 px-3 text-[13px]'} ${BUTTON_VARIANT_CLASS[variant ?? 'fill']}`}
+        />
+    );
+};
 
 export default Sheet;

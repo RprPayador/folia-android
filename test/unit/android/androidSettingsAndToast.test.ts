@@ -1,0 +1,307 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { Plus } from 'lucide-react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Button, Row, Tabs, Toggle } from '../../../src/components/modal/settings/kit';
+import SettingsSearchField from '../../../src/components/modal/settings/navigation/SettingsSearchField';
+import Sheet, { SheetButton } from '../../../src/components/shared/Sheet';
+import StudioWindow from '../../../src/components/shared/StudioWindow';
+import AndroidCookieLoginDialog from '../../../src/components/android/AndroidCookieLoginDialog';
+import { StatusToast } from '../../../src/components/app/dialogs/StatusToast';
+
+// test/unit/android/androidSettingsAndToast.test.ts
+// Verifies Android 44px settings touch-target markup, compact landscape Sheet/StudioWindow
+// adaptations, bottom-avoiding StatusToast CSS & animation contracts, silent AI fallback,
+// and AndroidCookieLoginDialog portal layering.
+
+const read = (relativePath: string): string => readFileSync(path.resolve(__dirname, '../../..', relativePath), 'utf8');
+
+let host: HTMLElement | null = null;
+let root: Root | null = null;
+
+const setAndroidRuntime = (enabled: boolean) => {
+    const win = window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } };
+    if (enabled) {
+        win.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android' };
+        document.documentElement.setAttribute('data-android-app', 'true');
+    } else {
+        delete win.Capacitor;
+        document.documentElement.removeAttribute('data-android-app');
+    }
+};
+
+const stubMatchMedia = (matcher: (query: string) => boolean) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: matcher(query),
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+    }));
+};
+
+const render = async (element: React.ReactElement) => {
+    if (!root) {
+        host = document.createElement('div');
+        document.body.appendChild(host);
+        root = createRoot(host);
+    }
+    await act(async () => {
+        root!.render(element);
+    });
+};
+
+beforeAll(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    HTMLElement.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
+});
+
+afterEach(async () => {
+    await act(async () => {
+        root?.unmount();
+    });
+    host?.remove();
+    root = null;
+    host = null;
+    setAndroidRuntime(false);
+    vi.unstubAllGlobals();
+    document.body.replaceChildren();
+});
+
+describe('Android settings 44px touch-target markup and CSS contracts', () => {
+    it('adds semantic classes on Row info button, Toggle, Tabs, and Button without breaking desktop classes', async () => {
+        setAndroidRuntime(false);
+        await render(
+            React.createElement(
+                'div',
+                { className: 'st-window' },
+                React.createElement(
+                    Row,
+                    { label: 'Option', note: 'Longer details' },
+                    React.createElement(Toggle, { checked: true, onChange: () => {} }),
+                    React.createElement(Button, { onClick: () => {}, icon: Plus, tip: 'Add' }),
+                    React.createElement(Button, { onClick: () => {} }, 'Action'),
+                ),
+                React.createElement(Tabs, {
+                    contents: true,
+                    tabs: [
+                        { id: 'one', label: 'One' },
+                        { id: 'two', label: 'Two' },
+                    ],
+                    activeId: 'one',
+                    onSelect: () => {},
+                    action: React.createElement('button', { type: 'button' }, 'Reset'),
+                }),
+            ),
+        );
+
+        expect(host?.querySelector('.st-info-btn')).not.toBeNull();
+        const toggle = host?.querySelector<HTMLButtonElement>('button[role="switch"]');
+        expect(toggle?.className).toContain('st-toggle');
+        expect(toggle?.querySelector('.st-toggle-track')).not.toBeNull();
+
+        const buttons = host?.querySelectorAll('.st-btn');
+        expect(buttons?.length).toBe(2);
+        expect(host?.querySelectorAll('.st-icon-btn').length).toBe(1);
+
+        expect(host?.querySelector('.st-tabs-strip')).not.toBeNull();
+        expect(host?.querySelectorAll('.st-tab-btn').length).toBe(2);
+        expect(host?.querySelector('.st-tabs-action')).not.toBeNull();
+    });
+
+    it('renders SettingsSearchField as a label with 44px input and 44px clear button on Android only', async () => {
+        const onQueryChange = vi.fn();
+        setAndroidRuntime(true);
+        await render(
+            React.createElement(SettingsSearchField, {
+                query: 'theme',
+                onQueryChange,
+                onSubmitQuery: () => {},
+            }),
+        );
+
+        const label = host?.querySelector('label');
+        const input = host?.querySelector<HTMLInputElement>('input[type="search"]');
+        const clearBtn = host?.querySelector<HTMLButtonElement>('button[type="button"]');
+        expect(label).not.toBeNull();
+        expect(label?.className).toContain('h-11');
+        expect(input?.className).toContain('h-full');
+        expect(clearBtn?.className).toContain('h-11');
+        expect(clearBtn?.className).toContain('w-11');
+        expect(clearBtn?.className).toContain('-mr-3');
+
+        await act(async () => {
+            clearBtn?.click();
+        });
+        expect(onQueryChange).toHaveBeenCalledWith('');
+
+        // Desktop remains compact (h-8, no h-full/h-11 overrides).
+        setAndroidRuntime(false);
+        await render(
+            React.createElement(SettingsSearchField, {
+                query: 'theme',
+                onQueryChange,
+                onSubmitQuery: () => {},
+            }),
+        );
+        expect(host?.querySelector('label')?.className).toContain('h-8');
+        expect(host?.querySelector('input[type="search"]')?.className).not.toContain('h-full');
+        expect(host?.querySelector('button[type="button"]')?.className).not.toContain('h-11');
+    });
+
+    it('keeps android.css touch-target and bottom-toast rules scoped to html[data-android-app="true"]', () => {
+        const css = read('src/components/android/android.css');
+        expect(css).not.toContain(":not([aria-label='Details'])");
+        expect(css).not.toContain("html[data-android-stage='fullscreen'] .status-toast");
+        expect(css).toContain("html[data-android-app='true'] .st-window .st-row .st-info-btn");
+        expect(css).toContain("html[data-android-app='true'] .st-window .st-toggle");
+        expect(css).toContain("html[data-android-app='true'] .st-window .st-tab-btn");
+        expect(css).toContain("html[data-android-app='true'] .status-toast-portal");
+        expect(css).toContain("html[data-android-app='true'] .status-toast-button");
+        expect(css).toContain('min-height: 44px;');
+    });
+});
+
+describe('Android Sheet and StudioWindow compact landscape adaptations', () => {
+    it('enlarges Sheet close button and SheetButton to 44px on Android and relaxes side min-height on short viewports', async () => {
+        setAndroidRuntime(true);
+        stubMatchMedia(query => query === '(max-height: 500px)');
+
+        await render(
+            React.createElement(
+                Sheet,
+                {
+                    isOpen: true,
+                    onClose: () => {},
+                    size: 'side',
+                    title: 'Compact Sheet',
+                    footer: React.createElement(SheetButton, { variant: 'primary' }, 'Confirm'),
+                    children: 'Body',
+                },
+            ),
+        );
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+        const closeBtn = dialog?.querySelector<HTMLButtonElement>('header button');
+        const confirmBtn = dialog?.querySelector<HTMLButtonElement>('footer button');
+        expect(dialog?.className).toContain('min-h-0');
+        expect(dialog?.className).not.toContain('min-h-[min(420px,100%)]');
+        expect(closeBtn?.className).toContain('h-11');
+        expect(closeBtn?.className).toContain('w-11');
+        expect(confirmBtn?.className).toContain('min-h-11');
+
+        // Desktop stays 32px (h-8).
+        setAndroidRuntime(false);
+        await render(
+            React.createElement(
+                Sheet,
+                {
+                    isOpen: true,
+                    onClose: () => {},
+                    size: 'side',
+                    title: 'Desktop Sheet',
+                    footer: React.createElement(SheetButton, { variant: 'primary' }, 'Confirm'),
+                    children: 'Body',
+                },
+            ),
+        );
+        const desktopDialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+        expect(desktopDialog?.className).toContain('min-h-[min(420px,100%)]');
+        expect(desktopDialog?.querySelector('header button')?.className).toContain('h-8');
+        expect(desktopDialog?.querySelector('footer button')?.className).toContain('h-8');
+    });
+
+    it('switches StudioWindow to two-column compact landscape layout on 844x390 Android viewports', async () => {
+        setAndroidRuntime(true);
+        stubMatchMedia(query => query === '(min-width: 768px) and (max-height: 500px)');
+
+        await render(
+            React.createElement(StudioWindow, {
+                title: 'Studio',
+                onBack: () => {},
+                backLabel: 'Back',
+                stage: React.createElement('div', { 'data-testid': 'stage-preview' }, 'Preview'),
+                isDaylight: false,
+                children: React.createElement('div', null, 'Controls'),
+            }),
+        );
+
+        const body = host?.querySelector<HTMLElement>('[data-android-compact-landscape="true"]');
+        expect(body).not.toBeNull();
+        expect(body?.className).toContain('grid');
+        expect(body?.className).toContain('overflow-hidden');
+    });
+});
+
+describe('Android bottom StatusToast, silent theme fallback, and Cookie login portal', () => {
+    it('renders StatusToast with action buttons and portal class in AppDialogs', async () => {
+        setAndroidRuntime(true);
+        const onAction = vi.fn();
+        await render(
+            React.createElement(StatusToast, {
+                toast: {
+                    toastKey: 'k1',
+                    type: 'info',
+                    text: 'Updated',
+                    isDaylight: false,
+                    actionLabel: 'Undo',
+                    onAction,
+                },
+            }),
+        );
+
+        const toast = host?.querySelector('.status-toast');
+        const button = host?.querySelector<HTMLButtonElement>('.status-toast-button');
+        expect(toast?.className).toContain('has-buttons');
+        expect(button?.textContent).toBe('Undo');
+        await act(async () => {
+            button?.click();
+        });
+        expect(onAction).toHaveBeenCalledTimes(1);
+
+        expect(read('src/components/app/dialogs/AppDialogs.tsx')).toContain('status-toast-portal');
+        expect(read('src/components/app/dialogs/StatusToast.tsx')).toContain('const enterY = isAndroid ? 18 : -18;');
+        expect(read('src/components/app/dialogs/StatusToast.tsx')).toContain('const exitY = isAndroid ? 10 : -10;');
+    });
+
+    it('silently falls back theme generation source on SettingsModal mount while keeping manual feedback', () => {
+        const modal = read('src/components/modal/SettingsModal.tsx');
+        const controller = read('src/hooks/useThemeController.ts');
+        const appearance = read('src/components/modal/settings/pages/AppearancePage.tsx');
+
+        expect(modal).toContain("onChangeThemeGenerationSource('cover', { silent: true })");
+        expect(controller).toContain('options?: { silent?: boolean }');
+        expect(controller).toContain('if (options?.silent)');
+        expect(appearance).toContain('onChange={themeControls.onChangeThemeGenerationSource}');
+    });
+
+    it('portals AndroidCookieLoginDialog directly to document.body above the z-[210] toast layer', async () => {
+        setAndroidRuntime(true);
+        const account = {
+            providers: {},
+            saveCookie: vi.fn(),
+        } as unknown as React.ComponentProps<typeof AndroidCookieLoginDialog>['account'];
+
+        await render(
+            React.createElement(AndroidCookieLoginDialog, {
+                isOpen: true,
+                providerId: 'netease',
+                account,
+                isDaylight: false,
+                onClose: () => {},
+            }),
+        );
+
+        expect(host?.querySelector('[data-testid="android-cookie-login-dialog"]')).toBeNull();
+        const portalDialog = document.body.querySelector<HTMLElement>('[data-testid="android-cookie-login-dialog"]');
+        expect(portalDialog).not.toBeNull();
+        expect(portalDialog?.parentElement).toBe(document.body);
+        expect(portalDialog?.className).toContain('z-[260]');
+    });
+});
