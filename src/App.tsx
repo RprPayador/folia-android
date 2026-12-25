@@ -58,7 +58,6 @@ import { createLyricSegmentationActions } from './components/app/playback/create
 import { useLyricWordSegmentation } from './hooks/useLyricWordSegmentation';
 import { useIcuFoliaSegmentation } from './hooks/useIcuFoliaSegmentation';
 import { handleOnlineMediaFailure } from './components/app/playback/handleOnlineMediaFailure';
-import { playAudioElementAfterSeek } from './components/app/playback/playAudioElementSafely';
 import { createOnlineRecoveryController } from './components/app/playback/restore/createOnlineRecoveryController';
 import { notePreviewPlaying } from './components/app/playback/source/previewNotice';
 import { persistPlaybackCache } from './components/app/playback/persistPlaybackCache';
@@ -128,7 +127,7 @@ import { useElectronVideoExportController } from './hooks/useElectronVideoExport
 import { useElectronWindowPlaybackHandoff } from './components/app/playback/restore/useElectronWindowPlaybackHandoff';
 import { useMediaSessionBridge } from './hooks/useMediaSessionBridge';
 import { useAndroidNativeBridge } from './hooks/useAndroidNativeBridge';
-import { isAndroidApp } from './utils/androidRuntime';
+import { isAndroidApp, supportsPonder, supportsScratchpad } from './utils/androidRuntime';
 import { useAndroidUiStore } from './components/android/androidUiStore';
 import { closeLoginWindow, useLoginWindowStore } from './components/login/loginWindowStore';
 
@@ -751,6 +750,7 @@ export default function App() {
         backCollection,
     } = useAppNavigation();
     const reduceLatticeMotion = useReducedMotionFor('lattice');
+    const reduceTransitionOverlay = useReducedMotionFor('transitionOverlay');
     const visualizerAroundWall = useVisualizerAroundWall();
 
     usePlayerBottomBarOffset(playerBottomBarOffset);
@@ -2144,10 +2144,10 @@ export default function App() {
      * the live song, queue-mode and blend state.
      */
     seekDuringTransitionRef.current = (time: number) => {
-        // External route: the provider's player seeks; the bar's seek also resumes, as on mpv.
-        if (seekExternalPlayback(time, { resume: true })) return true;
-        // HiFi route: mpv seeks. Arrow keys and the remote seek mpv before this, so it is seekMainAudio's and resumes.
-        if (seekHifiRoute(time, { resume: true })) return true;
+        // External route: the provider's player seeks without forcing playback when paused.
+        if (seekExternalPlayback(time)) return true;
+        // HiFi route: mpv seeks without forcing playback when paused.
+        if (seekHifiRoute(time)) return true;
         const tailElement = cancelBlendToDisplayedTrack(true);
         if (!tailElement) return false;
         const seekTarget = Math.max(0, time);
@@ -2178,9 +2178,8 @@ export default function App() {
     const latestPlaySongRef = useRef(playSong);
     latestPlaySongRef.current = playSong;
     const seekMainAudio = useCallback((time: number) => {
-        // A seek is a statement that playback should go on, same as it is on a paused track. If a
-        // pause is still fading out, take it back (the audio never stopped) so the pending pause
-        // cannot land after the seek.
+        // If a pause is still fading out, take it back (the audio never stopped) so the pending pause
+        // cannot land after the seek; already-paused decks stay paused while scrubbing.
         const resumedFromFade = playbackFade.cancelPendingPause();
         if (resumedFromFade) {
             setPlayerState(PlayerState.PLAYING);
@@ -2192,22 +2191,12 @@ export default function App() {
         // (a session restore): a seek starts it at that position, as it resumes a deck on the web route.
         if (seekExternalSongIfNotLoaded(time, latestPlaySongRef.current)) return;
         if (audioRef.current) {
-            audioRef.current.currentTime = time;
-            if (audioRef.current.paused) {
-                const livePlayback = usePlaybackStore.getState();
-                void playAudioElementAfterSeek({
-                    audioElement: audioRef.current,
-                    audioRef,
-                    audioSrc: livePlayback.audioSrc,
-                    song: livePlayback.currentSong,
-                    setPlayerState,
-                    setStatusMessage: setStatusMsg,
-                    t,
-                });
-            }
+            const seekTarget = Math.max(0, time);
+            audioRef.current.currentTime = seekTarget;
+            currentTime.set(seekTarget);
             void publishStagePlayerPlaybackUpdate();
         }
-    }, [publishStagePlayerPlaybackUpdate, t]);
+    }, [publishStagePlayerPlaybackUpdate]);
 
     const handleMonetLyricLineSeek = useCallback((lyricTimeSec: number) => {
         if (isNowPlayingControlDisabled) {
@@ -3093,51 +3082,67 @@ export default function App() {
 
             {/* 思索教程。常驻的只有悬停探测和提示胶囊；教程层自己走 React.lazy，
                 animejs 不进 bootstrap chunk。 */}
-            {!isAndroidApp() && <PonderHost theme={theme} isDaylight={isDaylight} />}
+            {supportsPonder() && <PonderHost theme={theme} isDaylight={isDaylight} />}
 
             {!isAndroidApp() && currentView === 'player' && !(isLyricMatchOpen && isLocalPlaybackSong(currentSong)) && (
                 <PlayerPanel model={playerPanelModel} />
             )}
 
-            {isAndroidApp() && currentView === 'player' && (
-                <Suspense fallback={null}>
-                    <AndroidPlayerOverlay
-                        currentSong={playerPanelModel.panelProps.playback.currentSong}
-                        coverUrl={playerPanelModel.panelProps.playback.coverUrl}
-                        playerState={playerPanelModel.panelProps.playback.playerState}
-                        currentTime={currentTime}
-                        duration={displayDuration}
-                        loopMode={playerPanelModel.panelProps.playback.loopMode}
-                        isLiked={playerPanelModel.panelProps.playback.isLiked}
-                        isLocalLiked={isFoliaSongLiked(playerPanelModel.panelProps.playback.currentSong)}
-                        visualizerMode={playerPanelModel.panelProps.playback.visualizerMode}
-                        audioQuality={playerPanelModel.panelProps.account.audioQuality}
-                        playQueue={playerPanelModel.panelProps.queue.playQueue}
-                        onBack={playerPanelModel.panelProps.playback.onNavigateHome}
-                        onTogglePlay={playerPanelModel.panelProps.playback.onTogglePlay}
-                        onPrevTrack={playerPanelModel.panelProps.playback.onPrevTrack}
-                        onNextTrack={playerPanelModel.panelProps.playback.onNextTrack}
-                        onSeek={seekMainAudio}
-                        onToggleLoop={playerPanelModel.panelProps.playback.onToggleLoop}
-                        onToggleLike={playerPanelModel.panelProps.playback.onLike}
-                        onToggleLocalLike={handleToggleLocalFavorite}
-                        onToggleCloudLike={handleToggleCloudLike}
-                        onVisualizerModeChange={playerPanelModel.panelProps.playback.onVisualizerModeChange}
-                        onAudioQualityChange={playerPanelModel.panelProps.account.onAudioQualityChange}
-                        onPlaySong={playerPanelModel.panelProps.queue.onPlaySong}
-                        onOpenLattice={handleOpenLattice}
-                        onOpenSettings={playerPanelModel.panelProps.playback.onOpenSettings}
-                        bgMode={bgMode}
-                        hasAiTheme={Boolean(aiTheme)}
-                        hasCustomTheme={hasCustomTheme}
-                        isGeneratingTheme={isGeneratingTheme}
-                        onSelectThemeMode={handleBgModeChange}
-                        onGenerateTheme={generateCurrentSongTheme}
-                        onOpenThemePark={handleOpenThemePark}
-                        onOpenAiSettings={handleOpenAiSettings}
-                    />
-                </Suspense>
-            )}
+            <AnimatePresence>
+                {isAndroidApp() && currentView === 'player' && (
+                    <motion.div
+                        key="android-player-overlay-shell"
+                        data-testid="android-player-transition-shell"
+                        className="pointer-events-none fixed inset-0 z-[75]"
+                        initial={reduceTransitionOverlay ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={reduceTransitionOverlay ? { opacity: 0 } : { opacity: 0, y: 18 }}
+                        transition={{
+                            duration: reduceTransitionOverlay ? 0 : 0.24,
+                            ease: [0.22, 1, 0.36, 1],
+                        }}
+                    >
+                        <Suspense fallback={null}>
+                            <AndroidPlayerOverlay
+                                currentSong={playerPanelModel.panelProps.playback.currentSong}
+                                coverUrl={playerPanelModel.panelProps.playback.coverUrl}
+                                playerState={playerPanelModel.panelProps.playback.playerState}
+                                currentTime={currentTime}
+                                duration={displayDuration}
+                                loopMode={playerPanelModel.panelProps.playback.loopMode}
+                                isLiked={playerPanelModel.panelProps.playback.isLiked}
+                                isLocalLiked={isFoliaSongLiked(playerPanelModel.panelProps.playback.currentSong)}
+                                visualizerMode={playerPanelModel.panelProps.playback.visualizerMode}
+                                audioQuality={playerPanelModel.panelProps.account.audioQuality}
+                                playQueue={playerPanelModel.panelProps.queue.playQueue}
+                                onBack={playerPanelModel.panelProps.playback.onNavigateHome}
+                                onTogglePlay={playerPanelModel.panelProps.playback.onTogglePlay}
+                                onPrevTrack={playerPanelModel.panelProps.playback.onPrevTrack}
+                                onNextTrack={playerPanelModel.panelProps.playback.onNextTrack}
+                                onSeek={seekMainAudio}
+                                onToggleLoop={playerPanelModel.panelProps.playback.onToggleLoop}
+                                onToggleLike={playerPanelModel.panelProps.playback.onLike}
+                                onToggleLocalLike={handleToggleLocalFavorite}
+                                onToggleCloudLike={handleToggleCloudLike}
+                                onVisualizerModeChange={playerPanelModel.panelProps.playback.onVisualizerModeChange}
+                                onAudioQualityChange={playerPanelModel.panelProps.account.onAudioQualityChange}
+                                onPlaySong={playerPanelModel.panelProps.queue.onPlaySong}
+                                onOpenLattice={handleOpenLattice}
+                                onOpenSettings={playerPanelModel.panelProps.playback.onOpenSettings}
+                                isDaylight={isDaylight}
+                                bgMode={bgMode}
+                                hasAiTheme={Boolean(aiTheme)}
+                                hasCustomTheme={hasCustomTheme}
+                                isGeneratingTheme={isGeneratingTheme}
+                                onSelectThemeMode={handleBgModeChange}
+                                onGenerateTheme={generateCurrentSongTheme}
+                                onOpenThemePark={handleOpenThemePark}
+                                onOpenAiSettings={handleOpenAiSettings}
+                            />
+                        </Suspense>
+                    </motion.div>
+                )}
+            </AnimatePresence>
 
             <ThemeQuickEditorHost onSaveAiTheme={saveEditedAiDualTheme} onSaveCustomTheme={saveCustomDualTheme} />
 
@@ -3153,7 +3158,7 @@ export default function App() {
             />
 
             {/* 速记簿：左缘的把手与滑出的抽屉，非模态，三个视图里都在；播放页隐藏 UI 时把手跟着藏起来。 */}
-            {!isAndroidApp() && (
+            {supportsScratchpad() && (
                 <ScratchpadHost
                     isDaylight={isDaylight}
                     playback={scratchpadPlayback}

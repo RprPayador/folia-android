@@ -41,9 +41,13 @@ export function getAmllDbMusicIds(
 async function fetchAmllDbLyricsUncached(
     platform: AmllDbPlatform,
     musicId: string,
+    signal?: AbortSignal,
 ): Promise<LyricData | null> {
+    if (signal?.aborted) {
+        return null;
+    }
     try {
-        const song = await getAmllApiData<AmllApiSongItem>(buildAmllApiLyricsUrl(platform, musicId));
+        const song = await getAmllApiData<AmllApiSongItem>(buildAmllApiLyricsUrl(platform, musicId), signal);
         const ttml = song?.lyrics;
         if (!ttml?.trim() || !/<tt(?:\s|>)/i.test(ttml)) {
             return null;
@@ -52,19 +56,33 @@ async function fetchAmllDbLyricsUncached(
         const parsed = parseLyricsByFormat('ttml', ttml);
         return parsed?.lines?.length ? parsed : null;
     } catch (error) {
-        console.warn(`[AMLLDB] Failed to fetch ${platform}/${musicId}:`, error);
+        if (!signal?.aborted) {
+            console.warn(`[AMLLDB] Failed to fetch ${platform}/${musicId}:`, error);
+        }
         return null;
     }
 }
 
-function fetchAmllDbLyricsCached(platform: AmllDbPlatform, id: string): Promise<LyricData | null> {
+function fetchAmllDbLyricsCached(
+    platform: AmllDbPlatform,
+    id: string,
+    signal?: AbortSignal,
+): Promise<LyricData | null> {
+    if (signal?.aborted) {
+        return Promise.resolve(null);
+    }
     const cacheKey = `${platform}:${id}`;
     const cached = lyricsCache.get(cacheKey);
     if (cached) {
         return cached;
     }
 
-    const request = fetchAmllDbLyricsUncached(platform, id);
+    const request = fetchAmllDbLyricsUncached(platform, id, signal).then(result => {
+        if (signal?.aborted && lyricsCache.get(cacheKey) === request) {
+            lyricsCache.delete(cacheKey);
+        }
+        return result;
+    });
     lyricsCache.set(cacheKey, request);
     if (lyricsCache.size > AMLL_DB_CACHE_LIMIT) {
         const oldestKey = lyricsCache.keys().next().value;
@@ -76,18 +94,86 @@ function fetchAmllDbLyricsCached(platform: AmllDbPlatform, id: string): Promise<
     return request;
 }
 
-// 传入多个 ID 时按顺序逐个查询，返回第一个有歌词的结果
+export interface FetchAmllDbLyricsOptions {
+    signal?: AbortSignal;
+}
+
+// 传入多个 ID 时并发探测，按原始优先级顺序（qqMid 在前）返回第一个有歌词的结果，并取消低优先级在途请求
 export async function fetchAmllDbLyrics(
     platform: AmllDbPlatform,
     musicId: AmllDbMusicId | readonly AmllDbMusicId[],
+    options?: FetchAmllDbLyricsOptions,
 ): Promise<LyricData | null> {
-    for (const id of normalizeMusicIds(Array.isArray(musicId) ? musicId : [musicId])) {
-        const lyrics = await fetchAmllDbLyricsCached(platform, id);
-        if (lyrics) {
-            return lyrics;
-        }
+    const parentSignal = options?.signal;
+    if (parentSignal?.aborted) {
+        return null;
     }
-    return null;
+
+    const ids = normalizeMusicIds(Array.isArray(musicId) ? musicId : [musicId]);
+    if (ids.length === 0) {
+        return null;
+    }
+    if (ids.length === 1) {
+        return fetchAmllDbLyricsCached(platform, ids[0], parentSignal);
+    }
+
+    return await new Promise<LyricData | null>((resolve) => {
+        const controllers = ids.map(() => new AbortController());
+        const settled = new Array<boolean>(ids.length).fill(false);
+        const results = new Array<LyricData | null>(ids.length).fill(null);
+        let resolved = false;
+
+        const cleanup = () => {
+            if (parentSignal) {
+                parentSignal.removeEventListener('abort', onParentAbort);
+            }
+        };
+
+        const finish = (value: LyricData | null, cancelFromIndex = 0) => {
+            if (resolved) return;
+            resolved = true;
+            cleanup();
+            for (let j = cancelFromIndex; j < controllers.length; j += 1) {
+                controllers[j].abort();
+            }
+            resolve(value);
+        };
+
+        const onParentAbort = () => {
+            finish(null, 0);
+        };
+
+        if (parentSignal) {
+            parentSignal.addEventListener('abort', onParentAbort, { once: true });
+        }
+
+        const tryCommit = () => {
+            if (resolved) return;
+            for (let k = 0; k < ids.length; k += 1) {
+                if (!settled[k]) return;
+                if (results[k]) {
+                    finish(results[k], k + 1);
+                    return;
+                }
+            }
+            finish(null, ids.length);
+        };
+
+        ids.forEach((id, index) => {
+            void fetchAmllDbLyricsCached(platform, id, controllers[index].signal).then(
+                lyrics => {
+                    settled[index] = true;
+                    results[index] = lyrics;
+                    tryCommit();
+                },
+                () => {
+                    settled[index] = true;
+                    results[index] = null;
+                    tryCommit();
+                },
+            );
+        });
+    });
 }
 
 // 官方搜索。没有结果返回空列表；限流、服务端错误、网络错误返回 null，调用方据此区分「搜不到」和「没搜成」

@@ -9,8 +9,10 @@ import type { ProviderCollection } from '../../../src/types/onlineMusic';
 import * as coverUrlModule from '../../../src/utils/coverUrl';
 import * as songMetadataModule from '../../../src/services/onlineMusic/songMetadata';
 import { AndroidGalleryCard } from '../../../src/components/android/AndroidGalleryCard';
+import { AndroidCollectionDetail } from '../../../src/components/android/AndroidCollectionDetail';
 import { AndroidLocalLibraryView } from '../../../src/components/android/AndroidHomeSections';
 import { AndroidStreamingSectionList, FeedTrackRow } from '../../../src/components/android/AndroidStreamingSectionList';
+import { computeStreamingBottomPaddingPx, useSafeAreaBottomPx } from '../../../src/components/android/androidVirtualLayout';
 import type { StreamingSectionBlock } from '../../../src/components/android/useAndroidStreamingFeeds';
 
 // test/unit/android/androidListVirtualization.test.ts
@@ -429,5 +431,291 @@ describe('Android library virtualization and memoization', () => {
         expect(feedsSource).toMatch(/return\s+useMemo\s*\(/);
         expect(homeSource).toContain('const refreshStreamingFeeds = streamingFeeds.refresh;');
         expect(homeSource).toMatch(/\[refreshStreamingFeeds,\s*t\]/);
+    });
+
+    it('adds safeBottomPx to computeStreamingBottomPaddingPx while keeping default behavior unchanged', () => {
+        expect(computeStreamingBottomPaddingPx({ hasMiniPlayer: true, useLeftRail: false })).toBe(118);
+        expect(computeStreamingBottomPaddingPx({ hasMiniPlayer: false, useLeftRail: false })).toBe(58);
+        expect(computeStreamingBottomPaddingPx({ hasMiniPlayer: true, useLeftRail: true })).toBe(80);
+        expect(computeStreamingBottomPaddingPx({ hasMiniPlayer: false, useLeftRail: true })).toBe(28);
+
+        expect(computeStreamingBottomPaddingPx({ hasMiniPlayer: false, useLeftRail: false, safeBottomPx: 34 })).toBe(92);
+        expect(computeStreamingBottomPaddingPx({ hasMiniPlayer: true, useLeftRail: false, safeBottomPx: 33.2 })).toBe(152);
+        expect(computeStreamingBottomPaddingPx({ hasMiniPlayer: true, useLeftRail: true, safeBottomPx: 24 })).toBe(104);
+        expect(computeStreamingBottomPaddingPx({ hasMiniPlayer: false, useLeftRail: true, safeBottomPx: -10 })).toBe(28);
+    });
+
+    it('tracks --android-safe-bottom mutations via useSafeAreaBottomPx and drives virtual list bottom spacers', async () => {
+        const rootEl = document.documentElement;
+        rootEl.style.setProperty('--android-safe-bottom', '34px');
+
+        try {
+            const SafeAreaProbe = () => {
+                const safeBottom = useSafeAreaBottomPx();
+                return React.createElement('div', { 'data-testid': 'safe-bottom-probe' }, String(safeBottom));
+            };
+
+            act(() => {
+                root.render(React.createElement(SafeAreaProbe));
+            });
+            expect(container.querySelector('[data-testid="safe-bottom-probe"]')?.textContent).toBe('34');
+
+            await act(async () => {
+                rootEl.style.setProperty('--android-safe-bottom', '48px');
+                await Promise.resolve();
+            });
+            expect(container.querySelector('[data-testid="safe-bottom-probe"]')?.textContent).toBe('48');
+
+            // Local library view spacer incorporates 48px safe-area bottom (58 + 48 = 106px).
+            const localSongs = Array.from({ length: 2 }, (_, i) => ({
+                id: `local-safe-${i}`,
+                importedMetadata: {
+                    title: `Track ${i + 1}`,
+                    albumName: `Album ${i + 1}`,
+                    artistNames: [`Artist ${i + 1}`],
+                },
+            })) as unknown as React.ComponentProps<typeof AndroidLocalLibraryView>['localSongs'];
+
+            act(() => {
+                root.render(
+                    React.createElement(AndroidLocalLibraryView, {
+                        localSongs,
+                        columns: 2,
+                        isBusy: false,
+                        selectedCollection: null,
+                        hasMiniPlayer: false,
+                        useLeftRail: false,
+                        onSelectCollection: vi.fn(),
+                        onImportFolder: vi.fn(),
+                        onRescanFolders: vi.fn(),
+                    }),
+                );
+            });
+            const localSpacer = container.querySelector<HTMLElement>('[aria-hidden="true"][style*="height: 106px"]');
+            expect(localSpacer).not.toBeNull();
+
+            // Streaming single-mode list spacer also incorporates 48px safe-area bottom (118 + 48 = 166px with mini-player).
+            const singleSection: StreamingSectionBlock = {
+                id: 'bandcamp-safe',
+                providerId: 'bandcamp',
+                providerLabel: 'Bandcamp',
+                providerMark: { color: '#1da0c3', letter: 'B' },
+                title: 'Collection',
+                items: [
+                    {
+                        collection: makeCollection(0),
+                        providerId: 'bandcamp',
+                        providerLabel: 'Bandcamp',
+                        providerMark: { color: '#1da0c3', letter: 'B' },
+                        subtitle: 'Artist 1',
+                        groupTag: 'album',
+                    },
+                ],
+                totalCount: 1,
+                isLoading: false,
+                error: false,
+                signedIn: true,
+                needsSignIn: false,
+            };
+
+            act(() => {
+                root.render(
+                    React.createElement(AndroidStreamingSectionList, {
+                        sections: [singleSection],
+                        columns: 2,
+                        layoutMode: 'accordion',
+                        expandedCarouselSectionId: null,
+                        onExpandedCarouselSectionChange: vi.fn(),
+                        hasMiniPlayer: true,
+                        useLeftRail: false,
+                        showSourceBadges: true,
+                        selectedCollection: null,
+                        onSelectCollection: vi.fn(),
+                        onTriggerWebLogin: vi.fn(),
+                        onTriggerQrLogin: vi.fn(),
+                        onTriggerCookieLogin: vi.fn(),
+                        onRefresh: vi.fn(),
+                    }),
+                );
+            });
+            const streamingSpacer = container.querySelector<HTMLElement>('[aria-hidden="true"][style*="height: 166px"]');
+            expect(streamingSpacer).not.toBeNull();
+        } finally {
+            rootEl.style.removeProperty('--android-safe-bottom');
+        }
+    });
+
+    it('dynamically measures variable status and error pagination rows in AndroidStreamingSectionList', () => {
+        const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+        const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            if (this.querySelector('[role="alert"]')) {
+                return { top: 0, left: 0, right: 360, bottom: 118, width: 360, height: 118, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+            }
+            if (this.querySelector('.android-notice')) {
+                return { top: 0, left: 0, right: 360, bottom: 88, width: 360, height: 88, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+            }
+            return origGetBoundingClientRect.call(this);
+        });
+
+        try {
+            const baseProps = {
+                columns: 2,
+                layoutMode: 'accordion' as const,
+                expandedCarouselSectionId: null,
+                onExpandedCarouselSectionChange: vi.fn(),
+                hasMiniPlayer: false,
+                useLeftRail: false,
+                showSourceBadges: true,
+                selectedCollection: null,
+                onSelectCollection: vi.fn(),
+                onTriggerWebLogin: vi.fn(),
+                onTriggerQrLogin: vi.fn(),
+                onTriggerCookieLogin: vi.fn(),
+                onRefresh: vi.fn(),
+            };
+
+            const baseSection: StreamingSectionBlock = {
+                id: 'sc-status',
+                providerId: 'soundcloud',
+                providerLabel: 'SoundCloud',
+                providerMark: { color: '#ff5500', letter: 'S' },
+                title: 'Feed',
+                items: [],
+                totalCount: 0,
+                isLoading: false,
+                error: false,
+                signedIn: true,
+                needsSignIn: false,
+            };
+
+            // Error notice row expands from baseline to measured 118px.
+            act(() => {
+                root.render(React.createElement(AndroidStreamingSectionList, {
+                    ...baseProps,
+                    sections: [{ ...baseSection, error: true }],
+                }));
+            });
+            const errorRowWrapper = container.querySelector<HTMLElement>('[role="alert"]')?.closest<HTMLElement>('[data-section-id="sc-status"]');
+            expect(errorRowWrapper).not.toBeNull();
+            expect(parseFloat(errorRowWrapper!.style.height)).toBeGreaterThanOrEqual(118);
+
+            // Loading notice row expands to measured 88px.
+            act(() => {
+                root.render(React.createElement(AndroidStreamingSectionList, {
+                    ...baseProps,
+                    sections: [{ ...baseSection, isLoading: true }],
+                }));
+            });
+            const loadingRowWrapper = container.querySelector<HTMLElement>('.android-notice')?.parentElement?.parentElement;
+            expect(loadingRowWrapper).not.toBeNull();
+            expect(parseFloat(loadingRowWrapper!.style.height)).toBeGreaterThanOrEqual(88);
+
+            // Empty notice row expands to measured 88px.
+            act(() => {
+                root.render(React.createElement(AndroidStreamingSectionList, {
+                    ...baseProps,
+                    sections: [baseSection],
+                }));
+            });
+            const emptyRowWrapper = container.querySelector<HTMLElement>('.android-notice')?.parentElement?.parentElement;
+            expect(emptyRowWrapper).not.toBeNull();
+            expect(parseFloat(emptyRowWrapper!.style.height)).toBeGreaterThanOrEqual(88);
+
+            // Error pagination-footer row expands to measured 118px.
+            act(() => {
+                root.render(React.createElement(AndroidStreamingSectionList, {
+                    ...baseProps,
+                    sections: [{
+                        ...baseSection,
+                        songs: [{ song: makeSong(0) }],
+                        totalCount: 10,
+                        moreError: true,
+                    }],
+                }));
+            });
+            const retryFooterWrapper = container.querySelector<HTMLElement>('[data-testid="android-feed-more-retry-btn"]')
+                ?.closest<HTMLElement>('[data-section-id="sc-status"]');
+            expect(retryFooterWrapper).not.toBeNull();
+            expect(parseFloat(retryFooterWrapper!.style.height)).toBeGreaterThanOrEqual(118);
+        } finally {
+            rectSpy.mockRestore();
+        }
+    });
+
+    it('measures AndroidCollectionDetail hero height dynamically and preserves safe-bottom clearance in both modes', async () => {
+        const rootEl = document.documentElement;
+        rootEl.style.setProperty('--android-safe-bottom', '34px');
+        const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+        const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            if (this.classList.contains('android-detail-hero')) {
+                return { top: 0, left: 0, right: 328, bottom: 224, width: 328, height: 224, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+            }
+            return origGetBoundingClientRect.call(this);
+        });
+
+        try {
+            const localSongs = Array.from({ length: 3 }, (_, i) => ({
+                id: `detail-song-${i}`,
+                importedMetadata: {
+                    title: `Detail Track ${i + 1}`,
+                    albumName: 'Long Bilingual Album Title 深夜书房',
+                    artistNames: [`Artist ${i + 1}`],
+                },
+            })) as unknown as React.ComponentProps<typeof AndroidCollectionDetail>['localSongs'];
+
+            const localCollection: ProviderCollection = {
+                id: 'local_all_songs',
+                providerId: 'local',
+                type: 'local_all',
+                name: 'Very Long Bilingual Collection Title 深夜书房纯音乐精选集',
+                trackCount: 3,
+            };
+
+            await act(async () => {
+                root.render(
+                    React.createElement(AndroidCollectionDetail, {
+                        collection: localCollection,
+                        providerId: 'local',
+                        localSongs,
+                        isSplitPane: false,
+                        onPlaySong: vi.fn(),
+                        onClose: vi.fn(),
+                    }),
+                );
+                await Promise.resolve();
+            });
+
+            // Row 0 wrapper height reflects measured hero height (224px >= 206px), preventing overlap with track 0.
+            const heroWrapper = container.querySelector<HTMLElement>('.android-detail-hero')?.parentElement;
+            expect(heroWrapper).not.toBeNull();
+            expect(parseFloat(heroWrapper!.style.height)).toBe(224);
+
+            // Virtualized footer row includes 144 + 34 = 178px safe-area clearance.
+            const listRows = Array.from(container.querySelectorAll<HTMLElement>('.android-scroll div[class*="px-[var(--android-gutter"]'));
+            const footerRow = listRows[listRows.length - 1];
+            expect(footerRow).not.toBeUndefined();
+            expect(parseFloat(footerRow.style.height)).toBe(178);
+
+            // Empty (non-virtualized) fallback container uses calc(var(--folia-safe-bottom) + 144px).
+            await act(async () => {
+                root.render(
+                    React.createElement(AndroidCollectionDetail, {
+                        collection: { ...localCollection, id: 'local_all_empty', trackCount: 0 },
+                        providerId: 'local',
+                        localSongs: [],
+                        isSplitPane: false,
+                        onPlaySong: vi.fn(),
+                        onClose: vi.fn(),
+                    }),
+                );
+                await Promise.resolve();
+            });
+            const fallbackScroll = container.querySelector<HTMLElement>('.android-detail .android-scroll');
+            expect(fallbackScroll).not.toBeNull();
+            expect(fallbackScroll!.style.paddingBottom).toBe('calc(var(--folia-safe-bottom) + 144px)');
+        } finally {
+            rectSpy.mockRestore();
+            rootEl.style.removeProperty('--android-safe-bottom');
+        }
     });
 });

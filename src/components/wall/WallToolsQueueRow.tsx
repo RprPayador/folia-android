@@ -1,6 +1,6 @@
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react';
 import type { RowComponentProps } from 'react-window';
-import { GripVertical, ListEnd, ListPlus, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, GripVertical, ListEnd, ListPlus, Trash2 } from 'lucide-react';
 import type { SongResult } from '../../types';
 import { getSongTag, isSongShownUnplayable } from '../../services/onlineMusic/songAvailability';
 import { getSongArtistLabel } from '../../services/onlineMusic/songMetadata';
@@ -22,6 +22,8 @@ import type { QueueDrag } from './useQueueDragReorder';
 export type QueueIslandRowActions = {
     play: (index: number) => void;
     playNext: (index: number) => void;
+    moveUp: (index: number) => void;
+    moveDown: (index: number) => void;
     moveToEnd: (index: number) => void;
     remove: (index: number) => void;
     /** 主按钮上的按键（Enter / Alt+↑↓ / Delete / ↑↓），由浮岛统一处理；row 是列表里的位置。 */
@@ -45,6 +47,8 @@ export type QueueIslandRowProps = {
     labels: {
         unavailable: string;
         video: string;
+        moveUp: string;
+        moveDown: string;
         playNext: string;
         moveToEnd: string;
         remove: string;
@@ -81,10 +85,15 @@ export function WallToolsQueueRow({
         drag?.from === index ? 'is-drag-source' : '',
     ].filter(Boolean).join(' ');
     const isPlaying = isCurrent || songKey === playingSongKey;
+    const canReorder = !readOnly && !matches;
     const rowActions = readOnly ? [] : [
-        ...(isPlaying ? [] : [{ id: 'play-next', label: labels.playNext, icon: ListPlus, run: actions.playNext }]),
-        { id: 'move-to-end', label: labels.moveToEnd, icon: ListEnd, run: actions.moveToEnd },
-        ...(isPlaying ? [] : [{ id: 'remove', label: labels.remove, icon: Trash2, run: actions.remove }]),
+        ...(canReorder ? [
+            { id: 'move-up', label: labels.moveUp, icon: ChevronUp, disabled: index <= 0, run: actions.moveUp },
+            { id: 'move-down', label: labels.moveDown, icon: ChevronDown, disabled: index >= playQueue.length - 1, run: actions.moveDown },
+        ] : []),
+        ...(isPlaying ? [] : [{ id: 'play-next', label: labels.playNext, icon: ListPlus, disabled: false, run: actions.playNext }]),
+        { id: 'move-to-end', label: labels.moveToEnd, icon: ListEnd, disabled: false, run: actions.moveToEnd },
+        ...(isPlaying ? [] : [{ id: 'remove', label: labels.remove, icon: Trash2, disabled: false, run: actions.remove }]),
     ];
 
     return (
@@ -125,15 +134,18 @@ export function WallToolsQueueRow({
             </button>
             {rowActions.length > 0 && (
                 <span className="lattice-tools-island-row-actions">
-                    {rowActions.map(({ id, label, icon: Icon, run }) => (
+                    {rowActions.map(({ id, label, icon: Icon, disabled, run }) => (
                         <button
                             key={id}
                             type="button"
+                            disabled={disabled}
                             className="lattice-tools-island-row-action"
                             data-queue-row-action={id}
                             title={label}
                             aria-label={label}
+                            onPointerDown={event => event.stopPropagation()}
                             onClick={event => {
+                                if (disabled) return;
                                 // 鼠标点的：行的内容马上会变（挪走 / 删掉），焦点别留在这颗按钮上露出聚焦框。
                                 if (event.detail > 0) event.currentTarget.blur();
                                 run(index);

@@ -16,6 +16,7 @@ import { openSettingsFromPonder, openVisualizerSettingsFromPonder } from '../../
 import type { VisualizerSettingsSection } from '../../stores/useSettingsModalStore';
 import { openPonderActionUrl } from '../../services/ponder/ponderActionUrl';
 import { SettingsKitThemeContext } from '../modal/settings/kit/kitTheme';
+import { useDialogA11y } from '../shared/useDialogA11y';
 import { ponderLayerMotion } from './ponderMotion';
 import { ponderLayerTokens, ponderWindowTokens } from './ponderTheme';
 import { createPonderStageNodes } from './ponderStageNodes';
@@ -107,6 +108,7 @@ const PonderStage: React.FC<PonderStageProps> = ({ theme, isDaylight }) => {
     );
     const scene = scenes[session?.sceneIndex ?? 0] ?? null;
 
+    const panelRef = useRef<HTMLDivElement>(null);
     const nodesRef = useRef(createPonderStageNodes());
     const [rects, setRects] = useState<Record<string, PonderRect>>({});
     // 窗口尺寸和骨架矩形同一个口径：进入时采一次，窗口变了才和矩形一起重采。
@@ -245,6 +247,14 @@ const PonderStage: React.FC<PonderStageProps> = ({ theme, isDaylight }) => {
         onAnyKey: cancelAutoAdvance,
     });
 
+    useDialogA11y({
+        isOpen: Boolean(liveSession && plan),
+        panelRef,
+        onClose: closePonder,
+        handleEscape: false,
+        handleAndroidBack: false,
+    });
+
     /** 屏幕上的关键帧跳转：时间线那头已经停了，这里把播放键的图标同步成暂停态。 */
     const seekKeyframe = (seek: (controls: PonderTimelineControls) => void) => {
         const controls = controlsRef.current;
@@ -287,6 +297,7 @@ const PonderStage: React.FC<PonderStageProps> = ({ theme, isDaylight }) => {
 
     return (
         <motion.div
+            ref={panelRef}
             {...layer.backdrop}
             // 接管键盘：底下那些全局热键靠这个属性让路，这也是 G 不会在教程里再次触发的原因。
             // 退场期间就该摘掉 —— 教程已经关了，底下的热键不必再等退场播完。
@@ -296,10 +307,11 @@ const PonderStage: React.FC<PonderStageProps> = ({ theme, isDaylight }) => {
             // backdrop-blur 让底下的真实界面退成一团轮廓而不是仍然可读的文字：
             // 保留「这是同一个地方」的空间感，又不至于和骨架抢注意力。
             className={`fixed inset-0 z-[220] overflow-hidden bg-[var(--pd-veil)] backdrop-blur-md ${isLeaving ? 'pointer-events-none' : ''}`}
-            style={ponderLayerTokens(isDaylight, theme)}
+            style={{ outline: 'none', ...ponderLayerTokens(isDaylight, theme) }}
             role="dialog"
             aria-modal="true"
             aria-label={t(target.titleKey)}
+            tabIndex={-1}
         >
             <div className="st-window absolute inset-0 text-[color:var(--st-t1)]" style={ponderWindowTokens(isDaylight, theme, calm)}>
                 <SettingsKitThemeContext.Provider value={kitTheme}>

@@ -225,6 +225,7 @@ const VisualizerHarmonyOverlay: React.FC<VisualizerHarmonyOverlayProps> = ({
             {snapshot.lines.length > 0 && (
                 <motion.div
                     key="visualizer-harmony-overlay"
+                    data-visualizer-harmony-overlay="true"
                     initial={{ opacity: 0, y: -12 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -12 }}

@@ -22,6 +22,7 @@ import {
     computeStreamingBottomPaddingPx,
     useElementContentWidth,
     useMeasuredGalleryRowStride,
+    useSafeAreaBottomPx,
 } from './androidVirtualLayout';
 
 const HEART_FALLBACK_ICON = <Heart size={36} />;
@@ -523,7 +524,8 @@ export const AndroidLocalLibraryView: React.FC<AndroidLocalLibraryViewProps> = (
         setRenderedRangeKey(prev => (prev === nextKey ? prev : nextKey));
     }, []);
 
-    const bottomSpacerHeight = computeStreamingBottomPaddingPx({ hasMiniPlayer, useLeftRail });
+    const safeBottomPx = useSafeAreaBottomPx();
+    const bottomSpacerHeight = computeStreamingBottomPaddingPx({ hasMiniPlayer, useLeftRail, safeBottomPx });
 
     const handleIntroHeightChange = useCallback((height: number) => {
         setIntroHeight(prev => (Math.abs(prev - height) <= 1 ? prev : height));

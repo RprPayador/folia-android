@@ -551,8 +551,14 @@ export function useThemeController({
         });
     };
 
-    const handleThemeGenerationSourceChange = (source: ThemeGenerationSource) => {
+    const handleThemeGenerationSourceChange = (
+        source: ThemeGenerationSource,
+        options?: { silent?: boolean },
+    ) => {
         setThemeGenerationSource(source);
+        if (options?.silent) {
+            return;
+        }
         setStatusMsg({
             type: 'info',
             text: t(source === 'cover' ? 'notifications.themeSourceCover' : 'notifications.themeSourceAi'),

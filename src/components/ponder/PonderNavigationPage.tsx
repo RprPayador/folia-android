@@ -8,8 +8,7 @@ import { usePonderStore } from '../../stores/usePonderStore';
 import { filterPonderIndex, type PonderIndexFilter } from '../../utils/ponder/ponderIndexFilter';
 import { Group } from '../modal/settings/kit';
 import { SettingsKitThemeContext } from '../modal/settings/kit/kitTheme';
-import { tabStops } from '../shared/Sheet';
-import { tabTarget } from '../shared/sheetKeys';
+import { useDialogA11y } from '../shared/useDialogA11y';
 import { ponderLayerMotion, ponderSwapMotion, ponderTransition } from './ponderMotion';
 import { ponderTargetsByCategory } from './ponderRegistry';
 import { PONDER_ICON_BUTTON_CLASS, ponderLayerTokens, ponderWindowTokens } from './ponderTheme';
@@ -85,44 +84,22 @@ const PonderNavigationPage: React.FC<PonderNavigationPageProps> = ({ theme, isDa
 
     // 开着的时候键盘归这个窗口，做法照 Sheet：焦点进来，落在窗口本身（落在搜索框上的话触屏会
     // 弹出键盘）；Tab 留在里面；Esc 关掉。关掉时搜索和筛选回到开头，焦点还给打开前拿着它的那个。
-    // 教程开在上面时这个窗口还开着，不算关。
+    // 教程开在上面时这个窗口还开着，通过 useDialogA11y 的顶层栈自然把焦点让给 PonderStage。
+    useDialogA11y({
+        isOpen,
+        panelRef,
+        onClose: closeNavigation,
+    });
+
     React.useEffect(() => {
         if (!isOpen) {
             return undefined;
         }
-        const panel = panelRef.current;
-        const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        if (panel && !panel.contains(opener)) {
-            panel.focus({ preventScroll: true });
-        }
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                closeNavigation();
-                return;
-            }
-            // 教程开在上面时，Tab 是教程那一层的。
-            if (event.key === 'Tab' && panel && !usePonderStore.getState().session) {
-                const stops = tabStops(panel);
-                const target = tabTarget(stops.length, stops.indexOf(document.activeElement as HTMLElement), event.shiftKey);
-                if (stops.length === 0 || target !== null) {
-                    event.preventDefault();
-                    (target === null ? panel : stops[target]).focus();
-                }
-            }
-        };
-        window.addEventListener('keydown', handleKeyDown);
         return () => {
-            window.removeEventListener('keydown', handleKeyDown);
             setFilter('all');
             setQuery('');
-            // 打开前拿着焦点的那个还在页面里才还；焦点已经被放到别处就不动。
-            const active = document.activeElement;
-            if (opener?.isConnected && (!active || active === document.body || panel?.contains(active))) {
-                opener.focus({ preventScroll: true });
-            }
         };
-    }, [isOpen, closeNavigation]);
+    }, [isOpen]);
 
     const selectFilter = (next: PonderIndexFilter) => {
         setFilter(next);

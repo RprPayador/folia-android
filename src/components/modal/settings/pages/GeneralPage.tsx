@@ -8,7 +8,7 @@ import { usePlayerChromeSettingsStore } from '../../../../stores/usePlayerChrome
 import { selectPonderSettingsSnapshot, usePonderStore } from '../../../../stores/usePonderStore';
 import { useSettingsModalStore } from '../../../../stores/useSettingsModalStore';
 import { Button, Group, Reveal, Row, Segmented, Select, Toggle, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidApp, supportsPonder } from '../../../../utils/androidRuntime';
 import { AndroidSystemSettingsGroup } from '../../../android/AndroidSystemSettingsGroup';
 import { AndroidUpdateSection } from '../../../android/AndroidUpdateSection';
 import { FoundUpdateRow } from './FoundUpdateRow';
@@ -24,7 +24,7 @@ const LANGUAGE: SettingsGroupDef = { id: 'languageSettings', titleKey: 'options.
 const LAUNCH: SettingsGroupDef = { id: 'labWindowAndTools', titleKey: 'options.settingsHeadingLaunch' };
 const UPDATE: SettingsGroupDef = { id: 'updateCheck', titleKey: 'options.updateCheck', electronOnly: true };
 const ANDROID_UPDATE: SettingsGroupDef = { id: 'androidUpdateCheck', titleKey: 'options.updateCheck' };
-const PONDER: SettingsGroupDef = { id: 'ponderHints', titleKey: 'options.ponderHints' };
+const PONDER: SettingsGroupDef = { id: 'ponderHints', titleKey: 'options.ponderHints', available: supportsPonder };
 
 const O = {
     language: option(LANGUAGE, 'appLanguage', 'options.appLanguage'),
@@ -169,22 +169,24 @@ const GeneralPage: React.FC = () => {
                 </>
             )}
 
-            <Group def={PONDER}>
-                <Row option={O.ponderHints} hint={t('options.ponderHintsDesc')}>
-                    <Segmented
-                        value={ponder.ponderHintVisibility}
-                        options={[
-                            { value: 'always', label: t('options.ponderHintsAlways') },
-                            { value: 'unseen', label: t('options.ponderHintsUnseen') },
-                            { value: 'off', label: t('options.ponderHintsOff') },
-                        ]}
-                        onChange={ponder.setPonderHintVisibility}
-                    />
-                </Row>
-                <Row option={O.ponderTouchButton} hint={t('options.ponderTouchButtonDesc')}>
-                    <Toggle checked={ponder.showPonderTouchButton} onChange={ponder.setShowPonderTouchButton} />
-                </Row>
-            </Group>
+            {supportsPonder() && (
+                <Group def={PONDER}>
+                    <Row option={O.ponderHints} hint={t('options.ponderHintsDesc')}>
+                        <Segmented
+                            value={ponder.ponderHintVisibility}
+                            options={[
+                                { value: 'always', label: t('options.ponderHintsAlways') },
+                                { value: 'unseen', label: t('options.ponderHintsUnseen') },
+                                { value: 'off', label: t('options.ponderHintsOff') },
+                            ]}
+                            onChange={ponder.setPonderHintVisibility}
+                        />
+                    </Row>
+                    <Row option={O.ponderTouchButton} hint={t('options.ponderTouchButtonDesc')}>
+                        <Toggle checked={ponder.showPonderTouchButton} onChange={ponder.setShowPonderTouchButton} />
+                    </Row>
+                </Group>
+            )}
         </>
     );
 };

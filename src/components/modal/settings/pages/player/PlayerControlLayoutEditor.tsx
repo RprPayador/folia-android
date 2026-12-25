@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
-import { Command, Minus, Play } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Command, Minus, Play } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { PLAYER_CONTROL_SLOT_OPTIONS } from '../../../../floating-player/playerControlSlotActions';
@@ -35,8 +35,8 @@ import { Menu, kitTransition, useKitReducedMotion, type MenuItem } from '../../k
 const TILE_MAX = 36;
 const TILE_MIN = 24;
 const GAP = 4;
-/** 一排除了格子以外占的宽：外框内边距 24、浮岛内边距 12、命令面板前的分隔线 13。 */
-const ISLAND_CHROME = 24 + 12 + 13;
+/** 一排除了格子以外占的宽：外框内边距 24、浮岛左留白 4、浮岛内边距 12、命令面板前的分隔线 13。 */
+const ISLAND_CHROME = 24 + 4 + 12 + 13;
 const tileFor = (width: number) => {
     if (width <= 0) return TILE_MAX;
     const fit = Math.floor((width - ISLAND_CHROME - GAP * (CAPSULE_ISLAND_MAX - 1)) / (CAPSULE_ISLAND_MAX + 1));
@@ -77,6 +77,7 @@ const PlayerControlLayoutEditor: React.FC = () => {
     const { t } = useTranslation();
     const reduced = useKitReducedMotion();
     const menuId = useId();
+    const islandMenuId = useId();
     const { primary, secondary, island, setLayout } = usePlayerChromeSettingsStore(useShallow(state => ({
         primary: state.playerControlSlotPrimary,
         secondary: state.playerControlSlotSecondary,
@@ -119,6 +120,9 @@ const PlayerControlLayoutEditor: React.FC = () => {
     /** 拖完松手后紧跟着的那个 click 不算点。 */
     const swallowClickRef = useRef(false);
     const [menuSide, setMenuSide] = useState<PlayerControlSlotSide | null>(null);
+    const [menuIslandId, setMenuIslandId] = useState<PlayerControlSlotActionId | null>(null);
+    const islandAnchorRef = useRef<HTMLButtonElement | null>(null);
+    const islandTileRefs = useRef<Partial<Record<PlayerControlSlotActionId, HTMLButtonElement | null>>>({});
     /** 键盘挪过的那一格：重排后焦点还给它。 */
     const refocusRef = useRef<PlayerControlSlotActionId | null>(null);
 
@@ -183,6 +187,8 @@ const PlayerControlLayoutEditor: React.FC = () => {
         if (!session.started) {
             if (Math.hypot(event.clientX - session.startX, event.clientY - session.startY) < DRAG_THRESHOLD) return;
             session.started = true;
+            setMenuSide(null);
+            setMenuIslandId(null);
             setDragging(session.id);
         }
         event.preventDefault();
@@ -319,6 +325,41 @@ const PlayerControlLayoutEditor: React.FC = () => {
         })
         : [];
 
+    const islandMenuIndex = menuIslandId ? layout.island.indexOf(menuIslandId) : -1;
+    const islandMenuItems: MenuItem[] = menuIslandId && islandMenuIndex >= 0
+        ? [
+            {
+                id: 'move-left',
+                label: t('options.playerControlLayoutMoveLeft'),
+                icon: ChevronLeft,
+                disabled: islandMenuIndex === 0,
+                onSelect: () => {
+                    moveInIsland(menuIslandId, -1);
+                    setMenuIslandId(null);
+                },
+            },
+            {
+                id: 'move-right',
+                label: t('options.playerControlLayoutMoveRight'),
+                icon: ChevronRight,
+                disabled: islandMenuIndex === layout.island.length - 1,
+                onSelect: () => {
+                    moveInIsland(menuIslandId, 1);
+                    setMenuIslandId(null);
+                },
+            },
+            {
+                id: 'remove',
+                label: t('options.playerControlLayoutRemoveFromIsland'),
+                icon: Minus,
+                onSelect: () => {
+                    removeFromIsland(menuIslandId);
+                    setMenuIslandId(null);
+                },
+            },
+        ]
+        : [];
+
     const tileClass = (isGhostSource: boolean, extra = '') => [
         'st-t-fast relative flex shrink-0 select-none items-center justify-center rounded-full text-[color:var(--st-t1)] outline-none transition-[background-color,opacity,box-shadow]',
         'focus-visible:ring-2 focus-visible:ring-[var(--st-accent)]',
@@ -346,6 +387,7 @@ const PlayerControlLayoutEditor: React.FC = () => {
                 onPointerDown={event => startPress(layout[side], event)}
                 onClick={event => {
                     if (takeSwallowedClick(event)) return;
+                    setMenuIslandId(null);
                     setMenuSide(side);
                 }}
             >
@@ -369,7 +411,7 @@ const PlayerControlLayoutEditor: React.FC = () => {
                             : t('options.playerControlLayoutCount', { count: islandCount, max: CAPSULE_ISLAND_MAX })}
                     </span>
                 </div>
-                <div ref={islandRef} className="flex min-h-[48px] items-center">
+                <div ref={islandRef} className="flex min-h-[52px] items-center pl-1 pt-2">
                     <div className="flex max-w-full items-center rounded-full bg-[var(--st-card)] p-1.5 shadow-[0_2px_10px_rgba(0,0,0,0.18)]">
                         <div
                             ref={islandTilesRef}
@@ -396,15 +438,25 @@ const PlayerControlLayoutEditor: React.FC = () => {
                                         className="relative"
                                     >
                                         <button
+                                            ref={node => {
+                                                islandTileRefs.current[id] = node;
+                                                if (menuIslandId === id) islandAnchorRef.current = node;
+                                            }}
                                             type="button"
                                             data-control-tile={id}
+                                            aria-haspopup={isLive ? 'menu' : undefined}
+                                            aria-expanded={isLive ? menuIslandId === id : undefined}
+                                            aria-controls={isLive && menuIslandId === id ? islandMenuId : undefined}
                                             aria-label={t('options.playerControlLayoutIslandItem', { name: label(id), position: index + 1, count: islandCount })}
                                             title={label(id)}
                                             style={{ width: TILE, height: TILE, touchAction: 'none' }}
                                             className={tileClass(isPlaceholder, `cursor-grab active:cursor-grabbing ${isSwapTarget ? 'bg-[var(--st-fill2)] ring-2 ring-[var(--st-accent)]' : ''}`)}
                                             onPointerDown={event => isLive && startPress(id, event)}
                                             onClick={event => {
-                                                takeSwallowedClick(event);
+                                                if (takeSwallowedClick(event) || !isLive) return;
+                                                islandAnchorRef.current = event.currentTarget;
+                                                setMenuSide(null);
+                                                setMenuIslandId(current => (current === id ? null : id));
                                             }}
                                             onKeyDown={event => {
                                                 if (!isLive) return;
@@ -426,9 +478,10 @@ const PlayerControlLayoutEditor: React.FC = () => {
                                             <button
                                                 type="button"
                                                 tabIndex={-1}
+                                                data-control-remove={id}
                                                 aria-label={t('options.playerControlLayoutRemove', { name: label(id) })}
                                                 title={t('options.playerControlLayoutRemove', { name: label(id) })}
-                                                className="absolute -left-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--st-t3)] text-[color:var(--st-card)] hover:bg-[var(--st-t2)]"
+                                                className="absolute -left-2 -top-2 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--st-t3)] text-[color:var(--st-card)] outline-none hover:bg-[var(--st-t2)] focus-visible:ring-2 focus-visible:ring-[var(--st-accent)] after:absolute after:-inset-1 after:content-['']"
                                                 onPointerDown={event => event.stopPropagation()}
                                                 onClick={() => removeFromIsland(id)}
                                             >
@@ -472,6 +525,16 @@ const PlayerControlLayoutEditor: React.FC = () => {
                 items={menuItems}
                 side="under"
                 align="end"
+            />
+            <Menu
+                id={islandMenuId}
+                anchorRef={islandAnchorRef}
+                open={menuIslandId !== null && islandMenuIndex >= 0}
+                onClose={() => setMenuIslandId(null)}
+                label={menuIslandId ? label(menuIslandId) : ''}
+                items={islandMenuItems}
+                side="under"
+                align="start"
             />
 
             {/* 没摆出去的控件：拖上去，或点一下加到浮岛末尾。 */}
