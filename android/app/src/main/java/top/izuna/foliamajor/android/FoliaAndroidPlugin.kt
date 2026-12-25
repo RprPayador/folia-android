@@ -1004,7 +1004,7 @@ class FoliaAndroidPlugin : Plugin() {
         }
         aiExecutor.execute {
             try {
-                val status = sourceSecretStore.saveCookie(sourceId, cookie)
+                val status = performSaveSourceCookie(sourceId, cookie)
                 call.resolve(buildSourceAuthStatusPayload(status))
             } catch (err: Exception) {
                 call.reject("Failed to save source cookie", err)
@@ -1022,11 +1022,9 @@ class FoliaAndroidPlugin : Plugin() {
         }
         aiExecutor.execute {
             try {
-                val status = sourceSecretStore.clearCookie(sourceId)
-                if (sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
-                    soundCloudOAuthManager.clearPendingSession()
+                val status = performClearSourceAuth(sourceId) {
+                    SourceWebViewLoginDialog.clearPolicyCookies(policy)
                 }
-                SourceWebViewLoginDialog.clearPolicyCookies(policy)
                 call.resolve(buildSourceAuthStatusPayload(status))
             } catch (err: Exception) {
                 call.reject("Failed to clear source auth", err)
@@ -1061,6 +1059,7 @@ class FoliaAndroidPlugin : Plugin() {
             startSoundCloudCustomTabsOAuth(act, call)
             return
         }
+        prepareEmbeddedWebLogin(sourceId)
         val resolvedOnce = AtomicBoolean(false)
         act.runOnUiThread {
             if (act.isFinishing || act.isDestroyed) {
@@ -1080,6 +1079,9 @@ class FoliaAndroidPlugin : Plugin() {
             ) { authenticated, cancelled ->
                 if (!resolvedOnce.compareAndSet(false, true)) return@SourceWebViewLoginDialog
                 aiExecutor.execute {
+                    if (authenticated && sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+                        sourceSecretStore.clearOAuthMetadata(sourceId)
+                    }
                     val status = sourceSecretStore.getStatus(sourceId)
                     val payload = buildSourceAuthStatusPayload(status).apply {
                         put("status", when {
@@ -1095,6 +1097,104 @@ class FoliaAndroidPlugin : Plugin() {
         }
     }
 
+    internal fun performSaveSourceCookie(
+        sourceId: String,
+        cookie: String,
+        secretStore: AndroidSourceSecretStore = sourceSecretStore,
+        oauthManager: SoundCloudOAuthManager = soundCloudOAuthManager,
+        onCancelledOAuthCall: (PluginCall) -> Unit = { prev ->
+            resolveSoundCloudOAuthCall(prev, status = "cancelled")
+        },
+    ): SourceCredentialStatus {
+        val cleanSourceId = sourceId.trim()
+        if (cleanSourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+            clearPendingSoundCloudOAuthState(
+                oauthManager = oauthManager,
+                offloadIo = false,
+                onCancelledOAuthCall = onCancelledOAuthCall,
+            )
+            secretStore.clearOAuthMetadata(cleanSourceId)
+        }
+        return secretStore.saveCookie(cleanSourceId, cookie)
+    }
+
+    internal fun performClearSourceAuth(
+        sourceId: String,
+        secretStore: AndroidSourceSecretStore = sourceSecretStore,
+        oauthManager: SoundCloudOAuthManager = soundCloudOAuthManager,
+        onCancelledOAuthCall: (PluginCall) -> Unit = { prev ->
+            resolveSoundCloudOAuthCall(prev, status = "cancelled")
+        },
+        clearWebViewCookies: () -> Unit = {},
+    ): SourceCredentialStatus {
+        val cleanSourceId = sourceId.trim()
+        val status = secretStore.clearCookie(cleanSourceId)
+        if (cleanSourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+            clearPendingSoundCloudOAuthState(
+                oauthManager = oauthManager,
+                offloadIo = false,
+                onCancelledOAuthCall = onCancelledOAuthCall,
+            )
+        }
+        clearWebViewCookies()
+        return status
+    }
+
+    internal fun prepareEmbeddedWebLogin(
+        sourceId: String,
+        oauthManager: SoundCloudOAuthManager = soundCloudOAuthManager,
+        onCancelledOAuthCall: (PluginCall) -> Unit = { prev ->
+            resolveSoundCloudOAuthCall(prev, status = "cancelled")
+        },
+    ): Boolean {
+        val cleanSourceId = sourceId.trim()
+        if (!cleanSourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+            return false
+        }
+        clearPendingSoundCloudOAuthState(
+            oauthManager = oauthManager,
+            offloadIo = isOnMainThread(),
+            onCancelledOAuthCall = onCancelledOAuthCall,
+        )
+        return true
+    }
+
+    internal fun setPendingSoundCloudOAuthCallForTest(call: PluginCall?) {
+        synchronized(oauthLock) {
+            pendingSoundCloudOAuthCall = call
+        }
+    }
+
+    internal fun hasPendingSoundCloudOAuthCall(): Boolean =
+        synchronized(oauthLock) { pendingSoundCloudOAuthCall != null }
+
+    private fun isOnMainThread(): Boolean {
+        val mainLooper = Looper.getMainLooper()
+        return mainLooper != null && Looper.myLooper() == mainLooper
+    }
+
+    private fun clearPendingSoundCloudOAuthState(
+        oauthManager: SoundCloudOAuthManager,
+        offloadIo: Boolean,
+        onCancelledOAuthCall: (PluginCall) -> Unit,
+    ) {
+        cancelOAuthResumeTimeout()
+        val cancelledCall = synchronized(oauthLock) {
+            val prev = pendingSoundCloudOAuthCall
+            pendingSoundCloudOAuthCall = null
+            prev
+        }
+        val cleanupTask = Runnable {
+            oauthManager.clearPendingSession()
+            cancelledCall?.let(onCancelledOAuthCall)
+        }
+        if (offloadIo) {
+            aiExecutor.execute(cleanupTask)
+        } else {
+            cleanupTask.run()
+        }
+    }
+
     private fun startSoundCloudCustomTabsOAuth(act: android.app.Activity, call: PluginCall) {
         cancelOAuthResumeTimeout()
         val supersededCall = synchronized(oauthLock) {
@@ -1107,6 +1207,10 @@ class FoliaAndroidPlugin : Plugin() {
             resolveSoundCloudOAuthCall(prev, status = "cancelled")
         }
         aiExecutor.execute {
+            val stillActiveBeforeBegin = synchronized(oauthLock) { pendingSoundCloudOAuthCall === call }
+            if (!stillActiveBeforeBegin) {
+                return@execute
+            }
             val authorizeUrl = try {
                 soundCloudOAuthManager.beginAuthorization()
             } catch (_: Exception) {
@@ -1114,12 +1218,19 @@ class FoliaAndroidPlugin : Plugin() {
             }
             if (authorizeUrl.isNullOrBlank()) {
                 val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
-                failedCall?.let { resolveSoundCloudOAuthCall(it, status = "failed") }
+                failedCall?.let {
+                    soundCloudOAuthManager.clearPendingSession()
+                    resolveSoundCloudOAuthCall(it, status = "failed")
+                }
                 return@execute
             }
             act.runOnUiThread {
                 val stillActive = synchronized(oauthLock) { pendingSoundCloudOAuthCall === call }
                 if (!stillActive) {
+                    val shouldClearOrphan = synchronized(oauthLock) { pendingSoundCloudOAuthCall == null }
+                    if (shouldClearOrphan) {
+                        aiExecutor.execute { soundCloudOAuthManager.clearPendingSession() }
+                    }
                     return@runOnUiThread
                 }
                 if (act.isFinishing || act.isDestroyed) {
@@ -1187,7 +1298,7 @@ class FoliaAndroidPlugin : Plugin() {
             }
             call.resolve(payload)
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
+        if (isOnMainThread()) {
             aiExecutor.execute(resolveTask)
         } else {
             resolveTask.run()
@@ -1195,8 +1306,14 @@ class FoliaAndroidPlugin : Plugin() {
     }
 
     private fun cancelOAuthResumeTimeout() {
-        oauthResumeCancelRunnable?.let { mainHandler.removeCallbacks(it) }
-        oauthResumeCancelRunnable = null
+        val runnable = synchronized(oauthLock) {
+            val existing = oauthResumeCancelRunnable
+            oauthResumeCancelRunnable = null
+            existing
+        }
+        if (runnable != null) {
+            mainHandler.removeCallbacks(runnable)
+        }
     }
 
     /**
@@ -1216,13 +1333,16 @@ class FoliaAndroidPlugin : Plugin() {
             val abandoned = synchronized(oauthLock) {
                 val pending = pendingSoundCloudOAuthCall
                 pendingSoundCloudOAuthCall = null
+                oauthResumeCancelRunnable = null
                 pending
             }
             if (abandoned != null) {
                 resolveSoundCloudOAuthCall(abandoned, status = "cancelled")
             }
         }
-        oauthResumeCancelRunnable = task
+        synchronized(oauthLock) {
+            oauthResumeCancelRunnable = task
+        }
         mainHandler.postDelayed(task, 650L)
     }
 
@@ -1266,6 +1386,7 @@ class FoliaAndroidPlugin : Plugin() {
         val act = activity
         if (act == null || act.isFinishing || act.isDestroyed) return
         val policy = sourceHttpProxy.registry.get(link.sourceId) ?: return
+        prepareEmbeddedWebLogin(link.sourceId)
         act.runOnUiThread {
             if (act.isFinishing || act.isDestroyed) return@runOnUiThread
             val current = SourceWebViewLoginDialog.activeDialog
@@ -1285,6 +1406,9 @@ class FoliaAndroidPlugin : Plugin() {
                 ioExecutor = aiExecutor,
             ) { authenticated, _ ->
                 if (authenticated) {
+                    if (link.sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+                        aiExecutor.execute { sourceSecretStore.clearOAuthMetadata(link.sourceId) }
+                    }
                     emitSourceAuthChanged(link.sourceId, true)
                 }
             }

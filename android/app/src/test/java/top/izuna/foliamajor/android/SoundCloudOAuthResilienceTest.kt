@@ -1,5 +1,7 @@
 package top.izuna.foliamajor.android
 
+import com.getcapacitor.JSObject
+import com.getcapacitor.PluginCall
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -727,5 +729,203 @@ class SoundCloudOAuthResilienceTest {
                 ),
             )
         }
+    }
+
+    @Test
+    fun saveSourceCookieForSoundCloudClearsPendingOAuthSessionAndPreventsLateCallbackInterference() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        store.saveCookie("soundcloud", "oauth_token=old-oauth-token")
+        store.saveOAuthMetadata("soundcloud", "old-refresh-token", nowMs + 3_600_000L)
+
+        val tokenCalls = AtomicInteger(0)
+        val tokenClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                tokenCalls.incrementAndGet()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"late-oauth-token","refresh_token":"late-refresh","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = tokenClient,
+            clock = { nowMs },
+        )
+        val authorizeUrl = manager.beginAuthorization()
+        val state = URI(authorizeUrl).rawQuery.split('&')
+            .first { it.startsWith("state=") }
+            .substringAfter("state=")
+        assertTrue(manager.hasActivePendingSession())
+
+        val plugin = FoliaAndroidPlugin()
+        val pendingCall = PluginCall(null, "FoliaAndroid", "cb-save-cookie", "openSourceWebLogin", JSObject())
+        plugin.setPendingSoundCloudOAuthCallForTest(pendingCall)
+        val cancelledCalls = mutableListOf<PluginCall>()
+
+        val status = plugin.performSaveSourceCookie(
+            sourceId = "soundcloud",
+            cookie = "oauth_token=manual-cookie-token",
+            secretStore = store,
+            oauthManager = manager,
+            onCancelledOAuthCall = { cancelledCalls.add(it) },
+        )
+
+        assertTrue(status.hasCookie)
+        assertFalse("Manual cookie save must clear pending PKCE session", manager.hasActivePendingSession())
+        assertFalse("Manual cookie save must clear pending OAuth call handle", plugin.hasPendingSoundCloudOAuthCall())
+        assertEquals(listOf(pendingCall), cancelledCalls)
+        assertNull("Manual cookie save must clear stale OAuth refresh metadata", store.readOAuthMetadata("soundcloud"))
+        assertEquals("oauth_token=manual-cookie-token", store.readCookie("soundcloud"))
+
+        val lateCallback = manager.completeAuthorizationFromUrl(
+            "folia://auth/soundcloud/callback?code=late_code&state=$state",
+        )
+        assertTrue(lateCallback is SoundCloudOAuthExchangeResult.Failure)
+        assertEquals("missing-session", (lateCallback as SoundCloudOAuthExchangeResult.Failure).code)
+        assertEquals(0, tokenCalls.get())
+        assertEquals("oauth_token=manual-cookie-token", store.readCookie("soundcloud"))
+    }
+
+    @Test
+    fun prepareEmbeddedWebLoginForSoundCloudClearsPendingOAuthSessionAndCancelsPendingCall() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            clock = { nowMs },
+        )
+        val authorizeUrl = manager.beginAuthorization()
+        val state = URI(authorizeUrl).rawQuery.split('&')
+            .first { it.startsWith("state=") }
+            .substringAfter("state=")
+        assertTrue(manager.hasActivePendingSession())
+
+        val plugin = FoliaAndroidPlugin()
+        val pendingCall = PluginCall(null, "FoliaAndroid", "cb-webview-login", "openSourceWebLogin", JSObject())
+        plugin.setPendingSoundCloudOAuthCallForTest(pendingCall)
+        val cancelledCalls = mutableListOf<PluginCall>()
+
+        val cleared = plugin.prepareEmbeddedWebLogin(
+            sourceId = "soundcloud",
+            oauthManager = manager,
+            onCancelledOAuthCall = { cancelledCalls.add(it) },
+        )
+
+        assertTrue(cleared)
+        assertFalse("Switching to embedded WebView login must clear pending PKCE session", manager.hasActivePendingSession())
+        assertFalse("Switching to embedded WebView login must clear pending OAuth call", plugin.hasPendingSoundCloudOAuthCall())
+        assertEquals(listOf(pendingCall), cancelledCalls)
+
+        val lateCallback = manager.completeAuthorizationFromUrl(
+            "folia://auth/soundcloud/callback?code=stale_code&state=$state",
+        )
+        assertTrue(lateCallback is SoundCloudOAuthExchangeResult.Failure)
+        assertEquals("missing-session", (lateCallback as SoundCloudOAuthExchangeResult.Failure).code)
+    }
+
+    @Test
+    fun clearSourceAuthForSoundCloudClearsCredentialsPendingSessionAndPendingCall() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        store.saveCookie("soundcloud", "oauth_token=active-token")
+        store.saveOAuthMetadata("soundcloud", "active-refresh", nowMs + 3_600_000L)
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            clock = { nowMs },
+        )
+        val authorizeUrl = manager.beginAuthorization()
+        val state = URI(authorizeUrl).rawQuery.split('&')
+            .first { it.startsWith("state=") }
+            .substringAfter("state=")
+        assertTrue(manager.hasActivePendingSession())
+
+        val plugin = FoliaAndroidPlugin()
+        val pendingCall = PluginCall(null, "FoliaAndroid", "cb-clear-auth", "openSourceWebLogin", JSObject())
+        plugin.setPendingSoundCloudOAuthCallForTest(pendingCall)
+        val cancelledCalls = mutableListOf<PluginCall>()
+        val clearedWebViewCookies = AtomicInteger(0)
+
+        val status = plugin.performClearSourceAuth(
+            sourceId = "soundcloud",
+            secretStore = store,
+            oauthManager = manager,
+            onCancelledOAuthCall = { cancelledCalls.add(it) },
+            clearWebViewCookies = { clearedWebViewCookies.incrementAndGet() },
+        )
+
+        assertFalse(status.hasCookie)
+        assertNull(store.readCookie("soundcloud"))
+        assertNull(store.readOAuthMetadata("soundcloud"))
+        assertFalse("Sign-out must clear pending PKCE session", manager.hasActivePendingSession())
+        assertFalse("Sign-out must clear pending OAuth call", plugin.hasPendingSoundCloudOAuthCall())
+        assertEquals(listOf(pendingCall), cancelledCalls)
+        assertEquals(1, clearedWebViewCookies.get())
+
+        val lateCallback = manager.completeAuthorizationFromUrl(
+            "folia://auth/soundcloud/callback?code=post_logout_code&state=$state",
+        )
+        assertTrue(lateCallback is SoundCloudOAuthExchangeResult.Failure)
+        assertEquals("missing-session", (lateCallback as SoundCloudOAuthExchangeResult.Failure).code)
+    }
+
+    @Test
+    fun otherSourceAuthOperationsDoNotClearSoundCloudPendingOAuthSession() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            clock = { nowMs },
+        )
+        manager.beginAuthorization()
+        assertTrue(manager.hasActivePendingSession())
+
+        val plugin = FoliaAndroidPlugin()
+        val pendingCall = PluginCall(null, "FoliaAndroid", "cb-sc-active", "openSourceWebLogin", JSObject())
+        plugin.setPendingSoundCloudOAuthCallForTest(pendingCall)
+        val cancelledCalls = mutableListOf<PluginCall>()
+
+        plugin.performSaveSourceCookie(
+            sourceId = "bandcamp",
+            cookie = "identity=bc_session_123",
+            secretStore = store,
+            oauthManager = manager,
+            onCancelledOAuthCall = { cancelledCalls.add(it) },
+        )
+        assertFalse(
+            plugin.prepareEmbeddedWebLogin(
+                sourceId = "bandcamp",
+                oauthManager = manager,
+                onCancelledOAuthCall = { cancelledCalls.add(it) },
+            ),
+        )
+        plugin.performClearSourceAuth(
+            sourceId = "bandcamp",
+            secretStore = store,
+            oauthManager = manager,
+            onCancelledOAuthCall = { cancelledCalls.add(it) },
+        )
+
+        assertTrue("Bandcamp auth ops must preserve SoundCloud pending PKCE session", manager.hasActivePendingSession())
+        assertTrue("Bandcamp auth ops must preserve SoundCloud pending OAuth call", plugin.hasPendingSoundCloudOAuthCall())
+        assertTrue(cancelledCalls.isEmpty())
     }
 }
