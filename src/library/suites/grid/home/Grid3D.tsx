@@ -487,6 +487,8 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                 <div
                     className="items-center w-full max-w-7xl mx-auto px-4 md:px-8 py-8 transition-transform duration-300 ease-out grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]"
                     style={{ transform: isCompact && isCompactSearchOpen ? 'translateX(-100%)' : 'translateX(0)' }}
+                    aria-hidden={isCompact && isCompactSearchOpen}
+                    inert={isCompact && isCompactSearchOpen}
                 >
                     {/* Left title and settings */}
                     <div className="flex min-w-0 items-center justify-start">

@@ -22,11 +22,15 @@ export const Toggle: React.FC<ToggleProps> = ({ checked, onChange, disabled, lab
         {...(labelledBy ? { 'aria-labelledby': labelledBy } : {})}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`st-t-move group relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${checked ? 'bg-[var(--st-accent)]' : 'bg-[var(--st-track)]'}`}
+        className="st-toggle group relative inline-flex h-6 w-10 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-40"
     >
         <span
-            className={`st-t-move absolute left-[3px] top-[3px] h-[18px] w-[18px] rounded-full shadow-[0_1px_2px_rgba(0,0,0,0.3)] transition-[translate,width,background-color] group-enabled:group-active:w-[22px] ${checked ? 'translate-x-4 bg-[var(--st-on-accent)] group-enabled:group-active:translate-x-3' : 'bg-[var(--st-knob)]'}`}
-        />
+            className={`st-toggle-track st-t-move relative block h-6 w-10 rounded-full transition-colors ${checked ? 'bg-[var(--st-accent)]' : 'bg-[var(--st-track)]'}`}
+        >
+            <span
+                className={`st-t-move absolute left-[3px] top-[3px] h-[18px] w-[18px] rounded-full shadow-[0_1px_2px_rgba(0,0,0,0.3)] transition-[translate,width,background-color] group-enabled:group-active:w-[22px] ${checked ? 'translate-x-4 bg-[var(--st-on-accent)] group-enabled:group-active:translate-x-3' : 'bg-[var(--st-knob)]'}`}
+            />
+        </span>
     </button>
 );
 

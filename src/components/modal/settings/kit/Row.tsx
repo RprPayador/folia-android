@@ -132,7 +132,7 @@ export const Row: React.FC<RowProps> = ({ option, label, notice, hint, note, sub
                                     aria-expanded={noteOpen}
                                     aria-controls={noteOpen ? noteId : undefined}
                                     onClick={() => setNoteOpen(open => !open)}
-                                    className={`st-t-fast grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full transition-colors hover:text-[color:var(--st-t1)] ${noteOpen ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t3)]'}`}
+                                    className={`st-info-btn st-t-fast grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full transition-colors hover:text-[color:var(--st-t1)] ${noteOpen ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t3)]'}`}
                                 >
                                     <Info size={15} />
                                 </button>

@@ -6,6 +6,9 @@ import type { PersonalFmLaunch, PersonalFmSelection } from '../../types/personal
 import { translateHomeMessage } from '../core/home/homeSources';
 import { importFolder, resyncAllFolders, LOCAL_MUSIC_SCAN_PROGRESS_EVENT } from '../../services/localMusicService';
 import { getLocalLibraryAvailability } from '../../services/localLibraryAvailability';
+import { isAndroidApp } from '../../utils/androidRuntime';
+import { setStatusMessage } from '../../stores/useStatusMessageStore';
+import { promptLocalFolderAccessRecovery } from '../../components/local-folder-access/localFolderAccessCheck';
 import { requestFoliaPlaylistImport } from '../../components/folia-playlists/foliaPlaylistDialogStore';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
 import { selectProviderPersonalFm, usePersonalFmModeStore } from '../../stores/usePersonalFmModeStore';
@@ -37,7 +40,23 @@ export const createLibraryHomePort = (getSurface: () => HomePortSurface): Librar
     return {
         localAvailability: () => getLocalLibraryAvailability(),
         importFolder: async () => (await importFolder()).length,
-        resyncAllFolders: async () => (await resyncAllFolders())?.length ?? 0,
+        resyncAllFolders: async () => {
+            try {
+                return (await resyncAllFolders())?.length ?? 0;
+            } catch (error) {
+                if (
+                    error instanceof Error
+                    && error.name === 'LocalFolderAccessLostError'
+                    && getLocalLibraryAvailability().mode === 'android-saf'
+                ) {
+                    const lostRootName = 'rootFolderName' in error && typeof (error as { rootFolderName?: unknown }).rootFolderName === 'string'
+                        ? (error as { rootFolderName: string }).rootFolderName
+                        : undefined;
+                    void promptLocalFolderAccessRecovery(lostRootName);
+                }
+                throw error;
+            }
+        },
         // 交给宿主的导入对话框：它读文件（JSON 与 M3U 都认）、给预览、确认后才写，结果也是它来说。
         importPlaylistFile: async (file) => {
             const outcome = await requestFoliaPlaylistImport(file);
@@ -133,10 +152,24 @@ export const createLibraryHomePort = (getSurface: () => HomePortSurface): Librar
         notify: (notice) => {
             const text = translateHomeMessage(i18n.t, notice.message);
             if (notice.kind === 'alert') {
+                if (isAndroidApp()) {
+                    const onStatusMessage = getSurface().onStatusMessage;
+                    if (onStatusMessage) {
+                        onStatusMessage({ type: 'error', text });
+                    } else {
+                        setStatusMessage({ type: 'error', text });
+                    }
+                    return;
+                }
                 alert(text);
                 return;
             }
-            getSurface().onStatusMessage?.({ type: notice.type, text });
+            const onStatusMessage = getSurface().onStatusMessage;
+            if (onStatusMessage) {
+                onStatusMessage({ type: notice.type, text });
+            } else if (isAndroidApp()) {
+                setStatusMessage({ type: notice.type, text });
+            }
         },
     };
 };

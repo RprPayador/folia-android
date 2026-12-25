@@ -8,10 +8,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
     probeLocalRootAccess: vi.fn(),
     reauthorizeLocalRoot: vi.fn(),
+    getLocalLibraryAvailability: vi.fn(() => ({ supported: true, reason: null, mode: 'desktop' as 'desktop' | 'android-saf' })),
 }));
 
-vi.mock('@/services/localMusicService', () => mocks);
-vi.mock('@/services/localLibraryAvailability', () => ({ getLocalLibraryAvailability: () => ({ supported: true, reason: null }) }));
+vi.mock('@/services/localMusicService', () => ({
+    probeLocalRootAccess: mocks.probeLocalRootAccess,
+    reauthorizeLocalRoot: mocks.reauthorizeLocalRoot,
+}));
+vi.mock('@/services/localLibraryAvailability', () => ({
+    getLocalLibraryAvailability: mocks.getLocalLibraryAvailability,
+}));
 
 const CHECKED_KEY = 'folia_local_folder_access_checked';
 
@@ -26,6 +32,8 @@ describe('local folder access check', () => {
         localStorage.clear();
         mocks.probeLocalRootAccess.mockReset();
         mocks.reauthorizeLocalRoot.mockReset();
+        mocks.getLocalLibraryAvailability.mockReset();
+        mocks.getLocalLibraryAvailability.mockReturnValue({ supported: true, reason: null, mode: 'desktop' });
         vi.spyOn(console, 'info').mockImplementation(() => { });
     });
 
@@ -79,5 +87,50 @@ describe('local folder access check', () => {
         await check.reauthorizeFolder('New');
 
         expect(check.useLocalFolderAccessStore.getState().rows.map(row => row.result)).toEqual(['restored', 'mismatch']);
+    });
+
+    it('keeps probing on Android SAF launches even after earlier healthy launches or closing the prompt', async () => {
+        mocks.getLocalLibraryAvailability.mockReturnValue({ supported: true, reason: null, mode: 'android-saf' });
+        mocks.probeLocalRootAccess.mockResolvedValueOnce([]);
+
+        let check = await loadModule();
+        await check.loadLocalFolderAccessCheck();
+        expect(check.useLocalFolderAccessStore.getState().status).toBe('none');
+        expect(localStorage.getItem(CHECKED_KEY)).toBeNull();
+
+        // Simulate a later launch where a previously imported SAF folder lost OS permission,
+        // even if the desktop checked flag happened to be stored.
+        localStorage.setItem(CHECKED_KEY, 'true');
+        mocks.probeLocalRootAccess.mockResolvedValueOnce([{ rootFolderName: 'Music', songCount: 12, access: 'dead' }]);
+        check = await loadModule();
+        await check.loadLocalFolderAccessCheck();
+        expect(check.useLocalFolderAccessStore.getState()).toMatchObject({
+            status: 'owed',
+            rows: [{ rootFolderName: 'Music', songCount: 12, result: null }],
+        });
+
+        check.openLocalFolderAccessPrompt();
+        check.closeLocalFolderAccessPrompt();
+        expect(check.useLocalFolderAccessStore.getState()).toMatchObject({ status: 'none', isOpen: false });
+
+        // Next Android launch still probes and detects the revoked root.
+        mocks.probeLocalRootAccess.mockResolvedValueOnce([{ rootFolderName: 'Music', songCount: 12, access: 'dead' }]);
+        check = await loadModule();
+        await check.loadLocalFolderAccessCheck();
+        expect(check.useLocalFolderAccessStore.getState().status).toBe('owed');
+    });
+
+    it('opens the recovery prompt on demand via promptLocalFolderAccessRecovery', async () => {
+        mocks.getLocalLibraryAvailability.mockReturnValue({ supported: true, reason: null, mode: 'android-saf' });
+        mocks.probeLocalRootAccess.mockResolvedValueOnce([{ rootFolderName: 'Music', songCount: 5, access: 'dead' }]);
+
+        const check = await loadModule();
+        const opened = await check.promptLocalFolderAccessRecovery('Music');
+        expect(opened).toBe(true);
+        expect(check.useLocalFolderAccessStore.getState()).toMatchObject({
+            status: 'owed',
+            isOpen: true,
+            rows: [{ rootFolderName: 'Music', songCount: 5, result: null }],
+        });
     });
 });

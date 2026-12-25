@@ -223,6 +223,7 @@ data class SourceStreamResponse(
     val contentLength: Long? = null,
     val contentRange: String? = null,
     val acceptRanges: String? = null,
+    val retryAfterSeconds: Int? = null,
 )
 
 /**
@@ -410,7 +411,8 @@ class AndroidSourceHttpProxy(
         internal const val MAX_BINARY_BYTES = 16 * 1024 * 1024
         private const val MAX_REDIRECTS = 5
         internal const val DEFAULT_MAX_CONCURRENT_COVER_FETCHES = 4
-        internal const val DEFAULT_COVER_ACQUIRE_TIMEOUT_MS = 8_000L
+        internal const val DEFAULT_COVER_ACQUIRE_TIMEOUT_MS = 0L
+        internal const val DEFAULT_COVER_RETRY_AFTER_SECONDS = 1
         internal const val DEFAULT_STREAM_REDIRECT_HOP_TIMEOUT_MS = 10_000L
         internal const val DEFAULT_STREAM_NEGOTIATION_DEADLINE_MS = 20_000L
         private val RASTER_CONTENT_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp")
@@ -807,15 +809,25 @@ class AndroidSourceHttpProxy(
             return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
         }
 
-        val acquired = try {
-            coverSemaphore.tryAcquire(coverAcquireTimeoutMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
+        val acquired = if (coverAcquireTimeoutMs <= 0L) {
+            coverSemaphore.tryAcquire()
+        } else {
+            try {
+                coverSemaphore.tryAcquire(coverAcquireTimeoutMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
         }
         if (!acquired) {
             Log.w(TAG, "[openCoverMedia] Shedding excess cover request host=${initialUri.host} due to concurrency cap")
-            return SourceStreamResponse(false, 503, "text/plain", ByteArrayInputStream(ByteArray(0)))
+            return SourceStreamResponse(
+                ok = false,
+                status = 503,
+                contentType = "text/plain",
+                stream = ByteArrayInputStream(ByteArray(0)),
+                retryAfterSeconds = DEFAULT_COVER_RETRY_AFTER_SECONDS,
+            )
         }
 
         val candidateClient = coverClient ?: baseClient

@@ -3,13 +3,20 @@ import { isBlob } from '../../utils/blobGuards';
 import { getLocalSongAlbumContextKey } from '../../utils/localLibraryNames';
 import { migrateLocalSongsRenderHints, migrateMatchedLyricsCarrierRenderHints } from '../../utils/lyrics/storageMigration';
 import { appDatabase } from '../appDatabase';
+import { getDuplicateImportSongKey } from '../foliaPlaylist/localSongDuplicates';
 
 // src/services/repositories/localSongRepository.ts
 // Stores sanitized local-song records while retaining the existing read-time lyric migrations.
 
 export const sanitizeLocalSongForStorage = (song: LocalSong): LocalSong => {
   const normalizedSong = migrateMatchedLyricsCarrierRenderHints(song).value ?? song;
-  const { fileHandle, embeddedCover: _legacyCover, albumContextKey: _staleKey, ...persistedSong } = normalizedSong as LocalSong & {
+  const {
+    fileHandle,
+    embeddedCover: _legacyCover,
+    albumContextKey: _staleKey,
+    duplicateImportKey: _staleDuplicateKey,
+    ...persistedSong
+  } = normalizedSong as LocalSong & {
     embeddedCover?: unknown;
   };
   // Recomputed on every write: the imported album or the path may have changed since the key was read.
@@ -20,7 +27,17 @@ export const sanitizeLocalSongForStorage = (song: LocalSong): LocalSong => {
   } catch {
     albumContextKey = undefined;
   }
-  return albumContextKey ? { ...persistedSong, albumContextKey } : persistedSong;
+  let duplicateImportKey: string | null;
+  try {
+    duplicateImportKey = getDuplicateImportSongKey(persistedSong);
+  } catch {
+    duplicateImportKey = null;
+  }
+  return {
+    ...persistedSong,
+    ...(albumContextKey ? { albumContextKey } : {}),
+    ...(duplicateImportKey ? { duplicateImportKey } : {}),
+  };
 };
 
 const normalizeLocalSongFromStorage = (song: LocalSong): { value: LocalSong; changed: boolean } => {

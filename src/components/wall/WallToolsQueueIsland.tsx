@@ -215,6 +215,14 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
         playNext: index => {
             if (!latest.current.readOnly && !isPlayingRow(index)) latest.current.host.playQueueSongNext(index);
         },
+        moveUp: index => {
+            const { readOnly: locked, matches: rows } = latest.current;
+            if (!locked && !rows && index > 0) moveSong(index, index - 1);
+        },
+        moveDown: index => {
+            const { readOnly: locked, matches: rows, playQueue: queue } = latest.current;
+            if (!locked && !rows && index >= 0 && index < queue.length - 1) moveSong(index, index + 1);
+        },
         moveToEnd: index => {
             if (!latest.current.readOnly) latest.current.host.moveQueueSongToEnd(index);
         },
@@ -225,11 +233,13 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
         beginDrag: (index, event) => {
             if (!latest.current.readOnly && !latest.current.matches) beginDrag(index, event);
         },
-    }), [beginDrag, handleRowKeyDown, isPlayingRow]);
+    }), [beginDrag, handleRowKeyDown, isPlayingRow, moveSong]);
 
     const labels = useMemo<QueueIslandRowProps['labels']>(() => ({
         unavailable: t('status.songUnavailableTag'),
         video: t('status.songVideoTag'),
+        moveUp: t('wallTools.queueMoveUp'),
+        moveDown: t('wallTools.queueMoveDown'),
         playNext: t('queue.playNext'),
         moveToEnd: t('queue.moveToEnd'),
         remove: t('queue.remove'),
