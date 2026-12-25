@@ -1516,6 +1516,9 @@ export interface LocalSong {
   fileName: string;
   filePath: string; // File path for reference
   fileHandle?: FileSystemFileHandle; // For re-accessing the file (not persisted, stored in memory)
+  androidTreeUri?: string; // Persisted Android SAF tree URI for the song's root folder
+  androidDocumentUri?: string; // Android SAF document URI within androidTreeUri
+  androidHasEmbeddedCover?: boolean; // Whether native Android metadata scan detected embedded cover art
   duration: number; // milliseconds
   fileSize: number; // bytes
   fileLastModified?: number; // milliseconds since epoch
@@ -1595,6 +1598,7 @@ export interface LocalLibrarySnapshotNode {
 
 export interface LocalLibrarySnapshot {
   rootFolderName: string;
+  androidTreeUri?: string;
   ignoredFolderPaths?: string[];
   lyricFormatOrder?: import('./utils/lyrics/localLyricFormatOrder').LocalLyricFileFormat[]; // Sidecar lyric format order this scan used; undefined = default order
   scannedAt: number;

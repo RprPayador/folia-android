@@ -41,7 +41,7 @@ const SearchTabs: React.FC<SearchTabsProps> = ({ sources, source, kinds, kind, o
     const transition = calm ? { duration: 0 } : MARK_SPRING;
 
     return (
-        <>
+        <div className="search-tabs">
             <nav className="search-sources" aria-label={t('search.sources')}>
                 {sources.map(item => (
                     <button
@@ -85,7 +85,7 @@ const SearchTabs: React.FC<SearchTabsProps> = ({ sources, source, kinds, kind, o
                     ))}
                 </div>
             )}
-        </>
+        </div>
     );
 };
 

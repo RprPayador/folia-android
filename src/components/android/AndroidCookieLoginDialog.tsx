@@ -83,6 +83,8 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     const mountedRef = useRef(true);
     const panelRef = useRef<HTMLDivElement>(null);
     const titleId = useId();
+    const verifyLinkErrorId = useId();
+    const cookieErrorId = useId();
 
     useDialogA11y({
         isOpen,
@@ -300,7 +302,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         }
     };
 
-    return createPortal(
+    const dialog = (
         <div
             data-folia-keyboard-window="true"
             data-testid="android-cookie-login-dialog"
@@ -371,6 +373,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                 const isOAuthNotConfigured = browserRecovery.errorCode === 'not_configured';
                                 return (
                                     <div
+                                        role="alert"
                                         data-testid={
                                             isOAuthNotConfigured
                                                 ? 'android-dialog-oauth-not-configured'
@@ -379,7 +382,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                         className="android-warning-banner mt-3 rounded-xl border p-3 text-xs"
                                     >
                                         <div className="flex items-start gap-2">
-                                            <AlertTriangle size={15} className="android-warning-text mt-0.5 shrink-0" />
+                                            <AlertTriangle size={15} aria-hidden="true" className="android-warning-text mt-0.5 shrink-0" />
                                             <div className="min-w-0 flex-1 space-y-1.5">
                                                 <p className="font-semibold">
                                                     {isOAuthNotConfigured
@@ -398,16 +401,19 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                                         onClick={() => { void handleCopyRecoveryUrl(); }}
                                                         className="android-dialog-secondary-btn inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors"
                                                     >
-                                                        <Copy size={13} />
+                                                        <Copy size={13} aria-hidden="true" />
                                                         <span>{t('android.cookieDialog.noBrowserCopyAction')}</span>
                                                     </button>
                                                 )}
-                                                {recoveryCopyFeedback && (
+                                                {!isOAuthNotConfigured && (
                                                     <p
+                                                        role="status"
+                                                        aria-live="polite"
+                                                        aria-atomic="true"
                                                         data-testid="android-dialog-copy-recovery-feedback"
-                                                        className="text-[11px] font-medium"
+                                                        className={recoveryCopyFeedback ? 'android-warning-text text-[11px] font-medium' : 'sr-only !mt-0'}
                                                     >
-                                                        {recoveryCopyFeedback}
+                                                        {recoveryCopyFeedback ?? ''}
                                                     </p>
                                                 )}
                                             </div>
@@ -436,7 +442,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                     className="android-warning-banner mt-3 rounded-xl border p-3"
                                 >
                                     <div className="android-warning-text flex items-center gap-1.5 text-[11px] font-semibold">
-                                        <AlertTriangle size={13} />
+                                        <AlertTriangle size={13} aria-hidden="true" />
                                         <span>{t('android.cookieDialog.soundcloudWebViewFallbackBadge')}</span>
                                     </div>
                                     <p className="android-dialog-subtle mt-1 text-[11px] leading-relaxed">
@@ -493,6 +499,8 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                 <input
                                     type="url"
                                     aria-label={t('android.cookieDialog.verifyLinkTitle')}
+                                    aria-invalid={verifyLinkError ? 'true' : undefined}
+                                    aria-describedby={verifyLinkError ? verifyLinkErrorId : undefined}
                                     value={verifyLinkInput}
                                     onChange={event => {
                                         setVerifyLinkInput(event.target.value);
@@ -517,18 +525,23 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                 </button>
                             </div>
                             {verifyLinkError && (
-                                <p className="android-warning-text mt-1.5 text-[11px] font-medium">
+                                <p
+                                    id={verifyLinkErrorId}
+                                    role="alert"
+                                    className="android-warning-text mt-1.5 text-[11px] font-medium"
+                                >
                                     {t('android.cookieDialog.verifyLinkInvalid', { provider: providerLabel })}
                                 </p>
                             )}
-                            {clipboardFeedback && (
-                                <p
-                                    data-testid="android-dialog-clipboard-feedback"
-                                    className="android-dialog-subtle mt-1.5 text-[11px]"
-                                >
-                                    {clipboardFeedback}
-                                </p>
-                            )}
+                            <p
+                                role="status"
+                                aria-live="polite"
+                                aria-atomic="true"
+                                data-testid="android-dialog-clipboard-feedback"
+                                className={clipboardFeedback ? 'android-dialog-subtle mt-1.5 text-[11px]' : 'sr-only'}
+                            >
+                                {clipboardFeedback ?? ''}
+                            </p>
                         </div>
                     )}
 
@@ -551,6 +564,8 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                             <input
                                 type={showMasked ? 'text' : 'password'}
                                 aria-label={t('android.cookieDialog.cookieInputLabel')}
+                                aria-invalid={hasError ? 'true' : undefined}
+                                aria-describedby={hasError ? cookieErrorId : undefined}
                                 value={cookieInput}
                                 onChange={event => {
                                     setCookieInput(event.target.value);
@@ -567,15 +582,20 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                             <button
                                 type="button"
                                 onClick={() => setShowMasked(prev => !prev)}
-                                aria-label={t('android.cookieDialog.title')}
+                                aria-label={showMasked ? t('android.cookieDialog.hideCookie') : t('android.cookieDialog.showCookie')}
+                                aria-pressed={showMasked}
                                 className="android-touch-target absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-xl opacity-70 hover:opacity-100"
                             >
-                                {showMasked ? <EyeOff size={18} /> : <Eye size={18} />}
+                                {showMasked ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
                             </button>
                         </div>
 
                         {hasError && (
-                            <div className="android-warning-banner rounded-[14px] border px-3.5 py-2.5 text-xs font-medium sm:text-sm">
+                            <div
+                                id={cookieErrorId}
+                                role="alert"
+                                className="android-warning-banner rounded-[14px] border px-3.5 py-2.5 text-xs font-medium sm:text-sm"
+                            >
                                 {t('android.cookieDialog.invalid')}
                             </div>
                         )}
@@ -601,9 +621,10 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                     </form>
                 </div>
             </div>
-        </div>,
-        document.body,
+        </div>
     );
+
+    return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
 };
 
 export default AndroidCookieLoginDialog;

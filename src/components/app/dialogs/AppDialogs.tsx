@@ -35,13 +35,36 @@ const AppDialogs: React.FC<AppDialogsProps> = ({ model }) => {
     // window leaves with the click.
     const isSettingsShown = useDeferredValue(isSettingsOpen);
 
+    const isErrorToast = statusToast?.type === 'error';
+    const politeToast = statusToast && !isErrorToast ? statusToast : null;
+    const assertiveToast = statusToast && isErrorToast ? statusToast : null;
+
     return (
         <>
             {createPortal(
                 <div className="status-toast-portal pointer-events-none fixed inset-x-0 top-[30px] z-[210] grid justify-items-center px-4">
-                    <AnimatePresence>
-                        {statusToast && <StatusToast key={statusToast.toastKey} toast={statusToast} />}
-                    </AnimatePresence>
+                    <div
+                        className="pointer-events-none col-start-1 row-start-1 grid w-full justify-items-center"
+                        data-testid="status-live-polite"
+                        role="status"
+                        aria-live="polite"
+                        aria-atomic="false"
+                    >
+                        <AnimatePresence>
+                            {politeToast && <StatusToast key={politeToast.toastKey} toast={politeToast} />}
+                        </AnimatePresence>
+                    </div>
+                    <div
+                        className="pointer-events-none col-start-1 row-start-1 grid w-full justify-items-center"
+                        data-testid="status-live-assertive"
+                        role="alert"
+                        aria-live="assertive"
+                        aria-atomic="false"
+                    >
+                        <AnimatePresence>
+                            {assertiveToast && <StatusToast key={assertiveToast.toastKey} toast={assertiveToast} />}
+                        </AnimatePresence>
+                    </div>
                 </div>,
                 document.body,
             )}

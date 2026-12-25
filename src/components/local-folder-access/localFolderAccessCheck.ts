@@ -41,12 +41,16 @@ export const useLocalFolderAccessStore = create<LocalFolderAccessState>(() => ({
 
 const markChecked = () => setStoredBoolean(CHECKED_STORAGE_KEY, true);
 
+const isAndroidSafMode = (): boolean => getLocalLibraryAvailability().mode === 'android-saf';
+
 let checking: Promise<void> | null = null;
 
-/** Runs the check once per install (and once per run). Never rejects. */
+/** Runs the check once per install on desktop (and on every launch for Android SAF where OS grants can be revoked). Never rejects. */
 export const loadLocalFolderAccessCheck = (): Promise<void> => {
     checking ??= (async () => {
-        if (getStoredBoolean(CHECKED_STORAGE_KEY, false) || !getLocalLibraryAvailability().supported) {
+        const availability = getLocalLibraryAvailability();
+        const androidSaf = availability.mode === 'android-saf';
+        if (!availability.supported || (!androidSaf && getStoredBoolean(CHECKED_STORAGE_KEY, false))) {
             useLocalFolderAccessStore.setState({ status: 'none' });
             return;
         }
@@ -54,9 +58,9 @@ export const loadLocalFolderAccessCheck = (): Promise<void> => {
         const roots = await probeLocalRootAccess();
         const lost = roots.filter(root => root.access !== 'ok');
         if (lost.length === 0) {
-            markChecked();
+            if (!androidSaf) markChecked();
             useLocalFolderAccessStore.setState({ status: 'none' });
-            console.info(`[LocalFolderAccess] all ${roots.length} imported folder(s) reachable; not checking again`);
+            console.info(`[LocalFolderAccess] all ${roots.length} imported folder(s) reachable${androidSaf ? '' : '; not checking again'}`);
             return;
         }
         useLocalFolderAccessStore.setState({
@@ -71,11 +75,39 @@ export const loadLocalFolderAccessCheck = (): Promise<void> => {
     return checking;
 };
 
+/** Probes imported roots on demand (e.g. after a rescan hits a revoked Android SAF grant) and opens the recovery prompt if any root is unreachable. */
+export const promptLocalFolderAccessRecovery = async (failedRootName?: string): Promise<boolean> => {
+    if (!getLocalLibraryAvailability().supported) return false;
+    try {
+        const { probeLocalRootAccess } = await loadLocalMusicService();
+        const roots = await probeLocalRootAccess();
+        const lost = roots.filter(root => root.access !== 'ok');
+        const rows: LocalFolderAccessRow[] = lost.map(root => ({
+            rootFolderName: root.rootFolderName,
+            songCount: root.songCount,
+            result: null,
+        }));
+        if (failedRootName && !rows.some(row => row.rootFolderName === failedRootName)) {
+            rows.push({ rootFolderName: failedRootName, songCount: 0, result: null });
+        }
+        if (rows.length === 0) return false;
+        useLocalFolderAccessStore.setState({
+            status: 'owed',
+            isOpen: true,
+            rows,
+        });
+        return true;
+    } catch (error) {
+        console.warn('[LocalFolderAccess] on-demand folder access check failed', error);
+        return false;
+    }
+};
+
 export const openLocalFolderAccessPrompt = () => useLocalFolderAccessStore.setState({ isOpen: true });
 
-/** Closes the page for good: the check is not run again, whatever was restored. */
+/** Closes the page for good on desktop; on Android SAF, closes for the current session without suppressing future launch checks. */
 export const closeLocalFolderAccessPrompt = () => {
-    markChecked();
+    if (!isAndroidSafMode()) markChecked();
     const { rows } = useLocalFolderAccessStore.getState();
     console.info(`[LocalFolderAccess] page closed: ${rows.filter(row => row.result === 'restored').length} of ${rows.length} folder(s) restored`);
     useLocalFolderAccessStore.setState({ isOpen: false, status: 'none' });

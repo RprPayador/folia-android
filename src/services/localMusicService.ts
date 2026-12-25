@@ -34,6 +34,19 @@ import { useLyricSettingsStore } from '../stores/useLyricSettingsStore';
 import { getLocalLyricFilePriority, isSameLocalLyricFormatOrder, normalizeLocalLyricFormatOrder, type LocalLyricFileFormat } from '../utils/lyrics/localLyricFormatOrder';
 import { readLyricFile } from '../utils/lyrics/lyricFileDecoding';
 import { isLocalFolderIgnored, normalizeLocalFolderPath, runLocalFolderMutation, setLocalFolderIgnored } from './localLibraryFolderIgnore';
+import { hasAndroidLocalLibraryBridge } from '../utils/androidRuntime';
+import {
+    cleanupAndroidLocalRootIfUnused,
+    ensureAndroidLocalSongCoverAsset,
+    fetchAndroidLocalSongBlob,
+    getAndroidLocalRoots,
+    importAndroidLocalFolder,
+    probeAndroidLocalRootAccess,
+    reauthorizeAndroidLocalRoot,
+    releaseAndroidLocalRoot,
+    resolveAndroidLocalAudioUrl,
+    type AndroidLocalImportHooks,
+} from './androidLocalMusicBridge';
 
 
 type EmbeddedMetadata = EmbeddedMetadataResult;
@@ -1258,8 +1271,24 @@ async function hydrateImportedSongsInBackground(rootFolderName: string, songs: L
 }
 
 
-// Import folder using File System Access API (if supported)
+function createAndroidImportHooks(): AndroidLocalImportHooks {
+    return {
+        embeddedMetadataVersion: EMBEDDED_METADATA_VERSION,
+        extractMetadataFromFilename,
+        notifyUpdated: notifyLocalMusicUpdated,
+        notifyScanProgress: notifyLocalMusicScanProgress,
+        createUnavailableError: (rootFolderName, reason, cause) => (
+            new LocalFolderUnavailableError(rootFolderName, reason, cause ? { cause } : undefined)
+        ),
+        createAccessLostError: (rootFolderName) => new LocalFolderAccessLostError(rootFolderName),
+    };
+}
+
+// Import folder using Android SAF bridge or File System Access API (if supported)
 export async function importFolder(expectedRootName?: string): Promise<LocalSong[]> {
+    if (hasAndroidLocalLibraryBridge()) {
+        return await runLocalFolderMutation(() => importAndroidLocalFolder(expectedRootName, createAndroidImportHooks()));
+    }
     // Request access in the user gesture before waiting for other library writes.
     try {
         const dirHandle = await getImportDirectoryHandle(expectedRootName);
@@ -1783,6 +1812,10 @@ async function getAccessibleFileHandle(song: LocalSong): Promise<FileSystemFileH
 }
 
 async function cleanupDirHandleIfUnused(rootFolderName: string): Promise<void> {
+    if (hasAndroidLocalLibraryBridge()) {
+        await cleanupAndroidLocalRootIfUnused(rootFolderName);
+        return;
+    }
     if ((await getLocalLibrarySnapshot(rootFolderName))?.ignoredFolderPaths?.length) return;
     const allSongs = await getLocalSongs();
     const stillUsed = allSongs.some(song => {
@@ -1798,9 +1831,13 @@ async function cleanupDirHandleIfUnused(rootFolderName: string): Promise<void> {
     }
 }
 
-// Get audio blob from local song using fileHandle
-// Returns blob URL if fileHandle exists, null otherwise
+// Get audio blob from local song using fileHandle or Android SAF streaming proxy
+// Returns streaming/blob URL if accessible, null otherwise
 export async function getAudioFromLocalSong(song: LocalSong): Promise<string | null> {
+    if (song.androidTreeUri && song.androidDocumentUri) {
+        return await resolveAndroidLocalAudioUrl(song);
+    }
+
     const fileHandle = await getAccessibleFileHandle(song);
 
     if (fileHandle) {
@@ -1832,6 +1869,15 @@ export async function getAudioFromLocalSong(song: LocalSong): Promise<string | n
 
 /** Resolves the current File for playback recovery without changing the song or minting a URL. */
 export async function getFileFromLocalSong(song: LocalSong): Promise<File | null> {
+    if (song.androidTreeUri && song.androidDocumentUri) {
+        const blob = await fetchAndroidLocalSongBlob(song);
+        if (!blob) return null;
+        return new File([blob], song.fileName, {
+            type: song.mimeType || blob.type || 'audio/*',
+            lastModified: song.fileLastModified ?? Date.now(),
+        });
+    }
+
     const fileHandle = await getAccessibleFileHandle(song);
     if (fileHandle) {
         try {
@@ -1862,6 +1908,11 @@ export async function getFileFromLocalSong(song: LocalSong): Promise<File | null
  * but returns the ArrayBuffer. Null when no handle can be reached - permission not restored, or moved.
  */
 export async function getLocalSongArrayBuffer(song: LocalSong): Promise<ArrayBuffer | null> {
+    if (song.androidTreeUri && song.androidDocumentUri) {
+        const blob = await fetchAndroidLocalSongBlob(song);
+        return blob ? await blob.arrayBuffer() : null;
+    }
+
     const fileHandle = await getAccessibleFileHandle(song);
     if (!fileHandle) {
         console.warn(`[LocalMusic] No accessible handle for song ${song.id} (automix bytes)`);
@@ -1909,6 +1960,17 @@ export async function ensureLocalSongCoverAsset(song: LocalSong): Promise<LocalS
 
     if (!localCoverAssetRequestMap.has(song.id)) {
         localCoverAssetRequestMap.set(song.id, (async () => {
+            if (song.androidTreeUri && song.androidDocumentUri) {
+                try {
+                    return await ensureAndroidLocalSongCoverAsset(song);
+                } catch (error) {
+                    console.warn(`[LocalMusic] Failed to ensure Android embedded cover for ${song.fileName}:`, error);
+                    return song;
+                } finally {
+                    localCoverAssetRequestMap.delete(song.id);
+                }
+            }
+
             const fileHandle = await getAccessibleFileHandle(song);
             if (!fileHandle) {
                 return song;
@@ -1997,6 +2059,7 @@ async function removeImportedRootContents(rootFolderName: string): Promise<void>
     await Promise.all([
         deleteDirHandle(normalizedRoot),
         deleteLocalLibrarySnapshot(normalizedRoot),
+        ...(hasAndroidLocalLibraryBridge() ? [releaseAndroidLocalRoot(normalizedRoot)] : []),
     ]);
     notifyLocalMusicUpdated();
 }
@@ -2033,6 +2096,9 @@ export type LocalRootAccess = 'ok' | 'dead' | 'missing';
  * found again after a restart until the folder is picked again (reauthorizeLocalRoot).
  */
 export async function probeLocalRootAccess(): Promise<Array<{ rootFolderName: string; songCount: number; access: LocalRootAccess }>> {
+    if (hasAndroidLocalLibraryBridge()) {
+        return await probeAndroidLocalRootAccess(await getLocalSongs());
+    }
     const [songs, handles] = await Promise.all([getLocalSongs(), getDirHandles()]);
     const songCounts = new Map<string, number>();
     songs.forEach(song => {
@@ -2126,6 +2192,9 @@ async function isLostRootPickedAgain(dirHandle: FileSystemDirectoryHandle): Prom
  * Call it straight from a click: the picker needs the click's user activation.
  */
 export async function reauthorizeLocalRoot(rootFolderName: string): Promise<LocalRootReauthorizeResult> {
+    if (hasAndroidLocalLibraryBridge()) {
+        return await runLocalFolderMutation(() => reauthorizeAndroidLocalRoot(rootFolderName, createAndroidImportHooks()));
+    }
     const availability = getLocalLibraryAvailability();
     if (!availability.supported) throw new Error(`Local library unavailable: ${availability.reason}`);
     let dirHandle: FileSystemDirectoryHandle;
@@ -2205,8 +2274,9 @@ function getLocalSongRootFolderName(song: LocalSong): string | null {
 export async function resyncAllFolders(): Promise<LocalSong[] | null> {
     const allSongs = await getLocalSongs();
     const handles = await getDirHandles();
+    const androidRoots = hasAndroidLocalLibraryBridge() ? await getAndroidLocalRoots() : {};
     const rootFolderNames = Array.from(new Set(
-        [...Object.keys(handles), ...allSongs
+        [...Object.keys(handles), ...Object.keys(androidRoots), ...allSongs
             .map(getLocalSongRootFolderName)
             .filter((rootFolderName): rootFolderName is string => Boolean(rootFolderName))]
     ));
@@ -2241,6 +2311,17 @@ export async function resyncAllFolders(): Promise<LocalSong[] | null> {
 // Clear the app's ignore flag and rescan immediately; disk ignore rules still apply.
 export async function clearFolderIgnore(folderName: string): Promise<void> {
     const rootFolderName = normalizeLocalFolderPath(folderName).split('/')[0];
+    if (hasAndroidLocalLibraryBridge()) {
+        return runLocalFolderMutation(async () => {
+            await setLocalFolderIgnored(folderName, false);
+            try {
+                await importAndroidLocalFolder(rootFolderName, createAndroidImportHooks());
+            } catch (error) {
+                if (error instanceof LocalFolderUnavailableError) announceUnavailableFolders([error]);
+                throw error;
+            }
+        });
+    }
     const dirHandle = await getImportDirectoryHandle(rootFolderName);
     if (!dirHandle) return;
     return runLocalFolderMutation(async () => {

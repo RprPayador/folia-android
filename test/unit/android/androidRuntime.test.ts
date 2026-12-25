@@ -182,6 +182,14 @@ describe('androidRuntime', () => {
         expect(computeAndroidQueueListHeight(200, 10, 62)).toBe(62);
         // Tall portrait/tablet viewports preserve the 56% cap.
         expect(computeAndroidQueueListHeight(844, 20, 62)).toBe(Math.round(844 * 0.56));
+        // Landscape 844x390 with gesture-bar safe-bottom deducts safeBottomPx so the sheet never clips.
+        const maxSheet390 = Math.floor(390 * 0.78);
+        expect(computeAndroidQueueListHeight(390, 20, 62, 0)).toBe(maxSheet390 - 96);
+        expect(computeAndroidQueueListHeight(390, 20, 62, 24)).toBe(maxSheet390 - 96 - 24);
+        expect(computeAndroidQueueListHeight(390, 20, 62, 34)).toBe(maxSheet390 - 96 - 34);
+        // Invalid or negative safeBottomPx safely clamps to 0.
+        expect(computeAndroidQueueListHeight(390, 20, 62, -12)).toBe(maxSheet390 - 96);
+        expect(computeAndroidQueueListHeight(390, 20, 62, Number.NaN)).toBe(maxSheet390 - 96);
     });
 
     it('runs registered Android Back handlers in strict LIFO order across nested overlays', () => {

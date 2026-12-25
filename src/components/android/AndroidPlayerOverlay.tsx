@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { MotionValue } from 'framer-motion';
+import { AnimatePresence, motion, useIsPresent, type MotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { List, useListRef, type RowComponentProps } from 'react-window';
 import {
@@ -12,6 +12,7 @@ import {
     ListMusic,
     ListPlus,
     Maximize2,
+    Music2,
     Palette,
     Pause,
     Play,
@@ -23,6 +24,7 @@ import {
     SlidersHorizontal,
     Sparkles,
     Sun,
+    Volume2,
     X,
 } from 'lucide-react';
 import { PlayerState, type SongResult, type ThemeMode, type VisualizerMode } from '../../types';
@@ -37,6 +39,7 @@ import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../stores/useAddToPlaylistStore';
 import { useDialogA11y } from '../shared/useDialogA11y';
 import { useWallChromeIdle } from '../wall/useWallChromeIdle';
+import { useReducedMotionFor } from '../../hooks/useReducedMotionFor';
 import { schedulePrewarmLatticeLyricsChunk } from '../app/lattice/lyrics/prewarmLatticeLyrics';
 import {
     resolveAndroidDualLikeState,
@@ -111,7 +114,15 @@ const formatClock = (seconds: number): string => {
 
 const LARGE_ARTWORK_PX = 600;
 const HEADER_ARTWORK_PX = 256;
+const QUEUE_THUMB_PX = 96;
 const QUEUE_ROW_HEIGHT = 62;
+
+const readSafeBottomPx = (): number => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
+    const raw = window.getComputedStyle(document.documentElement).getPropertyValue('--folia-safe-bottom').trim();
+    const parsed = Number.parseFloat(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+};
 
 export interface FullscreenTrackInfoLayout {
     translateX: number;
@@ -208,24 +219,63 @@ const QueueDrawerRow = ({
     if (!song) return null;
     const songKey = getPlaybackSongKey(song);
     const isActive = currentSongKey !== null && songKey === currentSongKey;
+    const thumbUrl = getSongCoverUrl(song);
+    const sizedThumb = thumbUrl ? getSizedCoverUrl(thumbUrl, QUEUE_THUMB_PX) : '';
+    const durationLabel = typeof song.durationMs === 'number' && Number.isFinite(song.durationMs) && song.durationMs > 0
+        ? formatClock(song.durationMs / 1000)
+        : '';
     return (
         <div style={style} className="pb-1.5">
             <button
                 type="button"
                 onClick={() => onSelectSong(song)}
-                className={`android-list-row android-queue-row flex h-[56px] w-full items-center gap-3 rounded-2xl px-3 py-2 text-left transition-colors ${
+                data-testid="android-queue-row"
+                aria-current={isActive ? 'true' : undefined}
+                className={`android-list-row android-queue-row flex h-[56px] w-full items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left transition-[transform,background-color] active:scale-[0.99] ${
                     isActive ? 'is-active' : ''
                 }`}
             >
-                <span className="android-dialog-subtle w-7 shrink-0 text-center text-xs tabular-nums">
-                    {index + 1}
+                <span
+                    className="android-dialog-subtle flex w-6 shrink-0 items-center justify-center text-xs tabular-nums"
+                    style={isActive ? { color: 'var(--android-accent)' } : undefined}
+                >
+                    {isActive ? <Volume2 size={15} data-testid="android-queue-playing-icon" aria-hidden="true" /> : index + 1}
                 </span>
+                <div
+                    data-testid="android-queue-row-thumb"
+                    className="android-dialog-icon-badge flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[6px]"
+                >
+                    {sizedThumb ? (
+                        <img
+                            src={sizedThumb}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover"
+                        />
+                    ) : (
+                        <Music2 size={16} aria-hidden="true" />
+                    )}
+                </div>
                 <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium sm:text-[15px]">{song.name}</div>
+                    <div
+                        className="truncate text-sm font-medium sm:text-[15px]"
+                        style={isActive ? { color: 'var(--android-accent)' } : undefined}
+                    >
+                        {song.name}
+                    </div>
                     <div className="android-dialog-subtle truncate text-xs">
                         {getSongArtistLabel(song) || unknownArtistLabel}
                     </div>
                 </div>
+                {durationLabel && (
+                    <span
+                        data-testid="android-queue-row-duration"
+                        className="android-dialog-subtle shrink-0 text-xs tabular-nums"
+                    >
+                        {durationLabel}
+                    </span>
+                )}
             </button>
         </div>
     );
@@ -296,6 +346,7 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
     }, [clearKeySeekTimer]);
 
     const activeTimeSec = scrubbingSec ?? displaySec;
+    const isScrubbing = scrubbingSec !== null;
     const progressPercent = safeDuration > 0 ? Math.min(100, Math.max(0, (activeTimeSec / safeDuration) * 100)) : 0;
 
     const commitSeek = useCallback((value: number) => {
@@ -346,11 +397,16 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
 
     return (
         <div className={`android-scrubber-root${isDaylight ? ' is-daylight' : ''} flex w-full items-center gap-2.5`}>
-            <span className="android-scrubber-time w-9 shrink-0 text-right text-[11px] font-medium tabular-nums">
+            <span
+                className={`android-scrubber-time w-9 shrink-0 text-right text-[11px] tabular-nums transition-colors ${
+                    isScrubbing ? 'font-semibold' : 'font-medium'
+                }`}
+            >
                 {formatClock(activeTimeSec)}
             </span>
             <div
-                className={`android-scrubber relative flex min-w-0 flex-1 items-center ${compact ? 'h-9' : 'h-11'}`}
+                data-scrubbing={isScrubbing ? 'true' : 'false'}
+                className={`android-scrubber relative flex h-11 min-w-0 flex-1 items-center ${compact ? '-my-1' : ''}`}
                 style={{ '--android-scrubber-progress': `${progressPercent / 100}` } as React.CSSProperties}
             >
                 <input
@@ -387,6 +443,13 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
                     aria-hidden="true"
                     className="android-scrubber-thumb-track pointer-events-none absolute inset-y-0 left-2 right-2"
                 >
+                    <span
+                        data-testid="android-scrubber-bubble"
+                        data-visible={isScrubbing ? 'true' : 'false'}
+                        className="android-scrubber-bubble android-hud-pill-btn pointer-events-none absolute bottom-full right-0 mb-0.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums shadow-[0_4px_14px_rgba(0,0,0,0.35)]"
+                    >
+                        {formatClock(activeTimeSec)}
+                    </span>
                     <span className="android-scrubber-thumb absolute right-0 top-1/2 h-3.5 w-3.5 rounded-full" />
                 </div>
             </div>
@@ -435,6 +498,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
 }) => {
     const { t } = useTranslation();
     const viewport = useAndroidViewport();
+    const isPresent = useIsPresent();
+    const reduceMicroMotion = useReducedMotionFor('uiMicroMotion');
     const onlineAccounts = useOnlineProviderAccountStore(state => state.accounts);
     const storeIsDaylight = useThemeSettingsStore(state => state.isDaylight);
     const isDaylight = isDaylightProp ?? storeIsDaylight;
@@ -483,15 +548,21 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
     const isSplitLandscape = canSplitLandscape && (stageStyle === 'split' || (stageStyle === 'auto' && viewport.profile === 'tablet-landscape'));
 
     // Sync HTML attributes driving the Split Stage framing and hiding desktop chrome.
+    // Release immediately when AnimatePresence begins exiting so Home fade-in never conflicts.
     useEffect(() => {
         const root = document.documentElement;
+        if (!isPresent) {
+            root.removeAttribute('data-android-stage');
+            root.removeAttribute('data-android-player-hud');
+            return undefined;
+        }
         root.setAttribute('data-android-stage', isSplitLandscape ? 'split-landscape' : 'fullscreen');
         root.setAttribute('data-android-player-hud', 'active');
         return () => {
             root.removeAttribute('data-android-stage');
             root.removeAttribute('data-android-player-hud');
         };
-    }, [isSplitLandscape]);
+    }, [isPresent, isSplitLandscape]);
 
     // Keep-Screen-On is synced centrally in useAndroidNativeBridge (combining this toggle with Playback settings).
     // Warm the Lattice lyric/Pixi JS chunk off the enter path (module parse/eval only, zero WebGL
@@ -587,10 +658,15 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         unknownArtistLabel,
         onSelectSong: handleQueueSelectSong,
     }), [currentSongKey, handleQueueSelectSong, playQueue, unknownArtistLabel]);
+    const queueSafeBottomPx = useMemo(
+        () => (isQueueSheetOpen ? readSafeBottomPx() : 0),
+        [isQueueSheetOpen, viewport.height, viewport.width],
+    );
     const queueListHeight = computeAndroidQueueListHeight(
         viewport.height,
         playQueue.length,
         QUEUE_ROW_HEIGHT,
+        queueSafeBottomPx,
     );
     const { lightweightStyles, visualEngineStyles } = useMemo(() => {
         const all = VISUALIZER_REGISTRY.map(entry => ({
@@ -737,23 +813,23 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         const isCompactLandscape = mode === 'phone-landscape';
         const iconTone = isDaylight ? 'text-zinc-900/90' : 'text-white/90';
         const skipButtonClass = isCompactLandscape
-            ? `flex h-12 w-12 items-center justify-center rounded-full ${iconTone} transition-transform active:scale-90`
+            ? `flex h-11 w-11 items-center justify-center rounded-full ${iconTone} transition-transform active:scale-90`
             : `flex h-14 w-14 items-center justify-center rounded-full ${iconTone} transition-transform active:scale-90`;
         const playButtonClass = isTabletMode
             ? 'h-[60px] w-[60px]'
             : isCompactLandscape
-                ? 'h-12 w-12'
+                ? 'h-[54px] w-[54px]'
                 : 'h-16 w-16';
         const playSurfaceClass = isDaylight
             ? 'bg-zinc-900 text-white shadow-[0_8px_22px_rgba(24,24,27,0.22)]'
             : isTabletMode
                 ? 'bg-white/92 text-zinc-950 shadow-[0_6px_20px_rgba(0,0,0,0.24)] ring-1 ring-white/25'
                 : 'bg-white text-zinc-950 shadow-[0_10px_28px_rgba(0,0,0,0.35)]';
-        const skipIconSize = isTabletMode ? 26 : isCompactLandscape ? 22 : 25;
-        const playIconSize = isTabletMode ? 25 : isCompactLandscape ? 22 : 26;
+        const skipIconSize = isTabletMode ? 26 : isCompactLandscape ? 21 : 25;
+        const playIconSize = isTabletMode ? 25 : isCompactLandscape ? 24 : 26;
 
         return (
-            <div className="flex w-full items-center justify-between gap-2">
+            <div className={isCompactLandscape ? 'flex shrink-0 items-center gap-1' : 'flex w-full items-center justify-between gap-2'}>
                 <button
                     type="button"
                     onClick={onToggleLoop}
@@ -819,17 +895,18 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         isActiveSurface: boolean,
     ) => {
         if (mode === 'phone-portrait') {
-            const tileBase = 'flex min-h-[54px] min-w-0 flex-col items-center justify-center gap-1 rounded-2xl border px-1.5 py-2 text-[11px] font-medium leading-none transition-colors active:scale-95';
+            const tileBase = 'flex min-h-[54px] min-w-0 flex-col items-center justify-center gap-1 rounded-2xl border px-1 py-1.5 text-[10.5px] font-medium leading-[1.15] transition-colors active:scale-95';
             const tileNeutral = isDaylight
                 ? 'border-zinc-900/12 bg-white/55 text-zinc-900 active:bg-zinc-900/10'
                 : 'border-white/10 bg-white/[0.08] text-white/92 active:bg-white/20';
             const tileActive = isDaylight
                 ? 'border-amber-600/35 bg-amber-500/14 text-amber-800'
                 : 'border-amber-300/40 bg-amber-400/20 text-amber-100';
+            const tileLabelClass = 'w-full break-words line-clamp-2 text-center';
             return (
                 <div
                     data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
-                    className="grid w-full grid-flow-col auto-cols-fr gap-2"
+                    className="grid w-full grid-flow-col auto-cols-fr gap-1.5"
                 >
                     {onOpenLattice && (
                         <button
@@ -839,7 +916,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                             className={`${tileBase} ${tileNeutral}`}
                         >
                             <LayoutGrid size={18} className="shrink-0" />
-                            <span className="w-full truncate text-center">{t('home.lattice')}</span>
+                            <span className={tileLabelClass}>{t('home.lattice')}</span>
                         </button>
                     )}
 
@@ -850,7 +927,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         className={`${tileBase} ${tileNeutral}`}
                     >
                         <Sparkles size={18} className="shrink-0" />
-                        <span className="w-full truncate text-center">{t('android.actions.lyricStyle')}</span>
+                        <span className={tileLabelClass}>{t('android.actions.lyricStyle')}</span>
                     </button>
 
                     <button
@@ -860,7 +937,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         className={`${tileBase} ${tileNeutral}`}
                     >
                         <SlidersHorizontal size={18} className="shrink-0" />
-                        <span className="w-full truncate text-center">{t('android.actions.quality')}</span>
+                        <span className={tileLabelClass}>{t('android.actions.quality')}</span>
                     </button>
 
                     <button
@@ -871,14 +948,14 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         className={`${tileBase} ${keepScreenOn ? tileActive : tileNeutral}`}
                     >
                         <Sun size={18} className="shrink-0" />
-                        <span className="w-full truncate text-center">{t('android.actions.keepScreenOn')}</span>
+                        <span className={tileLabelClass}>{t('android.actions.keepScreenOn')}</span>
                     </button>
                 </div>
             );
         }
 
         if (mode === 'phone-landscape') {
-            const pillBase = 'inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-medium transition-colors active:scale-95';
+            const pillBase = 'inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 text-[11px] font-medium transition-colors active:scale-95';
             const pillNeutral = isDaylight
                 ? 'border-zinc-900/12 bg-white/55 text-zinc-900 active:bg-zinc-900/10'
                 : 'border-white/10 bg-white/[0.08] text-white/92 active:bg-white/20';
@@ -888,7 +965,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             return (
                 <div
                     data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
-                    className="grid w-full grid-flow-col auto-cols-fr gap-1.5"
+                    className="grid min-w-0 flex-1 grid-flow-col auto-cols-fr gap-1.5"
                 >
                     {renderPrimarySaveButton(isActiveSurface, true)}
                     {renderLocalLikeButton(isActiveSurface, true)}
@@ -1032,7 +1109,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                 onVisualizerModeChange(style.mode);
                                 setStylePickerOpen(false);
                             }}
-                            className={`android-touch-target android-sheet-option rounded-[14px] border px-3 py-2.5 text-sm font-medium transition-colors ${
+                            className={`android-touch-target android-sheet-option rounded-[14px] border px-3 py-2.5 text-sm font-medium transition-[transform,background-color,border-color] active:scale-95 ${
                                 active ? 'is-active' : ''
                             }`}
                         >
@@ -1044,21 +1121,28 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         </div>
     );
 
+    const sheetBackdropTransition = { duration: reduceMicroMotion ? 0 : 0.2, ease: 'easeOut' as const };
+    const sheetPanelTransition = { duration: reduceMicroMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] as const };
     return (
         <div
-            className={`android-player-overlay pointer-events-none fixed inset-0 z-[75] ${isDaylight ? 'is-daylight text-zinc-900' : 'text-white'}`}
+            className={`android-player-overlay pointer-events-none fixed inset-0 z-[75] ${isDaylight ? 'is-daylight text-zinc-900' : 'text-white'}${!isPresent ? ' android-player-exiting' : ''}`}
             data-testid="android-player-overlay"
             data-daylight={isDaylight ? 'true' : 'false'}
+            data-exiting={!isPresent ? 'true' : undefined}
+            inert={!isPresent || undefined}
         >
             {/* Fullscreen Lyrics HUD (default on phone portrait/landscape & tablet portrait). Mounted only while it is the
                 stage, so its controls are the only ones on screen; it fades in where the split panel has slid away. */}
             {!isSplitLandscape && (
                 <>
                     <header
-                        className={`android-surface-tokens android-fullscreen-hud${isDaylight ? ' is-daylight' : ''} android-hud-in pointer-events-none fixed inset-x-0 top-0 z-10 flex items-center gap-3 pb-5`}
+                        data-testid="android-player-header"
+                        className={`android-surface-tokens android-fullscreen-hud${isDaylight ? ' is-daylight' : ''} android-hud-in pointer-events-none fixed inset-x-0 top-0 z-10 flex items-center gap-3 ${
+                            isPhoneLandscape ? 'pb-1' : 'pb-5'
+                        }`}
                         style={{
                             paddingTop: isPhoneLandscape
-                                ? 'calc(var(--folia-safe-top) + 8px)'
+                                ? 'calc(var(--folia-safe-top) + 4px)'
                                 : 'calc(var(--folia-safe-top) + 12px)',
                             paddingLeft: 'calc(var(--folia-safe-left) + 14px)',
                             paddingRight: 'calc(var(--folia-safe-right) + 14px)',
@@ -1066,9 +1150,9 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     >
                         <div
                             aria-hidden="true"
-                            className={`android-hud-scrim-top pointer-events-none fixed inset-x-0 top-0 h-32 transition-opacity duration-300 ${
-                                hudVisible ? 'opacity-100' : 'opacity-0'
-                            }`}
+                            className={`android-hud-scrim-top pointer-events-none fixed inset-x-0 top-0 transition-opacity duration-300 ${
+                                isPhoneLandscape ? 'h-20' : 'h-32'
+                            } ${hudVisible ? 'opacity-100' : 'opacity-0'}`}
                         />
                         <button
                             type="button"
@@ -1131,7 +1215,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                 type="button"
                                 onClick={onOpenSettings}
                                 aria-label={t('android.actions.settings')}
-                                className={`android-touch-target android-hud-pill-btn relative z-10 flex shrink-0 items-center justify-center rounded-full transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                                className={`android-touch-target android-hud-pill-btn relative z-10 flex shrink-0 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-300 active:scale-95 ${hudFade(hudVisible)}`}
                             >
                                 <Settings size={20} />
                             </button>
@@ -1141,11 +1225,11 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     <footer
                         data-testid="android-player-footer"
                         className={`android-surface-tokens android-fullscreen-hud${isDaylight ? ' is-daylight' : ''} android-hud-in android-hud-scrim-bottom fixed inset-x-0 bottom-0 z-10 transition-opacity duration-300 ${
-                            isPhoneLandscape ? 'pt-6' : 'pt-10'
+                            isPhoneLandscape ? 'pt-1.5' : 'pt-10'
                         } ${hudFade(hudVisible)}`}
                         style={{
                             paddingBottom: isPhoneLandscape
-                                ? 'calc(var(--folia-safe-bottom) + 10px)'
+                                ? 'calc(var(--folia-safe-bottom) + 6px)'
                                 : 'calc(var(--folia-safe-bottom) + 16px)',
                             paddingLeft: viewport.isTablet
                                 ? 'calc(var(--folia-safe-left) + 24px)'
@@ -1165,10 +1249,12 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                 <div className="pt-0.5">{renderActionBar('tablet', true)}</div>
                             </div>
                         ) : isPhoneLandscape ? (
-                            <div className="w-full space-y-1.5">
+                            <div className="w-full space-y-0.5">
                                 {renderScrubber(true)}
-                                {renderTransportRow('phone-landscape', true)}
-                                <div className="pt-0.5">{renderActionBar('phone-landscape', true)}</div>
+                                <div className="relative z-20 flex w-full items-center gap-3">
+                                    {renderTransportRow('phone-landscape', true)}
+                                    {renderActionBar('phone-landscape', true)}
+                                </div>
                             </div>
                         ) : (
                             <div className="w-full space-y-2.5">
@@ -1270,248 +1356,287 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             </aside>
 
             {/* Lyric Style Quick-Switcher Sheet grouped by Mobile GPU Cost */}
-            {isStylePickerOpen && (
-                <div
-                    data-folia-keyboard-window="true"
-                    className={`android-surface-tokens${isDaylight ? ' is-daylight' : ''} pointer-events-auto fixed inset-0 z-30 flex items-end justify-center pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]`}
-                >
-                    <button
-                        type="button"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        className="android-sheet-backdrop absolute inset-0 border-0 p-0"
-                        onClick={handleCloseStylePicker}
-                    />
-                    <div
-                        ref={styleSheetRef}
-                        role="dialog"
-                        aria-modal="true"
-                        aria-labelledby={styleSheetTitleId}
-                        tabIndex={-1}
-                        data-testid="android-lyric-style-sheet"
-                        className="android-sheet-panel relative z-10 flex max-h-[min(78dvh,calc(100dvh-2rem))] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border p-5 sm:rounded-2xl"
-                        style={{ outline: 'none', paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 18px)' }}
+            <AnimatePresence>
+                {isStylePickerOpen && (
+                    <motion.div
+                        key="android-style-picker-sheet"
+                        data-folia-keyboard-window="true"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={sheetBackdropTransition}
+                        className={`android-surface-tokens${isDaylight ? ' is-daylight' : ''} pointer-events-auto fixed inset-0 z-30 flex items-end justify-center pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]`}
                     >
-                        <div className="flex shrink-0 items-center justify-between pb-3">
-                            <h3 id={styleSheetTitleId} className="text-base font-bold sm:text-lg">{t('android.actions.lyricStyle')}</h3>
-                            <button
-                                type="button"
-                                onClick={handleCloseStylePicker}
-                                aria-label={t('android.actions.close')}
-                                className="android-touch-target flex items-center justify-center rounded-full"
-                            >
-                                <X size={20} />
-                            </button>
-                        </div>
-                        <div className="android-scroll min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
-                            {(onGenerateTheme || onOpenThemePark || onSelectThemeMode) && (
-                                <div
-                                    data-testid="android-player-theme-section"
-                                    className="android-dialog-section space-y-2.5 rounded-[14px] border p-3.5"
+                        <button
+                            type="button"
+                            tabIndex={-1}
+                            aria-hidden="true"
+                            className="android-sheet-backdrop absolute inset-0 border-0 p-0"
+                            onClick={handleCloseStylePicker}
+                        />
+                        <motion.div
+                            ref={styleSheetRef}
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby={styleSheetTitleId}
+                            tabIndex={-1}
+                            data-testid="android-lyric-style-sheet"
+                            initial={reduceMicroMotion ? { opacity: 0 } : { opacity: 0, y: 28 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={reduceMicroMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
+                            transition={sheetPanelTransition}
+                            className="android-sheet-panel relative z-10 flex max-h-[min(78dvh,calc(100dvh-2rem))] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border p-5 sm:rounded-2xl"
+                            style={{ outline: 'none', paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 18px)' }}
+                        >
+                            <div className="flex shrink-0 items-center justify-between pb-3">
+                                <h3 id={styleSheetTitleId} className="text-base font-bold sm:text-lg">{t('android.actions.lyricStyle')}</h3>
+                                <button
+                                    type="button"
+                                    onClick={handleCloseStylePicker}
+                                    aria-label={t('android.actions.close')}
+                                    className="android-touch-target flex items-center justify-center rounded-full transition-transform active:scale-90"
                                 >
-                                    <div className="flex items-center justify-between gap-2">
-                                        <span className="android-dialog-subtle inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide">
-                                            <Palette size={14} />
-                                            {t('android.ai.playerThemeTitle')}
-                                        </span>
-                                        {onOpenAiSettings && (
-                                            <button
-                                                type="button"
-                                                data-testid="android-player-ai-settings-btn"
-                                                onClick={() => {
-                                                    setStylePickerOpen(false);
-                                                    onOpenAiSettings();
-                                                }}
-                                                className="android-dialog-secondary-btn inline-flex min-h-[44px] items-center rounded-xl border px-3 text-xs font-medium"
-                                            >
-                                                {t('options.settingsPageAi')}
-                                            </button>
-                                        )}
-                                    </div>
-                                    {onSelectThemeMode && (
-                                        <div className="grid grid-cols-3 gap-1.5">
-                                            {([
-                                                { id: 'default', label: t('options.themePresetsDefault'), disabled: false },
-                                                { id: 'ai', label: t('player.aiTheme'), disabled: !hasAiTheme },
-                                                { id: 'custom', label: t('options.customTheme'), disabled: !hasCustomTheme },
-                                            ] as const).map(item => (
-                                                <button
-                                                    key={item.id}
-                                                    type="button"
-                                                    disabled={item.disabled}
-                                                    onClick={() => onSelectThemeMode(item.id)}
-                                                    className={`android-sheet-option min-h-[44px] rounded-xl border px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                                                        bgMode === item.id ? 'is-active' : ''
-                                                    }`}
-                                                >
-                                                    {item.label}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    )}
-                                    <div className="grid grid-cols-2 gap-2">
-                                        {onGenerateTheme && (
-                                            <button
-                                                type="button"
-                                                data-testid="android-player-generate-theme-btn"
-                                                disabled={!currentSong || isGeneratingTheme}
-                                                onClick={() => void onGenerateTheme()}
-                                                className="android-dialog-primary-btn inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-transform active:scale-95 disabled:opacity-50"
-                                            >
-                                                <Sparkles size={14} className={isGeneratingTheme ? 'animate-spin' : undefined} />
-                                                <span className="truncate">
-                                                    {isGeneratingTheme ? t('status.generatingTheme') : t('android.ai.generateAction')}
-                                                </span>
-                                            </button>
-                                        )}
-                                        {onOpenThemePark && (
-                                            <button
-                                                type="button"
-                                                data-testid="android-player-theme-park-btn"
-                                                onClick={() => {
-                                                    setStylePickerOpen(false);
-                                                    onOpenThemePark();
-                                                }}
-                                                className="android-dialog-secondary-btn inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-medium active:scale-95"
-                                            >
+                                    <X size={20} />
+                                </button>
+                            </div>
+                            <div className="android-scroll min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
+                                {(onGenerateTheme || onOpenThemePark || onSelectThemeMode) && (
+                                    <div
+                                        data-testid="android-player-theme-section"
+                                        className="android-dialog-section space-y-2.5 rounded-[14px] border p-3.5"
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="android-dialog-subtle inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide">
                                                 <Palette size={14} />
-                                                <span className="truncate">{t('options.openThemePark')}</span>
-                                            </button>
+                                                {t('android.ai.playerThemeTitle')}
+                                            </span>
+                                            {onOpenAiSettings && (
+                                                <button
+                                                    type="button"
+                                                    data-testid="android-player-ai-settings-btn"
+                                                    onClick={() => {
+                                                        setStylePickerOpen(false);
+                                                        onOpenAiSettings();
+                                                    }}
+                                                    className="android-dialog-secondary-btn inline-flex min-h-[44px] items-center rounded-xl border px-3 text-xs font-medium"
+                                                >
+                                                    {t('options.settingsPageAi')}
+                                                </button>
+                                            )}
+                                        </div>
+                                        {onSelectThemeMode && (
+                                            <div className="grid grid-cols-3 gap-1.5">
+                                                {([
+                                                    { id: 'default', label: t('options.themePresetsDefault'), disabled: false },
+                                                    { id: 'ai', label: t('player.aiTheme'), disabled: !hasAiTheme },
+                                                    { id: 'custom', label: t('options.customTheme'), disabled: !hasCustomTheme },
+                                                ] as const).map(item => (
+                                                    <button
+                                                        key={item.id}
+                                                        type="button"
+                                                        disabled={item.disabled}
+                                                        onClick={() => onSelectThemeMode(item.id)}
+                                                        className={`android-sheet-option min-h-[44px] rounded-xl border px-2 text-xs font-medium transition-[transform,background-color,border-color] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 ${
+                                                            bgMode === item.id ? 'is-active' : ''
+                                                        }`}
+                                                    >
+                                                        {item.label}
+                                                    </button>
+                                                ))}
+                                            </div>
                                         )}
+                                        <div className="grid grid-cols-2 gap-2">
+                                            {onGenerateTheme && (
+                                                <button
+                                                    type="button"
+                                                    data-testid="android-player-generate-theme-btn"
+                                                    disabled={!currentSong || isGeneratingTheme}
+                                                    onClick={() => void onGenerateTheme()}
+                                                    className="android-dialog-primary-btn inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-transform active:scale-95 disabled:opacity-50"
+                                                >
+                                                    <Sparkles size={14} className={isGeneratingTheme ? 'animate-spin' : undefined} />
+                                                    <span className="truncate">
+                                                        {isGeneratingTheme ? t('status.generatingTheme') : t('android.ai.generateAction')}
+                                                    </span>
+                                                </button>
+                                            )}
+                                            {onOpenThemePark && (
+                                                <button
+                                                    type="button"
+                                                    data-testid="android-player-theme-park-btn"
+                                                    onClick={() => {
+                                                        setStylePickerOpen(false);
+                                                        onOpenThemePark();
+                                                    }}
+                                                    className="android-dialog-secondary-btn inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-medium active:scale-95"
+                                                >
+                                                    <Palette size={14} />
+                                                    <span className="truncate">{t('options.openThemePark')}</span>
+                                                </button>
+                                            )}
+                                        </div>
                                     </div>
-                                </div>
-                            )}
-                            {renderStyleGroup(t('android.meta.styleLightweight'), lightweightStyles)}
-                            {renderStyleGroup(t('android.meta.styleVisualEngine'), visualEngineStyles)}
-                        </div>
-                    </div>
-                </div>
-            )}
+                                )}
+                                {renderStyleGroup(t('android.meta.styleLightweight'), lightweightStyles)}
+                                {renderStyleGroup(t('android.meta.styleVisualEngine'), visualEngineStyles)}
+                            </div>
+                        </motion.div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
 
             {/* Audio Quality Picker Sheet */}
-            {isQualityPickerOpen && (
-                <div
-                    data-folia-keyboard-window="true"
-                    className={`android-surface-tokens${isDaylight ? ' is-daylight' : ''} pointer-events-auto fixed inset-0 z-30 flex items-end justify-center pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]`}
-                >
-                    <button
-                        type="button"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        className="android-sheet-backdrop absolute inset-0 border-0 p-0"
-                        onClick={handleCloseQualityPicker}
-                    />
-                    <div
-                        ref={qualitySheetRef}
-                        role="dialog"
-                        aria-modal="true"
-                        aria-labelledby={qualitySheetTitleId}
-                        tabIndex={-1}
-                        data-testid="android-quality-sheet"
-                        className="android-sheet-panel relative z-10 flex max-h-[min(78dvh,calc(100dvh-2rem))] w-full max-w-sm flex-col overflow-hidden rounded-t-2xl border p-5 sm:rounded-2xl"
-                        style={{ outline: 'none', paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 18px)' }}
+            <AnimatePresence>
+                {isQualityPickerOpen && (
+                    <motion.div
+                        key="android-quality-picker-sheet"
+                        data-folia-keyboard-window="true"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={sheetBackdropTransition}
+                        className={`android-surface-tokens${isDaylight ? ' is-daylight' : ''} pointer-events-auto fixed inset-0 z-30 flex items-end justify-center pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]`}
                     >
-                        <div className="flex shrink-0 items-center justify-between pb-3">
-                            <h3 id={qualitySheetTitleId} className="text-base font-bold sm:text-lg">
-                                {qualityPicker.providerLabel
-                                    ? `${t('android.actions.quality')} · ${qualityPicker.providerLabel}`
-                                    : t('android.actions.quality')}
-                            </h3>
-                            <button
-                                type="button"
-                                onClick={handleCloseQualityPicker}
-                                aria-label={t('android.actions.close')}
-                                className="android-touch-target flex items-center justify-center rounded-full"
-                            >
-                                <X size={20} />
-                            </button>
-                        </div>
-                        <div className="android-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto" data-testid="android-quality-options">
-                            {qualityPicker.options.length === 0 ? (
-                                <p className="android-dialog-section android-dialog-subtle rounded-[14px] border px-4 py-3 text-sm">
-                                    {t('android.likes.nonOnlineShort')}
-                                </p>
-                            ) : qualityPicker.options.map(option => {
-                                const active = option.id === qualityPicker.activeQuality;
-                                return (
-                                    <button
-                                        key={option.id}
-                                        type="button"
-                                        data-testid={`android-quality-option-${option.id}`}
-                                        onClick={() => {
-                                            onAudioQualityChange(option.id);
-                                            setQualityPickerOpen(false);
-                                        }}
-                                        className={`android-touch-target android-sheet-option flex w-full items-center justify-between rounded-[14px] border px-4 py-3 text-sm font-medium ${
-                                            active ? 'is-active' : ''
-                                        }`}
-                                    >
-                                        <span>{t(option.labelKey)}</span>
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-                </div>
-            )}
+                        <button
+                            type="button"
+                            tabIndex={-1}
+                            aria-hidden="true"
+                            className="android-sheet-backdrop absolute inset-0 border-0 p-0"
+                            onClick={handleCloseQualityPicker}
+                        />
+                        <motion.div
+                            ref={qualitySheetRef}
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby={qualitySheetTitleId}
+                            tabIndex={-1}
+                            data-testid="android-quality-sheet"
+                            initial={reduceMicroMotion ? { opacity: 0 } : { opacity: 0, y: 28 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={reduceMicroMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
+                            transition={sheetPanelTransition}
+                            className="android-sheet-panel relative z-10 flex max-h-[min(78dvh,calc(100dvh-2rem))] w-full max-w-sm flex-col overflow-hidden rounded-t-2xl border p-5 sm:rounded-2xl"
+                            style={{ outline: 'none', paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 18px)' }}
+                        >
+                            <div className="flex shrink-0 items-center justify-between pb-3">
+                                <h3 id={qualitySheetTitleId} className="text-base font-bold sm:text-lg">
+                                    {qualityPicker.providerLabel
+                                        ? `${t('android.actions.quality')} · ${qualityPicker.providerLabel}`
+                                        : t('android.actions.quality')}
+                                </h3>
+                                <button
+                                    type="button"
+                                    onClick={handleCloseQualityPicker}
+                                    aria-label={t('android.actions.close')}
+                                    className="android-touch-target flex items-center justify-center rounded-full transition-transform active:scale-90"
+                                >
+                                    <X size={20} />
+                                </button>
+                            </div>
+                            <div className="android-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto" data-testid="android-quality-options">
+                                {qualityPicker.options.length === 0 ? (
+                                    <p className="android-dialog-section android-dialog-subtle rounded-[14px] border px-4 py-3 text-sm">
+                                        {t('android.likes.nonOnlineShort')}
+                                    </p>
+                                ) : qualityPicker.options.map(option => {
+                                    const active = option.id === qualityPicker.activeQuality;
+                                    return (
+                                        <button
+                                            key={option.id}
+                                            type="button"
+                                            data-testid={`android-quality-option-${option.id}`}
+                                            onClick={() => {
+                                                onAudioQualityChange(option.id);
+                                                setQualityPickerOpen(false);
+                                            }}
+                                            className={`android-touch-target android-sheet-option flex w-full items-center justify-between rounded-[14px] border px-4 py-3 text-sm font-medium transition-[transform,background-color,border-color] active:scale-[0.98] ${
+                                                active ? 'is-active' : ''
+                                            }`}
+                                        >
+                                            <span>{t(option.labelKey)}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </motion.div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
 
             {/* Play Queue Drawer */}
-            {isQueueSheetOpen && (
-                <div
-                    data-folia-keyboard-window="true"
-                    className={`android-surface-tokens${isDaylight ? ' is-daylight' : ''} pointer-events-auto fixed inset-0 z-30 flex items-end justify-center pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]`}
-                >
-                    <button
-                        type="button"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        className="android-sheet-backdrop absolute inset-0 border-0 p-0"
-                        onClick={handleCloseQueueSheet}
-                    />
-                    <div
-                        ref={queueSheetRef}
-                        role="dialog"
-                        aria-modal="true"
-                        aria-labelledby={queueSheetTitleId}
-                        tabIndex={-1}
-                        data-testid="android-queue-sheet"
-                        className="android-sheet-panel relative z-10 flex max-h-[min(78dvh,calc(100dvh-2rem))] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border p-5 sm:rounded-2xl"
-                        style={{ outline: 'none', paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 16px)' }}
+            <AnimatePresence>
+                {isQueueSheetOpen && (
+                    <motion.div
+                        key="android-queue-sheet"
+                        data-folia-keyboard-window="true"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={sheetBackdropTransition}
+                        className={`android-surface-tokens${isDaylight ? ' is-daylight' : ''} pointer-events-auto fixed inset-0 z-30 flex items-end justify-center pl-[var(--folia-safe-left,0px)] pr-[var(--folia-safe-right,0px)] sm:items-center sm:py-4 sm:pl-[calc(var(--folia-safe-left,0px)+1rem)] sm:pr-[calc(var(--folia-safe-right,0px)+1rem)]`}
                     >
-                        <div className="flex shrink-0 items-center justify-between pb-3">
-                            <h3 id={queueSheetTitleId} className="text-base font-bold sm:text-lg">
-                                {t('android.actions.queue')} ({playQueue.length})
-                            </h3>
-                            <button
-                                type="button"
-                                onClick={handleCloseQueueSheet}
-                                aria-label={t('android.actions.close')}
-                                className="android-touch-target flex items-center justify-center rounded-full"
-                            >
-                                <X size={20} />
-                            </button>
-                        </div>
-                        <div className="min-h-0 flex-1 overflow-hidden">
-                            {playQueue.length === 0 ? (
-                                <div className="android-dialog-subtle py-12 text-center text-sm">
-                                    {t('android.meta.queueEmpty')}
-                                </div>
-                            ) : (
-                                <List
-                                    listRef={queueListRef}
-                                    className="android-scroll"
-                                    rowCount={playQueue.length}
-                                    rowHeight={QUEUE_ROW_HEIGHT}
-                                    rowComponent={QueueDrawerRow}
-                                    rowProps={queueRowProps}
-                                    overscanCount={5}
-                                    style={{ height: queueListHeight, width: '100%' }}
+                        <button
+                            type="button"
+                            tabIndex={-1}
+                            aria-hidden="true"
+                            className="android-sheet-backdrop absolute inset-0 border-0 p-0"
+                            onClick={handleCloseQueueSheet}
+                        />
+                        <motion.div
+                            ref={queueSheetRef}
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby={queueSheetTitleId}
+                            tabIndex={-1}
+                            data-testid="android-queue-sheet"
+                            initial={reduceMicroMotion ? { opacity: 0 } : { opacity: 0, y: 28 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={reduceMicroMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
+                            transition={sheetPanelTransition}
+                            className="android-sheet-panel relative z-10 flex max-h-[min(78dvh,calc(100dvh-2rem))] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border px-5 pt-2 sm:rounded-2xl"
+                            style={{ outline: 'none', paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 16px)' }}
+                        >
+                            <div className="flex shrink-0 justify-center pb-2 pt-0.5" aria-hidden="true">
+                                <span
+                                    data-testid="android-queue-drag-handle"
+                                    className="android-dialog-divider h-1 w-9 rounded-full"
                                 />
-                            )}
-                        </div>
-                    </div>
-                </div>
-            )}
+                            </div>
+                            <div className="flex shrink-0 items-center justify-between pb-2">
+                                <h3 id={queueSheetTitleId} className="text-base font-bold sm:text-lg">
+                                    {t('android.actions.queue')} ({playQueue.length})
+                                </h3>
+                                <button
+                                    type="button"
+                                    onClick={handleCloseQueueSheet}
+                                    aria-label={t('android.actions.close')}
+                                    className="android-touch-target flex items-center justify-center rounded-full transition-transform active:scale-90"
+                                >
+                                    <X size={20} />
+                                </button>
+                            </div>
+                            <div className="min-h-0 flex-1 overflow-hidden">
+                                {playQueue.length === 0 ? (
+                                    <div className="android-dialog-subtle py-12 text-center text-sm">
+                                        {t('android.meta.queueEmpty')}
+                                    </div>
+                                ) : (
+                                    <List
+                                        listRef={queueListRef}
+                                        className="android-scroll"
+                                        rowCount={playQueue.length}
+                                        rowHeight={QUEUE_ROW_HEIGHT}
+                                        rowComponent={QueueDrawerRow}
+                                        rowProps={queueRowProps}
+                                        overscanCount={5}
+                                        style={{ height: queueListHeight, width: '100%' }}
+                                    />
+                                )}
+                            </div>
+                        </motion.div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
         </div>
     );
 };

@@ -6,6 +6,7 @@ import { requestPlaybackEntryViewPrompt, usePlaybackEntryViewStore } from '../st
 import { loadSourcesOnboarding, useSourcesOnboardingStore } from '../components/modal/playback-entry-view/sourcesOnboarding';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { loadLocalFolderAccessCheck, openLocalFolderAccessPrompt, useLocalFolderAccessStore } from '../components/local-folder-access/localFolderAccessCheck';
+import { isAndroidApp } from '../utils/androidRuntime';
 
 // src/hooks/useStartupExperienceGate.ts
 
@@ -43,6 +44,8 @@ type StartupExperienceState = {
      */
     needsLocalFolderAccessPrompt: boolean;
     isLocalFolderAccessPromptOpen: boolean;
+    /** Android suppresses desktop release-notes / playback-entry / Ponder modals in App.tsx, so only local-folder-access runs. */
+    isAndroid?: boolean;
 };
 
 /** Chooses the next blocking surface while ensuring that two startup dialogs never overlap. */
@@ -59,7 +62,12 @@ export const resolveStartupExperienceStep = ({
     isPonderOnboardingOpen,
     needsLocalFolderAccessPrompt,
     isLocalFolderAccessPromptOpen,
+    isAndroid = false,
 }: StartupExperienceState): StartupExperienceStep => {
+    if (isAndroid) {
+        if (isLocalFolderAccessPromptOpen) return null;
+        return needsLocalFolderAccessPrompt ? 'local-folder-access' : null;
+    }
     if (isReleaseNotesOpen || isPlaybackEntryViewPromptOpen || isPonderOnboardingOpen || isLocalFolderAccessPromptOpen) {
         return null;
     }
@@ -121,6 +129,7 @@ export const useStartupExperienceGate = () => {
         isPonderOnboardingOpen,
         needsLocalFolderAccessPrompt,
         isLocalFolderAccessPromptOpen,
+        isAndroid: isAndroidApp(),
     });
 
     // Whether a fresh profile owes the sources page, asked of the main process once (the web build: never). Not
