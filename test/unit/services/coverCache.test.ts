@@ -87,4 +87,32 @@ describe('coverCache', () => {
         expect(mocks.saveToCache).not.toHaveBeenCalled();
         expect(URL.createObjectURL).toHaveBeenCalled();
     });
+
+    it('retries transient 503 responses before succeeding in loadCachedOrFetchCover', async () => {
+        vi.useFakeTimers();
+        try {
+            const cover = new Blob(['recovered-cover'], { type: 'image/jpeg' });
+            vi.mocked(fetch)
+                .mockResolvedValueOnce(new Response('', { status: 503, headers: { 'Retry-After': '0' } }))
+                .mockResolvedValueOnce(new Response(cover, {
+                    status: 200,
+                    headers: { 'Content-Type': 'image/jpeg' },
+                }));
+            mocks.writeCoverAsset.mockResolvedValue({
+                backend: 'opfs',
+                mimeType: 'image/jpeg',
+                size: cover.size,
+                updatedAt: 2,
+            });
+
+            const pending = loadCachedOrFetchCover('cover_retry_ok', 'https://example.com/retry.jpg');
+            await vi.runAllTimersAsync();
+
+            await expect(pending).resolves.toBe('blob:safe-cover');
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(mocks.saveToCache).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

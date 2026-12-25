@@ -9609,9 +9609,6 @@
     }
   },
   "src/services/localLibraryAvailability.ts": {
-    "@stylistic/indent": {
-      "count": 14
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }

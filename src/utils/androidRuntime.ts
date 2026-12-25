@@ -20,6 +20,16 @@ export const ANDROID_INSETS_CHANGED_EVENT = 'folia-android-insets-changed';
 export const ANDROID_SOURCE_AUTH_CHANGED_EVENT = 'folia-android-source-auth-changed';
 /** Browser-side event emitted after the root Android bridge refreshes account state for a native source auth change. */
 export const ANDROID_SOURCE_AUTH_REFRESHED_EVENT = 'folia-android-source-auth-refreshed';
+/** Browser-side event emitted during native Android SAF directory scanning. */
+export const ANDROID_LOCAL_SCAN_PROGRESS_EVENT = 'folia-android-local-scan-progress';
+/** Same-origin path intercepted by Android's native WebViewClient for SAF local media streaming. */
+export const ANDROID_LOCAL_MEDIA_PROXY_PATH = '/__folia_local_media';
+/** Canonical query parameter contract shared with AndroidLocalMediaProxy.kt. */
+export const ANDROID_LOCAL_MEDIA_QUERY_PARAMS = {
+    treeUri: 'treeUri',
+    documentUri: 'documentUri',
+    kind: 'kind',
+} as const;
 
 type AndroidBackHandler = () => boolean;
 const androidBackHandlers: AndroidBackHandler[] = [];
@@ -216,12 +226,142 @@ export interface AndroidFileExportRequest {
     data: string;
 }
 
+export interface AndroidStagedExportBeginRequest {
+    fileName?: string;
+    mimeType?: string;
+    expectedBytes?: number;
+}
+
+export interface AndroidStagedExportBeginResult {
+    status?: 'ready' | 'failed';
+    sessionId?: string;
+    uploadUrl?: string;
+    token?: string;
+    maxBytes?: number;
+    reason?: string;
+    message?: string;
+}
+
+export interface AndroidStagedExportCommitRequest {
+    sessionId: string;
+    fileName: string;
+    mimeType: string;
+}
+
+export interface AndroidStagedExportAbortRequest {
+    sessionId: string;
+}
+
 export interface AndroidFileExportResult {
     status: 'saved' | 'cancelled' | 'failed';
     uri?: string;
     bytesWritten?: number;
     reason?: string;
     message?: string;
+}
+
+export interface AndroidLocalDirectoryPickResult {
+    status: 'selected' | 'cancelled' | 'failed';
+    treeUri?: string;
+    displayName?: string;
+    persisted?: boolean;
+    reason?: string;
+    message?: string;
+}
+
+export interface AndroidLocalDirectoryInfo {
+    treeUri: string;
+    displayName: string;
+    readable: boolean;
+}
+
+export interface AndroidLocalDirectoryListResult {
+    directories: AndroidLocalDirectoryInfo[];
+}
+
+export interface AndroidLocalDirectoryPermissionResult {
+    granted: boolean;
+    readable: boolean;
+    displayName: string;
+}
+
+export interface AndroidLocalDirectoryReleaseResult {
+    released: boolean;
+}
+
+export interface AndroidScannedFileRecord {
+    name: string;
+    relativePath: string;
+    kind: 'audio' | 'lyric' | 'translationLyric' | 'cover' | 'other';
+    size: number;
+    lastModified: number;
+    documentUri: string;
+    mimeType: string;
+}
+
+export interface AndroidScannedAudioTrack {
+    documentUri: string;
+    fileName: string;
+    folderName: string;
+    relativePath: string;
+    size: number;
+    lastModified: number;
+    mimeType: string;
+    reused: boolean;
+    durationMs: number;
+    bitrate: number;
+    title?: string;
+    artist?: string;
+    albumArtist?: string;
+    album?: string;
+    trackNumber?: number;
+    discNumber?: number;
+    hasEmbeddedCover: boolean;
+}
+
+export interface AndroidScannedLyricRecord {
+    name: string;
+    relativePath: string;
+    kind: 'lyric' | 'translationLyric';
+    size: number;
+    lastModified: number;
+    content: string;
+}
+
+export interface AndroidScannedCoverRecord {
+    name: string;
+    relativePath: string;
+    folderName: string;
+    size: number;
+    lastModified: number;
+    documentUri: string;
+    mimeType: string;
+}
+
+export interface AndroidLocalScanRequest {
+    treeUri: string;
+    rootFolderName?: string;
+    ignoredFolderPaths?: string[];
+    knownSignatures?: Record<string, string>;
+}
+
+export interface AndroidLocalScanResult {
+    treeUri: string;
+    rootFolderName: string;
+    relevantFileCount: number;
+    ignoreRuleCount: number;
+    unreadablePaths: string[];
+    files: AndroidScannedFileRecord[];
+    audioTracks: AndroidScannedAudioTrack[];
+    lyrics: AndroidScannedLyricRecord[];
+    covers: AndroidScannedCoverRecord[];
+}
+
+export interface AndroidLocalScanProgressEvent {
+    active: boolean;
+    folderName: string;
+    completedSongs: number;
+    totalSongs: number;
 }
 
 export interface AndroidVersionSnapshot {
@@ -287,12 +427,28 @@ export interface FoliaAndroidNativePlugin {
     writeClipboardText?: (options: AndroidClipboardWriteOptions) => Promise<void>;
     /** Exports a UTF-8 text or base64 binary file via Android Storage Access Framework (ACTION_CREATE_DOCUMENT). */
     exportFile?: (options: AndroidFileExportRequest) => Promise<AndroidFileExportResult>;
+    /** Starts a single-flight loopback streaming staging session for binary/large Android SAF exports. */
+    beginStagedExport?: (options?: AndroidStagedExportBeginRequest) => Promise<AndroidStagedExportBeginResult>;
+    /** Opens Android SAF (or share fallback) to save a previously uploaded staged export session. */
+    commitStagedExport?: (options: AndroidStagedExportCommitRequest) => Promise<AndroidFileExportResult>;
+    /** Aborts an active staged export session and removes its temporary file. */
+    abortStagedExport?: (options: AndroidStagedExportAbortRequest) => Promise<{ aborted?: boolean }>;
     /** Inspects Android app-scoped cache and files directory usage. */
     getStorageInfo?: () => Promise<AndroidStorageInfo>;
     /** Clears the native Android cacheDir safely. */
     clearNativeCache?: () => Promise<AndroidStorageInfo>;
     /** Purges unreferenced in-memory Blink/Skia bitmaps without deleting HTTP disk cache. */
     trimWebViewMemory?: () => Promise<void>;
+    /** Opens Android Storage Access Framework directory picker (ACTION_OPEN_DOCUMENT_TREE). */
+    pickLocalDirectory?: () => Promise<AndroidLocalDirectoryPickResult>;
+    /** Lists persisted SAF directory permissions held by the app. */
+    listLocalDirectories?: () => Promise<AndroidLocalDirectoryListResult>;
+    /** Verifies whether a persisted SAF tree URI is still granted and readable. */
+    checkLocalDirectoryPermission?: (options: { treeUri: string }) => Promise<AndroidLocalDirectoryPermissionResult>;
+    /** Releases a persisted SAF tree URI permission. */
+    releaseLocalDirectory?: (options: { treeUri: string }) => Promise<AndroidLocalDirectoryReleaseResult>;
+    /** Recursively scans a persisted SAF directory tree for audio, lyrics, covers, and metadata. */
+    scanLocalDirectory?: (options: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>;
     addListener(
         eventName: 'mediaAction',
         listenerFunc: (event: AndroidMediaActionEvent) => void,
@@ -308,6 +464,10 @@ export interface FoliaAndroidNativePlugin {
     addListener(
         eventName: 'sourceAuthChanged',
         listenerFunc: (event: AndroidSourceAuthChangedEvent) => void,
+    ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
+    addListener(
+        eventName: 'localLibraryScanProgress',
+        listenerFunc: (event: AndroidLocalScanProgressEvent) => void,
     ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
 }
 
@@ -352,6 +512,30 @@ export const resolveAndroidNativeSourceApiBase = (sourceId: string): string => {
 export const getAndroidNativePlugin = (): FoliaAndroidNativePlugin | null => {
     if (!isCapacitorNativeAndroid()) return null;
     return getCapacitorGlobal()?.Plugins?.FoliaAndroid ?? null;
+};
+
+/** True when the installed Android APK exposes the native SAF local music library bridge. */
+export const hasAndroidLocalLibraryBridge = (): boolean => {
+    const plugin = getAndroidNativePlugin();
+    return Boolean(
+        plugin
+        && typeof plugin.pickLocalDirectory === 'function'
+        && typeof plugin.scanLocalDirectory === 'function',
+    );
+};
+
+/** Builds a same-origin URL served by Android's native Range-capable SAF media proxy. */
+export const buildAndroidLocalMediaUrl = (
+    treeUri: string,
+    documentUri: string,
+    kind: 'audio' | 'cover' | 'embeddedCover' = 'audio',
+): string => {
+    const params = new URLSearchParams({
+        [ANDROID_LOCAL_MEDIA_QUERY_PARAMS.treeUri]: treeUri,
+        [ANDROID_LOCAL_MEDIA_QUERY_PARAMS.documentUri]: documentUri,
+        [ANDROID_LOCAL_MEDIA_QUERY_PARAMS.kind]: kind,
+    });
+    return `${ANDROID_LOCAL_MEDIA_PROXY_PATH}?${params.toString()}`;
 };
 
 let pendingWebViewTrimTimers: number[] = [];
