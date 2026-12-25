@@ -131,11 +131,17 @@ class FoliaAndroidPlugin : Plugin() {
 
         internal fun nextSourceAuthChangedSeq(): Long = sourceAuthChangedSeq.incrementAndGet()
 
-        internal fun buildMediaActionDispatchScript(seq: Long, action: String, positionMs: Long?): String {
+        internal fun buildMediaActionDispatchScript(
+            seq: Long,
+            action: String,
+            positionMs: Long?,
+            closeGeneration: Long? = null,
+        ): String {
             val detail = JSONObject().apply {
                 put("seq", seq)
                 put("action", action)
                 if (positionMs != null) put("positionMs", positionMs)
+                if (closeGeneration != null) put("closeGeneration", closeGeneration)
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$MEDIA_ACTION_BROWSER_EVENT',{detail:$detail}));})();"
         }
@@ -452,6 +458,7 @@ class FoliaAndroidPlugin : Plugin() {
         super.load()
         isDestroyed.set(false)
         activeInstance = this
+        MediaPlaybackService.resetCloseDismissal()
         MediaPlaybackService.actionListener = { action, positionMs ->
             dispatchMediaAction(action, positionMs)
         }
@@ -522,12 +529,18 @@ class FoliaAndroidPlugin : Plugin() {
     internal fun dispatchMediaAction(action: String, positionMs: Long?) {
         if (isDestroyed.get()) return
         val seq = nextMediaActionSeq()
+        val closeGen = if (action == "close") {
+            MediaPlaybackService.currentCloseGeneration().takeIf { it > 0L }
+        } else {
+            null
+        }
         val payload = JSObject().apply {
             put("seq", seq)
             put("action", action)
             if (positionMs != null) put("positionMs", positionMs)
+            if (closeGen != null) put("closeGeneration", closeGen)
         }
-        val script = buildMediaActionDispatchScript(seq, action, positionMs)
+        val script = buildMediaActionDispatchScript(seq, action, positionMs, closeGen)
         val deliver = Runnable {
             if (isDestroyed.get()) return@Runnable
             try {
@@ -597,11 +610,7 @@ class FoliaAndroidPlugin : Plugin() {
         val isPlaying = call.getBoolean("isPlaying", false) ?: false
         val durationMs = (call.getDouble("durationMs") ?: 0.0).toLong().coerceAtLeast(0L)
         val positionMs = (call.getDouble("positionMs") ?: 0.0).toLong().coerceAtLeast(0L)
-
-        val act = activity
-        if (act is MainActivity && isPlaying) {
-            act.ensureNotificationPermissionIfNeeded()
-        }
+        val closeAckGeneration = (call.getDouble("closeAckGeneration") ?: 0.0).toLong().coerceAtLeast(0L)
 
         val snapshot = MediaPlaybackStateSnapshot(
             title = title,
@@ -611,7 +620,22 @@ class FoliaAndroidPlugin : Plugin() {
             isPlaying = isPlaying,
             durationMs = durationMs,
             positionMs = positionMs,
+            closeAckGeneration = closeAckGeneration,
         )
+
+        val act = activity
+        if (
+            act is MainActivity &&
+            isPlaying &&
+            !MediaPlaybackService.shouldSuppressStateUpdate(
+                MediaPlaybackService.dismissedByUser,
+                MediaPlaybackService.currentCloseGeneration(),
+                snapshot,
+            )
+        ) {
+            act.ensureNotificationPermissionIfNeeded()
+        }
+
         try {
             MediaPlaybackService.dispatchStateUpdate(context, snapshot)
             call.resolve()

@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { PlayerState, type SongResult } from '../types';
 import { omni } from '../services/onlineMusic/omni';
-import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../services/onlineMusic/songMetadata';
+import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl, getSongDurationMs } from '../services/onlineMusic/songMetadata';
 import { getSizedCoverUrl } from '../utils/coverUrl';
 import {
     ANDROID_BACK_EVENT,
@@ -16,6 +16,7 @@ import {
     isAndroidApp,
     runAndroidBackHandlers,
     type AndroidMediaActionEvent,
+    type AndroidMediaStatePayload,
     type AndroidPluginListenerHandle,
     type AndroidSourceAuthChangedEvent,
     type AndroidSystemBarsState,
@@ -55,6 +56,116 @@ export interface UseAndroidNativeBridgeOptions {
 
 const POSITION_SYNC_INTERVAL_MS = 10000;
 const MAX_TRACKED_MEDIA_ACTION_SEQS = 64;
+const MAX_INLINE_COVER_DATA_URL_LENGTH = 192 * 1024;
+const MAX_INLINE_COVER_RAW_BYTES = 144 * 1024;
+const INLINE_COVER_TARGET_PX = 256;
+const INLINE_COVER_JPEG_QUALITY = 0.82;
+const SUPPORTED_INLINE_COVER_PREFIX = /^data:image\/(?:jpeg|jpg|png|webp);base64,/i;
+
+const isLocalAndroidCoverUrl = (rawUrl: string): boolean => (
+    rawUrl.startsWith('/__folia_cover/')
+    || rawUrl.startsWith('/__folia_local_media')
+    || rawUrl.startsWith('blob:')
+);
+
+const encodeBytesToBase64 = (bytes: Uint8Array): string => {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+    }
+    return btoa(binary);
+};
+
+const readBlobAsDataUrl = async (blob: Blob): Promise<string> => {
+    const mime = blob.type.toLowerCase();
+    const normalizedMime = mime === 'image/jpg' ? 'image/jpeg' : mime;
+    if (
+        normalizedMime !== 'image/jpeg'
+        && normalizedMime !== 'image/png'
+        && normalizedMime !== 'image/webp'
+    ) {
+        return '';
+    }
+    if (typeof blob.arrayBuffer === 'function' && typeof btoa === 'function') {
+        try {
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            if (bytes.length === 0) return '';
+            return `data:${normalizedMime};base64,${encodeBytesToBase64(bytes)}`;
+        } catch {
+            // Fall through to FileReader fallback.
+        }
+    }
+    return await new Promise<string>(resolve => {
+        if (typeof FileReader === 'undefined') {
+            resolve('');
+            return;
+        }
+        try {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+            reader.onerror = () => resolve('');
+            reader.readAsDataURL(blob);
+        } catch {
+            resolve('');
+        }
+    });
+};
+
+const encodeBlobAsInlineCoverDataUrl = async (blob: Blob): Promise<string> => {
+    if (blob.size <= 0) return '';
+    if (typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
+        try {
+            const bitmap = await createImageBitmap(blob);
+            try {
+                const maxDim = Math.max(bitmap.width, bitmap.height);
+                if (maxDim > 0) {
+                    const scale = Math.min(1, INLINE_COVER_TARGET_PX / maxDim);
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+                    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+                    const ctx = canvas.getContext('2d');
+                    if (ctx) {
+                        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                        const dataUrl = canvas.toDataURL('image/jpeg', INLINE_COVER_JPEG_QUALITY);
+                        if (SUPPORTED_INLINE_COVER_PREFIX.test(dataUrl) && dataUrl.length <= MAX_INLINE_COVER_DATA_URL_LENGTH) {
+                            return dataUrl;
+                        }
+                    }
+                }
+            } finally {
+                if (typeof bitmap.close === 'function') {
+                    bitmap.close();
+                }
+            }
+        } catch {
+            // Fall back to direct data URL encoding for small blobs when ImageBitmap/Canvas is unavailable.
+        }
+    }
+    if (blob.size <= MAX_INLINE_COVER_RAW_BYTES) {
+        const rawDataUrl = await readBlobAsDataUrl(blob);
+        if (SUPPORTED_INLINE_COVER_PREFIX.test(rawDataUrl) && rawDataUrl.length <= MAX_INLINE_COVER_DATA_URL_LENGTH) {
+            return rawDataUrl;
+        }
+    }
+    return '';
+};
+
+const resolveAndroidLocalCoverDataUrl = async (rawCover: string): Promise<string> => {
+    if (typeof fetch !== 'function') return '';
+    try {
+        const fetchUrl = getSizedCoverUrl(rawCover, 512) || rawCover;
+        const response = await fetch(fetchUrl);
+        if (!response.ok) return '';
+        const blob = await response.blob();
+        if (blob.size <= 0 || (blob.type && !blob.type.toLowerCase().startsWith('image/'))) {
+            return '';
+        }
+        return await encodeBlobAsInlineCoverDataUrl(blob);
+    } catch {
+        return '';
+    }
+};
 
 export const shouldUseDarkAndroidBarIcons = ({
     currentView, backgroundColor, isDaylight,
@@ -149,6 +260,9 @@ export const useAndroidNativeBridge = ({
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
     const isSearchOpen = useSearchNavigationStore(state => state.isSearchOpen);
+    // Treat `isLoadingToPlay` as actively playing so track handoffs never drop foreground ongoing status or locks.
+    const isLoadingToPlay = usePlaybackStore(state => state.isLoadingToPlay);
+    const effectiveIsPlaying = playerState === PlayerState.PLAYING || isLoadingToPlay;
     const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCommandPaletteOpen
         || isCookieDialogOpen || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen || isSearchOpen;
     const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen, isSearchOpen });
@@ -159,6 +273,10 @@ export const useAndroidNativeBridge = ({
     const [isNativeStateRead, setIsNativeStateRead] = useState(false);
 
     const pushMediaStateRef = useRef<((overridePositionSec?: number) => void) | null>(null);
+    const stopPositionSyncTimerRef = useRef<(() => void) | null>(null);
+    const dismissalStateRef = useRef<'none' | 'closing' | 'dismissed'>('none');
+    const lastCloseGenerationRef = useRef<number>(0);
+    const localCoverCacheRef = useRef<{ rawCover: string; dataUrl: string } | null>(null);
     const syncSystemBarAppearanceRef = useRef<(() => void) | null>(null);
     const handledMediaSeqsRef = useRef<Set<number>>(new Set());
     const handledSourceAuthSeqsRef = useRef<Set<number>>(new Set());
@@ -176,6 +294,7 @@ export const useAndroidNativeBridge = ({
         currentSong,
         currentView,
         playerState,
+        effectiveIsPlaying,
     });
     callbacksRef.current = {
         onNavigateHome,
@@ -189,6 +308,7 @@ export const useAndroidNativeBridge = ({
         currentSong,
         currentView,
         playerState,
+        effectiveIsPlaying,
     };
 
     // Mark document root so Android-scoped safe-area, touch-target, and Lattice CSS rules activate deterministically.
@@ -297,6 +417,22 @@ export const useAndroidNativeBridge = ({
                         live.onSeek(targetSec);
                         pushMediaStateRef.current?.(targetSec);
                     }
+                    break;
+                case 'close':
+                    if (
+                        typeof event.closeGeneration === 'number'
+                        && Number.isFinite(event.closeGeneration)
+                        && event.closeGeneration > 0
+                    ) {
+                        lastCloseGenerationRef.current = Math.max(
+                            lastCloseGenerationRef.current,
+                            Math.trunc(event.closeGeneration),
+                        );
+                    }
+                    dismissalStateRef.current = live.effectiveIsPlaying ? 'closing' : 'dismissed';
+                    stopPositionSyncTimerRef.current?.();
+                    pushMediaStateRef.current = null;
+                    live.onPause();
                     break;
                 default:
                     break;
@@ -554,68 +690,152 @@ export const useAndroidNativeBridge = ({
 
     // Push track metadata and playback state to Android 14 MediaPlaybackService.
     // Mirror live playback state and artwork to native MediaPlaybackService.
-    // Treat `isLoadingToPlay` as actively playing so track handoffs never drop foreground ongoing status or locks.
-    const isLoadingToPlay = usePlaybackStore(state => state.isLoadingToPlay);
-    const effectiveIsPlaying = playerState === PlayerState.PLAYING || isLoadingToPlay;
-
     useEffect(() => {
         if (!isAndroidApp()) return undefined;
         const plugin = getAndroidNativePlugin();
         if (!plugin) return undefined;
 
         if (!currentSong) {
+            dismissalStateRef.current = 'none';
             pushMediaStateRef.current = null;
+            stopPositionSyncTimerRef.current = null;
+            localCoverCacheRef.current = null;
             void plugin.clearMediaState().catch((error: unknown) => console.warn('[AndroidBridge] Failed to clear media state', error));
             return undefined;
         }
 
+        if (dismissalStateRef.current === 'closing') {
+            if (!effectiveIsPlaying) {
+                dismissalStateRef.current = 'dismissed';
+            }
+            pushMediaStateRef.current = null;
+            stopPositionSyncTimerRef.current = null;
+            return undefined;
+        }
+
+        if (dismissalStateRef.current === 'dismissed') {
+            if (!effectiveIsPlaying) {
+                pushMediaStateRef.current = null;
+                stopPositionSyncTimerRef.current = null;
+                return undefined;
+            }
+            dismissalStateRef.current = 'none';
+        }
+
         const rawCover = cachedCoverUrl || getSongCoverUrl(currentSong) || '';
         // Share the 600px player/Monet/expanded-poster bucket so song switches avoid an extra 512px fetch/decode.
-        const coverUrl = rawCover && rawCover.startsWith('https://')
-            ? getSizedCoverUrl(rawCover, 600)
-            : '';
+        let resolvedCoverUrl = '';
+        let needsLocalCoverResolve = false;
+        if (rawCover.startsWith('https://')) {
+            resolvedCoverUrl = getSizedCoverUrl(rawCover, 600);
+        } else if (SUPPORTED_INLINE_COVER_PREFIX.test(rawCover) && rawCover.length <= MAX_INLINE_COVER_DATA_URL_LENGTH) {
+            resolvedCoverUrl = rawCover;
+        } else if (isLocalAndroidCoverUrl(rawCover)) {
+            if (localCoverCacheRef.current?.rawCover === rawCover) {
+                resolvedCoverUrl = localCoverCacheRef.current.dataUrl;
+            } else {
+                needsLocalCoverResolve = true;
+            }
+        }
 
         const pushState = (overridePositionSec?: number) => {
+            if (dismissalStateRef.current !== 'none') return;
             const signalPos = currentTime.get();
             const audioPos = audioRef?.current?.currentTime;
+            const audioDur = audioRef?.current?.duration;
             const posSec = typeof overridePositionSec === 'number' && Number.isFinite(overridePositionSec)
                 ? overridePositionSec
                 : (Number.isFinite(signalPos) && signalPos > 0)
                     ? signalPos
                     : (typeof audioPos === 'number' && Number.isFinite(audioPos) && audioPos > 0 ? audioPos : signalPos);
-            const safePosMs = Number.isFinite(posSec) && posSec > 0 ? Math.round(posSec * 1000) : 0;
-            const fallbackDurMs = typeof currentSong.durationMs === 'number' && Number.isFinite(currentSong.durationMs)
-                ? currentSong.durationMs
-                : 0;
+            const providerDurMs = getSongDurationMs(currentSong);
+            const fallbackDurMs = providerDurMs > 0
+                ? providerDurMs
+                : (typeof currentSong.durationMs === 'number' && Number.isFinite(currentSong.durationMs)
+                    ? currentSong.durationMs
+                    : 0);
             const safeDurMs = Number.isFinite(duration) && duration > 0
                 ? Math.round(duration * 1000)
-                : Math.max(0, Math.round(fallbackDurMs));
-            void plugin.updateMediaState({
+                : (typeof audioDur === 'number' && Number.isFinite(audioDur) && audioDur > 0
+                    ? Math.round(audioDur * 1000)
+                    : Math.max(0, Math.round(fallbackDurMs)));
+            const rawPosMs = Number.isFinite(posSec) && posSec > 0 ? Math.round(posSec * 1000) : 0;
+            const safePosMs = safeDurMs > 0 ? Math.min(rawPosMs, safeDurMs) : rawPosMs;
+            const payload: AndroidMediaStatePayload = {
                 title: currentSong.name || 'Folia',
                 artist: getSongArtistLabel(currentSong) || unknownArtistLabel,
                 album: getSongAlbumLabel(currentSong) || '',
-                coverUrl,
+                coverUrl: resolvedCoverUrl,
                 isPlaying: effectiveIsPlaying,
                 durationMs: safeDurMs,
                 positionMs: safePosMs,
-            }).catch((error: unknown) => console.warn('[AndroidBridge] Failed to sync media state', error));
+            };
+            if (lastCloseGenerationRef.current > 0) {
+                payload.closeAckGeneration = lastCloseGenerationRef.current;
+            }
+            void plugin.updateMediaState(payload).catch((error: unknown) => console.warn('[AndroidBridge] Failed to sync media state', error));
         };
 
+        let cancelled = false;
         pushMediaStateRef.current = pushState;
         pushState();
 
-        if (!effectiveIsPlaying) {
-            return () => {
-                if (pushMediaStateRef.current === pushState) {
-                    pushMediaStateRef.current = null;
+        if (needsLocalCoverResolve) {
+            void resolveAndroidLocalCoverDataUrl(rawCover).then(dataUrl => {
+                if (cancelled) return;
+                localCoverCacheRef.current = { rawCover, dataUrl };
+                if (dataUrl && dismissalStateRef.current === 'none') {
+                    resolvedCoverUrl = dataUrl;
+                    pushState();
                 }
-            };
+            });
         }
-        const timer = window.setInterval(() => pushState(), POSITION_SYNC_INTERVAL_MS);
+
+        const audioEl = audioRef?.current;
+        const handleAudioSeeked = () => {
+            if (!audioEl || dismissalStateRef.current !== 'none') return;
+            const nextPos = audioEl.currentTime;
+            if (Number.isFinite(nextPos)) {
+                pushState(Math.max(0, nextPos));
+            }
+        };
+        const handleAudioDurationReady = () => {
+            if (!audioEl || dismissalStateRef.current !== 'none') return;
+            if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+                pushState();
+            }
+        };
+        if (audioEl && typeof audioEl.addEventListener === 'function') {
+            audioEl.addEventListener('seeked', handleAudioSeeked);
+            audioEl.addEventListener('loadedmetadata', handleAudioDurationReady);
+            audioEl.addEventListener('durationchange', handleAudioDurationReady);
+        }
+
+        let timer: number | null = null;
+        const stopTimer = () => {
+            if (timer !== null) {
+                window.clearInterval(timer);
+                timer = null;
+            }
+        };
+        if (effectiveIsPlaying) {
+            timer = window.setInterval(() => pushState(), POSITION_SYNC_INTERVAL_MS);
+        }
+        stopPositionSyncTimerRef.current = stopTimer;
+
         return () => {
-            window.clearInterval(timer);
+            cancelled = true;
+            stopTimer();
+            if (audioEl && typeof audioEl.removeEventListener === 'function') {
+                audioEl.removeEventListener('seeked', handleAudioSeeked);
+                audioEl.removeEventListener('loadedmetadata', handleAudioDurationReady);
+                audioEl.removeEventListener('durationchange', handleAudioDurationReady);
+            }
             if (pushMediaStateRef.current === pushState) {
                 pushMediaStateRef.current = null;
+            }
+            if (stopPositionSyncTimerRef.current === stopTimer) {
+                stopPositionSyncTimerRef.current = null;
             }
         };
     }, [audioRef, cachedCoverUrl, currentSong, currentTime, duration, effectiveIsPlaying, unknownArtistLabel]);

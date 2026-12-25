@@ -4,4 +4,9 @@
     <string name="title_activity_main">Folia</string>
     <string name="package_name">top.izuna.foliamajor.android</string>
     <string name="custom_url_scheme">top.izuna.foliamajor.android</string>
+    <string name="media_action_previous">Previous</string>
+    <string name="media_action_play">Play</string>
+    <string name="media_action_pause">Pause</string>
+    <string name="media_action_next">Next</string>
+    <string name="media_action_close">Close</string>
 </resources>

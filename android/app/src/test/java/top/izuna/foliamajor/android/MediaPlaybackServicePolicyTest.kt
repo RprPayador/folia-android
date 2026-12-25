@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.view.KeyEvent
+import androidx.core.app.NotificationCompat
 import okhttp3.Call
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -203,8 +204,11 @@ class MediaPlaybackServicePolicyTest {
 
     private class TestMediaPlaybackService : MediaPlaybackService() {
         var onMainThread: Boolean = true
+        var elapsedRealtimeMs: Long = 10_000L
         val postedRunnables = mutableListOf<Runnable>()
         val events = mutableListOf<String>()
+        val playbackStates = mutableListOf<PlaybackStateCompat>()
+        val sessionActiveChanges = mutableListOf<Boolean>()
         var startForegroundFailure: Exception? = null
         var startForegroundCount: Int = 0
         var stopForegroundCount: Int = 0
@@ -234,6 +238,8 @@ class MediaPlaybackServicePolicyTest {
             cancelArtworkRequestsCount++
             events.add("cancelArtworkRequests")
         }
+
+        override fun currentElapsedRealtimeMs(): Long = elapsedRealtimeMs
 
         override fun postToMain(runnable: Runnable) {
             postedRunnables.add(runnable)
@@ -290,7 +296,13 @@ class MediaPlaybackServicePolicyTest {
         }
 
         override fun performSetPlaybackState(state: PlaybackStateCompat) {
+            playbackStates.add(state)
             events.add("setPlaybackState")
+        }
+
+        override fun performSetMediaSessionActive(active: Boolean) {
+            sessionActiveChanges.add(active)
+            events.add("setSessionActive:$active")
         }
     }
 
@@ -1267,5 +1279,311 @@ class MediaPlaybackServicePolicyTest {
                 currentlyGranted = false,
             ),
         )
+    }
+
+    @Test
+    fun playbackStateExposesDurationSeekActionSpeedPositionUpdateTimeAndAndroid13CloseCustomAction() {
+        val previousListener = MediaPlaybackService.actionListener
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            val dispatched = mutableListOf<Pair<String, Long?>>()
+            MediaPlaybackService.actionListener = { action, pos -> dispatched.add(action to pos) }
+
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 12_345L
+            }
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "夜曲",
+                    artist = "周杰伦",
+                    album = "十一月的萧邦",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 226_000L,
+                    positionMs = 45_000L,
+                ),
+            )
+
+            val metadataSpec = service.buildMediaMetadataSpec()
+            assertEquals("夜曲", metadataSpec.title)
+            assertEquals("周杰伦", metadataSpec.artist)
+            assertEquals("十一月的萧邦", metadataSpec.album)
+            assertEquals(226_000L, metadataSpec.durationMs)
+            assertNotNull(service.buildMediaMetadata(metadataSpec))
+
+            val playingState = service.playbackStates.last()
+            assertEquals(PlaybackStateCompat.STATE_PLAYING, playingState.state)
+            assertEquals(45_000L, playingState.position)
+            assertEquals(1.0f, playingState.playbackSpeed, 0.001f)
+            assertEquals(12_345L, playingState.lastPositionUpdateTime)
+            assertTrue((playingState.actions and PlaybackStateCompat.ACTION_SEEK_TO) != 0L)
+            assertEquals(1, playingState.customActions.size)
+            assertEquals(MediaPlaybackService.CUSTOM_ACTION_CLOSE, playingState.customActions[0].action)
+            assertEquals("Close", playingState.customActions[0].name.toString())
+            assertEquals(R.drawable.ic_media_close, playingState.customActions[0].icon)
+
+            // Pausing 8 seconds later snapshots interpolated live position instead of jumping backwards.
+            service.elapsedRealtimeMs = 20_345L
+            service.handleControlAction("pause")
+
+            val pausedState = service.playbackStates.last()
+            assertEquals(PlaybackStateCompat.STATE_PAUSED, pausedState.state)
+            assertEquals(53_000L, pausedState.position)
+            assertEquals(0.0f, pausedState.playbackSpeed, 0.001f)
+            assertEquals(20_345L, pausedState.lastPositionUpdateTime)
+            assertEquals(1, pausedState.customActions.size)
+            assertEquals(MediaPlaybackService.CUSTOM_ACTION_CLOSE, pausedState.customActions[0].action)
+            assertEquals(listOf("pause" to null), dispatched)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun mediaSessionCallbackDispatchesSeekToAndCustomCloseActionAndClearsSession() {
+        val previousListener = MediaPlaybackService.actionListener
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            val dispatched = mutableListOf<Pair<String, Long?>>()
+            MediaPlaybackService.actionListener = { action, pos -> dispatched.add(action to pos) }
+
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 50_000L
+            }
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Track",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 200_000L,
+                    positionMs = 10_000L,
+                ),
+            )
+            val callback = service.createMediaSessionCallback()
+
+            // Seek callback updates native position/PlaybackState and forwards clamped ms to frontend.
+            callback.onSeekTo(123_456L)
+            assertEquals(123_456L, service.positionMs)
+            assertEquals(123_456L, service.playbackStates.last().position)
+            callback.onSeekTo(999_000L)
+            assertEquals(200_000L, service.positionMs)
+
+            // Unknown custom actions are ignored cleanly.
+            callback.onCustomAction("top.izuna.foliamajor.android.custom_action.UNKNOWN", null)
+            assertTrue(service.isPlaying)
+            assertEquals(0, service.stopSelfCount)
+
+            // Android 13+ CustomAction Close pauses frontend, clears PlaybackState, deactivates session, and stops service.
+            val genBefore = MediaPlaybackService.currentCloseGeneration()
+            callback.onCustomAction(MediaPlaybackService.CUSTOM_ACTION_CLOSE, null)
+
+            assertTrue(MediaPlaybackService.dismissedByUser)
+            assertEquals(genBefore + 1L, MediaPlaybackService.currentCloseGeneration())
+            assertFalse(service.isPlaying)
+            assertFalse(service.isForeground)
+            assertEquals(PlaybackStateCompat.STATE_NONE, service.playbackStates.last().state)
+            assertEquals(0L, service.playbackStates.last().actions)
+            assertTrue(service.playbackStates.last().customActions.isEmpty())
+            assertEquals(false, service.sessionActiveChanges.last())
+            assertEquals(1, service.stopForegroundCount)
+            assertEquals(1, service.releaseLocksCount)
+            assertEquals(1, service.stopSelfCount)
+            assertEquals(
+                listOf(
+                    "seekTo" to 123_456L,
+                    "seekTo" to 200_000L,
+                    "close" to null,
+                ),
+                dispatched,
+            )
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun notificationLayoutSpecConfiguresLegacyCloseActionCancelButtonAndMediaStyleDefaults() {
+        assertEquals("close", MediaPlaybackService.resolveControlActionFromIntentAction(MediaPlaybackService.ACTION_CLOSE))
+        assertEquals("close", MediaPlaybackService.resolveCustomAction(MediaPlaybackService.CUSTOM_ACTION_CLOSE))
+        assertNull(MediaPlaybackService.resolveCustomAction("unknown"))
+
+        val service = TestMediaPlaybackService().apply {
+            isPlaying = true
+            elapsedRealtimeMs = 15_000L
+        }
+        val playingLayout = service.buildNotificationLayoutSpec()
+        assertEquals(listOf("previous", "pause", "next", "close"), playingLayout.actions.map { it.id })
+        assertEquals(R.drawable.ic_media_close, playingLayout.actions[3].iconRes)
+        assertEquals(MediaPlaybackService.ACTION_CLOSE, playingLayout.actions[3].intentAction)
+        assertEquals(listOf(0, 1, 2), playingLayout.compactActionIndices)
+        assertTrue(playingLayout.showCancelButton)
+        assertEquals(MediaPlaybackService.ACTION_CLOSE, playingLayout.cancelIntentAction)
+        assertEquals(MediaPlaybackService.ACTION_CLOSE, playingLayout.deleteIntentAction)
+        assertEquals(NotificationCompat.VISIBILITY_PUBLIC, playingLayout.visibility)
+        assertEquals(NotificationCompat.CATEGORY_TRANSPORT, playingLayout.category)
+        assertTrue(playingLayout.ongoing)
+
+        service.isPlaying = false
+        val pausedLayout = service.buildNotificationLayoutSpec()
+        assertEquals(listOf("previous", "play", "next", "close"), pausedLayout.actions.map { it.id })
+        assertFalse(pausedLayout.ongoing)
+    }
+
+    @Test
+    fun closeDismissalPreventsStaleOrPausedResurrectionUntilAcknowledgedResume() {
+        val previousService = MediaPlaybackService.activeInstance
+        val previousListener = MediaPlaybackService.actionListener
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        val previousPendingService = MediaPlaybackService.pendingServiceStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingServiceStart = false
+            MediaPlaybackService.actionListener = { _, _ -> }
+
+            val service = TestMediaPlaybackService().apply {
+                onMainThread = true
+                isPlaying = true
+                isForeground = true
+            }
+            MediaPlaybackService.activeInstance = service
+
+            service.handleControlAction("close")
+            val closeGen = MediaPlaybackService.currentCloseGeneration()
+            assertTrue(MediaPlaybackService.dismissedByUser)
+            assertTrue(service.isStopping)
+            assertNull(MediaPlaybackService.activeInstance)
+            assertTrue(closeGen > 0L)
+
+            // Direct WebView dispatch script for close carries closeGeneration and omits positionMs.
+            val closeSeq = FoliaAndroidPlugin.nextMediaActionSeq()
+            val closeScript = FoliaAndroidPlugin.buildMediaActionDispatchScript(closeSeq, "close", null, closeGen)
+            val closeDetail = JSONObject(
+                closeScript.substring(
+                    closeScript.indexOf("{detail:") + "{detail:".length,
+                    closeScript.lastIndexOf("}));"),
+                ),
+            )
+            assertEquals("close", closeDetail.getString("action"))
+            assertEquals(closeGen, closeDetail.getLong("closeGeneration"))
+            assertFalse(closeDetail.has("positionMs"))
+
+            val nextService = TestMediaPlaybackService().apply {
+                onMainThread = true
+            }
+            MediaPlaybackService.activeInstance = nextService
+
+            // 1) Stale in-flight playing update from before close must be suppressed.
+            val stalePlaying = MediaPlaybackStateSnapshot(
+                title = "Song",
+                artist = "Artist",
+                album = "Album",
+                coverUrl = "",
+                isPlaying = true,
+                durationMs = 180_000L,
+                positionMs = 30_000L,
+                closeAckGeneration = closeGen - 1L,
+            )
+            assertTrue(MediaPlaybackService.shouldSuppressStateUpdate(true, closeGen, stalePlaying))
+            nextService.applyStateUpdate(stalePlaying)
+            assertEquals(0, nextService.startForegroundCount)
+            assertEquals(0, nextService.notifyCount)
+            assertTrue(MediaPlaybackService.dismissedByUser)
+
+            // 2) Paused update even with matching closeAckGeneration must stay suppressed.
+            val pausedAfterClose = stalePlaying.copy(isPlaying = false, closeAckGeneration = closeGen)
+            assertTrue(MediaPlaybackService.shouldSuppressStateUpdate(true, closeGen, pausedAfterClose))
+            nextService.applyStateUpdate(pausedAfterClose)
+            assertEquals(0, nextService.startForegroundCount)
+            assertEquals(0, nextService.notifyCount)
+
+            // 3) Permission grant repost and background foreground promotion must not resurrect a closed notification.
+            nextService.isPlaying = true
+            MediaPlaybackService.repostNotificationAfterPermissionGrant()
+            MediaPlaybackService.ensureForegroundForBackground()
+            assertEquals(0, nextService.startForegroundCount)
+            assertEquals(0, nextService.notifyCount)
+            nextService.isPlaying = false
+
+            // 4) Suppressed update with pendingForegroundStart satisfies startForeground before stopping cleanly.
+            val suppressedFgService = TestMediaPlaybackService().apply {
+                onMainThread = true
+            }
+            MediaPlaybackService.pendingForegroundStart = true
+            suppressedFgService.applyStateUpdate(stalePlaying)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertTrue(suppressedFgService.isStopping)
+            assertEquals(1, suppressedFgService.startForegroundCount)
+            assertEquals(1, suppressedFgService.stopSelfCount)
+
+            // 5) Genuine resumed playback acknowledging closeGen clears dismissal and shows notification again.
+            val resumedPlaying = stalePlaying.copy(isPlaying = true, closeAckGeneration = closeGen)
+            assertFalse(MediaPlaybackService.shouldSuppressStateUpdate(true, closeGen, resumedPlaying))
+            nextService.applyStateUpdate(resumedPlaying)
+            assertFalse(MediaPlaybackService.dismissedByUser)
+            assertTrue(nextService.isPlaying)
+            assertTrue(nextService.isForeground)
+            assertEquals(1, nextService.startForegroundCount)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = previousService
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.pendingServiceStart = previousPendingService
+        }
+    }
+
+    @Test
+    fun inlineLocalArtworkDataUrlDecodesBoundedImagesAndPopulatesNotificationArtwork() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+
+            val rawBytes = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xd9.toByte())
+            val jpegDataUrl = "data:image/jpeg;base64,${Base64Compat.encodeToString(rawBytes)}"
+            val pngDataUrl = "data:image/png;base64,${Base64Compat.encodeToString(rawBytes)}"
+
+            assertNotNull(MediaPlaybackService.decodeInlineArtworkDataUrl(jpegDataUrl))
+            assertNotNull(MediaPlaybackService.decodeInlineArtworkDataUrl(pngDataUrl))
+            assertFalse("Network allowlist must remain strictly HTTPS CDNs", MediaPlaybackService.isAllowedArtworkUrl(jpegDataUrl))
+            assertNull(MediaPlaybackService.decodeInlineArtworkDataUrl("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="))
+            assertNull(MediaPlaybackService.decodeInlineArtworkDataUrl("data:image/jpeg;base64,!!!invalid!!!"))
+            val oversized = "data:image/jpeg;base64," + "A".repeat(MediaPlaybackService.MAX_INLINE_ARTWORK_BASE64_CHARS + 4)
+            assertNull(MediaPlaybackService.decodeInlineArtworkDataUrl(oversized))
+
+            val decodedBitmap = allocateStubBitmap()
+            val service = TestMediaPlaybackService().apply {
+                onDecodeBytes = { decodedBitmap }
+            }
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Local Track",
+                    artist = "Local Artist",
+                    album = "Local Album",
+                    coverUrl = jpegDataUrl,
+                    isPlaying = true,
+                    durationMs = 190_000L,
+                    positionMs = 0L,
+                ),
+            )
+            assertEquals(decodedBitmap, service.currentArtwork)
+            assertTrue(service.buildMediaMetadataSpec().hasArtwork)
+            assertTrue(service.setMetadataCount > 0)
+            assertEquals(1, service.startForegroundCount)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
     }
 }
