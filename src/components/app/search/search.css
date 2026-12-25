@@ -9,7 +9,19 @@
     --search-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     --search-hairline: color-mix(in srgb, var(--search-ink) 9%, transparent);
     --search-ink-soft: color-mix(in srgb, var(--search-ink) 55%, transparent);
+    --search-pad-top: 20px;
+    --search-pad-bottom: 16px;
+    --search-header-gap: 20px;
+    --search-plane-gap: 12px;
+    --focus-ring-color: var(--search-accent);
+    --focus-ring-halo: var(--search-paper);
+    padding-top: calc(var(--folia-safe-top, 0px) + var(--search-pad-top));
+    padding-bottom: calc(var(--folia-safe-bottom, 0px) + var(--search-pad-bottom));
     isolation: isolate;
+}
+
+.search-header {
+    gap: var(--search-header-gap);
 }
 
 .search-workspace > :not(.search-composition) { position: relative; z-index: 1; }
@@ -250,10 +262,16 @@
     align-items: center;
     gap: 14px;
     border-bottom: 2px solid var(--search-ink);
+    transition: border-color 200ms ease;
+}
+
+.search-field:focus-within {
+    border-bottom-color: var(--search-accent);
 }
 
 .search-field input {
     min-width: 0;
+    min-height: 44px;
     flex: 1;
     padding: 14px 0;
     border: 0;
@@ -263,6 +281,11 @@
     letter-spacing: 0.01em;
     background: transparent;
     outline: none;
+}
+
+.search-field input:focus-visible {
+    outline: none;
+    box-shadow: none;
 }
 
 .search-field input::placeholder { color: var(--search-ink-soft); font-weight: 600; }
@@ -299,6 +322,12 @@
 
 .search-close:hover { color: var(--search-paper); background: var(--search-ink); }
 
+.search-tabs {
+    display: flex;
+    flex-direction: column;
+    gap: var(--search-header-gap);
+}
+
 .search-sources {
     display: flex;
     gap: 22px;
@@ -308,8 +337,11 @@
 
 .search-source {
     position: relative;
+    display: inline-flex;
+    min-height: 44px;
     flex: none;
-    padding: 6px 0 9px;
+    align-items: center;
+    padding: 10px 0 11px;
     border: 0;
     color: var(--search-ink-soft);
     font-size: 13px;
@@ -325,7 +357,7 @@
 .search-source-mark {
     position: absolute;
     right: 0;
-    bottom: 0;
+    bottom: 2px;
     left: 0;
     height: 3px;
     background: var(--search-accent);
@@ -335,19 +367,22 @@
     display: flex;
     align-items: flex-end;
     gap: 28px;
-    /* 手机上英文三个页签放不下：横着滚，不被页面裁掉。 */
+    /* 手机上超长本地化文案放不下时横着滚，不被页面裁掉。 */
     overflow-x: auto;
     scrollbar-width: none;
 }
 
-.search-kind { flex: none; }
-
 .search-kind {
+    --search-kind-size: clamp(22px, 3.2vw, 34px);
+    --search-kind-pad-left: 20px;
+    --search-kind-pad-y: max(5px, calc((44px - var(--search-kind-size)) / 2));
     position: relative;
     display: inline-flex;
+    min-height: 44px;
+    flex: none;
     align-items: baseline;
     gap: 8px;
-    padding: 0 0 0 20px;
+    padding: var(--search-kind-pad-y) 0 var(--search-kind-pad-y) var(--search-kind-pad-left);
     border: 0;
     color: var(--search-ink-soft);
     background: none;
@@ -364,7 +399,7 @@
 }
 
 .search-kind-label {
-    font-size: clamp(22px, 3.2vw, 34px);
+    font-size: var(--search-kind-size);
     font-weight: 900;
     line-height: 1;
     letter-spacing: -0.01em;
@@ -377,14 +412,72 @@
     left: 0;
     width: 11px;
     height: 11px;
-    margin-top: -2px;
+    margin-top: -5.5px;
     background: var(--search-accent);
 }
 
 @media (max-width: 640px) {
-    .search-kinds { gap: 14px; }
-    .search-kind { padding-left: 16px; }
-    .search-kind-label { font-size: 18px; }
+    .search-kinds { gap: 10px; }
+    .search-kind {
+        --search-kind-size: 16px;
+        --search-kind-pad-left: 13px;
+        gap: 5px;
+    }
+    .search-kind-mark {
+        width: 8px;
+        height: 8px;
+        margin-top: -4px;
+    }
+}
+
+/* 手机横屏紧凑头部：压缩上下留白与行距，并将来源与种类页签单行并排，把空间还给结果区。 */
+@media (max-height: 500px) {
+    .search-workspace {
+        --search-pad-top: 8px;
+        --search-pad-bottom: 8px;
+        --search-header-gap: 6px;
+        --search-plane-gap: 6px;
+    }
+
+    .search-field {
+        gap: 10px;
+        padding-bottom: 2px;
+    }
+
+    .search-field input {
+        padding: 6px 0;
+        font-size: 18px;
+    }
+
+    .search-tabs {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+    }
+
+    .search-sources {
+        min-width: 0;
+        gap: 16px;
+    }
+
+    .search-kinds {
+        flex: none;
+        align-items: center;
+        gap: 14px;
+    }
+
+    .search-kind {
+        --search-kind-size: 18px;
+        --search-kind-pad-left: 14px;
+        gap: 6px;
+    }
+
+    .search-kind-mark {
+        width: 8px;
+        height: 8px;
+        margin-top: -4px;
+    }
 }
 
 /* 状态行：数量 + 一道延伸到右边的细线。 */
@@ -409,6 +502,7 @@
 
 /* 结果区本身也是构图里的一块：一张纸色的平面，几何形从它四周露出来，不压在文字底下。 */
 .search-plane {
+    margin-top: var(--search-plane-gap);
     background: color-mix(in srgb, var(--search-paper) 88%, transparent);
 }
 
@@ -530,8 +624,8 @@
 
 .search-row-action {
     display: inline-flex;
-    width: 34px;
-    height: 34px;
+    width: 44px;
+    height: 44px;
     flex: none;
     align-items: center;
     justify-content: center;
@@ -544,11 +638,14 @@
 
 .search-row-action:hover { border-color: currentColor; opacity: 1; }
 
-/* 窄屏行尾常显三颗：序号让位，按钮与间距收一点，给歌名留地方。 */
+/* 窄屏行尾常显三颗：序号让位，收紧行内边距与按钮外距以保持 44x44px 触控热区并给歌名留足空间。 */
 @media (max-width: 639px) {
-    .search-row { gap: 10px; }
+    .search-row {
+        gap: 8px;
+        padding: 0 6px 0 10px;
+    }
     .search-row-index { display: none; }
-    .search-row-action { width: 30px; height: 30px; }
+    .search-row-action + .search-row-action { margin-left: -8px; }
 }
 
 /* 只在真能悬停的设备上藏起来等悬停：宽屏触屏上看不见的按钮会被点到。 */
@@ -627,7 +724,7 @@
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 20px;
     border: 1.5px solid var(--search-ink);
     color: inherit;
@@ -650,6 +747,7 @@
 
 :root[data-reduce-motion~='uiMicroMotion'] .search-figure,
 :root[data-reduce-motion~='uiMicroMotion'] .search-composition-stage,
+:root[data-reduce-motion~='uiMicroMotion'] .search-field,
 :root[data-reduce-motion~='uiMicroMotion'] .search-row,
 :root[data-reduce-motion~='uiMicroMotion'] .search-row::before,
 :root[data-reduce-motion~='uiMicroMotion'] .search-collection-disc,

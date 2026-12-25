@@ -173,15 +173,13 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                     initial={{ opacity: 0, y: 28 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 28 }}
-                    className={`search-workspace fixed inset-0 flex flex-col overflow-hidden py-5 pl-[calc(var(--folia-safe-left,0px)+1rem)] pr-[calc(var(--folia-safe-right,0px)+1rem)] sm:py-7 sm:pl-[calc(var(--folia-safe-left,0px)+2rem)] sm:pr-[calc(var(--folia-safe-right,0px)+2rem)] ${
+                    className={`search-workspace fixed inset-0 flex flex-col overflow-hidden pl-[calc(var(--folia-safe-left,0px)+1rem)] pr-[calc(var(--folia-safe-right,0px)+1rem)] sm:pl-[calc(var(--folia-safe-left,0px)+2rem)] sm:pr-[calc(var(--folia-safe-right,0px)+2rem)] ${
                         hasCollection ? 'z-[5]' : 'z-[140]'
                     }`}
                     style={{
                         color: theme.primaryColor,
                         backgroundColor: paperColor,
                         backdropFilter: 'blur(24px)',
-                        paddingTop: 'calc(var(--folia-safe-top, 0px) + 20px)',
-                        paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 16px)',
                         '--search-ink': theme.primaryColor,
                         '--search-accent': theme.accentColor,
                         '--search-paper': isDaylight ? '#fafafa' : '#08080a',
@@ -194,11 +192,11 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                         sourceIndex={sources.indexOf(searchSourceTab)}
                     />
 
-                    <header className="mx-auto flex w-full max-w-5xl shrink-0 flex-col gap-5">
+                    <header className="search-header mx-auto flex w-full max-w-5xl shrink-0 flex-col">
                         <div className="flex items-center gap-4">
                             <form
                                 action="#"
-                                className="search-field flex-1"
+                                className="search-field focus-ring-within flex-1"
                                 onSubmit={(event) => {
                                     event.preventDefault();
                                     onSubmitSearch();
@@ -224,7 +222,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                                     type="submit"
                                     data-testid="search-submit-btn"
                                     aria-label={t('home.searchButton')}
-                                    className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                                    className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                                         isDaylight
                                             ? 'border-black/15 bg-zinc-900/10 text-zinc-900 hover:bg-zinc-900/20'
                                             : 'border-white/20 bg-zinc-950/85 text-white hover:bg-zinc-900'
@@ -271,7 +269,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                         </div>
                     </header>
 
-                    <div className="search-plane mx-auto mt-3 min-h-0 w-full max-w-5xl flex-1">
+                    <div className="search-plane mx-auto min-h-0 w-full max-w-5xl flex-1">
                         {isSearching ? (
                             <div className="flex h-full items-center justify-center">
                                 <div className="search-loader" role="status" aria-label={t('localMusic.searching')}>
