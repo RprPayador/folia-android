@@ -30,7 +30,8 @@ import { useLibraryAccountProviders } from '../../library/core/account/useLibrar
 import { omni } from '../../services/onlineMusic/omni';
 import { createAndroidSourceProxyClient } from '../../services/androidSourceProxy';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
-import { usePlaybackStore } from '../../stores/usePlaybackStore';
+import { selectDisplayDuration, usePlaybackStore } from '../../stores/usePlaybackStore';
+import { currentTime as playbackCurrentTime } from '../../stores/motionSignals';
 import { useLibraryPlayerOcclusionStore } from '../../stores/useLibraryPlayerOcclusionStore';
 import { openSettings } from '../../stores/useSettingsModalStore';
 import { useRovingTablist } from '../../hooks/useRovingTablist';
@@ -47,7 +48,11 @@ import {
     type AndroidSourceAuthChangedEvent,
 } from '../../utils/androidRuntime';
 import { AndroidCollectionDetail } from './AndroidCollectionDetail';
-import { AndroidCookieLoginDialog } from './AndroidCookieLoginDialog';
+import {
+    AndroidCookieLoginDialog,
+    type AndroidBrowserRecoveryState,
+    type AndroidWebLoginTriggerOptions,
+} from './AndroidCookieLoginDialog';
 import {
     AndroidFoliaPlaylistsView,
     AndroidLocalLibraryView,
@@ -119,6 +124,39 @@ const MINI_COVER_PX = 96;
 const LEFT_RAIL_WIDTH_PX = 216;
 const MINI_PLAYER_RAIL_GAP_PX = 24;
 const HEADER_GROUP_GAP_PX = 8;
+const MOBILE_SHEET_ANCHOR_GAP_PX = 6;
+
+/** Zero-rerender 2px progress bar driven directly by the shared `currentTime` MotionValue. */
+const MiniPlayerProgressBar: React.FC<{ fallbackDurationSec: number }> = React.memo(function MiniPlayerProgressBar({
+    fallbackDurationSec,
+}) {
+    const storeDuration = usePlaybackStore(selectDisplayDuration);
+    const effectiveDuration = storeDuration > 0 ? storeDuration : fallbackDurationSec;
+    const fillRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        const apply = (timeSec: number) => {
+            const node = fillRef.current;
+            if (!node) return;
+            const ratio = effectiveDuration > 0 && Number.isFinite(timeSec)
+                ? Math.max(0, Math.min(1, timeSec / effectiveDuration))
+                : 0;
+            node.style.transform = `scaleX(${ratio})`;
+        };
+        apply(playbackCurrentTime.get());
+        return playbackCurrentTime.on('change', apply);
+    }, [effectiveDuration]);
+
+    return (
+        <div
+            data-testid="android-mini-progress"
+            className="android-mini-progress"
+            aria-hidden="true"
+        >
+            <div ref={fillRef} className="android-mini-progress-fill" />
+        </div>
+    );
+});
 
 interface SubmenuSourceAvatarProps {
     providerId: OnlineProviderId;
@@ -213,6 +251,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const setUseClassicGrid = useAndroidUiStore(state => state.setUseClassicGrid);
 
     const [webLoginBusyProvider, setWebLoginBusyProvider] = useState<OnlineProviderId | null>(null);
+    const [browserRecoveryState, setBrowserRecoveryState] = useState<AndroidBrowserRecoveryState | null>(null);
 
     // Report player occlusion while Home covers the viewport so hidden visualizers release GPU resources.
     useEffect(() => {
@@ -298,9 +337,18 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         return () => window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
     }, [refreshStreamingFeeds, t]);
 
-    const handleTriggerWebLogin = useCallback(async (targetProviderId: OnlineProviderId, initialUrl?: string) => {
-        if (webLoginBusyProvider) return;
+    const handleTriggerWebLogin = useCallback(async (
+        targetProviderId: OnlineProviderId,
+        options?: string | AndroidWebLoginTriggerOptions,
+    ) => {
+        if (webLoginBusyProvider) return undefined;
+        const resolvedOptions: AndroidWebLoginTriggerOptions = typeof options === 'string'
+            ? { initialUrl: options }
+            : (options ?? {});
+        const initialUrl = resolvedOptions.initialUrl;
+        const preferEmbeddedWebView = Boolean(resolvedOptions.preferEmbeddedWebView);
         setWebLoginBusyProvider(targetProviderId);
+        setBrowserRecoveryState(null);
         try {
             if (!isCapacitorNativeAndroid()) {
                 setStatusMessage({
@@ -308,10 +356,13 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     text: t('android.streaming.webLoginNativeHint', { provider: omni.getProviderLabel(targetProviderId) }),
                 });
                 setCookieDialogOpen(true, targetProviderId);
-                return;
+                return undefined;
             }
-            if (initialUrl) {
-                const result = await createAndroidSourceProxyClient(targetProviderId).openWebLogin(initialUrl);
+            if (initialUrl || preferEmbeddedWebView || targetProviderId === 'soundcloud') {
+                const result = await createAndroidSourceProxyClient(targetProviderId).openWebLogin(
+                    initialUrl,
+                    preferEmbeddedWebView ? { preferEmbeddedWebView: true } : undefined,
+                );
                 if (result.status === 'authenticated' && result.hasCookie) {
                     await omni.readAccount(targetProviderId, 'sign-in');
                     streamingFeeds.refresh();
@@ -319,8 +370,28 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         type: 'success',
                         text: t('android.streaming.webLoginSucceeded', { provider: omni.getProviderLabel(targetProviderId) }),
                     });
+                } else if (result.status === 'failed' && result.errorCode === 'not_configured') {
+                    setBrowserRecoveryState({
+                        errorCode: 'not_configured',
+                        url: null,
+                    });
+                    setCookieDialogOpen(true, targetProviderId);
+                    setStatusMessage({
+                        type: 'error',
+                        text: t('android.cookieDialog.oauthNotConfiguredTitle'),
+                    });
+                } else if (result.status === 'failed' && (result.errorCode === 'no_browser_available' || result.url)) {
+                    setBrowserRecoveryState({
+                        errorCode: result.errorCode || 'no_browser_available',
+                        url: result.url ?? null,
+                    });
+                    setCookieDialogOpen(true, targetProviderId);
+                    setStatusMessage({
+                        type: 'error',
+                        text: t('android.cookieDialog.noBrowserTitle'),
+                    });
                 }
-                return;
+                return result;
             }
             const { key } = await omni.startLogin(targetProviderId);
             await omni.openLoginPage(targetProviderId, key);
@@ -333,12 +404,14 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     text: t('android.streaming.webLoginSucceeded', { provider: omni.getProviderLabel(targetProviderId) }),
                 });
             }
+            return undefined;
         } catch (error) {
             console.warn('[AndroidHome] WebView source login failed', { targetProviderId }, error);
             setStatusMessage({
                 type: 'error',
                 text: t('android.streaming.webLoginFailed', { provider: omni.getProviderLabel(targetProviderId) }),
             });
+            return undefined;
         } finally {
             setWebLoginBusyProvider(null);
         }
@@ -475,8 +548,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             className={`android-subtab${active ? ' is-active' : ''}`}
                         >
                             {tab.icon}
-                            <span className={compact ? 'android-tab-full' : 'truncate'}>{tab.label}</span>
-                            {compact && <span className="android-tab-short">{t(`android.streaming.shortTabs.${tab.id}`)}</span>}
+                            <span className="android-tab-full truncate">{tab.label}</span>
+                            <span className="android-tab-short">{t(`android.streaming.shortTabs.${tab.id}`)}</span>
                         </button>
                     );
                 })}
@@ -494,7 +567,39 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const headerTitleGroupRef = useRef<HTMLDivElement | null>(null);
     const headerSubTabsRef = useRef<HTMLDivElement | null>(null);
     const headerActionsRef = useRef<HTMLDivElement | null>(null);
+    const mobileSubTabsStripRef = useRef<HTMLDivElement | null>(null);
     const [isSubTabsStacked, setIsSubTabsStacked] = useState(false);
+    const [mobileSheetTopPx, setMobileSheetTopPx] = useState<number | null>(null);
+
+    useLayoutEffect(() => {
+        if (useLeftRail || activeSection !== 'streaming' || !isMobileStreamingMenuOpen) {
+            setMobileSheetTopPx(null);
+            return undefined;
+        }
+        const updateAnchor = () => {
+            const anchorEl = mobileSubTabsStripRef.current ?? headerRef.current;
+            const mainEl = headerRef.current?.closest('main');
+            if (!anchorEl || !mainEl) return;
+            const anchorRect = anchorEl.getBoundingClientRect();
+            const mainRect = mainEl.getBoundingClientRect();
+            const bottomOffset = anchorRect.bottom - mainRect.top;
+            if (bottomOffset <= 0) return;
+            const next = Math.ceil(bottomOffset + MOBILE_SHEET_ANCHOR_GAP_PX);
+            setMobileSheetTopPx(prev => (prev === next ? prev : next));
+        };
+        updateAnchor();
+        let observer: ResizeObserver | null = null;
+        if (typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(updateAnchor);
+            if (headerRef.current) observer.observe(headerRef.current);
+            if (mobileSubTabsStripRef.current) observer.observe(mobileSubTabsStripRef.current);
+        }
+        window.addEventListener('resize', updateAnchor);
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener('resize', updateAnchor);
+        };
+    }, [activeSection, isMobileStreamingMenuOpen, selectedSourceIds.length, useLeftRail, viewport.height, viewport.width]);
 
     useLayoutEffect(() => {
         const header = headerRef.current;
@@ -597,22 +702,31 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 />
                             )}
                             <span className="android-source-name">{label}</span>
-                            <span
-                                data-testid={`android-submenu-status-${provider.providerId}`}
-                                data-signed-in={signedIn ? 'true' : 'false'}
-                                aria-hidden="true"
-                                className={`android-source-status ${signedIn ? 'is-signed-in' : 'is-signed-out'}`}
-                                title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
-                            />
-                            {variant === 'rail' ? (
-                                <span className="sr-only">
-                                    {signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
+                            {variant === 'mobile' ? (
+                                <span className="android-source-meta android-body-text">
+                                    <span
+                                        data-testid={`android-submenu-status-${provider.providerId}`}
+                                        data-signed-in={signedIn ? 'true' : 'false'}
+                                        aria-hidden="true"
+                                        className={`android-source-status ${signedIn ? 'is-signed-in' : 'is-signed-out'}`}
+                                        title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
+                                    />
+                                    {signedIn && <span className="sr-only">{t('android.sources.statusSignedIn')}</span>}
+                                    <span className="min-w-0 truncate text-xs">
+                                        {signedIn ? provider.user!.nickname : t('android.sources.statusSignedOut')}
+                                    </span>
                                 </span>
                             ) : (
                                 <>
-                                    {signedIn && <span className="sr-only">{t('android.sources.statusSignedIn')}</span>}
-                                    <span className="android-body-text ml-auto min-w-0 truncate text-xs">
-                                        {signedIn ? provider.user!.nickname : t('android.sources.statusSignedOut')}
+                                    <span
+                                        data-testid={`android-submenu-status-${provider.providerId}`}
+                                        data-signed-in={signedIn ? 'true' : 'false'}
+                                        aria-hidden="true"
+                                        className={`android-source-status ${signedIn ? 'is-signed-in' : 'is-signed-out'}`}
+                                        title={signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
+                                    />
+                                    <span className="sr-only">
+                                        {signedIn ? t('android.sources.statusSignedIn') : t('android.sources.statusSignedOut')}
                                     </span>
                                 </>
                             )}
@@ -661,7 +775,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     right: `calc(var(--folia-safe-right) + ${splitRightOffset}px)`,
                     bottom: useLeftRail
                         ? 'calc(var(--folia-safe-bottom) + 16px)'
-                        : 'calc(var(--folia-safe-bottom) + 54px)',
+                        : 'calc(var(--folia-safe-bottom) + 62px)',
                 }}
             >
                 <button
@@ -705,6 +819,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         {isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
                     </button>
                 )}
+                <MiniPlayerProgressBar
+                    fallbackDurationSec={currentTrack.durationMs && currentTrack.durationMs > 0 ? currentTrack.durationMs / 1000 : 0}
+                />
             </div>
         );
     };
@@ -723,7 +840,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     className="android-rail android-rail-scroll relative z-50 flex shrink-0 flex-col items-stretch justify-between overflow-y-auto"
                     style={{
                         width: `calc(${LEFT_RAIL_WIDTH_PX}px + var(--folia-safe-left))`,
-                        paddingTop: 'calc(var(--folia-safe-top) + 18px)',
+                        paddingTop: 'calc(var(--folia-safe-top) + var(--android-rail-pad-top, 18px))',
                         paddingLeft: 'var(--folia-safe-left)',
                     }}
                 >
@@ -972,6 +1089,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     {/* Compact secondary view switcher for phone portrait only */}
                     {!useLeftRail && activeSection === 'streaming' && selectedSourceIds.length > 0 && (
                         <div
+                            ref={mobileSubTabsStripRef}
                             data-testid="android-mobile-subtabs-strip"
                             className="android-mobile-subtabs-strip shrink-0"
                         >
@@ -989,7 +1107,13 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             />
                             <div
                                 data-testid="android-mobile-streaming-panel"
-                                style={{ top: 'calc(var(--folia-safe-top) + 60px)' }}
+                                style={{
+                                    top: mobileSheetTopPx !== null
+                                        ? `${mobileSheetTopPx}px`
+                                        : (selectedSourceIds.length > 0
+                                            ? 'calc(var(--folia-safe-top) + 96px)'
+                                            : 'calc(var(--folia-safe-top) + 56px)'),
+                                }}
                                 className="android-sheet absolute left-3 right-3 z-50 px-4 pb-2 pt-1"
                             >
                                 <div className="flex items-center justify-between">
@@ -1159,9 +1283,14 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                 providerId={cookieTargetProviderId}
                 account={account}
                 isDaylight={isDaylight}
-                onClose={() => setCookieDialogOpen(false)}
+                onClose={() => {
+                    setBrowserRecoveryState(null);
+                    setCookieDialogOpen(false);
+                }}
                 onTriggerWebLogin={handleTriggerWebLogin}
                 isWebLoginBusy={webLoginBusyProvider === cookieTargetProviderId}
+                initialBrowserRecovery={browserRecoveryState}
+                onClearBrowserRecovery={() => setBrowserRecoveryState(null)}
             />
         </div>
     );

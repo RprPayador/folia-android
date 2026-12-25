@@ -23,6 +23,9 @@ export type BravaisSeamRowWidths = {
     short: number;
 };
 
+/** 导航段保持可读所需的最小宽度（px）：低于此值时折行而非挤压成窄缝。 */
+const MIN_READABLE_NAV_WIDTH = 80;
+
 /** 由测量值定级（纯函数）：第一个放得下的级别；都放不下时取最窄的一级并在导航段里滚。 */
 export const resolveSeamRowFit = ({
     available,
@@ -49,7 +52,9 @@ export const resolveSeamRowFit = ({
     for (let cells = max; cells >= 0; cells -= 1) {
         if (fits(nav.noShortcuts, account.compact, cells)) return { level: 'untitled', shortcuts: false, accountCompact: true, pageRows: cells, overflowing: false };
     }
-    return { level: 'short', shortcuts: false, accountCompact: true, pageRows: 0, overflowing: !fits(nav.short, account.compact, 0) };
+    const navBudget = available - account.compact;
+    const overflowing = !fits(nav.short, account.compact, 0) || (nav.short > 0 && navBudget < MIN_READABLE_NAV_WIDTH);
+    return { level: 'short', shortcuts: false, accountCompact: true, pageRows: 0, overflowing };
 };
 
 const FITS: BravaisSeamRowFit = { level: 'titled', shortcuts: true, accountCompact: false, pageRows: Number.POSITIVE_INFINITY, overflowing: false };

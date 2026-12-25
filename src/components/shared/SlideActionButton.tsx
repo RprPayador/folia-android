@@ -50,20 +50,24 @@ export const SlideActionButton: React.FC<SlideActionButtonProps> = ({
     docked = false,
 }) => {
     const [showGuideLine, setShowGuideLine] = useState(false);
+    const [isFocusedWithin, setIsFocusedWithin] = useState(false);
     const [isDragging, setIsDragging] = useState(false);
     const gestureRef = useRef<{ startX: number; startY: number; triggered: boolean } | null>(null);
     const suppressClickRef = useRef(false);
     const buttonRef = useRef<HTMLButtonElement>(null);
     const trackEndIconRef = useRef<HTMLDivElement>(null);
     const trackFillRef = useRef<HTMLDivElement>(null);
-    const supportsHover = typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    const supportsHover = typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    const showSecondary = !docked && (showGuideLine || isDragging || isFocusedWithin || !supportsHover);
     const motionClass = docked
         ? 'translate-x-0 opacity-100 scale-[0.8333] origin-right'
-        : showGuideLine || isDragging
+        : showGuideLine || isDragging || isFocusedWithin
             ? 'translate-x-0 opacity-100'
             : supportsHover
-                ? 'translate-x-1/2 opacity-60 group-hover:translate-x-0 group-hover:opacity-100 md:translate-x-0 md:opacity-100 md:hover:scale-105'
-                : 'translate-x-1/2 opacity-60';
+                ? 'translate-x-0 opacity-100 md:translate-x-1/2 md:opacity-60 md:hover:translate-x-0 md:hover:opacity-100 md:focus-within:translate-x-0 md:focus-within:opacity-100 md:hover:scale-105'
+                : 'translate-x-0 opacity-100';
 
     const setDestinationFeedback = (progress: number) => {
         const icon = trackEndIconRef.current;
@@ -163,22 +167,50 @@ export const SlideActionButton: React.FC<SlideActionButtonProps> = ({
     };
 
     return (
-        <div className={`relative w-12 h-12 transition-all duration-300 transform ${motionClass}`}>
-            <div
-                style={{ width: '96px', transition: 'opacity 200ms ease-out' }}
-                className={`absolute right-0 top-0 h-12 rounded-full border pointer-events-none z-0 ${showGuideLine || isDragging ? 'opacity-100' : 'opacity-0'} ${isDaylight ? 'border-black/10 bg-black/5' : 'border-white/10 bg-white/5'}`}
-            >
-                <motion.div
-                    className="absolute left-3.5 top-[17px] w-3.5 h-3.5 pointer-events-none flex items-center justify-center"
-                    animate={showGuideLine ? { x: [0, -4, 0], opacity: [0.45, 0.85, 0.45] } : { x: 0, opacity: 0.45 }}
-                    transition={showGuideLine ? { duration: 1.5, repeat: Infinity, ease: 'easeInOut' } : undefined}
+        <div
+            className={`group/slide relative w-12 h-12 transition-all duration-300 transform ${motionClass}`}
+            onMouseEnter={() => { if (supportsHover && !docked) setShowGuideLine(true); }}
+            onMouseLeave={() => { if (supportsHover) setShowGuideLine(false); }}
+            onFocus={() => { if (!docked) setIsFocusedWithin(true); }}
+            onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) {
+                    setIsFocusedWithin(false);
+                }
+            }}
+        >
+            {!docked && (
+                <div
+                    style={{ width: '96px', transition: 'opacity 200ms ease-out' }}
+                    className={`absolute right-0 top-0 h-12 rounded-full border z-0 ${showSecondary ? 'opacity-100' : 'opacity-0 group-hover/slide:opacity-100 group-focus-within/slide:opacity-100'} ${isDragging ? 'pointer-events-none' : showSecondary ? 'pointer-events-auto' : 'pointer-events-none group-hover/slide:pointer-events-auto group-focus-within/slide:pointer-events-auto'} ${isDaylight ? 'border-black/10 bg-black/5' : 'border-white/10 bg-white/5'}`}
                 >
-                    <div ref={trackEndIconRef} style={{ color: isDaylight ? '#000000' : '#ffffff' }} className="w-full h-full flex items-center justify-center" title={slideTitle}>
-                        <SlideIcon size={14} />
-                    </div>
-                </motion.div>
-                <div ref={trackFillRef} style={{ width: '48px' }} className={`absolute right-0 top-0 bottom-0 rounded-full pointer-events-none ${isDaylight ? 'bg-black/10' : 'bg-white/10'}`} />
-            </div>
+                    <button
+                        type="button"
+                        disabled={disabled}
+                        data-slide-action-secondary=""
+                        aria-label={slideTitle}
+                        title={slideTitle}
+                        onPointerDown={(event) => {
+                            event.stopPropagation();
+                        }}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            if (!disabled) onSlide();
+                        }}
+                        className={`absolute left-0 top-0 z-10 flex h-12 w-12 items-center justify-center rounded-full border-none bg-transparent transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-accent,currentColor)] disabled:opacity-40 disabled:cursor-default ${isDragging ? 'pointer-events-none' : showSecondary ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none group-hover/slide:pointer-events-auto group-hover/slide:cursor-pointer group-focus-within/slide:pointer-events-auto group-focus-within/slide:cursor-pointer'}`}
+                    >
+                        <motion.div
+                            className="w-3.5 h-3.5 pointer-events-none flex items-center justify-center"
+                            animate={showGuideLine ? { x: [0, -4, 0], opacity: [0.45, 0.85, 0.45] } : { x: 0, opacity: showSecondary ? 0.75 : 0.45 }}
+                            transition={showGuideLine ? { duration: 1.5, repeat: Infinity, ease: 'easeInOut' } : undefined}
+                        >
+                            <div ref={trackEndIconRef} style={{ color: isDaylight ? '#000000' : '#ffffff' }} className="w-full h-full flex items-center justify-center">
+                                <SlideIcon size={14} aria-hidden="true" />
+                            </div>
+                        </motion.div>
+                    </button>
+                    <div ref={trackFillRef} style={{ width: '48px' }} className={`absolute right-0 top-0 bottom-0 rounded-full pointer-events-none ${isDaylight ? 'bg-black/10' : 'bg-white/10'}`} />
+                </div>
+            )}
             <button
                 ref={buttonRef}
                 type="button"
@@ -209,8 +241,6 @@ export const SlideActionButton: React.FC<SlideActionButtonProps> = ({
                 }}
                 onPointerUp={clearGesture}
                 onPointerCancel={clearGesture}
-                onMouseEnter={() => { if (supportsHover && !docked) setShowGuideLine(true); }}
-                onMouseLeave={() => { if (supportsHover) setShowGuideLine(false); }}
                 onClick={(event) => {
                     if (suppressClickRef.current) {
                         suppressClickRef.current = false;
@@ -221,13 +251,13 @@ export const SlideActionButton: React.FC<SlideActionButtonProps> = ({
                     onActivate();
                 }}
                 style={{ touchAction: docked ? undefined : 'none' }}
-                className={`w-12 h-12 rounded-full flex items-center justify-center transition-all duration-300 transform border-none absolute right-0 top-0 z-10 disabled:opacity-40 disabled:cursor-default ${docked
+                className={`w-12 h-12 rounded-full flex items-center justify-center transition-all duration-300 transform border-none absolute right-0 top-0 z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-accent,currentColor)] disabled:opacity-40 disabled:cursor-default ${docked
                     ? `bg-transparent ${isDaylight ? 'text-zinc-900 hover:bg-black/5' : 'text-white hover:bg-white/10'}`
                     : `shadow-lg backdrop-blur-md ${isDaylight ? 'bg-white/70 text-zinc-900' : 'bg-black/40 text-white'}`}`}
                 title={title}
                 aria-label={title}
             >
-                <Icon size={20} />
+                <Icon size={20} aria-hidden="true" />
             </button>
         </div>
     );

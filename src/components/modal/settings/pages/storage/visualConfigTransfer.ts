@@ -42,7 +42,7 @@ export type ConfigThemeControls = {
     onApplyCustomTheme: () => void;
     onToggleSongThemeAutoSwitch: (enabled: boolean) => void;
     onToggleSongThemeAutoGenerate: (enabled: boolean) => void;
-    onChangeThemeGenerationSource: (source: ThemeGenerationSource) => void;
+    onChangeThemeGenerationSource: (source: ThemeGenerationSource, options?: { silent?: boolean }) => void;
 };
 
 /** Which theme a copied config carries. */

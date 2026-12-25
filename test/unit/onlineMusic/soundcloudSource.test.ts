@@ -178,6 +178,247 @@ describe('SoundCloud client_id extraction, caching, and 401 refresh', () => {
         const albumCallsAfter = request.mock.calls.filter(([arg]) => arg.url.includes('/search/albums')).length;
         expect(albumCallsAfter - albumCallsBefore).toBe(2);
     });
+
+    it('probes JS bundles with bounded concurrency (<=3), explicit timeoutMs, and stops scheduling after first hit', async () => {
+        vi.useFakeTimers();
+        try {
+            // HTML order is reversed by extractSoundCloudBundleUrls, so bundle-1 is probed first and bundle-10 last.
+            const html = Array.from({ length: 10 }, (_, idx) => (
+                `<script src="https://a-v2.sndcdn.com/assets/bundle-${10 - idx}.js"></script>`
+            )).join('\n');
+
+            let activeBundles = 0;
+            let maxConcurrentBundles = 0;
+            const requestedBundles: string[] = [];
+            const observedTimeouts: Array<{ url: string; timeoutMs: number | undefined }> = [];
+
+            const request = vi.fn(async (input: SoundCloudProxyRequest): Promise<SoundCloudProxyResponse> => {
+                if (input.url === 'https://soundcloud.com/') {
+                    observedTimeouts.push({ url: input.url, timeoutMs: input.timeoutMs });
+                    return okText(html);
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/bundle-')) {
+                    observedTimeouts.push({ url: input.url, timeoutMs: input.timeoutMs });
+                    requestedBundles.push(input.url);
+                    activeBundles += 1;
+                    maxConcurrentBundles = Math.max(maxConcurrentBundles, activeBundles);
+                    await new Promise<void>(resolve => {
+                        setTimeout(resolve, 100);
+                    });
+                    activeBundles -= 1;
+                    if (input.url.endsWith('/bundle-7.js')) {
+                        return okText('const cfg={client_id:"ConcurrentProbeClientId777777777"};', 'application/javascript');
+                    }
+                    return okText('console.log("no token here");', 'application/javascript');
+                }
+                if (input.url.includes('/search/tracks')) {
+                    return okJson({ collection: [makeTrack()], total_results: 1, next_href: null });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            });
+
+            const transport: SoundCloudTransport = {
+                request,
+                getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+                saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+                clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+                openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+            };
+
+            const source = createSource(createMockEnv(transport));
+            const startedAt = Date.now();
+            const searchPromise = source.capabilities['search@1']!.searchSongs('midnight', 10, 0);
+
+            // 7th bundle resolves in wave 3 (300ms) instead of 700ms serial.
+            await vi.advanceTimersByTimeAsync(350);
+            const res = await searchPromise;
+            const elapsedMs = Date.now() - startedAt;
+
+            expect(res.items).toHaveLength(1);
+            expect(peekCachedSoundCloudClientId()).toBe('ConcurrentProbeClientId777777777');
+            expect(maxConcurrentBundles).toBeGreaterThan(1);
+            expect(maxConcurrentBundles).toBeLessThanOrEqual(3);
+            expect(elapsedMs).toBeLessThan(500);
+            // Early stop: trailing unstarted bundle-10 is never requested after bundle-7 hits.
+            expect(requestedBundles).not.toContain('https://a-v2.sndcdn.com/assets/bundle-10.js');
+            // Homepage and every probed bundle explicitly specify bounded timeoutMs (< 30000ms default).
+            expect(observedTimeouts.length).toBeGreaterThanOrEqual(8);
+            for (const entry of observedTimeouts) {
+                expect(entry.timeoutMs).toBeTypeOf('number');
+                expect(entry.timeoutMs!).toBeGreaterThan(0);
+                expect(entry.timeoutMs!).toBeLessThan(30_000);
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('tolerates hung/failed bundles without blocking discovery and times out if all bundles hang', async () => {
+        vi.useFakeTimers();
+        try {
+            const html = [
+                '<script src="https://a-v2.sndcdn.com/assets/bundle-6.js"></script>',
+                '<script src="https://a-v2.sndcdn.com/assets/bundle-5.js"></script>',
+                '<script src="https://a-v2.sndcdn.com/assets/bundle-4.js"></script>',
+                '<script src="https://a-v2.sndcdn.com/assets/bundle-3.js"></script>',
+                '<script src="https://a-v2.sndcdn.com/assets/bundle-2.js"></script>',
+                '<script src="https://a-v2.sndcdn.com/assets/bundle-1.js"></script>',
+            ].join('\n');
+
+            const requestedBundles: string[] = [];
+            const request = vi.fn(async (input: SoundCloudProxyRequest): Promise<SoundCloudProxyResponse> => {
+                if (input.url === 'https://soundcloud.com/') {
+                    return okText(html);
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/bundle-')) {
+                    requestedBundles.push(input.url);
+                    if (input.url.endsWith('/bundle-1.js')) {
+                        // Simulate a hung CDN script that never resolves on its own.
+                        return await new Promise<SoundCloudProxyResponse>(() => undefined);
+                    }
+                    if (input.url.endsWith('/bundle-2.js')) {
+                        return { ok: false, status: 500, statusText: 'Internal Server Error', bodyText: '' };
+                    }
+                    if (input.url.endsWith('/bundle-3.js')) {
+                        throw new Error('ECONNRESET');
+                    }
+                    if (input.url.endsWith('/bundle-4.js')) {
+                        await new Promise<void>(resolve => {
+                            setTimeout(resolve, 40);
+                        });
+                        return okText('window.__sc={client_id:"RecoveredAfterTimeoutId44444444"};', 'application/javascript');
+                    }
+                    await new Promise<void>(resolve => {
+                        setTimeout(resolve, 60);
+                    });
+                    return okText('console.log("unused");', 'application/javascript');
+                }
+                if (input.url.includes('/search/tracks')) {
+                    return okJson({ collection: [makeTrack()], total_results: 1, next_href: null });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            });
+
+            const transport: SoundCloudTransport = {
+                request,
+                getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+                saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+                clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+                openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+            };
+
+            const source = createSource(createMockEnv(transport));
+            const searchPromise = source.capabilities['search@1']!.searchSongs('midnight', 10, 0);
+
+            // Resolves promptly once bundle-4 succeeds, without waiting for hung bundle-1's 8000ms timeout.
+            await vi.advanceTimersByTimeAsync(100);
+            const res = await searchPromise;
+            expect(res.items).toHaveLength(1);
+            expect(peekCachedSoundCloudClientId()).toBe('RecoveredAfterTimeoutId44444444');
+            expect(requestedBundles).not.toContain('https://a-v2.sndcdn.com/assets/bundle-6.js');
+
+            // Advance past hung bundle-1 timeout so timers drain cleanly.
+            await vi.advanceTimersByTimeAsync(8_500);
+
+            // When all bundles hang, discovery fails after bounded timeout instead of hanging indefinitely.
+            resetSoundCloudClientIdCache();
+            const hungTransport: SoundCloudTransport = {
+                request: vi.fn(async (input: SoundCloudProxyRequest): Promise<SoundCloudProxyResponse> => {
+                    if (input.url === 'https://soundcloud.com/') {
+                        return okText('<script src="https://a-v2.sndcdn.com/assets/hung-1.js"></script>');
+                    }
+                    return await new Promise<SoundCloudProxyResponse>(() => undefined);
+                }),
+                getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+                saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+                clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+                openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+            };
+
+            const hungSource = createSource(createMockEnv(hungTransport));
+            const failedSearch = hungSource.capabilities['search@1']!.searchSongs('midnight', 10, 0);
+            const rejectionAssertion = expect(failedSearch).rejects.toThrow();
+            await vi.advanceTimersByTimeAsync(8_500);
+            await rejectionAssertion;
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('coalesces concurrent 401/403 refresh requests into a single homepage and bundle scan', async () => {
+        let bundleVersion = 1;
+        let homepageFetches = 0;
+        let bundleFetches = 0;
+        let rejectStale = false;
+        let markRefreshStarted!: () => void;
+        const refreshStarted = new Promise<void>(resolve => {
+            markRefreshStarted = resolve;
+        });
+        let releaseRefreshHomepage!: () => void;
+        const refreshHomepageGate = new Promise<void>(resolve => {
+            releaseRefreshHomepage = resolve;
+        });
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input: SoundCloudProxyRequest): Promise<SoundCloudProxyResponse> => {
+                if (input.url === 'https://soundcloud.com/') {
+                    homepageFetches += 1;
+                    if (bundleVersion === 2) {
+                        markRefreshStarted();
+                        await refreshHomepageGate;
+                    }
+                    return okText(`<script src="https://a-v2.sndcdn.com/assets/app-v${bundleVersion}.js"></script>`);
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/app-v1.js')) {
+                    bundleFetches += 1;
+                    return okText('const cfg={client_id:"StaleConcurrentClientId11111111"};', 'application/javascript');
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/app-v2.js')) {
+                    bundleFetches += 1;
+                    return okText('const cfg={client_id:"FreshConcurrentClientId22222222"};', 'application/javascript');
+                }
+                if (input.url.includes('/search/tracks') || input.url.includes('/search/albums')) {
+                    const cid = new URL(input.url).searchParams.get('client_id');
+                    if (rejectStale && cid === 'StaleConcurrentClientId11111111') {
+                        bundleVersion = 2;
+                        return { ok: false, status: 403, statusText: 'Forbidden', bodyText: '' };
+                    }
+                    if (input.url.includes('/search/tracks')) {
+                        return okJson({ collection: [makeTrack()], total_results: 1, next_href: null });
+                    }
+                    return okJson({ collection: [], total_results: 0, next_href: null });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        // Warm cache with v1 token.
+        await source.capabilities['search@1']!.searchSongs('warm', 5, 0);
+        expect(homepageFetches).toBe(1);
+        expect(bundleFetches).toBe(1);
+
+        // Rotate token on server and trigger two concurrent API calls that both fail with 403.
+        rejectStale = true;
+        const concurrentPromise = Promise.all([
+            source.capabilities['search@1']!.searchSongs('midnight', 10, 0),
+            source.capabilities['search@1']!.searchAlbums!('midnight', 10, 0),
+        ]);
+        await refreshStarted;
+        releaseRefreshHomepage();
+
+        const [songsRes, albumsRes] = await concurrentPromise;
+        expect(songsRes.items).toHaveLength(1);
+        expect(albumsRes.items).toEqual([]);
+        // Only ONE additional homepage fetch + ONE additional bundle scan across both concurrent 403s.
+        expect(homepageFetches).toBe(2);
+        expect(bundleFetches).toBe(2);
+        expect(peekCachedSoundCloudClientId()).toBe('FreshConcurrentClientId22222222');
+    });
 });
 
 describe('SoundCloud transcoding selection & Go+ preview detection', () => {

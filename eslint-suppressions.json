@@ -9579,7 +9579,7 @@
       "count": 2
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
-      "count": 2
+      "count": 1
     }
   },
   "src/services/localCoverAssetUrl.ts": {

@@ -76,7 +76,11 @@ function getAmllApiUserAgent(): string | null {
     return `Folia/${__APP_VERSION__}-${commit} (${repo})`;
 }
 
-async function requestAmllApi(url: string): Promise<{ status: number; bodyText: string }> {
+async function requestAmllApi(url: string, signal?: AbortSignal): Promise<{ status: number; bodyText: string }> {
+    if (signal?.aborted) {
+        throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+    }
+
     const electronBridge = typeof window === 'undefined' ? undefined : window.electron;
     if (electronBridge?.fetchLyricProxy) {
         const userAgent = getAmllApiUserAgent();
@@ -84,20 +88,25 @@ async function requestAmllApi(url: string): Promise<{ status: number; bodyText: 
             method: 'GET',
             ...(userAgent ? { headers: { 'User-Agent': userAgent } } : {}),
         });
+        if (signal?.aborted) {
+            throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+        }
         return { status: response.status, bodyText: response.bodyText };
     }
 
+    const timeoutSignal = AbortSignal.timeout(AMLL_API_TIMEOUT_MS);
+    const requestSignal = signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal;
     const response = await fetch(url, {
         credentials: 'omit',
-        signal: AbortSignal.timeout(AMLL_API_TIMEOUT_MS),
+        signal: requestSignal,
     });
     return { status: response.status, bodyText: await response.text() };
 }
 
 // 返回 { status, data } 里的 data。未收录（404）、限流（429）和其他非 200 都返回 null，不重试；
 // 网络错误、超时和响应体不是 JSON 时抛出，由调用方记日志。
-export async function getAmllApiData<T>(url: string): Promise<T | null> {
-    const { status, bodyText } = await requestAmllApi(url);
+export async function getAmllApiData<T>(url: string, signal?: AbortSignal): Promise<T | null> {
+    const { status, bodyText } = await requestAmllApi(url, signal);
     if (status === 429) {
         console.warn('[AMLLDB] Rate limited by api.amll.dev');
     }

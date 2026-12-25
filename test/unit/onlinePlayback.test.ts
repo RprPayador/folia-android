@@ -657,3 +657,115 @@ describe('lyrics a provider keeps as its own timing', () => {
         expect(autoMatchMock).toHaveBeenCalledWith('Song', '', 1000, expect.objectContaining({ keepOwnWordTiming: false }));
     });
 });
+
+describe('loadOnlineSongLyrics AbortSignal propagation', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        prefersOwnWordByWordMock.mockReturnValue(false);
+        lyricSettings.autoUseBestLyric = true;
+        lyricSettings.preferredAlternativeLyricSource = 'qq';
+        lyricSettings.keepProviderWordTiming = true;
+        songCacheMock.mockResolvedValue(null);
+        loadLyricsStateMock.mockResolvedValue(null);
+    });
+
+    it('forwards callbacks.signal to autoMatchBestLyric and drops stale results when aborted mid-flight', async () => {
+        const initialLyrics = {
+            lines: [{ startTime: 0, endTime: 1, fullText: 'initial line', words: [] }],
+            isWordByWord: false,
+        };
+        const staleMatchLyrics = {
+            lines: [{ startTime: 0, endTime: 1, fullText: 'stale matched line', words: [] }],
+            isWordByWord: true,
+        };
+        lyricsMock.mockResolvedValue({
+            lyrics: initialLyrics,
+            mainText: '[00:00.00]initial line',
+            wordByWordText: null,
+            translationText: null,
+            isPureMusic: false,
+            chorusRanges: [],
+        });
+
+        let capturedSignal: AbortSignal | undefined;
+        let finishAutoMatch: () => void = () => {};
+        autoMatchMock.mockImplementation((_name, _artist, _duration, options?: { signal?: AbortSignal }) => {
+            capturedSignal = options?.signal;
+            return new Promise(resolve => {
+                finishAutoMatch = () => resolve({
+                    lyrics: staleMatchLyrics,
+                    source: 'qq',
+                    id: 'qq-1',
+                    isPureMusic: false,
+                });
+            });
+        });
+
+        const controller = new AbortController();
+        const onLyrics = vi.fn();
+        const onStateChange = vi.fn();
+        const onAutoMatchError = vi.fn();
+        const onDone = vi.fn();
+
+        const pending = loadOnlineSongLyrics(song, null, null, {
+            isCurrent: () => true,
+            signal: controller.signal,
+            onLyrics,
+            onStateChange,
+            onAutoMatchError,
+            onDone,
+        });
+
+        await vi.waitFor(() => expect(autoMatchMock).toHaveBeenCalledOnce());
+        expect(capturedSignal).toBe(controller.signal);
+        expect(capturedSignal?.aborted).toBe(false);
+        expect(onLyrics).toHaveBeenCalledTimes(1);
+        expect(onLyrics).toHaveBeenCalledWith(initialLyrics);
+        expect(onDone).toHaveBeenCalledOnce();
+
+        controller.abort();
+        expect(capturedSignal?.aborted).toBe(true);
+
+        finishAutoMatch();
+        await pending;
+
+        expect(saveLyricsStateMock).not.toHaveBeenCalled();
+        expect(onLyrics).toHaveBeenCalledTimes(1);
+        expect(onStateChange).not.toHaveBeenCalledWith(expect.objectContaining({ hasOnlineOverride: true }));
+        expect(onAutoMatchError).not.toHaveBeenCalled();
+    });
+
+    it('suppresses auto-match error reporting when aborted', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            lyricsMock.mockResolvedValue({
+                lyrics: null,
+                mainText: null,
+                wordByWordText: null,
+                translationText: null,
+                isPureMusic: false,
+                chorusRanges: [],
+            });
+            const controller = new AbortController();
+            autoMatchMock.mockImplementation(async () => {
+                controller.abort();
+                throw new DOMException('Aborted', 'AbortError');
+            });
+
+            const onAutoMatchError = vi.fn();
+            await loadOnlineSongLyrics(song, null, null, {
+                isCurrent: () => true,
+                signal: controller.signal,
+                onLyrics: vi.fn(),
+                onAutoMatchError,
+                onDone: vi.fn(),
+            });
+
+            expect(onAutoMatchError).not.toHaveBeenCalled();
+            expect(warnSpy).not.toHaveBeenCalled();
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
+});
+

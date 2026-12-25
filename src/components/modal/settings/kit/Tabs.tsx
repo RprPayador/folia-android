@@ -99,7 +99,7 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
                 aria-label={label}
                 aria-orientation={contents ? undefined : 'horizontal'}
                 onKeyDown={contents ? handleContentsKeyDown : roving.tablistProps.onKeyDown}
-                className={`relative flex min-w-0 flex-1 gap-[18px] overflow-x-auto [scrollbar-width:none] md:gap-[22px] ${className}`}
+                className={`st-tabs-strip relative flex min-w-0 flex-1 gap-[18px] overflow-x-auto [scrollbar-width:none] md:gap-[22px] ${className}`}
             >
                 {tabs.map((tab) => {
                     const current = tab.id === activeId;
@@ -117,7 +117,7 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
                             aria-current={contents && current ? 'true' : undefined}
                             tabIndex={contents ? 0 : tabProps?.tabIndex}
                             onClick={() => onSelect(tab.id)}
-                            className={`st-focus-inside st-t-fast relative -mx-1 h-9 shrink-0 whitespace-nowrap rounded-md px-1 text-[13px] transition-colors hover:text-[color:var(--st-t1)] ${current ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t2)]'}`}
+                            className={`st-tab-btn st-focus-inside st-t-fast relative -mx-1 h-9 shrink-0 whitespace-nowrap rounded-md px-1 text-[13px] transition-colors hover:text-[color:var(--st-t1)] ${current ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t2)]'}`}
                         >
                             {tab.label}
                             {tab.dot && (
@@ -146,7 +146,7 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
                 })}
             </motion.div>
             {/* On the line of the tabs, whatever padding the strip has above them. */}
-            {action !== undefined && <div className="flex h-9 shrink-0 items-center self-end pl-3">{action}</div>}
+            {action !== undefined && <div className="st-tabs-action flex h-9 shrink-0 items-center self-end pl-3">{action}</div>}
         </div>
     );
 };

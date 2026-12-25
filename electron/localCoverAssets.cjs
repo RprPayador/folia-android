@@ -8,6 +8,7 @@ const { pathToFileURL } = require('url');
 
 const ASSET_ID_PATTERN = /^sha256:([0-9a-f]{64})$/;
 const THUMBNAIL_SIZES = new Set([512, 1024]);
+const REMOVE_MANY_CONCURRENCY = 8;
 const ALLOWED_MIME_TYPES = new Set([
   'image/avif',
   'image/bmp',
@@ -168,8 +169,8 @@ function createLocalCoverAssetStore({ getDirectory, createThumbnail }) {
     return { mimeType: normalizedMimeType, size: bytes.byteLength };
   };
 
-  const remove = async (assetId) => {
-    const paths = getAssetPaths(getDirectory(), assetId);
+  const removeInDirectory = async (directory, assetId) => {
+    const paths = getAssetPaths(directory, assetId);
     if (!paths) return false;
     await Promise.allSettled([
       fsp.rm(paths.dataPath, { force: true }),
@@ -177,6 +178,30 @@ function createLocalCoverAssetStore({ getDirectory, createThumbnail }) {
       ...Array.from(THUMBNAIL_SIZES, size => fsp.rm(`${paths.dataPath}.${size}.jpg`, { force: true })),
     ]);
     return true;
+  };
+
+  const remove = async (assetId) => removeInDirectory(getDirectory(), assetId);
+
+  // Removes a validated batch of cover assets with bounded concurrency to avoid exhausting file descriptors.
+  const removeMany = async (assetIds) => {
+    if (!Array.isArray(assetIds) || assetIds.length === 0) return 0;
+    const uniqueIds = Array.from(new Set(assetIds.filter(assetId => Boolean(parseAssetId(assetId)))));
+    if (uniqueIds.length === 0) return 0;
+    const directory = getDirectory();
+    let nextIndex = 0;
+    let removedCount = 0;
+    const worker = async () => {
+      while (true) {
+        const index = nextIndex++;
+        if (index >= uniqueIds.length) return;
+        if (await removeInDirectory(directory, uniqueIds[index])) {
+          removedCount += 1;
+        }
+      }
+    };
+    const workerCount = Math.min(REMOVE_MANY_CONCURRENCY, uniqueIds.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    return removedCount;
   };
 
   const clear = async () => {
@@ -217,7 +242,7 @@ function createLocalCoverAssetStore({ getDirectory, createThumbnail }) {
     });
   };
 
-  return { has, write, remove, clear, registerProtocolHandler };
+  return { has, write, remove, removeMany, clear, registerProtocolHandler };
 }
 
 module.exports = {

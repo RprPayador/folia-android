@@ -45,7 +45,7 @@ import {
     writeFoliaPlaylists,
     type FoliaWrite,
 } from './foliaPlaylistStorage';
-import { buildCanonicalLocalSongIdIndex, resolveCanonicalLocalSongId } from './localSongDuplicates';
+import { buildCanonicalLocalSongIdIndex, getDuplicateImportSongKey, resolveCanonicalLocalSongId } from './localSongDuplicates';
 
 // src/services/foliaPlaylist/foliaPlaylistService.ts
 // Folia 聚合歌单的读写。存在 FoliaPlaylistsDB 里，按条目存（foliaPlaylistDatabase.ts、foliaPlaylistStorage.ts）：
@@ -439,9 +439,12 @@ export const addLocalSongsToFoliaPlaylist = (playlistId: string, songs: readonly
 
 // 重复导入组里 canonical 的那条（歌单里留的是它）。
 const canonicalLocalSongOf = async (song: LocalSong): Promise<LocalSong> => {
-    const localSongs = await appDatabase.local_music.toArray();
-    const canonicalSongId = resolveCanonicalLocalSongId(song.id, localSongs);
-    return localSongs.find(candidate => candidate.id === canonicalSongId) ?? song;
+    const duplicateKey = getDuplicateImportSongKey(song);
+    if (!duplicateKey) return song;
+    const groupSongs = await appDatabase.local_music.where('duplicateImportKey').equals(duplicateKey).toArray();
+    if (groupSongs.length === 0) return song;
+    const canonicalSongId = resolveCanonicalLocalSongId(song.id, groupSongs);
+    return groupSongs.find(candidate => candidate.id === canonicalSongId) ?? song;
 };
 
 /** 本地歌的红心：进或出「我喜欢的音乐」。先换算成重复导入组里 canonical 的那条。 */
@@ -462,10 +465,25 @@ export const setLocalSongFavorite = async (song: LocalSong, shouldFavorite: bool
  */
 const prepareSongsForFoliaPlaylist = async (songs: readonly SongResult[]): Promise<{ prepared: SongResult[]; missing: number }> => {
     const localIdOf = (song: SongResult) => (song as SongResult & { localRef?: { songId?: string } }).localRef?.songId;
-    if (!songs.some(localIdOf)) return { prepared: [...songs], missing: 0 };
-    const localSongs = await appDatabase.local_music.toArray();
-    const byId = new Map(localSongs.map(song => [song.id, song]));
-    const canonicalIdBySongId = buildCanonicalLocalSongIdIndex(localSongs);
+    const uniqueLocalIds = [...new Set(songs.map(localIdOf).filter((id): id is string => Boolean(id)))];
+    if (uniqueLocalIds.length === 0) return { prepared: [...songs], missing: 0 };
+
+    const pickedRecords = (await appDatabase.local_music.bulkGet(uniqueLocalIds))
+        .filter((record): record is LocalSong => Boolean(record));
+    const duplicateKeys = [...new Set(
+        pickedRecords
+            .map(record => record.duplicateImportKey ?? getDuplicateImportSongKey(record))
+            .filter((key): key is string => Boolean(key)),
+    )];
+    const groupRecords = duplicateKeys.length > 0
+        ? await appDatabase.local_music.where('duplicateImportKey').anyOf(duplicateKeys).toArray()
+        : [];
+
+    const byId = new Map<string, LocalSong>();
+    for (const record of pickedRecords) byId.set(record.id, record);
+    for (const record of groupRecords) byId.set(record.id, record);
+
+    const canonicalIdBySongId = buildCanonicalLocalSongIdIndex(Array.from(byId.values()));
     const prepared: SongResult[] = [];
     let missing = 0;
     for (const song of songs) {

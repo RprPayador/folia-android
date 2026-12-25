@@ -76,11 +76,28 @@ let playsForgotten = 0;
 /** How often a song was asked for. The key cannot tell two asks for the same song apart; this can. */
 let asks = 0;
 
+const askedSongListeners = new Set<() => void>();
+
+const notifyAskedSongChange = (): void => {
+    for (const listener of askedSongListeners) {
+        listener();
+    }
+};
+
+/** Subscribe to changes in the asked-for song key or dropped plays in flight. */
+export const subscribeAskedSongChange = (listener: () => void): (() => void) => {
+    askedSongListeners.add(listener);
+    return () => {
+        askedSongListeners.delete(listener);
+    };
+};
+
 /** Every play that has started and has not shown its song yet gives up at its next check. */
 export const dropPlaysInFlight = (): void => {
     playsDropped += 1;
     // Every play started so far is answered no by the count above, whatever is abandoned later.
     playsStanding = [];
+    notifyAskedSongChange();
 };
 
 /** How often the plays of each online platform were dropped (its sign-out): see `dropPlaysOfProvider`. */
@@ -187,6 +204,7 @@ export const askForSong = (song: SongResult | null, { putBack = false }: { putBa
     askedBefore = replaced;
     askedSongKey = key;
     asks += 1;
+    notifyAskedSongChange();
 };
 
 /**
