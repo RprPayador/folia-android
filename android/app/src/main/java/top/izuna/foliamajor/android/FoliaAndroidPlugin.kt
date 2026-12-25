@@ -89,10 +89,17 @@ class FoliaAndroidPlugin : Plugin() {
             return normalized in CHROMIUM_WEBVIEW_CACHE_DIRS || normalized.startsWith("org.chromium.")
         }
 
+        internal fun isProtectedCacheDirectory(entry: File): Boolean {
+            if (!entry.isDirectory) return false
+            if (isChromiumWebViewCacheDirectory(entry)) return true
+            val normalized = entry.name.trim().lowercase(Locale.US)
+            return normalized == FoliaHttpClients.COVER_CACHE_DIR_NAME.lowercase(Locale.US)
+        }
+
         internal fun clearAppOwnedCacheDirectory(cacheDir: File?) {
             if (cacheDir == null || !cacheDir.exists()) return
             cacheDir.listFiles()?.forEach { child ->
-                if (!isChromiumWebViewCacheDirectory(child)) {
+                if (!isProtectedCacheDirectory(child)) {
                     child.deleteRecursively()
                 }
             }
@@ -859,7 +866,7 @@ class FoliaAndroidPlugin : Plugin() {
     fun clearNativeCache(call: PluginCall) {
         aiExecutor.execute {
             try {
-                FoliaHttpClients.evictCoverCache()
+                FoliaHttpClients.evictCoverCache(context)
                 val act = bridge?.activity
                 if (act != null && !act.isFinishing && !act.isDestroyed && bridge?.webView != null) {
                     val latch = CountDownLatch(1)

@@ -1,11 +1,17 @@
 package top.izuna.foliamajor.android
 
+import okhttp3.Request
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicInteger
 
 class NativeCacheCleanupTest {
 
@@ -51,6 +57,144 @@ class NativeCacheCleanupTest {
         assertFalse("Expected nested app file to be deleted", appSubFile.exists())
         assertFalse("Expected app temp file Cache.tmp to be deleted", appFileNamedCache.exists())
         assertTrue("Expected root cacheDir to remain", cacheDir.exists())
+    }
+
+    @Test
+    fun preservesSharedCoverHttpCacheDirectoryAndDeletesSameNamedRegularFile() {
+        val cacheDir = tempFolder.newFolder("app-cache-cover-protected")
+        val coverCacheDir = File(cacheDir, FoliaHttpClients.COVER_CACHE_DIR_NAME).apply { mkdirs() }
+        val journalFile = File(coverCacheDir, "journal").apply { writeText("libcore.io.DiskLruCache\n") }
+        val appTempFile = File(cacheDir, "temp.bin").apply { writeText("temp") }
+        val appSubDir = File(cacheDir, "misc_cache").apply { mkdirs() }
+        File(appSubDir, "item.dat").apply { writeText("data") }
+
+        assertTrue(FoliaAndroidPlugin.isProtectedCacheDirectory(coverCacheDir))
+        assertFalse(FoliaAndroidPlugin.isChromiumWebViewCacheDirectory(coverCacheDir))
+
+        FoliaAndroidPlugin.clearAppOwnedCacheDirectory(cacheDir)
+
+        assertTrue("Expected cover HTTP cache directory to be preserved", coverCacheDir.exists())
+        assertTrue("Expected cover HTTP cache journal to be preserved", journalFile.exists())
+        assertFalse("Expected app temp file to be deleted", appTempFile.exists())
+        assertFalse("Expected app subdirectory to be deleted", appSubDir.exists())
+
+        // A regular file named folia-cover-http-cache must not be exempted.
+        val fileCacheRoot = tempFolder.newFolder("app-cache-cover-file")
+        val sameNamedFile = File(fileCacheRoot, FoliaHttpClients.COVER_CACHE_DIR_NAME).apply {
+            writeText("not-a-directory")
+        }
+        assertFalse(FoliaAndroidPlugin.isProtectedCacheDirectory(sameNamedFile))
+
+        FoliaAndroidPlugin.clearAppOwnedCacheDirectory(fileCacheRoot)
+
+        assertFalse("Expected regular file with cover cache dir name to be deleted", sameNamedFile.exists())
+    }
+
+    @Test
+    fun activeOkHttpCoverCacheRemainsWritableAndHittableAfterNativeCacheCleanup() {
+        val cacheDir = tempFolder.newFolder("app-cache-okhttp-live")
+        val coverCacheDir = File(cacheDir, FoliaHttpClients.COVER_CACHE_DIR_NAME)
+        val coverClient = FoliaHttpClients.coverClientForDir(cacheDir)
+        val payload = "cover-image-bytes-v1".toByteArray()
+        val serverHits = AtomicInteger(0)
+        val serverSocket = ServerSocket(0)
+        val serverThread = Thread {
+            try {
+                while (!serverSocket.isClosed) {
+                    val socket = serverSocket.accept()
+                    socket.use { s ->
+                        serverHits.incrementAndGet()
+                        val reader = s.getInputStream().bufferedReader()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        val header = (
+                            "HTTP/1.1 200 OK\r\n" +
+                                "Content-Type: image/jpeg\r\n" +
+                                "Cache-Control: public, max-age=3600\r\n" +
+                                "Content-Length: ${payload.size}\r\n" +
+                                "Connection: close\r\n\r\n"
+                            ).toByteArray()
+                        val out = s.getOutputStream()
+                        out.write(header)
+                        out.write(payload)
+                        out.flush()
+                    }
+                }
+            } catch (_: Exception) {
+                // Server closed at end of test
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            val url = "http://127.0.0.1:${serverSocket.localPort}/cover.jpg"
+
+            // Populate disk cache.
+            coverClient.newCall(Request.Builder().url(url).get().build()).execute().use { res ->
+                assertEquals(200, res.code)
+                assertNotNull(res.networkResponse)
+                assertEquals(payload.size, res.body!!.bytes().size)
+            }
+            assertEquals(1, serverHits.get())
+
+            // Verify disk cache hit before cleanup.
+            coverClient.newCall(Request.Builder().url(url).get().build()).execute().use { res ->
+                assertEquals(200, res.code)
+                assertNotNull("Expected disk cache hit before cleanup", res.cacheResponse)
+                assertNull("Expected no network call on cache hit before cleanup", res.networkResponse)
+                assertEquals(payload.size, res.body!!.bytes().size)
+            }
+            assertEquals(1, serverHits.get())
+
+            // Simulate clearNativeCache: evict via OkHttp then clean app-owned cache entries.
+            val staleTemp = File(cacheDir, "stale.tmp").apply { writeText("stale") }
+            FoliaHttpClients.evictCoverCacheForDir(cacheDir)
+            FoliaAndroidPlugin.clearAppOwnedCacheDirectory(cacheDir)
+
+            assertFalse("Expected unrelated temp file to be deleted", staleTemp.exists())
+            assertTrue("Expected live cover cache directory to remain", coverCacheDir.exists())
+            assertTrue("Expected OkHttp DiskLruCache journal to remain", File(coverCacheDir, "journal").exists())
+
+            // Old entry must have been evicted, so next fetch goes to network and re-populates cache.
+            coverClient.newCall(Request.Builder().url(url).get().build()).execute().use { res ->
+                assertEquals(200, res.code)
+                assertNotNull("Expected network fetch after cache eviction", res.networkResponse)
+                assertEquals(payload.size, res.body!!.bytes().size)
+            }
+            assertEquals(2, serverHits.get())
+
+            // Subsequent fetch must hit disk cache again, proving the cache stayed healthy and writable.
+            coverClient.newCall(Request.Builder().url(url).get().build()).execute().use { res ->
+                assertEquals(200, res.code)
+                assertNotNull("Expected disk cache hit after cleanup and repopulation", res.cacheResponse)
+                assertNull("Expected zero upstream hits on post-cleanup cache hit", res.networkResponse)
+                assertEquals(payload.size, res.body!!.bytes().size)
+            }
+            assertEquals(2, serverHits.get())
+        } finally {
+            serverSocket.close()
+            serverThread.join(1_000)
+            FoliaHttpClients.evictCoverCacheForDir(cacheDir)
+        }
+    }
+
+    @Test
+    fun evictCoverCacheForDirDeletesColdStartResidualDirectoryWhenUninitialized() {
+        val coldCacheRoot = tempFolder.newFolder("app-cache-cold-start")
+        val residualCoverDir = File(coldCacheRoot, FoliaHttpClients.COVER_CACHE_DIR_NAME).apply { mkdirs() }
+        val residualEntry = File(residualCoverDir, "stale_entry.0").apply { writeText("old-session-cover") }
+        val residualJournal = File(residualCoverDir, "journal").apply { writeText("old-journal") }
+
+        assertTrue(residualEntry.exists())
+        assertTrue(residualJournal.exists())
+
+        FoliaHttpClients.evictCoverCacheForDir(coldCacheRoot)
+
+        assertFalse("Expected cold-start residual cover cache dir to be removed", residualCoverDir.exists())
     }
 
     @Test

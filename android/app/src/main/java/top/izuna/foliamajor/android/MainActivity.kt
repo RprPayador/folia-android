@@ -37,6 +37,15 @@ import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
  */
 class MainActivity : BridgeActivity() {
 
+    companion object {
+        internal const val REQUEST_CODE_POST_NOTIFICATIONS = 4102
+
+        internal fun shouldRepostNotificationOnPermissionChange(
+            previouslyGranted: Boolean,
+            currentlyGranted: Boolean,
+        ): Boolean = !previouslyGranted && currentlyGranted
+    }
+
     private val systemBarsTracker = SystemBarsStateTracker()
 
     val currentSystemBarsState: SystemBarsState
@@ -62,6 +71,7 @@ class MainActivity : BridgeActivity() {
     }
     private val intentState = MainActivityIntentState()
     private var notificationPermissionRequested = false
+    private var lastNotificationPermissionGranted = false
     private var pendingVerificationLink: DetectedVerificationLink? = null
     private var pendingOAuthCallbackUrl: String? = null
 
@@ -72,6 +82,7 @@ class MainActivity : BridgeActivity() {
         intentState.restoreFromBundle(savedInstanceState)
         immersiveRequested = intentState.immersiveRequested
         notificationPermissionRequested = intentState.notificationPermissionRequested
+        lastNotificationPermissionGranted = hasNotificationPermission()
         systemBarsTracker.setLightSystemBars(intentState.lightSystemBarsRequested)
 
         configureEdgeToEdge()
@@ -369,22 +380,46 @@ class MainActivity : BridgeActivity() {
         })
     }
 
+    private fun hasNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return true
+        }
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     fun ensureNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || notificationPermissionRequested) {
             return
         }
-        val granted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
+        val granted = hasNotificationPermission()
+        lastNotificationPermissionGranted = granted
         if (!granted) {
             notificationPermissionRequested = true
             runOnUiThread {
                 ActivityCompat.requestPermissions(
                     this,
                     arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    4102,
+                    REQUEST_CODE_POST_NOTIFICATIONS,
                 )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_CODE_POST_NOTIFICATIONS) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            lastNotificationPermissionGranted = granted
+            if (granted) {
+                MediaPlaybackService.repostNotificationAfterPermissionGrant()
             }
         }
     }
@@ -417,6 +452,11 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         applySystemBarAppearanceToWindow()
+        val notificationPermissionGranted = hasNotificationPermission()
+        if (shouldRepostNotificationOnPermissionChange(lastNotificationPermissionGranted, notificationPermissionGranted)) {
+            MediaPlaybackService.repostNotificationAfterPermissionGrant()
+        }
+        lastNotificationPermissionGranted = notificationPermissionGranted
         if (!isFinishing && !isDestroyed) {
             val activeLoginDialog = SourceWebViewLoginDialog.activeDialog
             if (activeLoginDialog != null && activeLoginDialog.isAttachedTo(this)) {
