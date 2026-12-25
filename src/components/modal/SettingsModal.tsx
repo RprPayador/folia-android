@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useState, useEffect, useMemo, useRef, startTransition } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import type { MotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { getCacheUsageByCategory, clearCacheByCategory } from '../../services/db';
@@ -42,6 +42,7 @@ import { isSettingsSectionSubview, readLastSettingsSection, resolveInitialSettin
 import { useSettingsLanding, type SettingsLandingTarget } from './settings/navigation/useSettingsLanding';
 import { runsOnWindows } from '../../utils/platform';
 import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
+import { useDialogA11y } from '../shared/useDialogA11y';
 import {
     clearAndroidAiApiKey,
     getAndroidAiCredentialStatus,
@@ -74,6 +75,7 @@ const DEFAULT_OPENAI_TEMPERATURE = '0.7';
 
 interface SettingsModalProps {
     onClose: () => void;
+    returnFocusRef?: React.RefObject<HTMLElement | null>;
     initialTab?: 'help' | 'options';
     initialSubview?: SettingsSubviewId | null;
     initialVisualizerSection?: VisualizerSettingsSection | null;
@@ -145,6 +147,7 @@ const hasAndroidRuntime = () => !hasElectronBridge() && isAndroidApp();
 
 const SettingsModal: React.FC<SettingsModalProps> = ({
     onClose,
+    returnFocusRef,
     initialTab = 'help',
     initialSubview = null,
     initialVisualizerSection = null,
@@ -1056,6 +1059,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         || showAiHelpPrompt
         || showReleaseNotes;
 
+    const isPresent = useIsPresent();
+    const panelRef = useRef<HTMLDivElement>(null);
+
     // Escape reaches this window only with none of its four dialogs open: they are sheets, and an
     // open sheet takes the key on the document and stops it (shared/Sheet.tsx). A menu or a pick
     // list that is open takes the key before this window hears it as well. The two work windows
@@ -1073,23 +1079,20 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         setShowModsWindow(false);
     };
 
-    useEffect(() => {
-        const handleKeyDown = (event: KeyboardEvent) => {
-            // Not a held key: the first press may have closed a dialog over this window.
-            if (event.key === 'Escape' && !event.repeat) {
-                event.preventDefault();
-                event.stopPropagation();
-                if (isWorkWindowOpen) {
-                    closeWorkWindows();
-                } else {
-                    onClose();
-                }
+    useDialogA11y({
+        isOpen: isPresent,
+        panelRef,
+        onClose: () => {
+            if (isWorkWindowOpen) {
+                closeWorkWindows();
+            } else {
+                onClose();
             }
-        };
-
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isWorkWindowOpen, shouldCloseModalOnSubviewBack, onClose]);
+        },
+        returnFocusRef,
+        handleAndroidBack: false,
+        trapFocus: !isWorkWindowOpen,
+    });
 
     // Android hardware/gesture Back cascades through nested Settings subviews before closing Settings itself.
     useEffect(() => {
@@ -1376,16 +1379,18 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={(event) => handleBackdropClose(event, onClose)}
         >
             <motion.div
+                ref={panelRef}
                 {...panelMotion}
                 transition={shellTransition}
                 role="dialog"
                 aria-modal="true"
                 aria-label={t('options.settingsWindowName')}
+                tabIndex={-1}
                 data-android-settings={isAndroid ? 'true' : undefined}
                 className={isAndroid
                     ? 'st-window st-window-android relative flex h-[100dvh] w-full flex-col overflow-hidden rounded-none bg-[var(--st-win)] text-[color:var(--st-t1)] md:grid md:h-[calc(100dvh-24px)] md:max-h-[860px] md:w-[min(1040px,calc(100vw-32px))] md:grid-cols-[232px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:rounded-2xl md:shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'
                     : 'st-window relative flex h-[90vh] w-full flex-col overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)] md:grid md:h-[86vh] md:w-[960px] md:grid-cols-[212px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]'}
-                style={{ ...settingsTokens(isDaylight, theme), ...kitMotionTokens(reducedKitMotion) }}
+                style={{ outline: 'none', ...settingsTokens(isDaylight, theme), ...kitMotionTokens(reducedKitMotion) }}
                 onClick={(event) => event.stopPropagation()}
             >
                 <SettingsKitThemeContext.Provider value={kitTheme}>
