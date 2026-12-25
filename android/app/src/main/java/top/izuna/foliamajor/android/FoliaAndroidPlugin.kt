@@ -49,6 +49,7 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -89,10 +90,25 @@ class FoliaAndroidPlugin : Plugin() {
             return normalized in CHROMIUM_WEBVIEW_CACHE_DIRS || normalized.startsWith("org.chromium.")
         }
 
-        internal fun clearAppOwnedCacheDirectory(cacheDir: File?) {
+        internal fun clearAppOwnedCacheDirectory(
+            cacheDir: File?,
+            activePendingExportIds: Set<String> = emptySet(),
+            nowMs: Long = System.currentTimeMillis(),
+            shareProtectionWindowMs: Long = AndroidFileExportHelper.SHARE_PROTECTION_WINDOW_MS,
+        ) {
             if (cacheDir == null || !cacheDir.exists()) return
             cacheDir.listFiles()?.forEach { child ->
-                if (!isChromiumWebViewCacheDirectory(child)) {
+                if (isChromiumWebViewCacheDirectory(child)) {
+                    return@forEach
+                }
+                if (child.isDirectory && child.name == AndroidFileExportHelper.EXPORT_CACHE_SUBDIR) {
+                    AndroidFileExportHelper.cleanExportCacheForNativeClear(
+                        cacheDir = cacheDir,
+                        activePendingExportIds = activePendingExportIds,
+                        nowMs = nowMs,
+                        shareProtectionWindowMs = shareProtectionWindowMs,
+                    )
+                } else {
                     child.deleteRecursively()
                 }
             }
@@ -173,8 +189,75 @@ class FoliaAndroidPlugin : Plugin() {
     private var soundCloudOAuthLaunchedAtMs: Long = 0L
     private var oauthResumeCancelRunnable: Runnable? = null
 
+    private val isDestroyed = AtomicBoolean(false)
+    private val exportLock = Any()
+    private var activeExportId: String? = null
+    private var activeStagedServer: AndroidStagedExportServer? = null
+
+    internal fun activePendingExportIdsSnapshot(): Set<String> = synchronized(exportLock) {
+        activeExportId?.let { setOf(it) } ?: emptySet()
+    }
+
+    internal fun tryAcquireExportSlot(exportId: String): Boolean = synchronized(exportLock) {
+        if (activeExportId != null) {
+            return false
+        }
+        activeExportId = exportId
+        true
+    }
+
+    internal fun releaseExportSlot(exportId: String? = null) {
+        val serverToClose = synchronized(exportLock) {
+            if (exportId != null && activeExportId != exportId) {
+                return
+            }
+            val server = activeStagedServer
+            activeStagedServer = null
+            activeExportId = null
+            server
+        }
+        serverToClose?.close()
+    }
+
+    internal fun stripPayloadAndBindStagedId(
+        callData: JSObject,
+        stagedExportId: String,
+        safeFileName: String,
+        mimeType: String,
+    ) {
+        callData.remove("data")
+        callData.remove("encoding")
+        callData.put("stagedExportId", stagedExportId)
+        callData.put("fileName", safeFileName)
+        callData.put("mimeType", mimeType)
+    }
+
+    internal fun submitBackgroundTask(
+        onRejected: (() -> Unit)? = null,
+        task: () -> Unit,
+    ): Boolean {
+        if (isDestroyed.get() || aiExecutor.isShutdown) {
+            onRejected?.invoke()
+            return false
+        }
+        return try {
+            aiExecutor.execute {
+                if (isDestroyed.get()) {
+                    onRejected?.invoke()
+                    return@execute
+                }
+                task()
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            onRejected?.invoke()
+            false
+        }
+    }
+
     override fun load() {
         super.load()
+        isDestroyed.set(false)
         activeInstance = this
         MediaPlaybackService.actionListener = { action, positionMs ->
             dispatchMediaAction(action, positionMs)
@@ -185,9 +268,42 @@ class FoliaAndroidPlugin : Plugin() {
         (activity as? MainActivity)?.consumePendingVerificationLink()?.let { pending ->
             handleIncomingVerificationLink(pending)
         }
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (cacheDir != null) {
+            submitBackgroundTask {
+                AndroidFileExportHelper.cleanupStaleExportFiles(
+                    cacheDir = cacheDir,
+                    activePendingExportIds = activePendingExportIdsSnapshot(),
+                )
+            }
+        }
     }
 
-    override fun handleOnDestroy() {
+    public override fun handleOnDestroy() {
+        isDestroyed.set(true)
+        val (serverToAbort, preservedActiveIds) = synchronized(exportLock) {
+            val server = activeStagedServer
+            activeStagedServer = null
+            if (server != null) {
+                // Upload was still open before SAF launch: abort its pending file and release slot.
+                if (activeExportId == server.sessionId) {
+                    activeExportId = null
+                }
+                server to emptySet<String>()
+            } else {
+                // Keep any active SAF pending export file on disk in case Activity is recreated.
+                val ids = activeExportId?.let { setOf(it) } ?: emptySet()
+                null to ids
+            }
+        }
+        serverToAbort?.abort()
+        val safeCacheDir = runCatching { bridge?.context?.cacheDir }.getOrNull()
+        if (safeCacheDir != null) {
+            AndroidFileExportHelper.cleanupStaleExportFiles(
+                cacheDir = safeCacheDir,
+                activePendingExportIds = preservedActiveIds,
+            )
+        }
         SourceWebViewLoginDialog.dismissForHost(bridge?.activity)
         cancelOAuthResumeTimeout()
         synchronized(oauthLock) {
@@ -669,6 +785,168 @@ class FoliaAndroidPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun beginStagedExport(call: PluginCall) {
+        val expectedBytes = call.data.optLong("expectedBytes", -1L)
+        if (expectedBytes > AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES) {
+            call.resolve(
+                buildExportFailurePayload(
+                    "payload-too-large",
+                    "Export file exceeds the ${AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES / (1024 * 1024)} MiB Android limit",
+                ),
+            )
+            return
+        }
+
+        val sessionId = AndroidFileExportHelper.generateExportId(16)
+        if (!tryAcquireExportSlot(sessionId)) {
+            call.resolve(
+                buildExportFailurePayload(
+                    "export-in-progress",
+                    "Another file export is already in progress",
+                ),
+            )
+            return
+        }
+
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (cacheDir == null) {
+            releaseExportSlot(sessionId)
+            call.resolve(buildExportFailurePayload("write-failed", "Android cache directory is unavailable"))
+            return
+        }
+
+        submitBackgroundTask(
+            onRejected = {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, sessionId)
+                releaseExportSlot(sessionId)
+                call.resolve(buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
+            },
+        ) {
+            var server: AndroidStagedExportServer? = null
+            try {
+                AndroidFileExportHelper.cleanupStaleExportFiles(
+                    cacheDir = cacheDir,
+                    activePendingExportIds = activePendingExportIdsSnapshot(),
+                )
+                val created = AndroidStagedExportServer(
+                    cacheDir = cacheDir,
+                    sessionId = sessionId,
+                )
+                server = created
+                val registered = synchronized(exportLock) {
+                    if (isDestroyed.get() || activeExportId != sessionId) {
+                        false
+                    } else {
+                        activeStagedServer = created
+                        true
+                    }
+                }
+                if (!registered) {
+                    created.abort()
+                    releaseExportSlot(sessionId)
+                    call.resolve(buildExportFailurePayload("write-failed", "Export session was cancelled before start"))
+                    return@submitBackgroundTask
+                }
+
+                val started = submitBackgroundTask(
+                    onRejected = {
+                        created.abort()
+                        releaseExportSlot(sessionId)
+                        call.resolve(buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
+                    },
+                ) {
+                    created.start { runnable -> runnable.run() }
+                }
+                if (!started) {
+                    return@submitBackgroundTask
+                }
+
+                call.resolve(JSObject().apply {
+                    put("status", "ready")
+                    put("sessionId", created.sessionId)
+                    put("uploadUrl", created.uploadUrl)
+                    put("token", created.token)
+                    put("maxBytes", created.maxBytes)
+                })
+            } catch (err: Exception) {
+                server?.abort()
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, sessionId)
+                releaseExportSlot(sessionId)
+                call.resolve(buildExportFailurePayload("write-failed", err.message ?: "Failed to initialize staged export"))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun commitStagedExport(call: PluginCall) {
+        val sessionId = call.getString("sessionId")?.trim().orEmpty()
+        val safeFileName = AndroidFileExportHelper.sanitizeExportFileName(call.getString("fileName"))
+        val mimeType = AndroidFileExportHelper.normalizeMimeType(call.getString("mimeType"))
+
+        if (!AndroidFileExportHelper.isValidExportId(sessionId)) {
+            call.resolve(buildExportFailurePayload("missing-payload", "Invalid staged export session"))
+            return
+        }
+
+        val serverToClose = synchronized(exportLock) {
+            if (activeExportId != sessionId) {
+                null
+            } else {
+                val server = activeStagedServer
+                activeStagedServer = null
+                server
+            }
+        }
+        serverToClose?.close()
+
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (cacheDir == null) {
+            releaseExportSlot(sessionId)
+            call.resolve(buildExportFailurePayload("write-failed", "Android cache directory is unavailable"))
+            return
+        }
+
+        val pendingFile = AndroidFileExportHelper.pendingExportFile(cacheDir, sessionId)
+        if (!pendingFile.isFile) {
+            AndroidFileExportHelper.deletePendingExportFile(cacheDir, sessionId)
+            releaseExportSlot(sessionId)
+            call.resolve(buildExportFailurePayload("missing-payload", "Staged export payload is missing"))
+            return
+        }
+
+        stripPayloadAndBindStagedId(call.data, sessionId, safeFileName, mimeType)
+        launchSafOrShareFallback(call, sessionId, safeFileName, mimeType)
+    }
+
+    @PluginMethod
+    fun abortStagedExport(call: PluginCall) {
+        val sessionId = call.getString("sessionId")?.trim().orEmpty()
+        val serverToAbort = synchronized(exportLock) {
+            val server = activeStagedServer
+            if (server != null && (sessionId.isEmpty() || server.sessionId == sessionId)) {
+                activeStagedServer = null
+                if (activeExportId == server.sessionId) {
+                    activeExportId = null
+                }
+                server
+            } else {
+                if (sessionId.isNotEmpty() && activeExportId == sessionId) {
+                    activeExportId = null
+                }
+                null
+            }
+        }
+        serverToAbort?.abort()
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (AndroidFileExportHelper.isValidExportId(sessionId)) {
+            AndroidFileExportHelper.deletePendingExportFile(cacheDir, sessionId)
+        }
+        call.resolve(JSObject().apply {
+            put("aborted", true)
+        })
+    }
+
+    @PluginMethod
     fun exportFile(call: PluginCall) {
         val safeFileName = AndroidFileExportHelper.sanitizeExportFileName(call.getString("fileName"))
         val mimeType = AndroidFileExportHelper.normalizeMimeType(call.getString("mimeType"))
@@ -704,42 +982,121 @@ class FoliaAndroidPlugin : Plugin() {
             return
         }
 
+        val exportId = AndroidFileExportHelper.generateExportId(16)
+        if (!tryAcquireExportSlot(exportId)) {
+            call.resolve(
+                buildExportFailurePayload(
+                    "export-in-progress",
+                    "Another file export is already in progress",
+                ),
+            )
+            return
+        }
+
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (cacheDir == null) {
+            releaseExportSlot(exportId)
+            call.resolve(buildExportFailurePayload("write-failed", "Android cache directory is unavailable"))
+            return
+        }
+
+        submitBackgroundTask(
+            onRejected = {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
+            },
+        ) {
+            try {
+                AndroidFileExportHelper.cleanupStaleExportFiles(
+                    cacheDir = cacheDir,
+                    activePendingExportIds = activePendingExportIdsSnapshot(),
+                )
+                AndroidFileExportHelper.stagePendingExportPayload(cacheDir, exportId, data, encoding)
+                stripPayloadAndBindStagedId(call.data, exportId, safeFileName, mimeType)
+                launchSafOrShareFallback(call, exportId, safeFileName, mimeType)
+            } catch (err: AndroidFileExportHelper.PayloadTooLargeException) {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("payload-too-large", err.message ?: "Export payload too large"))
+            } catch (err: IllegalArgumentException) {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("invalid-payload", err.message ?: "Invalid export payload"))
+            } catch (err: Exception) {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("write-failed", err.message ?: "Failed to stage exported file"))
+            }
+        }
+    }
+
+    private fun launchSafOrShareFallback(
+        call: PluginCall,
+        exportId: String,
+        safeFileName: String,
+        mimeType: String,
+    ) {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mimeType
             putExtra(Intent.EXTRA_TITLE, safeFileName)
         }
-
-        try {
-            startActivityForResult(call, intent, "handleExportFileResult")
-        } catch (_: ActivityNotFoundException) {
-            shareStagedExportFile(call, safeFileName, mimeType, encoding, data)
-        } catch (err: Exception) {
-            call.resolve(buildExportFailurePayload("picker-failed", err.message ?: "Failed to open Android save picker"))
+        runOnMainThread {
+            if (isDestroyed.get()) {
+                AndroidFileExportHelper.deletePendingExportFile(runCatching { context.cacheDir }.getOrNull(), exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("picker-failed", "Plugin destroyed before opening save picker"))
+                return@runOnMainThread
+            }
+            try {
+                startActivityForResult(call, intent, "handleExportFileResult")
+            } catch (_: ActivityNotFoundException) {
+                shareStagedExportFile(call, exportId, safeFileName, mimeType)
+            } catch (err: Exception) {
+                AndroidFileExportHelper.deletePendingExportFile(runCatching { context.cacheDir }.getOrNull(), exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("picker-failed", err.message ?: "Failed to open Android save picker"))
+            }
         }
     }
 
     @ActivityCallback
     private fun handleExportFileResult(call: PluginCall?, result: ActivityResult) {
         if (call == null) return
+        val stagedExportId = call.getString("stagedExportId")
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
         val targetUri = result.data?.data
         if (result.resultCode != Activity.RESULT_OK || targetUri == null) {
+            AndroidFileExportHelper.deletePendingExportFile(cacheDir, stagedExportId)
+            releaseExportSlot(stagedExportId)
             call.resolve(JSObject().apply {
                 put("status", "cancelled")
             })
             return
         }
 
-        val encoding = call.getString("encoding")?.trim()?.lowercase() ?: "utf8"
-        val data = call.getString("data")
-        if (data == null) {
+        if (cacheDir == null || !AndroidFileExportHelper.isValidExportId(stagedExportId)) {
+            AndroidFileExportHelper.deletePendingExportFile(cacheDir, stagedExportId)
+            releaseExportSlot(stagedExportId)
             call.resolve(buildExportFailurePayload("missing-payload", "Export payload is missing"))
             return
         }
 
-        aiExecutor.execute {
+        val exportId = stagedExportId!!
+        submitBackgroundTask(
+            onRejected = {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
+            },
+        ) {
             try {
-                val bytes = AndroidFileExportHelper.decodePayload(data, encoding)
+                val pendingFile = AndroidFileExportHelper.pendingExportFile(cacheDir, exportId)
+                if (!pendingFile.isFile) {
+                    call.resolve(buildExportFailurePayload("missing-payload", "Staged export payload is missing"))
+                    return@submitBackgroundTask
+                }
                 val outputStream = try {
                     context.contentResolver.openOutputStream(targetUri, "wt")
                 } catch (_: Exception) {
@@ -747,10 +1104,10 @@ class FoliaAndroidPlugin : Plugin() {
                 } ?: context.contentResolver.openOutputStream(targetUri)
                 if (outputStream == null) {
                     call.resolve(buildExportFailurePayload("open-stream-failed", "Could not open destination file for writing"))
-                    return@execute
+                    return@submitBackgroundTask
                 }
                 val bytesWritten = outputStream.use { out ->
-                    AndroidFileExportHelper.writeBytesToStream(bytes, out)
+                    AndroidFileExportHelper.copyFileToStream(pendingFile, out)
                 }
                 call.resolve(JSObject().apply {
                     put("status", "saved")
@@ -763,21 +1120,42 @@ class FoliaAndroidPlugin : Plugin() {
                 call.resolve(buildExportFailurePayload("invalid-payload", err.message ?: "Invalid export payload"))
             } catch (err: Exception) {
                 call.resolve(buildExportFailurePayload("write-failed", err.message ?: "Failed to write exported file"))
+            } finally {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
             }
         }
     }
 
     private fun shareStagedExportFile(
         call: PluginCall,
+        exportId: String,
         fileName: String,
         mimeType: String,
-        encoding: String,
-        data: String,
     ) {
-        aiExecutor.execute {
+        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        if (cacheDir == null) {
+            releaseExportSlot(exportId)
+            call.resolve(buildExportFailurePayload("write-failed", "Android cache directory is unavailable"))
+            return
+        }
+
+        submitBackgroundTask(
+            onRejected = {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
+                call.resolve(buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
+            },
+        ) {
             try {
-                val bytes = AndroidFileExportHelper.decodePayload(data, encoding)
-                val staged = AndroidFileExportHelper.stageCacheExportFile(context.cacheDir, fileName, bytes)
+                val pendingFile = AndroidFileExportHelper.pendingExportFile(cacheDir, exportId)
+                val staged = AndroidFileExportHelper.movePendingToShareExportFile(
+                    cacheDir = cacheDir,
+                    pendingFile = pendingFile,
+                    fileName = fileName,
+                    exportId = exportId,
+                )
+                val bytesWritten = staged.length()
                 val contentUri = FileProvider.getUriForFile(
                     context,
                     "${context.packageName}.fileprovider",
@@ -798,15 +1176,21 @@ class FoliaAndroidPlugin : Plugin() {
                         call.resolve(JSObject().apply {
                             put("status", "saved")
                             put("uri", contentUri.toString())
-                            put("bytesWritten", bytes.size)
+                            put("bytesWritten", bytesWritten)
                         })
                     } catch (err: Exception) {
                         call.resolve(buildExportFailurePayload("share-failed", err.message ?: "Failed to share exported file"))
+                    } finally {
+                        releaseExportSlot(exportId)
                     }
                 }
             } catch (err: AndroidFileExportHelper.PayloadTooLargeException) {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
                 call.resolve(buildExportFailurePayload("payload-too-large", err.message ?: "Export payload too large"))
             } catch (err: Exception) {
+                AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                releaseExportSlot(exportId)
                 call.resolve(buildExportFailurePayload("write-failed", err.message ?: "Failed to stage exported file"))
             }
         }
@@ -846,7 +1230,9 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun getStorageInfo(call: PluginCall) {
-        aiExecutor.execute {
+        submitBackgroundTask(
+            onRejected = { call.reject("Plugin destroyed before inspecting Android storage") },
+        ) {
             try {
                 call.resolve(buildStorageInfoPayload())
             } catch (err: Exception) {
@@ -857,7 +1243,9 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun clearNativeCache(call: PluginCall) {
-        aiExecutor.execute {
+        submitBackgroundTask(
+            onRejected = { call.reject("Plugin destroyed before clearing Android cache") },
+        ) {
             try {
                 FoliaHttpClients.evictCoverCache()
                 val act = bridge?.activity
@@ -878,7 +1266,10 @@ class FoliaAndroidPlugin : Plugin() {
                         Thread.currentThread().interrupt()
                     }
                 }
-                clearAppOwnedCacheDirectory(context.cacheDir)
+                clearAppOwnedCacheDirectory(
+                    cacheDir = context.cacheDir,
+                    activePendingExportIds = activePendingExportIdsSnapshot(),
+                )
                 call.resolve(buildStorageInfoPayload())
             } catch (err: Exception) {
                 call.reject("Failed to clear Android cache directory", err)
@@ -895,7 +1286,7 @@ class FoliaAndroidPlugin : Plugin() {
      */
     @PluginMethod
     fun trimWebViewMemory(call: PluginCall) {
-        aiExecutor.execute {
+        submitBackgroundTask {
             FoliaHttpClients.evictIdleConnections()
         }
         activity?.runOnUiThread {
