@@ -130,6 +130,12 @@ class FoliaAndroidPlugin : Plugin() {
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$SOURCE_AUTH_CHANGED_BROWSER_EVENT',{detail:$detail}));})();"
         }
+
+        internal fun shouldIgnoreSoundCloudOAuthCallbackResult(
+            result: SoundCloudOAuthExchangeResult,
+        ): Boolean =
+            result is SoundCloudOAuthExchangeResult.Failure &&
+                (result.code == "invalid-callback" || result.code == "state-mismatch")
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1222,29 +1228,34 @@ class FoliaAndroidPlugin : Plugin() {
 
     /** Exchanges a SoundCloud OAuth redirect callback URI for an access/refresh token pair off the UI thread. */
     fun handleIncomingSoundCloudOAuthCallback(rawCallbackUrl: String) {
-        cancelOAuthResumeTimeout()
-        val pendingCall = synchronized(oauthLock) {
-            val current = pendingSoundCloudOAuthCall
-            pendingSoundCloudOAuthCall = null
-            current
-        }
         aiExecutor.execute {
             val result = soundCloudOAuthManager.completeAuthorizationFromUrl(rawCallbackUrl)
-            when (result) {
-                is SoundCloudOAuthExchangeResult.Success -> {
-                    if (pendingCall != null) {
-                        resolveSoundCloudOAuthCall(pendingCall, status = "authenticated")
-                    } else {
-                        emitSourceAuthChanged(SoundCloudOAuthManager.SOURCE_ID, true)
-                    }
+            if (shouldIgnoreSoundCloudOAuthCallbackResult(result)) {
+                return@execute
+            }
+            mainHandler.post {
+                cancelOAuthResumeTimeout()
+                val pendingCall = synchronized(oauthLock) {
+                    val current = pendingSoundCloudOAuthCall
+                    pendingSoundCloudOAuthCall = null
+                    current
                 }
-                is SoundCloudOAuthExchangeResult.Failure -> {
-                    val outcome = if (result.code.equals("access_denied", ignoreCase = true)) {
-                        "cancelled"
-                    } else {
-                        "failed"
+                when (result) {
+                    is SoundCloudOAuthExchangeResult.Success -> {
+                        if (pendingCall != null) {
+                            resolveSoundCloudOAuthCall(pendingCall, status = "authenticated")
+                        } else {
+                            emitSourceAuthChanged(SoundCloudOAuthManager.SOURCE_ID, true)
+                        }
                     }
-                    pendingCall?.let { resolveSoundCloudOAuthCall(it, status = outcome) }
+                    is SoundCloudOAuthExchangeResult.Failure -> {
+                        val outcome = if (result.code.equals("access_denied", ignoreCase = true)) {
+                            "cancelled"
+                        } else {
+                            "failed"
+                        }
+                        pendingCall?.let { resolveSoundCloudOAuthCall(it, status = outcome) }
+                    }
                 }
             }
         }

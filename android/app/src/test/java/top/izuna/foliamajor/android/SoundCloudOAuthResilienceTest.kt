@@ -540,4 +540,192 @@ class SoundCloudOAuthResilienceTest {
         assertTrue(script.contains("\"seq\":$seq2"))
         assertNotNull(script)
     }
+
+    @Test
+    fun forgedStateAndErrorCallbacksPreservePendingSessionUntilValidCallbackArrives() {
+        val nowMs = 1_750_000_000_000L
+        val storage = ThreadSafeMapStorage()
+        val store = AndroidSourceSecretStore(storage, newAesCipher())
+        val pendingStorage = ThreadSafeMapStorage()
+        val tokenCalls = AtomicInteger(0)
+
+        val tokenClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                tokenCalls.incrementAndGet()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"legit-access-token-777","refresh_token":"legit-refresh-777","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = pendingStorage,
+            httpClient = tokenClient,
+            clock = { nowMs },
+        )
+
+        val authorizeUrl = manager.beginAuthorization()
+        val state = URI(authorizeUrl).rawQuery.split('&')
+            .first { it.startsWith("state=") }
+            .substringAfter("state=")
+        assertTrue(manager.hasActivePendingSession())
+
+        val forgedStateResult = manager.completeAuthorizationFromUrl(
+            "folia://auth/soundcloud/callback?state=forged&code=dummy",
+        )
+        assertTrue(forgedStateResult is SoundCloudOAuthExchangeResult.Failure)
+        assertEquals("state-mismatch", (forgedStateResult as SoundCloudOAuthExchangeResult.Failure).code)
+        assertTrue("Forged state callback must not destroy active PKCE session", manager.hasActivePendingSession())
+
+        val forgedErrorNoState = manager.completeAuthorizationFromUrl(
+            "folia://auth/soundcloud/callback?error=access_denied",
+        )
+        assertTrue(forgedErrorNoState is SoundCloudOAuthExchangeResult.Failure)
+        assertEquals("state-mismatch", (forgedErrorNoState as SoundCloudOAuthExchangeResult.Failure).code)
+        assertTrue("Forged error callback without state must not destroy active PKCE session", manager.hasActivePendingSession())
+
+        val forgedErrorWrongState = manager.completeAuthorizationFromUrl(
+            "folia://auth/soundcloud/callback?error=access_denied&state=wrong_state",
+        )
+        assertTrue(forgedErrorWrongState is SoundCloudOAuthExchangeResult.Failure)
+        assertEquals("state-mismatch", (forgedErrorWrongState as SoundCloudOAuthExchangeResult.Failure).code)
+        assertTrue("Forged error callback with wrong state must not destroy active PKCE session", manager.hasActivePendingSession())
+        assertEquals("Forged callbacks must not trigger token exchange", 0, tokenCalls.get())
+
+        val validResult = manager.completeAuthorizationFromUrl(
+            "folia://auth/soundcloud/callback?code=real_auth_code&state=$state",
+        )
+        assertTrue(validResult is SoundCloudOAuthExchangeResult.Success)
+        assertFalse("Valid callback must consume pending PKCE session", manager.hasActivePendingSession())
+        assertEquals(1, tokenCalls.get())
+        assertEquals("oauth_token=legit-access-token-777", store.readCookie("soundcloud"))
+        assertEquals("legit-refresh-777", store.readOAuthMetadata("soundcloud")?.refreshToken)
+    }
+
+    @Test
+    fun matchedErrorCallbackConsumesPendingSession() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            clock = { nowMs },
+        )
+
+        val authorizeUrl = manager.beginAuthorization()
+        val state = URI(authorizeUrl).rawQuery.split('&')
+            .first { it.startsWith("state=") }
+            .substringAfter("state=")
+        assertTrue(manager.hasActivePendingSession())
+
+        val denied = manager.completeAuthorizationFromUrl(
+            "folia://auth/soundcloud/callback?error=access_denied&error_description=User+cancelled&state=$state",
+        )
+        assertTrue(denied is SoundCloudOAuthExchangeResult.Failure)
+        assertEquals("access_denied", (denied as SoundCloudOAuthExchangeResult.Failure).code)
+        assertFalse("Matched access_denied callback must consume pending PKCE session", manager.hasActivePendingSession())
+    }
+
+    @Test
+    fun concurrentDuplicateValidCallbacksConsumeSessionExactlyOnce() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        val pendingStorage = ThreadSafeMapStorage()
+        val tokenCalls = AtomicInteger(0)
+
+        val tokenClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                tokenCalls.incrementAndGet()
+                Thread.sleep(40L)
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"single-consume-token-888","refresh_token":"single-consume-refresh-888","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = pendingStorage,
+            httpClient = tokenClient,
+            clock = { nowMs },
+        )
+
+        val authorizeUrl = manager.beginAuthorization()
+        val state = URI(authorizeUrl).rawQuery.split('&')
+            .first { it.startsWith("state=") }
+            .substringAfter("state=")
+        val callbackUrl = "folia://auth/soundcloud/callback?code=concurrent_valid_code&state=$state"
+
+        val workers = 4
+        val startGate = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(workers)
+        try {
+            val futures = (0 until workers).map {
+                executor.submit<SoundCloudOAuthExchangeResult> {
+                    startGate.await(3, TimeUnit.SECONDS)
+                    manager.completeAuthorizationFromUrl(callbackUrl)
+                }
+            }
+            startGate.countDown()
+            val results = futures.map { it.get(5, TimeUnit.SECONDS) }
+            val successes = results.filterIsInstance<SoundCloudOAuthExchangeResult.Success>()
+            val failures = results.filterIsInstance<SoundCloudOAuthExchangeResult.Failure>()
+
+            assertEquals("Exactly one concurrent callback must succeed", 1, successes.size)
+            assertEquals(workers - 1, failures.size)
+            assertTrue(failures.all { it.code == "missing-session" })
+            assertEquals("Token endpoint must be called exactly once", 1, tokenCalls.get())
+            assertFalse(manager.hasActivePendingSession())
+            assertEquals("oauth_token=single-consume-token-888", store.readCookie("soundcloud"))
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun pluginIgnoresUnauthenticatedOAuthCallbackResultsOnly() {
+        assertTrue(
+            FoliaAndroidPlugin.shouldIgnoreSoundCloudOAuthCallbackResult(
+                SoundCloudOAuthExchangeResult.Failure("invalid-callback", "Callback URL does not match redirect_uri"),
+            ),
+        )
+        assertTrue(
+            FoliaAndroidPlugin.shouldIgnoreSoundCloudOAuthCallbackResult(
+                SoundCloudOAuthExchangeResult.Failure("state-mismatch", "OAuth state mismatch"),
+            ),
+        )
+        assertFalse(
+            FoliaAndroidPlugin.shouldIgnoreSoundCloudOAuthCallbackResult(
+                SoundCloudOAuthExchangeResult.Success(expiresAtMs = 1_750_003_600_000L, hasRefreshToken = true),
+            ),
+        )
+        for (code in listOf("access_denied", "missing-code", "http-400", "network", "invalid-token-response", "missing-session")) {
+            assertFalse(
+                "Result code '$code' must not be ignored",
+                FoliaAndroidPlugin.shouldIgnoreSoundCloudOAuthCallbackResult(
+                    SoundCloudOAuthExchangeResult.Failure(code, "reason"),
+                ),
+            )
+        }
+    }
 }
