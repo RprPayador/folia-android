@@ -7409,6 +7409,10 @@ ipcMain.handle('remove-local-cover-asset', firstParty('remove-local-cover-asset'
   return localCoverAssetStore.remove(assetId);
 }));
 
+ipcMain.handle('remove-local-cover-assets', firstParty('remove-local-cover-assets', async (_event, assetIds) => {
+  return localCoverAssetStore.removeMany(assetIds);
+}));
+
 ipcMain.handle('clear-local-cover-assets', firstParty('clear-local-cover-assets', async () => {
   return localCoverAssetStore.clear();
 }));
