@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { Map as MapIcon } from 'lucide-react';
 import GridMap, { type GridMapBatchConfig } from '../directory/GridMap';
@@ -13,6 +13,7 @@ import { DEFAULT_DIRECTORY_SESSION_ID, hasDirectorySessionState } from '../../..
 import { homeCardToDirectoryItem } from '../../../core/directory/directoryItems';
 import { getLibraryDirectorySession, useLibraryDirectorySessionStore } from '../../../core/directory/useLibraryDirectorySessionStore';
 import { useHomeCardPosition } from '../../../../hooks/useHomeCardPosition';
+import { buildTablistIds } from '../../../../hooks/useRovingTablist';
 
 // src/library/suites/grid/home/DesktopGrid3DSurface.tsx
 // Shared desktop home surface that keeps Grid3D slider and GridMap controls visually consistent.
@@ -121,6 +122,9 @@ export const DesktopGrid3DSurface: React.FC<DesktopGrid3DSurfaceProps> = ({
         if (closedKey) useLibraryDirectorySessionStore.getState().closeDirectory(closedKey);
     }, []);
     const chrome = gridChromeClassesFor(isDaylight);
+    const tabsId = useId();
+    const activeTabId = tabs.find(tab => tab.active)?.id ?? tabs[0]?.id;
+    const activeTabIds = activeTabId ? buildTablistIds(tabsId, activeTabId) : null;
     const { hiddenIds: hiddenPlaylistIds, toggleHidden: togglePlaylistHidden } = useHiddenCollections(playlistVisibilityScope);
     const { focusedIndex, onFocusedIndexChange } = useHomeCardPosition(
         focusMemoryScope, items, legacyFocusedIndex, onLegacyFocusedIndexChange, isLoading,
@@ -166,6 +170,7 @@ export const DesktopGrid3DSurface: React.FC<DesktopGrid3DSurfaceProps> = ({
                                 mapIcon={<MapIcon size={13} />}
                                 ponderId={ponderControls}
                                 label={tabsLabel}
+                                idPrefix={tabsId}
                             />
                         )}
                     </div>
@@ -193,19 +198,26 @@ export const DesktopGrid3DSurface: React.FC<DesktopGrid3DSurfaceProps> = ({
                 </div>
             </div>
 
-            <Grid3DSlider
-                key={focusMemoryScope}
-                items={visibleItems}
-                focusedIndex={visibleFocusedIndex}
-                onFocusedIndexChange={handleVisibleFocusedIndexChange}
-                onSelect={handleVisibleSelect}
-                isInteractive={isInteractive && !showGridMap}
-                isLoading={isLoading}
-                emptyMessage={emptyMessage}
-                isDaylight={isDaylight}
-                hasFloatingPlayer={hasFloatingPlayer}
-                cardGap={cardGap}
-            />
+            <div
+                role={activeTabIds ? 'tabpanel' : undefined}
+                id={activeTabIds?.panelId}
+                aria-labelledby={activeTabIds?.tabId}
+                className="w-full h-full min-h-0 flex flex-col justify-center"
+            >
+                <Grid3DSlider
+                    key={focusMemoryScope}
+                    items={visibleItems}
+                    focusedIndex={visibleFocusedIndex}
+                    onFocusedIndexChange={handleVisibleFocusedIndexChange}
+                    onSelect={handleVisibleSelect}
+                    isInteractive={isInteractive && !showGridMap}
+                    isLoading={isLoading}
+                    emptyMessage={emptyMessage}
+                    isDaylight={isDaylight}
+                    hasFloatingPlayer={hasFloatingPlayer}
+                    cardGap={cardGap}
+                />
+            </div>
 
             <AnimatePresence onExitComplete={handleGridMapExitComplete}>
                 {showGridMap && (

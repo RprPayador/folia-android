@@ -72,6 +72,7 @@ const CommandPaletteQueueRow = ({
                     type="button"
                     disabled={isExecuting}
                     data-active={isPlaying}
+                    aria-current={isPlaying ? 'true' : undefined}
                     onClick={() => {
                         onActiveIndexChange(index);
                         void onExecuteMatch(index);

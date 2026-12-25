@@ -434,7 +434,7 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         expect(cookieErrorId ? document.getElementById(cookieErrorId) : null).toBeNull();
     });
 
-    it('applies high-contrast dark amber classes in daylight mode without low-contrast light amber text', async () => {
+    it('applies high-contrast semantic warning classes in daylight mode without low-contrast light amber text', async () => {
         const failingAccount = {
             submitFormLogin: vi.fn(async () => ({ outcome: 'refresh-failed' })),
         } as unknown as LibraryAccountController;
@@ -490,19 +490,17 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         const cookieErrorId = cookieInput?.getAttribute('aria-describedby');
         const cookieErrorEl = cookieErrorId ? document.getElementById(cookieErrorId) : null;
 
-        expect(recoveryPanel?.className).toContain('bg-amber-50');
-        expect(recoveryPanel?.className).toContain('text-amber-900');
-        expect(copyRecoveryBtn?.className).toContain('bg-amber-100');
-        expect(copyRecoveryBtn?.className).toContain('text-amber-900');
-        expect(copyRecoveryBtn?.className).toContain('hover:bg-amber-200');
-        expect(recoveryFeedback?.className).toContain('text-amber-800');
-        expect(fallbackBox?.querySelector('div')?.className).toContain('text-amber-800');
-        expect(verifyErrorEl?.className).toContain('text-amber-800');
-        expect(cookieErrorEl?.className).toContain('bg-amber-50');
-        expect(cookieErrorEl?.className).toContain('text-amber-900');
-
-        const dialogRoot = document.body.querySelector('[data-testid="android-cookie-login-dialog"]');
+        const dialogRoot = document.body.querySelector('[data-testid="android-cookie-login-dialog"]') as HTMLElement | null;
         expect(dialogRoot).not.toBeNull();
+        expect(dialogRoot?.className).toContain('android-surface-tokens');
+        expect(dialogRoot?.className).toContain('is-daylight');
+        expect(recoveryPanel?.className).toContain('android-warning-banner');
+        expect(copyRecoveryBtn?.className).toContain('android-dialog-secondary-btn');
+        expect(recoveryFeedback?.className).toContain('android-warning-text');
+        expect(fallbackBox?.className).toContain('android-warning-banner');
+        expect(fallbackBox?.querySelector('div')?.className).toContain('android-warning-text');
+        expect(verifyErrorEl?.className).toContain('android-warning-text');
+        expect(cookieErrorEl?.className).toContain('android-warning-banner');
         expect(dialogRoot?.innerHTML ?? '').not.toMatch(/text-amber-(100|200|300|400)/);
     });
 });

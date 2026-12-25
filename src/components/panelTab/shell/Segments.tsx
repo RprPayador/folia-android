@@ -1,5 +1,6 @@
 import React, { useId } from 'react';
 import { motion } from 'framer-motion';
+import { useRovingTablist } from '../../../hooks/useRovingTablist';
 import { kitTransition, useKitReducedMotion } from '../../modal/settings/kit/motion';
 import { Tooltip } from '../../modal/settings/kit/Tooltip';
 
@@ -39,17 +40,54 @@ type SegmentsProps<T extends string> = {
     size?: keyof typeof SIZE;
     /** Takes the width of its row; the options share it. */
     fill?: boolean;
+    /** Semantic role mode: default 'group' (pressed buttons) or 'tablist' (WAI-ARIA tabs with roving focus). */
+    mode?: 'group' | 'tablist';
+    /** Accessible name for the container (recommended when mode='tablist'). */
+    ariaLabel?: string;
+    /** Optional base id for tab/tabpanel association in tablist mode. */
+    idPrefix?: string;
+    /** Optional custom tab id builder in tablist mode. */
+    getTabId?: (value: T) => string;
+    /** Optional custom tabpanel id builder in tablist mode. */
+    getPanelId?: (value: T) => string;
 };
 
-export const Segments = <T extends string>({ value, options, onChange, size = 'm', fill }: SegmentsProps<T>): React.ReactElement => {
+export const Segments = <T extends string>({
+    value,
+    options,
+    onChange,
+    size = 'm',
+    fill,
+    mode = 'group',
+    ariaLabel,
+    idPrefix,
+    getTabId,
+    getPanelId,
+}: SegmentsProps<T>): React.ReactElement => {
     const markId = useId();
     const reduced = useKitReducedMotion();
     const look = SIZE[size];
     // Where some options show only an icon, they share the room and the named ones take what they need.
     const hasIconOnly = options.some(option => option.iconOnly);
+    const isTablist = mode === 'tablist';
+    const roving = useRovingTablist({
+        tabs: options.map(option => ({ id: option.value, disabled: option.disabled })),
+        activeId: value,
+        onSelect: (next) => {
+            if (next !== value) onChange(next);
+        },
+        orientation: 'horizontal',
+        idPrefix,
+    });
 
     return (
-        <div role="group" className={`${fill ? 'flex w-full' : 'inline-flex'} bg-[var(--st-fill)] p-0.5 ${look.box}`}>
+        <div
+            role={isTablist ? 'tablist' : 'group'}
+            aria-label={ariaLabel}
+            aria-orientation={isTablist ? 'horizontal' : undefined}
+            onKeyDown={isTablist ? roving.tablistProps.onKeyDown : undefined}
+            className={`${fill ? 'flex w-full' : 'inline-flex'} bg-[var(--st-fill)] p-0.5 ${look.box}`}
+        >
             {options.map((option) => {
                 const selected = option.value === value;
                 const share = !fill
@@ -57,12 +95,19 @@ export const Segments = <T extends string>({ value, options, onChange, size = 'm
                     : option.iconOnly
                         ? 'min-w-0 flex-[1_1_36px]'
                         : `min-w-0 ${hasIconOnly ? 'flex-[0_1_auto]' : 'flex-[1_1_auto]'}`;
+                const tabId = isTablist ? (getTabId ? getTabId(option.value) : roving.tabId(option.value)) : undefined;
+                const panelId = isTablist ? (getPanelId ? getPanelId(option.value) : roving.panelId(option.value)) : undefined;
                 return (
                     <Tooltip key={option.value} text={option.tip ?? (option.iconOnly ? option.label : undefined)} className={`flex ${share}`}>
                         <button
                             type="button"
                             {...option.data}
-                            aria-pressed={selected}
+                            id={tabId}
+                            role={isTablist ? 'tab' : undefined}
+                            aria-selected={isTablist ? selected : undefined}
+                            aria-controls={panelId}
+                            tabIndex={isTablist ? roving.getTabIndex(option.value) : undefined}
+                            aria-pressed={isTablist ? undefined : selected}
                             aria-label={option.iconOnly ? option.label : undefined}
                             aria-disabled={option.disabled || undefined}
                             onClick={() => {

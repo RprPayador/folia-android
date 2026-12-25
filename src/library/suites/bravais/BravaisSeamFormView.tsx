@@ -4,6 +4,7 @@ import type { DailyStyleSelection } from '../../../types/onlineMusic';
 import { toggleDailyStyleTag } from '../../core/collection/dailyStyle';
 import type { BravaisSeamForm } from './bravaisSeamModels';
 import { BravaisSeamFlip } from './BravaisSeamFlip';
+import { useRovingTablist } from '../../../hooks/useRovingTablist';
 
 // src/library/suites/bravais/BravaisSeamFormView.tsx
 // 缝的表单态（设计稿 §10.1「表单态」）：缝原地翻成输入框、确认或选择列表，完成或取消后再翻回。不是导航，不写 history。
@@ -61,7 +62,13 @@ const DailyStylePicker: React.FC<{ form: BravaisSeamForm }> = ({ form }) => {
     const initial = form.dailyStyle?.selection ?? null;
     const [draft, setDraft] = useState<DailyStyleSelection | null>(initial);
     const [activeGroupId, setActiveGroupId] = useState<string | null>(initial?.groupId ?? null);
-    const activeGroup = groups.find(group => group.id === activeGroupId) ?? groups[0];
+    const activeGroup = groups.find(group => group.id === activeGroupId) ?? groups.at(0);
+    const { tablistProps, getTabProps, getPanelProps } = useRovingTablist({
+        tabs: groups.map(group => ({ id: group.id })),
+        activeId: activeGroup?.id ?? null,
+        onSelect: setActiveGroupId,
+        orientation: 'horizontal',
+    });
     const { labels, pending } = form;
     const cancelButton = (
         <button type="button" className="bravais-chrome-button" data-bravais-form-action="cancel" onClick={form.onCancel}>{labels.cancel}</button>
@@ -87,12 +94,13 @@ const DailyStylePicker: React.FC<{ form: BravaisSeamForm }> = ({ form }) => {
     }
     return (
         <>
-            <div className="bravais-form-style-groups" role="tablist" aria-label={labels.title}>
+            <div className="bravais-form-style-groups" {...tablistProps} aria-label={labels.title}>
                 {groups.map(group => {
                     const active = group.id === activeGroup?.id;
                     const picked = draft?.groupId === group.id && draft.tagIds.length > 0;
+                    const tabProps = getTabProps(group.id);
                     return (
-                        <button key={group.id} type="button" role="tab" aria-selected={active}
+                        <button key={group.id} type="button" {...tabProps}
                             className={`bravais-form-style-group${active ? ' is-active' : ''}${picked ? ' has-picks' : ''}`}
                             data-bravais-form-style-group={group.id} onClick={() => setActiveGroupId(group.id)}>
                             {group.name}
@@ -100,9 +108,9 @@ const DailyStylePicker: React.FC<{ form: BravaisSeamForm }> = ({ form }) => {
                     );
                 })}
             </div>
-            <div className="bravais-form-style-tags" role="group" aria-label={activeGroup?.name}>
+            <div className="bravais-form-style-tags" {...(activeGroup ? getPanelProps(activeGroup.id) : { role: 'tabpanel' })}>
                 {(activeGroup?.tags ?? []).map(tag => {
-                    const checked = draft?.groupId === activeGroup?.id && draft.tagIds.includes(tag.id);
+                    const checked = Boolean(activeGroup && draft?.groupId === activeGroup.id && draft.tagIds.includes(tag.id));
                     return (
                         <button key={tag.id} type="button" role="checkbox" aria-checked={checked}
                             className={`bravais-form-style-tag${checked ? ' is-on' : ''}`} data-bravais-form-style-tag={tag.id} disabled={pending}

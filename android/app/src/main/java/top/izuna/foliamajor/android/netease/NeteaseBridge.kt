@@ -50,6 +50,7 @@ class NeteaseBridge(
     private val xeapiCooldownMs: Long = DEFAULT_XEAPI_COOLDOWN_MS,
     private val songUrlHedgeDelayMs: Long = DEFAULT_SONG_URL_HEDGE_DELAY_MS,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val requestTag: Any? = null,
 ) {
     companion object {
         private const val TAG = "NeteaseBridge"
@@ -303,8 +304,9 @@ class NeteaseBridge(
         allowCoreThreadTimeOut(true)
     }
 
-    /** Shuts down bounded worker pools when the hosting activity/bridge is destroyed. */
+    /** Shuts down bounded worker pools and cancels scoped in-flight HTTP calls when the hosting activity/bridge is destroyed. */
     fun close() {
+        requestTag?.let { FoliaHttpClients.cancelByTag(it, httpClient.dispatcher) }
         chunkExecutor.shutdownNow()
         probeExecutor.shutdownNow()
     }
@@ -1331,6 +1333,7 @@ class NeteaseBridge(
             .header("User-Agent", UA_WEAPI)
             .header("Referer", DOMAIN)
             .header("Cookie", serializeCookies(cookies))
+            .apply { if (requestTag != null) tag(requestTag) }
             .build()
         return executePlainRequest(req)
     }
@@ -1372,6 +1375,7 @@ class NeteaseBridge(
             .post(NeteaseCrypto.encodeForm(encrypted).toRequestBody(FORM_MEDIA_TYPE))
             .header("User-Agent", UA_EAPI)
             .header("Cookie", serializeHeaderCookies(headerObj))
+            .apply { if (requestTag != null) tag(requestTag) }
             .build()
         return executePlainRequest(req, effectiveTimeoutMs, callHolder)
     }
@@ -1423,6 +1427,9 @@ class NeteaseBridge(
             .header("x-sdeviceid", devId)
             .header("x-buildver", buildver)
             .header("Cookie", serializeCookies(cookies))
+        if (requestTag != null) {
+            builder.tag(requestTag)
+        }
         cookies["MUSIC_U"]?.let { builder.header("x-music-u", it) }
 
         val callTimeoutMs = computeEffectiveTimeoutMs(timeoutMs, deadlineNanos)
@@ -1540,6 +1547,7 @@ class NeteaseBridge(
                 .post(NeteaseCrypto.encodeForm(form).toRequestBody(FORM_MEDIA_TYPE))
                 .header("User-Agent", UA_ANDROID)
                 .header("Cookie", "deviceId=${URLEncoder.encode(devId, "UTF-8")}")
+                .apply { if (requestTag != null) tag(requestTag) }
                 .build()
             val call = clientWithTimeout(effectiveWaitMs).newCall(req)
             val response = callHolder?.execute(call) ?: call.execute()

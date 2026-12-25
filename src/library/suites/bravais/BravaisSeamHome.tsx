@@ -35,6 +35,7 @@ import { openBravaisFilter } from './useBravaisSeamFilter';
 import { BravaisSeamSourceIcon, shouldUsePhoneSourceTabIcons } from './BravaisSeamSourceIcon';
 import { isAndroidApp } from '../../../utils/androidRuntime';
 import { useAndroidViewport } from '../../../components/android/useAndroidViewport';
+import { useRovingTablist } from '../../../hooks/useRovingTablist';
 import './bravaisHome.css';
 
 // src/library/suites/bravais/BravaisSeamHome.tsx
@@ -127,7 +128,8 @@ export const HomeSeamSections: React.FC<{
     measure?: boolean;
     /** 横的缝（BravaisSeamHomeRow）里排成一行。 */
     orientation?: 'vertical' | 'horizontal';
-}> = ({ sections, label, short, onSelect, measure = false, orientation = 'vertical' }) => {
+    idPrefix?: string;
+}> = ({ sections, label, short, onSelect, measure = false, orientation = 'vertical', idPrefix }) => {
     const reduced = useBravaisReducedTransitions();
     // On Android, arm Framer Motion's layout="position" measurement after the 360ms seam entrance
     // settles so frame-0 mounting avoids synchronous computeBox forced layouts while keeping tab
@@ -139,6 +141,13 @@ export const HomeSeamSections: React.FC<{
         return () => window.clearTimeout(timer);
     }, [layoutArmed]);
     const activeKey = sections.find(section => section.active)?.key ?? '';
+    const { tablistProps, getTabProps } = useRovingTablist({
+        tabs: sections.map(section => ({ id: section.key, disabled: section.disabled })),
+        activeId: activeKey || null,
+        onSelect: key => onSelect?.(key),
+        orientation,
+        idPrefix,
+    });
     const labelText = (section: BravaisHomeSection) => (short ? abbreviateSeamTabLabel(section.label) : section.label);
     const body = (section: BravaisHomeSection) => (
         <>
@@ -154,42 +163,44 @@ export const HomeSeamSections: React.FC<{
         );
     }
     return (
-        <div className={`bravais-seam-sections${short ? ' is-short' : ''}`} role="tablist" aria-label={label} aria-orientation={orientation}>
-            {sections.map(section => (
-                // 换激活项：文字从旧的一行挪到新的一行，各行滑到新位置（只在激活项变了时量，layoutDependency），新的文字像
-                // 翻牌一样转进来；降低动效时不滑、文字淡入。
-                <motion.button
-                    key={section.key}
-                    layout={reduced || !layoutArmed ? false : 'position'}
-                    layoutDependency={activeKey}
-                    transition={{ duration: BRAVAIS_SEAM_FLIP_IN_MS / 1000, ease: BRAVAIS_SEAM_FLIP_IN_EASING_BEZIER }}
-                    type="button"
-                    role="tab"
-                    aria-selected={section.active}
-                    aria-label={section.label}
-                    title={section.title ?? section.label}
-                    disabled={section.disabled}
-                    data-bravais-section={section.key}
-                    className={`bravais-seam-section${section.active ? ' is-active' : ''}`}
-                    onClick={() => onSelect?.(section.key)}
-                >
-                    <SectionIcon section={section} />
-                    <AnimatePresence initial={false}>
-                        {section.active && (
-                            <motion.span
-                                key="label"
-                                className="is-label"
-                                aria-hidden
-                                initial={reduced ? { opacity: 0 } : { rotateY: -90, transformPerspective: 1400 }}
-                                animate={{ rotateY: 0, opacity: 1 }}
-                                transition={{ duration: (reduced ? BRAVAIS_SEAM_FLIP_IN_MS / 2 : BRAVAIS_SEAM_FLIP_IN_MS) / 1000, ease: BRAVAIS_SEAM_FLIP_IN_EASING_BEZIER }}
-                            >
-                                {labelText(section)}
-                            </motion.span>
-                        )}
-                    </AnimatePresence>
-                </motion.button>
-            ))}
+        <div className={`bravais-seam-sections${short ? ' is-short' : ''}`} {...tablistProps} aria-label={label}>
+            {sections.map(section => {
+                const tabProps = getTabProps(section.key);
+                return (
+                    // 换激活项：文字从旧的一行挪到新的一行，各行滑到新位置（只在激活项变了时量，layoutDependency），新的文字像
+                    // 翻牌一样转进来；降低动效时不滑、文字淡入。
+                    <motion.button
+                        key={section.key}
+                        layout={reduced || !layoutArmed ? false : 'position'}
+                        layoutDependency={activeKey}
+                        transition={{ duration: BRAVAIS_SEAM_FLIP_IN_MS / 1000, ease: BRAVAIS_SEAM_FLIP_IN_EASING_BEZIER }}
+                        type="button"
+                        {...tabProps}
+                        aria-label={section.label}
+                        title={section.title ?? section.label}
+                        disabled={section.disabled}
+                        data-bravais-section={section.key}
+                        className={`bravais-seam-section${section.active ? ' is-active' : ''}`}
+                        onClick={() => onSelect?.(section.key)}
+                    >
+                        <SectionIcon section={section} />
+                        <AnimatePresence initial={false}>
+                            {section.active && (
+                                <motion.span
+                                    key="label"
+                                    className="is-label"
+                                    aria-hidden
+                                    initial={reduced ? { opacity: 0 } : { rotateY: -90, transformPerspective: 1400 }}
+                                    animate={{ rotateY: 0, opacity: 1 }}
+                                    transition={{ duration: (reduced ? BRAVAIS_SEAM_FLIP_IN_MS / 2 : BRAVAIS_SEAM_FLIP_IN_MS) / 1000, ease: BRAVAIS_SEAM_FLIP_IN_EASING_BEZIER }}
+                                >
+                                    {labelText(section)}
+                                </motion.span>
+                            )}
+                        </AnimatePresence>
+                    </motion.button>
+                );
+            })}
         </div>
     );
 };
@@ -262,8 +273,17 @@ const HomeSeamHead: React.FC<{
     lead: React.ReactNode;
     onSelectTab?: (key: string) => void;
     measure?: boolean;
-}> = ({ title, hideTitle, tabs, shorts, iconMode, lead, onSelectTab, measure = false }) => {
+    idPrefix?: string;
+}> = ({ title, hideTitle, tabs, shorts, iconMode, lead, onSelectTab, measure = false, idPrefix }) => {
     const tabsClass = `bravais-seam-tabs${!iconMode && shorts ? ' is-short' : ''}${iconMode ? ' is-icon-tabs' : ''}`;
+    const activeTabKey = tabs.find(tab => tab.active)?.key ?? null;
+    const { tablistProps, getTabProps } = useRovingTablist({
+        tabs: tabs.map(tab => ({ id: tab.key, disabled: tab.disabled })),
+        activeId: activeTabKey,
+        onSelect: key => onSelectTab?.(key),
+        orientation: 'vertical',
+        idPrefix,
+    });
     return (
         <div className="bravais-seam-home-head">
             <div className={`bravais-seam-home-title${hideTitle ? ' is-hidden' : ''}`} data-bravais-home-title={measure ? undefined : hideTitle ? 'hidden' : 'shown'}>
@@ -280,25 +300,27 @@ const HomeSeamHead: React.FC<{
                         ))}
                     </div>
                 ) : (
-                    <div className={tabsClass} role="tablist" aria-label={title} aria-orientation="vertical">
-                        {tabs.map((tab, index) => (
-                            <button
-                                key={tab.key}
-                                type="button"
-                                role="tab"
-                                aria-selected={tab.active}
-                                aria-label={iconMode || shorts ? tab.label : undefined}
-                                title={tab.title ?? tab.label}
-                                disabled={tab.disabled}
-                                data-bravais-tab={tab.key}
-                                data-bravais-tab-icon={iconMode ? 'true' : undefined}
-                                data-bravais-tab-short={!iconMode && shorts ? 'true' : undefined}
-                                className={seamTabClassName(tab)}
-                                onClick={() => onSelectTab?.(tab.key)}
-                            >
-                                {iconMode ? <BravaisSeamSourceIcon tabKey={tab.key} /> : (shorts ? shorts[index] : tab.label)}
-                            </button>
-                        ))}
+                    <div className={tabsClass} {...tablistProps} aria-label={title}>
+                        {tabs.map((tab, index) => {
+                            const tabProps = getTabProps(tab.key);
+                            return (
+                                <button
+                                    key={tab.key}
+                                    type="button"
+                                    {...tabProps}
+                                    aria-label={iconMode || shorts ? tab.label : undefined}
+                                    title={tab.title ?? tab.label}
+                                    disabled={tab.disabled}
+                                    data-bravais-tab={tab.key}
+                                    data-bravais-tab-icon={iconMode ? 'true' : undefined}
+                                    data-bravais-tab-short={!iconMode && shorts ? 'true' : undefined}
+                                    className={seamTabClassName(tab)}
+                                    onClick={() => onSelectTab?.(tab.key)}
+                                >
+                                    {iconMode ? <BravaisSeamSourceIcon tabKey={tab.key} /> : (shorts ? shorts[index] : tab.label)}
+                                </button>
+                            );
+                        })}
                     </div>
                 ))}
             </div>
@@ -312,7 +334,9 @@ const BravaisSeamHome: React.FC<{
     setLevel: (level: BravaisSeamLevel) => void;
     /** stage 的直达入口打开（墙上找得到那张卡就以它为起点磁贴）。 */
     openShortcut?: (shortcut: BravaisHomeShortcut) => void;
-}> = ({ layer, compact, setLevel, openShortcut }) => {
+    tabsIdPrefix?: string;
+    sectionsIdPrefix?: string;
+}> = ({ layer, compact, setLevel, openShortcut, tabsIdPrefix, sectionsIdPrefix }) => {
     const { t } = useTranslation();
     const viewport = useAndroidViewport();
     const iconMode = shouldUsePhoneSourceTabIcons(isAndroidApp(), viewport.isTablet);
@@ -368,7 +392,7 @@ const BravaisSeamHome: React.FC<{
                 <div className="bravais-seam-home-nav-content">
                     <div ref={headRef} className="w-full">
                         <HomeSeamHead title={seam.title} hideTitle={level !== 'titled'} tabs={tabs} shorts={short ? shortLabels : null}
-                            iconMode={iconMode} lead={foldButton} onSelectTab={seam.onSelectTab} />
+                            iconMode={iconMode} lead={foldButton} onSelectTab={seam.onSelectTab} idPrefix={tabsIdPrefix} />
                     </div>
                     {/* fb3：中段在页头与工具格之间的剩余空间里竖直居中。 */}
                     <div ref={middleRef} className="bravais-seam-home-middle">
@@ -376,7 +400,7 @@ const BravaisSeamHome: React.FC<{
                             <AnimatePresence initial={false}>{meta}</AnimatePresence>
                             {sections && (
                                 <div ref={slotRef} className="bravais-seam-sections-slot">
-                                    <HomeSeamSections sections={sections} label={seam.meta} short={short} onSelect={home?.onSelectSection} />
+                                    <HomeSeamSections sections={sections} label={seam.meta} short={short} onSelect={home?.onSelectSection} idPrefix={sectionsIdPrefix} />
                                 </div>
                             )}
                             <AnimatePresence initial={false}>

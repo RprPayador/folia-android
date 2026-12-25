@@ -7955,9 +7955,17 @@ export default {
   "a11y": {
     "skipToContent": "Lompat ke konten utama",
     "playerPanel": "Panel pemutar",
+    "playerPanelTabs": "Tab panel pemutar",
     "playbackControls": "Kontrol pemutaran",
     "playerViewHeading": "Sedang Diputar",
     "latticeViewHeading": "Dinding Antrean",
-    "homeViewHeading": "Pustaka Musik"
+    "homeViewHeading": "Pustaka Musik",
+    "streamingViews": "Tampilan streaming",
+    "remoteSheetTabs": "Tab kendali jarak jauh",
+    "librarySections": "Bagian pustaka",
+    "mute": "Bisukan",
+    "unmute": "Bunyikan",
+    "tabNeedsAttention": "Perlu perhatian",
+    "playingSongInCurrentView": "Lagu yang diputar ada di tampilan ini"
   }
 } as const;

@@ -2,6 +2,7 @@ package top.izuna.foliamajor.android.source
 
 import android.content.Context
 import top.izuna.foliamajor.android.ai.AndroidKeystoreAesGcmCipher
+import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.ai.KeyValueStorage
 import top.izuna.foliamajor.android.ai.SecretCipher
 import top.izuna.foliamajor.android.ai.SharedPrefsKeyValueStorage
@@ -164,21 +165,31 @@ class AndroidSourceSecretStore(
             val decoded = if (encoded == null) {
                 null
             } else {
-                cipher.decrypt(encoded)?.trim()?.ifEmpty { null }
+                val decrypted = cipher.decrypt(encoded)?.trim()?.ifEmpty { null }
+                if (decrypted == null) {
+                    // Self-heal corrupted or undecryptable cookie entry so subsequent getStatus() returns false.
+                    storage.remove(cookiePrefKey(cleanId))
+                    storage.remove(updatedPrefKey(cleanId))
+                    updatedAtCache[cleanId] = CacheEntry(null)
+                }
+                decrypted
             }
             cookieCache[cleanId] = CacheEntry(decoded)
             decoded
         }
     }
 
-    fun hasCookie(sourceId: String): Boolean = readCookie(sourceId) != null
+    fun hasCookie(sourceId: String): Boolean = getStatus(sourceId).hasCookie
 
     fun getStatus(sourceId: String): SourceCredentialStatus {
         val cleanId = sourceId.trim()
         if (!isValidSourceId(cleanId)) {
             return SourceCredentialStatus(sourceId = cleanId, hasCookie = false, updatedAt = null)
         }
-        val has = readCookie(cleanId) != null
+        val encoded = synchronized(storeLock) {
+            storage.getString(cookiePrefKey(cleanId))
+        }
+        val has = AndroidKeystoreSecretStore.hasValidCiphertextPayload(encoded)
         val updated = if (has) readUpdatedAt(cleanId) else null
         return SourceCredentialStatus(sourceId = cleanId, hasCookie = has, updatedAt = updated)
     }

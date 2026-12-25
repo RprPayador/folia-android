@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Crosshair } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 // src/components/app/playing-song-locator/GridLocateButton.tsx
 // "Is the song that is playing on this page": the small round button that stands above a grid's
@@ -22,27 +23,34 @@ interface GridLocateButtonProps {
 }
 
 export const GridLocateButton: React.FC<GridLocateButtonProps> = ({ isDaylight, accentColor, isHere, isSeeking, title, onLocate }) => {
+    const { t } = useTranslation();
     const [presses, setPresses] = useState(0);
+    const accessibleLabel = isHere ? `${title} (${t('a11y.playingSongInCurrentView')})` : title;
     return (
         <button
             type="button"
             data-grid-locate={isHere ? 'here' : 'elsewhere'}
             data-grid-locate-seeking={isSeeking ? 'yes' : 'no'}
+            aria-pressed={isHere}
             aria-busy={isSeeking}
-            title={title}
-            aria-label={title}
+            title={accessibleLabel}
+            aria-label={accessibleLabel}
             onClick={() => {
                 setPresses(count => count + 1);
                 onLocate();
             }}
             // It moves with the action button below it: half out of the way on a narrow window, whole on a wide one.
             // 触屏没有悬停可等：没有悬停能力的设备上窄窗口也整颗常驻（否则它永远停在半隐状态），悬停放大只给有悬停的设备。
-            className={`relative mr-1 flex h-10 w-10 translate-x-1/2 items-center justify-center rounded-full opacity-60 shadow-lg backdrop-blur-md transition-all duration-300 active:scale-90 group-hover:translate-x-0 group-hover:opacity-100 md:translate-x-0 md:opacity-100 [@media(hover:hover)]:hover:scale-105 ${isDaylight ? 'bg-white/70 text-zinc-900' : 'bg-black/40 text-white'}`}
+            className={`relative mr-1 flex h-10 w-10 translate-x-1/2 items-center justify-center rounded-full opacity-60 shadow-lg backdrop-blur-md transition-all duration-300 active:scale-90 group-hover:translate-x-0 group-hover:opacity-100 md:translate-x-0 md:opacity-100 [@media(hover:hover)]:hover:scale-105 ${isDaylight ? 'bg-white/70 text-zinc-900' : 'bg-black/40 text-white'} ${isHere ? 'ring-2 ring-current' : ''}`}
+            style={isHere ? { color: accentColor } : undefined}
         >
             {isSeeking
                 ? <span className="locate-seeking pointer-events-none absolute inset-0 rounded-full border" style={{ borderColor: accentColor }} />
                 : presses > 0 && <span key={`ring-${presses}`} className="locate-ring pointer-events-none absolute inset-0 rounded-full border" style={{ borderColor: accentColor }} />}
-            <Crosshair key={presses} size={18} className={presses > 0 ? 'locate-mark' : undefined} style={{ color: isHere ? accentColor : undefined }} />
+            <Crosshair key={presses} size={18} className={presses > 0 ? 'locate-mark' : undefined} />
+            {isHere && (
+                <span aria-hidden="true" className="pointer-events-none absolute h-1.5 w-1.5 rounded-full bg-current" />
+            )}
         </button>
     );
 };

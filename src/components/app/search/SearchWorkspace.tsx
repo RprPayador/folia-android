@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useId, useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -81,6 +81,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
     hasLocalSongs,
 }) => {
     const { t } = useTranslation();
+    const kindTabsId = useId();
     const {
         searchQuery,
         submittedQuery,
@@ -248,6 +249,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                             source={searchSourceTab}
                             kinds={kinds}
                             kind={searchKind}
+                            kindTabsIdPrefix={kindTabsId}
                             onSelectSource={(source) => {
                                 const decision = selectSearchSource(source);
                                 if (decision.shouldSearch) {
@@ -276,7 +278,12 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                         </div>
                     </header>
 
-                    <div className="search-plane mx-auto min-h-0 w-full max-w-5xl flex-1">
+                    <div
+                        className="search-plane mx-auto min-h-0 w-full max-w-5xl flex-1"
+                        id={kinds.length > 1 ? `${kindTabsId}-panel-${searchKind}` : undefined}
+                        role={kinds.length > 1 ? 'tabpanel' : undefined}
+                        aria-labelledby={kinds.length > 1 ? `${kindTabsId}-tab-${searchKind}` : undefined}
+                    >
                         {isSearching ? (
                             <div className="flex h-full items-center justify-center">
                                 <div className="search-loader" role="status" aria-live="polite" aria-label={t('localMusic.searching')}>

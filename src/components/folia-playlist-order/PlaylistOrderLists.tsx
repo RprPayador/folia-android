@@ -27,7 +27,7 @@ const formatDuration = (ms: number | undefined): string => {
 export const OrderCheck = ({ checked, mixed = false }: { checked: boolean; mixed?: boolean }) => (
     <span aria-hidden className={`st-t-fast grid h-4 w-4 shrink-0 place-items-center rounded-[5px] transition-[background-color,box-shadow] ${checked || mixed
         ? 'bg-[var(--st-accent)] text-[color:var(--st-on-accent)]'
-        : 'shadow-[inset_0_0_0_1.5px_var(--st-line2)]'}`}
+        : 'shadow-[inset_0_0_0_1.5px_var(--st-control-border)]'}`}
     >
         {mixed ? <Minus size={11} strokeWidth={3} /> : checked && <Check size={11} strokeWidth={3} />}
     </span>
