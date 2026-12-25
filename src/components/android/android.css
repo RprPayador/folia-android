@@ -145,6 +145,19 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
 
 /* 进度条：填充与圆钮都落在 range 输入拇指真正映射到的位置（拇指 16px 宽，中心从 8px 走到 宽 - 8px），
    手指按到哪里，圆钮就在哪里。全部走合成器 transform，避免 4Hz 播放时钟和切歌时反复触发整栏 layout。 */
+.android-scrubber-input {
+    touch-action: none;
+}
+
+.android-scrubber-track {
+    transition: transform 140ms ease;
+    transform-origin: center;
+}
+
+.android-scrubber[data-scrubbing='true'] .android-scrubber-track {
+    transform: scaleY(1.75);
+}
+
 .android-scrubber-fill {
     transform: translateX(calc(-100% + 8px + (100% - 16px) * var(--android-scrubber-progress, 0)));
 }
@@ -155,11 +168,33 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] {
 
 .android-scrubber-thumb {
     transform: translate(50%, -50%);
+    transition: transform 140ms ease;
+}
+
+.android-scrubber[data-scrubbing='true'] .android-scrubber-thumb {
+    transform: translate(50%, -50%) scale(1.35);
+}
+
+.android-scrubber-bubble {
+    opacity: 0;
+    transform: translate(50%, 4px) scale(0.92);
+    transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.android-scrubber[data-scrubbing='true'] .android-scrubber-bubble {
+    opacity: 1;
+    transform: translate(50%, 0) scale(1);
 }
 
 .android-scrubber-input:focus-visible ~ .android-scrubber-track {
     outline: 2px solid color-mix(in srgb, #fff 92%, transparent);
     outline-offset: 4px;
+}
+
+/* 播放页退场动画期间屏蔽整层指针事件，避免重复点击或穿透卡死。 */
+.android-player-exiting,
+.android-player-exiting * {
+    pointer-events: none !important;
 }
 
 /* Keep desktop floating controls & right panel handle strictly inert on Android player screens. */
@@ -960,10 +995,17 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 @media (prefers-reduced-motion: reduce) {
     html[data-android-stage] [data-testid='player-visual-surface'],
     .android-split-panel,
-    .android-hud-in {
+    .android-hud-in,
+    .android-scrubber-track,
+    .android-scrubber-thumb,
+    .android-scrubber-bubble {
         transition: none;
         animation: none;
     }
+}
+
+html[data-reduce-motion~='uiMicroMotion'] :is(.android-scrubber-track, .android-scrubber-thumb, .android-scrubber-bubble) {
+    transition: none;
 }
 
 
@@ -1082,6 +1124,14 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 }
 
 .android-chrome-button.is-primary { background: var(--android-fill-primary); }
+.android-chrome-button.is-outlined {
+    border: 1px solid var(--android-rule);
+    background: var(--android-fill-soft);
+    padding: 0 18px;
+}
+.android-chrome-button.is-outlined:active:not(:disabled) {
+    background: var(--android-fill-active);
+}
 .android-chrome-button:disabled { opacity: 0.35; cursor: default; }
 .android-chrome-button:focus-visible { outline: 2px solid var(--android-accent); outline-offset: 2px; }
 

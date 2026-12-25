@@ -751,6 +751,7 @@ export default function App() {
         backCollection,
     } = useAppNavigation();
     const reduceLatticeMotion = useReducedMotionFor('lattice');
+    const reduceTransitionOverlay = useReducedMotionFor('transitionOverlay');
     const visualizerAroundWall = useVisualizerAroundWall();
 
     usePlayerBottomBarOffset(playerBottomBarOffset);
@@ -3099,45 +3100,60 @@ export default function App() {
                 <PlayerPanel model={playerPanelModel} />
             )}
 
-            {isAndroidApp() && currentView === 'player' && (
-                <Suspense fallback={null}>
-                    <AndroidPlayerOverlay
-                        currentSong={playerPanelModel.panelProps.playback.currentSong}
-                        coverUrl={playerPanelModel.panelProps.playback.coverUrl}
-                        playerState={playerPanelModel.panelProps.playback.playerState}
-                        currentTime={currentTime}
-                        duration={displayDuration}
-                        loopMode={playerPanelModel.panelProps.playback.loopMode}
-                        isLiked={playerPanelModel.panelProps.playback.isLiked}
-                        isLocalLiked={isFoliaSongLiked(playerPanelModel.panelProps.playback.currentSong)}
-                        visualizerMode={playerPanelModel.panelProps.playback.visualizerMode}
-                        audioQuality={playerPanelModel.panelProps.account.audioQuality}
-                        playQueue={playerPanelModel.panelProps.queue.playQueue}
-                        onBack={playerPanelModel.panelProps.playback.onNavigateHome}
-                        onTogglePlay={playerPanelModel.panelProps.playback.onTogglePlay}
-                        onPrevTrack={playerPanelModel.panelProps.playback.onPrevTrack}
-                        onNextTrack={playerPanelModel.panelProps.playback.onNextTrack}
-                        onSeek={seekMainAudio}
-                        onToggleLoop={playerPanelModel.panelProps.playback.onToggleLoop}
-                        onToggleLike={playerPanelModel.panelProps.playback.onLike}
-                        onToggleLocalLike={handleToggleLocalFavorite}
-                        onToggleCloudLike={handleToggleCloudLike}
-                        onVisualizerModeChange={playerPanelModel.panelProps.playback.onVisualizerModeChange}
-                        onAudioQualityChange={playerPanelModel.panelProps.account.onAudioQualityChange}
-                        onPlaySong={playerPanelModel.panelProps.queue.onPlaySong}
-                        onOpenLattice={handleOpenLattice}
-                        onOpenSettings={playerPanelModel.panelProps.playback.onOpenSettings}
-                        bgMode={bgMode}
-                        hasAiTheme={Boolean(aiTheme)}
-                        hasCustomTheme={hasCustomTheme}
-                        isGeneratingTheme={isGeneratingTheme}
-                        onSelectThemeMode={handleBgModeChange}
-                        onGenerateTheme={generateCurrentSongTheme}
-                        onOpenThemePark={handleOpenThemePark}
-                        onOpenAiSettings={handleOpenAiSettings}
-                    />
-                </Suspense>
-            )}
+            <AnimatePresence>
+                {isAndroidApp() && currentView === 'player' && (
+                    <motion.div
+                        key="android-player-overlay-shell"
+                        data-testid="android-player-transition-shell"
+                        className="pointer-events-none fixed inset-0 z-[75]"
+                        initial={reduceTransitionOverlay ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={reduceTransitionOverlay ? { opacity: 0 } : { opacity: 0, y: 18 }}
+                        transition={{
+                            duration: reduceTransitionOverlay ? 0 : 0.24,
+                            ease: [0.22, 1, 0.36, 1],
+                        }}
+                    >
+                        <Suspense fallback={null}>
+                            <AndroidPlayerOverlay
+                                currentSong={playerPanelModel.panelProps.playback.currentSong}
+                                coverUrl={playerPanelModel.panelProps.playback.coverUrl}
+                                playerState={playerPanelModel.panelProps.playback.playerState}
+                                currentTime={currentTime}
+                                duration={displayDuration}
+                                loopMode={playerPanelModel.panelProps.playback.loopMode}
+                                isLiked={playerPanelModel.panelProps.playback.isLiked}
+                                isLocalLiked={isFoliaSongLiked(playerPanelModel.panelProps.playback.currentSong)}
+                                visualizerMode={playerPanelModel.panelProps.playback.visualizerMode}
+                                audioQuality={playerPanelModel.panelProps.account.audioQuality}
+                                playQueue={playerPanelModel.panelProps.queue.playQueue}
+                                onBack={playerPanelModel.panelProps.playback.onNavigateHome}
+                                onTogglePlay={playerPanelModel.panelProps.playback.onTogglePlay}
+                                onPrevTrack={playerPanelModel.panelProps.playback.onPrevTrack}
+                                onNextTrack={playerPanelModel.panelProps.playback.onNextTrack}
+                                onSeek={seekMainAudio}
+                                onToggleLoop={playerPanelModel.panelProps.playback.onToggleLoop}
+                                onToggleLike={playerPanelModel.panelProps.playback.onLike}
+                                onToggleLocalLike={handleToggleLocalFavorite}
+                                onToggleCloudLike={handleToggleCloudLike}
+                                onVisualizerModeChange={playerPanelModel.panelProps.playback.onVisualizerModeChange}
+                                onAudioQualityChange={playerPanelModel.panelProps.account.onAudioQualityChange}
+                                onPlaySong={playerPanelModel.panelProps.queue.onPlaySong}
+                                onOpenLattice={handleOpenLattice}
+                                onOpenSettings={playerPanelModel.panelProps.playback.onOpenSettings}
+                                bgMode={bgMode}
+                                hasAiTheme={Boolean(aiTheme)}
+                                hasCustomTheme={hasCustomTheme}
+                                isGeneratingTheme={isGeneratingTheme}
+                                onSelectThemeMode={handleBgModeChange}
+                                onGenerateTheme={generateCurrentSongTheme}
+                                onOpenThemePark={handleOpenThemePark}
+                                onOpenAiSettings={handleOpenAiSettings}
+                            />
+                        </Suspense>
+                    </motion.div>
+                )}
+            </AnimatePresence>
 
             <ThemeQuickEditorHost onSaveAiTheme={saveEditedAiDualTheme} onSaveCustomTheme={saveCustomDualTheme} />
 

@@ -473,19 +473,21 @@ const ANDROID_QUEUE_SHEET_CHROME_PX = 96;
 
 /**
  * Computes the virtualized play-queue list height inside the 78vh Android player sheet so short
- * landscape viewports (e.g. 360dp tall) do not clip the list while very small heights still keep
- * at least one visible row.
+ * landscape viewports (e.g. 360dp tall) and bottom gesture safe areas do not clip the list while
+ * very small heights still keep at least one visible row.
  */
 export const computeAndroidQueueListHeight = (
     viewportHeight: number,
     queueLength: number,
     rowHeight = 62,
+    safeBottomPx = 0,
 ): number => {
     if (queueLength <= 0) return 0;
     const safeRowHeight = Math.max(1, rowHeight);
     const safeViewportHeight = Math.max(1, viewportHeight);
+    const safeBottom = Number.isFinite(safeBottomPx) ? Math.max(0, Math.ceil(safeBottomPx)) : 0;
     const maxSheetHeight = Math.floor(safeViewportHeight * ANDROID_QUEUE_SHEET_MAX_VH);
-    const availableHeight = Math.max(safeRowHeight, maxSheetHeight - ANDROID_QUEUE_SHEET_CHROME_PX);
+    const availableHeight = Math.max(safeRowHeight, maxSheetHeight - ANDROID_QUEUE_SHEET_CHROME_PX - safeBottom);
     const preferredHeight = Math.max(safeRowHeight, Math.round(safeViewportHeight * 0.56));
     return Math.min(queueLength * safeRowHeight, Math.min(availableHeight, preferredHeight));
 };
