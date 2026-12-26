@@ -7944,7 +7944,9 @@ export default {
       "externalIntentUnsupported": "Tautan atau konten yang dibagikan ini belum didukung"
     },
     "playback": {
-      "keepScreenOnDesc": "Jaga layar Android tetap menyala selama pemutaran (terhubung dengan tombol Layar Tetap Aktif di pemutar)."
+      "keepScreenOnDesc": "Jaga layar Android tetap menyala selama pemutaran (terhubung dengan tombol Layar Tetap Aktif di pemutar).",
+      "classicSplitFocusList": "Daftar Fokus Layar Terpisah Classic",
+      "classicSplitFocusListDesc": "Gunakan daftar lirik gulir fokus multibaris untuk gaya Classic di layar terpisah lanskap; jika mati, gaya Classic mempertahankan efek cahaya per kata aslinya."
     },
     "sources": {
       "bundledFoot": "Android menyertakan sumber musik daring bawaan dengan jembatan asli; periksa status akun dan masuk di sini.",

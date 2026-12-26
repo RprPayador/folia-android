@@ -9,6 +9,7 @@ import { canAnalyseTracks } from '../../../../services/automix/transitionStrateg
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '../../../../stores/useAutomixSettingsStore';
 import { useDisplaySleepStore } from '../../../../stores/useDisplaySleepStore';
+import { useAndroidUiStore } from '../../../android/androidUiStore';
 import { runsOnWindows } from '../../../../utils/platform';
 import { Button, Chips, Group, Reveal, Row, Segmented, Slider, Status, Toggle, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
 import AudioOutputDeviceRow from './AudioOutputDeviceRow';
@@ -88,6 +89,8 @@ const PlaybackPage: React.FC = () => {
     })));
     const preventSleep = useDisplaySleepStore(state => state.preventDisplaySleepDuringPlayback);
     const setPreventSleep = useDisplaySleepStore(state => state.handleTogglePreventDisplaySleepDuringPlayback);
+    const classicSplitFocusListEnabled = useAndroidUiStore(state => state.classicSplitFocusListEnabled);
+    const setClassicSplitFocusListEnabled = useAndroidUiStore(state => state.setClassicSplitFocusListEnabled);
 
     // Asked on every render, not kept: whether the models are on disk can change while the page is
     // open, and the subscription below only makes the page render again when it does.
@@ -242,6 +245,15 @@ const PlaybackPage: React.FC = () => {
                         hint={t(isAndroid ? 'android.playback.keepScreenOnDesc' : 'options.preventDisplaySleepDuringPlaybackDesc')}
                     >
                         <Toggle checked={preventSleep} onChange={setPreventSleep} />
+                    </Row>
+                )}
+                {isAndroid && (
+                    <Row
+                        testId="android-classic-split-focus-row"
+                        label={t('android.playback.classicSplitFocusList')}
+                        hint={t('android.playback.classicSplitFocusListDesc')}
+                    >
+                        <Toggle checked={classicSplitFocusListEnabled} onChange={setClassicSplitFocusListEnabled} />
                     </Row>
                 )}
                 {voiceInputPause.supported && (

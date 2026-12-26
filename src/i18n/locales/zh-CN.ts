@@ -7944,7 +7944,9 @@ export default {
       "externalIntentUnsupported": "暂不支持直接打开此链接或内容"
     },
     "playback": {
-      "keepScreenOnDesc": "播放期间保持屏幕常亮（与播放页「歌词常亮」共用 Android 窗口常亮能力）。"
+      "keepScreenOnDesc": "播放期间保持屏幕常亮（与播放页「歌词常亮」共用 Android 窗口常亮能力）。",
+      "classicSplitFocusList": "流光分屏聚焦列表",
+      "classicSplitFocusListDesc": "横屏分屏使用「流光」时，改用多行聚焦滚动歌词列表；关闭则保持原版流光逐字效果。"
     },
     "sources": {
       "bundledFoot": "Android 端已内置受支持的在线音乐平台与原生桥接；你可以在此查看账号状态并快速登录。",

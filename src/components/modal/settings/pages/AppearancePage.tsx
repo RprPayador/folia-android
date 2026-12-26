@@ -92,7 +92,7 @@ const AppearancePage: React.FC = () => {
                         value={themeControls.bgMode}
                         options={[
                             { value: 'default', label: t('options.themePresetsDefault') },
-                            ...(themeControls.hasAiTheme ? [{ value: 'ai', label: t('player.aiTheme') }] : []),
+                            ...(themeControls.hasAiTheme ? [{ value: 'ai', label: t('ui.aiTheme') }] : []),
                             { value: 'custom', label: t('options.customTheme'), disabled: !themeControls.hasCustomTheme },
                         ]}
                         onChange={mode => {

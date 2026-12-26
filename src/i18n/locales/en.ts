@@ -7947,7 +7947,9 @@ export default {
       "externalIntentUnsupported": "This link or shared content is not supported yet"
     },
     "playback": {
-      "keepScreenOnDesc": "Keep the Android display awake while playing (shared with the Player's Keep Awake toggle)."
+      "keepScreenOnDesc": "Keep the Android display awake while playing (shared with the Player's Keep Awake toggle).",
+      "classicSplitFocusList": "Classic Split Focus List",
+      "classicSplitFocusListDesc": "Use the multi-line focus-scrolling lyric list for Classic in landscape split-stage; when off, Classic keeps its original per-word glow layout."
     },
     "sources": {
       "bundledFoot": "Android bundles supported online sources with native transport bridging; inspect account status and sign in here.",

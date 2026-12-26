@@ -508,6 +508,13 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         expect(overlaySrc).not.toContain("t('player.aiTheme')");
         expect(overlaySrc).toContain("t('ui.aiTheme')");
 
+        const appearanceSrc = readFileSync(
+            resolve(process.cwd(), 'src/components/modal/settings/pages/AppearancePage.tsx'),
+            'utf8',
+        );
+        expect(appearanceSrc).not.toContain("t('player.aiTheme')");
+        expect(appearanceSrc).toContain("t('ui.aiTheme')");
+
         const lookupKey = (dict: Record<string, unknown>, dottedKey: string): unknown => {
             let current: unknown = dict;
             for (const segment of dottedKey.split('.')) {
