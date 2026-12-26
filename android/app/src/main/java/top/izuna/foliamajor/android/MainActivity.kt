@@ -834,6 +834,7 @@ class MainActivity : BridgeActivity() {
         super.onTrimMemory(level)
         MainActivityLifecycleCleanup.handleTrimMemory(
             level = level,
+            isPlaybackActive = MediaPlaybackService.isCurrentPlaybackActive(),
             executeAsync = { task -> FoliaHttpClients.dispatcher.executorService.execute(task) },
             evictIdleConnections = { FoliaHttpClients.evictIdleConnections() },
         )
