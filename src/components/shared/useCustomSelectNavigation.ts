@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
+import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 import type { CustomSelectOption } from './CustomSelectMenu';
 
 // src/components/shared/useCustomSelectNavigation.ts
@@ -84,6 +85,8 @@ export const useCustomSelectNavigation = ({
     const activeIndex = findOptionIndex(options, active.value);
 
     const close = useCallback(() => setIsOpen(false), []);
+
+    useAndroidBackDismiss(isOpen && !disabled, close);
 
     const select = useCallback((nextValue: string) => {
         onChange(nextValue);
