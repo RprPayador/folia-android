@@ -27,6 +27,7 @@ const HERO_ROW_HEIGHT = 212;
 const HERO_ROW_DESCRIPTION_EXTRA = 24;
 const FOOTER_BASE_HEIGHT = 144;
 const FOOTER_LOAD_MORE_EXTRA = 56;
+const FOOTER_LOAD_MORE_ERROR_EXTRA = 88;
 const AMBIENT_SAMPLE_PX = 128;
 const AMBIENT_CACHE_LIMIT = 64;
 
@@ -176,7 +177,10 @@ interface DetailListRowProps {
     videoTagLabel: string;
     hasMore: boolean;
     isLoadingMore: boolean;
+    loadMoreError: boolean;
     loadMoreLabel: string;
+    loadFailedLabel: string;
+    retryLabel: string;
     heroNode: React.ReactNode;
     onPlayTrack: (song: SongResult) => void;
     onLoadMore: () => void;
@@ -202,7 +206,10 @@ const DetailListRow = ({
     videoTagLabel,
     hasMore,
     isLoadingMore,
+    loadMoreError,
     loadMoreLabel,
+    loadFailedLabel,
+    retryLabel,
     heroNode,
     onPlayTrack,
     onLoadMore,
@@ -238,16 +245,36 @@ const DetailListRow = ({
     return (
         <div style={style} className="px-[var(--android-gutter,16px)]">
             {hasMore && (
-                <div className="flex justify-center pt-4">
-                    <button
-                        type="button"
-                        disabled={isLoadingMore}
-                        onClick={onLoadMore}
-                        className="android-chrome-button is-primary"
-                    >
-                        {isLoadingMore && <Loader2 size={15} className="animate-spin" />}
-                        <span>{loadMoreLabel}</span>
-                    </button>
+                <div className="flex flex-col items-center gap-3 pt-4">
+                    {loadMoreError ? (
+                        <div
+                            role="alert"
+                            data-testid="android-collection-load-more-error"
+                            className="android-notice android-body-text flex w-full items-center justify-between gap-3"
+                        >
+                            <span>{loadFailedLabel}</span>
+                            <button
+                                type="button"
+                                disabled={isLoadingMore}
+                                data-testid="android-collection-load-more-retry"
+                                onClick={onLoadMore}
+                                className="android-chrome-button is-primary shrink-0"
+                            >
+                                {isLoadingMore && <Loader2 size={15} className="animate-spin" />}
+                                <span>{retryLabel}</span>
+                            </button>
+                        </div>
+                    ) : (
+                        <button
+                            type="button"
+                            disabled={isLoadingMore}
+                            onClick={onLoadMore}
+                            className="android-chrome-button is-primary"
+                        >
+                            {isLoadingMore && <Loader2 size={15} className="animate-spin" />}
+                            <span>{loadMoreLabel}</span>
+                        </button>
+                    )}
                 </div>
             )}
         </div>
@@ -268,6 +295,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const [isLoading, setIsLoading] = useState(true);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
     const [hasError, setHasError] = useState(false);
+    const [loadMoreError, setLoadMoreError] = useState(false);
     const [hasMore, setHasMore] = useState(false);
     const [nextOffset, setNextOffset] = useState(0);
     const [isStickyTitleVisible, setIsStickyTitleVisible] = useState(false);
@@ -295,6 +323,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         const gen = ++requestGenRef.current;
         setIsLoading(true);
         setHasError(false);
+        setLoadMoreError(false);
         setTracks([]);
         setHasMore(false);
         setNextOffset(0);
@@ -369,6 +398,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         if (isLoadingMore || !hasMore) return;
         const gen = requestGenRef.current;
         setIsLoadingMore(true);
+        setLoadMoreError(false);
         try {
             const page = collection.type === 'artist'
                 ? await omni.getArtistSongs(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: nextOffset })
@@ -379,6 +409,9 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
             setNextOffset(page.nextOffset);
         } catch (error) {
             console.warn('[AndroidCollectionDetail] Failed to load next track page', error);
+            if (requestGenRef.current === gen) {
+                setLoadMoreError(true);
+            }
         } finally {
             if (requestGenRef.current === gen) {
                 setIsLoadingMore(false);
@@ -417,6 +450,8 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const unknownArtistLabel = t('player.unknownArtist');
     const refreshLabel = t('android.actions.refresh');
     const loadMoreLabel = t('android.streaming.loadMore');
+    const loadFailedLabel = t('android.meta.loadFailed');
+    const retryLabel = t('android.actions.retry');
     const showTrackSourceBadges = collection.type === 'folia_playlist';
     const localSourceLabel = t('android.nav.local');
     const unavailableTagLabel = t('status.songUnavailableTag');
@@ -504,7 +539,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const heroHeight = measuredHeroHeight ?? fallbackHeroHeight;
     const stickyTitleThreshold = Math.max(96, heroHeight - 72);
     const footerHeight = FOOTER_BASE_HEIGHT
-        + (hasMore ? FOOTER_LOAD_MORE_EXTRA : 0)
+        + (hasMore ? (loadMoreError ? FOOTER_LOAD_MORE_ERROR_EXTRA : FOOTER_LOAD_MORE_EXTRA) : 0)
         + (Number.isFinite(safeBottomPx) && safeBottomPx > 0 ? Math.ceil(safeBottomPx) : 0);
     const handleDetailScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
         const shouldShow = event.currentTarget.scrollTop >= stickyTitleThreshold;
@@ -526,7 +561,10 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         videoTagLabel,
         hasMore,
         isLoadingMore,
+        loadMoreError,
         loadMoreLabel,
+        loadFailedLabel,
+        retryLabel,
         heroNode,
         onPlayTrack: handlePlayTrack,
         onLoadMore: handleLoadMoreClick,
@@ -537,8 +575,11 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         hasMore,
         heroNode,
         isLoadingMore,
+        loadFailedLabel,
+        loadMoreError,
         loadMoreLabel,
         localSourceLabel,
+        retryLabel,
         showTrackSourceBadges,
         tracks,
         unavailableTagLabel,
@@ -604,7 +645,11 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                     style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 144px)' }}
                 >
                     {heroNode}
-                    <div className="android-notice android-body-text">
+                    <div
+                        className="android-notice android-body-text"
+                        role={!isLoading && hasError ? 'alert' : 'status'}
+                        aria-live={!isLoading && hasError ? undefined : 'polite'}
+                    >
                         {isLoading ? (
                             <div className="flex items-center gap-3">
                                 <Loader2 size={20} className="animate-spin" />

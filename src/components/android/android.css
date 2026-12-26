@@ -580,12 +580,12 @@ html[data-android-app='true'] .lattice-back {
     transition: transform 200ms ease, background-color 200ms ease, opacity 260ms ease;
 }
 
-html[data-android-app='true'] .lattice-back.is-idle {
+html[data-android-app='true'] .lattice-back.is-idle:not(:focus-visible):not(:focus-within) {
     opacity: 0;
     pointer-events: none;
 }
 
-html[data-android-app='true'] .lattice-tools.is-idle:not(.is-open) > :not(.lattice-tools-stack) {
+html[data-android-app='true'] .lattice-tools.is-idle:not(.is-open):not(:focus-within) > :not(.lattice-tools-stack) {
     opacity: 0;
     pointer-events: none;
 }
@@ -606,7 +606,7 @@ html[data-android-app='true'] .lattice-tools > .relative {
 /* bravais 的隐藏式返回键在触屏上被 WallBackButton.css 的 @media (hover: none) 常驻规则钉住（摸不到热区），
    那条规则多一个类、特异性更高，会压过上面的 .lattice-back.is-idle。Android 下空闲照样隐去，
    按一下屏幕（或任何输入）就回来。 */
-html[data-android-app='true'] .lattice-back.is-concealed.is-idle {
+html[data-android-app='true'] .lattice-back.is-concealed.is-idle:not(:focus-visible):not(:focus-within) {
     opacity: 0;
     pointer-events: none;
 }
@@ -616,7 +616,7 @@ html[data-android-app='true'] .lattice-poster-controls {
     transition: opacity 260ms ease;
 }
 
-html[data-android-app='true'] .lattice-poster-controls.is-idle {
+html[data-android-app='true'] .lattice-poster-controls.is-idle:not(:focus-visible):not(:focus-within) {
     opacity: 0 !important;
     pointer-events: none;
 }

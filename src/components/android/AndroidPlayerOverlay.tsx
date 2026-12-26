@@ -568,10 +568,28 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
     // context or GPU textures) so entering Lattice from the player never stalls on cold module eval.
     useEffect(() => schedulePrewarmLatticeLyricsChunk(400), []);
 
-    // Auto-hide every control after 3.5s without any pointer/key/wheel activity while playing; paused or with a sheet
-    // open they stay. Any press, move or key wakes them (the hook listens on window), so a tap on the stage is enough.
+    // Auto-hide every control after 3.5s without any pointer/key/wheel/focus activity while playing; paused, with a sheet
+    // open, or while keyboard/AT focus stays inside any HUD control they stay visible.
+    const fullscreenBackRef = useRef<HTMLButtonElement>(null);
+    const fullscreenSettingsRef = useRef<HTMLButtonElement>(null);
+    const fullscreenFooterRef = useRef<HTMLElement>(null);
+    const splitTopBarRef = useRef<HTMLDivElement>(null);
+    const splitLikeRowRef = useRef<HTMLDivElement>(null);
+    const splitTransportRef = useRef<HTMLDivElement>(null);
+    const splitActionBarRef = useRef<HTMLDivElement>(null);
+    const hudFocusTargets = useMemo(() => [
+        fullscreenBackRef,
+        fullscreenSettingsRef,
+        fullscreenFooterRef,
+        splitTopBarRef,
+        splitLikeRowRef,
+        splitTransportRef,
+        splitActionBarRef,
+    ], []);
     const anySheetOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen;
-    const hudIdle = useWallChromeIdle(isPlaying && !anySheetOpen);
+    const hudIdle = useWallChromeIdle(isPlaying && !anySheetOpen, undefined, {
+        pauseOnFocusWithin: hudFocusTargets,
+    });
     const hudVisible = !hudIdle;
 
     const rawArtwork = coverUrl || (currentSong ? getSongCoverUrl(currentSong) : '') || '';
@@ -860,7 +878,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     type="button"
                     onClick={onTogglePlay}
                     data-testid={isActiveSurface ? 'android-player-toggle-play' : undefined}
-                    aria-label={isPlaying ? t('android.meta.paused') : t('android.meta.nowPlaying')}
+                    aria-label={isPlaying ? t('player.pause') : t('player.play')}
                     className={`flex items-center justify-center rounded-full transition-transform active:scale-95 ${playSurfaceClass} ${playButtonClass}`}
                 >
                     {isPlaying
@@ -882,6 +900,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     onClick={() => setQueueSheetOpen(true)}
                     data-testid={isActiveSurface ? 'android-queue-btn' : undefined}
                     aria-label={t('android.actions.queue')}
+                    aria-haspopup="dialog"
+                    aria-expanded={isQueueSheetOpen}
                     className={`android-touch-target flex items-center justify-center rounded-full transition-colors active:scale-90 ${
                         isQueueSheetOpen
                             ? (isDaylight ? 'text-zinc-900' : 'text-white')
@@ -928,6 +948,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         type="button"
                         onClick={() => setStylePickerOpen(true)}
                         data-testid={isActiveSurface ? 'android-lyric-style-btn' : undefined}
+                        aria-haspopup="dialog"
+                        aria-expanded={isStylePickerOpen}
                         className={`${tileBase} ${tileNeutral}`}
                     >
                         <Sparkles size={18} className="shrink-0" />
@@ -938,6 +960,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         type="button"
                         onClick={() => setQualityPickerOpen(true)}
                         data-testid={isActiveSurface ? 'android-quality-btn' : undefined}
+                        aria-haspopup="dialog"
+                        aria-expanded={isQualityPickerOpen}
                         className={`${tileBase} ${tileNeutral}`}
                     >
                         <SlidersHorizontal size={18} className="shrink-0" />
@@ -988,6 +1012,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         type="button"
                         onClick={() => setStylePickerOpen(true)}
                         data-testid={isActiveSurface ? 'android-lyric-style-btn' : undefined}
+                        aria-haspopup="dialog"
+                        aria-expanded={isStylePickerOpen}
                         className={`${pillBase} ${pillNeutral}`}
                     >
                         <Sparkles size={15} className="shrink-0" />
@@ -997,6 +1023,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         type="button"
                         onClick={() => setQualityPickerOpen(true)}
                         data-testid={isActiveSurface ? 'android-quality-btn' : undefined}
+                        aria-haspopup="dialog"
+                        aria-expanded={isQualityPickerOpen}
                         className={`${pillBase} ${pillNeutral}`}
                     >
                         <SlidersHorizontal size={15} className="shrink-0" />
@@ -1065,6 +1093,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     data-testid={isActiveSurface ? 'android-lyric-style-btn' : undefined}
                     title={t('android.actions.lyricStyle')}
                     aria-label={t('android.actions.lyricStyle')}
+                    aria-haspopup="dialog"
+                    aria-expanded={isStylePickerOpen}
                     className={`${dockItemBase} ${dockItemNeutral}`}
                 >
                     <Sparkles size={16} className="shrink-0" />
@@ -1077,6 +1107,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     data-testid={isActiveSurface ? 'android-quality-btn' : undefined}
                     title={t('android.actions.quality')}
                     aria-label={t('android.actions.quality')}
+                    aria-haspopup="dialog"
+                    aria-expanded={isQualityPickerOpen}
                     className={`${dockItemBase} ${dockItemNeutral}`}
                 >
                     <SlidersHorizontal size={16} className="shrink-0" />
@@ -1160,10 +1192,13 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                             } ${hudVisible ? 'opacity-100' : 'opacity-0'}`}
                         />
                         <button
+                            ref={fullscreenBackRef}
                             type="button"
                             onClick={onBack}
                             data-testid="android-player-back"
                             aria-label={t('android.actions.backToLibrary')}
+                            inert={!hudVisible}
+                            aria-hidden={!hudVisible || undefined}
                             className={`android-touch-target android-hud-pill-btn relative z-10 inline-flex shrink-0 items-center justify-center rounded-full transition-opacity duration-300 active:scale-95 ${hudFade(hudVisible)}`}
                         >
                             <ChevronLeft size={22} />
@@ -1217,9 +1252,12 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
 
                         {onOpenSettings && (
                             <button
+                                ref={fullscreenSettingsRef}
                                 type="button"
                                 onClick={onOpenSettings}
                                 aria-label={t('android.actions.settings')}
+                                inert={!hudVisible}
+                                aria-hidden={!hudVisible || undefined}
                                 className={`android-touch-target android-hud-pill-btn relative z-10 flex shrink-0 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-300 active:scale-95 ${hudFade(hudVisible)}`}
                             >
                                 <Settings size={20} />
@@ -1228,7 +1266,10 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     </header>
 
                     <footer
+                        ref={fullscreenFooterRef}
                         data-testid="android-player-footer"
+                        inert={!hudVisible}
+                        aria-hidden={!hudVisible || undefined}
                         className={`android-surface-tokens android-fullscreen-hud${isDaylight ? ' is-daylight' : ''} android-hud-in android-hud-scrim-bottom fixed inset-x-0 bottom-0 z-10 transition-opacity duration-300 ${
                             isPhoneLandscape ? 'pt-1.5' : 'pt-10'
                         } ${hudFade(hudVisible)}`}
@@ -1293,7 +1334,12 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     className="android-split-veil pointer-events-none absolute inset-0"
                 />
 
-                <div className={`relative z-10 flex shrink-0 items-center justify-between gap-2 transition-opacity duration-300 ${hudFade(hudVisible)}`}>
+                <div
+                    ref={splitTopBarRef}
+                    inert={!hudVisible}
+                    aria-hidden={!hudVisible || undefined}
+                    className={`relative z-10 flex shrink-0 items-center justify-between gap-2 transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                >
                     <button
                         type="button"
                         onClick={onBack}
@@ -1345,16 +1391,31 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         </p>
                     </div>
 
-                    <div className={`mt-3 w-full max-w-[420px] transition-opacity duration-300 ${hudFade(hudVisible)}`}>
+                    <div
+                        ref={splitLikeRowRef}
+                        inert={!hudVisible}
+                        aria-hidden={!hudVisible || undefined}
+                        className={`mt-3 w-full max-w-[420px] transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                    >
                         {renderDualLikeRow('tablet', isSplitLandscape)}
                     </div>
 
-                    <div className={`mt-4 w-full max-w-[420px] space-y-2 transition-opacity duration-300 ${hudFade(hudVisible)}`}>
+                    <div
+                        ref={splitTransportRef}
+                        inert={!hudVisible}
+                        aria-hidden={!hudVisible || undefined}
+                        className={`mt-4 w-full max-w-[420px] space-y-2 transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                    >
                         {renderScrubber(false)}
                         {renderTransportRow('tablet', isSplitLandscape)}
                     </div>
 
-                    <div className={`mt-4 w-full max-w-[460px] transition-opacity duration-300 ${hudFade(hudVisible)}`}>
+                    <div
+                        ref={splitActionBarRef}
+                        inert={!hudVisible}
+                        aria-hidden={!hudVisible || undefined}
+                        className={`mt-4 w-full max-w-[460px] transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                    >
                         {renderActionBar('tablet', isSplitLandscape)}
                     </div>
                 </div>

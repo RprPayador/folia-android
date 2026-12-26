@@ -6,12 +6,18 @@ import { resolve } from 'node:path';
 import { motionValue } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AndroidCookieLoginDialog } from '../../../src/components/android/AndroidCookieLoginDialog';
+import { AndroidCollectionDetail } from '../../../src/components/android/AndroidCollectionDetail';
+import { AndroidHomeSurface } from '../../../src/components/android/AndroidHomeSurface';
 import { AndroidPlayerOverlay, AndroidScrubber } from '../../../src/components/android/AndroidPlayerOverlay';
 import { AndroidTouchLibraryReturnButton } from '../../../src/components/android/AndroidTouchLibraryReturnButton';
 import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
+import { LocalTrackSortMenu } from '../../../src/components/shared/LocalTrackSortMenu';
+import { WALL_CHROME_IDLE_MS } from '../../../src/components/wall/useWallChromeIdle';
+import { usePlaybackStore } from '../../../src/stores/usePlaybackStore';
 import { useThemeSettingsStore } from '../../../src/stores/useThemeSettingsStore';
 import { omni } from '../../../src/services/onlineMusic/omni';
 import { PlayerState, type SongResult } from '../../../src/types';
+import type { ProviderCollection } from '../../../src/types/onlineMusic';
 import type { LibraryAccountController } from '../../../src/library/core/account/account.contract';
 
 // Verifies semantic theme tokens, daylight contrast classes, Portal rendering, >=44px touch targets, and dialog a11y across Android overlays.
@@ -322,5 +328,501 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(css).toContain('.bravais-root.is-daylight .bravais-focus-menu');
         expect(css).toContain('.android-track-tag.is-warning { border-color: var(--android-warning-border); color: var(--android-warning-ink); }');
         expect(css).not.toContain('.android-track-tag.is-warning { border-color: var(--android-warning-border); color: #f59e0b; }');
+        expect(css).toContain('.lattice-back.is-idle:not(:focus-visible):not(:focus-within)');
+        expect(css).toContain('.lattice-tools.is-idle:not(.is-open):not(:focus-within) > :not(.lattice-tools-stack)');
+        expect(css).toContain('.lattice-poster-controls.is-idle:not(:focus-visible):not(:focus-within)');
+    });
+
+    it('binds standard action aria-labels (player.pause / player.play) on AndroidPlayerOverlay play/pause button', async () => {
+        const song = makeSong('track-play-label', 'Action Label Song');
+        const currentTime = motionValue(12);
+        const makeProps = (playerState: PlayerState) => ({
+            currentSong: song,
+            coverUrl: null,
+            playerState,
+            currentTime,
+            duration: 215,
+            loopMode: 'off' as const,
+            isLiked: false,
+            visualizerMode: 'classic',
+            audioQuality: 'standard' as const,
+            playQueue: [song],
+            onBack: vi.fn(),
+            onTogglePlay: vi.fn(),
+            onPrevTrack: vi.fn(),
+            onNextTrack: vi.fn(),
+            onSeek: vi.fn(),
+            onToggleLoop: vi.fn(),
+            onToggleLike: vi.fn(),
+            onVisualizerModeChange: vi.fn(),
+            onAudioQualityChange: vi.fn(),
+            onPlaySong: vi.fn(),
+            onSelectThemeMode: vi.fn(),
+            onGenerateTheme: vi.fn(),
+            onOpenThemePark: vi.fn(),
+            onOpenAiSettings: vi.fn(),
+        });
+
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, makeProps(PlayerState.PLAYING)));
+        });
+        const playingBtn = container.querySelector('[data-testid="android-player-toggle-play"]') as HTMLButtonElement | null;
+        expect(playingBtn?.getAttribute('aria-label')).toBe('player.pause');
+
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, makeProps(PlayerState.PAUSED)));
+        });
+        const pausedBtn = container.querySelector('[data-testid="android-player-toggle-play"]') as HTMLButtonElement | null;
+        expect(pausedBtn?.getAttribute('aria-label')).toBe('player.play');
+    });
+
+    it('pauses AndroidPlayerOverlay HUD idle while focused and sets inert on all hidden HUD regions in fullscreen and split-stage', async () => {
+        vi.useFakeTimers();
+        try {
+            const setViewport = (width: number, height: number) => {
+                Object.defineProperty(window, 'innerWidth', { value: width, configurable: true, writable: true });
+                Object.defineProperty(window, 'innerHeight', { value: height, configurable: true, writable: true });
+                window.dispatchEvent(new Event('resize'));
+            };
+            const song = makeSong('track-hud-inert', 'Focus Safe Song');
+            const currentTime = motionValue(10);
+            const props = {
+                currentSong: song,
+                coverUrl: null,
+                playerState: PlayerState.PLAYING,
+                currentTime,
+                duration: 215,
+                loopMode: 'off' as const,
+                isLiked: false,
+                visualizerMode: 'classic',
+                audioQuality: 'standard' as const,
+                playQueue: [song],
+                onBack: vi.fn(),
+                onOpenSettings: vi.fn(),
+                onTogglePlay: vi.fn(),
+                onPrevTrack: vi.fn(),
+                onNextTrack: vi.fn(),
+                onSeek: vi.fn(),
+                onToggleLoop: vi.fn(),
+                onToggleLike: vi.fn(),
+                onVisualizerModeChange: vi.fn(),
+                onAudioQualityChange: vi.fn(),
+                onPlaySong: vi.fn(),
+                onSelectThemeMode: vi.fn(),
+                onGenerateTheme: vi.fn(),
+                onOpenThemePark: vi.fn(),
+                onOpenAiSettings: vi.fn(),
+            };
+
+            // Fullscreen portrait
+            setViewport(390, 844);
+            useAndroidUiStore.setState({ stageStyle: 'fullscreen' });
+            await act(async () => {
+                root.render(React.createElement(AndroidPlayerOverlay, props));
+            });
+
+            const backBtn = container.querySelector('[data-testid="android-player-back"]') as HTMLButtonElement;
+            const settingsBtn = container.querySelector('header button[aria-label="android.actions.settings"]') as HTMLButtonElement;
+            const footer = container.querySelector('[data-testid="android-player-footer"]') as HTMLElement;
+
+            // Focus stays inside backBtn -> HUD must remain visible past 3.5s
+            await act(async () => {
+                backBtn.focus();
+                window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+                vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 1500);
+            });
+            expect(backBtn.hasAttribute('inert')).toBe(false);
+            expect(settingsBtn.hasAttribute('inert')).toBe(false);
+            expect(footer.hasAttribute('inert')).toBe(false);
+
+            // Blur and wait 3.5s -> fullscreen controls & split controls receive inert + aria-hidden
+            await act(async () => {
+                backBtn.blur();
+                window.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+                vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
+            });
+            expect(backBtn.hasAttribute('inert')).toBe(true);
+            expect(backBtn.getAttribute('aria-hidden')).toBe('true');
+            expect(settingsBtn.hasAttribute('inert')).toBe(true);
+            expect(footer.hasAttribute('inert')).toBe(true);
+            expect(footer.getAttribute('aria-hidden')).toBe('true');
+
+            // Keydown wakes HUD and removes inert
+            await act(async () => {
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            });
+            expect(backBtn.hasAttribute('inert')).toBe(false);
+            expect(footer.hasAttribute('inert')).toBe(false);
+
+            // Split-landscape mode: verify all 4 split HUD containers get inert when idle
+            setViewport(1280, 800);
+            useAndroidUiStore.setState({ stageStyle: 'split' });
+            await act(async () => {
+                root.render(React.createElement(AndroidPlayerOverlay, props));
+            });
+            const splitAside = container.querySelector('[data-testid="android-split-stage-left"]') as HTMLElement;
+            await act(async () => {
+                vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
+            });
+            const splitInertRegions = splitAside.querySelectorAll(':scope > div[inert], :scope > div > div[inert]');
+            expect(splitInertRegions.length).toBe(4);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('exposes aria-haspopup="dialog" and reactive aria-expanded on queue, style, and quality triggers across all 3 layouts', async () => {
+        const setViewport = (width: number, height: number) => {
+            Object.defineProperty(window, 'innerWidth', { value: width, configurable: true, writable: true });
+            Object.defineProperty(window, 'innerHeight', { value: height, configurable: true, writable: true });
+            window.dispatchEvent(new Event('resize'));
+        };
+        const song = makeSong('track-dialog-triggers', 'Dialog Triggers');
+        const currentTime = motionValue(0);
+        const renderOverlay = () => React.createElement(AndroidPlayerOverlay, {
+            currentSong: song,
+            coverUrl: null,
+            playerState: PlayerState.PAUSED,
+            currentTime,
+            duration: 215,
+            loopMode: 'off',
+            isLiked: false,
+            visualizerMode: 'classic',
+            audioQuality: 'standard',
+            playQueue: [song],
+            onBack: vi.fn(),
+            onTogglePlay: vi.fn(),
+            onPrevTrack: vi.fn(),
+            onNextTrack: vi.fn(),
+            onSeek: vi.fn(),
+            onToggleLoop: vi.fn(),
+            onToggleLike: vi.fn(),
+            onVisualizerModeChange: vi.fn(),
+            onAudioQualityChange: vi.fn(),
+            onPlaySong: vi.fn(),
+            onSelectThemeMode: vi.fn(),
+            onGenerateTheme: vi.fn(),
+            onOpenThemePark: vi.fn(),
+            onOpenAiSettings: vi.fn(),
+        });
+
+        const viewports: Array<[string, number, number]> = [
+            ['phone-portrait', 390, 844],
+            ['phone-landscape', 844, 390],
+            ['tablet', 1024, 768],
+        ];
+
+        for (const [, width, height] of viewports) {
+            await act(async () => {
+                setViewport(width, height);
+                useAndroidUiStore.setState({
+                    stageStyle: 'fullscreen',
+                    isQueueSheetOpen: false,
+                    isStylePickerOpen: false,
+                    isQualityPickerOpen: false,
+                });
+                root.render(renderOverlay());
+            });
+
+            const queueBtn = container.querySelector('[data-testid="android-queue-btn"]') as HTMLButtonElement;
+            const styleBtn = container.querySelector('[data-testid="android-lyric-style-btn"]') as HTMLButtonElement;
+            const qualityBtn = container.querySelector('[data-testid="android-quality-btn"]') as HTMLButtonElement;
+
+            expect(queueBtn.getAttribute('aria-haspopup')).toBe('dialog');
+            expect(queueBtn.getAttribute('aria-expanded')).toBe('false');
+            expect(styleBtn.getAttribute('aria-haspopup')).toBe('dialog');
+            expect(styleBtn.getAttribute('aria-expanded')).toBe('false');
+            expect(qualityBtn.getAttribute('aria-haspopup')).toBe('dialog');
+            expect(qualityBtn.getAttribute('aria-expanded')).toBe('false');
+
+            await act(async () => {
+                useAndroidUiStore.setState({ isQueueSheetOpen: true, isStylePickerOpen: true, isQualityPickerOpen: true });
+            });
+            expect(queueBtn.getAttribute('aria-expanded')).toBe('true');
+            expect(styleBtn.getAttribute('aria-expanded')).toBe('true');
+            expect(qualityBtn.getAttribute('aria-expanded')).toBe('true');
+        }
+    });
+
+    it('renders semantic h1 around mobile streaming trigger and standard play/pause aria-label in AndroidHomeSurface mini-player', async () => {
+        class MockResizeObserver {
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        }
+        vi.stubGlobal('ResizeObserver', MockResizeObserver);
+        try {
+            Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true, writable: true });
+            Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true, writable: true });
+
+            const song = makeSong('mini-track-1', 'Mini Song');
+            useAndroidUiStore.setState({ activeSection: 'streaming' });
+            usePlaybackStore.setState({ playerState: PlayerState.PLAYING });
+
+            const accountSnapshot = {
+                providers: [],
+                activeProviderId: 'netease',
+                pendingSwitch: null,
+            };
+            const account = {
+                getSnapshot: () => accountSnapshot,
+                subscribe: () => () => undefined,
+            } as unknown as LibraryAccountController;
+            const actionsSnapshot = {
+                isRefreshing: false,
+                refresh: vi.fn(),
+                openSettings: vi.fn(),
+            };
+            const homeResources = {
+                actions: {
+                    getSnapshot: () => actionsSnapshot,
+                    subscribe: () => () => undefined,
+                },
+            } as unknown as React.ComponentProps<typeof AndroidHomeSurface>['homeResources'];
+
+            const renderHome = () => React.createElement(AndroidHomeSurface, {
+                account,
+                homeResources,
+                user: null,
+                playlists: [],
+                localSongs: [],
+                localPlaylists: [],
+                onRefreshLocalPlaylists: vi.fn(),
+                onRefreshLocalSongs: vi.fn(),
+                currentTrack: song,
+                onPlaySong: vi.fn(),
+                onTogglePlayback: vi.fn(),
+                onBackToPlayer: vi.fn(),
+                onRefreshUser: vi.fn(),
+            });
+
+            await act(async () => {
+                window.dispatchEvent(new Event('resize'));
+                root.render(renderHome());
+            });
+
+            // Mobile portrait streaming header preserves a unique semantic <h1> wrapping the menu trigger button.
+            const h1s = container.querySelectorAll('h1');
+            expect(h1s.length).toBe(1);
+            const trigger = h1s[0].querySelector('[data-testid="android-mobile-streaming-menu-trigger"]') as HTMLButtonElement | null;
+            expect(trigger).not.toBeNull();
+            expect(trigger?.getAttribute('aria-haspopup')).toBe('menu');
+
+            // Mini-player play/pause button uses standard action aria-labels.
+            const miniPlayer = container.querySelector('[data-testid="android-mini-player"]') as HTMLElement;
+            const pauseBtn = miniPlayer.querySelector('button[aria-label="player.pause"]');
+            expect(pauseBtn).not.toBeNull();
+
+            await act(async () => {
+                usePlaybackStore.setState({ playerState: PlayerState.PAUSED });
+            });
+            const playBtn = miniPlayer.querySelector('button[aria-label="player.play"]');
+            expect(playBtn).not.toBeNull();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('announces loading, empty, initial error, and loadMore pagination error with retry recovery in AndroidCollectionDetail', async () => {
+        class MockResizeObserver {
+            private cb: ResizeObserverCallback;
+            constructor(cb: ResizeObserverCallback) {
+                this.cb = cb;
+            }
+            observe(target: Element) {
+                this.cb(
+                    [
+                        {
+                            target,
+                            contentRect: {
+                                width: 390,
+                                height: 680,
+                                top: 0,
+                                left: 0,
+                                bottom: 680,
+                                right: 390,
+                                x: 0,
+                                y: 0,
+                                toJSON: () => ({}),
+                            },
+                        } as ResizeObserverEntry,
+                    ],
+                    this as unknown as ResizeObserver,
+                );
+            }
+            unobserve() {}
+            disconnect() {}
+        }
+        vi.stubGlobal('ResizeObserver', MockResizeObserver);
+        try {
+            const collection: ProviderCollection = {
+                id: 'col-a11y',
+                name: 'A11y Playlist',
+                type: 'playlist',
+                providerId: 'netease',
+            };
+            type CollectionTracksPage = Awaited<ReturnType<typeof omni.getCollectionTracks>>;
+            type CollectionTrackItem = CollectionTracksPage['items'][number];
+            const firstTrack = makeSong('col-track-1', 'First Track') as unknown as CollectionTrackItem;
+            const secondTrack = makeSong('col-track-2', 'Second Track') as unknown as CollectionTrackItem;
+
+            let resolveInitial!: (value: CollectionTracksPage) => void;
+            const getTracksSpy = vi.spyOn(omni, 'getCollectionTracks').mockImplementation(
+                () => new Promise<CollectionTracksPage>(resolve => { resolveInitial = resolve; }),
+            );
+
+            await act(async () => {
+                root.render(React.createElement(AndroidCollectionDetail, {
+                    collection,
+                    providerId: 'netease',
+                    isSplitPane: false,
+                    onPlaySong: vi.fn(),
+                    onClose: vi.fn(),
+                }));
+            });
+
+            // 1) Loading state uses polite status live region
+            const loadingNotice = container.querySelector('.android-notice') as HTMLElement;
+            expect(loadingNotice.getAttribute('role')).toBe('status');
+            expect(loadingNotice.getAttribute('aria-live')).toBe('polite');
+
+            // 2) Empty state uses polite status live region
+            await act(async () => {
+                resolveInitial({ items: [], hasMore: false, nextOffset: 0 });
+                await Promise.resolve();
+            });
+            const emptyNotice = container.querySelector('.android-notice') as HTMLElement;
+            expect(emptyNotice.getAttribute('role')).toBe('status');
+            expect(emptyNotice.getAttribute('aria-live')).toBe('polite');
+
+            // 3) Initial load error uses role="alert" without conflicting aria-live
+            getTracksSpy.mockRejectedValueOnce(new Error('network error'));
+            const refreshBtn = container.querySelector('button[aria-label="android.actions.refresh"]') as HTMLButtonElement;
+            await act(async () => {
+                refreshBtn.click();
+                await Promise.resolve();
+            });
+            const errorNotice = container.querySelector('.android-notice') as HTMLElement;
+            expect(errorNotice.getAttribute('role')).toBe('alert');
+            expect(errorNotice.getAttribute('aria-live')).toBeNull();
+
+            // 4) Load page 1 with hasMore=true, then fail loadMore -> shows role="alert" + retry button -> retry succeeds
+            getTracksSpy
+                .mockResolvedValueOnce({ items: [firstTrack], hasMore: true, nextOffset: 1 })
+                .mockRejectedValueOnce(new Error('page 2 failed'))
+                .mockResolvedValueOnce({ items: [secondTrack], hasMore: false, nextOffset: 2 });
+
+            await act(async () => {
+                refreshBtn.click();
+                await Promise.resolve();
+            });
+
+            const loadMoreBtn = Array.from(container.querySelectorAll('button')).find(
+                btn => btn.textContent?.includes('android.streaming.loadMore'),
+            ) as HTMLButtonElement;
+            expect(loadMoreBtn).toBeDefined();
+
+            await act(async () => {
+                loadMoreBtn.click();
+                await Promise.resolve();
+            });
+
+            const loadMoreAlert = container.querySelector('[data-testid="android-collection-load-more-error"]') as HTMLElement | null;
+            expect(loadMoreAlert).not.toBeNull();
+            expect(loadMoreAlert?.getAttribute('role')).toBe('alert');
+
+            const retryBtn = container.querySelector('[data-testid="android-collection-load-more-retry"]') as HTMLButtonElement;
+            await act(async () => {
+                retryBtn.click();
+                await Promise.resolve();
+            });
+            expect(container.querySelector('[data-testid="android-collection-load-more-error"]')).toBeNull();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('supports full keyboard navigation, roving tabIndex, and focus restoration in LocalTrackSortMenu', async () => {
+        const onFieldChange = vi.fn();
+        await act(async () => {
+            root.render(React.createElement(LocalTrackSortMenu, {
+                field: 'fileLastModified',
+                onFieldChange,
+            }));
+        });
+
+        const trigger = container.querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement;
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+        // Open menu -> focus moves to active menuitemradio (index 1: fileLastModified)
+        await act(async () => {
+            trigger.click();
+        });
+        const menu = container.querySelector('[role="menu"]') as HTMLElement;
+        const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'));
+        expect(items.length).toBe(3);
+        expect(document.activeElement).toBe(items[1]);
+        expect(items[0].tabIndex).toBe(-1);
+        expect(items[1].tabIndex).toBe(0);
+        expect(items[2].tabIndex).toBe(-1);
+
+        // ArrowDown -> index 2 -> wraps to index 0
+        await act(async () => {
+            menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+        });
+        expect(document.activeElement).toBe(items[2]);
+        expect(items[2].tabIndex).toBe(0);
+
+        await act(async () => {
+            menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+        });
+        expect(document.activeElement).toBe(items[0]);
+
+        // ArrowUp wraps back to index 2
+        await act(async () => {
+            menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+        });
+        expect(document.activeElement).toBe(items[2]);
+
+        // Home -> index 0, End -> index 2
+        await act(async () => {
+            menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+        });
+        expect(document.activeElement).toBe(items[0]);
+
+        await act(async () => {
+            menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+        });
+        expect(document.activeElement).toBe(items[2]);
+
+        // Escape closes menu and restores focus to trigger
+        await act(async () => {
+            menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+        expect(document.activeElement).toBe(trigger);
+
+        // Re-open and press Tab -> closes menu and restores focus to trigger
+        await act(async () => {
+            trigger.click();
+        });
+        const reopenedMenu = container.querySelector('[role="menu"]') as HTMLElement;
+        await act(async () => {
+            reopenedMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+        });
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+        expect(document.activeElement).toBe(trigger);
+
+        // Re-open and select an option -> calls onFieldChange, closes menu, and restores focus to trigger
+        await act(async () => {
+            trigger.click();
+        });
+        const thirdItem = container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')[2];
+        await act(async () => {
+            thirdItem.click();
+        });
+        expect(onFieldChange).toHaveBeenCalledWith('albumTrack');
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+        expect(document.activeElement).toBe(trigger);
     });
 });
