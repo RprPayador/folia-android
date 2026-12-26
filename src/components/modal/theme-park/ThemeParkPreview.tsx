@@ -27,6 +27,7 @@ import type { LivePreviewContent } from '../../visualizer/preview/livePreviewFee
 import { Tooltip } from '../settings/kit';
 import { SAMPLE_COLOR_MOTION_CLASS, ThemeSampleButton, ThemeSampleCard, themeSampleVars } from './ThemeSample';
 import type { EditableMode } from './themeParkDraft';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 
 // src/components/modal/theme-park/ThemeParkPreview.tsx
 // The sample of the Theme Park editor: the draft theme through the same VisualizerRenderer the
@@ -140,6 +141,7 @@ const ThemePreview: React.FC<{
     boxRef,
 }) => {
         const { t } = useTranslation();
+        const isAndroid = isAndroidApp();
         const pauseLabel = isPaused ? t('ui.playPreview') : t('ui.pausePreview');
 
         return (
@@ -203,7 +205,7 @@ const ThemePreview: React.FC<{
                     value={previewSource}
                     onChange={onPreviewSourceChange}
                     liveEmpty={previewSource === 'live' && liveContent === null}
-                    className="absolute right-[60px] top-3 z-30 inline-flex"
+                    className={`absolute ${isAndroid ? 'right-[68px]' : 'right-[60px]'} top-3 z-30 inline-flex`}
                 />
                 <Tooltip text={pauseLabel} className="absolute right-3 top-3 z-30 inline-flex">
                     <button
@@ -213,7 +215,7 @@ const ThemePreview: React.FC<{
                             onTogglePause();
                         }}
                         aria-label={pauseLabel}
-                        className="st-t-fast grid h-8 w-8 place-items-center rounded-full bg-black/45 text-white transition-colors hover:bg-black/65"
+                        className={`st-icon-btn st-t-fast grid ${isAndroid ? 'h-11 w-11' : 'h-8 w-8'} place-items-center rounded-full bg-black/45 text-white transition-colors hover:bg-black/65`}
                     >
                         {isPaused ? <Play size={14} className="translate-x-[1px]" fill="currentColor" /> : <Pause size={14} fill="currentColor" />}
                     </button>

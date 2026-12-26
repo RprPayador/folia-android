@@ -34,7 +34,7 @@ import { useBravaisUiStore } from './bravaisUiStore';
 import { openBravaisFilter } from './useBravaisSeamFilter';
 import { BravaisSeamSourceIcon, shouldUsePhoneSourceTabIcons } from './BravaisSeamSourceIcon';
 import { isAndroidApp } from '../../../utils/androidRuntime';
-import { useAndroidViewport } from '../../../components/android/useAndroidViewport';
+import { useAndroidViewport, type AndroidViewportState } from '../../../components/android/useAndroidViewport';
 import { useRovingTablist } from '../../../hooks/useRovingTablist';
 import './bravaisHome.css';
 
@@ -328,6 +328,12 @@ const HomeSeamHead: React.FC<{
     );
 };
 
+/** Android 手机横屏矮视口判定：仅在 Android 运行且为 phone-landscape 或视口高度 ≤ 480px 时启用紧凑缝栏。 */
+export const isAndroidShortLandscapeSeam = (
+    androidApp: boolean,
+    viewport: Pick<AndroidViewportState, 'profile' | 'height'>,
+): boolean => androidApp && (viewport.profile === 'phone-landscape' || viewport.height <= 480);
+
 const BravaisSeamHome: React.FC<{
     layer: BravaisLayer;
     compact: boolean;
@@ -339,7 +345,9 @@ const BravaisSeamHome: React.FC<{
 }> = ({ layer, compact, setLevel, openShortcut, tabsIdPrefix, sectionsIdPrefix }) => {
     const { t } = useTranslation();
     const viewport = useAndroidViewport();
-    const iconMode = shouldUsePhoneSourceTabIcons(isAndroidApp(), viewport.isTablet);
+    const androidApp = isAndroidApp();
+    const iconMode = shouldUsePhoneSourceTabIcons(androidApp, viewport.isTablet);
+    const shortLandscape = isAndroidShortLandscapeSeam(androidApp, viewport);
     const { seam } = layer;
     const home = seam.home;
     const tabs = seam.tabs ?? [];
@@ -358,12 +366,12 @@ const BravaisSeamHome: React.FC<{
     const fullSlotRef = useRef<HTMLDivElement>(null);
     const jumpsRef = useRef<HTMLDivElement>(null);
     const jumpsMeasureRef = useRef<HTMLDivElement>(null);
-    const pageLayout = home ? homePageLayout(home, compact) : { cells: 0, columns: 1 };
+    const pageLayout = home ? homePageLayout(home, compact, { compactDock: shortLandscape }) : { cells: 0, columns: 1 };
     const fit = useBravaisSeamTabsFit({
         navRef, headRef, middleRef, bodyRef, slotRef, titledHeadRef, bareHeadRef, fullSlotRef, jumpsRef, jumpsMeasureRef,
         pageCells: pageLayout.cells, pageColumns: pageLayout.columns,
     });
-    const { level, overflowing } = fit;
+    const { level, overflowing, canScrollUp, canScrollDown } = fit;
     const short = level === 'short';
     // 直达入口放得下就在中段，否则挪进「⋯」菜单（先于二级切换让位）。
     const shortcutsInColumn = hasJumps && fit.shortcuts;
@@ -386,9 +394,9 @@ const BravaisSeamHome: React.FC<{
         </button>
     );
     return (
-        <div className={`bravais-seam-home${compact ? ' is-compact' : ''}${short ? ' has-short-tabs' : ''}`} data-bravais-home-seam
+        <div className={`bravais-seam-home${compact ? ' is-compact' : ''}${short ? ' has-short-tabs' : ''}${shortLandscape ? ' is-short-landscape' : ''}`} data-bravais-home-seam
             data-bravais-home-fit={level} data-bravais-home-shortcuts={hasJumps ? (shortcutsInColumn ? 'column' : 'menu') : undefined}>
-            <div ref={navRef} className={`bravais-seam-home-nav${overflowing ? ' is-overflowing' : ''}`}>
+            <div ref={navRef} className={`bravais-seam-home-nav${overflowing ? ' is-overflowing' : ''}${overflowing && canScrollUp ? ' can-scroll-up' : ''}${overflowing && canScrollDown ? ' can-scroll-down' : ''}`}>
                 <div className="bravais-seam-home-nav-content">
                     <div ref={headRef} className="w-full">
                         <HomeSeamHead title={seam.title} hideTitle={level !== 'titled'} tabs={tabs} shorts={short ? shortLabels : null}
@@ -463,7 +471,7 @@ const BravaisSeamHome: React.FC<{
             {/* fb4：账户入口贴在工具格正上方（不在中段），平台列表从它往上弹出、盖在导航区上。 */}
             {home?.account && <BravaisSeamAccountSlot account={home.account} compact={compact} />}
             {home && (
-                <BravaisSeamHomeTools home={home} compact={compact} onExpand={expand}
+                <BravaisSeamHomeTools home={home} compact={compact} compactDock={shortLandscape} onExpand={expand}
                     menuShortcuts={shortcuts && !shortcutsInColumn ? shortcuts : null} onOpenShortcut={openShortcut}
                     menuEntries={entries && !shortcutsInColumn ? entries : null} pageLimit={fit.pageRows * pageLayout.columns} />
             )}

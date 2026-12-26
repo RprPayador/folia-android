@@ -14,6 +14,8 @@ import { useAndroidUiStore } from '../../../src/components/android/androidUiStor
 import type { StreamingCardItem, StreamingSectionBlock } from '../../../src/components/android/useAndroidStreamingFeeds';
 import * as bandcampMusicFeed from '../../../src/components/android/useBandcampMusicFeed';
 import { omni } from '../../../src/services/onlineMusic/omni';
+import enLocale from '../../../src/i18n/locales/en';
+import zhCnLocale from '../../../src/i18n/locales/zh-CN';
 
 // Unit tests covering Android player HUD proportions, scrubber hit target & drag feedback,
 // queue drawer rows & drag handle, collection detail sticky header & load-more label,
@@ -128,6 +130,7 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         expect(scrubber.className).toContain('h-11');
         expect(scrubber.dataset.scrubbing).toBe('false');
         expect(bubble.dataset.visible).toBe('false');
+        expect(bubble.className).not.toContain('shadow-[');
         expect(bubble.textContent).toBe('0:30');
 
         // Simulate dragging via range input change event.
@@ -382,5 +385,105 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         expect(css).toContain('.android-chrome-button.is-outlined {');
         expect(css).toContain('border: 1px solid var(--android-rule);');
         expect(css).toContain('background: var(--android-fill-soft);');
+    });
+
+    it('unifies drag handle, padding, safe-bottom, and compact landscape 88dvh dual-column layout across all 3 player bottom sheets', () => {
+        const song = makeSong('1', 215000);
+        const currentTime = motionValue(12);
+        const baseProps: React.ComponentProps<typeof AndroidPlayerOverlay> = {
+            currentSong: song,
+            coverUrl: null,
+            playerState: PlayerState.PAUSED,
+            currentTime,
+            duration: 215,
+            loopMode: 'off',
+            isLiked: false,
+            visualizerMode: 'classic',
+            audioQuality: 'high',
+            playQueue: [song],
+            onBack: vi.fn(),
+            onTogglePlay: vi.fn(),
+            onPrevTrack: vi.fn(),
+            onNextTrack: vi.fn(),
+            onSeek: vi.fn(),
+            onToggleLoop: vi.fn(),
+            onToggleLike: vi.fn(),
+            onVisualizerModeChange: vi.fn(),
+            onAudioQualityChange: vi.fn(),
+            onPlaySong: vi.fn(),
+            onSelectThemeMode: vi.fn(),
+            onGenerateTheme: vi.fn(),
+            onOpenThemePark: vi.fn(),
+        };
+
+        setViewportSize(844, 390);
+
+        // 1) Lyric style sheet: drag handle, unified padding, 88dvh cap, dual-column layout, ui.aiTheme label.
+        useAndroidUiStore.setState({ isStylePickerOpen: true, isQualityPickerOpen: false, isQueueSheetOpen: false });
+        act(() => {
+            root.render(React.createElement(AndroidPlayerOverlay, baseProps));
+        });
+        const styleSheet = container.querySelector('[data-testid="android-lyric-style-sheet"]') as HTMLElement | null;
+        expect(styleSheet).not.toBeNull();
+        expect(styleSheet?.className).toContain('px-5 pt-2');
+        expect(styleSheet?.className).toContain('max-h-[min(88dvh,calc(100dvh-1rem))]');
+        expect(styleSheet?.style.paddingBottom).toBe('calc(var(--folia-safe-bottom, 0px) + 16px)');
+        expect(styleSheet?.querySelector('[data-testid="android-sheet-drag-handle"]')).not.toBeNull();
+        expect(styleSheet?.querySelector('[data-testid="android-lyric-style-body"]')?.getAttribute('data-layout')).toBe('landscape-dual');
+        expect(styleSheet?.textContent).toContain('ui.aiTheme');
+        expect(styleSheet?.textContent).not.toContain('player.aiTheme');
+
+        // 2) Quality sheet: drag handle, unified padding, 88dvh cap.
+        useAndroidUiStore.setState({ isStylePickerOpen: false, isQualityPickerOpen: true, isQueueSheetOpen: false });
+        act(() => {
+            root.render(React.createElement(AndroidPlayerOverlay, baseProps));
+        });
+        const qualitySheet = container.querySelector('[data-testid="android-quality-sheet"]') as HTMLElement | null;
+        expect(qualitySheet).not.toBeNull();
+        expect(qualitySheet?.className).toContain('px-5 pt-2');
+        expect(qualitySheet?.className).toContain('max-h-[min(88dvh,calc(100dvh-1rem))]');
+        expect(qualitySheet?.style.paddingBottom).toBe('calc(var(--folia-safe-bottom, 0px) + 16px)');
+        expect(qualitySheet?.querySelector('[data-testid="android-sheet-drag-handle"]')).not.toBeNull();
+
+        // 3) Queue sheet: preserves android-queue-drag-handle, unified padding, 88dvh cap.
+        useAndroidUiStore.setState({ isStylePickerOpen: false, isQualityPickerOpen: false, isQueueSheetOpen: true });
+        act(() => {
+            root.render(React.createElement(AndroidPlayerOverlay, baseProps));
+        });
+        const queueSheet = container.querySelector('[data-testid="android-queue-sheet"]') as HTMLElement | null;
+        expect(queueSheet).not.toBeNull();
+        expect(queueSheet?.className).toContain('px-5 pt-2');
+        expect(queueSheet?.className).toContain('max-h-[min(88dvh,calc(100dvh-1rem))]');
+        expect(queueSheet?.style.paddingBottom).toBe('calc(var(--folia-safe-bottom, 0px) + 16px)');
+        expect(queueSheet?.querySelector('[data-testid="android-queue-drag-handle"]')).not.toBeNull();
+    });
+
+    it('resolves every static t() key in AndroidPlayerOverlay.tsx against en.ts and zh-CN.ts locales', () => {
+        const overlaySrc = readFileSync(
+            resolve(process.cwd(), 'src/components/android/AndroidPlayerOverlay.tsx'),
+            'utf8',
+        );
+        expect(overlaySrc).not.toContain("t('player.aiTheme')");
+        expect(overlaySrc).toContain("t('ui.aiTheme')");
+
+        const lookupKey = (dict: Record<string, unknown>, dottedKey: string): unknown => {
+            let current: unknown = dict;
+            for (const segment of dottedKey.split('.')) {
+                if (typeof current !== 'object' || current === null || !(segment in current)) {
+                    return undefined;
+                }
+                current = (current as Record<string, unknown>)[segment];
+            }
+            return current;
+        };
+
+        const matches = Array.from(overlaySrc.matchAll(/\bt\(\s*['"]([a-zA-Z0-9_.]+)['"]/g));
+        const keys = Array.from(new Set(matches.map(match => match[1])));
+        expect(keys.length).toBeGreaterThan(20);
+
+        for (const key of keys) {
+            expect(lookupKey(enLocale as Record<string, unknown>, key), `missing en.ts key: ${key}`).toBeTruthy();
+            expect(lookupKey(zhCnLocale as Record<string, unknown>, key), `missing zh-CN.ts key: ${key}`).toBeTruthy();
+        }
     });
 });

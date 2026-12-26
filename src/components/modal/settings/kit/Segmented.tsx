@@ -30,7 +30,7 @@ export const Segmented = <T extends string>({ value, options, onChange, fill, di
             role="group"
             {...useRowAria()}
             aria-disabled={disabled || undefined}
-            className={`${fill ? 'flex w-full' : 'inline-flex max-w-full flex-wrap'} min-h-8 rounded-lg bg-[var(--st-fill)] shadow-[inset_0_0_0_1px_var(--st-control-border)] p-0.5${disabled ? ' pointer-events-none opacity-40' : ''}`}
+            className={`st-segmented ${fill ? 'flex w-full' : 'inline-flex max-w-full flex-wrap'} min-h-8 rounded-lg bg-[var(--st-fill)] shadow-[inset_0_0_0_1px_var(--st-control-border)] p-0.5${disabled ? ' pointer-events-none opacity-40' : ''}`}
         >
             {options.map(option => {
                 const selected = option.value === value;
@@ -43,7 +43,7 @@ export const Segmented = <T extends string>({ value, options, onChange, fill, di
                         onClick={() => {
                             if (!selected) onChange(option.value);
                         }}
-                        className={`st-t-fast relative h-7 whitespace-nowrap rounded-md text-[13px] transition-colors disabled:cursor-not-allowed ${fill ? 'min-w-0 flex-1 px-1.5' : 'px-3'}${option.disabled ? ' opacity-40' : ''} ${selected ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t2)] enabled:hover:text-[color:var(--st-t1)]'}`}
+                        className={`st-segmented-option st-t-fast relative h-7 whitespace-nowrap rounded-md text-[13px] transition-colors disabled:cursor-not-allowed ${fill ? 'min-w-0 flex-1 px-1.5' : 'px-3'}${option.disabled ? ' opacity-40' : ''} ${selected ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t2)] enabled:hover:text-[color:var(--st-t1)]'}`}
                     >
                         {selected && (
                             // One element shared by the options: framer-motion moves it from the old

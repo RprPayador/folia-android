@@ -466,22 +466,29 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
         expect(leftPane?.querySelector('[data-testid="android-queue-btn"]')).not.toBeNull();
     });
 
-    it('adapts overlay root and typography surfaces when isDaylight is true', () => {
+    it('adapts overlay root and split-stage surfaces via semantic tokens when isDaylight is true', () => {
         act(() => {
             root.render(React.createElement(AndroidPlayerOverlay, createProps({ isDaylight: true })));
         });
 
         const overlay = container.querySelector('[data-testid="android-player-overlay"]');
         expect(overlay?.className).toContain('is-daylight');
+        expect(overlay?.className).not.toContain('text-zinc-900');
 
         const leftPane = container.querySelector('[data-testid="android-split-stage-left"]');
-        expect(leftPane?.innerHTML).toContain('text-zinc-900');
+        expect(leftPane?.className).toContain('android-surface-tokens');
+        expect(leftPane?.className).toContain('is-daylight');
 
         const playBtn = leftPane?.querySelector('[data-testid="android-player-toggle-play"]');
-        expect(playBtn?.className).toContain('bg-zinc-900');
+        expect(playBtn?.className).toContain('android-hud-play-btn');
+        expect(playBtn?.className).toContain('is-tablet');
+        expect(playBtn?.className).not.toContain('bg-zinc-900');
+
+        const dockBtn = leftPane?.querySelector('[data-testid="android-lyric-style-btn"]');
+        expect(dockBtn?.className).toContain('android-dock-item');
     });
 
-    it('adapts phone-portrait and phone-landscape action bars (neutral and keep-screen-on active states) to daylight and dark themes', () => {
+    it('adapts phone-portrait and phone-landscape action bars (neutral and keep-screen-on active states) via semantic HUD classes', () => {
         const viewports: Array<{ label: string; width: number; height: number }> = [
             { label: 'phone-portrait', width: 390, height: 844 },
             { label: 'phone-landscape', width: 844, height: 390 },
@@ -494,39 +501,106 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
                 root.render(React.createElement(AndroidPlayerOverlay, createProps({ isDaylight: true, onOpenLattice: vi.fn() })));
             });
 
+            const daylightFooter = container.querySelector('[data-testid="android-player-footer"]');
+            expect(daylightFooter?.className).toContain('android-fullscreen-hud');
+            expect(daylightFooter?.className).toContain('is-daylight');
+
             const daylightActions = container.querySelector('[data-testid="android-player-bottom-actions"]');
             expect(daylightActions, `${vp.label} daylight actions`).not.toBeNull();
 
             const daylightStyleBtn = daylightActions?.querySelector('[data-testid="android-lyric-style-btn"]');
-            expect(daylightStyleBtn?.className).toContain('text-zinc-900');
+            expect(daylightStyleBtn?.className).toContain('android-hud-tile');
+            expect(daylightStyleBtn?.className).not.toContain('text-zinc-900');
             expect(daylightStyleBtn?.className).not.toContain('text-white/92');
 
             const daylightQualityBtn = daylightActions?.querySelector('[data-testid="android-quality-btn"]');
-            expect(daylightQualityBtn?.className).toContain('text-zinc-900');
-            expect(daylightQualityBtn?.className).not.toContain('text-white/92');
+            expect(daylightQualityBtn?.className).toContain('android-hud-tile');
 
             const daylightLatticeBtn = daylightActions?.querySelector('[data-testid="android-player-lattice-btn"]');
-            expect(daylightLatticeBtn?.className).toContain('text-zinc-900');
-            expect(daylightLatticeBtn?.className).not.toContain('text-white/92');
+            expect(daylightLatticeBtn?.className).toContain('android-hud-tile');
 
             const daylightKeepScreenBtn = daylightActions?.querySelector('[data-testid="android-keep-screen-on-btn"]');
-            expect(daylightKeepScreenBtn?.className).toContain('text-amber-800');
+            expect(daylightKeepScreenBtn?.className).toContain('android-hud-tile');
+            expect(daylightKeepScreenBtn?.className).toContain('is-warning-active');
+            expect(daylightKeepScreenBtn?.className).not.toContain('text-amber-800');
             expect(daylightKeepScreenBtn?.className).not.toContain('text-amber-100');
 
-            // Verify dark mode retains light ink classes
+            // Verify dark mode clears is-daylight while retaining semantic HUD classes
             act(() => {
                 root.render(React.createElement(AndroidPlayerOverlay, createProps({ isDaylight: false, onOpenLattice: vi.fn() })));
             });
 
+            const darkFooter = container.querySelector('[data-testid="android-player-footer"]');
+            expect(darkFooter?.className).not.toContain('is-daylight');
             const darkActions = container.querySelector('[data-testid="android-player-bottom-actions"]');
             const darkStyleBtn = darkActions?.querySelector('[data-testid="android-lyric-style-btn"]');
-            expect(darkStyleBtn?.className).toContain('text-white/92');
+            expect(darkStyleBtn?.className).toContain('android-hud-tile');
 
             const darkKeepScreenBtn = darkActions?.querySelector('[data-testid="android-keep-screen-on-btn"]');
-            expect(darkKeepScreenBtn?.className).toContain('text-amber-100');
+            expect(darkKeepScreenBtn?.className).toContain('is-warning-active');
         }
 
         useAndroidUiStore.setState({ keepScreenOn: false });
+    });
+
+    it('switches split-stage to compact scrollable mode below 720px height and falls back to fullscreen below 560px height', () => {
+        for (const vp of [
+            { width: 1024, height: 600 },
+            { width: 1180, height: 640 },
+        ]) {
+            act(() => {
+                setViewportSize(vp.width, vp.height);
+                useAndroidUiStore.setState({ stageStyle: 'split' });
+                root.render(React.createElement(AndroidPlayerOverlay, {
+                    ...createProps({ onOpenLattice: vi.fn() }),
+                    key: `${vp.width}x${vp.height}`,
+                }));
+            });
+
+            const leftPane = container.querySelector('[data-testid="android-split-stage-left"]') as HTMLElement | null;
+            expect(leftPane).not.toBeNull();
+            expect(leftPane?.dataset.compactSplit).toBe('true');
+            expect(leftPane?.className).toContain('is-on');
+
+            const compactStack = leftPane?.querySelector('.justify-start.overflow-y-auto');
+            expect(compactStack).not.toBeNull();
+
+            const coverFrame = leftPane?.querySelector('.android-cover-frame');
+            expect(coverFrame?.parentElement?.className).toContain('clamp(136px,22vw,240px)');
+        }
+
+        // Below 560px height, split-stage falls back to fullscreen lyrics even when stageStyle is 'split'.
+        act(() => {
+            setViewportSize(1024, 500);
+            useAndroidUiStore.setState({ stageStyle: 'split' });
+            root.render(React.createElement(AndroidPlayerOverlay, {
+                ...createProps({ onOpenLattice: vi.fn() }),
+                key: '1024x500',
+            }));
+        });
+
+        expect(document.documentElement.getAttribute('data-android-stage')).toBe('fullscreen');
+        expect(container.querySelector('[data-testid="android-player-footer"]')).not.toBeNull();
+    });
+
+    it('uses content-sized scrollable capsule strip on phone-landscape and hides inline cloud status suffix to prevent label crushing', () => {
+        act(() => {
+            setViewportSize(844, 390);
+            root.render(React.createElement(AndroidPlayerOverlay, createProps({ onOpenLattice: vi.fn() })));
+        });
+
+        const actions = container.querySelector('[data-testid="android-player-bottom-actions"]') as HTMLElement | null;
+        expect(actions).not.toBeNull();
+        expect(actions?.className).toContain('android-landscape-actions-strip');
+        expect(actions?.className).toContain('overflow-x-auto');
+        expect(actions?.className).not.toContain('grid-flow-col');
+        expect(actions?.className).not.toContain('auto-cols-fr');
+
+        const buttons = Array.from(actions?.querySelectorAll('button') ?? []);
+        expect(buttons.length).toBeGreaterThanOrEqual(5);
+        for (const btn of buttons) {
+            expect(btn.className).toContain('shrink-0');
+        }
     });
 });
 

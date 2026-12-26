@@ -9,6 +9,8 @@ import GlobalLyricOffsetRuler from './GlobalLyricOffsetRuler';
 import { Button, Reveal } from './kit';
 import { useLyricSettingsStore } from '../../../stores/useLyricSettingsStore';
 import { clampGlobalLyricTimelineOffsetMs, GLOBAL_LYRIC_TIMELINE_OFFSET_LIMIT_MS } from '../../../stores/useLyricSettingsStore';
+import { isAndroidApp } from '../../../utils/androidRuntime';
+import { useMediaQuery } from '../../../hooks/useMediaQuery';
 
 // src/components/modal/settings/GlobalLyricOffsetModal.tsx
 // 实验室里的“全局时间偏移”校准窗口：正在播放的歌词按草稿偏移实时推进，
@@ -32,6 +34,9 @@ const GlobalLyricOffsetModal: React.FC<GlobalLyricOffsetModalProps> = ({
     onClose,
 }) => {
     const { t } = useTranslation();
+    const isAndroid = isAndroidApp();
+    const isCompactHeight = useMediaQuery('(max-height: 500px)');
+    const isCompactLandscape = isAndroid && isCompactHeight;
     const appliedOffsetMs = useLyricSettingsStore(state => state.globalLyricTimelineOffsetMs);
     const setGlobalOffsetMs = useLyricSettingsStore(state => state.handleSetGlobalLyricTimelineOffsetMs);
     const [draftOffsetMs, setDraftOffsetMs] = useState(appliedOffsetMs);
@@ -54,6 +59,12 @@ const GlobalLyricOffsetModal: React.FC<GlobalLyricOffsetModalProps> = ({
     };
 
     const isDirty = draftOffsetMs !== appliedOffsetMs;
+    const hintText = draftOffsetMs === 0
+        ? t('globalLyricOffset.neutralHint')
+        : draftOffsetMs > 0
+            ? t('globalLyricOffset.laterHint')
+            : t('globalLyricOffset.earlierHint');
+    const formattedOffset = draftOffsetMs > 0 ? `+${draftOffsetMs}` : draftOffsetMs;
 
     return (
         <Sheet
@@ -80,37 +91,61 @@ const GlobalLyricOffsetModal: React.FC<GlobalLyricOffsetModalProps> = ({
                 <p className="pb-3 text-xs leading-[19px] text-[color:var(--st-t2)]">{t('globalLyricOffset.description')}</p>
             </Reveal>
 
-            <GlobalLyricOffsetPreview
-                lyrics={lyrics}
-                lyricCurrentTime={lyricCurrentTime}
-                draftDeltaMs={draftOffsetMs - appliedOffsetMs}
-                draftOffsetMs={draftOffsetMs}
-            />
+            {isCompactLandscape ? (
+                <div data-compact-landscape="true" className="flex items-center gap-3">
+                    <div className="min-w-0 flex-1">
+                        <GlobalLyricOffsetPreview
+                            lyrics={lyrics}
+                            lyricCurrentTime={lyricCurrentTime}
+                            draftDeltaMs={draftOffsetMs - appliedOffsetMs}
+                            draftOffsetMs={draftOffsetMs}
+                            compact
+                        />
+                    </div>
+                    <div className="flex w-[144px] shrink-0 flex-col items-end justify-center">
+                        <div className="flex items-baseline justify-end gap-1">
+                            <span className="text-[28px] font-semibold leading-8 tabular-nums">
+                                {formattedOffset}
+                            </span>
+                            <span className="text-xs text-[color:var(--st-t2)]">ms</span>
+                        </div>
+                        <div className="mt-0.5 max-w-full truncate text-right text-[11px] leading-4 text-[color:var(--st-t2)]">
+                            {hintText}
+                        </div>
+                    </div>
+                </div>
+            ) : (
+                <>
+                    <GlobalLyricOffsetPreview
+                        lyrics={lyrics}
+                        lyricCurrentTime={lyricCurrentTime}
+                        draftDeltaMs={draftOffsetMs - appliedOffsetMs}
+                        draftOffsetMs={draftOffsetMs}
+                    />
 
-            <div className="mt-[18px] flex items-baseline justify-center gap-1.5">
-                <span className="text-[40px] font-semibold leading-[48px] tabular-nums">
-                    {draftOffsetMs > 0 ? `+${draftOffsetMs}` : draftOffsetMs}
-                </span>
-                <span className="text-sm text-[color:var(--st-t2)]">ms</span>
-            </div>
-            <div className="mt-0.5 text-center text-xs leading-[18px] text-[color:var(--st-t2)]">
-                {draftOffsetMs === 0
-                    ? t('globalLyricOffset.neutralHint')
-                    : draftOffsetMs > 0
-                        ? t('globalLyricOffset.laterHint')
-                        : t('globalLyricOffset.earlierHint')}
-            </div>
+                    <div className="mt-[18px] flex items-baseline justify-center gap-1.5">
+                        <span className="text-[40px] font-semibold leading-[48px] tabular-nums">
+                            {formattedOffset}
+                        </span>
+                        <span className="text-sm text-[color:var(--st-t2)]">ms</span>
+                    </div>
+                    <div className="mt-0.5 text-center text-xs leading-[18px] text-[color:var(--st-t2)]">
+                        {hintText}
+                    </div>
+                </>
+            )}
 
-            <div className="mt-3.5">
+            <div className={isCompactLandscape ? 'mt-2' : 'mt-3.5'}>
                 <GlobalLyricOffsetRuler
                     valueMs={draftOffsetMs}
                     limitMs={GLOBAL_LYRIC_TIMELINE_OFFSET_LIMIT_MS}
                     ariaLabel={t('globalLyricOffset.title')}
+                    compact={isCompactLandscape}
                     onChange={(nextMs) => setDraftOffsetMs(clampGlobalLyricTimelineOffsetMs(nextMs))}
                 />
             </div>
 
-            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
+            <div className={`${isCompactLandscape ? 'mt-2' : 'mt-2.5'} flex flex-wrap items-center justify-center gap-1.5`}>
                 {STEPS_MS.map(step => (
                     <Button key={`minus-${step}`} onClick={() => adjust(-step)}>-{step}</Button>
                 ))}

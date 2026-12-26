@@ -45,7 +45,40 @@ export type BravaisSeamTabsFit = {
     overflowing: boolean;
 };
 
-const FITS: BravaisSeamTabsFit = { level: 'titled', pageRows: Number.POSITIVE_INFINITY, shortcuts: true, overflowing: false };
+export type BravaisSeamNavScrollEdges = {
+    /** 导航区已向下滚动，顶部还有可回滚内容。 */
+    canScrollUp: boolean;
+    /** 导航区尚未到底，底部还有可继续滚动内容。 */
+    canScrollDown: boolean;
+};
+
+export type BravaisSeamTabsFitWithScroll = BravaisSeamTabsFit & BravaisSeamNavScrollEdges;
+
+const SCROLL_EDGE_EPSILON = 1;
+
+/** 按滚动容器的几何尺寸计算上下边缘是否仍可继续滚动（纯函数）。 */
+export const resolveSeamNavScrollEdges = (
+    scrollTop: number,
+    clientHeight: number,
+    scrollHeight: number,
+): BravaisSeamNavScrollEdges => {
+    if (scrollHeight <= clientHeight + SCROLL_EDGE_EPSILON) {
+        return { canScrollUp: false, canScrollDown: false };
+    }
+    return {
+        canScrollUp: scrollTop > SCROLL_EDGE_EPSILON,
+        canScrollDown: scrollTop + clientHeight < scrollHeight - SCROLL_EDGE_EPSILON,
+    };
+};
+
+const FITS: BravaisSeamTabsFitWithScroll = {
+    level: 'titled',
+    pageRows: Number.POSITIVE_INFINITY,
+    shortcuts: true,
+    overflowing: false,
+    canScrollUp: false,
+    canScrollDown: false,
+};
 
 /** 本页一组与下面工具格之间的间距（含分隔线），BravaisSeamHomeTools 内联在本页一组上。 */
 export const BRAVAIS_PAGE_TOOLS_GAP = 15;
@@ -129,8 +162,8 @@ export const useBravaisSeamTabsFit = ({
     /** 本页一组最多几格（候选数与上限取小）、几列。 */
     pageCells?: number;
     pageColumns?: number;
-}): BravaisSeamTabsFit => {
-    const [fit, setFit] = useState<BravaisSeamTabsFit>(FITS);
+}): BravaisSeamTabsFitWithScroll => {
+    const [fit, setFit] = useState<BravaisSeamTabsFitWithScroll>(FITS);
 
     useLayoutEffect(() => {
         const nav = navRef.current;
@@ -166,11 +199,27 @@ export const useBravaisSeamTabsFit = ({
                 pageHeights,
             });
             const overflowing = head.offsetHeight + pad + body.offsetHeight + jumps.offsetHeight > nav.clientHeight + 0.5;
+            const edges = overflowing
+                ? resolveSeamNavScrollEdges(nav.scrollTop, nav.clientHeight, nav.scrollHeight)
+                : { canScrollUp: false, canScrollDown: false };
             setFit(current => (
-                current.level === level && current.shortcuts === shortcuts && current.pageRows === pageRows && current.overflowing === overflowing
+                current.level === level
+                && current.shortcuts === shortcuts
+                && current.pageRows === pageRows
+                && current.overflowing === overflowing
+                && current.canScrollUp === edges.canScrollUp
+                && current.canScrollDown === edges.canScrollDown
                     ? current
-                    : { level, shortcuts, pageRows, overflowing }
+                    : { level, shortcuts, pageRows, overflowing, ...edges }
             ));
+        };
+        const onScroll = () => {
+            const edges = resolveSeamNavScrollEdges(nav.scrollTop, nav.clientHeight, nav.scrollHeight);
+            setFit(current => {
+                if (!current.overflowing) return current;
+                if (current.canScrollUp === edges.canScrollUp && current.canScrollDown === edges.canScrollDown) return current;
+                return { ...current, ...edges };
+            });
         };
         let measureRaf = 0;
         let hasInitialMeasure = false;
@@ -214,8 +263,10 @@ export const useBravaisSeamTabsFit = ({
         observer.observe(fullSlot);
         observer.observe(jumps);
         observer.observe(jumpsMeasure);
+        nav.addEventListener('scroll', onScroll, { passive: true });
         return () => {
             if (measureRaf !== 0) cancelAnimationFrame(measureRaf);
+            nav.removeEventListener('scroll', onScroll);
             observer.disconnect();
         };
     }, [bareHeadRef, bodyRef, fullSlotRef, headRef, jumpsMeasureRef, jumpsRef, middleRef, navRef, pageCells, pageColumns, slotRef, titledHeadRef]);

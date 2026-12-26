@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveSeamTabsFit } from '@/library/suites/bravais/useBravaisSeamTabsFit';
+import { resolveSeamNavScrollEdges, resolveSeamTabsFit } from '@/library/suites/bravais/useBravaisSeamTabsFit';
 
 // test/unit/library/bravais/bravaisSeamTabsFit.test.ts
 // 首页窄缝的退让顺序：带标题 + 入口 → 不带标题 + 入口 → 不带标题、入口挪进菜单 → 缩成一个字（入口仍在菜单里）。
@@ -35,5 +35,19 @@ describe('resolveSeamTabsFit', () => {
         expect(resolveSeamTabsFit({ ...page, available: 663 })).toEqual({ level: 'untitled', shortcuts: false, pageRows: 1 });
         expect(resolveSeamTabsFit({ ...page, available: 608 })).toEqual({ level: 'untitled', shortcuts: false, pageRows: 0 });
         expect(resolveSeamTabsFit({ ...page, available: 607 })).toEqual({ level: 'short', shortcuts: false, pageRows: 0 });
+    });
+});
+
+describe('resolveSeamNavScrollEdges', () => {
+    it('returns false for both edges when content fits without scrolling', () => {
+        expect(resolveSeamNavScrollEdges(0, 300, 300)).toEqual({ canScrollUp: false, canScrollDown: false });
+        expect(resolveSeamNavScrollEdges(0, 300, 300.5)).toEqual({ canScrollUp: false, canScrollDown: false });
+    });
+
+    it('reports top, middle, and bottom scroll boundaries accurately when overflowing', () => {
+        expect(resolveSeamNavScrollEdges(0, 200, 400)).toEqual({ canScrollUp: false, canScrollDown: true });
+        expect(resolveSeamNavScrollEdges(80, 200, 400)).toEqual({ canScrollUp: true, canScrollDown: true });
+        expect(resolveSeamNavScrollEdges(200, 200, 400)).toEqual({ canScrollUp: true, canScrollDown: false });
+        expect(resolveSeamNavScrollEdges(199.5, 200, 400)).toEqual({ canScrollUp: true, canScrollDown: false });
     });
 });
