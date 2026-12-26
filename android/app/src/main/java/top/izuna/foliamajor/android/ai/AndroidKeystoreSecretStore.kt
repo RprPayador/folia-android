@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.util.Log
 import top.izuna.foliamajor.android.Base64Compat
 import java.nio.charset.StandardCharsets
 import java.security.InvalidKeyException
@@ -18,6 +19,8 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+private const val KEYSTORE_LOG_TAG = "FoliaKeystoreSecret"
 
 /**
  * Thrown when Android Keystore encryption/key recovery fails persistently even after
@@ -175,8 +178,12 @@ class AndroidKeystoreAesGcmCipher internal constructor(
         if (deleteFromKeystore) {
             try {
                 backend.deleteKey(keyAlias)
-            } catch (_: Exception) {
+            } catch (err: Exception) {
                 // Best-effort cleanup of permanently invalidated Keystore entry.
+                Log.w(
+                    KEYSTORE_LOG_TAG,
+                    "[AndroidKeystoreSecretStore] Failed to delete invalidated key alias='$keyAlias' (${err.javaClass.simpleName})",
+                )
             }
         }
     }
@@ -241,7 +248,11 @@ class AndroidKeystoreAesGcmCipher internal constructor(
     override fun decrypt(ciphertext: String): String? {
         val combined = try {
             Base64Compat.decode(ciphertext)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            Log.w(
+                KEYSTORE_LOG_TAG,
+                "[AndroidKeystoreSecretStore] Failed to decode Base64 ciphertext for alias='$keyAlias' (${err.javaClass.simpleName})",
+            )
             return null
         }
         if (combined.size <= IV_LENGTH_BYTES) return null
@@ -251,7 +262,12 @@ class AndroidKeystoreAesGcmCipher internal constructor(
             val key = try {
                 cachedKey ?: backend.getKey(keyAlias)?.also { cachedKey = it }
             } catch (err: Exception) {
-                if (isKeyInvalidationError(err)) {
+                val invalidated = isKeyInvalidationError(err)
+                Log.w(
+                    KEYSTORE_LOG_TAG,
+                    "[AndroidKeystoreSecretStore] Failed to load key for alias='$keyAlias' (invalidated=$invalidated, ${err.javaClass.simpleName})",
+                )
+                if (invalidated) {
                     invalidateCachedKeyLocked(deleteFromKeystore = true)
                 }
                 return@synchronized null
@@ -260,7 +276,12 @@ class AndroidKeystoreAesGcmCipher internal constructor(
             try {
                 backend.decrypt(iv, payload, key)
             } catch (err: Exception) {
-                if (isKeyInvalidationError(err)) {
+                val invalidated = isKeyInvalidationError(err)
+                Log.w(
+                    KEYSTORE_LOG_TAG,
+                    "[AndroidKeystoreSecretStore] Failed to decrypt secret for alias='$keyAlias' (invalidated=$invalidated, ${err.javaClass.simpleName})",
+                )
+                if (invalidated) {
                     invalidateCachedKeyLocked(deleteFromKeystore = true)
                 }
                 null
@@ -293,7 +314,11 @@ class AndroidKeystoreSecretStore(
             if (trimmed.isEmpty()) return false
             return try {
                 Base64Compat.decode(trimmed).size > MIN_CIPHERTEXT_BYTES
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                Log.w(
+                    KEYSTORE_LOG_TAG,
+                    "[AndroidKeystoreSecretStore] Invalid Base64 ciphertext payload (${err.javaClass.simpleName})",
+                )
                 false
             }
         }
@@ -333,7 +358,11 @@ class AndroidKeystoreSecretStore(
                 val isDefaultPort = (scheme == "https" && uri.port == 443) || (scheme == "http" && uri.port == 80)
                 val portPart = if (uri.port > 0 && !isDefaultPort) ":${uri.port}" else ""
                 "$scheme://$host$portPart"
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                Log.w(
+                    KEYSTORE_LOG_TAG,
+                    "[AndroidKeystoreSecretStore] Failed to parse AI endpoint URI; falling back to trimmed value (${err.javaClass.simpleName})",
+                )
                 trimmed.replace(Regex("/+$"), "")
             }
         }
@@ -439,7 +468,11 @@ class InMemoryAesGcmCipher(
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(TAG_LENGTH_BITS, iv))
             String(cipher.doFinal(payload), StandardCharsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            Log.w(
+                KEYSTORE_LOG_TAG,
+                "[InMemoryAesGcmCipher] Failed to decrypt ciphertext (${err.javaClass.simpleName})",
+            )
             null
         }
     }
