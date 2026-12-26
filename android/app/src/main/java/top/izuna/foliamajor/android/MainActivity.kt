@@ -27,6 +27,7 @@ import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Folia Android MainActivity:
@@ -83,6 +84,9 @@ class MainActivity : BridgeActivity() {
     private var lastNotificationPermissionGranted = false
     private var pendingVerificationLink: DetectedVerificationLink? = null
     private var pendingOAuthCallbackUrl: String? = null
+    private var pendingSharedContent: SharedContentPayload? = null
+    private var webViewPageLoaded: Boolean = false
+    private val shareContentSeq = AtomicLong(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(FoliaAndroidPlugin::class.java)
@@ -152,23 +156,53 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun handleIncomingShareIntent(incoming: Intent?) {
-        if (incoming == null || incoming.action != Intent.ACTION_SEND || isLaunchedFromHistory(incoming)) return
-        val mime = incoming.type?.lowercase().orEmpty()
-        if (!mime.startsWith("text/")) return
+        if (incoming == null) return
         val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)
             ?: incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        val detected = SourceWebViewLoginDialog.extractVerificationLink(sharedText) ?: return
-        if (!intentState.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_VERIFICATION, detected.url)) {
-            clearConsumedIntent()
-            return
+        val sharedSubject = incoming.getStringExtra(Intent.EXTRA_SUBJECT)
+            ?: incoming.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
+        val input = IncomingShareInput(
+            action = incoming.action,
+            mimeType = incoming.type,
+            flags = incoming.flags,
+            extraText = sharedText,
+            extraSubject = sharedSubject,
+        )
+        when (val outcome = IncomingShareIntentResolver.dispatch(
+            input = input,
+            intentState = intentState,
+            nextSeq = { shareContentSeq.incrementAndGet() },
+        )) {
+            IncomingShareDispatchOutcome.Ignored -> return
+            IncomingShareDispatchOutcome.Duplicate -> {
+                clearConsumedIntent()
+                return
+            }
+            is IncomingShareDispatchOutcome.DeliverVerificationLink -> {
+                clearConsumedIntent()
+                val plugin = FoliaAndroidPlugin.activeInstance
+                if (plugin != null) {
+                    plugin.handleIncomingVerificationLink(outcome.detected)
+                } else {
+                    pendingVerificationLink = outcome.detected
+                }
+            }
+            is IncomingShareDispatchOutcome.DeliverSharedContent -> {
+                clearConsumedIntent()
+                pendingSharedContent = outcome.payload
+                if (webViewPageLoaded) {
+                    flushPendingSharedContentToWebView()
+                }
+            }
         }
-        clearConsumedIntent()
-        val plugin = FoliaAndroidPlugin.activeInstance
-        if (plugin != null) {
-            plugin.handleIncomingVerificationLink(detected)
-        } else {
-            pendingVerificationLink = detected
-        }
+    }
+
+    private fun flushPendingSharedContentToWebView() {
+        val payload = pendingSharedContent ?: return
+        val webView = bridge?.webView ?: return
+        pendingSharedContent = null
+        val js = IncomingShareIntentResolver.buildWebDispatchScript(payload)
+        webView.post { webView.evaluateJavascript(js, null) }
     }
 
     internal fun consumePendingVerificationLink(): DetectedVerificationLink? {
@@ -359,8 +393,10 @@ class MainActivity : BridgeActivity() {
             webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         }
         bridge.webViewClient = FoliaBridgeWebViewClient(bridge, neteaseBridge, coverSourceProxy, localMediaProxy) {
+            webViewPageLoaded = true
             systemBarsTracker.markPageReloaded()
             systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
+            flushPendingSharedContentToWebView()
         }
     }
 
@@ -481,6 +517,9 @@ class MainActivity : BridgeActivity() {
         val pending = consumePendingVerificationLink()
         if (pending != null) {
             FoliaAndroidPlugin.activeInstance?.handleIncomingVerificationLink(pending)
+        }
+        if (webViewPageLoaded) {
+            flushPendingSharedContentToWebView()
         }
     }
 

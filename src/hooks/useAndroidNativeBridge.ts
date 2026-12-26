@@ -10,6 +10,8 @@ import {
     ANDROID_BACKGROUND_EVENT,
     ANDROID_INSETS_CHANGED_EVENT,
     ANDROID_MEDIA_ACTION_EVENT,
+    ANDROID_PENDING_SHARED_CONTENT_GLOBAL,
+    ANDROID_SHARED_CONTENT_EVENT,
     ANDROID_SOURCE_AUTH_CHANGED_EVENT,
     ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
     getAndroidNativePlugin,
@@ -18,9 +20,15 @@ import {
     type AndroidMediaActionEvent,
     type AndroidMediaStatePayload,
     type AndroidPluginListenerHandle,
+    type AndroidSharedContentEvent,
     type AndroidSourceAuthChangedEvent,
     type AndroidSystemBarsState,
 } from '../utils/androidRuntime';
+import {
+    OUTSIDE_LINK_FAILURE_EVENT,
+    type OutsideLinkFailureDetail,
+} from '../utils/system/outsideLink';
+import i18n from '../i18n/config';
 import { useAndroidUiStore } from '../components/android/androidUiStore';
 import { useAndroidVersionStore } from '../components/android/androidVersionStore';
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
@@ -28,6 +36,7 @@ import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useSearchNavigationStore } from '../stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
+import { setStatusMessage } from '../stores/useStatusMessageStore';
 import { logPlaybackFailure } from '../utils/playbackFailure';
 import { getContrastRatio } from '../utils/themeColorMath';
 
@@ -280,6 +289,7 @@ export const useAndroidNativeBridge = ({
     const syncSystemBarAppearanceRef = useRef<(() => void) | null>(null);
     const handledMediaSeqsRef = useRef<Set<number>>(new Set());
     const handledSourceAuthSeqsRef = useRef<Set<number>>(new Set());
+    const handledSharedContentSeqsRef = useRef<Set<number>>(new Set());
     const lastBackgroundRef = useRef<boolean | null>(null);
 
     const callbacksRef = useRef({
@@ -567,6 +577,90 @@ export const useAndroidNativeBridge = ({
             if (pluginHandle) {
                 void pluginHandle.remove();
             }
+        };
+    }, []);
+
+    // Show user-facing feedback when an Android external browser link fails to launch.
+    useEffect(() => {
+        if (!isAndroidApp()) return undefined;
+        const onOutsideLinkFailure = (event: Event) => {
+            const detail = (event as CustomEvent<OutsideLinkFailureDetail | null>).detail;
+            if (!detail) return;
+            if (detail.copied) {
+                setStatusMessage({
+                    type: 'info',
+                    text: i18n.t('android.system.externalBrowserUnavailableCopied'),
+                });
+            } else {
+                setStatusMessage({
+                    type: 'error',
+                    text: i18n.t('android.system.externalBrowserUnavailable'),
+                });
+            }
+        };
+        window.addEventListener(OUTSIDE_LINK_FAILURE_EVENT, onOutsideLinkFailure);
+        return () => window.removeEventListener(OUTSIDE_LINK_FAILURE_EVENT, onOutsideLinkFailure);
+    }, []);
+
+    // Receive non-verification ACTION_SEND shared links/text from MainActivity and route them into search.
+    useEffect(() => {
+        if (!isAndroidApp()) return undefined;
+
+        const clearPendingSharedContent = () => {
+            const host = window as unknown as Record<string, unknown>;
+            if (ANDROID_PENDING_SHARED_CONTENT_GLOBAL in host) {
+                host[ANDROID_PENDING_SHARED_CONTENT_GLOBAL] = null;
+            }
+        };
+
+        const handleSharedContent = (payload: AndroidSharedContentEvent | null | undefined) => {
+            if (!payload) return;
+            if (typeof payload.seq === 'number' && Number.isFinite(payload.seq)) {
+                const seen = handledSharedContentSeqsRef.current;
+                if (seen.has(payload.seq)) return;
+                seen.add(payload.seq);
+                if (seen.size > MAX_TRACKED_MEDIA_ACTION_SEQS) {
+                    const oldest = seen.values().next().value;
+                    if (typeof oldest === 'number') seen.delete(oldest);
+                }
+            }
+            clearPendingSharedContent();
+
+            const queryCandidate = (
+                payload.queryHint?.trim()
+                || payload.subject?.trim()
+                || payload.url?.trim()
+                || payload.text.trim()
+            );
+            if (!queryCandidate) return;
+
+            const searchStore = useSearchNavigationStore.getState();
+            searchStore.setSearchQuery(queryCandidate);
+            if (callbacksRef.current.currentView !== 'home') {
+                callbacksRef.current.onNavigateHome();
+            }
+            searchStore.openSearchOverlay();
+
+            const hasUrl = Boolean(payload.url?.trim());
+            setStatusMessage({
+                type: 'info',
+                text: i18n.t(hasUrl ? 'android.system.sharedLinkReceived' : 'android.system.sharedTextReceived'),
+            });
+        };
+
+        const onBrowserSharedContent = (event: Event) => {
+            handleSharedContent((event as CustomEvent<AndroidSharedContentEvent | null>).detail);
+        };
+        window.addEventListener(ANDROID_SHARED_CONTENT_EVENT, onBrowserSharedContent);
+
+        const host = window as unknown as Record<string, unknown>;
+        const pending = host[ANDROID_PENDING_SHARED_CONTENT_GLOBAL] as AndroidSharedContentEvent | null | undefined;
+        if (pending && typeof pending === 'object') {
+            handleSharedContent(pending);
+        }
+
+        return () => {
+            window.removeEventListener(ANDROID_SHARED_CONTENT_EVENT, onBrowserSharedContent);
         };
     }, []);
 

@@ -22,6 +22,10 @@ export const ANDROID_SOURCE_AUTH_CHANGED_EVENT = 'folia-android-source-auth-chan
 export const ANDROID_SOURCE_AUTH_REFRESHED_EVENT = 'folia-android-source-auth-refreshed';
 /** Browser-side event emitted during native Android SAF directory scanning. */
 export const ANDROID_LOCAL_SCAN_PROGRESS_EVENT = 'folia-android-local-scan-progress';
+/** Browser-side event emitted when Android receives a non-verification ACTION_SEND share intent. */
+export const ANDROID_SHARED_CONTENT_EVENT = 'folia-android-shared-content';
+/** Window global used to hand off a cold-start shared content payload before React mounts listeners. */
+export const ANDROID_PENDING_SHARED_CONTENT_GLOBAL = '__foliaPendingSharedContent';
 /** Same-origin path intercepted by Android's native WebViewClient for SAF local media streaming. */
 export const ANDROID_LOCAL_MEDIA_PROXY_PATH = '/__folia_local_media';
 /** Canonical query parameter contract shared with AndroidLocalMediaProxy.kt. */
@@ -202,6 +206,14 @@ export interface AndroidOfficialAppLaunchResult {
 export interface AndroidSourceAuthChangedEvent {
     sourceId: string;
     authenticated: boolean;
+    seq?: number;
+}
+
+export interface AndroidSharedContentEvent {
+    text: string;
+    url?: string | null;
+    subject?: string | null;
+    queryHint?: string | null;
     seq?: number;
 }
 
