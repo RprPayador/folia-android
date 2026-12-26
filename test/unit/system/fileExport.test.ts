@@ -160,8 +160,6 @@ describe('fileExport', () => {
         });
         expect(exportFile).not.toHaveBeenCalled();
         expect(beginStagedExport).toHaveBeenCalledWith({
-            fileName: 'tempera-backup.zip',
-            mimeType: 'application/zip',
             expectedBytes: zipBytes.byteLength,
         });
         expect(fetchSpy).toHaveBeenCalledWith(

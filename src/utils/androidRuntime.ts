@@ -245,8 +245,6 @@ export interface AndroidFileExportRequest {
 }
 
 export interface AndroidStagedExportBeginRequest {
-    fileName?: string;
-    mimeType?: string;
     expectedBytes?: number;
 }
 
@@ -402,7 +400,7 @@ export interface FoliaAndroidNativePlugin {
     moveTaskToBack(): Promise<void>;
     getSafeAreaInsets(): Promise<AndroidSystemBarsState>;
     setKeepScreenOn(options: { enabled: boolean }): Promise<void>;
-    setSystemBarAppearance(options: { light: boolean; immersive?: boolean }): Promise<void>;
+    setSystemBarAppearance(options: { light: boolean; immersive?: boolean }): Promise<AndroidSystemBarsState> | Promise<void>;
     /** Hides (true) or restores (false) the system status and navigation bars. */
     setImmersiveMode(options: { enabled: boolean }): Promise<AndroidSystemBarsState>;
     getImmersiveMode(): Promise<AndroidImmersiveModeState>;

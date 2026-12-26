@@ -266,6 +266,23 @@ class FoliaAndroidPlugin : Plugin() {
     internal var packageManagerOverride: PackageManager? = null
     internal var packageNameOverride: String? = null
     internal var packageInfoOverride: ((String) -> android.content.pm.PackageInfo)? = null
+    internal var filesDirOverride: (() -> File?)? = null
+    internal var startActivityOverride: ((Intent) -> Unit)? = null
+    internal var startActivityForResultOverride: ((PluginCall, Intent, String) -> Unit)? = null
+    internal var uriParserOverride: ((String) -> Uri?)? = null
+    internal var externalUrlLauncherOverride: ((String) -> BrowserLaunchResult)? = null
+    internal var clipboardReadOverride: (() -> String)? = null
+    internal var clipboardWriteOverride: ((label: String, text: String, sensitive: Boolean) -> Unit)? = null
+    internal var clearPolicyCookiesOverride: ((String) -> Unit)? = null
+    internal var evictCoverCacheOverride: (() -> Unit)? = null
+    internal var mediaStateDispatcherOverride: ((MediaPlaybackStateSnapshot) -> Unit)? = null
+    internal var mediaClearDispatcherOverride: (() -> Unit)? = null
+    internal var systemBarsStateOverride: (() -> SystemBarsState)? = null
+    internal var setImmersiveModeOverride: ((Boolean, (SystemBarsState) -> Unit) -> Unit)? = null
+    internal var setSystemBarAppearanceOverride: ((Boolean) -> Unit)? = null
+    internal var keepScreenOnOverride: ((Boolean) -> Unit)? = null
+    internal var moveTaskToBackOverride: (() -> Unit)? = null
+    internal var webViewMemoryTrimOverride: (() -> Unit)? = null
 
     private val aiSecretStore: AndroidKeystoreSecretStore by lazy {
         AndroidKeystoreSecretStore.create(context)
@@ -323,8 +340,27 @@ class FoliaAndroidPlugin : Plugin() {
     private fun isActivityChangingConfigurations(): Boolean =
         isChangingConfigurationsOverride?.invoke()
             ?: runCatching { bridge?.activity?.isChangingConfigurations == true }.getOrDefault(false)
+    private fun resolveActivity(): Activity? = runCatching { bridge?.activity }.getOrNull()
     private fun resolveCacheDir(): File? =
-        cacheDirOverride?.invoke() ?: runCatching { bridge?.context?.cacheDir }.getOrNull()
+        cacheDirOverride?.invoke() ?: runCatching { bridge?.context?.cacheDir ?: context.cacheDir }.getOrNull()
+    private fun resolveFilesDir(): File? =
+        filesDirOverride?.invoke() ?: runCatching { bridge?.context?.filesDir ?: context.filesDir }.getOrNull()
+    private fun launchActivity(intent: Intent) {
+        val override = startActivityOverride
+        if (override != null) {
+            override.invoke(intent)
+        } else {
+            context.startActivity(intent)
+        }
+    }
+    private fun launchActivityForResult(call: PluginCall, intent: Intent, callbackName: String) {
+        val override = startActivityForResultOverride
+        if (override != null) {
+            override.invoke(call, intent, callbackName)
+        } else {
+            startActivityForResult(call, intent, callbackName)
+        }
+    }
 
     private fun scheduleExportCacheCleanup(
         cacheDir: File,
@@ -749,7 +785,7 @@ class FoliaAndroidPlugin : Plugin() {
             mediaId = mediaId,
         )
 
-        val act = activity
+        val act = resolveActivity()
         if (
             act is MainActivity &&
             (isPlaying || isBuffering) &&
@@ -763,7 +799,12 @@ class FoliaAndroidPlugin : Plugin() {
         }
 
         try {
-            MediaPlaybackService.dispatchStateUpdate(context, snapshot)
+            val dispatcher = mediaStateDispatcherOverride
+            if (dispatcher != null) {
+                dispatcher.invoke(snapshot)
+            } else {
+                MediaPlaybackService.dispatchStateUpdate(context, snapshot)
+            }
             call.resolve()
         } catch (err: Exception) {
             call.reject("Failed to update media service", err)
@@ -772,22 +813,32 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun clearMediaState(call: PluginCall) {
-        MediaPlaybackService.dispatchClear(context)
+        val clearer = mediaClearDispatcherOverride
+        if (clearer != null) {
+            clearer.invoke()
+        } else {
+            MediaPlaybackService.dispatchClear(context)
+        }
         call.resolve()
     }
 
     @PluginMethod
     fun moveTaskToBack(call: PluginCall) {
-        activity?.runOnUiThread {
-            activity?.moveTaskToBack(true)
+        val override = moveTaskToBackOverride
+        if (override != null) {
+            override.invoke()
+        } else {
+            activity?.runOnUiThread {
+                activity?.moveTaskToBack(true)
+            }
         }
         call.resolve()
     }
 
     @PluginMethod
     fun getSafeAreaInsets(call: PluginCall) {
-        val act = activity as? MainActivity
-        val state = act?.currentSystemBarsState ?: SystemBarsState.DEFAULT
+        val act = resolveActivity() as? MainActivity
+        val state = systemBarsStateOverride?.invoke() ?: act?.currentSystemBarsState ?: SystemBarsState.DEFAULT
         call.resolve(buildSystemBarsPayload(state))
     }
 
@@ -798,7 +849,14 @@ class FoliaAndroidPlugin : Plugin() {
             call.data.has("immersive") -> call.getBoolean("immersive", false) ?: false
             else -> false
         }
-        val act = activity as? MainActivity
+        val override = setImmersiveModeOverride
+        if (override != null) {
+            override.invoke(enabled) { state ->
+                call.resolve(buildSystemBarsPayload(state))
+            }
+            return
+        }
+        val act = resolveActivity() as? MainActivity
         if (act == null) {
             call.resolve(buildSystemBarsPayload(SystemBarsState.DEFAULT.copy(immersive = enabled)))
             return
@@ -810,8 +868,8 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun getImmersiveMode(call: PluginCall) {
-        val act = activity as? MainActivity
-        val state = act?.currentSystemBarsState ?: SystemBarsState.DEFAULT
+        val act = resolveActivity() as? MainActivity
+        val state = systemBarsStateOverride?.invoke() ?: act?.currentSystemBarsState ?: SystemBarsState.DEFAULT
         val result = JSObject().apply {
             put("immersive", state.immersive)
             put("statusBarVisible", state.statusBarVisible)
@@ -823,11 +881,16 @@ class FoliaAndroidPlugin : Plugin() {
     @PluginMethod
     fun setKeepScreenOn(call: PluginCall) {
         val enabled = call.getBoolean("enabled", false) ?: false
-        activity?.runOnUiThread {
-            if (enabled) {
-                activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            } else {
-                activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val override = keepScreenOnOverride
+        if (override != null) {
+            override.invoke(enabled)
+        } else {
+            activity?.runOnUiThread {
+                if (enabled) {
+                    activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
             }
         }
         call.resolve()
@@ -838,8 +901,11 @@ class FoliaAndroidPlugin : Plugin() {
         val isLightPage = call.getBoolean("light", false) ?: false
         val hasImmersive = call.data.has("immersive")
         val immersive = if (hasImmersive) (call.getBoolean("immersive", false) ?: false) else null
-        val act = activity
-        if (act is MainActivity) {
+        val act = resolveActivity()
+        val appearanceOverride = setSystemBarAppearanceOverride
+        if (appearanceOverride != null) {
+            appearanceOverride.invoke(isLightPage)
+        } else if (act is MainActivity) {
             act.setSystemBarAppearance(isLightPage)
         } else {
             act?.runOnUiThread {
@@ -850,11 +916,20 @@ class FoliaAndroidPlugin : Plugin() {
                 }
             }
         }
-        if (immersive != null && act is MainActivity) {
-            act.setImmersiveMode(immersive) { state ->
-                call.resolve(buildSystemBarsPayload(state))
+        if (immersive != null) {
+            val immersiveOverride = setImmersiveModeOverride
+            if (immersiveOverride != null) {
+                immersiveOverride.invoke(immersive) { state ->
+                    call.resolve(buildSystemBarsPayload(state))
+                }
+                return
             }
-            return
+            if (act is MainActivity) {
+                act.setImmersiveMode(immersive) { state ->
+                    call.resolve(buildSystemBarsPayload(state))
+                }
+                return
+            }
         }
         call.resolve()
     }
@@ -896,7 +971,7 @@ class FoliaAndroidPlugin : Plugin() {
     fun openExternalUrl(call: PluginCall) {
         val rawUrl = call.getString("url")?.trim().orEmpty()
         val parsed = try {
-            Uri.parse(rawUrl)
+            uriParserOverride?.invoke(rawUrl) ?: Uri.parse(rawUrl)
         } catch (_: Exception) {
             null
         }
@@ -904,8 +979,10 @@ class FoliaAndroidPlugin : Plugin() {
             call.reject("Only valid HTTPS URLs may be opened externally")
             return
         }
-        val launchContext = activity?.takeIf { !it.isFinishing && !it.isDestroyed } ?: context
-        val launchResult = CustomTabsLauncher.openUrlDetailed(launchContext, rawUrl)
+        val launchResult = externalUrlLauncherOverride?.invoke(rawUrl) ?: run {
+            val launchContext = activity?.takeIf { !it.isFinishing && !it.isDestroyed } ?: context
+            CustomTabsLauncher.openUrlDetailed(launchContext, rawUrl)
+        }
         val payload = JSObject().apply {
             put("launched", launchResult.launched)
             put("mode", launchResult.mode.wireValue)
@@ -1026,34 +1103,35 @@ class FoliaAndroidPlugin : Plugin() {
     @PluginMethod
     fun openAppSettings(call: PluginCall) {
         val target = call.getString("target")?.trim()?.lowercase() ?: "app"
+        val pkgName = resolvePackageName()
         val intent = when (target) {
             "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    putExtra(Settings.EXTRA_APP_PACKAGE, pkgName)
                 }
             } else {
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", context.packageName, null)
+                    data = Uri.fromParts("package", pkgName, null)
                 }
             }
             "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
             else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", context.packageName, null)
+                data = Uri.fromParts("package", pkgName, null)
             }
         }.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {
-            context.startActivity(intent)
+            launchActivity(intent)
             call.resolve()
         } catch (_: Exception) {
             // Fallback to general app details if a vendor ROM removes battery optimization settings.
             try {
                 val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", context.packageName, null)
+                    data = Uri.fromParts("package", pkgName, null)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                context.startActivity(fallback)
+                launchActivity(fallback)
                 call.resolve()
             } catch (err: Exception) {
                 call.reject("Failed to open Android system settings", err)
@@ -1075,10 +1153,10 @@ class FoliaAndroidPlugin : Plugin() {
                 putExtra(Intent.EXTRA_TEXT, text)
                 if (title.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, title)
             }
-            val chooser = Intent.createChooser(sendIntent, title.ifEmpty { "Folia" }).apply {
+            val chooser = (Intent.createChooser(sendIntent, title.ifEmpty { "Folia" }) ?: sendIntent).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(chooser)
+            launchActivity(chooser)
             call.resolve()
         } catch (err: Exception) {
             call.reject("Failed to launch Android share sheet", err)
@@ -1102,19 +1180,24 @@ class FoliaAndroidPlugin : Plugin() {
     fun readClipboardText(call: PluginCall) {
         runOnMainThread {
             try {
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val extracted = if (clipboard == null || !clipboard.hasPrimaryClip()) {
-                    ""
+                val override = clipboardReadOverride
+                val extracted = if (override != null) {
+                    override.invoke()
                 } else {
-                    val clip = clipboard.primaryClip
-                    if (clip == null || clip.itemCount <= 0) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    if (clipboard == null || !clipboard.hasPrimaryClip()) {
                         ""
                     } else {
-                        val item = clip.getItemAt(0)
-                        try {
-                            item?.coerceToText(context)?.toString() ?: ""
-                        } catch (_: Exception) {
-                            item?.text?.toString() ?: ""
+                        val clip = clipboard.primaryClip
+                        if (clip == null || clip.itemCount <= 0) {
+                            ""
+                        } else {
+                            val item = clip.getItemAt(0)
+                            try {
+                                item?.coerceToText(context)?.toString() ?: ""
+                            } catch (_: Exception) {
+                                item?.text?.toString() ?: ""
+                            }
                         }
                     }
                 }
@@ -1134,6 +1217,12 @@ class FoliaAndroidPlugin : Plugin() {
         val sensitive = call.getBoolean("sensitive", false) ?: false
         runOnMainThread {
             try {
+                val override = clipboardWriteOverride
+                if (override != null) {
+                    override.invoke(label, text, sensitive)
+                    call.resolve()
+                    return@runOnMainThread
+                }
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 if (clipboard == null) {
                     call.reject("Android ClipboardManager is unavailable")
@@ -1177,7 +1266,7 @@ class FoliaAndroidPlugin : Plugin() {
             return
         }
 
-        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        val cacheDir = resolveCacheDir()
         if (cacheDir == null) {
             releaseExportSlot(sessionId)
             call.resolve(buildExportFailurePayload("write-failed", "Android cache directory is unavailable"))
@@ -1268,7 +1357,7 @@ class FoliaAndroidPlugin : Plugin() {
         }
         serverToClose?.close()
 
-        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        val cacheDir = resolveCacheDir()
         if (cacheDir == null) {
             releaseExportSlot(sessionId)
             call.resolve(buildExportFailurePayload("write-failed", "Android cache directory is unavailable"))
@@ -1306,7 +1395,7 @@ class FoliaAndroidPlugin : Plugin() {
             }
         }
         serverToAbort?.abort()
-        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        val cacheDir = resolveCacheDir()
         if (AndroidFileExportHelper.isValidExportId(sessionId)) {
             AndroidFileExportHelper.deletePendingExportFile(cacheDir, sessionId)
         }
@@ -1362,7 +1451,7 @@ class FoliaAndroidPlugin : Plugin() {
             return
         }
 
-        val cacheDir = runCatching { context.cacheDir }.getOrNull()
+        val cacheDir = resolveCacheDir()
         if (cacheDir == null) {
             releaseExportSlot(exportId)
             call.resolve(buildExportFailurePayload("write-failed", "Android cache directory is unavailable"))
@@ -1413,17 +1502,17 @@ class FoliaAndroidPlugin : Plugin() {
         }
         runOnMainThread {
             if (isDestroyed.get()) {
-                AndroidFileExportHelper.deletePendingExportFile(runCatching { context.cacheDir }.getOrNull(), exportId)
+                AndroidFileExportHelper.deletePendingExportFile(resolveCacheDir(), exportId)
                 releaseExportSlot(exportId)
                 call.resolve(buildExportFailurePayload("picker-failed", "Plugin destroyed before opening save picker"))
                 return@runOnMainThread
             }
             try {
-                startActivityForResult(call, intent, "handleExportFileResult")
+                launchActivityForResult(call, intent, "handleExportFileResult")
             } catch (_: ActivityNotFoundException) {
                 shareStagedExportFile(call, exportId, safeFileName, mimeType)
             } catch (err: Exception) {
-                AndroidFileExportHelper.deletePendingExportFile(runCatching { context.cacheDir }.getOrNull(), exportId)
+                AndroidFileExportHelper.deletePendingExportFile(resolveCacheDir(), exportId)
                 releaseExportSlot(exportId)
                 call.resolve(buildExportFailurePayload("picker-failed", err.message ?: "Failed to open Android save picker"))
             }
@@ -1591,10 +1680,12 @@ class FoliaAndroidPlugin : Plugin() {
     }
 
     private fun buildStorageInfoPayload(): JSObject = JSObject().apply {
-        put("cacheBytes", directorySizeBytes(context.cacheDir))
-        put("filesBytes", directorySizeBytes(context.filesDir))
-        put("cachePath", context.cacheDir?.absolutePath ?: "")
-        put("filesPath", context.filesDir?.absolutePath ?: "")
+        val cacheDir = resolveCacheDir()
+        val filesDir = resolveFilesDir()
+        put("cacheBytes", directorySizeBytes(cacheDir))
+        put("filesBytes", directorySizeBytes(filesDir))
+        put("cachePath", cacheDir?.absolutePath ?: "")
+        put("filesPath", filesDir?.absolutePath ?: "")
     }
 
     @PluginMethod
@@ -1616,7 +1707,12 @@ class FoliaAndroidPlugin : Plugin() {
             onRejected = { call.reject("Plugin destroyed before clearing Android cache") },
         ) {
             try {
-                FoliaHttpClients.evictCoverCache(context)
+                val evictOverride = evictCoverCacheOverride
+                if (evictOverride != null) {
+                    evictOverride.invoke()
+                } else {
+                    FoliaHttpClients.evictCoverCache(context)
+                }
                 val act = bridge?.activity
                 if (act != null && !act.isFinishing && !act.isDestroyed && bridge?.webView != null) {
                     val latch = CountDownLatch(1)
@@ -1636,7 +1732,7 @@ class FoliaAndroidPlugin : Plugin() {
                     }
                 }
                 clearAppOwnedCacheDirectory(
-                    cacheDir = context.cacheDir,
+                    cacheDir = resolveCacheDir(),
                     activePendingExportIds = activePendingExportIdsSnapshot(),
                 )
                 safeResolve(call, buildStorageInfoPayload())
@@ -1658,16 +1754,21 @@ class FoliaAndroidPlugin : Plugin() {
         submitBackgroundTask {
             FoliaHttpClients.evictIdleConnections()
         }
-        activity?.runOnUiThread {
-            try {
-                bridge?.webView?.clearCache(false)
-            } catch (_: Exception) {
-                // Best-effort RAM cache trim.
-            }
-            try {
-                activity?.application?.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_MODERATE)
-            } catch (_: Exception) {
-                // Best-effort moderate memory-pressure signal for WebView GPU tile eviction.
+        val trimOverride = webViewMemoryTrimOverride
+        if (trimOverride != null) {
+            trimOverride.invoke()
+        } else {
+            activity?.runOnUiThread {
+                try {
+                    bridge?.webView?.clearCache(false)
+                } catch (_: Exception) {
+                    // Best-effort RAM cache trim.
+                }
+                try {
+                    activity?.application?.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_MODERATE)
+                } catch (_: Exception) {
+                    // Best-effort moderate memory-pressure signal for WebView GPU tile eviction.
+                }
             }
         }
         call.resolve()
@@ -1782,7 +1883,12 @@ class FoliaAndroidPlugin : Plugin() {
                 val status = performClearSourceAuth(sourceId)
                 val payload = buildSourceAuthStatusPayload(status)
                 runOnMainThread {
-                    SourceWebViewLoginDialog.clearPolicyCookies(policy)
+                    val clearOverride = clearPolicyCookiesOverride
+                    if (clearOverride != null) {
+                        clearOverride.invoke(policy.sourceId)
+                    } else {
+                        SourceWebViewLoginDialog.clearPolicyCookies(policy)
+                    }
                     safeResolve(call, payload)
                 }
             } catch (err: Exception) {
@@ -1796,15 +1902,16 @@ class FoliaAndroidPlugin : Plugin() {
         val sourceId = call.getString("sourceId")?.trim().orEmpty()
         val rawInitialUrl = call.getString("initialUrl")?.trim()
         val preferEmbeddedWebView = call.getBoolean("preferEmbeddedWebView") ?: false
-        val policy = sourceHttpProxy.registry.get(sourceId)
+        val proxy = resolveSourceHttpProxy()
+        val policy = proxy.registry.get(sourceId)
         if (policy == null) {
             call.reject("Unsupported source id")
             return
         }
         val safeInitialUrl = rawInitialUrl?.takeIf {
-            SourceWebViewLoginDialog.isVerificationUrlForSource(sourceId, it, sourceHttpProxy.registry)
+            SourceWebViewLoginDialog.isVerificationUrlForSource(sourceId, it, proxy.registry)
         }
-        val act = activity
+        val act = resolveActivity()
         if (act == null || act.isFinishing || act.isDestroyed) {
             call.reject("Android activity is not available for WebView login")
             return
@@ -2347,6 +2454,11 @@ class FoliaAndroidPlugin : Plugin() {
 
     private fun isPackageInstalled(packageName: String): Boolean {
         return try {
+            val infoOverride = packageInfoOverride
+            if (infoOverride != null) {
+                infoOverride.invoke(packageName)
+                return true
+            }
             val pm = resolvePackageManager()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
@@ -2407,7 +2519,7 @@ class FoliaAndroidPlugin : Plugin() {
             runOnMainThread {
                 try {
                     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(launchIntent)
+                    launchActivity(launchIntent)
                     safeResolve(call, JSObject().apply {
                         put("launched", true)
                         put("installed", true)
@@ -2455,7 +2567,7 @@ class FoliaAndroidPlugin : Plugin() {
             )
         }
         try {
-            startActivityForResult(call, intent, "handlePickLocalDirectoryResult")
+            launchActivityForResult(call, intent, "handlePickLocalDirectoryResult")
         } catch (_: ActivityNotFoundException) {
             safeResolve(call, JSObject().apply {
                 put("status", "failed")
