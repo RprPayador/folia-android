@@ -145,6 +145,53 @@ class AndroidLocalMediaProxy(
             )
         }
 
+        if (kind == "lyric") {
+            val meta = dataSource.queryFileMeta(docUri)
+                ?: return buildSimpleError(404, "Not Found", corsOrigin)
+            val maxBytes = if (meta.size >= 0L) {
+                minOf(meta.size, AndroidLocalLibraryHelper.MAX_LYRIC_FILE_BYTES)
+            } else {
+                AndroidLocalLibraryHelper.MAX_LYRIC_FILE_BYTES
+            }
+            val headers = FoliaBridgeWebViewClient.buildMediaCorsHeaders(
+                ok = true,
+                isPlaylist = false,
+                contentLength = if (meta.size >= 0L) maxBytes else null,
+                contentRange = null,
+                acceptRanges = "none",
+                cacheMaxAgeSeconds = 3600,
+                contentType = "text/plain; charset=utf-8",
+                corsOrigin = corsOrigin,
+            )
+            if (isHead) {
+                return LocalInterceptResponse(
+                    mimeType = "text/plain",
+                    encoding = "utf-8",
+                    statusCode = 200,
+                    reasonPhrase = "OK",
+                    headers = headers,
+                    stream = ByteArrayInputStream(ByteArray(0)),
+                )
+            }
+            val opened = dataSource.openStream(docUri, 0L)
+                ?: return buildSimpleError(404, "Not Found", corsOrigin)
+            val bounded = RangedInputStream(
+                delegate = opened.stream,
+                startOffset = 0L,
+                maxBytes = maxBytes,
+                alreadyPositioned = true,
+                extraCloseable = opened.extraCloseable,
+            )
+            return LocalInterceptResponse(
+                mimeType = "text/plain",
+                encoding = "utf-8",
+                statusCode = 200,
+                reasonPhrase = "OK",
+                headers = headers,
+                stream = bounded,
+            )
+        }
+
         val meta = dataSource.queryFileMeta(docUri)
             ?: return buildSimpleError(404, "Not Found", corsOrigin)
         val resolvedMime = AndroidLocalLibraryHelper.guessMimeType(meta.displayName, meta.mimeType)
@@ -220,7 +267,7 @@ class AndroidLocalMediaProxy(
                     isPlaylist = false,
                     contentLength = if (meta.size >= 0L) meta.size else null,
                     contentRange = null,
-                    acceptRanges = "bytes",
+                    acceptRanges = if (meta.size >= 0L) "bytes" else "none",
                     cacheMaxAgeSeconds = cacheMaxAge,
                     contentType = resolvedMime,
                     corsOrigin = corsOrigin,

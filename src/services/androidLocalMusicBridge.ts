@@ -41,6 +41,9 @@ const ANDROID_LOCAL_ROOTS_CACHE_KEY = 'android_local_roots';
 const SNAPSHOT_HASH_SEED = 2166136261;
 const KNOWN_AUDIO_EXTENSIONS = /\.(mp3|flac|m4a|wav|ogg|opus|aac|alac|ape|wv|tta|wma|aif|aiff|caf|dsf|dff)$/i;
 const PREFERRED_FOLDER_COVER_FILES = ['cover.png', 'cover.jpg', 'cover.jpeg'];
+const MAX_ANDROID_LYRIC_FILE_BYTES = 1024 * 1024;
+const MAX_PROXY_FETCH_CONCURRENCY = 4;
+const SAVE_SONGS_BATCH_SIZE = 200;
 
 export interface AndroidLocalRootRecord {
     treeUri: string;
@@ -248,26 +251,41 @@ export const resolveAndroidRootTreeUri = async (
     return songWithTree?.androidTreeUri ?? null;
 };
 
+interface IndexedSidecarLyric {
+    record: AndroidScannedLyricRecord;
+    signature: string;
+    format?: ExplicitFileTimedLyricFormat;
+    priority: number;
+}
+
+interface IndexedSidecarTranslation {
+    record: AndroidScannedLyricRecord;
+    signature: string;
+    priority: number;
+}
+
 const indexSidecarLyrics = (
     lyrics: readonly AndroidScannedLyricRecord[],
     lyricFormatOrder: readonly LocalLyricFileFormat[],
 ) => {
-    const lyricMap = new Map<string, { content: string; format?: ExplicitFileTimedLyricFormat; priority: number }>();
-    const translationMap = new Map<string, { content: string; priority: number }>();
+    const lyricMap = new Map<string, IndexedSidecarLyric>();
+    const translationMap = new Map<string, IndexedSidecarTranslation>();
 
     for (const record of lyrics) {
         const basePath = getSidecarLyricBasePath(record.relativePath, record.kind);
         const priority = getLocalLyricFilePriority(record.name, lyricFormatOrder);
+        const signature = buildFileSignature(record.relativePath, record.size, record.lastModified);
         if (record.kind === 'translationLyric') {
             const existing = translationMap.get(basePath);
             if (!existing || priority < existing.priority) {
-                translationMap.set(basePath, { content: record.content, priority });
+                translationMap.set(basePath, { record, signature, priority });
             }
         } else {
             const existing = lyricMap.get(basePath);
             if (!existing || priority < existing.priority) {
                 lyricMap.set(basePath, {
-                    content: record.content,
+                    record,
+                    signature,
                     format: resolveExplicitFileTimedLyricFormat(record.name),
                     priority,
                 });
@@ -279,16 +297,136 @@ const indexSidecarLyrics = (
 };
 
 const indexFolderCovers = (covers: readonly AndroidScannedCoverRecord[]) => {
-    const coverMap = new Map<string, { cover: AndroidScannedCoverRecord; priority: number }>();
+    const coverMap = new Map<string, { cover: AndroidScannedCoverRecord; signature: string; priority: number }>();
     for (const cover of covers) {
         const priority = getFolderCoverPriority(cover.name);
         if (priority < 0) continue;
         const existing = coverMap.get(cover.folderName);
         if (!existing || priority < existing.priority) {
-            coverMap.set(cover.folderName, { cover, priority });
+            coverMap.set(cover.folderName, {
+                cover,
+                signature: buildFileSignature(cover.relativePath, cover.size, cover.lastModified),
+                priority,
+            });
         }
     }
     return coverMap;
+};
+
+const indexPreviousSnapshotSignatures = (
+    previousSnapshot: LocalLibrarySnapshot | null,
+    fallbackLyricFormatOrder: readonly LocalLyricFileFormat[],
+) => {
+    const lyricSignatures = new Map<string, { signature: string; priority: number }>();
+    const translationSignatures = new Map<string, { signature: string; priority: number }>();
+    const coverSignatures = new Map<string, { signature: string; priority: number }>();
+    if (!previousSnapshot?.tree) {
+        return {
+            lyricSignatures: new Map<string, string>(),
+            translationSignatures: new Map<string, string>(),
+            coverSignatures: new Map<string, string>(),
+        };
+    }
+
+    const previousFormatOrder = previousSnapshot.lyricFormatOrder ?? fallbackLyricFormatOrder;
+    const visit = (node: LocalLibrarySnapshotNode) => {
+        for (const file of node.files) {
+            const signature = file.signature || buildFileSignature(file.relativePath, file.size, file.lastModified);
+            if (file.kind === 'lyric') {
+                const basePath = getSidecarLyricBasePath(file.relativePath, 'lyric');
+                const priority = getLocalLyricFilePriority(file.name, previousFormatOrder);
+                const existing = lyricSignatures.get(basePath);
+                if (!existing || priority < existing.priority) {
+                    lyricSignatures.set(basePath, { signature, priority });
+                }
+            } else if (file.kind === 'translationLyric') {
+                const basePath = getSidecarLyricBasePath(file.relativePath, 'translationLyric');
+                const priority = getLocalLyricFilePriority(file.name, previousFormatOrder);
+                const existing = translationSignatures.get(basePath);
+                if (!existing || priority < existing.priority) {
+                    translationSignatures.set(basePath, { signature, priority });
+                }
+            } else if (file.kind === 'cover') {
+                const priority = getFolderCoverPriority(file.name);
+                if (priority >= 0) {
+                    const existing = coverSignatures.get(node.relativePath);
+                    if (!existing || priority < existing.priority) {
+                        coverSignatures.set(node.relativePath, { signature, priority });
+                    }
+                }
+            }
+        }
+        for (const child of node.children) {
+            visit(child);
+        }
+    };
+    visit(previousSnapshot.tree);
+
+    return {
+        lyricSignatures: new Map(Array.from(lyricSignatures, ([key, entry]) => [key, entry.signature])),
+        translationSignatures: new Map(Array.from(translationSignatures, ([key, entry]) => [key, entry.signature])),
+        coverSignatures: new Map(Array.from(coverSignatures, ([key, entry]) => [key, entry.signature])),
+    };
+};
+
+const createConcurrencyLimiter = (maxConcurrent: number) => {
+    let activeCount = 0;
+    const queue: Array<() => void> = [];
+
+    const runNext = () => {
+        if (activeCount >= maxConcurrent) return;
+        const next = queue.shift();
+        if (!next) return;
+        activeCount += 1;
+        next();
+    };
+
+    return <T>(task: () => Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
+        const execute = () => {
+            task().then(resolve, reject).finally(() => {
+                activeCount -= 1;
+                runNext();
+            });
+        };
+        queue.push(execute);
+        runNext();
+    });
+};
+
+const decodeLyricBytes = (buffer: ArrayBuffer): string => {
+    const capped = buffer.byteLength > MAX_ANDROID_LYRIC_FILE_BYTES
+        ? new Uint8Array(buffer, 0, MAX_ANDROID_LYRIC_FILE_BYTES)
+        : new Uint8Array(buffer);
+    if (capped.byteLength >= 2) {
+        if (capped[0] === 0xFF && capped[1] === 0xFE) {
+            return new TextDecoder('utf-16le').decode(capped.subarray(2));
+        }
+        if (capped[0] === 0xFE && capped[1] === 0xFF) {
+            return new TextDecoder('utf-16be').decode(capped.subarray(2));
+        }
+    }
+    if (capped.byteLength >= 3 && capped[0] === 0xEF && capped[1] === 0xBB && capped[2] === 0xBF) {
+        return new TextDecoder('utf-8').decode(capped.subarray(3));
+    }
+    return new TextDecoder('utf-8').decode(capped);
+};
+
+const fetchAndroidSidecarLyric = async (
+    treeUri: string,
+    documentUri: string,
+): Promise<string | undefined> => {
+    try {
+        const url = buildAndroidLocalMediaUrl(treeUri, documentUri, 'lyric');
+        const response = await fetch(url);
+        if (!response.ok) return undefined;
+        const buffer = await response.arrayBuffer();
+        if (buffer.byteLength === 0) return undefined;
+        const decoded = decodeLyricBytes(buffer);
+        return decoded.length > 0 ? decoded : undefined;
+    } catch (error) {
+        console.warn('[AndroidLocalMusic] Failed to fetch sidecar lyric via local proxy:', error);
+        return undefined;
+    }
 };
 
 const dropDeletedSongsFromPlaylists = async (songIds: string[]): Promise<void> => {
@@ -418,39 +556,114 @@ const scanAndPersistAndroidRoot = async (
 
     const { lyricMap, translationMap } = indexSidecarLyrics(scanResult.lyrics, lyricFormatOrder);
     const coverMap = indexFolderCovers(scanResult.covers);
+    const previousSignatures = indexPreviousSnapshotSignatures(previousSnapshot, lyricFormatOrder);
+    const limitProxyFetch = createConcurrencyLimiter(MAX_PROXY_FETCH_CONCURRENCY);
     const coverPromiseCache = new Map<string, Promise<PreparedLocalCoverBlob | undefined>>();
+    const lyricPromiseCache = new Map<string, Promise<string | undefined>>();
+
+    const existingFolderCoverAssetByFolder = new Map<string, string>();
+    for (const song of existingRootSongs) {
+        if (song.folderName && song.localCoverSource === 'folder' && song.localCoverAssetId) {
+            if (!existingFolderCoverAssetByFolder.has(song.folderName)) {
+                existingFolderCoverAssetByFolder.set(song.folderName, song.localCoverAssetId);
+            }
+        }
+    }
 
     const resolveFolderCover = (folderName: string): Promise<PreparedLocalCoverBlob | undefined> => {
         const entry = coverMap.get(folderName);
         if (!entry) return Promise.resolve(undefined);
         let pending = coverPromiseCache.get(folderName);
         if (!pending) {
-            pending = fetchAndPrepareAndroidCover(treeUri, entry.cover.documentUri, 'cover');
+            pending = limitProxyFetch(() => fetchAndPrepareAndroidCover(treeUri, entry.cover.documentUri, 'cover'));
             coverPromiseCache.set(folderName, pending);
         }
         return pending;
     };
 
-    const songsToPersist: LocalSong[] = [];
-    const finalSongs: LocalSong[] = [...keptUnreadableSongs];
+    const resolveSidecarLyric = (record: AndroidScannedLyricRecord): Promise<string | undefined> => {
+        if (typeof record.content === 'string') {
+            return Promise.resolve(record.content.length > 0 ? record.content : undefined);
+        }
+        const docUri = record.documentUri;
+        if (!docUri) return Promise.resolve(undefined);
+        let pending = lyricPromiseCache.get(docUri);
+        if (!pending) {
+            pending = limitProxyFetch(() => fetchAndroidSidecarLyric(treeUri, docUri));
+            lyricPromiseCache.set(docUri, pending);
+        }
+        return pending;
+    };
 
-    for (const track of scanResult.audioTracks) {
+    const resolvedTracks = await Promise.all(scanResult.audioTracks.map(async (track): Promise<LocalSong | null> => {
         const existingSong = existingSongsByPath.get(track.relativePath);
-        if (existingSong && keptUnreadableSongIds.has(existingSong.id)) continue;
+        if (existingSong && keptUnreadableSongIds.has(existingSong.id)) return null;
 
         const signature = buildFileSignature(track.relativePath, track.size, track.lastModified);
         const basePath = getAudioBasePath(track.relativePath);
         const sidecarLyric = lyricMap.get(basePath);
         const sidecarTranslation = translationMap.get(basePath);
-        const folderCover = await resolveFolderCover(track.folderName);
+        const folderCoverEntry = coverMap.get(track.folderName);
+        const isFolderCoverUnchanged = Boolean(
+            folderCoverEntry
+            && previousSignatures.coverSignatures.get(track.folderName) === folderCoverEntry.signature,
+        );
+
+        const keepUploadedLyrics = existingSong?.localLyricsOrigin === 'upload';
+        const keepUploadedTranslation = existingSong?.localTranslationLyricsOrigin === 'upload';
 
         if (track.reused && existingSong) {
-            const keepUploadedLyrics = existingSong.localLyricsOrigin === 'upload';
-            const keepUploadedTranslation = existingSong.localTranslationLyricsOrigin === 'upload';
-            const nextLocalLyrics = keepUploadedLyrics ? existingSong.localLyricsContent : sidecarLyric?.content;
-            const nextLocalLyricsFormat = keepUploadedLyrics ? existingSong.localLyricsFormat : sidecarLyric?.format;
-            const nextTranslationLyrics = keepUploadedTranslation ? existingSong.localTranslationLyricsContent : sidecarTranslation?.content;
-            const updatedSong: LocalSong = {
+            let nextCoverAssetId: string | undefined;
+            let nextCoverSource: LocalSong['localCoverSource'];
+            if (folderCoverEntry) {
+                if (isFolderCoverUnchanged && existingSong.localCoverSource === 'folder' && existingSong.localCoverAssetId) {
+                    nextCoverAssetId = existingSong.localCoverAssetId;
+                    nextCoverSource = 'folder';
+                } else {
+                    const folderCover = await resolveFolderCover(track.folderName);
+                    nextCoverAssetId = folderCover?.assetId
+                        ?? (existingSong.localCoverSource === 'embedded' ? existingSong.localCoverAssetId : undefined);
+                    nextCoverSource = folderCover
+                        ? 'folder'
+                        : (existingSong.localCoverSource === 'embedded' ? 'embedded' : undefined);
+                }
+            } else {
+                nextCoverAssetId = existingSong.localCoverSource === 'embedded' ? existingSong.localCoverAssetId : undefined;
+                nextCoverSource = existingSong.localCoverSource === 'embedded' ? 'embedded' : undefined;
+            }
+
+            let nextLocalLyrics: string | undefined;
+            let nextLocalLyricsFormat: ExplicitFileTimedLyricFormat | undefined;
+            if (keepUploadedLyrics) {
+                nextLocalLyrics = existingSong.localLyricsContent;
+                nextLocalLyricsFormat = existingSong.localLyricsFormat;
+            } else if (sidecarLyric) {
+                const isLyricUnchanged = Boolean(
+                    existingSong.localLyricsContent
+                    && previousSignatures.lyricSignatures.get(basePath) === sidecarLyric.signature,
+                );
+                nextLocalLyrics = isLyricUnchanged
+                    ? existingSong.localLyricsContent
+                    : await resolveSidecarLyric(sidecarLyric.record);
+                nextLocalLyricsFormat = nextLocalLyrics
+                    ? (sidecarLyric.format ?? (isLyricUnchanged ? existingSong.localLyricsFormat : undefined))
+                    : undefined;
+            }
+
+            let nextTranslationLyrics: string | undefined;
+            if (keepUploadedTranslation) {
+                nextTranslationLyrics = existingSong.localTranslationLyricsContent;
+            } else if (sidecarTranslation) {
+                const isTranslationUnchanged = Boolean(
+                    existingSong.localTranslationLyricsContent
+                    && previousSignatures.translationSignatures.get(basePath) === sidecarTranslation.signature,
+                );
+                nextTranslationLyrics = isTranslationUnchanged
+                    ? existingSong.localTranslationLyricsContent
+                    : await resolveSidecarLyric(sidecarTranslation.record);
+            }
+
+            return {
                 ...existingSong,
                 androidTreeUri: treeUri,
                 androidDocumentUri: track.documentUri,
@@ -458,8 +671,8 @@ const scanAndPersistAndroidRoot = async (
                 fileSize: track.size,
                 fileLastModified: track.lastModified,
                 fileSignature: signature,
-                localCoverAssetId: folderCover?.assetId ?? existingSong.localCoverAssetId,
-                localCoverSource: folderCover ? 'folder' : existingSong.localCoverSource,
+                localCoverAssetId: nextCoverAssetId,
+                localCoverSource: nextCoverSource,
                 hasLocalLyrics: Boolean(nextLocalLyrics),
                 localLyricsContent: nextLocalLyrics,
                 localLyricsFormat: nextLocalLyrics ? nextLocalLyricsFormat : undefined,
@@ -468,10 +681,15 @@ const scanAndPersistAndroidRoot = async (
                 localTranslationLyricsContent: nextTranslationLyrics,
                 localTranslationLyricsOrigin: nextTranslationLyrics ? (keepUploadedTranslation ? 'upload' : 'sidecar') : undefined,
             };
-            songsToPersist.push(updatedSong);
-            finalSongs.push(updatedSong);
-            continue;
         }
+
+        const reusedFolderAssetId = isFolderCoverUnchanged
+            ? existingFolderCoverAssetByFolder.get(track.folderName)
+            : undefined;
+        const folderCover = folderCoverEntry && !reusedFolderAssetId
+            ? await resolveFolderCover(track.folderName)
+            : undefined;
+        const resolvedFolderCoverAssetId = reusedFolderAssetId ?? folderCover?.assetId;
 
         const filenameFallback = hooks.extractMetadataFromFilename(track.fileName);
         const importedMetadata = buildImportedMetadataSnapshot({
@@ -482,16 +700,18 @@ const scanAndPersistAndroidRoot = async (
             fallbackArtist: filenameFallback.artist,
             embeddedAlbum: track.album,
         });
-        const keepUploadedLyrics = existingSong?.localLyricsOrigin === 'upload';
-        const keepUploadedTranslation = existingSong?.localTranslationLyricsOrigin === 'upload';
-        const localLyricsContent = keepUploadedLyrics ? existingSong.localLyricsContent : sidecarLyric?.content;
-        const localLyricsFormat = keepUploadedLyrics ? existingSong.localLyricsFormat : sidecarLyric?.format;
+        const localLyricsContent = keepUploadedLyrics
+            ? existingSong.localLyricsContent
+            : (sidecarLyric ? await resolveSidecarLyric(sidecarLyric.record) : undefined);
+        const localLyricsFormat = keepUploadedLyrics
+            ? existingSong.localLyricsFormat
+            : (localLyricsContent ? sidecarLyric?.format : undefined);
         const localTranslationLyricsContent = keepUploadedTranslation
             ? existingSong.localTranslationLyricsContent
-            : sidecarTranslation?.content;
+            : (sidecarTranslation ? await resolveSidecarLyric(sidecarTranslation.record) : undefined);
         const titleOrigin = existingSong?.titleOrigin || 'import';
 
-        const localSong: LocalSong = {
+        return {
             ...existingSong,
             id: existingSong?.id || generateAndroidSongId(),
             fileName: track.fileName,
@@ -513,8 +733,11 @@ const scanAndPersistAndroidRoot = async (
             trackNumber: track.trackNumber,
             discNumber: track.discNumber,
             embeddedMetadataVersion: hooks.embeddedMetadataVersion,
-            localCoverAssetId: folderCover?.assetId ?? (existingSong?.localCoverSource === 'embedded' ? existingSong.localCoverAssetId : undefined),
-            localCoverSource: folderCover ? 'folder' : (existingSong?.localCoverSource === 'embedded' ? 'embedded' : undefined),
+            localCoverAssetId: resolvedFolderCoverAssetId
+                ?? (existingSong?.localCoverSource === 'embedded' ? existingSong.localCoverAssetId : undefined),
+            localCoverSource: resolvedFolderCoverAssetId
+                ? 'folder'
+                : (existingSong?.localCoverSource === 'embedded' ? 'embedded' : undefined),
             localCoverNeedsAssetMigration: undefined,
             hasManualLyricSelection: existingSong?.hasManualLyricSelection ?? false,
             folderName: track.folderName,
@@ -535,9 +758,10 @@ const scanAndPersistAndroidRoot = async (
             lyricsSource: existingSong?.lyricsSource,
             useOnlineCover: existingSong?.useOnlineCover,
         };
-        songsToPersist.push(localSong);
-        finalSongs.push(localSong);
-    }
+    }));
+
+    const songsToPersist = resolvedTracks.filter((song): song is LocalSong => song !== null);
+    const finalSongs: LocalSong[] = [...keptUnreadableSongs, ...songsToPersist];
 
     if (removedSongs.length > 0) {
         const removedIds = removedSongs.map(song => song.id);
@@ -563,7 +787,9 @@ const scanAndPersistAndroidRoot = async (
         addedAt: existingRoot?.addedAt || Date.now(),
     };
     await saveAndroidLocalRoots(roots);
-    await saveLocalSongs(songsToPersist);
+    for (let i = 0; i < songsToPersist.length; i += SAVE_SONGS_BATCH_SIZE) {
+        await saveLocalSongs(songsToPersist.slice(i, i + SAVE_SONGS_BATCH_SIZE));
+    }
     await saveLocalLibrarySnapshot(snapshot);
 
     hooks.notifyUpdated();
@@ -609,8 +835,8 @@ export const importAndroidLocalFolder = async (
     if (picked.status === 'cancelled') {
         return [];
     }
-    if (picked.status !== 'selected' || !picked.treeUri) {
-        throw new Error(picked.message || 'Android folder picker failed');
+    if (picked.status !== 'selected' || !picked.treeUri || picked.persisted === false) {
+        throw new Error(picked.message || 'Android folder permission could not be persisted');
     }
 
     const [roots, allSongs] = await Promise.all([
@@ -746,6 +972,20 @@ export const probeAndroidLocalRootAccess = async (
     }));
 };
 
+const releaseTreeUriIfUnreferenced = async (
+    treeUri: string,
+    roots: AndroidLocalRootsMap,
+    contextLabel: string,
+): Promise<void> => {
+    const stillReferenced = Object.values(roots).some(record => record?.treeUri === treeUri);
+    if (stillReferenced) return;
+    try {
+        await getAndroidNativePlugin()?.releaseLocalDirectory?.({ treeUri });
+    } catch (error) {
+        console.warn(`[AndroidLocalMusic] Failed to release SAF tree permission for "${contextLabel}":`, error);
+    }
+};
+
 /** Prompts the user to re-pick a revoked Android SAF root and rescans it in place. */
 export const reauthorizeAndroidLocalRoot = async (
     rootFolderName: string,
@@ -757,7 +997,10 @@ export const reauthorizeAndroidLocalRoot = async (
     }
     const picked = await plugin.pickLocalDirectory();
     if (picked.status === 'cancelled') return 'cancelled';
-    if (picked.status !== 'selected' || !picked.treeUri) return 'failed';
+    if (picked.status !== 'selected' || !picked.treeUri || picked.persisted === false) return 'failed';
+
+    const rootsBefore = await getAndroidLocalRoots();
+    const previousTreeUri = rootsBefore[rootFolderName]?.treeUri;
 
     const result = await scanAndPersistAndroidRoot(
         picked.treeUri,
@@ -767,7 +1010,12 @@ export const reauthorizeAndroidLocalRoot = async (
         { reauthorizing: true },
     );
     if (result.mismatch) {
+        await releaseTreeUriIfUnreferenced(picked.treeUri, rootsBefore, rootFolderName);
         return 'mismatch';
+    }
+    if (previousTreeUri && previousTreeUri !== picked.treeUri) {
+        const rootsAfter = await getAndroidLocalRoots();
+        await releaseTreeUriIfUnreferenced(previousTreeUri, rootsAfter, rootFolderName);
     }
     return 'restored';
 };
@@ -782,14 +1030,7 @@ export const releaseAndroidLocalRoot = async (rootFolderName: string): Promise<v
     );
     await saveAndroidLocalRoots(remainingRoots);
 
-    const stillReferenced = Object.values(remainingRoots).some(record => record?.treeUri === removed.treeUri);
-    if (!stillReferenced) {
-        try {
-            await getAndroidNativePlugin()?.releaseLocalDirectory?.({ treeUri: removed.treeUri });
-        } catch (error) {
-            console.warn(`[AndroidLocalMusic] Failed to release SAF tree permission for "${rootFolderName}":`, error);
-        }
-    }
+    await releaseTreeUriIfUnreferenced(removed.treeUri, remainingRoots, rootFolderName);
 };
 
 /** Cleans up an unused Android SAF root record and its snapshot after songs are deleted. */

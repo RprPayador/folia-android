@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CancellationException
 
 data class SafDirectoryInfo(
     val treeUri: String,
@@ -50,7 +51,7 @@ data class SafLyricFileEntry(
     val kind: String,
     val size: Long,
     val lastModified: Long,
-    val content: String,
+    val documentUri: String,
 )
 
 data class SafCoverFileEntry(
@@ -75,13 +76,29 @@ data class SafScanResult(
     val covers: List<SafCoverFileEntry>,
 )
 
+internal interface SafLocalLibraryClient {
+    fun persistTreePermission(treeUri: Uri): Boolean
+    fun releaseTreePermission(treeUriString: String): Boolean
+    fun resolveTreeDisplayName(treeUri: Uri): String
+    fun listAuthorizedDirectories(): List<SafDirectoryInfo>
+    fun checkTreePermission(treeUriString: String): SafDirectoryInfo
+    fun scanTree(
+        treeUriString: String,
+        rootFolderNameOverride: String? = null,
+        ignoredFolderPaths: Set<String> = emptySet(),
+        knownSignatures: Map<String, String> = emptyMap(),
+        isCancelled: () -> Boolean = { false },
+        onProgress: (completed: Int, total: Int, folderName: String) -> Unit = { _, _, _ -> },
+    ): SafScanResult
+}
+
 /**
  * Android Storage Access Framework (SAF) directory authorization, permission verification,
  * recursive document-tree traversal, and basic MediaMetadataRetriever extraction.
  */
 class AndroidSafLocalLibrary(
     private val context: Context,
-) {
+) : SafLocalLibraryClient {
     companion object {
         private val CHILD_PROJECTION = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -98,7 +115,7 @@ class AndroidSafLocalLibrary(
         private const val MAX_IGNORE_FILE_BYTES = 256 * 1024
     }
 
-    fun persistTreePermission(treeUri: Uri): Boolean {
+    override fun persistTreePermission(treeUri: Uri): Boolean {
         return try {
             context.contentResolver.takePersistableUriPermission(
                 treeUri,
@@ -110,7 +127,7 @@ class AndroidSafLocalLibrary(
         }
     }
 
-    fun releaseTreePermission(treeUriString: String): Boolean {
+    override fun releaseTreePermission(treeUriString: String): Boolean {
         val uri = try {
             Uri.parse(treeUriString)
         } catch (_: Exception) {
@@ -127,7 +144,7 @@ class AndroidSafLocalLibrary(
         }
     }
 
-    fun resolveTreeDisplayName(treeUri: Uri): String {
+    override fun resolveTreeDisplayName(treeUri: Uri): String {
         val treeDocId = try {
             DocumentsContract.getTreeDocumentId(treeUri)
         } catch (_: Exception) {
@@ -152,7 +169,7 @@ class AndroidSafLocalLibrary(
         return AndroidLocalLibraryHelper.fallbackDisplayNameFromTreeId(treeDocId)
     }
 
-    fun listAuthorizedDirectories(): List<SafDirectoryInfo> {
+    override fun listAuthorizedDirectories(): List<SafDirectoryInfo> {
         val persisted = try {
             context.contentResolver.persistedUriPermissions
         } catch (_: Exception) {
@@ -171,7 +188,7 @@ class AndroidSafLocalLibrary(
             }
     }
 
-    fun checkTreePermission(treeUriString: String): SafDirectoryInfo {
+    override fun checkTreePermission(treeUriString: String): SafDirectoryInfo {
         val uri = try {
             Uri.parse(treeUriString)
         } catch (_: Exception) {
@@ -232,13 +249,21 @@ class AndroidSafLocalLibrary(
         val mimeType: String,
     )
 
-    fun scanTree(
+    private fun checkCancelled(isCancelled: () -> Boolean) {
+        if (isCancelled() || Thread.currentThread().isInterrupted) {
+            throw CancellationException("SAF local library scan cancelled")
+        }
+    }
+
+    override fun scanTree(
         treeUriString: String,
-        rootFolderNameOverride: String? = null,
-        ignoredFolderPaths: Set<String> = emptySet(),
-        knownSignatures: Map<String, String> = emptyMap(),
-        onProgress: (completed: Int, total: Int, folderName: String) -> Unit = { _, _, _ -> },
+        rootFolderNameOverride: String?,
+        ignoredFolderPaths: Set<String>,
+        knownSignatures: Map<String, String>,
+        isCancelled: () -> Boolean,
+        onProgress: (completed: Int, total: Int, folderName: String) -> Unit,
     ): SafScanResult {
+        checkCancelled(isCancelled)
         val treeUri = Uri.parse(treeUriString)
         val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
         val rootFolderName = rootFolderNameOverride?.trim()?.takeIf { it.isNotEmpty() }
@@ -257,6 +282,7 @@ class AndroidSafLocalLibrary(
             inheritedMatchers: List<FoliaIgnoreMatcher>,
             isRoot: Boolean,
         ) {
+            checkCancelled(isCancelled)
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
             val rawChildren = ArrayList<RawChildEntry>()
             try {
@@ -268,6 +294,7 @@ class AndroidSafLocalLibrary(
                     val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
                     while (cursor.moveToNext()) {
+                        checkCancelled(isCancelled)
                         val docId = if (idIdx >= 0 && !cursor.isNull(idIdx)) cursor.getString(idIdx) else continue
                         val name = if (nameIdx >= 0 && !cursor.isNull(nameIdx)) cursor.getString(nameIdx)?.trim().orEmpty() else ""
                         if (name.isEmpty() || name == "." || name == "..") continue
@@ -277,6 +304,8 @@ class AndroidSafLocalLibrary(
                         rawChildren.add(RawChildEntry(docId, name, mime, size, mod))
                     }
                 } ?: throw IllegalStateException("SAF directory query returned null cursor for $currentPath")
+            } catch (err: CancellationException) {
+                throw err
             } catch (err: Exception) {
                 if (isRoot) {
                     throw err
@@ -285,6 +314,7 @@ class AndroidSafLocalLibrary(
                 return
             }
 
+            checkCancelled(isCancelled)
             rawChildren.sortBy { it.name.lowercase() }
 
             val directoryRelativePath = if (currentPath == rootFolderName) {
@@ -295,6 +325,7 @@ class AndroidSafLocalLibrary(
 
             val ignoreEntry = rawChildren.firstOrNull { !it.isDirectory && it.name == ".foliaignore" }
             val activeMatchers = if (ignoreEntry != null) {
+                checkCancelled(isCancelled)
                 val ignoreUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, ignoreEntry.documentId)
                 val ignoreText = readTextFile(ignoreUri, MAX_IGNORE_FILE_BYTES)
                 val localMatcher = FoliaIgnoreMatcher.create(ignoreText.orEmpty(), directoryRelativePath)
@@ -305,6 +336,7 @@ class AndroidSafLocalLibrary(
             }
 
             for (child in rawChildren) {
+                checkCancelled(isCancelled)
                 if (!child.isDirectory && child.name == ".foliaignore") continue
                 val entryPath = "$currentPath/${child.name}"
                 if (child.isDirectory && entryPath in ignoredFolderPaths) {
@@ -353,19 +385,16 @@ class AndroidSafLocalLibrary(
                     }
 
                     LocalFileKind.LYRIC, LocalFileKind.TRANSLATION_LYRIC -> {
-                        val content = readTextFile(docUri, AndroidLocalLibraryHelper.MAX_LYRIC_FILE_BYTES.toInt())
-                        if (!content.isNullOrEmpty()) {
-                            lyrics.add(
-                                SafLyricFileEntry(
-                                    name = child.name,
-                                    relativePath = entryPath,
-                                    kind = kind.wireValue,
-                                    size = child.size,
-                                    lastModified = child.lastModified,
-                                    content = content,
-                                ),
-                            )
-                        }
+                        lyrics.add(
+                            SafLyricFileEntry(
+                                name = child.name,
+                                relativePath = entryPath,
+                                kind = kind.wireValue,
+                                size = child.size,
+                                lastModified = child.lastModified,
+                                documentUri = docUri.toString(),
+                            ),
+                        )
                     }
 
                     LocalFileKind.COVER -> {
@@ -388,6 +417,7 @@ class AndroidSafLocalLibrary(
         }
 
         traverse(treeDocId, rootFolderName, emptyList(), isRoot = true)
+        checkCancelled(isCancelled)
 
         val totalAudio = pendingAudios.size
         if (totalAudio > 0) {
@@ -396,6 +426,7 @@ class AndroidSafLocalLibrary(
 
         val audioTracks = ArrayList<SafAudioTrackEntry>(totalAudio)
         for ((index, audio) in pendingAudios.withIndex()) {
+            checkCancelled(isCancelled)
             val signature = "${audio.relativePath}::${audio.size}::${audio.lastModified}"
             val isReused = knownSignatures[audio.relativePath] == signature
             val track = if (isReused) {
@@ -419,11 +450,12 @@ class AndroidSafLocalLibrary(
                     hasEmbeddedCover = false,
                 )
             } else {
-                extractAudioMetadata(audio)
+                extractAudioMetadata(audio, isCancelled)
             }
             audioTracks.add(track)
             val completed = index + 1
             if (completed == totalAudio || completed % 5 == 0) {
+                checkCancelled(isCancelled)
                 onProgress(completed, totalAudio, rootFolderName)
             }
         }
@@ -441,7 +473,11 @@ class AndroidSafLocalLibrary(
         )
     }
 
-    private fun extractAudioMetadata(audio: PendingAudioFile): SafAudioTrackEntry {
+    private fun extractAudioMetadata(
+        audio: PendingAudioFile,
+        isCancelled: () -> Boolean,
+    ): SafAudioTrackEntry {
+        checkCancelled(isCancelled)
         val retriever = MediaMetadataRetriever()
         var durationMs = 0L
         var bitrate = 0
@@ -454,7 +490,9 @@ class AndroidSafLocalLibrary(
         var hasEmbeddedCover = false
 
         try {
+            checkCancelled(isCancelled)
             retriever.setDataSource(context, audio.documentUri)
+            checkCancelled(isCancelled)
             durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
                 ?.coerceAtLeast(0L)
@@ -473,12 +511,15 @@ class AndroidSafLocalLibrary(
             discNumber = AndroidLocalLibraryHelper.parsePositiveTrackIndex(
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER),
             )
+            checkCancelled(isCancelled)
             hasEmbeddedCover = try {
                 val picture = retriever.embeddedPicture
                 picture != null && picture.isNotEmpty()
             } catch (_: Exception) {
                 false
             }
+        } catch (err: CancellationException) {
+            throw err
         } catch (_: Exception) {
             // Fall back to filename metadata on frontend if MediaMetadataRetriever cannot read tags.
         } finally {

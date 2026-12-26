@@ -283,7 +283,8 @@ object AndroidLocalLibraryHelper {
      */
     fun parseByteRange(rangeHeader: String?, totalLength: Long): ByteRangeResult {
         if (rangeHeader.isNullOrBlank()) return ByteRangeResult.Full
-        if (totalLength <= 0L) return ByteRangeResult.Unsatisfiable(0L)
+        if (totalLength < 0L) return ByteRangeResult.Full
+        if (totalLength == 0L) return ByteRangeResult.Unsatisfiable(0L)
 
         val trimmed = rangeHeader.trim()
         if (!trimmed.startsWith("bytes=", ignoreCase = true)) {
@@ -510,28 +511,89 @@ class RangedInputStream(
 
     private var remaining: Long = maxBytes.coerceAtLeast(0L)
     private var pendingSkip: Long = if (alreadyPositioned) 0L else startOffset.coerceAtLeast(0L)
+    private var preSkippedRemaining: Long = if (alreadyPositioned) startOffset.coerceAtLeast(0L) else 0L
+    private var hasReadAnyByte: Boolean = false
+
+    @Throws(IOException::class)
+    private fun skipUnderlying(bytesToSkip: Long): Long {
+        if (bytesToSkip <= 0L) return 0L
+        var left = bytesToSkip
+        var skippedTotal = 0L
+        var scratch: ByteArray? = null
+        while (left > 0L) {
+            val direct = `in`.skip(left)
+            if (direct > 0L) {
+                val bounded = minOf(direct, left)
+                left -= bounded
+                skippedTotal += bounded
+                continue
+            }
+            val buf = scratch ?: ByteArray(8192).also { scratch = it }
+            val toRead = minOf(left, buf.size.toLong()).toInt()
+            val readCount = `in`.read(buf, 0, toRead)
+            if (readCount <= 0) break
+            left -= readCount.toLong()
+            skippedTotal += readCount.toLong()
+        }
+        return skippedTotal
+    }
 
     @Throws(IOException::class)
     private fun ensureSkipped() {
-        while (pendingSkip > 0L) {
-            val skipped = `in`.skip(pendingSkip)
-            if (skipped > 0L) {
-                pendingSkip -= skipped
-                continue
-            }
-            // Fallback when skip() returns 0 on non-seekable streams.
-            val readByte = `in`.read()
-            if (readByte == -1) {
-                pendingSkip = 0L
-                remaining = 0L
-                return
-            }
-            pendingSkip -= 1L
+        if (pendingSkip <= 0L) return
+        val requested = pendingSkip
+        val skipped = skipUnderlying(requested)
+        pendingSkip = (pendingSkip - skipped).coerceAtLeast(0L)
+        if (skipped < requested) {
+            pendingSkip = 0L
+            remaining = 0L
         }
     }
 
     @Throws(IOException::class)
+    override fun skip(n: Long): Long {
+        if (n <= 0L) return 0L
+        var toSkip = n
+        var totalSkipped = 0L
+
+        if (!hasReadAnyByte && preSkippedRemaining > 0L) {
+            val virtualSkip = minOf(toSkip, preSkippedRemaining)
+            preSkippedRemaining -= virtualSkip
+            toSkip -= virtualSkip
+            totalSkipped += virtualSkip
+            if (toSkip <= 0L) return totalSkipped
+        }
+
+        if (!hasReadAnyByte && pendingSkip > 0L) {
+            val requested = minOf(toSkip, pendingSkip)
+            val skipped = skipUnderlying(requested)
+            pendingSkip = (pendingSkip - skipped).coerceAtLeast(0L)
+            toSkip -= skipped
+            totalSkipped += skipped
+            if (skipped < requested) {
+                pendingSkip = 0L
+                remaining = 0L
+                return totalSkipped
+            }
+            if (toSkip <= 0L) return totalSkipped
+        }
+
+        hasReadAnyByte = true
+        preSkippedRemaining = 0L
+        ensureSkipped()
+        if (remaining <= 0L || toSkip <= 0L) return totalSkipped
+
+        val extraRequested = minOf(toSkip, remaining)
+        val extraSkipped = skipUnderlying(extraRequested)
+        remaining = (remaining - extraSkipped).coerceAtLeast(0L)
+        totalSkipped += extraSkipped
+        return totalSkipped
+    }
+
+    @Throws(IOException::class)
     override fun read(): Int {
+        hasReadAnyByte = true
+        preSkippedRemaining = 0L
         if (remaining <= 0L) return -1
         ensureSkipped()
         if (remaining <= 0L) return -1
@@ -544,6 +606,8 @@ class RangedInputStream(
 
     @Throws(IOException::class)
     override fun read(b: ByteArray, off: Int, len: Int): Int {
+        hasReadAnyByte = true
+        preSkippedRemaining = 0L
         if (len == 0) return 0
         if (remaining <= 0L) return -1
         ensureSkipped()

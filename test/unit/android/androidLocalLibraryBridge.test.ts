@@ -53,8 +53,9 @@ vi.mock('@/stores/useStatusMessageStore', () => ({
     }),
 }));
 
+const prepareLocalCoverBlobMock = vi.hoisted(() => vi.fn(async () => ({ assetId: 'cover_asset_1', blob: new Blob(['img']) })));
 vi.mock('@/services/localCoverAssetService', () => ({
-    prepareLocalCoverBlob: vi.fn(async () => ({ assetId: 'cover_asset_1', blob: new Blob(['img']) })),
+    prepareLocalCoverBlob: prepareLocalCoverBlobMock,
     stageLocalCoverAsset: vi.fn(),
 }));
 
@@ -395,7 +396,7 @@ describe('Android SAF local library bridge', () => {
         const treeUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusic';
         const docUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2F01.flac';
 
-        for (const kind of ['audio', 'cover', 'embeddedCover'] as const) {
+        for (const kind of ['audio', 'cover', 'embeddedCover', 'lyric'] as const) {
             const rawUrl = buildAndroidLocalMediaUrl(treeUri, docUri, kind);
             const parsed = new URL(rawUrl, 'https://localhost');
             expect(parsed.pathname).toBe(ANDROID_LOCAL_MEDIA_PROXY_PATH);
@@ -471,5 +472,301 @@ describe('Android SAF local library bridge', () => {
             expect(state.status).toBe('owed');
             expect(state.rows).toEqual([{ rootFolderName: 'Music', songCount: 1, result: null }]);
         });
+    });
+
+    it('fetches metadata-only sidecar lyrics on demand via proxy and skips cover/lyric fetches on unchanged rescan', async () => {
+        const treeUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusic';
+        const trackDoc = 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2FAlbum%2F01.flac';
+        const lyricDoc = 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2FAlbum%2F01.lrc';
+        const transDoc = 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2FAlbum%2F01.t.lrc';
+        const coverDoc = 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2FAlbum%2Fcover.jpg';
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+            const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+            const parsed = new URL(url, 'https://localhost');
+            const kind = parsed.searchParams.get('kind');
+            const docUri = parsed.searchParams.get('documentUri');
+            if (kind === 'lyric' && docUri === lyricDoc) {
+                const bytes = new TextEncoder().encode('[00:01.00]Proxy Lyric V1');
+                return { ok: true, arrayBuffer: async () => bytes.buffer } as unknown as Response;
+            }
+            if (kind === 'lyric' && docUri === transDoc) {
+                const bytes = new TextEncoder().encode('[00:01.00]Proxy Trans V1');
+                return { ok: true, arrayBuffer: async () => bytes.buffer } as unknown as Response;
+            }
+            if (kind === 'cover' && docUri === coverDoc) {
+                return { ok: true, blob: async () => new Blob(['jpeg-v1']) } as unknown as Response;
+            }
+            return { ok: false } as unknown as Response;
+        });
+
+        try {
+            const baseFiles = [
+                { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 1000, lastModified: 10, documentUri: trackDoc, mimeType: 'audio/flac' },
+                { name: '01.lrc', relativePath: 'Music/Album/01.lrc', kind: 'lyric', size: 50, lastModified: 20, documentUri: lyricDoc, mimeType: 'text/plain' },
+                { name: '01.t.lrc', relativePath: 'Music/Album/01.t.lrc', kind: 'translationLyric', size: 40, lastModified: 25, documentUri: transDoc, mimeType: 'text/plain' },
+                { name: 'cover.jpg', relativePath: 'Music/Album/cover.jpg', kind: 'cover', size: 500, lastModified: 30, documentUri: coverDoc, mimeType: 'image/jpeg' },
+            ];
+            const scanMock = vi.fn()
+                .mockResolvedValueOnce({
+                    treeUri,
+                    rootFolderName: 'Music',
+                    relevantFileCount: 4,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: [],
+                    files: baseFiles,
+                    audioTracks: [
+                        { documentUri: trackDoc, fileName: '01.flac', folderName: 'Music/Album', relativePath: 'Music/Album/01.flac', size: 1000, lastModified: 10, mimeType: 'audio/flac', reused: false, durationMs: 200000, bitrate: 900000, title: 'Track 1', hasEmbeddedCover: false },
+                    ],
+                    lyrics: [
+                        { name: '01.lrc', relativePath: 'Music/Album/01.lrc', kind: 'lyric', size: 50, lastModified: 20, documentUri: lyricDoc },
+                        { name: '01.t.lrc', relativePath: 'Music/Album/01.t.lrc', kind: 'translationLyric', size: 40, lastModified: 25, documentUri: transDoc },
+                    ],
+                    covers: [
+                        { name: 'cover.jpg', relativePath: 'Music/Album/cover.jpg', folderName: 'Music/Album', size: 500, lastModified: 30, documentUri: coverDoc, mimeType: 'image/jpeg' },
+                    ],
+                })
+                // Second scan: completely unchanged track, lyrics, and cover
+                .mockResolvedValueOnce({
+                    treeUri,
+                    rootFolderName: 'Music',
+                    relevantFileCount: 4,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: [],
+                    files: baseFiles,
+                    audioTracks: [
+                        { documentUri: trackDoc, fileName: '01.flac', folderName: 'Music/Album', relativePath: 'Music/Album/01.flac', size: 1000, lastModified: 10, mimeType: 'audio/flac', reused: true, durationMs: 0, bitrate: 0, hasEmbeddedCover: false },
+                    ],
+                    lyrics: [
+                        { name: '01.lrc', relativePath: 'Music/Album/01.lrc', kind: 'lyric', size: 50, lastModified: 20, documentUri: lyricDoc },
+                        { name: '01.t.lrc', relativePath: 'Music/Album/01.t.lrc', kind: 'translationLyric', size: 40, lastModified: 25, documentUri: transDoc },
+                    ],
+                    covers: [
+                        { name: 'cover.jpg', relativePath: 'Music/Album/cover.jpg', folderName: 'Music/Album', size: 500, lastModified: 30, documentUri: coverDoc, mimeType: 'image/jpeg' },
+                    ],
+                })
+                // Third scan: lyric modified + cover deleted
+                .mockResolvedValueOnce({
+                    treeUri,
+                    rootFolderName: 'Music',
+                    relevantFileCount: 3,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: [],
+                    files: [
+                        baseFiles[0],
+                        { ...baseFiles[1], size: 65, lastModified: 99 },
+                        baseFiles[2],
+                    ],
+                    audioTracks: [
+                        { documentUri: trackDoc, fileName: '01.flac', folderName: 'Music/Album', relativePath: 'Music/Album/01.flac', size: 1000, lastModified: 10, mimeType: 'audio/flac', reused: true, durationMs: 0, bitrate: 0, hasEmbeddedCover: false },
+                    ],
+                    lyrics: [
+                        { name: '01.lrc', relativePath: 'Music/Album/01.lrc', kind: 'lyric', size: 65, lastModified: 99, documentUri: lyricDoc },
+                        { name: '01.t.lrc', relativePath: 'Music/Album/01.t.lrc', kind: 'translationLyric', size: 40, lastModified: 25, documentUri: transDoc },
+                    ],
+                    covers: [],
+                });
+
+            installAndroidCapacitor({
+                pickLocalDirectory: vi.fn().mockResolvedValue({
+                    status: 'selected',
+                    treeUri,
+                    displayName: 'Music',
+                    persisted: true,
+                }),
+                checkLocalDirectoryPermission: vi.fn().mockResolvedValue({
+                    granted: true,
+                    readable: true,
+                    displayName: 'Music',
+                }),
+                scanLocalDirectory: scanMock,
+            });
+
+            // First import: fetches lyric, translation, and cover once each
+            const imported = await importFolder();
+            expect(imported).toHaveLength(1);
+            expect(imported[0]).toMatchObject({
+                localLyricsContent: '[00:01.00]Proxy Lyric V1',
+                localTranslationLyricsContent: '[00:01.00]Proxy Trans V1',
+                localCoverAssetId: 'cover_asset_1',
+                localCoverSource: 'folder',
+            });
+            expect(fetchSpy).toHaveBeenCalledTimes(3);
+            expect(prepareLocalCoverBlobMock).toHaveBeenCalledTimes(1);
+
+            // Second scan (unchanged): 0 fetches, 0 prepareLocalCoverBlob calls
+            fetchSpy.mockClear();
+            prepareLocalCoverBlobMock.mockClear();
+            const rescanned = await resyncAllFolders();
+            expect(rescanned).toHaveLength(1);
+            expect(rescanned?.[0]).toMatchObject({
+                localLyricsContent: '[00:01.00]Proxy Lyric V1',
+                localTranslationLyricsContent: '[00:01.00]Proxy Trans V1',
+                localCoverAssetId: 'cover_asset_1',
+                localCoverSource: 'folder',
+            });
+            expect(fetchSpy).not.toHaveBeenCalled();
+            expect(prepareLocalCoverBlobMock).not.toHaveBeenCalled();
+
+            // Third scan: lyric updated (re-fetched), translation unchanged (not re-fetched), cover deleted (cleared)
+            fetchSpy.mockImplementationOnce(async () => {
+                const bytes = new TextEncoder().encode('[00:01.00]Proxy Lyric V2');
+                return { ok: true, arrayBuffer: async () => bytes.buffer } as unknown as Response;
+            });
+            const updated = await resyncAllFolders();
+            expect(updated).toHaveLength(1);
+            expect(fetchSpy).toHaveBeenCalledTimes(1);
+            expect(updated?.[0]).toMatchObject({
+                localLyricsContent: '[00:01.00]Proxy Lyric V2',
+                localTranslationLyricsContent: '[00:01.00]Proxy Trans V1',
+                localCoverAssetId: undefined,
+                localCoverSource: undefined,
+            });
+        } finally {
+            fetchSpy.mockRestore();
+        }
+    });
+
+    it('rejects non-persisted SAF picks and reclaims unreferenced URI permissions on mismatch or treeUri switch', async () => {
+        const oldTreeUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusicOld';
+        const wrongTreeUri = 'content://com.android.externalstorage.documents/tree/primary%3AWrong';
+        const sharedTreeUri = 'content://com.android.externalstorage.documents/tree/primary%3AShared';
+        const newTreeUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusicNew';
+        const docA = 'content://com.android.externalstorage.documents/tree/primary%3AMusicNew/document/primary%3AMusicNew%2Fa.mp3';
+
+        const pickMock = vi.fn();
+        const scanMock = vi.fn();
+        const releaseMock = vi.fn().mockResolvedValue({ released: true });
+
+        installAndroidCapacitor({
+            pickLocalDirectory: pickMock,
+            scanLocalDirectory: scanMock,
+            releaseLocalDirectory: releaseMock,
+            checkLocalDirectoryPermission: vi.fn().mockResolvedValue({ granted: true, readable: true, displayName: 'Music' }),
+        });
+
+        // 1. importFolder rejects when persisted === false and never calls scanLocalDirectory
+        pickMock.mockResolvedValueOnce({
+            status: 'selected',
+            treeUri: newTreeUri,
+            displayName: 'Music',
+            persisted: false,
+        });
+        await expect(importFolder()).rejects.toThrow(/persist/i);
+        expect(scanMock).not.toHaveBeenCalled();
+
+        // Seed existing root "Music" on oldTreeUri with 2 songs and another root "Other" on sharedTreeUri
+        dbState.cache.set('android_local_roots', {
+            Music: { treeUri: oldTreeUri, displayName: 'Music', addedAt: 1 },
+            Other: { treeUri: sharedTreeUri, displayName: 'Other', addedAt: 2 },
+        });
+        dbState.songs.set('s1', {
+            id: 's1',
+            title: 'A',
+            fileName: 'a.mp3',
+            filePath: 'Music/a.mp3',
+            folderName: 'Music',
+            androidTreeUri: oldTreeUri,
+            androidDocumentUri: `${oldTreeUri}/document/a`,
+            duration: 1000,
+            fileSize: 100,
+            mimeType: 'audio/mpeg',
+            addedAt: 1,
+        } as LocalSong);
+        dbState.songs.set('s2', {
+            id: 's2',
+            title: 'B',
+            fileName: 'b.mp3',
+            filePath: 'Music/b.mp3',
+            folderName: 'Music',
+            androidTreeUri: oldTreeUri,
+            androidDocumentUri: `${oldTreeUri}/document/b`,
+            duration: 1000,
+            fileSize: 100,
+            mimeType: 'audio/mpeg',
+            addedAt: 1,
+        } as LocalSong);
+
+        // 2. reauthorizeLocalRoot returns 'failed' when persisted === false
+        pickMock.mockResolvedValueOnce({
+            status: 'selected',
+            treeUri: wrongTreeUri,
+            displayName: 'Wrong',
+            persisted: false,
+        });
+        expect(await reauthorizeLocalRoot('Music')).toBe('failed');
+        expect(scanMock).not.toHaveBeenCalled();
+
+        // 3. reauthorizeLocalRoot mismatch with unreferenced wrongTreeUri -> releases wrongTreeUri
+        pickMock.mockResolvedValueOnce({
+            status: 'selected',
+            treeUri: wrongTreeUri,
+            displayName: 'Wrong',
+            persisted: true,
+        });
+        scanMock.mockResolvedValueOnce({
+            treeUri: wrongTreeUri,
+            rootFolderName: 'Music',
+            relevantFileCount: 1,
+            ignoreRuleCount: 0,
+            unreadablePaths: [],
+            files: [{ name: 'other.mp3', relativePath: 'Music/other.mp3', kind: 'audio', size: 10, lastModified: 1, documentUri: `${wrongTreeUri}/doc`, mimeType: 'audio/mpeg' }],
+            audioTracks: [{ documentUri: `${wrongTreeUri}/doc`, fileName: 'other.mp3', folderName: 'Music', relativePath: 'Music/other.mp3', size: 10, lastModified: 1, mimeType: 'audio/mpeg', reused: false, durationMs: 1000, bitrate: 128000, hasEmbeddedCover: false }],
+            lyrics: [],
+            covers: [],
+        });
+        expect(await reauthorizeLocalRoot('Music')).toBe('mismatch');
+        expect(releaseMock).toHaveBeenCalledTimes(1);
+        expect(releaseMock).toHaveBeenCalledWith({ treeUri: wrongTreeUri });
+
+        // 4. reauthorizeLocalRoot mismatch with sharedTreeUri referenced by "Other" -> must NOT release sharedTreeUri
+        releaseMock.mockClear();
+        pickMock.mockResolvedValueOnce({
+            status: 'selected',
+            treeUri: sharedTreeUri,
+            displayName: 'Other',
+            persisted: true,
+        });
+        scanMock.mockResolvedValueOnce({
+            treeUri: sharedTreeUri,
+            rootFolderName: 'Music',
+            relevantFileCount: 1,
+            ignoreRuleCount: 0,
+            unreadablePaths: [],
+            files: [{ name: 'other.mp3', relativePath: 'Music/other.mp3', kind: 'audio', size: 10, lastModified: 1, documentUri: `${sharedTreeUri}/doc`, mimeType: 'audio/mpeg' }],
+            audioTracks: [{ documentUri: `${sharedTreeUri}/doc`, fileName: 'other.mp3', folderName: 'Music', relativePath: 'Music/other.mp3', size: 10, lastModified: 1, mimeType: 'audio/mpeg', reused: false, durationMs: 1000, bitrate: 128000, hasEmbeddedCover: false }],
+            lyrics: [],
+            covers: [],
+        });
+        expect(await reauthorizeLocalRoot('Music')).toBe('mismatch');
+        expect(releaseMock).not.toHaveBeenCalled();
+
+        // 5. reauthorizeLocalRoot succeeds with newTreeUri -> releases now-unreferenced oldTreeUri
+        pickMock.mockResolvedValueOnce({
+            status: 'selected',
+            treeUri: newTreeUri,
+            displayName: 'Music',
+            persisted: true,
+        });
+        scanMock.mockResolvedValueOnce({
+            treeUri: newTreeUri,
+            rootFolderName: 'Music',
+            relevantFileCount: 2,
+            ignoreRuleCount: 0,
+            unreadablePaths: [],
+            files: [
+                { name: 'a.mp3', relativePath: 'Music/a.mp3', kind: 'audio', size: 100, lastModified: 1, documentUri: docA, mimeType: 'audio/mpeg' },
+                { name: 'b.mp3', relativePath: 'Music/b.mp3', kind: 'audio', size: 100, lastModified: 1, documentUri: `${docA}2`, mimeType: 'audio/mpeg' },
+            ],
+            audioTracks: [
+                { documentUri: docA, fileName: 'a.mp3', folderName: 'Music', relativePath: 'Music/a.mp3', size: 100, lastModified: 1, mimeType: 'audio/mpeg', reused: false, durationMs: 1000, bitrate: 128000, hasEmbeddedCover: false },
+                { documentUri: `${docA}2`, fileName: 'b.mp3', folderName: 'Music', relativePath: 'Music/b.mp3', size: 100, lastModified: 1, mimeType: 'audio/mpeg', reused: false, durationMs: 1000, bitrate: 128000, hasEmbeddedCover: false },
+            ],
+            lyrics: [],
+            covers: [],
+        });
+        expect(await reauthorizeLocalRoot('Music')).toBe('restored');
+        expect(releaseMock).toHaveBeenCalledTimes(1);
+        expect(releaseMock).toHaveBeenCalledWith({ treeUri: oldTreeUri });
     });
 });
