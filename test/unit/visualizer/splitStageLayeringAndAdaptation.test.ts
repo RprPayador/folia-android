@@ -183,12 +183,16 @@ describe('Split-stage self-backdrop layering contract', () => {
         });
     });
 
-    it('locks android.css full-bleed self-backdrop, safe-area, subtitle, and reduced-motion rules', () => {
+    it('locks android.css unified full-bleed visualizer, safe-area, subtitle, and reduced-motion rules', () => {
         const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
         expect(css).toContain('--folia-split-stage-inset-left: 42%');
-        expect(css).toContain("[data-visualizer-style][data-visualizer-self-backdrop='true']");
+        expect(css).toMatch(
+            /html\[data-android-stage='split-landscape'\]\s*\[data-testid='player-visual-surface'\]\s*\[data-visualizer-style\]\s*\{[^}]*left:\s*0\s*!important;[^}]*width:\s*100%\s*!important;/,
+        );
+        expect(css).not.toContain("[data-visualizer-style][data-visualizer-self-backdrop='true']");
         expect(css).toContain("[data-visualizer-safe-area='true']");
         expect(css).toContain("[data-visualizer-subtitle-overlay='true']");
+        expect(css).toContain("[data-visualizer-harmony-overlay='true']");
         expect(css).toContain("[data-visualizer-split-intro-active='true'] [data-visualizer-waiting-fallback='true']");
         expect(css).toContain('prefers-reduced-motion: reduce');
     });
