@@ -1,3 +1,4 @@
+import { normalizeAndroidBridgeError } from '../androidBridgeError';
 import {
     getAndroidNativePlugin,
     isCapacitorNativeAndroid,
@@ -45,8 +46,24 @@ const handleAndroidOutsideLinkFailure = async (url: string, errorCode: string): 
     return detail;
 };
 
+const createOutsideLinkError = (errorCode: string, detail?: string): Error & { code: string } => {
+    const suffix = detail ? `: ${detail}` : '';
+    const err = new Error(`Failed to open external URL (${errorCode})${suffix}`) as Error & { code: string };
+    err.code = errorCode;
+    return err;
+};
+
 /** Whether an outside address has to be handed to the desktop app instead of followed. */
 export const opensThroughDesktopApp = (): boolean => Boolean(window.electron?.openExternalUrl);
+
+/**
+ * Whether an outside address should be intercepted and routed through a native host shell
+ * (Electron desktop shell or Capacitor native Android package-locked browser launcher).
+ */
+export const opensThroughNativeHost = (): boolean => (
+    opensThroughDesktopApp()
+    || (isCapacitorNativeAndroid() && Boolean(getAndroidNativePlugin()?.openExternalUrl))
+);
 
 /**
  * Opens an HTTPS URL in a package-locked Android real browser (or a new browser tab in web preview)
@@ -81,7 +98,8 @@ export const openAndroidExternalBrowserUrl = async (url: string): Promise<Androi
                 url: clean,
             };
         } catch (error) {
-            console.warn('[OutsideLink] Native Android openExternalUrl threw an error', error);
+            const normalized = normalizeAndroidBridgeError(error, 'Failed to open external browser');
+            console.warn('[OutsideLink] Native Android openExternalUrl threw an error', normalized.message);
             return {
                 launched: false,
                 mode: 'none',
@@ -113,30 +131,36 @@ export const openAndroidExternalBrowserUrl = async (url: string): Promise<Androi
  * rejects when the host shell could not take it: a place that tells of that waits for it or catches it.
  */
 export const openOutsideLink = async (url: string): Promise<void> => {
+    const clean = url.trim();
     if (window.electron?.openExternalUrl) {
-        await window.electron.openExternalUrl(url);
+        await window.electron.openExternalUrl(clean);
         return;
     }
-    const clean = url.trim();
     const androidPlugin = getAndroidNativePlugin();
-    if (androidPlugin?.openExternalUrl && /^https:\/\//i.test(clean)) {
-        try {
-            const result = await androidPlugin.openExternalUrl({ url: clean });
-            if (result && typeof result === 'object' && 'launched' in result && !result.launched) {
-                const fallbackUrl = result.url?.trim() || clean;
-                const errorCode = result.errorCode?.trim() || 'no_browser_available';
-                console.warn('[OutsideLink] Native Android openExternalUrl did not launch', {
-                    errorCode,
-                    mode: result.mode ?? 'none',
-                });
-                await handleAndroidOutsideLinkFailure(fallbackUrl, errorCode);
-            }
-            return;
-        } catch (error) {
-            console.warn('[OutsideLink] Native Android openExternalUrl failed', error);
-            await handleAndroidOutsideLinkFailure(clean, 'launch_failed');
-            return;
+    if (isCapacitorNativeAndroid() && androidPlugin?.openExternalUrl) {
+        if (!/^https:\/\//i.test(clean)) {
+            throw createOutsideLinkError('invalid_url');
         }
+        let result: AndroidExternalUrlLaunchResult | void;
+        try {
+            result = await androidPlugin.openExternalUrl({ url: clean });
+        } catch (error) {
+            const normalized = normalizeAndroidBridgeError(error, 'Native Android openExternalUrl failed');
+            console.warn('[OutsideLink] Native Android openExternalUrl failed', normalized.message);
+            await handleAndroidOutsideLinkFailure(clean, 'launch_failed');
+            throw createOutsideLinkError('launch_failed', normalized.message);
+        }
+        if (result && typeof result === 'object' && 'launched' in result && !result.launched) {
+            const fallbackUrl = result.url?.trim() || clean;
+            const errorCode = result.errorCode?.trim() || 'no_browser_available';
+            console.warn('[OutsideLink] Native Android openExternalUrl did not launch', {
+                errorCode,
+                mode: result.mode ?? 'none',
+            });
+            await handleAndroidOutsideLinkFailure(fallbackUrl, errorCode);
+            throw createOutsideLinkError(errorCode);
+        }
+        return;
     }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(clean, '_blank', 'noopener,noreferrer');
 };

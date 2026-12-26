@@ -1238,4 +1238,150 @@ class SoundCloudOAuthResilienceTest {
         assertFalse(destroyPlugin.hasPendingSoundCloudOAuthCall())
         assertEquals(1, destroyedCall.rejectCount.get())
     }
+
+    @Test
+    fun refreshTokenHttp400And401AtomicallyClearCookieAndOAuthMetadata() {
+        for (statusCode in listOf(400, 401)) {
+            val storage = ThreadSafeMapStorage()
+            val store = AndroidSourceSecretStore(storage, newAesCipher())
+            val nowMs = 1_750_000_000_000L
+            store.saveCookie("soundcloud", "oauth_token=expired-access-$statusCode")
+            store.saveOAuthMetadata("soundcloud", "revoked-refresh-$statusCode", nowMs - 60_000L)
+
+            val client = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(statusCode)
+                        .message(if (statusCode == 400) "Bad Request" else "Unauthorized")
+                        .header("Content-Type", "application/json")
+                        .body("""{"error":"invalid_grant"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                })
+                .build()
+
+            val manager = SoundCloudOAuthManager(
+                config = testConfig(),
+                secretStore = store,
+                pendingStorage = ThreadSafeMapStorage(),
+                httpClient = client,
+                clock = { nowMs },
+            )
+
+            val resolution = manager.refreshAndGetCookie(failedToken = null)
+            assertFalse("Expected refreshed=false for HTTP $statusCode", resolution.refreshed)
+            assertNull("Expected null cookie in resolution for HTTP $statusCode", resolution.cookie)
+            assertNull("Expected store cookie cleared for HTTP $statusCode", store.readCookie("soundcloud"))
+            assertNull("Expected store OAuth metadata cleared for HTTP $statusCode", store.readOAuthMetadata("soundcloud"))
+            assertFalse("Expected hasCookie=false for HTTP $statusCode", store.hasCookie("soundcloud"))
+        }
+    }
+
+    @Test
+    fun refreshTokenHttp400SkipsClearingWhenConcurrentReloginReplacedRefreshToken() {
+        val storage = ThreadSafeMapStorage()
+        val store = AndroidSourceSecretStore(storage, newAesCipher())
+        val nowMs = 1_750_000_000_000L
+        store.saveCookie("soundcloud", "oauth_token=old-expired-token")
+        store.saveOAuthMetadata("soundcloud", "old-refresh-token", nowMs - 60_000L)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                // Simulate a concurrent re-login overwriting credentials while refresh is in flight.
+                store.saveCookie("soundcloud", "oauth_token=fresh-relogin-token")
+                store.saveOAuthMetadata("soundcloud", "fresh-refresh-token", nowMs + 3_600_000L)
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(400)
+                    .message("Bad Request")
+                    .header("Content-Type", "application/json")
+                    .body("""{"error":"invalid_grant"}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = client,
+            clock = { nowMs },
+        )
+
+        val resolution = manager.refreshAndGetCookie(failedToken = null)
+        assertFalse(resolution.refreshed)
+        assertEquals("oauth_token=fresh-relogin-token", resolution.cookie)
+        assertEquals("oauth_token=fresh-relogin-token", store.readCookie("soundcloud"))
+        assertEquals("fresh-refresh-token", store.readOAuthMetadata("soundcloud")?.refreshToken)
+        assertTrue(store.hasCookie("soundcloud"))
+    }
+
+    @Test
+    fun refreshTokenHttp500AndNetworkErrorPreserveStoredCredentials() {
+        // 1) HTTP 500 preserves cookie and OAuth metadata.
+        run {
+            val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+            val nowMs = 1_750_000_000_000L
+            store.saveCookie("soundcloud", "oauth_token=existing-token-500")
+            store.saveOAuthMetadata("soundcloud", "existing-refresh-500", nowMs - 60_000L)
+
+            val client500 = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(500)
+                        .message("Internal Server Error")
+                        .body("""{"error":"server_error"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                })
+                .build()
+
+            val manager = SoundCloudOAuthManager(
+                config = testConfig(),
+                secretStore = store,
+                pendingStorage = ThreadSafeMapStorage(),
+                httpClient = client500,
+                clock = { nowMs },
+            )
+
+            val resolution = manager.refreshAndGetCookie(failedToken = null)
+            assertFalse(resolution.refreshed)
+            assertEquals("oauth_token=existing-token-500", resolution.cookie)
+            assertEquals("oauth_token=existing-token-500", store.readCookie("soundcloud"))
+            assertEquals("existing-refresh-500", store.readOAuthMetadata("soundcloud")?.refreshToken)
+            assertTrue(store.hasCookie("soundcloud"))
+        }
+
+        // 2) Network IOException preserves cookie and OAuth metadata.
+        run {
+            val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+            val nowMs = 1_750_000_000_000L
+            store.saveCookie("soundcloud", "oauth_token=existing-token-net")
+            store.saveOAuthMetadata("soundcloud", "existing-refresh-net", nowMs - 60_000L)
+
+            val failingClient = OkHttpClient.Builder()
+                .addInterceptor(Interceptor {
+                    throw java.io.IOException("Simulated transient network failure")
+                })
+                .build()
+
+            val manager = SoundCloudOAuthManager(
+                config = testConfig(),
+                secretStore = store,
+                pendingStorage = ThreadSafeMapStorage(),
+                httpClient = failingClient,
+                clock = { nowMs },
+            )
+
+            val resolution = manager.refreshAndGetCookie(failedToken = null)
+            assertFalse(resolution.refreshed)
+            assertEquals("oauth_token=existing-token-net", resolution.cookie)
+            assertEquals("oauth_token=existing-token-net", store.readCookie("soundcloud"))
+            assertEquals("existing-refresh-net", store.readOAuthMetadata("soundcloud")?.refreshToken)
+            assertTrue(store.hasCookie("soundcloud"))
+        }
+    }
 }

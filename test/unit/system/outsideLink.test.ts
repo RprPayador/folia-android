@@ -4,6 +4,7 @@ import {
     openAndroidExternalBrowserUrl,
     openOutsideLink,
     opensThroughDesktopApp,
+    opensThroughNativeHost,
     type OutsideLinkFailureDetail,
 } from '../../../src/utils/system/outsideLink';
 
@@ -122,7 +123,7 @@ describe('openOutsideLink', () => {
             },
         });
 
-        await openOutsideLink(ADDRESS);
+        await expect(openOutsideLink(`  ${ADDRESS}  `)).rejects.toThrow(/no_browser_available/);
 
         expect(openExternalUrl).toHaveBeenCalledWith({ url: ADDRESS });
         expect(writeClipboardText).toHaveBeenCalledWith({
@@ -140,7 +141,7 @@ describe('openOutsideLink', () => {
         expect(warnSpy).toHaveBeenCalled();
     });
 
-    it('still dispatches failure event with copied=false when fallback clipboard copy fails', async () => {
+    it('still dispatches failure event with copied=false and rejects when fallback clipboard copy fails', async () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         const openExternalUrl = vi.fn(async () => ({
             launched: false,
@@ -161,7 +162,7 @@ describe('openOutsideLink', () => {
             },
         });
 
-        await openOutsideLink(ADDRESS);
+        await expect(openOutsideLink(ADDRESS)).rejects.toThrow(/no_browser_available/);
 
         expect(open).not.toHaveBeenCalled();
         expect(dispatched).toHaveLength(1);
@@ -173,7 +174,7 @@ describe('openOutsideLink', () => {
         expect(warnSpy).toHaveBeenCalled();
     });
 
-    it('falls back to clipboard copy and failure event when Android openExternalUrl throws', async () => {
+    it('falls back to clipboard copy, dispatches failure event, and rejects when Android openExternalUrl throws', async () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         const openExternalUrl = vi.fn(async () => {
             throw new Error('bridge crashed');
@@ -188,7 +189,7 @@ describe('openOutsideLink', () => {
             },
         });
 
-        await openOutsideLink(ADDRESS);
+        await expect(openOutsideLink(ADDRESS)).rejects.toThrow(/launch_failed/);
 
         expect(writeClipboardText).toHaveBeenCalledWith({
             text: ADDRESS,
@@ -202,6 +203,33 @@ describe('openOutsideLink', () => {
             copied: true,
         });
         expect(warnSpy).toHaveBeenCalled();
+    });
+
+    it('rejects non-HTTPS URLs on native Android without falling back to window.open', async () => {
+        const openExternalUrl = vi.fn();
+        const { open } = withWindow(undefined, {
+            androidPlugin: { openExternalUrl },
+            nativeAndroid: true,
+        });
+
+        await expect(openOutsideLink('  http://example.com/page  ')).rejects.toThrow(/invalid_url/);
+        expect(openExternalUrl).not.toHaveBeenCalled();
+        expect(open).not.toHaveBeenCalled();
+    });
+
+    it('detects native host across Electron, Capacitor Android, and Web environments', () => {
+        withWindow({ openExternalUrl: vi.fn(async () => true) });
+        expect(opensThroughNativeHost()).toBe(true);
+
+        withWindow(undefined, {
+            androidPlugin: { openExternalUrl: vi.fn() },
+            nativeAndroid: true,
+        });
+        expect(opensThroughDesktopApp()).toBe(false);
+        expect(opensThroughNativeHost()).toBe(true);
+
+        withWindow();
+        expect(opensThroughNativeHost()).toBe(false);
     });
 });
 

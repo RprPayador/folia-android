@@ -95,6 +95,7 @@ const exploreCursorUrls = new Map<string, string>();
 let exploreCursorCounter = 0;
 const loginSessions = new Map<string, LoginSessionRecord>();
 let loginSessionCounter = 0;
+let loginStatusAuthSnapshot: { hasCookie: boolean; updatedAt: number | null } | null = null;
 
 const clearSystemPlaylistCache = (): void => {
     systemPlaylistCacheEpoch += 1;
@@ -118,6 +119,7 @@ export const resetSoundCloudRuntimeCache = (options: { keepPersistedClientId?: b
     clearPlaylistCache();
     exploreCursorUrls.clear();
     loginSessions.clear();
+    loginStatusAuthSnapshot = null;
     resetSoundCloudClientIdCache({ keepPersisted: options.keepPersistedClientId });
 };
 
@@ -178,9 +180,11 @@ const registerExploreCursor = (prefix: 'charts' | 'stream', nextHref: string | u
     return key;
 };
 
-const fetchAccountProfile = async (): Promise<SoundCloudAccountProfile | null> => {
+const fetchAccountProfile = async (
+    prefetchedAuth?: { hasCookie: boolean; updatedAt?: number | null },
+): Promise<SoundCloudAccountProfile | null> => {
     const transport = requireTransport();
-    const auth = await transport.getAuthStatus();
+    const auth = prefetchedAuth ?? await transport.getAuthStatus();
     if (!auth.hasCookie) {
         cachedProfile = null;
         return null;
@@ -939,7 +943,13 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
 
         'auth@1': {
             async getLoginStatus(): Promise<FoliumSourceUser | null> {
-                const profile = await fetchAccountProfile();
+                const transport = requireTransport();
+                const auth = await transport.getAuthStatus();
+                loginStatusAuthSnapshot = {
+                    hasCookie: auth.hasCookie,
+                    updatedAt: auth.updatedAt ?? null,
+                };
+                const profile = await fetchAccountProfile(auth);
                 if (!profile) return null;
                 return {
                     id: profile.id,
@@ -950,6 +960,7 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
 
             async logout(): Promise<void> {
                 const transport = requireTransport();
+                loginStatusAuthSnapshot = null;
                 await transport.clearAuth();
                 cachedProfile = null;
                 cachedLibrary = null;
@@ -968,9 +979,25 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 exploreCursorUrls.clear();
                 clearSystemPlaylistCache();
                 clearPlaylistCache();
+                const snapshot = loginStatusAuthSnapshot;
+                loginStatusAuthSnapshot = null;
                 const transport = soundcloudEnv().transport;
                 if (!transport) return;
                 try {
+                    if (snapshot !== null) {
+                        const current = await transport.getAuthStatus();
+                        const currentUpdatedAt = current.updatedAt ?? null;
+                        if (
+                            current.hasCookie !== snapshot.hasCookie
+                            || currentUpdatedAt !== snapshot.updatedAt
+                        ) {
+                            console.info('[SoundCloud] Auth credentials changed during login check; skipping clearAuth');
+                            return;
+                        }
+                        if (!current.hasCookie) {
+                            return;
+                        }
+                    }
                     await transport.clearAuth();
                 } catch (error) {
                     console.warn('[SoundCloud] Failed to clear persisted auth after sign-in expired', error);

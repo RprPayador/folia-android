@@ -152,5 +152,9 @@ export const launchOfficialSourceApp = async (
     if (!isCapacitorNativeAndroid() || !plugin?.openOfficialSourceApp) {
         return { launched: false, installed: false, packageName: '' };
     }
-    return await plugin.openOfficialSourceApp({ sourceId: providerId });
+    try {
+        return await plugin.openOfficialSourceApp({ sourceId: providerId });
+    } catch {
+        return { launched: false, installed: false, packageName: '' };
+    }
 };

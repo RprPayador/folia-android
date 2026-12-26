@@ -153,6 +153,7 @@ describe('Bandcamp and SoundCloud auth expiry and offline cold-start integration
 
     it('Bandcamp: clears native credentials via transport.clearAuth() and updates frontend account state when session expires (401)', async () => {
         let hasCookie = true;
+        const initialUpdatedAt = 1_760_000_000_000;
         const clearAuth = vi.fn(async () => {
             hasCookie = false;
             return { hasCookie: false, updatedAt: null };
@@ -164,7 +165,7 @@ describe('Bandcamp and SoundCloud auth expiry and offline cold-start integration
                 statusText: 'Unauthorized',
                 bodyText: '',
             })),
-            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? Date.now() : null })),
+            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? initialUpdatedAt : null })),
             saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
             clearAuth,
             openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie, updatedAt: null })),
@@ -233,6 +234,7 @@ describe('Bandcamp and SoundCloud auth expiry and offline cold-start integration
 
     it('SoundCloud: triggers signInRanOut -> transport.clearAuth() when /me 401 confirms expired oauth_token', async () => {
         let hasCookie = true;
+        const initialUpdatedAt = 1_760_000_000_000;
         const clearAuth = vi.fn(async () => {
             hasCookie = false;
             return { hasCookie: false, updatedAt: null };
@@ -250,7 +252,7 @@ describe('Bandcamp and SoundCloud auth expiry and offline cold-start integration
                 }
                 return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
             }),
-            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? Date.now() : null })),
+            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? initialUpdatedAt : null })),
             saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
             clearAuth,
             openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie, updatedAt: null })),

@@ -694,7 +694,10 @@ class SoundCloudOAuthManager(
                     if (!response.isSuccessful) {
                         warningLogger("[SoundCloudOAuth] Token refresh failed with HTTP ${response.code}")
                         if (response.code == 400 || response.code == 401) {
-                            secretStore.clearOAuthMetadata(SOURCE_ID)
+                            val currentRefreshToken = secretStore.readOAuthMetadata(SOURCE_ID)?.refreshToken
+                            if (currentRefreshToken == refreshTokenToUse) {
+                                secretStore.clearCookie(SOURCE_ID)
+                            }
                         }
                         null
                     } else {

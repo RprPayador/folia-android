@@ -88,6 +88,8 @@ const clearUserAlbumsCache = (): void => {
     cachedAlbumSession = null;
 };
 
+let loginStatusAuthSnapshot: { hasCookie: boolean; updatedAt: number | null } | null = null;
+
 export const resetBandcampRuntimeCache = (): void => {
     cachedSummary = null;
     cachedFeedCrumb = null;
@@ -98,6 +100,7 @@ export const resetBandcampRuntimeCache = (): void => {
     lyricsCache.clear();
     clearTralbumPageCache();
     loginSessions.clear();
+    loginStatusAuthSnapshot = null;
 };
 
 const requireTransport = (): BandcampTransport => {
@@ -316,9 +319,11 @@ const fetchFanProfileAvatar = async (username: string): Promise<string | undefin
     }
 };
 
-const fetchCollectionSummary = async (): Promise<BandcampCollectionSummary | null> => {
+const fetchCollectionSummary = async (
+    prefetchedAuth?: { hasCookie: boolean; updatedAt?: number | null },
+): Promise<BandcampCollectionSummary | null> => {
     const transport = requireTransport();
-    const auth = await transport.getAuthStatus();
+    const auth = prefetchedAuth ?? await transport.getAuthStatus();
     if (!auth.hasCookie) {
         cachedSummary = null;
         return null;
@@ -1056,7 +1061,13 @@ export const createBandcampSource = (): FoliumSourceDef => ({
 
         'auth@1': {
             async getLoginStatus(): Promise<FoliumSourceUser | null> {
-                const summary = await fetchCollectionSummary();
+                const transport = requireTransport();
+                const auth = await transport.getAuthStatus();
+                loginStatusAuthSnapshot = {
+                    hasCookie: auth.hasCookie,
+                    updatedAt: auth.updatedAt ?? null,
+                };
+                const summary = await fetchCollectionSummary(auth);
                 if (!summary) return null;
                 return {
                     id: summary.fanId,
@@ -1067,6 +1078,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
 
             async logout(): Promise<void> {
                 const transport = requireTransport();
+                loginStatusAuthSnapshot = null;
                 await transport.clearAuth();
                 cachedSummary = null;
                 cachedFeedCrumb = null;
@@ -1083,9 +1095,25 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 clearUserAlbumsCache();
                 fanAvatarCache.clear();
                 clearTralbumPageCache();
+                const snapshot = loginStatusAuthSnapshot;
+                loginStatusAuthSnapshot = null;
                 const transport = bandcampEnv().transport;
                 if (!transport) return;
                 try {
+                    if (snapshot !== null) {
+                        const current = await transport.getAuthStatus();
+                        const currentUpdatedAt = current.updatedAt ?? null;
+                        if (
+                            current.hasCookie !== snapshot.hasCookie
+                            || currentUpdatedAt !== snapshot.updatedAt
+                        ) {
+                            console.info('[Bandcamp] Auth credentials changed during login check; skipping clearAuth');
+                            return;
+                        }
+                        if (!current.hasCookie) {
+                            return;
+                        }
+                    }
                     await transport.clearAuth();
                 } catch (error) {
                     console.warn('[Bandcamp] Failed to clear persisted auth after sign-in expired', error);

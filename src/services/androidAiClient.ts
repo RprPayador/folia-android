@@ -7,6 +7,7 @@ import {
 import { budgetFor } from '../../shared/ai/aiTasks.mjs';
 import { buildCompatibleBody } from '../../shared/ai/compatibleBody.mjs';
 import { generateContentUrl } from '../../shared/ai/gemini.mjs';
+import { normalizeAndroidBridgeError } from '../utils/androidBridgeError';
 import {
     getAndroidNativePlugin,
     isCapacitorNativeAndroid,
@@ -291,7 +292,26 @@ const executeAndroidAiHttp = async (request: AndroidAiProxyRequest): Promise<And
 
     const plugin = getAndroidNativePlugin();
     if (plugin?.aiHttpRequest) {
-        return plugin.aiHttpRequest(request);
+        const startedAt = Date.now();
+        try {
+            return await plugin.aiHttpRequest(request);
+        } catch (error) {
+            const { message } = normalizeAndroidBridgeError(error, 'Android AI request failed');
+            const trimmedDraftKey = request.draftApiKey?.trim();
+            const safeMessage = redactSecret(
+                redactSecret(message, request.draftApiKey),
+                trimmedDraftKey,
+            );
+            return {
+                ok: false,
+                status: 0,
+                statusText: '',
+                bodyText: '',
+                durationMs: Date.now() - startedAt,
+                errorCode: 'native_bridge_error',
+                errorMessage: safeMessage,
+            };
+        }
     }
 
     // Web Preview fallback: inject ephemeral preview key (or unsaved draft key) into direct browser fetch.

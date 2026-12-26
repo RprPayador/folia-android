@@ -1,3 +1,4 @@
+import { normalizeAndroidBridgeError } from '../utils/androidBridgeError';
 import {
     getAndroidNativePlugin,
     isCapacitorNativeAndroid,
@@ -120,7 +121,21 @@ export const requestAndroidSourceProxy = async (
 ): Promise<AndroidSourceProxyResponse> => {
     const plugin = getAndroidNativePlugin();
     if (isCapacitorNativeAndroid() && plugin?.sourceHttpRequest) {
-        return await plugin.sourceHttpRequest(request);
+        const startedAt = Date.now();
+        try {
+            return await plugin.sourceHttpRequest(request);
+        } catch (error) {
+            const { message } = normalizeAndroidBridgeError(error, 'Source proxy request failed');
+            return {
+                ok: false,
+                status: 0,
+                statusText: '',
+                bodyText: '',
+                durationMs: Date.now() - startedAt,
+                errorCode: 'native_bridge_error',
+                errorMessage: message,
+            };
+        }
     }
 
     const startedAt = Date.now();
@@ -200,11 +215,23 @@ export const createAndroidSourceProxyClient = (sourceId: string): SourceProxyCli
     openWebLogin: async (initialUrl?: string, options?: SourceWebLoginOptions) => {
         const plugin = getAndroidNativePlugin();
         if (isCapacitorNativeAndroid() && plugin?.openSourceWebLogin) {
-            return await plugin.openSourceWebLogin({
-                sourceId,
-                ...(initialUrl ? { initialUrl } : {}),
-                ...(options?.preferEmbeddedWebView ? { preferEmbeddedWebView: true } : {}),
-            });
+            try {
+                return await plugin.openSourceWebLogin({
+                    sourceId,
+                    ...(initialUrl ? { initialUrl } : {}),
+                    ...(options?.preferEmbeddedWebView ? { preferEmbeddedWebView: true } : {}),
+                });
+            } catch (error) {
+                const { message } = normalizeAndroidBridgeError(error, 'Source web login failed');
+                return {
+                    sourceId,
+                    status: 'failed',
+                    hasCookie: false,
+                    updatedAt: null,
+                    errorCode: 'native_bridge_error',
+                    errorMessage: message,
+                };
+            }
         }
         return {
             sourceId,

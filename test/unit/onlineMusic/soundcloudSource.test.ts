@@ -1695,6 +1695,7 @@ describe('SoundCloud playlist caching, inflight coalescing, and parallel batch h
 
     it('declares showsKeptAccountAtStart and clears persisted credentials via transport.clearAuth() on signInRanOut', async () => {
         let hasCookie = true;
+        const initialUpdatedAt = 1_760_000_000_000;
         const clearAuth = vi.fn(async () => {
             hasCookie = false;
             return { hasCookie: false, updatedAt: null };
@@ -1712,7 +1713,7 @@ describe('SoundCloud playlist caching, inflight coalescing, and parallel batch h
                 }
                 return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
             }),
-            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? Date.now() : null })),
+            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? initialUpdatedAt : null })),
             saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
             clearAuth,
             openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie, updatedAt: null })),
@@ -1729,6 +1730,38 @@ describe('SoundCloud playlist caching, inflight coalescing, and parallel batch h
         expect(clearAuth).toHaveBeenCalledTimes(1);
         expect(hasCookie).toBe(false);
         expect(await auth?.getLoginStatus()).toBeNull();
+    });
+
+    it('skips transport.clearAuth() in signInRanOut when a concurrent re-login updated credentials during getLoginStatus', async () => {
+        let updatedAt: number | null = 1_760_000_000_000;
+        const clearAuth = vi.fn(async () => ({ hasCookie: false, updatedAt: null }));
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                if (input.url === 'https://soundcloud.com/') {
+                    return okText('<script src="https://a-v2.sndcdn.com/assets/main.js"></script>');
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/main.js')) {
+                    return okText('client_id:"ValidMockClientId9876543210abcd"');
+                }
+                if (input.url.includes('/me')) {
+                    // Concurrent re-login replaces credentials while /me check is in flight.
+                    updatedAt = 1_760_000_009_000;
+                    return { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt })),
+            clearAuth,
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: true, updatedAt })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const auth = source.capabilities['auth@1'];
+        expect(await auth?.getLoginStatus()).toBeNull();
+
+        await auth?.signInRanOut?.();
+        expect(clearAuth).not.toHaveBeenCalled();
     });
 
     it('handles signInRanOut safely when transport is absent or clearAuth rejects', async () => {
