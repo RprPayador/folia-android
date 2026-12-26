@@ -1219,3 +1219,38 @@ describe('resource edit bridge: removeAt', () => {
         expect(ids(writes.at(-1)!.tracks)).toEqual(['s0', 's0']);
     });
 });
+
+describe('Navidrome playlist write failures preserve state and report error messages', () => {
+    it('keeps playlist tracks intact when removeEntry fails upstream', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const resource = await navidromeResource([naviSong('a'), naviSong('b')]);
+        const port = fakePort();
+        port.navidrome.removePlaylistSongs = vi.fn(async () => {
+            throw new Error('Server returned HTTP 500');
+        });
+        const { controller } = setup({ descriptor: naviPlaylist, resource, port });
+
+        const result = await controller.removeEntry(entryIn(resource, 0));
+        expect(result).toEqual({ ok: false, reason: 'failed', message: 'Server returned HTTP 500' });
+        expect(ids(resource.getSnapshot().tracks)).toEqual(['a', 'b']);
+    });
+
+    it('keeps renamedTo unchanged and returns failed on Navidrome rename, delete, addToPlaylist, and createPlaylist errors', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const resource = await navidromeResource([naviSong('a')]);
+        const port = fakePort();
+        port.navidrome.availablePlaylists = [{ id: 'np', name: 'Navi' }, { id: 'np-other', name: 'Other' }];
+        port.navidrome.renamePlaylist = vi.fn(async () => { throw new Error('rename denied'); });
+        port.navidrome.deletePlaylist = vi.fn(async () => { throw new Error('delete denied'); });
+        port.navidrome.addToPlaylist = vi.fn(async () => { throw new Error('add denied'); });
+        port.navidrome.createPlaylist = vi.fn(async () => { throw new Error('create denied'); });
+        const { controller } = setup({ descriptor: naviPlaylist, resource, port });
+        const { controller: albumController } = setup({ descriptor: naviAlbum, resource, port });
+
+        expect(await controller.rename('New Name')).toEqual({ ok: false, reason: 'failed', message: 'rename denied' });
+        expect(controller.getSnapshot().renamedTo).toBeNull();
+        expect(await controller.deleteCollection()).toEqual({ ok: false, reason: 'failed', message: 'delete denied' });
+        expect(await albumController.addToPlaylist('np-other', [naviSong('a')])).toEqual({ ok: false, reason: 'failed', message: 'add denied' });
+        expect(await albumController.createPlaylist('Brand New', [naviSong('a')])).toEqual({ ok: false, reason: 'failed', message: 'create denied' });
+    });
+});

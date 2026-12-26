@@ -26,6 +26,16 @@ export interface SubsonicResponse<T> {
     } & T;
 }
 
+export type NavidromeSubsonicErrorKind = 'auth' | 'network' | 'http' | 'protocol' | 'config' | 'unknown';
+
+export interface NavidromeErrorInfo {
+    kind: NavidromeSubsonicErrorKind;
+    message: string;
+    subsonicCode?: number;
+    httpStatus?: number;
+    endpoint?: string;
+}
+
 // Artist
 export interface SubsonicArtist {
     id: string;

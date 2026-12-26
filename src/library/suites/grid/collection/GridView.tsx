@@ -608,6 +608,17 @@ export const GridView: React.FC<GridViewProps> = ({
 
     const canRename = mutationCapabilities.rename.supported;
     const canMatchSong = mutationCapabilities.matchSong.supported;
+    const reportMutationFailure = useCallback((result: LibraryMutationResult | undefined, fallbackText?: string) => {
+        if (!result || result.ok || result.reason !== 'failed') return;
+        const base = fallbackText || t('libraryBravaisCollection.actionFailed');
+        const detail = result.message?.trim();
+        onStatusMessage?.({
+            type: 'error',
+            text: detail ? `${base} · ${detail}` : base,
+            nonce: Date.now(),
+        });
+    }, [onStatusMessage, t]);
+
     const handleSourceEditToggle = useCallback(async () => {
         if (!collection) return;
 
@@ -620,7 +631,10 @@ export const GridView: React.FC<GridViewProps> = ({
         // 改名经控制器（空名字或没变时它直接返回 ok）；没改成就留在编辑模式。不能改名的集合（每日推荐）直接退出。
         if (canRename && mutations) {
             const result = await mutations.rename(editableTitle);
-            if (!result.ok) return;
+            if (!result.ok) {
+                reportMutationFailure(result);
+                return;
+            }
         }
         setIsEditMode(false);
     }, [
@@ -630,14 +644,19 @@ export const GridView: React.FC<GridViewProps> = ({
         editableTitle,
         isEditMode,
         mutations,
+        reportMutationFailure,
         title,
     ]);
 
     // 删除成功才返回上一层（文件夹、歌单都先经确认对话框）。
     const handleDeleteSourceCollection = useCallback(async () => {
         const result = await mutations?.deleteCollection();
-        if (result?.ok) onBack();
-    }, [mutations, onBack]);
+        if (result?.ok) {
+            onBack();
+            return;
+        }
+        reportMutationFailure(result);
+    }, [mutations, onBack, reportMutationFailure]);
 
     const handleResyncLocalFolder = useCallback(() => void mutations?.resyncFolder(), [mutations]);
     const handleResyncAllLocalFolders = useCallback(() => void mutations?.resyncAllFolders(), [mutations]);
@@ -647,13 +666,18 @@ export const GridView: React.FC<GridViewProps> = ({
     const handleSetCover = useCallback(() => void mutations?.setCover(), [mutations]);
 
     const handleAddNavidromeCollectionToPlaylist = useCallback(async (playlistId: string | number) => {
-        await mutations?.addToPlaylist(playlistId, playableTracks);
-    }, [mutations, playableTracks]);
+        const result = await mutations?.addToPlaylist(playlistId, playableTracks);
+        reportMutationFailure(result);
+    }, [mutations, playableTracks, reportMutationFailure]);
 
     const handleCreateNavidromePlaylist = useCallback(async (name: string) => {
         const result = await mutations?.createPlaylist(name, playableTracks);
-        if (result?.ok) setIsCreatePlaylistOpen(false);
-    }, [mutations, playableTracks]);
+        if (result?.ok) {
+            setIsCreatePlaylistOpen(false);
+            return;
+        }
+        reportMutationFailure(result);
+    }, [mutations, playableTracks, reportMutationFailure]);
 
     // 续传、重新拉取都交给资源；资源负责作废晚到的旧结果。
     const resumeBackgroundSync = () => resource?.resumeSync();
@@ -717,9 +741,11 @@ export const GridView: React.FC<GridViewProps> = ({
                 nonce: Date.now(),
             });
         } else if (result.reason === 'failed') {
+            const base = isDailyRecommendationsCollection ? t('home.dislikeRecommendationFailed') : t('home.removeTrackFailed');
+            const detail = !isDailyRecommendationsCollection ? result.message?.trim() : '';
             onStatusMessage?.({
                 type: 'error',
-                text: isDailyRecommendationsCollection ? t('home.dislikeRecommendationFailed') : t('home.removeTrackFailed'),
+                text: detail ? `${base} · ${detail}` : base,
                 nonce: Date.now(),
             });
         }

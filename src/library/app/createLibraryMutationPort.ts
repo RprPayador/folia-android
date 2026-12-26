@@ -5,11 +5,12 @@ import type { LocalGridViewCollectionDescriptor } from '../core/collection/colle
 import type { LibraryMutationPort, LibraryPlaylistOption } from '../core/shared/ports.contract';
 import { deleteFolderSongs, resyncAllFolders, resyncFolder } from '../../services/localMusicService';
 import { deleteFoliaPlaylist, removeFoliaPlaylistEntries, renameFoliaPlaylist } from '../../services/foliaPlaylist/foliaPlaylistService';
-import { getNavidromeConfig, navidromeApi } from '../../services/navidromeService';
+import { getNavidromeConfig, navidromeApi, NavidromeSubsonicError } from '../../services/navidromeService';
 import { isLocalGridViewCollection } from '../../components/app/home/gridViewCollectionAdapters';
 import type { HomeSurfaceProps } from '../../components/app/home/homeSurfaceTypes';
 import { FAVORITE_ALBUMS_CHANGED_EVENT } from './useLibraryHomeResources';
 import { useExploreFeedStore } from '../../stores/useExploreFeedStore';
+import { useSearchNavigationStore } from '../../stores/useSearchNavigationStore';
 import { localCollectionCoverKey } from '../core/collection/cover/localCollectionCover';
 import { localCollectionCovers } from '../core/collection/cover/localCollectionCovers.service';
 import { openFoliaExportDialog, openFoliaTransferDialog } from '../../components/folia-playlists/foliaPlaylistDialogStore';
@@ -38,6 +39,7 @@ export type LibraryMutationPortDialogs = {
 
 export const createLibraryMutationPort = ({
     surface,
+    t,
     dialogs,
     navidromePlaylists,
     refreshNavidromePlaylists,
@@ -47,123 +49,153 @@ export const createLibraryMutationPort = ({
     dialogs: LibraryMutationPortDialogs;
     navidromePlaylists: LibraryPlaylistOption[];
     refreshNavidromePlaylists: () => Promise<void>;
-}): LibraryMutationPort => ({
-    local: {
-        refresh: surface.onRefreshLocalSongs,
-        editEntity: async (entityId) => dialogs.editEntity(entityId),
-        editCover: async (collection) => dialogs.editCover(collection),
-        organizeFolder: async (collection) => {
-            if (isLocalGridViewCollection(collection) && collection.type === 'folder' && !collection.isVirtual) {
-                dialogs.organizeFolder(collection);
-            }
-        },
-        matchSong: async (songId) => dialogs.matchSong(songId),
-        resyncFolder: async (collection) => {
-            const importedSongs = await resyncFolder(collection.name);
-            if (importedSongs !== null) {
-                await surface.onRefreshLocalSongs();
-            }
-        },
-        resyncAllFolders: async () => {
-            const importedSongs = await resyncAllFolders();
-            if (importedSongs !== null) {
-                await surface.onRefreshLocalSongs();
-            }
-        },
-        deleteFolder: async (collection) => {
-            await deleteFolderSongs(collection.name);
-            surface.onRefreshLocalSongs();
-        },
-        renamePlaylist: async (playlistId, name) => {
-            await renameFoliaPlaylist(playlistId, name);
-            surface.onRefreshLocalSongs();
-        },
-        deletePlaylist: async (playlistId) => {
-            if (!await deleteFoliaPlaylist(playlistId)) {
-                await surface.onRefreshLocalSongs();
-                return;
-            }
-            // 歌单 id 不会再出现：它的自定义封面一并删掉（失败只记一行，歌单已经删了）。
-            const coverKey = localCollectionCoverKey({ type: 'playlist', id: playlistId, playlistId });
-            if (coverKey) {
-                void localCollectionCovers.clear(coverKey).catch(error => (
-                    console.warn('[LocalCollectionCover] Failed to remove the cover of a deleted playlist:', error)
-                ));
-            }
-            surface.onRefreshLocalSongs();
-        },
-        reorderPlaylist: (playlistId) => {
-            const playlist = surface.localPlaylists.find(item => item.id === playlistId);
-            if (playlist) dialogs.reorderPlaylist(playlist);
-        },
-        // 只是打开宿主的导出对话框（选保存格式：JSON 是全的，M3U8 只装得下本地文件），下载与提示都在那里。
-        exportPlaylist: (playlistId) => {
-            if (surface.localPlaylists.some(item => item.id === playlistId)) openFoliaExportDialog(playlistId);
-        },
-        removePlaylistSongs: async (playlistId, entryKeys) => {
-            await removeFoliaPlaylistEntries(playlistId, entryKeys);
-        },
-    },
-    // 转存与从原歌单更新：只是打开宿主的对话框（FoliaTransferDialog），读原歌单、问音源、写歌单都在那里。
-    folia: {
-        saveCollection: collection => openFoliaTransferDialog({ mode: 'save', collection }),
-        refreshFromOrigin: playlistId => openFoliaTransferDialog({ mode: 'refresh', playlistId }),
-        hasOrigin: playlistId => Boolean(surface.localPlaylists.find(item => item.id === playlistId)?.origin),
-    },
-    navidrome: {
-        availablePlaylists: navidromePlaylists,
-        addToPlaylist: async (playlistId, songs) => {
-            const config = getNavidromeConfig();
-            if (!config) return;
-
-            await navidromeApi.updatePlaylist(config, String(playlistId), {
-                songIdsToAdd: songs
-                    .map(song => (song as UnifiedSong).navidromeData?.id)
-                    .filter((id): id is string => Boolean(id)),
+}): LibraryMutationPort => {
+    const requireNavidromeConfig = () => {
+        const config = getNavidromeConfig();
+        if (!config) {
+            throw new NavidromeSubsonicError({
+                kind: 'config',
+                message: t('navidrome.notConfigured') || 'Navidrome is not configured',
             });
-            await refreshNavidromePlaylists();
-        },
-        createPlaylist: async (name, songs) => {
-            const config = getNavidromeConfig();
-            if (!config) return;
+        }
+        return config;
+    };
 
-            await navidromeApi.createPlaylist(
-                config,
-                name,
-                songs
-                    .map(song => (song as UnifiedSong).navidromeData?.id)
-                    .filter((id): id is string => Boolean(id))
-            );
-            await refreshNavidromePlaylists();
-        },
-        renamePlaylist: async (playlistId, name) => {
-            const config = getNavidromeConfig();
-            if (!config) return;
+    const refreshLocalAndInvalidateSearch = async () => {
+        useSearchNavigationStore.getState().invalidateSearchCache('local');
+        await surface.onRefreshLocalSongs();
+    };
 
-            await navidromeApi.updatePlaylist(config, playlistId, { name });
+    const refreshNavidromePlaylistsIsolated = async () => {
+        try {
             await refreshNavidromePlaylists();
-        },
-        deletePlaylist: async (playlistId) => {
-            const config = getNavidromeConfig();
-            if (!config) return;
+        } catch (error) {
+            console.warn('[LibraryMutationPort] Failed to refresh Navidrome playlists after mutation:', error);
+        }
+    };
 
-            await navidromeApi.deletePlaylist(config, playlistId);
-            await refreshNavidromePlaylists();
+    return {
+        local: {
+            refresh: refreshLocalAndInvalidateSearch,
+            editEntity: async (entityId) => dialogs.editEntity(entityId),
+            editCover: async (collection) => dialogs.editCover(collection),
+            organizeFolder: async (collection) => {
+                if (isLocalGridViewCollection(collection) && collection.type === 'folder' && !collection.isVirtual) {
+                    dialogs.organizeFolder(collection);
+                }
+            },
+            matchSong: async (songId) => dialogs.matchSong(songId),
+            resyncFolder: async (collection) => {
+                const importedSongs = await resyncFolder(collection.name);
+                if (importedSongs !== null) {
+                    await refreshLocalAndInvalidateSearch();
+                }
+            },
+            resyncAllFolders: async () => {
+                const importedSongs = await resyncAllFolders();
+                if (importedSongs !== null) {
+                    await refreshLocalAndInvalidateSearch();
+                }
+            },
+            deleteFolder: async (collection) => {
+                await deleteFolderSongs(collection.name);
+                useSearchNavigationStore.getState().invalidateSearchCache('local');
+                void surface.onRefreshLocalSongs();
+            },
+            renamePlaylist: async (playlistId, name) => {
+                await renameFoliaPlaylist(playlistId, name);
+                useSearchNavigationStore.getState().invalidateSearchCache('local');
+                void surface.onRefreshLocalSongs();
+            },
+            deletePlaylist: async (playlistId) => {
+                if (!await deleteFoliaPlaylist(playlistId)) {
+                    await refreshLocalAndInvalidateSearch();
+                    return;
+                }
+                // 歌单 id 不会再出现：它的自定义封面一并删掉（失败只记一行，歌单已经删了）。
+                const coverKey = localCollectionCoverKey({ type: 'playlist', id: playlistId, playlistId });
+                if (coverKey) {
+                    void localCollectionCovers.clear(coverKey).catch(error => (
+                        console.warn('[LocalCollectionCover] Failed to remove the cover of a deleted playlist:', error)
+                    ));
+                }
+                useSearchNavigationStore.getState().invalidateSearchCache('local');
+                void surface.onRefreshLocalSongs();
+            },
+            reorderPlaylist: (playlistId) => {
+                const playlist = surface.localPlaylists.find(item => item.id === playlistId);
+                if (playlist) dialogs.reorderPlaylist(playlist);
+            },
+            // 只是打开宿主的导出对话框（选保存格式：JSON 是全的，M3U8 只装得下本地文件），下载与提示都在那里。
+            exportPlaylist: (playlistId) => {
+                if (surface.localPlaylists.some(item => item.id === playlistId)) openFoliaExportDialog(playlistId);
+            },
+            removePlaylistSongs: async (playlistId, entryKeys) => {
+                await removeFoliaPlaylistEntries(playlistId, entryKeys);
+                useSearchNavigationStore.getState().invalidateSearchCache('local');
+            },
         },
-        removePlaylistSongs: async (playlistId, rawIndexes) => {
-            const config = getNavidromeConfig();
-            if (!config) return;
+        // 转存与从原歌单更新：只是打开宿主的对话框（FoliaTransferDialog），读原歌单、问音源、写歌单都在那里。
+        folia: {
+            saveCollection: collection => openFoliaTransferDialog({ mode: 'save', collection }),
+            refreshFromOrigin: playlistId => openFoliaTransferDialog({ mode: 'refresh', playlistId }),
+            hasOrigin: playlistId => Boolean(surface.localPlaylists.find(item => item.id === playlistId)?.origin),
+        },
+        navidrome: {
+            availablePlaylists: navidromePlaylists,
+            addToPlaylist: async (playlistId, songs) => {
+                const config = requireNavidromeConfig();
 
-            await navidromeApi.updatePlaylist(config, playlistId, {
-                songIndexesToRemove: rawIndexes,
-            });
+                await navidromeApi.updatePlaylistOrThrow(config, String(playlistId), {
+                    songIdsToAdd: songs
+                        .map(song => (song as UnifiedSong).navidromeData?.id)
+                        .filter((id): id is string => Boolean(id)),
+                });
+                useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
+                await refreshNavidromePlaylistsIsolated();
+            },
+            createPlaylist: async (name, songs) => {
+                const config = requireNavidromeConfig();
+
+                await navidromeApi.createPlaylistOrThrow(
+                    config,
+                    name,
+                    songs
+                        .map(song => (song as UnifiedSong).navidromeData?.id)
+                        .filter((id): id is string => Boolean(id))
+                );
+                useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
+                await refreshNavidromePlaylistsIsolated();
+            },
+            renamePlaylist: async (playlistId, name) => {
+                const config = requireNavidromeConfig();
+
+                await navidromeApi.updatePlaylistOrThrow(config, playlistId, { name });
+                useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
+                await refreshNavidromePlaylistsIsolated();
+            },
+            deletePlaylist: async (playlistId) => {
+                const config = requireNavidromeConfig();
+
+                await navidromeApi.deletePlaylistOrThrow(config, playlistId);
+                useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
+                await refreshNavidromePlaylistsIsolated();
+            },
+            removePlaylistSongs: async (playlistId, rawIndexes) => {
+                const config = requireNavidromeConfig();
+
+                await navidromeApi.updatePlaylistOrThrow(config, playlistId, {
+                    songIndexesToRemove: rawIndexes,
+                });
+                useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
+            },
         },
-    },
-    onCollectionMutated: surface.onRefreshUser,
-    statusMessage: surface.onStatusMessage,
-    notifyFavoriteAlbumsChanged: () => {
-        window.dispatchEvent(new CustomEvent(FAVORITE_ALBUMS_CHANGED_EVENT));
-    },
-    // The explore page stops showing a collection taken out of the library.
-    onCollectionSaved: (collection, saved) => useExploreFeedStore.getState().noteSaved(collection, saved),
-});
+        onCollectionMutated: surface.onRefreshUser,
+        statusMessage: surface.onStatusMessage,
+        notifyFavoriteAlbumsChanged: () => {
+            window.dispatchEvent(new CustomEvent(FAVORITE_ALBUMS_CHANGED_EVENT));
+        },
+        // The explore page stops showing a collection taken out of the library.
+        onCollectionSaved: (collection, saved) => useExploreFeedStore.getState().noteSaved(collection, saved),
+    };
+};

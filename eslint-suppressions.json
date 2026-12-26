@@ -2794,7 +2794,7 @@
       "count": 1
     },
     "react-hooks/exhaustive-deps": {
-      "count": 25
+      "count": 23
     }
   },
   "src/components/app/playback/start/usePlaybackQueueController.ts": {
@@ -7502,9 +7502,6 @@
     }
   },
   "src/library/app/createLibraryMutationPort.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 3
-    },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 2
     },
@@ -9724,7 +9721,7 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-return": {
-      "count": 3
+      "count": 2
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
@@ -10281,9 +10278,6 @@
   "src/stores/useSearchNavigationStore.ts": {
     "@stylistic/indent": {
       "count": 5
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 12
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1

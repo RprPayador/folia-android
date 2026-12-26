@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type React from 'react';
 import type { NowPlayingConnectionStatus, ReplayGainMode, StageSource, StageStatus, ThemeMode } from '../../../../types';
 import type { LyricApiStatus } from '../../../../types/lyricApi';
-import type { NavidromeServerProfile } from '../../../../types/navidrome';
+import type { NavidromeErrorInfo, NavidromeServerProfile } from '../../../../types/navidrome';
 import type { ObsBrowserSourceStatus } from '../../../../types/obsBrowserSource';
 import type { PlayerCapConnectionStatus } from '../../../../types/playerCap';
 import type { ThemeGenerationSource } from '../../../../services/themePreferences';
@@ -99,6 +99,7 @@ export type SettingsPageContextValue = {
                 navidromePassword: string;
                 navidromeServerProfile: NavidromeServerProfile | null;
                 navidromeTestStatus: 'idle' | 'testing' | 'success' | 'failed';
+                navidromeTestError: NavidromeErrorInfo | null;
                 navidromeUrl: string;
                 navidromeUsername: string;
                 /** A Docker deployment set a preset account and the form is not on it: the preset can be put back. */

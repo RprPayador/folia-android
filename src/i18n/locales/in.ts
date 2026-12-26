@@ -5762,6 +5762,14 @@ export default {
     "usingServerPreset": "Menggunakan akun preset server",
     "restoreServerPreset": "Gunakan preset server",
     "restoreServerPresetFailed": "Tidak dapat mengambil preset server. Coba lagi nanti.",
+    "errorAuthInvalidCredentials": "Nama pengguna atau kata sandi salah",
+    "errorAuthTokenUnsupported": "Server tidak mendukung autentikasi token",
+    "errorAuthForbidden": "Izin ditolak untuk akun Navidrome ini",
+    "errorAuthFailed": "Autentikasi Navidrome gagal. Silakan masuk lagi di Pengaturan.",
+    "errorHttpStatus": "Server mengembalikan HTTP {{status}}",
+    "errorNetwork": "Tidak dapat menjangkau server Navidrome (kesalahan jaringan atau waktu habis)",
+    "errorProtocol": "Kesalahan server Navidrome: {{detail}}",
+    "loadFailed": "Gagal memuat perpustakaan Navidrome",
   },
   "hifi": {
     "settings": {

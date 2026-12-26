@@ -10,7 +10,6 @@ export const navidromeHomeLibraryDeps: NavidromeHomeLibraryDeps = {
     getAlbumList2: (config, type, size, offset) => navidromeApi.getAlbumList2(config, type, size, offset),
     getPlaylists: config => navidromeApi.getPlaylists(config),
     getArtists: config => navidromeApi.getArtists(config),
-    // A read the server answered nothing to (null) is an empty list here: the home overview shows what it has.
-    getRandomSongs: async (config, size) => (await navidromeApi.getRandomSongs(config, size)) ?? [],
-    getStarred2: async config => (await navidromeApi.getStarred2(config)) ?? [],
+    getRandomSongs: (config, size) => navidromeApi.getRandomSongs(config, size),
+    getStarred2: config => navidromeApi.getStarred2(config),
 };

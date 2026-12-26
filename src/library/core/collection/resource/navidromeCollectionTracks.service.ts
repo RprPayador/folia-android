@@ -74,13 +74,21 @@ export const resolveNavidromeGridViewTracks = async (
         failed = !artistDetail || albumResults.some(album => !album);
         subsonicSongs = albumResults.flatMap(album => album?.song || []);
     } else if (descriptor.type === 'random') {
-        const songs = await navidromeApi.getRandomSongs(config, 100);
-        failed = !songs;
-        subsonicSongs = songs ?? [];
+        try {
+            subsonicSongs = await navidromeApi.getRandomSongs(config, 100);
+        } catch (error) {
+            console.error('[NavidromeCollectionTracks] Failed to load random songs:', error);
+            failed = true;
+            subsonicSongs = [];
+        }
     } else if (descriptor.type === 'favorites') {
-        const songs = await navidromeApi.getStarred2(config);
-        failed = !songs;
-        subsonicSongs = songs ?? [];
+        try {
+            subsonicSongs = await navidromeApi.getStarred2(config);
+        } catch (error) {
+            console.error('[NavidromeCollectionTracks] Failed to load starred songs:', error);
+            failed = true;
+            subsonicSongs = [];
+        }
     }
 
     const navidromeSongs = subsonicSongs.map(song => navidromeApi.toNavidromeSong(config, song));

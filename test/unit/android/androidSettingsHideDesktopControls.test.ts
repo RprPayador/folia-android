@@ -190,6 +190,7 @@ const createMockSettingsContext = (overrides: Partial<SettingsPageContextValue> 
                 navidromePassword: '',
                 navidromeServerProfile: null,
                 navidromeTestStatus: 'idle',
+                navidromeTestError: null,
                 navidromeUrl: '',
                 navidromeUsername: '',
                 navidromeCanRestorePreset: false,

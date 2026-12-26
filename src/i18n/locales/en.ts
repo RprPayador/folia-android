@@ -5764,6 +5764,14 @@ export default {
     "usingServerPreset": "Using the server preset account",
     "restoreServerPreset": "Use server preset",
     "restoreServerPresetFailed": "Could not reach the server preset. Try again later.",
+    "errorAuthInvalidCredentials": "Invalid username or password",
+    "errorAuthTokenUnsupported": "Server does not support token authentication",
+    "errorAuthForbidden": "Permission denied for this Navidrome account",
+    "errorAuthFailed": "Navidrome authentication failed. Please sign in again in Settings.",
+    "errorHttpStatus": "Server returned HTTP {{status}}",
+    "errorNetwork": "Could not reach Navidrome server (network error or timeout)",
+    "errorProtocol": "Navidrome server error: {{detail}}",
+    "loadFailed": "Failed to load Navidrome library",
   },
   "hifi": {
     "settings": {
