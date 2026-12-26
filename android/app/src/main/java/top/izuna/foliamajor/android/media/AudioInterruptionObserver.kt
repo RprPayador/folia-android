@@ -7,6 +7,9 @@ import android.media.AudioPlaybackConfiguration
 import android.os.Build
 import android.os.Handler
 import androidx.annotation.RequiresApi
+import top.izuna.foliamajor.android.DEFAULT_SDK_INT_PROVIDER
+import top.izuna.foliamajor.android.SdkIntProvider
+import top.izuna.foliamajor.android.isAtLeastSdk
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -169,53 +172,61 @@ class AudioInterruptionTracker(
  *
  * Strictly read-only: never invokes requestAudioFocus or abandonAudioFocus.
  */
-class AudioInterruptionObserver(
-    context: Context,
-    private val mainHandler: Handler,
+open class AudioInterruptionObserver(
+    context: Context?,
+    private val mainHandler: Handler?,
+    private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
     private val onEvent: (AudioInterruptionEvent) -> Unit,
 ) {
     private val audioManager: AudioManager? =
-        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        context?.applicationContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val tracker = AudioInterruptionTracker()
     private val started = AtomicBoolean(false)
 
     private var modeChangedListener: Any? = null
     private var playbackCallback: Any? = null
 
+    internal open fun hasAudioManager(): Boolean = audioManager != null
+
     fun start() {
         if (!started.compareAndSet(false, true)) return
-        val am = audioManager ?: return
+        if (!hasAudioManager()) return
 
         // Initial passive snapshot (also serves as API < 31 baseline).
         pollAudioMode()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            registerModeChangedListenerApi31(am)
+        if (isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider)) {
+            registerModeChangedListenerApi31()
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            registerPlaybackCallbackApi26(am)
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+            registerPlaybackCallbackApi26()
         }
     }
 
     fun stop() {
         if (!started.compareAndSet(true, false)) return
-        val am = audioManager ?: return
+        if (!hasAudioManager()) return
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            unregisterModeChangedListenerApi31(am)
+        if (isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider)) {
+            unregisterModeChangedListenerApi31()
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            unregisterPlaybackCallbackApi26(am)
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+            unregisterPlaybackCallbackApi26()
         }
     }
 
-    fun pollAudioMode() {
-        val am = audioManager ?: return
-        val mode = try {
+    internal open fun readCurrentAudioMode(): Int {
+        val am = audioManager ?: return AudioManager.MODE_NORMAL
+        return try {
             am.mode
         } catch (_: Exception) {
             AudioManager.MODE_NORMAL
         }
+    }
+
+    fun pollAudioMode() {
+        if (!hasAudioManager()) return
+        val mode = readCurrentAudioMode()
         tracker.onAudioModeChanged(mode)?.let(onEvent)
     }
 
@@ -230,11 +241,13 @@ class AudioInterruptionObserver(
     fun isExternalInterruptionActive(): Boolean = tracker.isExternalInterruptionActive()
 
     @RequiresApi(Build.VERSION_CODES.S)
-    private fun registerModeChangedListenerApi31(am: AudioManager) {
+    internal open fun registerModeChangedListenerApi31() {
+        val am = audioManager ?: return
+        val handler = mainHandler ?: return
         val listener = AudioManager.OnModeChangedListener { mode ->
             tracker.onAudioModeChanged(mode)?.let(onEvent)
         }
-        val executor = Executor { command -> mainHandler.post(command) }
+        val executor = Executor { command -> handler.post(command) }
         try {
             am.addOnModeChangedListener(executor, listener)
             modeChangedListener = listener
@@ -244,7 +257,8 @@ class AudioInterruptionObserver(
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
-    private fun unregisterModeChangedListenerApi31(am: AudioManager) {
+    internal open fun unregisterModeChangedListenerApi31() {
+        val am = audioManager ?: return
         val listener = modeChangedListener as? AudioManager.OnModeChangedListener ?: return
         modeChangedListener = null
         try {
@@ -255,7 +269,8 @@ class AudioInterruptionObserver(
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun registerPlaybackCallbackApi26(am: AudioManager) {
+    internal open fun registerPlaybackCallbackApi26() {
+        val am = audioManager ?: return
         val callback = object : AudioManager.AudioPlaybackCallback() {
             override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
                 val usages = configs.orEmpty().map { cfg ->
@@ -273,7 +288,8 @@ class AudioInterruptionObserver(
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun unregisterPlaybackCallbackApi26(am: AudioManager) {
+    internal open fun unregisterPlaybackCallbackApi26() {
+        val am = audioManager ?: return
         val callback = playbackCallback as? AudioManager.AudioPlaybackCallback ?: return
         playbackCallback = null
         try {

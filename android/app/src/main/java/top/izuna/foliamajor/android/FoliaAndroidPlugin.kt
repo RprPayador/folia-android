@@ -278,6 +278,13 @@ class FoliaAndroidPlugin : Plugin() {
     internal var sourceSecretStoreOverride: AndroidSourceSecretStore? = null
     internal var aiHttpProxyOverride: AndroidAiHttpProxy? = null
     internal var sourceHttpProxyOverride: AndroidSourceHttpProxy? = null
+    internal var sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER
+    internal var settingsIntentFactory: (String) -> Intent = { action -> Intent(action) }
+    internal var clipboardPrimaryClipSetter: ((ClipData) -> Unit)? = null
+    internal var clipDataFactory: (String, String) -> ClipData = { label, text ->
+        ClipData.newPlainText(label, text)
+    }
+    internal var sensitiveBundleFactory: () -> PersistableBundle = { PersistableBundle() }
     internal var safLocalLibraryOverride: SafLocalLibraryClient? = null
     internal var soundCloudOAuthManagerOverride: SoundCloudOAuthManager? = null
     internal var mainThreadPosterOverride: ((Runnable) -> Unit)? = null
@@ -1048,7 +1055,7 @@ class FoliaAndroidPlugin : Plugin() {
                 val pkgName = resolvePackageName()
                 val pkgInfo = packageInfoOverride?.invoke(pkgName) ?: run {
                     val pm = resolvePackageManager()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    if (isAtLeastSdk(Build.VERSION_CODES.TIRAMISU, sdkIntProvider)) {
                         pm.getPackageInfo(pkgName, PackageManager.PackageInfoFlags.of(0))
                     } else {
                         @Suppress("DEPRECATION")
@@ -1056,7 +1063,7 @@ class FoliaAndroidPlugin : Plugin() {
                     }
                 }
                 val versionName = pkgInfo.versionName?.trim().orEmpty()
-                val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val versionCode = if (isAtLeastSdk(Build.VERSION_CODES.P, sdkIntProvider)) {
                     pkgInfo.longVersionCode
                 } else {
                     @Suppress("DEPRECATION")
@@ -1212,17 +1219,17 @@ class FoliaAndroidPlugin : Plugin() {
         val target = call.getString("target")?.trim()?.lowercase() ?: "app"
         val pkgName = resolvePackageName()
         val intent = when (target) {
-            "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            "notifications" -> if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+                settingsIntentFactory(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                     putExtra(Settings.EXTRA_APP_PACKAGE, pkgName)
                 }
             } else {
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                     data = Uri.fromParts("package", pkgName, null)
                 }
             }
-            "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            "battery" -> settingsIntentFactory(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            else -> settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.fromParts("package", pkgName, null)
             }
         }.apply {
@@ -1330,18 +1337,27 @@ class FoliaAndroidPlugin : Plugin() {
                     call.resolve()
                     return@runOnMainThread
                 }
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                if (clipboard == null) {
+                val customSetter = clipboardPrimaryClipSetter
+                val clipboard = if (customSetter == null) {
+                    context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                } else {
+                    null
+                }
+                if (customSetter == null && clipboard == null) {
                     call.reject("Android ClipboardManager is unavailable")
                     return@runOnMainThread
                 }
-                val clip = ClipData.newPlainText(label, text)
-                if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    clip.description.extras = PersistableBundle().apply {
+                val clip = clipDataFactory(label, text)
+                if (sensitive && isAtLeastSdk(Build.VERSION_CODES.TIRAMISU, sdkIntProvider)) {
+                    clip.description.extras = sensitiveBundleFactory().apply {
                         putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
                     }
                 }
-                clipboard.setPrimaryClip(clip)
+                if (customSetter != null) {
+                    customSetter(clip)
+                } else {
+                    clipboard!!.setPrimaryClip(clip)
+                }
                 call.resolve()
             } catch (err: Exception) {
                 call.reject("Failed to write Android clipboard", err)
@@ -2567,7 +2583,7 @@ class FoliaAndroidPlugin : Plugin() {
                 return true
             }
             val pm = resolvePackageManager()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (isAtLeastSdk(Build.VERSION_CODES.TIRAMISU, sdkIntProvider)) {
                 pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
             } else {
                 @Suppress("DEPRECATION")

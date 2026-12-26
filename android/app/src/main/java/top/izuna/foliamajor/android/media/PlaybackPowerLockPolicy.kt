@@ -3,6 +3,7 @@ package top.izuna.foliamajor.android.media
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
+import top.izuna.foliamajor.android.isAtLeastSdk
 
 internal interface WifiLockHandle {
     val isHeld: Boolean
@@ -50,7 +51,7 @@ internal object PlaybackPowerLockPolicy {
      * - API < 29: `WIFI_MODE_FULL_HIGH_PERF`
      */
     fun resolveWifiLockMode(sdkInt: Int = Build.VERSION.SDK_INT): Int =
-        if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        if (isAtLeastSdk(Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { sdkInt }) {
             WifiManager.WIFI_MODE_FULL_LOW_LATENCY
         } else {
             @Suppress("DEPRECATION")
