@@ -148,6 +148,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
         subtitleContentMode,
         coverUrl,
         staticMode = false,
+        paused = false,
         isPreviewMode = false,
         monetTuning = DEFAULT_MONET_TUNING,
         monetPortraitImage = null,
@@ -748,6 +749,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                             mode={monetTuning.audioStyle}
                             staticMode={staticMode}
                             isPreviewMode={isPreviewMode}
+                            paused={paused}
                             renderScale={audioRenderScale}
                         />
                     </div>

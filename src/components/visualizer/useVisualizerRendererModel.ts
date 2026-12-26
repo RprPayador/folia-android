@@ -167,6 +167,7 @@ export const useVisualizerRendererModel = ({
         songHandoff,
         staticMode,
         backgroundStaticMode: shouldPauseVisualizerBackground
+            || backgroundLyricHeld
             || (
                 background.mode === 'latent'
                 && background.latent?.tuning?.dynamicOnlyInPlayer

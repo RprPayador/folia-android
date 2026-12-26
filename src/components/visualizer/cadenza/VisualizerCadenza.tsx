@@ -76,6 +76,7 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
         isPlayerChromeHidden = false,
         hideTranslationSubtitle = false,
         subtitleOverlayLayout,
+        paused = false,
         isPreviewMode = false,
     } = props;
     const { t } = useTranslation();
@@ -225,6 +226,7 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
         if (!textCanvas || !lineLayer || !overlay || viewport.width <= 0 || viewport.height <= 0) return;
 
         let frameId = 0;
+        let cancelled = false;
         const textContext = textCanvas.getContext('2d');
         if (!textContext) return;
 
@@ -281,7 +283,9 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
                 lineLayer.style.transform = 'scale(1)';
                 lineLayer.style.perspective = '1000px';
                 clearOverlayWordNodes(overlayNodesRef.current);
-                frameId = window.requestAnimationFrame(draw);
+                if (!cancelled && !paused) {
+                    frameId = window.requestAnimationFrame(draw);
+                }
                 return;
             }
 
@@ -483,11 +487,15 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
                 }
             });
 
-            frameId = window.requestAnimationFrame(draw);
+            if (!cancelled && !paused) {
+                frameId = window.requestAnimationFrame(draw);
+            }
         };
 
+        lastFrameTimeRef.current = null;
         draw();
         return () => {
+            cancelled = true;
             window.cancelAnimationFrame(frameId);
             fontSet?.removeEventListener('loadingdone', forgetAscents);
             lastFrameTimeRef.current = null;
@@ -497,6 +505,7 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
         audioPower,
         currentTime,
         activeLine,
+        paused,
         preparedState,
         showText,
         theme,

@@ -308,8 +308,10 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
         webglCanvas?.addEventListener('webglcontextrestored', handleContextRestored);
 
         let animationFrameId = 0;
+        let cancelled = false;
 
         const render = (timestamp: number) => {
+            if (cancelled) return;
             const p = propsRef.current;
             if (p.showGearDecor === 'none' && !p.showCenterGradient && !p.showCover) return;
 
@@ -405,7 +407,9 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
             const width = box.width;
             const height = box.height;
             if (width <= 0 || height <= 0) {
-                animationFrameId = window.requestAnimationFrame(render);
+                if (!paused) {
+                    animationFrameId = window.requestAnimationFrame(render);
+                }
                 return;
             }
             // 分辨率（#929）：原来的像素密度（devicePixelRatio）当底，乘上倍数；渲染器按变了的尺寸就地换缓冲
@@ -439,13 +443,17 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
                 if (webglCanvasRef.current) webglCanvasRef.current.style.visibility = 'hidden';
                 const canvas = canvas2dRef.current;
                 if (!canvas) {
-                    animationFrameId = window.requestAnimationFrame(render);
+                    if (!paused) {
+                        animationFrameId = window.requestAnimationFrame(render);
+                    }
                     return;
                 }
                 canvas.style.visibility = 'visible';
                 const ctx = canvas.getContext('2d');
                 if (!ctx) {
-                    animationFrameId = window.requestAnimationFrame(render);
+                    if (!paused) {
+                        animationFrameId = window.requestAnimationFrame(render);
+                    }
                     return;
                 }
                 const pixelWidth = Math.round(width * dpr);
@@ -482,17 +490,26 @@ const PendoloClockworkCanvas: React.FC<PendoloClockworkCanvasProps> = ({
                 ctx.restore();
             }
 
-            animationFrameId = window.requestAnimationFrame(render);
+            if (!paused) {
+                animationFrameId = window.requestAnimationFrame(render);
+            }
         };
 
-        animationFrameId = window.requestAnimationFrame(render);
+        lastTimestampRef.current = null;
+        if (paused) {
+            render(performance.now());
+        } else {
+            animationFrameId = window.requestAnimationFrame(render);
+        }
 
         return () => {
+            cancelled = true;
             if (animationFrameId) window.cancelAnimationFrame(animationFrameId);
+            lastTimestampRef.current = null;
             webglCanvas?.removeEventListener('webglcontextlost', handleContextLost);
             webglCanvas?.removeEventListener('webglcontextrestored', handleContextRestored);
         };
-    }, [showGearDecor, showCenterGradient, showCover, audioBassMotionValue, escapementAngleMotionValue, beatFxRef, antialias, depthStencil]);
+    }, [showGearDecor, showCenterGradient, showCover, audioBassMotionValue, escapementAngleMotionValue, beatFxRef, antialias, depthStencil, paused]);
 
     useEffect(() => () => {
         rendererRef.current?.release();

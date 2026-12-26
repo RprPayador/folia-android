@@ -330,6 +330,7 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
         }
 
         let animationFrame = 0;
+        let cancelled = false;
         // The full-screen layers' last written styles: once the smoothed audio settles (paused,
         // silence) the strings stop changing, and the layers are left alone instead of being
         // handed the same filter every frame.
@@ -362,6 +363,7 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
 
         // Keep both audio-rate and palette-blend updates inside the shader/DOM layer with zero React rerenders.
         const updateAudioResponse = (frameAt: number) => {
+            if (cancelled || staticModeRef.current) return;
             // Asked for first, so that in the next frame this runs ahead of the shader mounts' own
             // frame callbacks: the uniforms written below (updatePaperShaderUniforms, which leaves the
             // drawing to a running shader's own loop) are then in the frame that loop draws.
@@ -369,7 +371,9 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
 
             const isPaused = pausedRef.current;
             // By the time since the last frame: as fast at any frame rate.
-            const pauseStep = lastFrameAt === null ? 0 : 1 - Math.exp((lastFrameAt - frameAt) / PAUSE_EASE_MS);
+            const pauseStep = lastFrameAt === null
+                ? 0
+                : 1 - Math.exp(-Math.max(0, frameAt - lastFrameAt) / PAUSE_EASE_MS);
             lastFrameAt = frameAt;
             playingRef.current = easeTowards(playingRef.current, isPaused ? 0 : 1, pauseStep);
             const targetPower = isPaused ? 0 : normalizeAudio(audioPower.get());
@@ -485,7 +489,11 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
         };
 
         animationFrame = requestAnimationFrame(updateAudioResponse);
-        return () => cancelAnimationFrame(animationFrame);
+        return () => {
+            cancelled = true;
+            lastFrameAt = null;
+            cancelAnimationFrame(animationFrame);
+        };
     }, [applyBlendedColors, audioBands, audioPower, showMesh, staticMode, tuning]);
 
     // The shaders' `speed` prop is only where they start, and 0 where static: the frame loop sets the

@@ -12,6 +12,7 @@ interface AudioOverlayProps {
     mode: MonetAudioStyle;
     staticMode?: boolean;
     isPreviewMode?: boolean;
+    paused?: boolean;
     /** 分辨率倍数（#929），乘在设备像素比上；预览由外壳传 1。 */
     renderScale?: LyricRenderScale;
 }
@@ -161,6 +162,7 @@ const AudioOverlay: React.FC<AudioOverlayProps> = ({
     mode,
     staticMode = false,
     isPreviewMode = false,
+    paused = false,
     renderScale = 1,
 }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -310,8 +312,10 @@ const AudioOverlay: React.FC<AudioOverlayProps> = ({
             }
         };
 
+        const isFrozen = staticMode || isPreviewMode || paused;
+
         const redrawStatic = () => {
-            if ((staticMode || isPreviewMode) && canvasWidth > 0 && canvasHeight > 0) {
+            if (isFrozen && canvasWidth > 0 && canvasHeight > 0) {
                 drawStaticBars(context, canvasWidth, canvasHeight, themeRef.current, mode);
             }
         };
@@ -325,7 +329,7 @@ const AudioOverlay: React.FC<AudioOverlayProps> = ({
         resizeCanvas();
         window.addEventListener('resize', handleResize);
 
-        if (staticMode || isPreviewMode) {
+        if (isFrozen) {
             redrawStatic();
             return () => {
                 redrawStaticRef.current = null;
@@ -346,13 +350,13 @@ const AudioOverlay: React.FC<AudioOverlayProps> = ({
             canvas.width = 0;
             canvas.height = 0;
         };
-    }, [audioBands, audioPower, isPreviewMode, mode, renderScale, staticMode]);
+    }, [audioBands, audioPower, isPreviewMode, mode, paused, renderScale, staticMode]);
 
     useEffect(() => {
-        if (staticMode || isPreviewMode) {
+        if (staticMode || isPreviewMode || paused) {
             redrawStaticRef.current?.();
         }
-    }, [isPreviewMode, staticMode, theme.primaryColor]);
+    }, [isPreviewMode, paused, staticMode, theme.primaryColor]);
 
     return <canvas ref={canvasRef} aria-hidden="true" className="h-full w-full" />;
 };
