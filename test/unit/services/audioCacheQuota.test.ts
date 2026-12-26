@@ -224,4 +224,141 @@ describe('audioCache Dexie quota & LRU eviction', () => {
         expect(setMediaCacheLimit).toHaveBeenCalledWith(2 * BYTES_PER_GB);
         expect(pruneSpy).not.toHaveBeenCalled();
     });
+
+    it.each<{ label: string; createError: () => unknown }>([
+        {
+            label: 'single-layer Dexie inner QuotaExceededError',
+            createError: () => {
+                const inner = new Error('Quota reached');
+                inner.name = 'QuotaExceededError';
+                return Object.assign(new Error('Dexie wrapped write failure'), { name: 'AbortError', inner });
+            },
+        },
+        {
+            label: 'multi-layer Dexie inner QuotaExceededError',
+            createError: () => {
+                const leaf = new Error('Deep quota exceeded');
+                leaf.name = 'QuotaExceededError';
+                const mid = Object.assign(new Error('Transaction aborted'), { name: 'TransactionInactiveError', inner: leaf });
+                return Object.assign(new Error('Outer Dexie error'), { name: 'DatabaseClosedError', inner: mid });
+            },
+        },
+        {
+            label: 'Firefox NS_ERROR_DOM_QUOTA_REACHED',
+            createError: () => Object.assign(new Error('Firefox quota exceeded'), { name: 'NS_ERROR_DOM_QUOTA_REACHED' }),
+        },
+        {
+            label: 'legacy DOMException code 22',
+            createError: () => Object.assign(new Error('DOMException 22'), { name: 'DOMException', code: 22 }),
+        },
+    ])('recovers by evicting oldest audio entry and retrying when put fails with $label', async ({ createError }) => {
+        useAudioSettingsStore.setState({ mediaCacheLimitGb: 0 });
+        let now = 500_000;
+        vi.spyOn(Date, 'now').mockImplementation(() => now);
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const listener = vi.fn();
+        const unsubscribe = onAudioCached(listener);
+
+        await saveAudioBlob('audio_oldest', makeBlob(600));
+        now += 1_000;
+        await saveAudioBlob('audio_newer', makeBlob(600));
+        listener.mockClear();
+
+        const originalPut = appDatabase.media_cache.put.bind(appDatabase.media_cache);
+        let failedOnce = false;
+        vi.spyOn(appDatabase.media_cache, 'put').mockImplementation((...args) => {
+            if (!failedOnce) {
+                failedOnce = true;
+                return Dexie.Promise.reject(createError());
+            }
+            return originalPut(...args);
+        });
+
+        now += 1_000;
+        await saveAudioBlob('audio_recovered', makeBlob(400));
+        unsubscribe();
+
+        expect(await appDatabase.media_cache.get('audio_oldest')).toBeUndefined();
+        expect(await appDatabase.media_cache.get('audio_recovered')).toBeDefined();
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect(listener).toHaveBeenCalledWith('audio_recovered', undefined);
+    });
+
+    it('rethrows non-quota errors directly without evicting existing entries or notifying listeners', async () => {
+        useAudioSettingsStore.setState({ mediaCacheLimitGb: 0 });
+        const now = 600_000;
+        vi.spyOn(Date, 'now').mockImplementation(() => now);
+        const evictSpy = vi.spyOn(cacheRepository, 'evictOldestAudioCacheBytes');
+        const listener = vi.fn();
+        const unsubscribe = onAudioCached(listener);
+
+        await saveAudioBlob('audio_existing', makeBlob(500));
+        listener.mockClear();
+
+        const dataError = new Error('Key path invalid');
+        dataError.name = 'DataError';
+        vi.spyOn(appDatabase.media_cache, 'put').mockImplementation(() => Dexie.Promise.reject(dataError));
+
+        await expect(saveAudioBlob('audio_broken', makeBlob(300))).rejects.toBe(dataError);
+        unsubscribe();
+
+        expect(evictSpy).not.toHaveBeenCalled();
+        expect(listener).not.toHaveBeenCalled();
+        expect(await appDatabase.media_cache.get('audio_existing')).toBeDefined();
+    });
+
+    it('degrades gracefully without notifying listeners when retry write after eviction still fails', async () => {
+        useAudioSettingsStore.setState({ mediaCacheLimitGb: 0 });
+        const now = 700_000;
+        vi.spyOn(Date, 'now').mockImplementation(() => now);
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const listener = vi.fn();
+        const unsubscribe = onAudioCached(listener);
+
+        await saveAudioBlob('audio_evictable', makeBlob(800));
+        listener.mockClear();
+
+        let attempts = 0;
+        vi.spyOn(appDatabase.media_cache, 'put').mockImplementation(() => {
+            attempts += 1;
+            const err = new Error(`Quota still full on attempt ${attempts}`);
+            err.name = 'QuotaExceededError';
+            return Dexie.Promise.reject(err);
+        });
+
+        await expect(saveAudioBlob('audio_retry_fail', makeBlob(300))).resolves.toBeUndefined();
+        unsubscribe();
+
+        expect(attempts).toBe(2);
+        expect(await appDatabase.media_cache.get('audio_evictable')).toBeUndefined();
+        expect(await appDatabase.media_cache.get('audio_retry_fail')).toBeUndefined();
+        expect(listener).not.toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledWith(
+            expect.stringContaining('[AudioCache] Retry after quota eviction failed'),
+            expect.any(Error),
+        );
+    });
+
+    it('self-heals by removing non-Blob dirty records and returning null from getCachedAudioBlob', async () => {
+        await appDatabase.media_cache.put({
+            key: 'audio_dirty_string',
+            data: 'corrupted-not-a-blob',
+            timestamp: 100,
+            size: 20,
+            lastAccessedAt: 100,
+        });
+        await appDatabase.media_cache.put({
+            key: 'audio_dirty_object',
+            data: { invalid: true },
+            timestamp: 200,
+            size: 16,
+            lastAccessedAt: 200,
+        });
+
+        expect(await getCachedAudioBlob('audio_dirty_string')).toBeNull();
+        expect(await appDatabase.media_cache.get('audio_dirty_string')).toBeUndefined();
+
+        expect(await getCachedAudioBlob('audio_dirty_object')).toBeNull();
+        expect(await appDatabase.media_cache.get('audio_dirty_object')).toBeUndefined();
+    });
 });
