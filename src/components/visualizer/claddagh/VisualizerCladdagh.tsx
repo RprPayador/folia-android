@@ -88,8 +88,10 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
         if (!lineEl) return;
 
         let frameId = 0;
+        let cancelled = false;
 
         const updateColors = () => {
+            if (cancelled) return;
             const bassPower = paused ? 0 : normalizePower(smoothedBass.get());
             const vocalPower = paused ? 0 : normalizePower(smoothedVocal.get());
             const fromColor = theme.primaryColor || '#ffffff';
@@ -128,11 +130,11 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
             // Smoothly transition glow intensity (transition duration ~330ms at 60fps)
             const targetIntensity = isChorus ? 1.0 : 0.0;
             const diff = targetIntensity - glowIntensityRef.current;
-            if (Math.abs(diff) > 0.01) {
+            if (paused || Math.abs(diff) <= 0.01) {
+                glowIntensityRef.current = targetIntensity;
+            } else {
                 glowIntensityRef.current += Math.sign(diff) * 0.05;
                 glowIntensityRef.current = Math.max(0, Math.min(1, glowIntensityRef.current));
-            } else {
-                glowIntensityRef.current = targetIntensity;
             }
 
             const glowIntensity = glowIntensityRef.current;
@@ -144,12 +146,19 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
                 lineEl.style.filter = 'none';
             }
 
-            frameId = requestAnimationFrame(updateColors);
+            if (!paused && !cancelled) {
+                frameId = requestAnimationFrame(updateColors);
+            }
         };
 
-        frameId = requestAnimationFrame(updateColors);
+        if (paused) {
+            updateColors();
+        } else {
+            frameId = requestAnimationFrame(updateColors);
+        }
 
         return () => {
+            cancelled = true;
             cancelAnimationFrame(frameId);
         };
     }, [smoothedBass, smoothedVocal, theme.primaryColor, theme.accentColor, theme.secondaryColor, centerNormalTiltDeg, paused, isChorus, claddaghTuning.showAxisLine]);

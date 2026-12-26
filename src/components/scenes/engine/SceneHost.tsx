@@ -63,11 +63,16 @@ const SceneStage: React.FC<{ definition: SceneDefinition; rendererProps: Rendere
         shownSubtitle: rendererProps.subtitleTheme ? withLyricFonts(shownPair, rendererProps.subtitleTheme) : undefined,
     }), [shownPair, livePair, rendererProps.theme, rendererProps.subtitleTheme]);
     const songThemesRef = useRef(songThemes);
+    const syncPausedRef = useRef<((isPaused: boolean) => void) | null>(null);
     useLayoutEffect(() => {
         propsRef.current = rendererProps;
         reducedMotionRef.current = reducedMotion;
         songThemesRef.current = songThemes;
     });
+
+    useEffect(() => {
+        syncPausedRef.current?.(Boolean(rendererProps.paused));
+    }, [rendererProps.paused]);
 
     useEffect(() => {
         const box = boxRef.current;
@@ -88,8 +93,10 @@ const SceneStage: React.FC<{ definition: SceneDefinition; rendererProps: Rendere
 
         const stop = () => {
             disposed = true;
+            syncPausedRef.current = null;
             bus.dispose();
             cancelAnimationFrame(frameRequest);
+            frameRequest = 0;
             window.clearTimeout(readyTimer);
             look.dispose();
             room?.dispose();
@@ -233,8 +240,13 @@ const SceneStage: React.FC<{ definition: SceneDefinition; rendererProps: Rendere
 
         let previous: SceneSignalSnapshot | null = null;
         let lastNow = 0;
-        const tick = (nowMs: number) => {
+        const scheduleTick = () => {
+            if (disposed || !runtime || frameRequest !== 0) return;
             frameRequest = requestAnimationFrame(tick);
+        };
+        const tick = (nowMs: number) => {
+            frameRequest = 0;
+            if (disposed) return;
             const elapsed = lastNow ? (nowMs - lastNow) / 1000 : 0;
             lastNow = nowMs;
             const snapshot = signals.step();
@@ -262,6 +274,22 @@ const SceneStage: React.FC<{ definition: SceneDefinition; rendererProps: Rendere
                 return;
             }
             placeSurfaces();
+            if (!snapshot.paused) {
+                scheduleTick();
+            }
+        };
+        syncPausedRef.current = (isPaused: boolean) => {
+            if (disposed || !runtime) return;
+            if (isPaused) {
+                if (frameRequest !== 0) {
+                    cancelAnimationFrame(frameRequest);
+                    frameRequest = 0;
+                }
+                lastNow = 0;
+            } else {
+                lastNow = 0;
+                scheduleTick();
+            }
         };
 
         void (async () => {
@@ -280,7 +308,11 @@ const SceneStage: React.FC<{ definition: SceneDefinition; rendererProps: Rendere
                 runtime.resize?.({ width: box.clientWidth, height: box.clientHeight, dpr: window.devicePixelRatio || 1 });
                 console.info('[SceneHost] scene loaded', id, { attempt });
                 readyTimer = window.setTimeout(() => show(true), READY_LIMIT_MS);
-                frameRequest = requestAnimationFrame(tick);
+                if (propsRef.current.paused) {
+                    tick(performance.now());
+                } else {
+                    scheduleTick();
+                }
             } catch (error) {
                 fail(error);
             }
