@@ -1,8 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <!-- Deny cleartext HTTP globally by default; all external music sources, OAuth, and remote APIs use HTTPS. -->
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+
+    <!--
+        Controlled cleartext allowlist restricted strictly to device-local loopback addresses:
+        - 127.0.0.1: required by AndroidStagedExportServer (http://127.0.0.1:<ephemeral-port>/upload/<sessionId>)
+          for streaming binary exports from WebView to native, and local loopback services.
+        - localhost: required for local loopback proxy / on-device services (e.g. local AI endpoints).
+    -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
 </network-security-config>
