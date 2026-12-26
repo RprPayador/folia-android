@@ -72,67 +72,66 @@ const IntegrationPage: React.FC = () => {
                 </Row>
             </Group>
 
-            <Group def={STREAMING}>
-                <Row option={O.transparentBackground} hint={t('options.transparentPlayerBackgroundDesc')}>
-                    <Toggle checked={transparentPlayerBackground} onChange={onToggleTransparentPlayerBackground} />
-                </Row>
-                {isElectron && obs && (
-                    <>
-                        <Row option={O.obs} hint={t('options.obsBrowserSourceDesc')}>
-                            <Toggle checked={obs.enabled} onChange={enabled => void stage.onToggleObsBrowserSource?.(enabled)} />
-                        </Row>
-                        <Reveal when={obs.enabled}>
-                            <Row sub label={t('options.obsBrowserSourceAddress')}>
-                                {obs.url ? <CopyValue value={obs.url} /> : <Value>http://127.0.0.1</Value>}
-                                <Button onClick={() => void stage.onRegenerateObsBrowserSourceToken?.()}>
-                                    {t('options.regenerateObsBrowserSourceToken')}
-                                </Button>
+            {!isAndroid && (
+                <Group def={STREAMING}>
+                    <Row option={O.transparentBackground} hint={t('options.transparentPlayerBackgroundDesc')}>
+                        <Toggle checked={transparentPlayerBackground} onChange={onToggleTransparentPlayerBackground} />
+                    </Row>
+                    {isElectron && obs && (
+                        <>
+                            <Row option={O.obs} hint={t('options.obsBrowserSourceDesc')}>
+                                <Toggle checked={obs.enabled} onChange={enabled => void stage.onToggleObsBrowserSource?.(enabled)} />
                             </Row>
-                            <Row sub label={t('options.obsBrowserSourceClients')}>
-                                <Status tone={obs.clientCount > 0 ? 'ok' : undefined}>{obs.clientCount}</Status>
-                            </Row>
-                            <Row sub option={O.obsKeepAnimation} hint={t('options.obsKeepMainWindowAnimationDesc')}>
-                                <Toggle checked={obsKeepAnimation} onChange={setObsKeepAnimation} />
-                            </Row>
-                            <Row
-                                sub
-                                label={t('options.obsBrowserSourceGuideTitle')}
-                                note={(
-                                    <ol className="list-decimal space-y-0.5 pl-[18px]">
-                                        {OBS_GUIDE_STEPS.map(step => <li key={step}>{t(`options.obsBrowserSourceGuideStep${step}`)}</li>)}
-                                    </ol>
+                            <Reveal when={obs.enabled}>
+                                <Row sub label={t('options.obsBrowserSourceAddress')}>
+                                    {obs.url ? <CopyValue value={obs.url} /> : <Value>http://127.0.0.1</Value>}
+                                    <Button onClick={() => void stage.onRegenerateObsBrowserSourceToken?.()}>
+                                        {t('options.regenerateObsBrowserSourceToken')}
+                                    </Button>
+                                </Row>
+                                <Row sub label={t('options.obsBrowserSourceClients')}>
+                                    <Status tone={obs.clientCount > 0 ? 'ok' : undefined}>{obs.clientCount}</Status>
+                                </Row>
+                                <Row sub option={O.obsKeepAnimation} hint={t('options.obsKeepMainWindowAnimationDesc')}>
+                                    <Toggle checked={obsKeepAnimation} onChange={setObsKeepAnimation} />
+                                </Row>
+                                <Row
+                                    sub
+                                    label={t('options.obsBrowserSourceGuideTitle')}
+                                    note={(
+                                        <ol className="list-decimal space-y-0.5 pl-[18px]">
+                                            {OBS_GUIDE_STEPS.map(step => <li key={step}>{t(`options.obsBrowserSourceGuideStep${step}`)}</li>)}
+                                        </ol>
+                                    )}
+                                />
+                            </Reveal>
+                        </>
+                    )}
+                    {isElectron && lyricApiStatus && (
+                        <>
+                            <Row option={O.lyricApi} hint={t('options.lyricApiDesc')}>
+                                {lyricApiStatus.enabled && (
+                                    <Status tone={lyricApiStatus.running ? 'ok' : 'error'}>
+                                        {t(lyricApiStatus.running ? 'options.lyricApiRunning' : 'options.lyricApiUnavailable')}
+                                    </Status>
                                 )}
-                            />
-                        </Reveal>
-                    </>
-                )}
-                {isElectron && lyricApiStatus && (
-                    <>
-                        <Row option={O.lyricApi} hint={t('options.lyricApiDesc')}>
-                            {lyricApiStatus.enabled && (
-                                <Status tone={lyricApiStatus.running ? 'ok' : 'error'}>
-                                    {t(lyricApiStatus.running ? 'options.lyricApiRunning' : 'options.lyricApiUnavailable')}
-                                </Status>
-                            )}
-                            <Toggle checked={lyricApiStatus.enabled} onChange={enabled => void lyricApi.onToggle?.(enabled)} />
-                        </Row>
-                        <Reveal when={lyricApiStatus.enabled}>
-                            <Row sub label={t('options.lyricApiAddress')}>
-                                {lyricApiStatus.url
-                                    ? <CopyValue value={lyricApiStatus.url} />
-                                    : <Value>{`http://127.0.0.1:${lyricApiStatus.port}/v1/lyric`}</Value>}
+                                <Toggle checked={lyricApiStatus.enabled} onChange={enabled => void lyricApi.onToggle?.(enabled)} />
                             </Row>
-                        </Reveal>
-                        <Reveal when={lyricApiStatus.enabled && Boolean(lyricApiStatus.error)}>
-                            <Row sub label={<Status tone="error">{lyricApiStatus.error}</Status>} />
-                        </Reveal>
-                    </>
-                )}
-                {isElectron ? <DesktopStageRows /> : <WebStageRows />}
-                {!isElectron && isAndroid && (
-                    <Row notice={t('android.integration.desktopOnlyNote')} />
-                )}
-            </Group>
+                            <Reveal when={lyricApiStatus.enabled}>
+                                <Row sub label={t('options.lyricApiAddress')}>
+                                    {lyricApiStatus.url
+                                        ? <CopyValue value={lyricApiStatus.url} />
+                                        : <Value>{`http://127.0.0.1:${lyricApiStatus.port}/v1/lyric`}</Value>}
+                                </Row>
+                            </Reveal>
+                            <Reveal when={lyricApiStatus.enabled && Boolean(lyricApiStatus.error)}>
+                                <Row sub label={<Status tone="error">{lyricApiStatus.error}</Status>} />
+                            </Reveal>
+                        </>
+                    )}
+                    {isElectron ? <DesktopStageRows /> : <WebStageRows />}
+                </Group>
+            )}
         </>
     );
 };
