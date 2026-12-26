@@ -32,6 +32,9 @@ import top.izuna.foliamajor.android.media.MediaKeyPress
 import top.izuna.foliamajor.android.media.MediaNotificationVisualKey
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
+import top.izuna.foliamajor.android.media.PlaybackWakeLockController
+import top.izuna.foliamajor.android.media.WakeLockHandle
+import top.izuna.foliamajor.android.media.WakeLockScheduler
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -1825,5 +1828,160 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.pendingForegroundStart = previousPending
             MediaPlaybackService.actionListener = previousListener
         }
+    }
+
+    private class FakeWakeLockHandle(private val nowProvider: () -> Long) : WakeLockHandle {
+        var heldUntilMs: Long = Long.MIN_VALUE
+        var acquireCount: Int = 0
+        var releaseCount: Int = 0
+        var acquiredTimeouts = mutableListOf<Long>()
+        var throwOnAcquire: Exception? = null
+        var throwOnRelease: Exception? = null
+
+        override val isHeld: Boolean
+            get() = heldUntilMs > nowProvider()
+
+        override fun acquire(timeoutMs: Long) {
+            throwOnAcquire?.let { throw it }
+            acquireCount++
+            acquiredTimeouts.add(timeoutMs)
+            heldUntilMs = nowProvider() + timeoutMs
+        }
+
+        override fun release() {
+            throwOnRelease?.let { throw it }
+            releaseCount++
+            heldUntilMs = Long.MIN_VALUE
+        }
+    }
+
+    private class FakeWakeLockScheduler(private val nowProvider: () -> Long) : WakeLockScheduler {
+        data class ScheduledTask(val runAtMs: Long, val task: Runnable)
+
+        val scheduled = mutableListOf<ScheduledTask>()
+        var cancelCount: Int = 0
+
+        override fun schedule(delayMs: Long, task: Runnable) {
+            scheduled.add(ScheduledTask(nowProvider() + delayMs, task))
+        }
+
+        override fun cancel(task: Runnable) {
+            cancelCount++
+            scheduled.removeAll { it.task === task }
+        }
+
+        fun runDueTasks(nowMs: Long) {
+            while (true) {
+                val next = scheduled.filter { it.runAtMs <= nowMs }.minByOrNull { it.runAtMs } ?: break
+                scheduled.remove(next)
+                next.task.run()
+            }
+        }
+    }
+
+    @Test
+    fun wakeLockControllerRenewsPartialWakeLockAcrossLongScreenOffPlaybackWithoutExpiring() {
+        assertTrue(MediaPlaybackService.WAKE_LOCK_LEASE_MS > MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS)
+        assertTrue(MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS >= 60_000L)
+
+        var nowMs = 1_000L
+        var aliveAndPlaying = true
+        val handle = FakeWakeLockHandle { nowMs }
+        val scheduler = FakeWakeLockScheduler { nowMs }
+        val controller = PlaybackWakeLockController(
+            handle = handle,
+            scheduler = scheduler,
+            nowElapsedMs = { nowMs },
+            shouldKeepRenewing = { aliveAndPlaying },
+        )
+
+        // Start playback: acquires bounded lease and schedules renewal before expiry.
+        controller.acquireForPlayback()
+        assertTrue(handle.isHeld)
+        assertTrue(controller.isRenewalScheduled)
+        assertEquals(1, handle.acquireCount)
+        assertEquals(MediaPlaybackService.WAKE_LOCK_LEASE_MS, handle.acquiredTimeouts.last())
+
+        // Simulate 5 hours of continuous screen-off playback with periodic 10s state heartbeats.
+        val totalDurationMs = 5 * 60 * 60 * 1000L
+        val stepMs = 10_000L
+        val endMs = nowMs + totalDurationMs
+        while (nowMs < endMs) {
+            nowMs += stepMs
+            scheduler.runDueTasks(nowMs)
+            assertTrue("WakeLock must never expire during continuous playback at t=$nowMs", handle.isHeld)
+            // Heartbeat acquireForPlayback() calls must not spam acquire() or starve renewal.
+            controller.acquireForPlayback()
+        }
+
+        val expectedMinimumRenewals = (totalDurationMs / MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS).toInt()
+        assertTrue(
+            "Expected at least $expectedMinimumRenewals renewals across 5h, got ${handle.acquireCount}",
+            handle.acquireCount >= expectedMinimumRenewals,
+        )
+        // Must not have spammed acquire() on every 10s heartbeat (1800 ticks).
+        assertTrue("Expected bounded acquire count, got ${handle.acquireCount}", handle.acquireCount <= expectedMinimumRenewals + 2)
+    }
+
+    @Test
+    fun wakeLockControllerRecoversFromExternalReleaseAndStopsRenewingOnPauseStopOrDestroy() {
+        var nowMs = 5_000L
+        var aliveAndPlaying = true
+        val handle = FakeWakeLockHandle { nowMs }
+        val scheduler = FakeWakeLockScheduler { nowMs }
+        val controller = PlaybackWakeLockController(
+            handle = handle,
+            scheduler = scheduler,
+            nowElapsedMs = { nowMs },
+            shouldKeepRenewing = { aliveAndPlaying },
+        )
+
+        controller.acquireForPlayback()
+        assertEquals(1, handle.acquireCount)
+        assertTrue(handle.isHeld)
+
+        // Simulate OEM/OS prematurely releasing the WakeLock before renewal interval elapses.
+        handle.heldUntilMs = Long.MIN_VALUE
+        assertFalse(handle.isHeld)
+        nowMs += 30_000L
+        controller.acquireForPlayback()
+        assertTrue("Expected WakeLock re-acquired after external drop", handle.isHeld)
+        assertEquals(2, handle.acquireCount)
+
+        // Pause cancels scheduled renewal immediately without releasing during grace window.
+        controller.onPlaybackPaused()
+        assertFalse(controller.isRenewalScheduled)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertTrue(handle.isHeld)
+
+        // Even if a stale renew tick fires after pause, it must not re-acquire.
+        val acquiresBeforeStaleTick = handle.acquireCount
+        controller.onRenewTick()
+        assertEquals(acquiresBeforeStaleTick, handle.acquireCount)
+        assertFalse(controller.isRenewalScheduled)
+
+        // Release on grace expiry / stop / destroy releases WakeLock idempotently (no double release).
+        controller.release()
+        assertFalse(handle.isHeld)
+        assertEquals(1, handle.releaseCount)
+        controller.release()
+        assertEquals(1, handle.releaseCount)
+
+        // If service dies while a renew tick was queued, tick must not re-acquire.
+        controller.acquireForPlayback()
+        assertEquals(3, handle.acquireCount)
+        aliveAndPlaying = false
+        nowMs += MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS
+        scheduler.runDueTasks(nowMs)
+        assertEquals(3, handle.acquireCount)
+        assertFalse(controller.isRenewalScheduled)
+
+        // Transition hold while paused acquires bounded lease without scheduling indefinite renewal.
+        controller.release()
+        assertFalse(handle.isHeld)
+        controller.acquireForTransition()
+        assertTrue(handle.isHeld)
+        assertFalse(controller.isRenewalScheduled)
+        assertTrue(scheduler.scheduled.isEmpty())
     }
 }

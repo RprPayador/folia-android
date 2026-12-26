@@ -384,4 +384,75 @@ describe('online playback recovery results', () => {
         await expect(controller.recoverOnlinePlaybackSource({ failedSrc: streamUrl('two'), autoplay: true }))
             .resolves.toEqual({ recovered: false });
     });
+
+    it('avoids recovery key collisions across proxied tracks, local ports, and query parameters while still deduplicating same-track token refreshes', () => {
+        const trackA1 = `https://localhost/__folia_source_media?url=${encodeURIComponent('https://cf-hls-media.sndcdn.com/media/1001/playlist.m3u8?Policy=one&Signature=sig1')}`;
+        const trackA2 = `https://localhost/__folia_source_media?url=${encodeURIComponent('https://cf-hls-media.sndcdn.com/media/1001/playlist.m3u8?Policy=two&Signature=sig2')}`;
+        const trackB1 = `https://localhost/__folia_source_media?url=${encodeURIComponent('https://cf-hls-media.sndcdn.com/media/2002/playlist.m3u8?Policy=one&Signature=sig1')}`;
+
+        // Same proxied track with rotated upstream query tokens maps to the exact same key.
+        expect(getOnlineRecoveryKey(trackA1)).toBe(getOnlineRecoveryKey(trackA2));
+        // Distinct proxied tracks behind the same /__folia_source_media endpoint never collide.
+        expect(getOnlineRecoveryKey(trackA1)).not.toBe(getOnlineRecoveryKey(trackB1));
+
+        // Relative same-origin proxy URLs behave consistently with token stripping and track separation.
+        const relA1 = `/__folia_source_media?url=${encodeURIComponent('https://t4.bcbits.com/stream/hashA/mp3-128/111?p=0&ts=100&t=tok1')}`;
+        const relA2 = `/__folia_source_media?url=${encodeURIComponent('https://t4.bcbits.com/stream/hashA/mp3-128/111?p=0&ts=200&t=tok2')}`;
+        const relB1 = `/__folia_source_media?url=${encodeURIComponent('https://t4.bcbits.com/stream/hashB/mp3-128/222?p=0&ts=100&t=tok1')}`;
+        expect(getOnlineRecoveryKey(relA1)).toBe(getOnlineRecoveryKey(relA2));
+        expect(getOnlineRecoveryKey(relA1)).not.toBe(getOnlineRecoveryKey(relB1));
+
+        // Distinct local proxy ports and identifying query params never collide; ephemeral proxy tokens and param ordering normalize cleanly.
+        expect(getOnlineRecoveryKey('http://127.0.0.1:41001/proxy?id=101&quality=lossless&token=aaa'))
+            .toBe(getOnlineRecoveryKey('http://127.0.0.1:41001/proxy?quality=lossless&id=101&token=bbb'));
+        expect(getOnlineRecoveryKey('http://127.0.0.1:41001/proxy?id=101&token=aaa'))
+            .not.toBe(getOnlineRecoveryKey('http://127.0.0.1:41001/proxy?id=102&token=aaa'));
+        expect(getOnlineRecoveryKey('http://127.0.0.1:41001/proxy?id=101&token=aaa'))
+            .not.toBe(getOnlineRecoveryKey('http://127.0.0.1:41002/proxy?id=101&token=aaa'));
+    });
+
+    it('recovers distinct tracks sharing a local proxy endpoint without cross-skipping while keeping same-track retries bounded', async () => {
+        const sharedLastRecoveryRef = ref<string | null>(null);
+        const recoveryRef = ref(new Map<string, Promise<OnlineRecovery>>());
+
+        const makeController = (targetSong: SongResult, src: string) => {
+            const audioRef = ref<HTMLAudioElement | null>({ currentTime: 0, currentSrc: src } as HTMLAudioElement);
+            askForSong(targetSong);
+            return createOnlineRecoveryController({
+                audioQuality: 'high',
+                currentSong: targetSong,
+                audioSrc: src,
+                audioRef,
+                blobUrlRef: ref<string | null>(null),
+                shouldAutoPlayRef: ref(false),
+                pendingResumeTimeRef: ref<number | null>(null),
+                onlinePlaybackRecoveryRef: recoveryRef,
+                lastAudioRecoverySourceRef: sharedLastRecoveryRef,
+                currentOnlineAudioUrlFetchedAtRef: ref<number | null>(null),
+                persistLastPlaybackCache: vi.fn(async () => undefined),
+                onlineAudioUrlTtlMs: 60_000,
+                onlineAudioUrlRefreshBufferMs: 5_000,
+            });
+        };
+
+        const songAProxy1 = `https://localhost/__folia_source_media?url=${encodeURIComponent('https://cf-hls-media.sndcdn.com/media/1001/playlist.m3u8?Policy=one')}`;
+        const songAProxy2 = `https://localhost/__folia_source_media?url=${encodeURIComponent('https://cf-hls-media.sndcdn.com/media/1001/playlist.m3u8?Policy=two')}`;
+        const songBProxy1 = `https://localhost/__folia_source_media?url=${encodeURIComponent('https://cf-hls-media.sndcdn.com/media/2002/playlist.m3u8?Policy=one')}`;
+
+        // Song A recovers once, then a second failure on Song A's refreshed proxy URL is deduplicated.
+        const controllerA = makeController(song, songAProxy1);
+        loadAudioSourceMock.mockResolvedValueOnce({ kind: 'ok', audioSrc: songAProxy2 });
+        await expect(controllerA.recoverOnlinePlaybackSource({ failedSrc: songAProxy1, autoplay: true }))
+            .resolves.toEqual({ recovered: true });
+        await expect(controllerA.recoverOnlinePlaybackSource({ failedSrc: songAProxy2, autoplay: true }))
+            .resolves.toEqual({ recovered: false });
+        expect(loadAudioSourceMock).toHaveBeenCalledTimes(1);
+
+        // Song B fails on the same proxy origin+path (without clearing sharedLastRecoveryRef): must still recover!
+        const controllerB = makeController(otherSong, songBProxy1);
+        loadAudioSourceMock.mockResolvedValueOnce({ kind: 'ok', audioSrc: 'https://cdn.example/song-b-fresh.mp3' });
+        await expect(controllerB.recoverOnlinePlaybackSource({ failedSrc: songBProxy1, autoplay: true }))
+            .resolves.toEqual({ recovered: true });
+        expect(loadAudioSourceMock).toHaveBeenCalledTimes(2);
+    });
 });

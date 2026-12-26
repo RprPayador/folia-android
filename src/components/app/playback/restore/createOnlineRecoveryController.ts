@@ -53,17 +53,80 @@ type RecoveryControllerParams = {
     onlineAudioUrlRefreshBufferMs: number;
 };
 
-// Provider stream URLs carry a per-request token in the query (QQ mints a fresh `vkey`/`guid`
-// every call), so comparing whole URLs never matches and the error -> refresh -> error cycle
-// runs unbounded. The origin+path identifies the media file itself, which is what "we already
-// refreshed this and it still failed" actually means. Cleared again once playback succeeds.
-export const getOnlineRecoveryKey = (src: string | null | undefined): string | null => {
+const PROXY_TARGET_URL_PARAMS = new Set(['url', 'target', 'src']);
+const EPHEMERAL_PROXY_QUERY_PARAMS = new Set([
+    'once',
+    'token',
+    'sig',
+    'signature',
+    'ts',
+    'timestamp',
+    'expires',
+    'exp',
+    'vkey',
+    'guid',
+    'nonce',
+    '_t',
+]);
+const RELATIVE_URL_SENTINEL_BASE = 'http://folia-relative.invalid';
+const MAX_RECOVERY_KEY_UNWRAP_DEPTH = 3;
+
+const isLoopbackHostname = (hostname: string): boolean => {
+    const normalized = hostname.toLowerCase();
+    return normalized === 'localhost'
+        || normalized === '127.0.0.1'
+        || normalized === '::1'
+        || normalized === '[::1]';
+};
+
+const isProxyPathname = (pathname: string): boolean => (
+    pathname.startsWith('/__folia_')
+    || /(?:^|\/)proxy(?:\/|$)/i.test(pathname)
+);
+
+const hasProxyTargetUrlParam = (params: URLSearchParams): boolean => {
+    for (const [key, value] of params.entries()) {
+        if (!PROXY_TARGET_URL_PARAMS.has(key.toLowerCase())) continue;
+        if (/^(?:https?|folia-mod):\/\//i.test(value) || value.startsWith('/')) {
+            return true;
+        }
+    }
+    return false;
+};
+
+const canonicalizeProxySearchParams = (params: URLSearchParams, depth: number): string => {
+    const entries: [string, string][] = [];
+    for (const [key, value] of params.entries()) {
+        const lowerKey = key.toLowerCase();
+        if (EPHEMERAL_PROXY_QUERY_PARAMS.has(lowerKey)) {
+            continue;
+        }
+        if (PROXY_TARGET_URL_PARAMS.has(lowerKey) && depth < MAX_RECOVERY_KEY_UNWRAP_DEPTH) {
+            const normalizedTarget = normalizeOnlineRecoveryKey(value, depth + 1);
+            entries.push([key, normalizedTarget ?? value]);
+            continue;
+        }
+        entries.push([key, value]);
+    }
+    entries.sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])));
+    const canonical = new URLSearchParams();
+    for (const [key, value] of entries) {
+        canonical.append(key, value);
+    }
+    return canonical.toString();
+};
+
+const normalizeOnlineRecoveryKey = (src: string | null | undefined, depth: number): string | null => {
     if (!src) {
         return null;
     }
 
+    const isRelativePath = src.startsWith('/') && !src.startsWith('//');
+
     try {
-        const parsedUrl = new URL(src);
+        const parsedUrl = isRelativePath
+            ? new URL(src, RELATIVE_URL_SENTINEL_BASE)
+            : new URL(src);
         // A source mod's `_media` address that is made anew for every request carries its one-time key in `once`
         // (api.media.serve): the rest of the address names the file.
         if (parsedUrl.protocol === 'folia-mod:' && parsedUrl.searchParams.has('once')) {
@@ -74,11 +137,34 @@ export const getOnlineRecoveryKey = (src: string | null | undefined): string | n
         if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
             return src;
         }
+
+        const isProxyUrl = isRelativePath
+            || isLoopbackHostname(parsedUrl.hostname)
+            || isProxyPathname(parsedUrl.pathname)
+            || hasProxyTargetUrlParam(parsedUrl.searchParams);
+
+        if (isProxyUrl) {
+            const canonicalQuery = canonicalizeProxySearchParams(parsedUrl.searchParams, depth);
+            const base = isRelativePath ? parsedUrl.pathname : `${parsedUrl.origin}${parsedUrl.pathname}`;
+            return canonicalQuery ? `${base}?${canonicalQuery}` : base;
+        }
+
         return `${parsedUrl.origin}${parsedUrl.pathname}`;
     } catch {
         return src;
     }
 };
+
+// Provider stream URLs carry a per-request token in the query (QQ mints a fresh `vkey`/`guid`
+// every call), so comparing whole URLs never matches and the error -> refresh -> error cycle
+// runs unbounded. The origin+path identifies the media file itself, which is what "we already
+// refreshed this and it still failed" actually means. Proxy URLs (such as local/same-origin
+// `/__folia_source_media?url=...`) preserve canonicalized non-ephemeral query params and
+// recursively normalize their wrapped target URL so distinct tracks or ports never collide.
+// Cleared again once playback succeeds.
+export const getOnlineRecoveryKey = (src: string | null | undefined): string | null => (
+    normalizeOnlineRecoveryKey(src, 0)
+);
 
 // Creates online-stream refresh and recovery helpers without tying them to a React hook.
 export const createOnlineRecoveryController = ({
@@ -130,12 +216,13 @@ export const createOnlineRecoveryController = ({
             return { recovered: false };
         }
 
+        const songKey = getPlaybackSongKey(song);
         const normalizedFailedSrc = getOnlineRecoveryKey(failedSrc || audioElement.currentSrc || audioSrc || null);
-        if (!force && normalizedFailedSrc && lastAudioRecoverySourceRef.current === normalizedFailedSrc) {
+        const failedRecoveryGuardKey = normalizedFailedSrc ? `${songKey}::${normalizedFailedSrc}` : null;
+        if (!force && failedRecoveryGuardKey && lastAudioRecoverySourceRef.current === failedRecoveryGuardKey) {
             return { recovered: false };
         }
 
-        const songKey = getPlaybackSongKey(song);
         const start = startOfAskedSong();
         const recoveryKey = `${songKey}#${start}`;
         const pendingRecovery = onlinePlaybackRecoveryRef.current.get(recoveryKey);
@@ -144,8 +231,8 @@ export const createOnlineRecoveryController = ({
         }
 
         const recoveryTask = (async (): Promise<OnlineRecovery> => {
-            if (normalizedFailedSrc) {
-                lastAudioRecoverySourceRef.current = normalizedFailedSrc;
+            if (failedRecoveryGuardKey) {
+                lastAudioRecoverySourceRef.current = failedRecoveryGuardKey;
             }
 
             try {

@@ -55,6 +55,7 @@ export interface UseAndroidNativeBridgeOptions {
 }
 
 const POSITION_SYNC_INTERVAL_MS = 10000;
+export const ANDROID_CLOSING_FALLBACK_TIMEOUT_MS = 2000;
 const MAX_TRACKED_MEDIA_ACTION_SEQS = 64;
 const MAX_INLINE_COVER_DATA_URL_LENGTH = 192 * 1024;
 const MAX_INLINE_COVER_RAW_BYTES = 144 * 1024;
@@ -226,6 +227,122 @@ export const resolveAndroidShouldImmerse = ({
         || (currentView === 'home' && useClassicGrid);
 };
 
+export type AndroidDismissalState = 'none' | 'closing' | 'dismissed';
+
+export interface AndroidDismissalSyncResult {
+    allowSync: boolean;
+    state: AndroidDismissalState;
+}
+
+export interface AndroidDismissalTimeoutResult {
+    recoveredToActive: boolean;
+    state: AndroidDismissalState;
+}
+
+export interface AndroidDismissalController {
+    getState: () => AndroidDismissalState;
+    onClose: (effectiveIsPlaying: boolean, onTimeout: () => void) => AndroidDismissalState;
+    onClosingTimeout: (effectiveIsPlaying: boolean) => AndroidDismissalTimeoutResult;
+    onExplicitResume: () => boolean;
+    syncWithPlayback: (input: { hasSong: boolean; effectiveIsPlaying: boolean }) => AndroidDismissalSyncResult;
+    dispose: () => void;
+}
+
+/**
+ * Deterministic state machine for Android media notification dismissal (`none` / `closing` / `dismissed`).
+ * Guards against lost pause callbacks/events during `closing` via a bounded timeout fallback and
+ * generation-checked idempotent state resets.
+ */
+export const createAndroidDismissalController = (
+    closingTimeoutMs: number = ANDROID_CLOSING_FALLBACK_TIMEOUT_MS,
+): AndroidDismissalController => {
+    let state: AndroidDismissalState = 'none';
+    let closingGeneration = 0;
+    let closingTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearClosingTimer = () => {
+        if (closingTimer !== null) {
+            clearTimeout(closingTimer);
+            closingTimer = null;
+        }
+    };
+
+    const bumpGenerationAndClearTimer = () => {
+        closingGeneration += 1;
+        clearClosingTimer();
+    };
+
+    return {
+        getState: () => state,
+
+        onClose: (effectiveIsPlaying, onTimeout) => {
+            bumpGenerationAndClearTimer();
+            if (!effectiveIsPlaying) {
+                state = 'dismissed';
+                return state;
+            }
+            state = 'closing';
+            const token = closingGeneration;
+            closingTimer = setTimeout(() => {
+                if (token !== closingGeneration || state !== 'closing') return;
+                closingTimer = null;
+                onTimeout();
+            }, closingTimeoutMs);
+            return state;
+        },
+
+        onClosingTimeout: effectiveIsPlaying => {
+            if (state !== 'closing') {
+                return { recoveredToActive: false, state };
+            }
+            bumpGenerationAndClearTimer();
+            if (!effectiveIsPlaying) {
+                state = 'dismissed';
+                return { recoveredToActive: false, state };
+            }
+            state = 'none';
+            return { recoveredToActive: true, state };
+        },
+
+        onExplicitResume: () => {
+            if (state !== 'closing') return false;
+            bumpGenerationAndClearTimer();
+            state = 'none';
+            return true;
+        },
+
+        syncWithPlayback: ({ hasSong, effectiveIsPlaying }) => {
+            if (!hasSong) {
+                bumpGenerationAndClearTimer();
+                state = 'none';
+                return { allowSync: false, state };
+            }
+
+            if (state === 'closing') {
+                if (!effectiveIsPlaying) {
+                    bumpGenerationAndClearTimer();
+                    state = 'dismissed';
+                }
+                return { allowSync: false, state };
+            }
+
+            if (state === 'dismissed') {
+                if (!effectiveIsPlaying) {
+                    return { allowSync: false, state };
+                }
+                bumpGenerationAndClearTimer();
+                state = 'none';
+            }
+
+            return { allowSync: true, state };
+        },
+
+        dispose: () => {
+            bumpGenerationAndClearTimer();
+        },
+    };
+};
+
 export const useAndroidNativeBridge = ({
     currentSong,
     cachedCoverUrl,
@@ -274,7 +391,11 @@ export const useAndroidNativeBridge = ({
 
     const pushMediaStateRef = useRef<((overridePositionSec?: number) => void) | null>(null);
     const stopPositionSyncTimerRef = useRef<(() => void) | null>(null);
-    const dismissalStateRef = useRef<'none' | 'closing' | 'dismissed'>('none');
+    const dismissalControllerRef = useRef<AndroidDismissalController | null>(null);
+    if (!dismissalControllerRef.current) {
+        dismissalControllerRef.current = createAndroidDismissalController();
+    }
+    const [dismissalRecoveryTick, setDismissalRecoveryTick] = useState(0);
     const lastCloseGenerationRef = useRef<number>(0);
     const localCoverCacheRef = useRef<{ rawCover: string; dataUrl: string } | null>(null);
     const syncSystemBarAppearanceRef = useRef<(() => void) | null>(null);
@@ -381,6 +502,9 @@ export const useAndroidNativeBridge = ({
             };
             switch (event.action) {
                 case 'play':
+                    if (dismissalControllerRef.current?.onExplicitResume()) {
+                        setDismissalRecoveryTick(tick => tick + 1);
+                    }
                     runPlay();
                     break;
                 case 'pause':
@@ -390,6 +514,9 @@ export const useAndroidNativeBridge = ({
                     if (live.playerState === PlayerState.PLAYING) {
                         live.onPause();
                     } else {
+                        if (dismissalControllerRef.current?.onExplicitResume()) {
+                            setDismissalRecoveryTick(tick => tick + 1);
+                        }
                         runPlay();
                     }
                     break;
@@ -429,7 +556,15 @@ export const useAndroidNativeBridge = ({
                             Math.trunc(event.closeGeneration),
                         );
                     }
-                    dismissalStateRef.current = live.effectiveIsPlaying ? 'closing' : 'dismissed';
+                    dismissalControllerRef.current?.onClose(live.effectiveIsPlaying, () => {
+                        if (disposed) return;
+                        const result = dismissalControllerRef.current?.onClosingTimeout(
+                            callbacksRef.current.effectiveIsPlaying,
+                        );
+                        if (result?.recoveredToActive) {
+                            setDismissalRecoveryTick(tick => tick + 1);
+                        }
+                    });
                     stopPositionSyncTimerRef.current?.();
                     pushMediaStateRef.current = null;
                     live.onPause();
@@ -500,6 +635,7 @@ export const useAndroidNativeBridge = ({
 
         return () => {
             disposed = true;
+            dismissalControllerRef.current?.dispose();
             window.removeEventListener(ANDROID_INSETS_CHANGED_EVENT, onBrowserInsetsChanged);
             window.removeEventListener(ANDROID_MEDIA_ACTION_EVENT, onBrowserMediaAction);
             window.removeEventListener(ANDROID_BACKGROUND_EVENT, onBrowserBackgroundChanged);
@@ -695,8 +831,9 @@ export const useAndroidNativeBridge = ({
         const plugin = getAndroidNativePlugin();
         if (!plugin) return undefined;
 
+        const dismissalController = dismissalControllerRef.current!;
         if (!currentSong) {
-            dismissalStateRef.current = 'none';
+            dismissalController.syncWithPlayback({ hasSong: false, effectiveIsPlaying: false });
             pushMediaStateRef.current = null;
             stopPositionSyncTimerRef.current = null;
             localCoverCacheRef.current = null;
@@ -704,22 +841,11 @@ export const useAndroidNativeBridge = ({
             return undefined;
         }
 
-        if (dismissalStateRef.current === 'closing') {
-            if (!effectiveIsPlaying) {
-                dismissalStateRef.current = 'dismissed';
-            }
+        const dismissalSync = dismissalController.syncWithPlayback({ hasSong: true, effectiveIsPlaying });
+        if (!dismissalSync.allowSync) {
             pushMediaStateRef.current = null;
             stopPositionSyncTimerRef.current = null;
             return undefined;
-        }
-
-        if (dismissalStateRef.current === 'dismissed') {
-            if (!effectiveIsPlaying) {
-                pushMediaStateRef.current = null;
-                stopPositionSyncTimerRef.current = null;
-                return undefined;
-            }
-            dismissalStateRef.current = 'none';
         }
 
         const rawCover = cachedCoverUrl || getSongCoverUrl(currentSong) || '';
@@ -739,7 +865,7 @@ export const useAndroidNativeBridge = ({
         }
 
         const pushState = (overridePositionSec?: number) => {
-            if (dismissalStateRef.current !== 'none') return;
+            if (dismissalController.getState() !== 'none') return;
             const signalPos = currentTime.get();
             const audioPos = audioRef?.current?.currentTime;
             const audioDur = audioRef?.current?.duration;
@@ -784,7 +910,7 @@ export const useAndroidNativeBridge = ({
             void resolveAndroidLocalCoverDataUrl(rawCover).then(dataUrl => {
                 if (cancelled) return;
                 localCoverCacheRef.current = { rawCover, dataUrl };
-                if (dataUrl && dismissalStateRef.current === 'none') {
+                if (dataUrl && dismissalController.getState() === 'none') {
                     resolvedCoverUrl = dataUrl;
                     pushState();
                 }
@@ -793,14 +919,14 @@ export const useAndroidNativeBridge = ({
 
         const audioEl = audioRef?.current;
         const handleAudioSeeked = () => {
-            if (!audioEl || dismissalStateRef.current !== 'none') return;
+            if (!audioEl || dismissalController.getState() !== 'none') return;
             const nextPos = audioEl.currentTime;
             if (Number.isFinite(nextPos)) {
                 pushState(Math.max(0, nextPos));
             }
         };
         const handleAudioDurationReady = () => {
-            if (!audioEl || dismissalStateRef.current !== 'none') return;
+            if (!audioEl || dismissalController.getState() !== 'none') return;
             if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
                 pushState();
             }
@@ -838,5 +964,5 @@ export const useAndroidNativeBridge = ({
                 stopPositionSyncTimerRef.current = null;
             }
         };
-    }, [audioRef, cachedCoverUrl, currentSong, currentTime, duration, effectiveIsPlaying, unknownArtistLabel]);
+    }, [audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, unknownArtistLabel]);
 };
