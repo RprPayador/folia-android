@@ -133,8 +133,9 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         expect(bubble.className).not.toContain('shadow-[');
         expect(bubble.textContent).toBe('0:30');
 
-        // Simulate dragging via range input change event.
+        // Simulate dragging via pointerdown + range input change event.
         act(() => {
+            input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
             const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
             nativeSetter?.call(input, '95');
             input.dispatchEvent(new Event('input', { bubbles: true }));

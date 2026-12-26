@@ -291,6 +291,148 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(thumb?.className).not.toContain('bg-white');
     });
 
+    it('clears AndroidScrubber bubble & focus across late change, pointercancel, lostpointercapture, touch release, global pointerup, and non-keyboard blur', async () => {
+        const onSeek = vi.fn();
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidScrubber, {
+                    currentTime: motionValue(30),
+                    safeDuration: 200,
+                    onSeek,
+                    seekLabel: 'Seek',
+                }),
+            );
+        });
+
+        const scrubber = container.querySelector('.android-scrubber') as HTMLDivElement;
+        const input = container.querySelector('.android-scrubber-input') as HTMLInputElement;
+        const bubble = container.querySelector('[data-testid="android-scrubber-bubble"]') as HTMLSpanElement;
+        const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+
+        const setRangeValue = (val: number) => {
+            nativeSetter?.call(input, String(val));
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+
+        // 1) Normal pointer drag + pointerup + duplicate lostpointercapture/touchend + late change after release.
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            setRangeValue(80);
+        });
+        expect(scrubber.dataset.scrubbing).toBe('true');
+        expect(bubble.dataset.visible).toBe('true');
+
+        await act(async () => {
+            input.dispatchEvent(new Event('pointerup', { bubbles: true }));
+            input.dispatchEvent(new Event('lostpointercapture', { bubbles: true }));
+            input.dispatchEvent(new Event('touchend', { bubbles: true }));
+        });
+        expect(onSeek).toHaveBeenCalledTimes(1);
+        expect(onSeek).toHaveBeenLastCalledWith(80);
+        expect(scrubber.dataset.scrubbing).toBe('false');
+        expect(bubble.dataset.visible).toBe('false');
+        expect(document.activeElement).not.toBe(input);
+
+        // Late change after release commits directly and never leaves bubble stuck open.
+        await act(async () => {
+            setRangeValue(85);
+        });
+        expect(onSeek).toHaveBeenCalledTimes(2);
+        expect(onSeek).toHaveBeenLastCalledWith(85);
+        expect(scrubber.dataset.scrubbing).toBe('false');
+        expect(bubble.dataset.visible).toBe('false');
+
+        // 2) pointercancel fallback
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            setRangeValue(100);
+        });
+        expect(scrubber.dataset.scrubbing).toBe('true');
+        await act(async () => {
+            input.dispatchEvent(new Event('pointercancel', { bubbles: true }));
+        });
+        expect(onSeek).toHaveBeenCalledTimes(3);
+        expect(onSeek).toHaveBeenLastCalledWith(100);
+        expect(scrubber.dataset.scrubbing).toBe('false');
+        expect(bubble.dataset.visible).toBe('false');
+        expect(document.activeElement).not.toBe(input);
+
+        // 3) lostpointercapture fallback
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            setRangeValue(110);
+        });
+        await act(async () => {
+            input.dispatchEvent(new Event('lostpointercapture', { bubbles: true }));
+        });
+        expect(onSeek).toHaveBeenCalledTimes(4);
+        expect(onSeek).toHaveBeenLastCalledWith(110);
+        expect(scrubber.dataset.scrubbing).toBe('false');
+        expect(document.activeElement).not.toBe(input);
+
+        // 4) touchend & touchcancel fallback
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            setRangeValue(120);
+        });
+        await act(async () => {
+            input.dispatchEvent(new Event('touchend', { bubbles: true }));
+        });
+        expect(onSeek).toHaveBeenCalledTimes(5);
+        expect(onSeek).toHaveBeenLastCalledWith(120);
+        expect(scrubber.dataset.scrubbing).toBe('false');
+        expect(document.activeElement).not.toBe(input);
+
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            setRangeValue(125);
+        });
+        await act(async () => {
+            input.dispatchEvent(new Event('touchcancel', { bubbles: true }));
+        });
+        expect(onSeek).toHaveBeenCalledTimes(6);
+        expect(onSeek).toHaveBeenLastCalledWith(125);
+        expect(scrubber.dataset.scrubbing).toBe('false');
+        expect(document.activeElement).not.toBe(input);
+
+        // 5) Global window pointerup fallback when finger slides off input
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            setRangeValue(140);
+        });
+        expect(scrubber.dataset.scrubbing).toBe('true');
+        await act(async () => {
+            window.dispatchEvent(new Event('pointerup', { bubbles: true }));
+        });
+        expect(onSeek).toHaveBeenCalledTimes(7);
+        expect(onSeek).toHaveBeenLastCalledWith(140);
+        expect(scrubber.dataset.scrubbing).toBe('false');
+        expect(bubble.dataset.visible).toBe('false');
+        expect(document.activeElement).not.toBe(input);
+
+        // 6) Non-keyboard blur during active scrub cleans up scrubbing state
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            setRangeValue(155);
+        });
+        expect(scrubber.dataset.scrubbing).toBe('true');
+        await act(async () => {
+            input.blur();
+        });
+        expect(onSeek).toHaveBeenCalledTimes(8);
+        expect(onSeek).toHaveBeenLastCalledWith(155);
+        expect(scrubber.dataset.scrubbing).toBe('false');
+        expect(bubble.dataset.visible).toBe('false');
+    });
+
     it('subscribes AndroidTouchLibraryReturnButton to theme daylight state without hardcoded bg-zinc-900/95', async () => {
         useThemeSettingsStore.setState({ isDaylight: true });
 
@@ -458,7 +600,7 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
             expect(backBtn.hasAttribute('inert')).toBe(false);
             expect(footer.hasAttribute('inert')).toBe(false);
 
-            // Split-landscape mode: primary controls stay non-inert & visible when idle; only secondary chrome dims softly
+            // Split-landscape mode: whole left panel enters inert + aria-hidden after 3.5s idle and wakes on activity
             setViewport(1280, 800);
             useAndroidUiStore.setState({ stageStyle: 'split' });
             await act(async () => {
@@ -468,13 +610,31 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
             await act(async () => {
                 vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
             });
-            const splitInertRegions = splitAside.querySelectorAll(':scope > div[inert], :scope > div > div[inert]');
-            expect(splitInertRegions.length).toBe(0);
             expect(splitAside.getAttribute('data-split-idle')).toBe('true');
-            expect(splitAside.querySelector('[data-testid="android-split-top-bar"]')?.getAttribute('data-idle-dimmed')).toBe('true');
-            expect(splitAside.querySelector('[data-testid="android-split-action-bar"]')?.getAttribute('data-idle-dimmed')).toBe('true');
-            expect(splitAside.querySelector('[data-testid="android-split-like-row"]')?.hasAttribute('inert')).toBe(false);
-            expect(splitAside.querySelector('[data-testid="android-split-transport"]')?.hasAttribute('inert')).toBe(false);
+            expect(splitAside.hasAttribute('inert')).toBe(true);
+            expect(splitAside.getAttribute('aria-hidden')).toBe('true');
+            expect(splitAside.className).toContain('is-idle-hidden');
+
+            // Waking event restores split left panel immediately
+            await act(async () => {
+                window.dispatchEvent(new Event('pointermove', { bubbles: true }));
+            });
+            expect(splitAside.getAttribute('data-split-idle')).toBe('false');
+            expect(splitAside.hasAttribute('inert')).toBe(false);
+            expect(splitAside.getAttribute('aria-hidden')).toBeNull();
+            expect(splitAside.className).not.toContain('is-idle-hidden');
+
+            // Touch/pointer interaction on split play button leaves focus without blocking 3.5s idle auto-hide
+            const splitPlayBtn = splitAside.querySelector('[data-testid="android-player-toggle-play"]') as HTMLButtonElement;
+            await act(async () => {
+                window.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+                splitPlayBtn.focus();
+                window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+                vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
+            });
+            expect(splitAside.getAttribute('data-split-idle')).toBe('true');
+            expect(splitAside.hasAttribute('inert')).toBe(true);
+            expect(splitAside.getAttribute('aria-hidden')).toBe('true');
         } finally {
             vi.useRealTimers();
         }

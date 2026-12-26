@@ -23,7 +23,7 @@ import { useMotionSettingsStore } from '../../../src/stores/useMotionSettingsSto
 import { useThemeSettingsStore } from '../../../src/stores/useThemeSettingsStore';
 import { PlayerState, type AudioBands, type Line, type SongResult, type Theme } from '../../../src/types';
 
-// Unit tests for decoupled split-stage idle light-dimming, fullscreen HUD 220ms exit transition,
+// Unit tests for whole-panel split-stage 3.5s idle auto-hide, fullscreen HUD 220ms exit transition,
 // focus-within pause guarantees, daylight contrast tokens, and classic dual lyric tree crossfade choreography.
 
 vi.mock('react-i18next', async importOriginal => {
@@ -91,7 +91,7 @@ const makeAudioBands = (): AudioBands => ({
     treble: motionValue(0),
 });
 
-describe('Split-stage idle light-dimming & fullscreen HUD exit transition', () => {
+describe('Split-stage whole-panel idle auto-hide & fullscreen HUD exit transition', () => {
     let container: HTMLDivElement;
     let root: Root;
 
@@ -157,7 +157,7 @@ describe('Split-stage idle light-dimming & fullscreen HUD exit transition', () =
         ...overrides,
     });
 
-    it('keeps split-stage primary controls permanently visible and single-tap interactive after 3.5s idle while dimming only secondary chrome', async () => {
+    it('auto-hides the whole split-stage left panel after 3.5s idle while playing, wakes on activity, and stays visible when paused or sheet is open', async () => {
         vi.useFakeTimers();
         setViewportSize(1480, 924);
         const onTogglePlay = vi.fn();
@@ -174,49 +174,43 @@ describe('Split-stage idle light-dimming & fullscreen HUD exit transition', () =
 
         const splitAside = container.querySelector('[data-testid="android-split-stage-left"]') as HTMLElement;
         const topBar = splitAside.querySelector('[data-testid="android-split-top-bar"]') as HTMLElement;
-        const likeRow = splitAside.querySelector('[data-testid="android-split-like-row"]') as HTMLElement;
         const transport = splitAside.querySelector('[data-testid="android-split-transport"]') as HTMLElement;
         const actionBar = splitAside.querySelector('[data-testid="android-split-action-bar"]') as HTMLElement;
 
-        // Initial active state: nothing dimmed, fullscreen HUD is NOT mounted on initial split mount.
+        // Initial active state: panel visible, non-inert, fullscreen HUD NOT mounted on initial split mount.
         expect(container.querySelector('[data-testid="android-player-header"]')).toBeNull();
         expect(container.querySelector('[data-testid="android-player-footer"]')).toBeNull();
         expect(splitAside.getAttribute('data-split-idle')).toBe('false');
-        expect(topBar.getAttribute('data-idle-dimmed')).toBe('false');
-        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('false');
+        expect(splitAside.hasAttribute('inert')).toBe(false);
+        expect(splitAside.getAttribute('aria-hidden')).toBeNull();
+        expect(splitAside.className).not.toContain('is-idle-hidden');
+        expect(topBar.className).not.toContain('android-split-secondary-chrome');
+        expect(topBar.getAttribute('data-idle-dimmed')).toBeNull();
+        expect(actionBar.className).not.toContain('android-split-secondary-chrome');
+        expect(actionBar.getAttribute('data-idle-dimmed')).toBeNull();
 
-        // Advance past 3.5s idle threshold while playing.
+        // Advance past 3.5s idle threshold while playing -> whole left panel fades out and locks interaction.
         await act(async () => {
             vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
         });
 
-        // Secondary chrome dims softly without inert or pointer-events-none.
         expect(splitAside.getAttribute('data-split-idle')).toBe('true');
-        expect(topBar.getAttribute('data-idle-dimmed')).toBe('true');
-        expect(topBar.className).toContain('android-split-secondary-chrome');
-        expect(topBar.className).toContain('is-idle-dimmed');
-        expect(topBar.hasAttribute('inert')).toBe(false);
-        expect(topBar.className).not.toContain('opacity-0');
-        expect(topBar.className).not.toContain('pointer-events-none');
+        expect(splitAside.hasAttribute('inert')).toBe(true);
+        expect(splitAside.getAttribute('aria-hidden')).toBe('true');
+        expect(splitAside.className).toContain('is-idle-hidden');
+        expect(topBar.className).not.toContain('is-idle-dimmed');
+        expect(actionBar.className).not.toContain('is-idle-dimmed');
 
-        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('true');
-        expect(actionBar.className).toContain('android-split-secondary-chrome');
-        expect(actionBar.className).toContain('is-idle-dimmed');
-        expect(actionBar.hasAttribute('inert')).toBe(false);
-        expect(actionBar.className).not.toContain('opacity-0');
+        // Pointer activity wakes the whole left panel back to interactive full opacity.
+        await act(async () => {
+            window.dispatchEvent(new Event('pointermove', { bubbles: true }));
+        });
+        expect(splitAside.getAttribute('data-split-idle')).toBe('false');
+        expect(splitAside.hasAttribute('inert')).toBe(false);
+        expect(splitAside.getAttribute('aria-hidden')).toBeNull();
+        expect(splitAside.className).not.toContain('is-idle-hidden');
 
-        // Primary controls (like row, scrubber, transport) remain full opacity & non-inert.
-        expect(likeRow.hasAttribute('inert')).toBe(false);
-        expect(likeRow.getAttribute('aria-hidden')).toBeNull();
-        expect(likeRow.className).not.toContain('opacity-0');
-        expect(likeRow.className).not.toContain('is-idle-dimmed');
-
-        expect(transport.hasAttribute('inert')).toBe(false);
-        expect(transport.getAttribute('aria-hidden')).toBeNull();
-        expect(transport.className).not.toContain('opacity-0');
-        expect(transport.className).not.toContain('is-idle-dimmed');
-
-        // Single-click play/pause and next track work immediately in idle state without waking first.
+        // Controls work once awake.
         const playBtn = transport.querySelector('[data-testid="android-player-toggle-play"]') as HTMLButtonElement;
         const nextBtn = transport.querySelector('button[aria-label="android.actions.next"]') as HTMLButtonElement;
         const scrubberInput = transport.querySelector('.android-scrubber-input') as HTMLInputElement;
@@ -224,6 +218,7 @@ describe('Split-stage idle light-dimming & fullscreen HUD exit transition', () =
         await act(async () => {
             playBtn.click();
             nextBtn.click();
+            scrubberInput.dispatchEvent(new Event('pointerdown', { bubbles: true }));
             const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
             setter?.call(scrubberInput, '90');
             scrubberInput.dispatchEvent(new Event('change', { bubbles: true }));
@@ -233,16 +228,35 @@ describe('Split-stage idle light-dimming & fullscreen HUD exit transition', () =
         expect(onNextTrack).toHaveBeenCalledTimes(1);
         expect(onSeek).toHaveBeenCalledWith(90);
 
-        // Pointer activity wakes secondary chrome back to full opacity.
+        // Staying paused keeps the split panel visible past 3.5s.
         await act(async () => {
-            window.dispatchEvent(new Event('pointermove', { bubbles: true }));
+            root.render(React.createElement(AndroidPlayerOverlay, createProps({
+                playerState: PlayerState.PAUSED,
+                onTogglePlay,
+                onNextTrack,
+                onSeek,
+            })));
+            vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 1000);
         });
         expect(splitAside.getAttribute('data-split-idle')).toBe('false');
-        expect(topBar.getAttribute('data-idle-dimmed')).toBe('false');
-        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('false');
+        expect(splitAside.hasAttribute('inert')).toBe(false);
+
+        // Opening any bottom sheet while playing also prevents idle auto-hide.
+        await act(async () => {
+            useAndroidUiStore.setState({ isQueueSheetOpen: true });
+            root.render(React.createElement(AndroidPlayerOverlay, createProps({
+                playerState: PlayerState.PLAYING,
+                onTogglePlay,
+                onNextTrack,
+                onSeek,
+            })));
+            vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 1000);
+        });
+        expect(splitAside.getAttribute('data-split-idle')).toBe('false');
+        expect(splitAside.hasAttribute('inert')).toBe(false);
     });
 
-    it('keeps split-stage secondary chrome at full opacity while keyboard focus stays inside top bar, transport, or action bar', async () => {
+    it('keeps split-stage left panel visible while keyboard focus stays inside top bar, transport, or action bar', async () => {
         vi.useFakeTimers();
         setViewportSize(1480, 924);
 
@@ -251,35 +265,38 @@ describe('Split-stage idle light-dimming & fullscreen HUD exit transition', () =
         });
 
         const splitAside = container.querySelector('[data-testid="android-split-stage-left"]') as HTMLElement;
-        const topBar = splitAside.querySelector('[data-testid="android-split-top-bar"]') as HTMLElement;
         const actionBar = splitAside.querySelector('[data-testid="android-split-action-bar"]') as HTMLElement;
         const styleBtn = actionBar.querySelector('[data-testid="android-lyric-style-btn"]') as HTMLButtonElement;
 
-        // Focus inside bottom action bar -> pauseOnFocusWithin holds full opacity past 3.5s.
+        // Keyboard focus inside bottom action bar -> pauseOnFocusWithin keeps whole left panel visible past 3.5s.
         await act(async () => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
             styleBtn.focus();
             window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
             vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 1500);
         });
-        expect(topBar.getAttribute('data-idle-dimmed')).toBe('false');
-        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('false');
-        expect(styleBtn.hasAttribute('inert')).toBe(false);
+        expect(splitAside.getAttribute('data-split-idle')).toBe('false');
+        expect(splitAside.hasAttribute('inert')).toBe(false);
+        expect(splitAside.getAttribute('aria-hidden')).toBeNull();
 
-        // Blur -> after 3.5s secondary chrome dims softly; focusin restores immediately.
+        // Blur -> after 3.5s whole left panel auto-hides; focusin restores immediately.
         await act(async () => {
             styleBtn.blur();
             window.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
             vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
         });
-        expect(topBar.getAttribute('data-idle-dimmed')).toBe('true');
-        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('true');
+        expect(splitAside.getAttribute('data-split-idle')).toBe('true');
+        expect(splitAside.hasAttribute('inert')).toBe(true);
+        expect(splitAside.getAttribute('aria-hidden')).toBe('true');
 
         await act(async () => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
             styleBtn.focus();
             window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
         });
-        expect(topBar.getAttribute('data-idle-dimmed')).toBe('false');
-        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('false');
+        expect(splitAside.getAttribute('data-split-idle')).toBe('false');
+        expect(splitAside.hasAttribute('inert')).toBe(false);
+        expect(splitAside.getAttribute('aria-hidden')).toBeNull();
     });
 
     it('fades out fullscreen HUD over 220ms with immediate inert & pointer-events-none when switching back to split-landscape, and handles rapid re-toggle & reduced motion', async () => {
@@ -403,15 +420,17 @@ describe('Split-stage idle light-dimming & fullscreen HUD exit transition', () =
         }
     });
 
-    it('declares dark & daylight split secondary idle opacity tokens, android-hud-out keyframes, and reduced-motion overrides in android.css', () => {
+    it('declares whole-panel split idle fade rules, android-hud-out keyframes, and reduced-motion overrides without secondary chrome dimming in android.css', () => {
         const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
-        expect(css).toContain('--android-split-secondary-idle-opacity: 0.36;');
-        expect(css).toContain('--android-split-secondary-idle-opacity: 0.44;');
-        expect(css).toContain('.android-split-secondary-chrome.is-idle-dimmed:not(:focus-within)');
+        expect(css).not.toContain('--android-split-secondary-idle-opacity');
+        expect(css).not.toContain('.android-split-secondary-chrome');
+        expect(css).toContain('.android-split-panel.is-on.is-idle-hidden');
+        expect(css).toContain('.android-split-panel.is-idle-hidden,');
         expect(css).toContain('@keyframes android-hud-out');
         expect(css).toContain('.android-hud-out');
         expect(css).toContain('pointer-events: none !important;');
-        expect(css).toMatch(/html\[data-reduce-motion~='uiMicroMotion'\][\s\S]*?\.android-split-secondary-chrome/);
+        expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.android-split-panel\.is-on\.is-idle-hidden/);
+        expect(css).toMatch(/html\[data-reduce-motion~='uiMicroMotion'\][\s\S]*?\.android-split-panel\.is-on\.is-idle-hidden/);
         expect(css).toMatch(/html\[data-reduce-motion~='uiMicroMotion'\][\s\S]*?\.android-hud-out/);
     });
 });
