@@ -111,6 +111,123 @@ internal data class MediaKeyPress(
     val repeatCount: Int = 0,
 )
 
+internal interface WakeLockHandle {
+    val isHeld: Boolean
+    fun acquire(timeoutMs: Long)
+    fun release()
+}
+
+internal interface WakeLockScheduler {
+    fun schedule(delayMs: Long, task: Runnable)
+    fun cancel(task: Runnable)
+}
+
+/**
+ * Manages bounded-lease `PARTIAL_WAKE_LOCK` acquisition, periodic renewal during continuous
+ * playback, and idempotent release on pause/stop/destroy so long screen-off sessions never
+ * expire into CPU sleep and never leak battery when playback stops.
+ */
+internal class PlaybackWakeLockController(
+    private val handle: WakeLockHandle,
+    private val scheduler: WakeLockScheduler,
+    private val nowElapsedMs: () -> Long,
+    private val shouldKeepRenewing: () -> Boolean,
+    private val leaseMs: Long = MediaPlaybackService.WAKE_LOCK_LEASE_MS,
+    private val renewIntervalMs: Long = MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS,
+) {
+    init {
+        require(leaseMs > 0L) { "leaseMs must be positive" }
+        require(renewIntervalMs in 1L until leaseMs) { "renewIntervalMs must be in 1 until leaseMs" }
+    }
+
+    private var renewing: Boolean = false
+    private var renewScheduled: Boolean = false
+    private var lastAcquiredAtElapsedMs: Long = Long.MIN_VALUE
+
+    internal val renewRunnable: Runnable = Runnable { onRenewTick() }
+
+    val isRenewalScheduled: Boolean
+        get() = renewScheduled
+
+    fun acquireForPlayback() {
+        renewing = true
+        val now = nowElapsedMs()
+        val needsAcquire = !handle.isHeld ||
+            lastAcquiredAtElapsedMs == Long.MIN_VALUE ||
+            (now - lastAcquiredAtElapsedMs) >= renewIntervalMs
+        if (needsAcquire) {
+            acquireLease(now)
+            rescheduleRenew()
+        } else if (!renewScheduled) {
+            val remainingMs = (renewIntervalMs - (now - lastAcquiredAtElapsedMs)).coerceAtLeast(1L)
+            scheduleRenewAfter(remainingMs)
+        }
+    }
+
+    fun acquireForTransition() {
+        val now = nowElapsedMs()
+        val needsAcquire = !handle.isHeld ||
+            lastAcquiredAtElapsedMs == Long.MIN_VALUE ||
+            (now - lastAcquiredAtElapsedMs) >= renewIntervalMs
+        if (needsAcquire) {
+            acquireLease(now)
+        }
+    }
+
+    fun onPlaybackPaused() {
+        renewing = false
+        cancelRenew()
+    }
+
+    fun onRenewTick() {
+        renewScheduled = false
+        if (!renewing || !shouldKeepRenewing()) {
+            renewing = false
+            cancelRenew()
+            return
+        }
+        acquireLease(nowElapsedMs())
+        rescheduleRenew()
+    }
+
+    fun release() {
+        renewing = false
+        cancelRenew()
+        lastAcquiredAtElapsedMs = Long.MIN_VALUE
+        try {
+            if (handle.isHeld) {
+                handle.release()
+            }
+        } catch (_: Exception) {
+            // Ignore lock release failures on restricted OEM builds
+        }
+    }
+
+    private fun acquireLease(now: Long) {
+        try {
+            handle.acquire(leaseMs)
+            lastAcquiredAtElapsedMs = now
+        } catch (_: Exception) {
+            // Ignore lock acquisition failures on restricted OEM builds
+        }
+    }
+
+    private fun rescheduleRenew() {
+        scheduleRenewAfter(renewIntervalMs)
+    }
+
+    private fun scheduleRenewAfter(delayMs: Long) {
+        scheduler.cancel(renewRunnable)
+        renewScheduled = true
+        scheduler.schedule(delayMs, renewRunnable)
+    }
+
+    private fun cancelRenew() {
+        renewScheduled = false
+        scheduler.cancel(renewRunnable)
+    }
+}
+
 /**
  * Android 14+-compliant Foreground Media Service providing persistent MediaSession controls,
  * lockscreen artwork/scrubber, noisy-audio pause handling, and WakeLock/WifiLock with
@@ -155,6 +272,18 @@ open class MediaPlaybackService : Service() {
          * background auto-advance, URL refresh, and buffering never lose CPU/Wi-Fi mid-switch.
          */
         const val LOCK_RELEASE_GRACE_MS = 15_000L
+
+        /**
+         * Bounded single lease duration for `PARTIAL_WAKE_LOCK`; renewed periodically before
+         * expiry while playback continues so long screen-off sessions never stall in Doze.
+         */
+        const val WAKE_LOCK_LEASE_MS = 10 * 60 * 1000L
+
+        /**
+         * Renewal interval for `PARTIAL_WAKE_LOCK` during active playback (leaves a 2-minute
+         * safety margin before `WAKE_LOCK_LEASE_MS` elapses).
+         */
+        const val WAKE_LOCK_RENEW_INTERVAL_MS = 8 * 60 * 1000L
 
         /**
          * Keep the foreground notification marked ongoing briefly across next/previous track
@@ -502,6 +631,33 @@ open class MediaPlaybackService : Service() {
     private var lastMetadataSignature: String? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val wakeLockController by lazy {
+        PlaybackWakeLockController(
+            handle = object : WakeLockHandle {
+                override val isHeld: Boolean
+                    get() = wakeLock?.isHeld == true
+
+                override fun acquire(timeoutMs: Long) {
+                    wakeLock?.acquire(timeoutMs)
+                }
+
+                override fun release() {
+                    wakeLock?.release()
+                }
+            },
+            scheduler = object : WakeLockScheduler {
+                override fun schedule(delayMs: Long, task: Runnable) {
+                    mainHandler.postDelayed(task, delayMs)
+                }
+
+                override fun cancel(task: Runnable) {
+                    mainHandler.removeCallbacks(task)
+                }
+            },
+            nowElapsedMs = { currentElapsedRealtimeMs() },
+            shouldKeepRenewing = { isAliveForUpdates() && isPlaying },
+        )
+    }
     private val activeArtworkCall = AtomicReference<Call?>(null)
     private val activeInlineArtworkTask = AtomicReference<Future<*>?>(null)
     private val inlineArtworkExecutorLazy = lazy<ExecutorService> {
@@ -1089,7 +1245,11 @@ open class MediaPlaybackService : Service() {
     internal open fun acquireLocks() {
         mainHandler.removeCallbacks(deferredLockReleaseRunnable)
         try {
-            if (wakeLock?.isHeld == false) wakeLock?.acquire(4 * 60 * 60 * 1000L)
+            if (isPlaying) {
+                wakeLockController.acquireForPlayback()
+            } else {
+                wakeLockController.acquireForTransition()
+            }
             if (wifiLock?.isHeld == false) wifiLock?.acquire()
         } catch (_: Exception) {
             // Ignore lock failures on restricted OEM builds
@@ -1099,6 +1259,7 @@ open class MediaPlaybackService : Service() {
     private fun holdLocksForTransition() {
         acquireLocks()
         if (!isPlaying) {
+            wakeLockController.onPlaybackPaused()
             mainHandler.postDelayed(deferredLockReleaseRunnable, LOCK_RELEASE_GRACE_MS)
         }
     }
@@ -1109,6 +1270,7 @@ open class MediaPlaybackService : Service() {
             acquireLocks()
         } else {
             unregisterNoisyReceiver()
+            wakeLockController.onPlaybackPaused()
             mainHandler.removeCallbacks(deferredLockReleaseRunnable)
             mainHandler.postDelayed(deferredLockReleaseRunnable, LOCK_RELEASE_GRACE_MS)
         }
@@ -1133,8 +1295,8 @@ open class MediaPlaybackService : Service() {
 
     internal open fun releaseLocks() {
         mainHandler.removeCallbacks(deferredLockReleaseRunnable)
+        wakeLockController.release()
         try {
-            if (wakeLock?.isHeld == true) wakeLock?.release()
             if (wifiLock?.isHeld == true) wifiLock?.release()
         } catch (_: Exception) {
             // Ignore
