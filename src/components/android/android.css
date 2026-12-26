@@ -139,11 +139,13 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [da
         rgba(8, 10, 18, 0.08) 82%,
         rgba(8, 10, 18, 0) 100%
     );
-    --android-glass-bg: rgba(255, 255, 255, 0.09);
-    --android-glass-bg-active: rgba(255, 255, 255, 0.18);
-    --android-glass-border: rgba(255, 255, 255, 0.14);
-    --android-dock-bg: rgba(14, 16, 26, 0.32);
-    --android-dock-border: rgba(255, 255, 255, 0.12);
+    --android-glass-bg: linear-gradient(180deg, rgba(28, 32, 46, 0.72) 0%, rgba(16, 19, 30, 0.64) 100%);
+    --android-glass-bg-active: linear-gradient(180deg, rgba(44, 49, 68, 0.84) 0%, rgba(24, 28, 42, 0.76) 100%);
+    --android-glass-border: rgba(255, 255, 255, 0.18);
+    --android-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 6px 18px -8px rgba(4, 6, 14, 0.55);
+    --android-dock-bg: linear-gradient(180deg, rgba(22, 25, 38, 0.76) 0%, rgba(12, 14, 24, 0.68) 100%);
+    --android-dock-border: rgba(255, 255, 255, 0.15);
+    --android-dock-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 10px 24px -10px rgba(4, 6, 14, 0.58);
     --android-player-cover-border: rgba(255, 255, 255, 0.15);
     --android-player-cover-bg: #18181b;
     --android-player-cover-shadow: 0 28px 60px -16px rgba(6, 8, 18, 0.68), 0 12px 24px -8px rgba(6, 8, 18, 0.42);
@@ -163,11 +165,13 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [da
         rgba(248, 246, 242, 0.12) 82%,
         rgba(248, 246, 242, 0) 100%
     );
-    --android-glass-bg: rgba(255, 255, 255, 0.52);
-    --android-glass-bg-active: rgba(24, 24, 27, 0.12);
-    --android-glass-border: rgba(24, 24, 27, 0.12);
-    --android-dock-bg: rgba(255, 255, 255, 0.48);
-    --android-dock-border: rgba(24, 24, 27, 0.10);
+    --android-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 241, 236, 0.76) 100%);
+    --android-glass-bg-active: linear-gradient(180deg, rgba(235, 231, 224, 0.90) 0%, rgba(224, 220, 212, 0.84) 100%);
+    --android-glass-border: rgba(24, 24, 27, 0.14);
+    --android-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 6px 16px -8px rgba(24, 24, 27, 0.18);
+    --android-dock-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.82) 0%, rgba(244, 241, 236, 0.74) 100%);
+    --android-dock-border: rgba(24, 24, 27, 0.12);
+    --android-dock-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 10px 22px -10px rgba(24, 24, 27, 0.16);
     --android-player-cover-border: rgba(24, 24, 27, 0.12);
     --android-player-cover-bg: #e4e4e7;
     --android-player-cover-shadow: 0 24px 52px -16px rgba(24, 24, 27, 0.24), 0 10px 22px -8px rgba(24, 24, 27, 0.14);
@@ -187,11 +191,8 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [da
             color-mix(in srgb, var(--bg-color, #080a12) 10%, transparent) 82%,
             transparent 100%
         );
-        --android-glass-bg: color-mix(in srgb, var(--text-primary, #f7f4ee) 9%, transparent);
-        --android-glass-bg-active: color-mix(in srgb, var(--text-primary, #f7f4ee) 18%, transparent);
-        --android-glass-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 14%, transparent);
-        --android-dock-bg: color-mix(in srgb, var(--bg-color, #0e101a) 36%, transparent);
-        --android-dock-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 12%, transparent);
+        --android-glass-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 18%, transparent);
+        --android-dock-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 15%, transparent);
         --android-player-cover-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 15%, transparent);
         --android-player-cover-bg: color-mix(in srgb, var(--bg-color, #070707) 88%, var(--text-primary, #f7f4ee));
     }
@@ -208,11 +209,8 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [da
             color-mix(in srgb, var(--bg-color, #f8f6f2) 14%, transparent) 82%,
             transparent 100%
         );
-        --android-glass-bg: color-mix(in srgb, var(--bg-color, #ffffff) 56%, transparent);
-        --android-glass-bg-active: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
-        --android-glass-border: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
-        --android-dock-bg: color-mix(in srgb, var(--bg-color, #ffffff) 52%, transparent);
-        --android-dock-border: color-mix(in srgb, var(--text-primary, #1c1917) 10%, transparent);
+        --android-glass-border: color-mix(in srgb, var(--text-primary, #1c1917) 14%, transparent);
+        --android-dock-border: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
         --android-player-cover-border: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
         --android-player-cover-bg: color-mix(in srgb, var(--bg-color, #f5f5f4) 88%, var(--text-primary, #1c1917));
     }
@@ -229,9 +227,8 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [da
 .android-glass-chrome {
     background: var(--android-glass-bg);
     border: 1px solid var(--android-glass-border);
+    box-shadow: var(--android-glass-shadow);
     color: var(--android-player-ink);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
 }
 
 .android-glass-chrome:active {
@@ -241,8 +238,7 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [da
 .android-utility-dock {
     background: var(--android-dock-bg);
     border: 1px solid var(--android-dock-border);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    box-shadow: var(--android-dock-shadow);
 }
 
 .android-cover-frame {

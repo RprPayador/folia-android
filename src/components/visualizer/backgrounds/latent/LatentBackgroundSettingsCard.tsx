@@ -4,8 +4,11 @@ import type {
     LatentBackgroundDisplayMode,
     LatentBackgroundTuning,
 } from '../../../../types';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
 import { Group, Reveal, Row, Segmented, type SettingsGroupDef } from '../../../modal/settings/kit';
 import { percent, SliderRow, ToggleRow } from '../../panelRows';
+import { resolveEffectiveLatentDisplayMode } from './LatentBackground';
+import { hasExplicitStoredLatentDisplayMode } from './tuning';
 
 // src/components/visualizer/backgrounds/latent/LatentBackgroundSettingsCard.tsx
 // Edits Latent layer visibility, shader presets, and the wider audio-driven speed ranges: three
@@ -33,13 +36,18 @@ const LatentBackgroundSettingsCard: React.FC<LatentBackgroundSettingsCardProps> 
     onSliderCommit,
 }) => {
     const drag = { onDragStart: onSliderPointerDown, onDragEnd: onSliderCommit };
+    const effectiveDisplayMode = resolveEffectiveLatentDisplayMode(
+        tuning.displayMode,
+        isAndroidApp(),
+        hasExplicitStoredLatentDisplayMode(),
+    );
 
     return (
         <>
             <Group def={LATENT_GROUP}>
                 <Row label={t('options.latentDisplayMode')}>
                     <Segmented<LatentBackgroundDisplayMode>
-                        value={tuning.displayMode}
+                        value={effectiveDisplayMode}
                         options={[
                             { value: 'dithering', label: t('options.latentDisplayDithering') },
                             { value: 'mesh', label: t('options.latentDisplayMesh') },
