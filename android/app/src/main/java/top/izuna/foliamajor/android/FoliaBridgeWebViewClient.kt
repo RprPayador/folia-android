@@ -47,11 +47,12 @@ internal data class LocalInterceptResponse(
  * `/__folia_source_media`, `/__folia_source_api/media`) with CORS headers for playback,
  * Canvas color extraction, and visualization.
  */
-class FoliaBridgeWebViewClient(
+open class FoliaBridgeWebViewClient(
     bridge: Bridge,
     private val neteaseBridge: NeteaseBridge,
     private val sourceHttpProxy: AndroidSourceHttpProxy? = null,
     private val localMediaProxy: AndroidLocalMediaProxy? = null,
+    private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
     private val onPageReady: (() -> Unit)? = null,
 ) : BridgeWebViewClient(bridge) {
 
@@ -431,10 +432,19 @@ class FoliaBridgeWebViewClient(
      * Delegating to `super.onRenderProcessGone(view, detail)` preserves Capacitor `WebViewListener`
      * dispatch and defaults to `false` when no listener handles WebView replacement.
      */
+    internal open fun callSuperOnRenderProcessGone(
+        view: WebView?,
+        detail: RenderProcessGoneDetail?,
+    ): Boolean = if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+        super.onRenderProcessGone(view, detail)
+    } else {
+        false
+    }
+
     override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
         val didCrash: Boolean?
         val priorityAtExit: Int?
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail != null) {
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider) && detail != null) {
             didCrash = detail.didCrash()
             priorityAtExit = detail.rendererPriorityAtExit()
         } else {
@@ -447,8 +457,8 @@ class FoliaBridgeWebViewClient(
             null
         }
         Log.e(TAG, formatRenderProcessGoneLog(didCrash, priorityAtExit, safeUrl))
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            super.onRenderProcessGone(view, detail)
+        return if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+            callSuperOnRenderProcessGone(view, detail)
         } else {
             false
         }

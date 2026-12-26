@@ -38,7 +38,10 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import top.izuna.foliamajor.android.DEFAULT_SDK_INT_PROVIDER
 import top.izuna.foliamajor.android.EdgeToEdgeWindowPolicy
+import top.izuna.foliamajor.android.SdkIntProvider
+import top.izuna.foliamajor.android.isAtLeastSdk
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
@@ -99,6 +102,7 @@ class SourceWebViewLoginDialog(
     private val initialUrl: String? = null,
     private val clearExistingCookies: Boolean = initialUrl.isNullOrBlank(),
     private val ioExecutor: ExecutorService = DEFAULT_IO_EXECUTOR,
+    private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
     private val onFinished: (authenticated: Boolean, cancelled: Boolean) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -109,6 +113,8 @@ class SourceWebViewLoginDialog(
     internal var mainCallbacksRemover: (Runnable) -> Unit = { runnable ->
         mainHandler.removeCallbacks(runnable)
     }
+    internal var legacySystemBarColorSetter: ((Int, Int) -> Unit)? = null
+    internal var contrastEnforcementDisabler: (() -> Unit)? = null
     internal var mainAllCallbacksRemover: () -> Unit = {
         mainHandler.removeCallbacksAndMessages(null)
     }
@@ -586,12 +592,7 @@ class SourceWebViewLoginDialog(
                     else -> RenderProcessGoneTarget.STALE
                 }
                 val currentUrl = runCatching { view?.url }.getOrNull()
-                val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.didCrash() else null
-                val priorityAtExit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    detail?.rendererPriorityAtExit()
-                } else {
-                    null
-                }
+                val (didCrash, priorityAtExit) = extractRenderProcessGoneDetails(detail)
                 return handleRenderProcessGone(
                     target = target,
                     currentUrl = currentUrl,
@@ -604,19 +605,41 @@ class SourceWebViewLoginDialog(
         return wv
     }
 
+    internal fun extractRenderProcessGoneDetails(detail: RenderProcessGoneDetail?): Pair<Boolean?, Int?> {
+        if (!isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider) || detail == null) {
+            return null to null
+        }
+        return detail.didCrash() to detail.rendererPriorityAtExit()
+    }
+
     @Suppress("DEPRECATION")
-    private fun configureDialogWindowEdgeToEdge(window: Window) {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (EdgeToEdgeWindowPolicy.shouldSetLegacyTransparentSystemBarColors(Build.VERSION.SDK_INT)) {
-            window.statusBarColor = Color.TRANSPARENT
-            window.navigationBarColor = Color.TRANSPARENT
+    internal fun applyDialogWindowEdgeToEdgePolicy(window: Window?) {
+        val sdkInt = sdkIntProvider()
+        if (EdgeToEdgeWindowPolicy.shouldSetLegacyTransparentSystemBarColors(sdkInt)) {
+            val customSetter = legacySystemBarColorSetter
+            if (customSetter != null) {
+                customSetter(Color.TRANSPARENT, Color.TRANSPARENT)
+            } else if (window != null) {
+                window.statusBarColor = Color.TRANSPARENT
+                window.navigationBarColor = Color.TRANSPARENT
+            }
         }
         if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            EdgeToEdgeWindowPolicy.shouldDisableNavigationBarContrastEnforcement(Build.VERSION.SDK_INT)
+            isAtLeastSdk(Build.VERSION_CODES.Q, sdkIntProvider) &&
+            EdgeToEdgeWindowPolicy.shouldDisableNavigationBarContrastEnforcement(sdkInt)
         ) {
-            window.isNavigationBarContrastEnforced = false
+            val customDisabler = contrastEnforcementDisabler
+            if (customDisabler != null) {
+                customDisabler()
+            } else if (window != null) {
+                window.isNavigationBarContrastEnforced = false
+            }
         }
+    }
+
+    private fun configureDialogWindowEdgeToEdge(window: Window) {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        applyDialogWindowEdgeToEdgePolicy(window)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false

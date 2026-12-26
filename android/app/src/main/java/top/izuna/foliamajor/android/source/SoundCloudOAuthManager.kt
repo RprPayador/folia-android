@@ -16,7 +16,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import top.izuna.foliamajor.android.Base64Compat
+import top.izuna.foliamajor.android.DEFAULT_SDK_INT_PROVIDER
 import top.izuna.foliamajor.android.FoliaHttpClients
+import top.izuna.foliamajor.android.SdkIntProvider
+import top.izuna.foliamajor.android.isAtLeastSdk
 import top.izuna.foliamajor.android.ai.KeyValueStorage
 import top.izuna.foliamajor.android.ai.SharedPrefsKeyValueStorage
 import java.net.URI
@@ -76,13 +79,16 @@ object BrowserPackageResolver {
     /**
      * Queries Android's [PackageManager] for real `https://` + `CATEGORY_BROWSABLE` browser packages.
      */
-    fun queryInstalledBrowserPackages(context: Context): List<String> {
+    fun queryInstalledBrowserPackages(
+        context: Context,
+        sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+    ): List<String> {
         val pm = context.packageManager ?: return emptyList()
         val probeIntent = Intent(Intent.ACTION_VIEW, Uri.parse(PROBE_HTTPS_URL)).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
         }
         val resolved = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (isAtLeastSdk(Build.VERSION_CODES.TIRAMISU, sdkIntProvider)) {
                 pm.queryIntentActivities(
                     probeIntent,
                     PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()),
@@ -181,8 +187,11 @@ object BrowserPackageResolver {
     }
 
     /** Resolves ordered real-browser launch targets from the device's [PackageManager] and Custom Tabs providers. */
-    fun resolveLaunchCandidates(context: Context): List<BrowserTarget> {
-        val installedBrowsers = queryInstalledBrowserPackages(context)
+    fun resolveLaunchCandidates(
+        context: Context,
+        sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+    ): List<BrowserTarget> {
+        val installedBrowsers = queryInstalledBrowserPackages(context, sdkIntProvider)
         return resolveLaunchCandidates(
             browserPackages = installedBrowsers,
             customTabsPackageResolver = { candidates ->

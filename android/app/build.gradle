@@ -92,6 +92,14 @@ android {
     testOptions {
         unitTests.returnDefaultValues = true
     }
+    lint {
+        abortOnError = true
+        checkDependencies = false
+        baseline = file("lint-baseline.xml")
+        textReport = true
+        xmlReport = true
+        fatal 'NewApi', 'InlinedApi', 'UnusedAttribute', 'ScopedStorage'
+    }
 }
 
 repositories {

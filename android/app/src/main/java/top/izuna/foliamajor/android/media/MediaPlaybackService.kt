@@ -42,9 +42,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import top.izuna.foliamajor.android.Base64Compat
+import top.izuna.foliamajor.android.DEFAULT_SDK_INT_PROVIDER
 import top.izuna.foliamajor.android.FoliaHttpClients
 import top.izuna.foliamajor.android.MainActivity
 import top.izuna.foliamajor.android.R
+import top.izuna.foliamajor.android.SdkIntProvider
+import top.izuna.foliamajor.android.isAtLeastSdk
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -593,7 +596,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
          * (avoiding Android 12+ BackgroundServiceStartNotAllowedException on background pause/track
          * transitions), and falls back to starting the service when it is not yet running.
          */
-        fun dispatchStateUpdate(context: Context, state: MediaPlaybackStateSnapshot): Boolean {
+        fun dispatchStateUpdate(
+            context: Context,
+            state: MediaPlaybackStateSnapshot,
+            sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+            foregroundServiceStarter: (Context, Intent) -> Unit = { ctx, intent ->
+                ContextCompat.startForegroundService(ctx, intent)
+            },
+        ): Boolean {
             if (shouldSuppressStateUpdate(dismissedByUser, closeGeneration.get(), state)) {
                 return false
             }
@@ -625,10 +635,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 putExtra(EXTRA_CLOSE_ACK_GENERATION, state.closeAckGeneration)
             }
             return try {
-                if ((state.isPlaying || state.isBuffering) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if ((state.isPlaying || state.isBuffering) && isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
                     intent.putExtra(EXTRA_STARTED_FOREGROUND, true)
                     pendingForegroundStart = true
-                    ContextCompat.startForegroundService(context, intent)
+                    foregroundServiceStarter(context, intent)
                 } else {
                     pendingServiceStart = true
                     context.startService(intent)
@@ -953,6 +963,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         removeMainCallback(deferredTransitionGraceExpiryRunnable)
     }
 
+    internal var sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER
+
     private var audioInterruptionObserver: AudioInterruptionObserver? = null
 
     internal fun currentAudioInterruptionEventInternal(): AudioInterruptionEvent =
@@ -1030,6 +1042,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         audioInterruptionObserver = AudioInterruptionObserver(
             context = this,
             mainHandler = mainHandler,
+            sdkIntProvider = sdkIntProvider,
             onEvent = ::onAudioInterruptionObserved,
         ).also { it.start() }
     }
@@ -1039,18 +1052,21 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     internal fun createMediaButtonReceiverComponent(): ComponentName =
         ComponentName(this, mediaButtonReceiverClass())
 
+    internal fun resolveMediaButtonPendingIntentFlags(): Int =
+        PendingIntent.FLAG_UPDATE_CURRENT or
+            if (isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider)) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+
     internal fun createMediaButtonPendingIntent(
         mbrComponent: ComponentName = createMediaButtonReceiverComponent(),
     ): PendingIntent {
         val mediaButtonIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
             component = mbrComponent
         }
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE
-            } else {
-                0
-            }
+        val flags = resolveMediaButtonPendingIntentFlags()
         return PendingIntent.getBroadcast(this, 0, mediaButtonIntent, flags)
     }
 
@@ -1184,9 +1200,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         )
     }
 
-    private fun extractMediaKeyEvent(intent: Intent?): KeyEvent? {
+    internal fun extractMediaKeyEvent(intent: Intent?): KeyEvent? {
         if (intent == null) return null
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        return if (isAtLeastSdk(Build.VERSION_CODES.TIRAMISU, sdkIntProvider)) {
             intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
         } else {
             @Suppress("DEPRECATION")
@@ -1194,7 +1210,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
-    private fun initLocks() {
+    internal open fun createPlatformWifiLock(lockMode: Int): WifiManager.WifiLock? {
+        val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        return wifiManager?.createWifiLock(lockMode, "Folia::PlaybackWifiLock")
+    }
+
+    internal fun initLocks() {
         try {
             val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
             wakeLock = powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Folia::PlaybackWakeLock")?.apply {
@@ -1205,9 +1226,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             wakeLock = null
         }
         try {
-            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            val lockMode = PlaybackPowerLockPolicy.resolveWifiLockMode(Build.VERSION.SDK_INT)
-            wifiLock = wifiManager?.createWifiLock(lockMode, "Folia::PlaybackWifiLock")?.apply {
+            val lockMode = PlaybackPowerLockPolicy.resolveWifiLockMode(sdkIntProvider())
+            wifiLock = createPlatformWifiLock(lockMode)?.apply {
                 setReferenceCounted(false)
             }
         } catch (err: Exception) {
@@ -1321,15 +1341,28 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
+    internal open fun invokeStartForegroundLegacy(id: Int, notification: Notification) {
+        startForeground(id, notification)
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    internal open fun invokeStartForegroundApi29(
+        id: Int,
+        notification: Notification,
+        foregroundServiceType: Int,
+    ) {
+        startForeground(id, notification, foregroundServiceType)
+    }
+
     internal open fun performStartForeground(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
+        if (isAtLeastSdk(Build.VERSION_CODES.Q, sdkIntProvider)) {
+            invokeStartForegroundApi29(
                 NOTIFICATION_ID,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
             )
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            invokeStartForegroundLegacy(NOTIFICATION_ID, notification)
         }
     }
 
@@ -2081,8 +2114,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         )
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+    internal open fun registerNotificationChannelApi26(channel: NotificationChannel) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(channel)
+    }
+
+    internal fun createNotificationChannel() {
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Folia Playback",
@@ -2092,8 +2131,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(channel)
+            registerNotificationChannelApi26(channel)
         }
     }
 

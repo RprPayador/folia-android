@@ -97,6 +97,11 @@ class MainActivity : BridgeActivity() {
     private var lastNotificationPermissionGranted = false
     private var webViewPageLoaded: Boolean = false
     private val shareContentSeq = AtomicLong(0L)
+    internal var sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER
+    internal var legacySystemBarColorSetter: ((Int, Int) -> Unit)? = null
+    internal var contrastEnforcementDisabler: (() -> Unit)? = null
+    internal var notificationPermissionChecker: (() -> Boolean)? = null
+    internal var notificationPermissionRequester: ((Array<String>, Int) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(FoliaAndroidPlugin::class.java)
@@ -203,18 +208,33 @@ class MainActivity : BridgeActivity() {
         pendingHandoff.consumePendingVerificationLink()
 
     @Suppress("DEPRECATION")
-    private fun configureEdgeToEdge() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (EdgeToEdgeWindowPolicy.shouldSetLegacyTransparentSystemBarColors(Build.VERSION.SDK_INT)) {
-            window.statusBarColor = Color.TRANSPARENT
-            window.navigationBarColor = Color.TRANSPARENT
+    internal fun applyEdgeToEdgeWindowPolicy(targetWindow: android.view.Window?) {
+        val sdkInt = sdkIntProvider()
+        if (EdgeToEdgeWindowPolicy.shouldSetLegacyTransparentSystemBarColors(sdkInt)) {
+            val customSetter = legacySystemBarColorSetter
+            if (customSetter != null) {
+                customSetter(Color.TRANSPARENT, Color.TRANSPARENT)
+            } else if (targetWindow != null) {
+                targetWindow.statusBarColor = Color.TRANSPARENT
+                targetWindow.navigationBarColor = Color.TRANSPARENT
+            }
         }
         if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            EdgeToEdgeWindowPolicy.shouldDisableNavigationBarContrastEnforcement(Build.VERSION.SDK_INT)
+            isAtLeastSdk(Build.VERSION_CODES.Q, sdkIntProvider) &&
+            EdgeToEdgeWindowPolicy.shouldDisableNavigationBarContrastEnforcement(sdkInt)
         ) {
-            window.isNavigationBarContrastEnforced = false
+            val customDisabler = contrastEnforcementDisabler
+            if (customDisabler != null) {
+                customDisabler()
+            } else if (targetWindow != null) {
+                targetWindow.isNavigationBarContrastEnforced = false
+            }
         }
+    }
+
+    private fun configureEdgeToEdge() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        applyEdgeToEdgeWindowPolicy(window)
         applyNativeSurfaceBackground()
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -406,6 +426,15 @@ class MainActivity : BridgeActivity() {
         webView.post { webView.evaluateJavascript(js, null) }
     }
 
+    internal fun applyWebViewRendererPriority(webView: WebView) {
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+            // Keep the sandboxed WebView renderer bound at IMPORTANT priority even when the
+            // Activity is hidden in the background so Android's Cached Apps Freezer / OEM memory
+            // managers do not suspend Chromium's <audio> pipeline, AudioContext, or media controls.
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        }
+    }
+
     private fun configureWebView() {
         val webView = bridge?.webView ?: return
         applyNativeSurfaceBackground()
@@ -418,13 +447,14 @@ class MainActivity : BridgeActivity() {
             builtInZoomControls = false
             displayZoomControls = false
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // Keep the sandboxed WebView renderer bound at IMPORTANT priority even when the
-            // Activity is hidden in the background so Android's Cached Apps Freezer / OEM memory
-            // managers do not suspend Chromium's <audio> pipeline, AudioContext, or media controls.
-            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
-        }
-        bridge.webViewClient = FoliaBridgeWebViewClient(bridge, neteaseBridge, coverSourceProxy, localMediaProxy) {
+        applyWebViewRendererPriority(webView)
+        bridge.webViewClient = FoliaBridgeWebViewClient(
+            bridge = bridge,
+            neteaseBridge = neteaseBridge,
+            sourceHttpProxy = coverSourceProxy,
+            localMediaProxy = localMediaProxy,
+            sdkIntProvider = sdkIntProvider,
+        ) {
             webViewPageLoaded = true
             systemBarsTracker.markPageReloaded()
             systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
@@ -455,10 +485,11 @@ class MainActivity : BridgeActivity() {
         })
     }
 
-    private fun hasNotificationPermission(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+    internal fun hasNotificationPermission(): Boolean {
+        if (!isAtLeastSdk(Build.VERSION_CODES.TIRAMISU, sdkIntProvider)) {
             return true
         }
+        notificationPermissionChecker?.let { return it.invoke() }
         return ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.POST_NOTIFICATIONS,
@@ -466,19 +497,25 @@ class MainActivity : BridgeActivity() {
     }
 
     fun ensureNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || notificationPermissionRequested) {
+        if (!isAtLeastSdk(Build.VERSION_CODES.TIRAMISU, sdkIntProvider) || notificationPermissionRequested) {
             return
         }
         val granted = hasNotificationPermission()
         lastNotificationPermissionGranted = granted
         if (!granted) {
             notificationPermissionRequested = true
-            runOnUiThread {
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    REQUEST_CODE_POST_NOTIFICATIONS,
-                )
+            val permissions = arrayOf(Manifest.permission.POST_NOTIFICATIONS)
+            val customRequester = notificationPermissionRequester
+            if (customRequester != null) {
+                customRequester.invoke(permissions, REQUEST_CODE_POST_NOTIFICATIONS)
+            } else {
+                runOnUiThread {
+                    ActivityCompat.requestPermissions(
+                        this,
+                        permissions,
+                        REQUEST_CODE_POST_NOTIFICATIONS,
+                    )
+                }
             }
         }
     }
