@@ -1,5 +1,6 @@
 import type { SongResult, DualTheme } from '../../types';
-import { getCacheEntriesByPrefix, getFromCache, saveToCache } from '../db';
+import { getCacheEntriesByPrefix, getFromCache, removeCacheEntriesByPrefix, saveToCache } from '../db';
+import { removeStoredKey } from '../../stores/storagePrimitives';
 import { sanitizeDualTheme } from '../themeSanitizer';
 import { getSyncConfig, isSyncConfigured, setSyncStatus } from './syncConfig';
 import {
@@ -21,6 +22,7 @@ import {
     getThemeCacheKeyFromFingerprint,
     getThemeSyncRegistryRecords,
     registerThemeSyncRecordForSong,
+    replaceThemeSyncRecords,
     upsertThemeSyncRecord,
     upsertThemeSyncRecords,
     type ThemeSyncRegistryRecord,
@@ -95,6 +97,10 @@ const writeThemeSyncWatermark = (watermark: ThemeSyncWatermark) => {
     if (isBrowser()) {
         window.localStorage.setItem(THEME_SYNC_WATERMARK_KEY, JSON.stringify(watermark));
     }
+};
+
+const clearThemeSyncWatermark = () => {
+    removeStoredKey(THEME_SYNC_WATERMARK_KEY);
 };
 
 const getLocalThemeRegistrySignature = (records: ThemeSyncRegistryRecord[]) => {
@@ -484,16 +490,49 @@ export const mergeLocalThemesIntoRecords = async (
     return Array.from(recordMap.values()).sort((a, b) => a.fingerprint.localeCompare(b.fingerprint));
 };
 
-export const saveSyncLibraryBundleToLocalCache = async (bundle: SyncLibraryExportBundle) => {
-    const registryRecords: NonNullable<Awaited<ReturnType<typeof saveRemoteThemeToLocalCache>>>[] = [];
-    for (const record of bundle.themes) {
-        const registryRecord = await saveRemoteThemeToLocalCache(record, undefined, true);
-        if (registryRecord) {
-            registryRecords.push(registryRecord);
-        }
+export type LocalThemeCacheSnapshot = {
+    entries: Array<{ key: string; data: DualTheme; timestamp: number }>;
+    registryRecords: ThemeSyncRegistryRecord[];
+    watermark: ThemeSyncWatermark | null;
+};
+
+export const snapshotLocalThemeCache = async (): Promise<LocalThemeCacheSnapshot> => ({
+    entries: await getCacheEntriesByPrefix<DualTheme>(DUAL_THEME_CACHE_PREFIX),
+    registryRecords: await getThemeSyncRegistryRecords(),
+    watermark: readThemeSyncWatermark(),
+});
+
+export const restoreLocalThemeCache = async (snapshot: LocalThemeCacheSnapshot): Promise<void> => {
+    await removeCacheEntriesByPrefix([DUAL_THEME_CACHE_PREFIX]);
+    for (const entry of snapshot.entries) {
+        await saveToCache(entry.key, entry.data);
     }
-    if (registryRecords.length > 0) {
-        await upsertThemeSyncRecords(registryRecords);
+    await replaceThemeSyncRecords(snapshot.registryRecords);
+    if (snapshot.watermark) {
+        writeThemeSyncWatermark(snapshot.watermark);
+    } else {
+        clearThemeSyncWatermark();
+    }
+};
+
+export const saveSyncLibraryBundleToLocalCache = async (bundle: SyncLibraryExportBundle) => {
+    const previousSnapshot = await snapshotLocalThemeCache();
+    try {
+        await removeCacheEntriesByPrefix([DUAL_THEME_CACHE_PREFIX]);
+        clearThemeSyncWatermark();
+        const registryRecords: NonNullable<Awaited<ReturnType<typeof saveRemoteThemeToLocalCache>>>[] = [];
+        for (const record of bundle.themes) {
+            const registryRecord = await saveRemoteThemeToLocalCache(record, undefined, true);
+            if (registryRecord) {
+                registryRecords.push(registryRecord);
+            }
+        }
+        await replaceThemeSyncRecords(registryRecords);
+    } catch (error) {
+        await restoreLocalThemeCache(previousSnapshot).catch((rollbackError: unknown) => {
+            console.error('[sync] Failed to rollback local theme cache after import error:', rollbackError);
+        });
+        throw error;
     }
 };
 

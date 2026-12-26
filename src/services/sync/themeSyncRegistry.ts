@@ -1,8 +1,13 @@
 import type { SongResult } from '../../types';
-import { getThemeRegistryEntries, upsertThemeRegistryEntries } from '../db';
+import {
+    getThemeRegistryEntries,
+    replaceThemeRegistry,
+    upsertThemeRegistryEntries,
+} from '../db';
 import { createNeteaseSongIdFingerprint, createSongSyncFingerprint } from './syncFingerprint';
 import type { SyncedThemeSource } from './syncTypes';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
+import { removeStoredKey } from '../../stores/storagePrimitives';
 
 // src/services/sync/themeSyncRegistry.ts
 // Tracks local AI theme cache entries that can be safely mapped to remote sync fingerprints.
@@ -140,6 +145,17 @@ export const upsertThemeSyncRecords = async (records: ThemeSyncRegistryRecord[])
 
 export const upsertThemeSyncRecord = async (record: ThemeSyncRegistryRecord) => {
     await upsertThemeSyncRecords([record]);
+};
+
+export const replaceThemeSyncRecords = async (records: ThemeSyncRegistryRecord[]) => {
+    const validRecords = records.filter(record => record.fingerprint && record.cacheKey);
+    await replaceThemeRegistry(validRecords);
+    legacyMigrationPromise = Promise.resolve();
+    removeStoredKey(THEME_SYNC_REGISTRY_KEY);
+};
+
+export const clearThemeSyncRegistry = async () => {
+    await replaceThemeSyncRecords([]);
 };
 
 export const registerThemeSyncRecordForSong = async (

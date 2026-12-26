@@ -29,7 +29,12 @@ import {
   readLocalSongs,
 } from './repositories/localSongRepository';
 import { clearSessionValues, putSessionValue, readSession } from './repositories/sessionRepository';
-import { readThemeRegistryEntries, writeThemeRegistryEntries } from './repositories/themeRegistryRepository';
+import {
+  clearThemeRegistryEntries,
+  readThemeRegistryEntries,
+  replaceThemeRegistryEntries,
+  writeThemeRegistryEntries,
+} from './repositories/themeRegistryRepository';
 import { clearCoverAssets, getCoverAssetUsage } from './binaryAssetStore';
 import { clearLocalCoverBinaries } from './localCoverBinaryStore';
 import { resetFoliaPlaylistStorage } from './foliaPlaylist/foliaPlaylistStorage';
@@ -148,6 +153,8 @@ export const removeFromCache = async (key: string): Promise<void> => {
 
 export const getThemeRegistryEntries = readThemeRegistryEntries;
 export const upsertThemeRegistryEntries = writeThemeRegistryEntries;
+export const clearThemeRegistry = clearThemeRegistryEntries;
+export const replaceThemeRegistry = replaceThemeRegistryEntries;
 
 export const clearCache = async (preserveKeys: string[] = []): Promise<void> => {
   try {
