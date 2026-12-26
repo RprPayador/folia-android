@@ -125,6 +125,11 @@ import { useLocalLibraryAutoScan } from './hooks/useLocalLibraryAutoScan';
 import type { WindowPlaybackHandoffRestoreStatus } from './components/app/playback/restore/useElectronWindowPlaybackHandoff';
 import { useMediaSessionBridge } from './hooks/useMediaSessionBridge';
 import { useAndroidNativeBridge } from './hooks/useAndroidNativeBridge';
+import {
+    clearTransientInterruptionResume,
+    isExternalTransientInterruptionActive,
+    markTransientInterruptionPause,
+} from './services/androidAudioInterruption';
 import { isAndroidApp, supportsPonder, supportsScratchpad } from './utils/androidRuntime';
 import { useAndroidUiStore } from './components/android/androidUiStore';
 import { closeLoginWindow, useLoginWindowStore } from './components/login/loginWindowStore';
@@ -2503,6 +2508,7 @@ export default function App() {
                 if (isHifiRoute()) return;
                 if (!automix.isActiveDeck(e.currentTarget)) return;
                 shouldAutoPlay.current = false;
+                clearTransientInterruptionResume();
                 if (!isShowingTail) currentTime.set(e.currentTarget.currentTime);
                 setupAudioAnalyzer();
                 playbackAutoSkipCountRef.current = 0;
@@ -2531,6 +2537,9 @@ export default function App() {
                 if (e.currentTarget.error) return;
                 shouldAutoPlay.current = false;
                 if (!e.currentTarget.ended) {
+                    if (isExternalTransientInterruptionActive()) {
+                        markTransientInterruptionPause();
+                    }
                     setPlayerState(PlayerState.PAUSED);
                 }
             }}

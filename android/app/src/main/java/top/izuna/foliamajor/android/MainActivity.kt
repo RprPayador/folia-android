@@ -1,11 +1,16 @@
 package top.izuna.foliamajor.android
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.webkit.WebSettings
@@ -67,12 +72,20 @@ class MainActivity : BridgeActivity() {
         httpClient = FoliaHttpClients.neteaseClient(),
         requestTag = httpScopeTag,
     )
+    private val networkTracker = NetworkTransitionTracker()
+
+    val currentNetworkSnapshot: NetworkSnapshot
+        get() = networkTracker.current()
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
     private val coverSourceProxy: AndroidSourceHttpProxy by lazy {
         AndroidSourceHttpProxy(
             secretStore = AndroidSourceSecretStore.create(applicationContext),
             baseClient = FoliaHttpClients.sourceApiClient(),
             coverClient = FoliaHttpClients.coverClient(applicationContext),
             requestTag = httpScopeTag,
+            isNetworkOnline = { currentNetworkSnapshot.connected },
         )
     }
     private val localMediaProxy: AndroidLocalMediaProxy by lazy {
@@ -89,6 +102,9 @@ class MainActivity : BridgeActivity() {
         registerPlugin(FoliaAndroidPlugin::class.java)
         super.onCreate(savedInstanceState)
 
+        // Ensure hardware volume keys always adjust media volume before audio playback begins.
+        volumeControlStream = AudioManager.STREAM_MUSIC
+
         intentState.restoreFromBundle(savedInstanceState)
         immersiveRequested = intentState.immersiveRequested
         notificationPermissionRequested = intentState.notificationPermissionRequested
@@ -98,6 +114,7 @@ class MainActivity : BridgeActivity() {
         configureEdgeToEdge()
         configureWebView()
         installBackHandler()
+        registerNetworkCallback()
         handleIncomingOAuthRedirect(intent)
         handleIncomingShareIntent(intent)
     }
@@ -573,7 +590,106 @@ class MainActivity : BridgeActivity() {
         )
     }
 
+    private fun registerNetworkCallback() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val activeNetwork = try {
+            cm.activeNetwork
+        } catch (_: Exception) {
+            null
+        }
+        val activeCapabilities = try {
+            activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        } catch (_: Exception) {
+            null
+        }
+        val (connected, validated, transport) = NetworkTransitionTracker.classifyCapabilities(activeCapabilities)
+        val initialHandle = activeNetwork?.networkHandle ?: 0L
+        networkTracker.onNetworkState(
+            connected = connected,
+            validated = validated,
+            transport = transport,
+            networkHandle = initialHandle,
+            reason = "initial",
+        )
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = try {
+                    cm.getNetworkCapabilities(network)
+                } catch (_: Exception) {
+                    null
+                }
+                val (isConn, isVal, kind) = NetworkTransitionTracker.classifyCapabilities(caps)
+                applyNetworkDecision(
+                    networkTracker.onNetworkState(
+                        connected = isConn || caps == null,
+                        validated = isVal,
+                        transport = if (isConn) kind else NetworkTransportKind.OTHER,
+                        networkHandle = network.networkHandle,
+                        reason = "available",
+                    ),
+                )
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val (isConn, isVal, kind) = NetworkTransitionTracker.classifyCapabilities(networkCapabilities)
+                applyNetworkDecision(
+                    networkTracker.onNetworkState(
+                        connected = isConn,
+                        validated = isVal,
+                        transport = kind,
+                        networkHandle = network.networkHandle,
+                        reason = "capabilities",
+                    ),
+                )
+            }
+
+            override fun onLost(network: Network) {
+                applyNetworkDecision(
+                    networkTracker.onNetworkLost(
+                        lostNetworkHandle = network.networkHandle,
+                        reason = "lost",
+                    ),
+                )
+            }
+        }
+
+        try {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+            networkCallback = null
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        try {
+            cm.unregisterNetworkCallback(callback)
+        } catch (_: Exception) {
+            // Ignore cleanup errors on shutdown.
+        }
+    }
+
+    private fun applyNetworkDecision(decision: NetworkTransitionDecision) {
+        if (decision.shouldEvictConnections) {
+            try {
+                FoliaHttpClients.dispatcher.executorService.execute {
+                    FoliaHttpClients.evictIdleConnections()
+                }
+            } catch (_: Exception) {
+                // Ignore if executor is shutting down.
+            }
+        }
+        if (decision.shouldNotifyWeb) {
+            FoliaAndroidPlugin.activeInstance?.emitNetworkState(decision.snapshot)
+        }
+    }
+
     override fun onDestroy() {
+        unregisterNetworkCallback()
         MainActivityLifecycleCleanup.handleDestroy(
             cancelScopedRequests = { FoliaHttpClients.cancelByTag(httpScopeTag) },
             closeNeteaseBridge = { neteaseBridge.close() },
