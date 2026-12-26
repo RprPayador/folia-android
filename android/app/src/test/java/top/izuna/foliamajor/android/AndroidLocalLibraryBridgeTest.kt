@@ -355,4 +355,195 @@ class AndroidLocalLibraryBridgeTest {
         assertTrue(script.contains("\"completedSongs\":4"))
         assertTrue(script.contains("\"totalSongs\":12"))
     }
+
+    @Test
+    fun rangedInputStreamSkipAbsorbsWebView206DoubleSkipAndConsumesPendingSkip() {
+        val payload = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".toByteArray(StandardCharsets.UTF_8)
+
+        // 1. alreadyPositioned = true + WebView calls skip(startOffset) before reading
+        val positionedStream1 = ByteArrayInputStream(payload).apply { skip(10L) }
+        val ranged1 = RangedInputStream(
+            delegate = positionedStream1,
+            startOffset = 10L,
+            maxBytes = 6L,
+            alreadyPositioned = true,
+        )
+        assertEquals(10L, ranged1.skip(10L))
+        assertEquals("ABCDEF", String(ranged1.use { it.readBytes() }, StandardCharsets.UTF_8))
+
+        // 2. alreadyPositioned = true + older WebView reads directly without calling skip()
+        val positionedStream2 = ByteArrayInputStream(payload).apply { skip(10L) }
+        val ranged2 = RangedInputStream(
+            delegate = positionedStream2,
+            startOffset = 10L,
+            maxBytes = 6L,
+            alreadyPositioned = true,
+        )
+        assertEquals("ABCDEF", String(ranged2.use { it.readBytes() }, StandardCharsets.UTF_8))
+
+        // 3. alreadyPositioned = false + WebView calls skip(startOffset) before reading (must not double-skip)
+        val ranged3 = RangedInputStream(
+            delegate = ByteArrayInputStream(payload),
+            startOffset = 10L,
+            maxBytes = 6L,
+            alreadyPositioned = false,
+        )
+        assertEquals(10L, ranged3.skip(10L))
+        assertEquals("ABCDEF", String(ranged3.use { it.readBytes() }, StandardCharsets.UTF_8))
+
+        // 4. Segmented skip exceeding startOffset consumes virtual skip then advances into slice body
+        val positionedStream4 = ByteArrayInputStream(payload).apply { skip(10L) }
+        val ranged4 = RangedInputStream(
+            delegate = positionedStream4,
+            startOffset = 10L,
+            maxBytes = 6L,
+            alreadyPositioned = true,
+        )
+        assertEquals(0L, ranged4.skip(0L))
+        assertEquals(0L, ranged4.skip(-5L))
+        assertEquals(4L, ranged4.skip(4L))
+        assertEquals(8L, ranged4.skip(8L)) // 6 virtual + 2 from slice body ("AB")
+        assertEquals("CDEF", String(ranged4.use { it.readBytes() }, StandardCharsets.UTF_8))
+
+        // 5. Non-seekable stream where delegate.skip() returns 0 falls back to buffered read-discard
+        val nonSeekableDelegate = object : ByteArrayInputStream(payload) {
+            override fun skip(n: Long): Long = 0L
+        }
+        val ranged5 = RangedInputStream(
+            delegate = nonSeekableDelegate,
+            startOffset = 10L,
+            maxBytes = 6L,
+            alreadyPositioned = false,
+        )
+        assertEquals(10L, ranged5.skip(10L))
+        assertEquals("ABCDEF", String(ranged5.use { it.readBytes() }, StandardCharsets.UTF_8))
+    }
+
+    @Test
+    fun unknownSizeFileDegradesRangeTo200OkWhileEmptyFileReturns416() {
+        assertEquals(ByteRangeResult.Full, AndroidLocalLibraryHelper.parseByteRange("bytes=0-", -1L))
+        assertEquals(ByteRangeResult.Unsatisfiable(0L), AndroidLocalLibraryHelper.parseByteRange("bytes=0-", 0L))
+
+        val treeUri = "content://com.android.externalstorage.documents/tree/primary%3AMusic"
+        val unknownSizeDoc = "content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2Fstream.flac"
+        val emptyDoc = "content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2Fempty.flac"
+        val payload = "UNKNOWN_SIZE_STREAM_BODY".toByteArray(StandardCharsets.UTF_8)
+
+        val dataSource = FakeLocalMediaDataSource(
+            authorizedTrees = setOf(treeUri),
+            files = mapOf(
+                unknownSizeDoc to (LocalMediaFileMeta(-1L, "audio/flac", "stream.flac") to payload),
+                emptyDoc to (LocalMediaFileMeta(0L, "audio/flac", "empty.flac") to ByteArray(0)),
+            ),
+        )
+        val proxy = AndroidLocalMediaProxy(dataSource)
+        val neteaseBridge = NeteaseBridge(httpClient = FoliaHttpClients.neteaseClient())
+
+        val unknownQuery = AndroidLocalLibraryHelper.buildLocalMediaUrl(treeUri, unknownSizeDoc, "audio").substringAfter('?')
+        val unknownRes = FoliaBridgeWebViewClient.interceptLocalRequest(
+            host = "localhost",
+            path = FoliaBridgeWebViewClient.LOCAL_MEDIA_PROXY_PATH,
+            method = "GET",
+            encodedQuery = unknownQuery,
+            targetUrlParam = null,
+            requestHeaders = mapOf("Range" to "bytes=0-"),
+            neteaseBridge = neteaseBridge,
+            sourceHttpProxy = null,
+            localMediaProxy = proxy,
+        )
+        assertNotNull(unknownRes)
+        assertEquals(200, unknownRes!!.statusCode)
+        assertNull(unknownRes.headers["Content-Length"])
+        assertEquals("none", unknownRes.headers["Accept-Ranges"])
+        assertEquals("UNKNOWN_SIZE_STREAM_BODY", String(unknownRes.stream!!.use { it.readBytes() }, StandardCharsets.UTF_8))
+
+        val emptyQuery = AndroidLocalLibraryHelper.buildLocalMediaUrl(treeUri, emptyDoc, "audio").substringAfter('?')
+        val emptyRes = FoliaBridgeWebViewClient.interceptLocalRequest(
+            host = "localhost",
+            path = FoliaBridgeWebViewClient.LOCAL_MEDIA_PROXY_PATH,
+            method = "GET",
+            encodedQuery = emptyQuery,
+            targetUrlParam = null,
+            requestHeaders = mapOf("Range" to "bytes=0-"),
+            neteaseBridge = neteaseBridge,
+            sourceHttpProxy = null,
+            localMediaProxy = proxy,
+        )
+        assertNotNull(emptyRes)
+        assertEquals(416, emptyRes!!.statusCode)
+        assertEquals("bytes */0", emptyRes.headers["Content-Range"])
+    }
+
+    @Test
+    fun localMediaProxyServesLyricsWithTreeContainmentAndOneMibCap() {
+        val treeUri = "content://com.android.externalstorage.documents/tree/primary%3AMusic"
+        val lyricDoc = "content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2F01.lrc"
+        val oversizedDoc = "content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2Fhuge.lrc"
+        val lyricBytes = "[00:01.00]Hello Proxy Lyric".toByteArray(StandardCharsets.UTF_8)
+        val oversizedBytes = ByteArray(AndroidLocalLibraryHelper.MAX_LYRIC_FILE_BYTES.toInt() + 4096) { 'A'.code.toByte() }
+
+        val dataSource = FakeLocalMediaDataSource(
+            authorizedTrees = setOf(treeUri),
+            files = mapOf(
+                lyricDoc to (LocalMediaFileMeta(lyricBytes.size.toLong(), "text/plain", "01.lrc") to lyricBytes),
+                oversizedDoc to (LocalMediaFileMeta(oversizedBytes.size.toLong(), "text/plain", "huge.lrc") to oversizedBytes),
+            ),
+        )
+        val proxy = AndroidLocalMediaProxy(dataSource)
+        val neteaseBridge = NeteaseBridge(httpClient = FoliaHttpClients.neteaseClient())
+
+        val lyricQuery = AndroidLocalLibraryHelper.buildLocalMediaUrl(treeUri, lyricDoc, "lyric").substringAfter('?')
+        val lyricRes = FoliaBridgeWebViewClient.interceptLocalRequest(
+            host = "localhost",
+            path = FoliaBridgeWebViewClient.LOCAL_MEDIA_PROXY_PATH,
+            method = "GET",
+            encodedQuery = lyricQuery,
+            targetUrlParam = null,
+            requestHeaders = emptyMap(),
+            neteaseBridge = neteaseBridge,
+            sourceHttpProxy = null,
+            localMediaProxy = proxy,
+        )
+        assertNotNull(lyricRes)
+        assertEquals(200, lyricRes!!.statusCode)
+        assertEquals("text/plain", lyricRes.mimeType)
+        assertEquals("[00:01.00]Hello Proxy Lyric", String(lyricRes.stream!!.use { it.readBytes() }, StandardCharsets.UTF_8))
+
+        val hugeQuery = AndroidLocalLibraryHelper.buildLocalMediaUrl(treeUri, oversizedDoc, "lyric").substringAfter('?')
+        val hugeRes = FoliaBridgeWebViewClient.interceptLocalRequest(
+            host = "localhost",
+            path = FoliaBridgeWebViewClient.LOCAL_MEDIA_PROXY_PATH,
+            method = "GET",
+            encodedQuery = hugeQuery,
+            targetUrlParam = null,
+            requestHeaders = emptyMap(),
+            neteaseBridge = neteaseBridge,
+            sourceHttpProxy = null,
+            localMediaProxy = proxy,
+        )
+        assertNotNull(hugeRes)
+        assertEquals(200, hugeRes!!.statusCode)
+        val cappedBytes = hugeRes.stream!!.use { it.readBytes() }
+        assertEquals(AndroidLocalLibraryHelper.MAX_LYRIC_FILE_BYTES.toInt(), cappedBytes.size)
+        assertEquals(AndroidLocalLibraryHelper.MAX_LYRIC_FILE_BYTES.toString(), hugeRes.headers["Content-Length"])
+
+        val unauthQuery = AndroidLocalLibraryHelper.buildLocalMediaUrl(
+            "content://com.android.externalstorage.documents/tree/primary%3ASecret",
+            lyricDoc,
+            "lyric",
+        ).substringAfter('?')
+        val forbiddenRes = FoliaBridgeWebViewClient.interceptLocalRequest(
+            host = "localhost",
+            path = FoliaBridgeWebViewClient.LOCAL_MEDIA_PROXY_PATH,
+            method = "GET",
+            encodedQuery = unauthQuery,
+            targetUrlParam = null,
+            requestHeaders = emptyMap(),
+            neteaseBridge = neteaseBridge,
+            sourceHttpProxy = null,
+            localMediaProxy = proxy,
+        )
+        assertNotNull(forbiddenRes)
+        assertEquals(403, forbiddenRes!!.statusCode)
+    }
 }

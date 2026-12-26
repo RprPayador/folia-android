@@ -328,7 +328,8 @@ export interface AndroidScannedLyricRecord {
     kind: 'lyric' | 'translationLyric';
     size: number;
     lastModified: number;
-    content: string;
+    documentUri?: string;
+    content?: string;
 }
 
 export interface AndroidScannedCoverRecord {
@@ -531,7 +532,7 @@ export const hasAndroidLocalLibraryBridge = (): boolean => {
 export const buildAndroidLocalMediaUrl = (
     treeUri: string,
     documentUri: string,
-    kind: 'audio' | 'cover' | 'embeddedCover' = 'audio',
+    kind: 'audio' | 'cover' | 'embeddedCover' | 'lyric' = 'audio',
 ): string => {
     const params = new URLSearchParams({
         [ANDROID_LOCAL_MEDIA_QUERY_PARAMS.treeUri]: treeUri,

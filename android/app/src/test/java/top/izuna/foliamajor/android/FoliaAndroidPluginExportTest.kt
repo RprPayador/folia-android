@@ -92,5 +92,42 @@ class FoliaAndroidPluginExportTest {
         assertFalse("Task body must not execute after destroy", taskInvoked.get())
         assertFalse("Pending temp file must be cleaned up on rejection", pendingFile.exists())
         assertTrue("Export lock must be released on rejection", plugin.activePendingExportIdsSnapshot().isEmpty())
+        assertTrue("stagedExportExecutor must be shut down on destroy", plugin.stagedExportExecutor.isShutdown)
+    }
+
+    @Test
+    fun backgroundAndStagedExportTasksRunOffAiNetworkExecutor() {
+        val plugin = FoliaAndroidPlugin()
+        try {
+            val bgThread = java.util.concurrent.atomic.AtomicReference<String?>()
+            val bgLatch = java.util.concurrent.CountDownLatch(1)
+            assertTrue(
+                plugin.submitBackgroundTask {
+                    bgThread.set(Thread.currentThread().name)
+                    bgLatch.countDown()
+                },
+            )
+            assertTrue(bgLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(
+                "submitBackgroundTask must run on pluginIoExecutor (was ${bgThread.get()})",
+                bgThread.get().orEmpty().startsWith("folia-plugin-io-"),
+            )
+
+            val exportThread = java.util.concurrent.atomic.AtomicReference<String?>()
+            val exportLatch = java.util.concurrent.CountDownLatch(1)
+            assertTrue(
+                plugin.submitStagedExportTask {
+                    exportThread.set(Thread.currentThread().name)
+                    exportLatch.countDown()
+                },
+            )
+            assertTrue(exportLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(
+                "submitStagedExportTask must run on stagedExportExecutor (was ${exportThread.get()})",
+                exportThread.get().orEmpty().startsWith("folia-plugin-export-"),
+            )
+        } finally {
+            plugin.handleOnDestroy()
+        }
     }
 }

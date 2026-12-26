@@ -32,6 +32,7 @@ import top.izuna.foliamajor.android.ai.AiProxyRequest
 import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.local.AndroidSafLocalLibrary
+import top.izuna.foliamajor.android.local.SafLocalLibraryClient
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
@@ -48,6 +49,7 @@ import top.izuna.foliamajor.android.source.SourceProxyRequest
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
@@ -233,6 +235,12 @@ class FoliaAndroidPlugin : Plugin() {
         maxPoolSize = 4,
         queueCapacity = 64,
     )
+    internal val stagedExportExecutor: ThreadPoolExecutor = createBoundedExecutor(
+        namePrefix = "folia-plugin-export",
+        corePoolSize = 1,
+        maxPoolSize = 2,
+        queueCapacity = 8,
+    )
 
     internal enum class SoundCloudOAuthPhase {
         IDLE,
@@ -244,6 +252,7 @@ class FoliaAndroidPlugin : Plugin() {
     internal var sourceSecretStoreOverride: AndroidSourceSecretStore? = null
     internal var aiHttpProxyOverride: AndroidAiHttpProxy? = null
     internal var sourceHttpProxyOverride: AndroidSourceHttpProxy? = null
+    internal var safLocalLibraryOverride: SafLocalLibraryClient? = null
     internal var soundCloudOAuthManagerOverride: SoundCloudOAuthManager? = null
     internal var mainThreadPosterOverride: ((Runnable) -> Unit)? = null
     internal var mainThreadDelayedPosterOverride: ((Runnable, Long) -> Unit)? = null
@@ -306,6 +315,7 @@ class FoliaAndroidPlugin : Plugin() {
     private fun resolveSourceSecretStore(): AndroidSourceSecretStore = sourceSecretStoreOverride ?: sourceSecretStore
     private fun resolveAiHttpProxy(): AndroidAiHttpProxy = aiHttpProxyOverride ?: aiHttpProxy
     private fun resolveSourceHttpProxy(): AndroidSourceHttpProxy = sourceHttpProxyOverride ?: sourceHttpProxy
+    private fun resolveSafLocalLibrary(): SafLocalLibraryClient = safLocalLibraryOverride ?: safLocalLibrary
     private fun resolveSoundCloudOAuthManager(): SoundCloudOAuthManager = soundCloudOAuthManagerOverride ?: soundCloudOAuthManager
     private fun resolvePackageManager(): PackageManager = packageManagerOverride ?: context.packageManager
     private fun resolvePackageName(): String = packageNameOverride ?: context.packageName
@@ -508,12 +518,35 @@ class FoliaAndroidPlugin : Plugin() {
         onRejected: (() -> Unit)? = null,
         task: () -> Unit,
     ): Boolean {
-        if (isDestroyed.get() || aiExecutor.isShutdown) {
+        if (isDestroyed.get() || pluginIoExecutor.isShutdown) {
             onRejected?.invoke()
             return false
         }
         return try {
-            aiExecutor.execute {
+            pluginIoExecutor.execute {
+                if (isDestroyed.get()) {
+                    onRejected?.invoke()
+                    return@execute
+                }
+                task()
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            onRejected?.invoke()
+            false
+        }
+    }
+
+    internal fun submitStagedExportTask(
+        onRejected: (() -> Unit)? = null,
+        task: () -> Unit,
+    ): Boolean {
+        if (isDestroyed.get() || stagedExportExecutor.isShutdown) {
+            onRejected?.invoke()
+            return false
+        }
+        return try {
+            stagedExportExecutor.execute {
                 if (isDestroyed.get()) {
                     onRejected?.invoke()
                     return@execute
@@ -608,6 +641,7 @@ class FoliaAndroidPlugin : Plugin() {
         FoliaHttpClients.cancelByTag(httpScopeTag)
         aiExecutor.shutdownNow()
         pluginIoExecutor.shutdownNow()
+        stagedExportExecutor.shutdownNow()
         super.handleOnDestroy()
     }
 
@@ -1176,11 +1210,11 @@ class FoliaAndroidPlugin : Plugin() {
                     return@submitBackgroundTask
                 }
 
-                val started = submitBackgroundTask(
+                val started = submitStagedExportTask(
                     onRejected = {
                         created.abort()
                         releaseExportSlot(sessionId)
-                        call.resolve(buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
+                        safeResolve(call, buildExportFailurePayload("write-failed", "Android export executor is unavailable"))
                     },
                 ) {
                     created.start { runnable -> runnable.run() }
@@ -2379,7 +2413,8 @@ class FoliaAndroidPlugin : Plugin() {
         }
     }
 
-    private fun emitLocalScanProgress(active: Boolean, folderName: String, completedSongs: Int, totalSongs: Int) {
+    internal fun emitLocalScanProgress(active: Boolean, folderName: String, completedSongs: Int, totalSongs: Int) {
+        if (isDestroyed.get()) return
         val payload = JSObject().apply {
             put("active", active)
             put("folderName", folderName)
@@ -2388,6 +2423,7 @@ class FoliaAndroidPlugin : Plugin() {
         }
         val script = buildLocalScanProgressDispatchScript(active, folderName, completedSongs, totalSongs)
         val deliver = Runnable {
+            if (isDestroyed.get()) return@Runnable
             try {
                 bridge?.webView?.evaluateJavascript(script, null)
             } catch (_: Exception) {
@@ -2414,13 +2450,13 @@ class FoliaAndroidPlugin : Plugin() {
         try {
             startActivityForResult(call, intent, "handlePickLocalDirectoryResult")
         } catch (_: ActivityNotFoundException) {
-            call.resolve(JSObject().apply {
+            safeResolve(call, JSObject().apply {
                 put("status", "failed")
                 put("reason", "picker-unavailable")
                 put("message", "Android document tree picker is unavailable on this device")
             })
         } catch (err: Exception) {
-            call.resolve(JSObject().apply {
+            safeResolve(call, JSObject().apply {
                 put("status", "failed")
                 put("reason", "picker-failed")
                 put("message", err.message ?: "Failed to open Android folder picker")
@@ -2433,25 +2469,36 @@ class FoliaAndroidPlugin : Plugin() {
         if (call == null) return
         val treeUri = result.data?.data
         if (result.resultCode != Activity.RESULT_OK || treeUri == null) {
-            call.resolve(JSObject().apply {
+            safeResolve(call, JSObject().apply {
                 put("status", "cancelled")
             })
             return
         }
-        aiExecutor.execute {
+        submitIoTask(call = call, rejectedMessage = "Plugin is destroyed") {
             try {
-                val persisted = safLocalLibrary.persistTreePermission(treeUri)
-                val displayName = safLocalLibrary.resolveTreeDisplayName(treeUri)
-                call.resolve(JSObject().apply {
+                val library = resolveSafLocalLibrary()
+                val persisted = library.persistTreePermission(treeUri)
+                if (!persisted) {
+                    safeResolve(call, JSObject().apply {
+                        put("status", "failed")
+                        put("reason", "persist-failed")
+                        put("persisted", false)
+                        put("message", "Android did not grant persistable folder permission")
+                    })
+                    return@submitIoTask
+                }
+                val displayName = library.resolveTreeDisplayName(treeUri)
+                safeResolve(call, JSObject().apply {
                     put("status", "selected")
                     put("treeUri", treeUri.toString())
                     put("displayName", displayName)
-                    put("persisted", persisted)
+                    put("persisted", true)
                 })
             } catch (err: Exception) {
-                call.resolve(JSObject().apply {
+                safeResolve(call, JSObject().apply {
                     put("status", "failed")
                     put("reason", "persist-failed")
+                    put("persisted", false)
                     put("message", err.message ?: "Failed to persist folder permission")
                 })
             }
@@ -2460,9 +2507,9 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun listLocalDirectories(call: PluginCall) {
-        aiExecutor.execute {
+        submitIoTask(call = call, rejectedMessage = "Plugin is destroyed") {
             try {
-                val dirs = safLocalLibrary.listAuthorizedDirectories()
+                val dirs = resolveSafLocalLibrary().listAuthorizedDirectories()
                 val arr = JSArray()
                 for (dir in dirs) {
                     arr.put(JSObject().apply {
@@ -2471,11 +2518,11 @@ class FoliaAndroidPlugin : Plugin() {
                         put("readable", dir.readable)
                     })
                 }
-                call.resolve(JSObject().apply {
+                safeResolve(call, JSObject().apply {
                     put("directories", arr)
                 })
             } catch (err: Exception) {
-                call.reject("Failed to list authorized local directories", err)
+                safeReject(call, "Failed to list authorized local directories", err)
             }
         }
     }
@@ -2484,23 +2531,23 @@ class FoliaAndroidPlugin : Plugin() {
     fun checkLocalDirectoryPermission(call: PluginCall) {
         val treeUri = call.getString("treeUri")?.trim().orEmpty()
         if (treeUri.isEmpty()) {
-            call.resolve(JSObject().apply {
+            safeResolve(call, JSObject().apply {
                 put("granted", false)
                 put("readable", false)
                 put("displayName", "")
             })
             return
         }
-        aiExecutor.execute {
+        submitIoTask(call = call, rejectedMessage = "Plugin is destroyed") {
             try {
-                val info = safLocalLibrary.checkTreePermission(treeUri)
-                call.resolve(JSObject().apply {
+                val info = resolveSafLocalLibrary().checkTreePermission(treeUri)
+                safeResolve(call, JSObject().apply {
                     put("granted", info.readable)
                     put("readable", info.readable)
                     put("displayName", info.displayName)
                 })
             } catch (err: Exception) {
-                call.reject("Failed to check local directory permission", err)
+                safeReject(call, "Failed to check local directory permission", err)
             }
         }
     }
@@ -2509,12 +2556,16 @@ class FoliaAndroidPlugin : Plugin() {
     fun releaseLocalDirectory(call: PluginCall) {
         val treeUri = call.getString("treeUri")?.trim().orEmpty()
         if (treeUri.isEmpty()) {
-            call.resolve(JSObject().apply { put("released", false) })
+            safeResolve(call, JSObject().apply { put("released", false) })
             return
         }
-        aiExecutor.execute {
-            val released = safLocalLibrary.releaseTreePermission(treeUri)
-            call.resolve(JSObject().apply { put("released", released) })
+        submitIoTask(call = call, rejectedMessage = "Plugin is destroyed") {
+            try {
+                val released = resolveSafLocalLibrary().releaseTreePermission(treeUri)
+                safeResolve(call, JSObject().apply { put("released", released) })
+            } catch (err: Exception) {
+                safeReject(call, "Failed to release local directory permission", err)
+            }
         }
     }
 
@@ -2522,7 +2573,7 @@ class FoliaAndroidPlugin : Plugin() {
     fun scanLocalDirectory(call: PluginCall) {
         val treeUri = call.getString("treeUri")?.trim().orEmpty()
         if (treeUri.isEmpty()) {
-            call.reject("treeUri is required")
+            safeReject(call, "treeUri is required")
             return
         }
         val rootFolderName = call.getString("rootFolderName")?.trim()
@@ -2545,22 +2596,24 @@ class FoliaAndroidPlugin : Plugin() {
             }
         }
 
-        aiExecutor.execute {
+        submitIoTask(call = call, rejectedMessage = "Plugin is destroyed") {
             var activeFolder = rootFolderName.orEmpty()
             var lastCompleted = 0
             var lastTotal = 0
             try {
-                val result = safLocalLibrary.scanTree(
+                val result = resolveSafLocalLibrary().scanTree(
                     treeUriString = treeUri,
                     rootFolderNameOverride = rootFolderName,
                     ignoredFolderPaths = ignoredFolderPaths,
                     knownSignatures = knownSignatures,
+                    isCancelled = { isDestroyed.get() || Thread.currentThread().isInterrupted },
                 ) { completed, total, folder ->
                     activeFolder = folder
                     lastCompleted = completed
                     lastTotal = total
                     emitLocalScanProgress(true, folder, completed, total)
                 }
+                if (isDestroyed.get()) return@submitIoTask
                 emitLocalScanProgress(false, result.rootFolderName, result.audioTracks.size, result.audioTracks.size)
 
                 val filesArr = JSArray()
@@ -2607,7 +2660,7 @@ class FoliaAndroidPlugin : Plugin() {
                         put("kind", lyric.kind)
                         put("size", lyric.size)
                         put("lastModified", lyric.lastModified)
-                        put("content", lyric.content)
+                        put("documentUri", lyric.documentUri)
                     })
                 }
 
@@ -2629,7 +2682,7 @@ class FoliaAndroidPlugin : Plugin() {
                     unreadableArr.put(path)
                 }
 
-                call.resolve(JSObject().apply {
+                safeResolve(call, JSObject().apply {
                     put("treeUri", result.treeUri)
                     put("rootFolderName", result.rootFolderName)
                     put("relevantFileCount", result.relevantFileCount)
@@ -2640,11 +2693,16 @@ class FoliaAndroidPlugin : Plugin() {
                     put("lyrics", lyricsArr)
                     put("covers", coversArr)
                 })
-            } catch (err: Exception) {
-                if (lastTotal > 0 || activeFolder.isNotEmpty()) {
+            } catch (_: CancellationException) {
+                if (!isDestroyed.get() && (lastTotal > 0 || activeFolder.isNotEmpty())) {
                     emitLocalScanProgress(false, activeFolder, lastCompleted, lastTotal)
                 }
-                call.reject("Failed to scan local directory", err)
+                safeReject(call, "Local directory scan cancelled")
+            } catch (err: Exception) {
+                if (!isDestroyed.get() && (lastTotal > 0 || activeFolder.isNotEmpty())) {
+                    emitLocalScanProgress(false, activeFolder, lastCompleted, lastTotal)
+                }
+                safeReject(call, "Failed to scan local directory", err)
             }
         }
     }

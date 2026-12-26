@@ -1,7 +1,11 @@
 package top.izuna.foliamajor.android
 
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.result.ActivityResult
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import okhttp3.Dispatcher
@@ -24,6 +28,10 @@ import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
 import top.izuna.foliamajor.android.ai.SecretCipher
+import top.izuna.foliamajor.android.local.SafDirectoryInfo
+import top.izuna.foliamajor.android.local.SafLocalLibraryClient
+import top.izuna.foliamajor.android.local.SafLyricFileEntry
+import top.izuna.foliamajor.android.local.SafScanResult
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
@@ -31,6 +39,7 @@ import top.izuna.foliamajor.android.source.SourceProxyRegistry
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.Proxy
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -142,6 +151,14 @@ class FoliaAndroidPluginLifecycleTest {
             assertTrue(plugin.pluginIoExecutor.allowsCoreThreadTimeOut())
             assertTrue(plugin.pluginIoExecutor.queue is LinkedBlockingQueue)
             assertEquals(64, plugin.pluginIoExecutor.queue.remainingCapacity() + plugin.pluginIoExecutor.queue.size)
+
+            assertNotSame(plugin.aiExecutor, plugin.stagedExportExecutor)
+            assertNotSame(plugin.pluginIoExecutor, plugin.stagedExportExecutor)
+            assertEquals(1, plugin.stagedExportExecutor.corePoolSize)
+            assertEquals(2, plugin.stagedExportExecutor.maximumPoolSize)
+            assertTrue(plugin.stagedExportExecutor.allowsCoreThreadTimeOut())
+            assertTrue(plugin.stagedExportExecutor.queue is LinkedBlockingQueue)
+            assertEquals(8, plugin.stagedExportExecutor.queue.remainingCapacity() + plugin.stagedExportExecutor.queue.size)
         } finally {
             invokeHandleOnDestroy(plugin)
         }
@@ -311,6 +328,257 @@ class FoliaAndroidPluginLifecycleTest {
         assertEquals(1, postDestroyProxyCall.rejectCount.get())
 
         dispatcher.executorService.shutdownNow()
+    }
+
+    private fun invokeHandlePickLocalDirectoryResult(
+        plugin: FoliaAndroidPlugin,
+        call: PluginCall,
+        result: ActivityResult,
+    ) {
+        val method = FoliaAndroidPlugin::class.java.getDeclaredMethod(
+            "handlePickLocalDirectoryResult",
+            PluginCall::class.java,
+            ActivityResult::class.java,
+        )
+        method.isAccessible = true
+        method.invoke(plugin, call, result)
+    }
+
+    @Test
+    fun safMethodsRejectSafelyAfterDestroyWithoutRejectedExecutionException() {
+        val plugin = FoliaAndroidPlugin()
+        val postedToMain = AtomicInteger(0)
+        plugin.mainThreadPosterOverride = {
+            postedToMain.incrementAndGet()
+            it.run()
+        }
+        plugin.isOnMainThreadOverride = { false }
+
+        invokeHandleOnDestroy(plugin)
+        assertTrue(plugin.stagedExportExecutor.isShutdown)
+
+        // 1. listLocalDirectories
+        val listCall = CapturingPluginCall("listLocalDirectories")
+        plugin.listLocalDirectories(listCall)
+        assertEquals(0, listCall.resolveCount.get())
+        assertEquals(1, listCall.rejectCount.get())
+
+        // 2. checkLocalDirectoryPermission
+        val checkCall = CapturingPluginCall(
+            "checkLocalDirectoryPermission",
+            JSObject().apply { put("treeUri", "content://com.android.externalstorage.documents/tree/primary%3AMusic") },
+        )
+        plugin.checkLocalDirectoryPermission(checkCall)
+        assertEquals(0, checkCall.resolveCount.get())
+        assertEquals(1, checkCall.rejectCount.get())
+
+        // 3. releaseLocalDirectory
+        val releaseCall = CapturingPluginCall(
+            "releaseLocalDirectory",
+            JSObject().apply { put("treeUri", "content://com.android.externalstorage.documents/tree/primary%3AMusic") },
+        )
+        plugin.releaseLocalDirectory(releaseCall)
+        assertEquals(0, releaseCall.resolveCount.get())
+        assertEquals(1, releaseCall.rejectCount.get())
+
+        // 4. scanLocalDirectory
+        val scanCall = CapturingPluginCall(
+            "scanLocalDirectory",
+            JSObject().apply { put("treeUri", "content://com.android.externalstorage.documents/tree/primary%3AMusic") },
+        )
+        plugin.scanLocalDirectory(scanCall)
+        assertEquals(0, scanCall.resolveCount.get())
+        assertEquals(1, scanCall.rejectCount.get())
+
+        // 5. handlePickLocalDirectoryResult with fake Uri intent
+        val fakeUri: Uri = android.net.TestUri("content://test/tree/primary%3AMusic")
+        val fakeIntent = object : Intent() {
+            override fun getData(): Uri = fakeUri
+        }
+        val pickCall = CapturingPluginCall("pickLocalDirectory")
+        invokeHandlePickLocalDirectoryResult(plugin, pickCall, ActivityResult(Activity.RESULT_OK, fakeIntent))
+        assertEquals(0, pickCall.resolveCount.get())
+        assertEquals(1, pickCall.rejectCount.get())
+
+        // 6. emitLocalScanProgress must not post to main thread after destroy
+        plugin.emitLocalScanProgress(true, "Music", 1, 10)
+        assertEquals(0, postedToMain.get())
+    }
+
+    @Test
+    fun handlePickLocalDirectoryResultFailsWhenPersistTreePermissionReturnsFalseAndScanOmitsLyricContent() {
+        val plugin = FoliaAndroidPlugin()
+        val persistResult = AtomicBoolean(false)
+        val treeUriStr = "content://com.android.externalstorage.documents/tree/primary%3AMusic"
+        val lyricDocUri = "content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2F01.lrc"
+
+        plugin.safLocalLibraryOverride = object : SafLocalLibraryClient {
+            override fun persistTreePermission(treeUri: Uri): Boolean = persistResult.get()
+            override fun releaseTreePermission(treeUriString: String): Boolean = true
+            override fun resolveTreeDisplayName(treeUri: Uri): String = "Music"
+            override fun listAuthorizedDirectories(): List<SafDirectoryInfo> = emptyList()
+            override fun checkTreePermission(treeUriString: String): SafDirectoryInfo =
+                SafDirectoryInfo(treeUriString, "Music", true)
+            override fun scanTree(
+                treeUriString: String,
+                rootFolderNameOverride: String?,
+                ignoredFolderPaths: Set<String>,
+                knownSignatures: Map<String, String>,
+                isCancelled: () -> Boolean,
+                onProgress: (completed: Int, total: Int, folderName: String) -> Unit,
+            ): SafScanResult = SafScanResult(
+                treeUri = treeUriString,
+                rootFolderName = "Music",
+                relevantFileCount = 1,
+                ignoreRuleCount = 0,
+                unreadablePaths = emptyList(),
+                files = emptyList(),
+                audioTracks = emptyList(),
+                lyrics = listOf(
+                    SafLyricFileEntry(
+                        name = "01.lrc",
+                        relativePath = "Music/01.lrc",
+                        kind = "lyric",
+                        size = 42L,
+                        lastModified = 100L,
+                        documentUri = lyricDocUri,
+                    ),
+                ),
+                covers = emptyList(),
+            )
+        }
+
+        val fakeUri: Uri = android.net.TestUri(treeUriStr)
+        val fakeIntent = object : Intent() {
+            override fun getData(): Uri = fakeUri
+        }
+
+        try {
+            val failedPickCall = CapturingPluginCall("pickLocalDirectory")
+            invokeHandlePickLocalDirectoryResult(plugin, failedPickCall, ActivityResult(Activity.RESULT_OK, fakeIntent))
+            assertTrue(failedPickCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue(failedPickCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
+            val failedPayload = failedPickCall.resolvedData.get()
+            assertEquals("failed", failedPayload?.getString("status"))
+            assertEquals("persist-failed", failedPayload?.getString("reason"))
+            assertEquals(false, failedPayload?.getBoolean("persisted"))
+
+            persistResult.set(true)
+            val okPickCall = CapturingPluginCall("pickLocalDirectory")
+            invokeHandlePickLocalDirectoryResult(plugin, okPickCall, ActivityResult(Activity.RESULT_OK, fakeIntent))
+            assertTrue(okPickCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            val okPayload = okPickCall.resolvedData.get()
+            assertEquals("selected", okPayload?.getString("status"))
+            assertEquals(true, okPayload?.getBoolean("persisted"))
+
+            val scanCall = CapturingPluginCall(
+                "scanLocalDirectory",
+                JSObject().apply { put("treeUri", treeUriStr) },
+            )
+            plugin.scanLocalDirectory(scanCall)
+            assertTrue(scanCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue(scanCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
+            val lyricsArr = scanCall.resolvedData.get()?.getJSONArray("lyrics")
+            assertEquals(1, lyricsArr?.length())
+            val lyricObj = lyricsArr?.getJSONObject(0)
+            assertEquals(lyricDocUri, lyricObj?.getString("documentUri"))
+            assertFalse("scanLocalDirectory must not serialize lyric content", lyricObj?.has("content") == true)
+        } finally {
+            invokeHandleOnDestroy(plugin)
+        }
+    }
+
+    @Test
+    fun stagedExportAndLocalScanDoNotStarveAiNetworkExecutorAndDestroyCancelsScan() {
+        val plugin = FoliaAndroidPlugin()
+        val exportStarted = CountDownLatch(1)
+        val scanStarted = CountDownLatch(1)
+        val releaseExport = CountDownLatch(1)
+        val scanCancelledObserved = CountDownLatch(1)
+        val progressAfterDestroy = AtomicInteger(0)
+
+        plugin.mainThreadPosterOverride = { runnable ->
+            if (plugin.isDestroyed.get()) {
+                progressAfterDestroy.incrementAndGet()
+            }
+            runnable.run()
+        }
+        plugin.isOnMainThreadOverride = { false }
+
+        plugin.safLocalLibraryOverride = object : SafLocalLibraryClient {
+            override fun persistTreePermission(treeUri: Uri): Boolean = true
+            override fun releaseTreePermission(treeUriString: String): Boolean = true
+            override fun resolveTreeDisplayName(treeUri: Uri): String = "Music"
+            override fun listAuthorizedDirectories(): List<SafDirectoryInfo> = emptyList()
+            override fun checkTreePermission(treeUriString: String): SafDirectoryInfo =
+                SafDirectoryInfo(treeUriString, "Music", true)
+            override fun scanTree(
+                treeUriString: String,
+                rootFolderNameOverride: String?,
+                ignoredFolderPaths: Set<String>,
+                knownSignatures: Map<String, String>,
+                isCancelled: () -> Boolean,
+                onProgress: (completed: Int, total: Int, folderName: String) -> Unit,
+            ): SafScanResult {
+                scanStarted.countDown()
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (System.currentTimeMillis() < deadline) {
+                    if (isCancelled()) {
+                        scanCancelledObserved.countDown()
+                        throw CancellationException("Cancelled by destroy")
+                    }
+                    try {
+                        Thread.sleep(10L)
+                    } catch (_: InterruptedException) {
+                        scanCancelledObserved.countDown()
+                        throw CancellationException("Interrupted by destroy")
+                    }
+                }
+                throw AssertionError("Expected scanTree to observe cancellation")
+            }
+        }
+
+        try {
+            // Occupy stagedExportExecutor with a blocking task (simulating 60s accept loop)
+            assertTrue(
+                plugin.submitStagedExportTask {
+                    exportStarted.countDown()
+                    releaseExport.await(5, TimeUnit.SECONDS)
+                },
+            )
+            assertTrue(exportStarted.await(5, TimeUnit.SECONDS))
+
+            // Start long-running SAF scan on pluginIoExecutor
+            val scanCall = CapturingPluginCall(
+                "scanLocalDirectory",
+                JSObject().apply { put("treeUri", "content://com.android.externalstorage.documents/tree/primary%3AMusic") },
+            )
+            plugin.scanLocalDirectory(scanCall)
+            assertTrue(scanStarted.await(5, TimeUnit.SECONDS))
+
+            // Network task on aiExecutor must still run immediately without starvation
+            val networkThreadName = AtomicReference<String?>()
+            val networkDone = CountDownLatch(1)
+            assertTrue(
+                plugin.submitNetworkTask {
+                    networkThreadName.set(Thread.currentThread().name)
+                    networkDone.countDown()
+                },
+            )
+            assertTrue(networkDone.await(2, TimeUnit.SECONDS))
+            assertTrue(networkThreadName.get().orEmpty().startsWith("folia-plugin-net-"))
+
+            // Trigger plugin destroy while scan is active: scan observes cancellation quickly
+            invokeHandleOnDestroy(plugin)
+            assertTrue(scanCancelledObserved.await(3, TimeUnit.SECONDS))
+            assertEquals(0, scanCall.resolveCount.get())
+            assertEquals(0, progressAfterDestroy.get())
+        } finally {
+            releaseExport.countDown()
+            if (!plugin.isDestroyed.get()) {
+                invokeHandleOnDestroy(plugin)
+            }
+        }
     }
 
     @Test
