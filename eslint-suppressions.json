@@ -10070,11 +10070,6 @@
       "count": 7
     }
   },
-  "src/services/sync/syncArchive.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
-    }
-  },
   "src/services/sync/syncClient.ts": {
     "@typescript-eslint/no-misused-spread": {
       "count": 1
