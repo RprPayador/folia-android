@@ -380,6 +380,7 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
             sharedProps={props}
             disableSplitIntroPreview
         >
+            <div data-visualizer-safe-area="true" className="absolute inset-0 flex flex-col items-center justify-center">
             <AnimatePresence mode="wait" initial={false}>
                 {isAndroidSplitStage ? (
                     <motion.div
@@ -573,6 +574,7 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
                     </motion.div>
                 )}
             </AnimatePresence>
+            </div>
         </VisualizerShell>
     );
 };

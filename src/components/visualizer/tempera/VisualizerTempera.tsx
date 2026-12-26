@@ -12,6 +12,7 @@ import { useVisualizerPixiHost } from '../pixi/pixiRuntimeHost';
 import { useLyricRenderQuality } from '../renderQuality/useLyricRenderQuality';
 import { useVisualizerRuntime } from '../runtime';
 import { useVisualizerSongCommit } from '../songHandover';
+import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
 import VisualizerShell from '../VisualizerShell';
 import VisualizerSubtitleOverlay from '../VisualizerSubtitleOverlay';
 import type {
@@ -68,6 +69,10 @@ const VisualizerTempera: React.FC<VisualizerSharedProps> = (props) => {
     const antialias = resolveLyricAntialias(isPreviewMode ? 'auto' : renderQuality.antialias, !temperaTuning.postProcessEnabled);
     const renderScaleRef = useRef(renderScale);
     renderScaleRef.current = renderScale;
+    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
+    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
+    const safeInsetLeftRef = useRef(safeInsetLeft);
+    safeInsetLeftRef.current = safeInsetLeft;
     const latestSongMetadataRef = useRef<TemperaSongMetadata>({
         title: songTitle,
         artist: songArtist,
@@ -220,11 +225,13 @@ const VisualizerTempera: React.FC<VisualizerSharedProps> = (props) => {
                 songArtist: metadata.artist,
                 songAlbum: metadata.album,
                 signal,
+                safeInsetLeft: safeInsetLeftRef.current,
             });
             runtime.setSongMetadata(latestSongMetadataRef.current);
             // The tuning may have moved on while Pixi was importing or initializing.
             runtime.setTuning(temperaTuningRef.current);
             runtime.setRenderScale(renderScaleRef.current);
+            runtime.setSafeInsetLeft(safeInsetLeftRef.current);
             // The pause state may have changed while Pixi was importing or initializing.
             runtime.setPaused(pausedRef.current);
             return runtime;
@@ -252,6 +259,10 @@ const VisualizerTempera: React.FC<VisualizerSharedProps> = (props) => {
         runtimeRef.current?.setPaused(paused);
     }, [paused]);
 
+    useEffect(() => {
+        runtimeRef.current?.setSafeInsetLeft(safeInsetLeft);
+    }, [safeInsetLeft, runtimeRef]);
+
     useEffect(() => currentTime.on('change', () => {
         if (paused) runtimeRef.current?.renderOnce();
     }), [currentTime, paused]);
@@ -274,6 +285,7 @@ const VisualizerTempera: React.FC<VisualizerSharedProps> = (props) => {
                 <div ref={hostRef} className="absolute inset-0 z-10" aria-hidden="true" />
                 {(runtimeFailed || program.paragraphs.length === 0) && (
                     <div
+                        data-visualizer-safe-area="true"
                         className="absolute inset-0 flex items-center justify-center px-10 text-center transition-opacity duration-300"
                         style={{
                             color: theme.primaryColor,

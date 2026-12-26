@@ -25,6 +25,7 @@ import PendoloRotatingLine, { type PendoloStandUp } from './PendoloRotatingLine'
 import { resolvePendoloWaveReach, usePendoloBeatFx } from './usePendoloBeatFx';
 import { useVisualizerSettingsStore } from '../../../stores/useVisualizerSettingsStore';
 import { smartBeatActive } from '../../../services/beatFx/beatEffects';
+import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
 
 const PENDOLO_SCROLL_IDLE_RESET_MS = 2500;
 /** Peak alpha of the beat halo's front, at full strength (additive). */
@@ -368,18 +369,25 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
     const fontWeight = useMemo(() => resolveThemeFontWeight(theme, 400), [theme]);
 
     // 歌词左右镜像（#1124）：表盘在右、弧线朝左；关着时 sideSign 是 1，一切和原来一样
+    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || Boolean(props.staticMode));
+    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
+    const safeLeftPx = viewportSize.width * safeInsetLeft;
+    const safeWidth = Math.max(240, viewportSize.width - safeLeftPx);
     const mirrored = pendoloTuning.mirrorLayout === true;
     const sideSign = mirrored ? -1 : 1;
-    const centerX = resolvePendoloWheelCenterX(viewportSize.width, pendoloTuning);
+    const centerX = safeLeftPx + resolvePendoloWheelCenterX(safeWidth, pendoloTuning);
     const centerY = viewportSize.height * pendoloTuning.wheelCenterY;
-    const baseRadius = Math.min(viewportSize.width, viewportSize.height) * pendoloTuning.arcRadius;
-    const lyricRadiusOffset = Math.min(viewportSize.width, viewportSize.height) * 0.06;
+    const baseRadius = Math.min(safeWidth, viewportSize.height) * pendoloTuning.arcRadius;
+    const lyricRadiusOffset = Math.min(safeWidth, viewportSize.height) * 0.06;
     const lyricRingRadius = baseRadius + lyricRadiusOffset;
 
     const maxItemX = centerX + baseRadius;
     const availableTextWidth = Math.max(
         140,
-        Math.min(viewportSize.width * 0.46, mirrored ? centerX - baseRadius - 48 : viewportSize.width - maxItemX - 48),
+        Math.min(
+            safeWidth * 0.46,
+            mirrored ? centerX - baseRadius - safeLeftPx - 48 : viewportSize.width - maxItemX - 48,
+        ),
     );
     // 表盘倾斜：歌词和摆轮图标放在一层里整体按倾斜投影（它们已经按镜像排过），表盘画布还要先镜像
     // Canvas2D 回退画不了透视，歌词层却是 matrix3d 透视加视差，两边会对不上：回退时整体不倾斜
@@ -491,17 +499,22 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
 
     // Calculate line items for wheel
     const lineItems = useMemo(() => {
-        return calculatePendoloWheelLayout(
+        const items = calculatePendoloWheelLayout(
             lines,
             targetLineIndex,
             0,
-            viewportSize.width,
+            safeWidth,
             viewportSize.height,
             pendoloTuning,
             lyricRadiusOffset,
             lineBlockHeights,
         );
-    }, [lineBlockHeights, lines, targetLineIndex, viewportSize, pendoloTuning]);
+        if (safeLeftPx <= 0) return items;
+        return items.map(item => ({
+            ...item,
+            x: item.x + safeLeftPx,
+        }));
+    }, [lineBlockHeights, lines, lyricRadiusOffset, pendoloTuning, safeLeftPx, safeWidth, targetLineIndex, viewportSize.height]);
 
     const primaryTextColor = theme.primaryColor || '#FFFFFF';
     const accentTextColor = theme.accentColor || '#3B82F6';

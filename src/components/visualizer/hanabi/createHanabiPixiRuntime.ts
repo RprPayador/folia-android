@@ -67,6 +67,8 @@ export interface HanabiRuntimeOptions {
     /** MSAA：建上下文时定，原来写死关着。 */
     antialias: boolean;
     signal?: AbortSignal;
+    /** Horizontal left safe-area inset ratio (0..0.65) for Android split-landscape framing. */
+    safeInsetLeft?: number;
 }
 
 /** 场景要重建时等多久（滑块拖动、窗口拖拽缩放时不每帧重建）。 */
@@ -265,9 +267,17 @@ export class HanabiPixiRuntime {
         ));
     }
 
+    private safeArea() {
+        const inset = Math.max(0, Math.min(0.65, Number.isFinite(this.options.safeInsetLeft) ? (this.options.safeInsetLeft ?? 0) : 0));
+        const left = Math.round(this.width * inset);
+        const width = Math.max(MIN_WIDTH, this.width - left);
+        return { left, width, centerX: left + width / 2 };
+    }
+
     private buildEntry(song: HanabiSongContext, index: number) {
+        const safe = this.safeArea();
         return buildHanabiSceneEntry(this.pixi, {
-            width: this.width,
+            width: safe.width,
             height: this.height,
             resolution: this.renderResolution,
             program: song.program,
@@ -306,6 +316,15 @@ export class HanabiPixiRuntime {
         if (!this.texturesReleasable || this.sceneCache.hasRetired || this.songSwap.active) return;
         this.texturesReleasable = false;
         this.retiredTextures.splice(0).forEach(textures => textures.destroy());
+    }
+
+    /** 就地更新分屏左侧安全区比例：保持夜空与全屏辉光全幅，场景与片尾卡重建到右侧安全区。 */
+    setSafeInsetLeft(safeInsetLeft: number) {
+        const next = Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0;
+        if (this.destroyed || (this.options.safeInsetLeft ?? 0) === next) return;
+        this.options.safeInsetLeft = next;
+        this.rebuildDue = true;
+        if (this.options.paused) this.renderOnce();
     }
 
     private renderFrame = () => {
@@ -363,6 +382,7 @@ export class HanabiPixiRuntime {
         this.applyBeatPulse();
         this.applyScreenBloom(time);
 
+        const safe = this.safeArea();
         const lyricAlpha = creditsFrame.active ? creditsFrame.lyricAlpha : 1;
         const lyricBlur = creditsFrame.active ? creditsFrame.lyricBlur : 0;
         const blurResolution = this.renderResolution * 0.5;
@@ -380,9 +400,10 @@ export class HanabiPixiRuntime {
                 y: layer.y,
                 // 段落转场的旋转跟着「旋转」设置与整首歌的旋转方向走；仅显示歌词文字时不转。
                 rotation: layer.rotation * spinTurn,
-            }, { width: this.width, height: this.height }, blurResolution);
+            }, { width: safe.width, height: this.height }, blurResolution);
         });
-        this.credits.update(time, creditsFrame, this.width, this.height);
+        this.credits.holder.x = safe.left;
+        this.credits.update(time, creditsFrame, safe.width, this.height);
     };
 
     /** 缓存里的场景（当前段与预建好的下一段）谁有马上要出场的镜头就备一个；做了返回 true。 */
@@ -432,13 +453,14 @@ export class HanabiPixiRuntime {
         if (!this.sceneLayer.filters?.includes(this.screenBloom)) this.sceneLayer.filters = [this.screenBloom];
     }
 
-    /** 「随拍推镜」：整个场景层以画面中心推近、左右轻摆；没有拍时复原。 */
+    /** 「随拍推镜」：整个场景层以安全区中心推近、左右轻摆；没有拍时复原。 */
     private applyBeatPulse() {
         const strength = this.options.staticMode || this.options.tuning.textOnly || !isBeatFxReady()
             ? 0
             : getBeatEffectStrength(BEAT_EFFECT_IDS.hanabiBeatPulse);
-        this.sceneLayer.pivot.set(this.width / 2, this.height / 2);
-        this.sceneLayer.position.set(this.width / 2, this.height / 2);
+        const safe = this.safeArea();
+        this.sceneLayer.pivot.set(safe.width / 2, this.height / 2);
+        this.sceneLayer.position.set(safe.centerX, this.height / 2);
         if (strength <= 0) {
             this.sceneLayer.scale.set(1);
             this.sceneLayer.rotation = 0;
@@ -456,7 +478,7 @@ export class HanabiPixiRuntime {
 
     private creditBuildContext(theme: Theme) {
         return {
-            width: this.width,
+            width: this.safeArea().width,
             height: this.height,
             resolution: this.renderResolution,
             theme: this.themeFor(theme),

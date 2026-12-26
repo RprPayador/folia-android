@@ -517,50 +517,51 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
 
     return (
         <VisualizerShell
-            ref={containerRef}
             theme={theme}
             audioPower={audioPower}
             audioBands={audioBands}
             sharedProps={props}
         >
-            <div
-                ref={lineLayerRef}
-                className="absolute inset-0 z-10 pointer-events-none"
-                style={{
-                    opacity: 0,
-                    filter: 'none',
-                    transform: 'scale(1)',
-                    transformOrigin: '50% 42%',
-                    perspective: '1000px',
-                }}
-            >
-                <div ref={overlayRef} className="absolute inset-0 w-full h-full pointer-events-none select-none" />
-                <canvas ref={textCanvasRef} aria-hidden="true" className="absolute inset-0 w-full h-full" />
-            </div>
+            <div ref={containerRef} data-visualizer-safe-area="true" className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+                <div
+                    ref={lineLayerRef}
+                    className="absolute inset-0 z-10 pointer-events-none"
+                    style={{
+                        opacity: 0,
+                        filter: 'none',
+                        transform: 'scale(1)',
+                        transformOrigin: '50% 42%',
+                        perspective: '1000px',
+                    }}
+                >
+                    <div ref={overlayRef} className="absolute inset-0 w-full h-full pointer-events-none select-none" />
+                    <canvas ref={textCanvasRef} aria-hidden="true" className="absolute inset-0 w-full h-full" />
+                </div>
 
-            {showText && activeLine?.fullText ? (
-                <p className="sr-only">{activeLine.fullText}</p>
-            ) : null}
+                {showText && activeLine?.fullText ? (
+                    <p className="sr-only">{activeLine.fullText}</p>
+                ) : null}
 
-            <div className="relative z-10 w-full h-[70vh] flex items-center justify-center p-8 pointer-events-none">
-                <AnimatePresence mode="wait">
-                    {showText && !activeLine && (
-                        <motion.div
-                            key="empty"
-                            data-visualizer-waiting-fallback="true"
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            className="text-2xl opacity-50 absolute"
-                            style={{
-                                color: theme.secondaryColor,
-                                fontSize: emptyFontSize,
-                            }}
-                        >
-                            {t('ui.waitingForMusic')}
-                        </motion.div>
-                    )}
-                </AnimatePresence>
+                <div className="relative z-10 w-full h-[70vh] flex items-center justify-center p-8 pointer-events-none">
+                    <AnimatePresence mode="wait">
+                        {showText && !activeLine && (
+                            <motion.div
+                                key="empty"
+                                data-visualizer-waiting-fallback="true"
+                                initial={{ opacity: 0 }}
+                                animate={{ opacity: 1 }}
+                                exit={{ opacity: 0 }}
+                                className="text-2xl opacity-50 absolute"
+                                style={{
+                                    color: theme.secondaryColor,
+                                    fontSize: emptyFontSize,
+                                }}
+                            >
+                                {t('ui.waitingForMusic')}
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
+                </div>
             </div>
 
             <VisualizerSubtitleOverlay

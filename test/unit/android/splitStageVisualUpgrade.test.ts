@@ -104,16 +104,22 @@ const setViewportSize = (width: number, height: number) => {
 };
 
 describe('Solution 1: Unified full-bleed background, lyric safe-zone & Android shader defaults', () => {
-    it('keeps player-visual-surface full-bleed and scopes right-58% framing to foreground lyric & harmony layers', () => {
+    it('keeps player-visual-surface and visualizer styles 100% full-bleed, scopes safe-area/subtitle/harmony layers to right 58%, and removes .android-split-veil', () => {
         const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
 
         expect(css).toContain("html[data-android-stage='split-landscape'] [data-testid='player-visual-surface']");
         expect(css).toMatch(/html\[data-android-stage='split-landscape'\]\s*\[data-testid='player-visual-surface'\][\s\S]*?width:\s*100%/);
         expect(css).toContain("html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-style]");
+        expect(css).toMatch(/html\[data-android-stage='split-landscape'\]\s*\[data-testid='player-visual-surface'\]\s*\[data-visualizer-style\]\s*\{[^}]*left:\s*0\s*!important;[^}]*width:\s*100%\s*!important;/);
+        expect(css).toContain("html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true']");
+        expect(css).toContain("html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-subtitle-overlay='true']");
         expect(css).toContain("html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true']");
-        expect(css).toContain('width: 58%');
+        expect(css).toContain('left: var(--folia-split-stage-inset-left, 42%) !important;');
         expect(css).not.toContain('.android-split-backdrop');
-        expect(css).toContain('.android-split-veil');
+        expect(css).not.toContain('.android-split-veil');
+        expect(css).not.toContain('--android-split-veil-bg');
+        expect(css).toContain('--android-split-text-shadow:');
+        expect(css).toContain('.android-split-readable-text');
     });
 
     it('suppresses default 4x4 dithering on Android unless the user explicitly saved a displayMode', () => {
@@ -433,7 +439,9 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
         const leftPane = container.querySelector('[data-testid="android-split-stage-left"]');
         expect(leftPane).not.toBeNull();
         expect(leftPane?.querySelector('.android-split-backdrop')).toBeNull();
-        expect(leftPane?.querySelector('.android-split-veil')).not.toBeNull();
+        expect(leftPane?.querySelector('.android-split-veil')).toBeNull();
+        expect(leftPane?.querySelector('h2.android-split-readable-text')).not.toBeNull();
+        expect(leftPane?.querySelector('p.android-split-readable-text')).not.toBeNull();
 
         // Centered vertical rhythm stack inside left pane (no my-auto dead space)
         const leftStack = leftPane?.querySelector('.flex-1.flex.flex-col.items-center.justify-center');

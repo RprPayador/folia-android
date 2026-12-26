@@ -265,12 +265,13 @@ const VisualizerCladdagh: React.FC<VisualizerSharedProps> = (props) => {
             sharedProps={props}
         >
             <motion.div
+                data-visualizer-safe-area="true"
                 initial={{ opacity: 0, scale: 0.96, filter: 'blur(4px)' }}
                 animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
                 exit={{ opacity: 0, scale: 1.04, filter: 'blur(4px)' }}
                 transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
                 ref={containerRef as any}
-                className="relative flex flex-col items-center justify-center w-full h-full overflow-hidden select-none"
+                className="absolute inset-0 flex flex-col items-center justify-center overflow-hidden select-none"
             >
                 {/* Background Dedicated Visuals */}
                 <div className="absolute inset-0 overflow-hidden pointer-events-none z-[1]">

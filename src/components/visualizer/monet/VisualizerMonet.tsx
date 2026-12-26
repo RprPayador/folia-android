@@ -355,7 +355,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                 </MonetIntroReveal>
             )}
 
-            <div ref={shellRef} className="relative z-10 flex h-full w-full items-center justify-center overflow-hidden">
+            <div ref={shellRef} data-visualizer-safe-area="true" className="absolute inset-0 z-10 flex items-center justify-center overflow-hidden">
                 {/* Not clipped: the cover's shadow reaches past the row's edge, and the shell above clips at the screen. */}
                 <div
                     className={`flex h-full w-full items-center ${mirrored ? 'flex-row-reverse' : 'flex-row'}`}
@@ -731,33 +731,33 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                         </motion.div>
                     ) : null}
                 </div>
-            </div>
 
-            {showText && monetTuning.showAudioVisualization && (
-                <MonetIntroReveal
-                    introKey={introKey}
-                    from={{ opacity: 0, y: 15 }}
-                    to={{ opacity: 1, y: 0 }}
-                    duration={1.2}
-                    delay={0.8}
-                    ease={MONET_INTRO_EASE}
-                    className={`absolute bottom-0 ${mirrored ? 'right-0' : 'left-0'} z-20 h-10 overflow-hidden px-5 sm:px-8 lg:px-14`}
-                    style={{ width: 'min(450px, 55vw)' }}
-                >
-                    <div className="h-full w-full">
-                        <AudioOverlay
-                            audioPower={audioPower}
-                            audioBands={audioBands}
-                            theme={theme}
-                            mode={monetTuning.audioStyle}
-                            staticMode={staticMode}
-                            isPreviewMode={isPreviewMode}
-                            paused={paused}
-                            renderScale={audioRenderScale}
-                        />
-                    </div>
-                </MonetIntroReveal>
-            )}
+                {showText && monetTuning.showAudioVisualization && (
+                    <MonetIntroReveal
+                        introKey={introKey}
+                        from={{ opacity: 0, y: 15 }}
+                        to={{ opacity: 1, y: 0 }}
+                        duration={1.2}
+                        delay={0.8}
+                        ease={MONET_INTRO_EASE}
+                        className={`absolute bottom-0 ${mirrored ? 'right-0' : 'left-0'} z-20 h-10 overflow-hidden px-5 sm:px-8 lg:px-14`}
+                        style={{ width: 'min(450px, 55vw)' }}
+                    >
+                        <div className="h-full w-full">
+                            <AudioOverlay
+                                audioPower={audioPower}
+                                audioBands={audioBands}
+                                theme={theme}
+                                mode={monetTuning.audioStyle}
+                                staticMode={staticMode}
+                                isPreviewMode={isPreviewMode}
+                                paused={paused}
+                                renderScale={audioRenderScale}
+                            />
+                        </div>
+                    </MonetIntroReveal>
+                )}
+            </div>
         </VisualizerShell>
     );
 };

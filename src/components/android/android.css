@@ -88,10 +88,11 @@
     }
 }
 
-/* Split Stage framing: keep the visualizer backdrop full-bleed across 100% of the viewport so
-   there is never a 42% vertical seam, while constraining only the foreground lyric style layer and
-   harmony subtitle overlay to the right 58% safe zone.
-   两种舞台之间的切换不再是瞬跳：左栏常驻挂载、靠 transform 滑进滑出（合成器动画），右边的歌词层改 left / width
+/* Split Stage framing: keep EVERY visualizer style layer 100% full-bleed across the entire viewport so
+   there is never a 42% vertical seam (including background filters, vignettes, particles, and lighting),
+   while constraining only foreground lyric safe-area, subtitle, and harmony overlays to the right 58%
+   safe zone.
+   两种舞台之间的切换不再是瞬跳：左栏常驻挂载、靠 transform 滑进滑出（合成器动画），右边的歌词安全区改 left / width
    并用同一条曲线过渡（只在切换舞台那 0.42 秒里重排，之后不再动）。过渡只挂在播放页在场时（data-android-player-hud），
    离开播放页时属性被撤掉、几何立刻归位，不会在首页淡入的下面滑一下。 */
 html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'],
@@ -108,40 +109,38 @@ html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] {
     --folia-split-stage-inset-left: 0px;
 }
 
-html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-style],
-html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
-    left: var(--folia-split-stage-inset-left, 42%) !important;
-    right: 0 !important;
-    width: 58% !important;
-}
-
-/* Self-backdrop visualizers (machi, metaphor, nebbia in rain/aquarium mode, still) draw their own
-   full-viewport scene: keep their layer full-bleed across 100% to eliminate the 42% vertical seam,
-   and constrain only their foreground safe-area & subtitle layers to the right 58% safe zone. */
-html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-style][data-visualizer-self-backdrop='true'] {
+html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-style] {
     left: 0 !important;
     right: 0 !important;
     width: 100% !important;
 }
 
-html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-style][data-visualizer-self-backdrop='true'] [data-visualizer-safe-area='true'],
-html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-style][data-visualizer-self-backdrop='true'] [data-visualizer-subtitle-overlay='true'] {
+html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true'],
+html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-subtitle-overlay='true'],
+html[data-android-stage='split-landscape'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
     left: var(--folia-split-stage-inset-left, 42%) !important;
     right: 0 !important;
     width: auto !important;
 }
 
-html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] [data-visualizer-style],
-html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
+html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] [data-visualizer-style] {
     left: 0 !important;
     right: 0 !important;
     width: 100% !important;
 }
 
+html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true'],
+html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] [data-visualizer-subtitle-overlay='true'],
+html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
+    left: 0 !important;
+    right: 0 !important;
+    width: auto !important;
+}
+
 html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-style],
-html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'],
-html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-style][data-visualizer-self-backdrop='true'] [data-visualizer-safe-area='true'],
-html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-style][data-visualizer-self-backdrop='true'] [data-visualizer-subtitle-overlay='true'] {
+html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true'],
+html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-subtitle-overlay='true'],
+html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
     transition: left 420ms cubic-bezier(0.22, 1, 0.36, 1), width 420ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
@@ -162,13 +161,7 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
     --android-player-ink-soft: rgba(255, 255, 255, 0.72);
     --android-player-ink-muted: rgba(255, 255, 255, 0.52);
     --android-player-focus-ring: rgba(255, 255, 255, 0.92);
-    --android-split-veil-bg: linear-gradient(
-        90deg,
-        rgba(8, 10, 18, 0.36) 0%,
-        rgba(8, 10, 18, 0.22) 56%,
-        rgba(8, 10, 18, 0.08) 82%,
-        rgba(8, 10, 18, 0) 100%
-    );
+    --android-split-text-shadow: 0 1px 10px rgba(4, 6, 14, 0.56), 0 1px 2px rgba(4, 6, 14, 0.42);
     --android-glass-bg: linear-gradient(180deg, rgba(28, 32, 46, 0.72) 0%, rgba(16, 19, 30, 0.64) 100%);
     --android-glass-bg-active: linear-gradient(180deg, rgba(44, 49, 68, 0.84) 0%, rgba(24, 28, 42, 0.76) 100%);
     --android-glass-border: rgba(255, 255, 255, 0.18);
@@ -189,13 +182,7 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
     --android-player-ink-soft: rgba(24, 24, 27, 0.72);
     --android-player-ink-muted: rgba(24, 24, 27, 0.52);
     --android-player-focus-ring: rgba(24, 24, 27, 0.88);
-    --android-split-veil-bg: linear-gradient(
-        90deg,
-        rgba(248, 246, 242, 0.58) 0%,
-        rgba(248, 246, 242, 0.38) 56%,
-        rgba(248, 246, 242, 0.12) 82%,
-        rgba(248, 246, 242, 0) 100%
-    );
+    --android-split-text-shadow: 0 1px 10px rgba(255, 255, 255, 0.72), 0 1px 2px rgba(255, 255, 255, 0.52);
     --android-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 241, 236, 0.76) 100%);
     --android-glass-bg-active: linear-gradient(180deg, rgba(235, 231, 224, 0.90) 0%, rgba(224, 220, 212, 0.84) 100%);
     --android-glass-border: rgba(24, 24, 27, 0.14);
@@ -216,13 +203,6 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
         --android-player-ink-soft: color-mix(in srgb, var(--text-primary, #f7f4ee) 72%, transparent);
         --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #f7f4ee) 52%, transparent);
         --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #f7f4ee) 92%, transparent);
-        --android-split-veil-bg: linear-gradient(
-            90deg,
-            color-mix(in srgb, var(--bg-color, #080a12) 42%, transparent) 0%,
-            color-mix(in srgb, var(--bg-color, #080a12) 26%, transparent) 56%,
-            color-mix(in srgb, var(--bg-color, #080a12) 10%, transparent) 82%,
-            transparent 100%
-        );
         --android-glass-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 18%, transparent);
         --android-dock-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 15%, transparent);
         --android-player-cover-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 15%, transparent);
@@ -234,13 +214,6 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
         --android-player-ink-soft: color-mix(in srgb, var(--text-primary, #1c1917) 72%, transparent);
         --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #1c1917) 52%, transparent);
         --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #1c1917) 88%, transparent);
-        --android-split-veil-bg: linear-gradient(
-            90deg,
-            color-mix(in srgb, var(--bg-color, #f8f6f2) 60%, transparent) 0%,
-            color-mix(in srgb, var(--bg-color, #f8f6f2) 40%, transparent) 56%,
-            color-mix(in srgb, var(--bg-color, #f8f6f2) 14%, transparent) 82%,
-            transparent 100%
-        );
         --android-glass-border: color-mix(in srgb, var(--text-primary, #1c1917) 14%, transparent);
         --android-dock-border: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
         --android-player-cover-border: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
@@ -252,8 +225,9 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
     color: var(--android-player-ink-soft);
 }
 
-.android-split-veil {
-    background: var(--android-split-veil-bg);
+.android-split-readable-text,
+.android-split-panel .android-scrubber-time {
+    text-shadow: var(--android-split-text-shadow);
 }
 
 .android-glass-chrome {
@@ -1828,9 +1802,9 @@ html[data-reduce-motion~='uiMicroMotion'] :is(
 }
 
 html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-style],
-html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'],
-html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-style][data-visualizer-self-backdrop='true'] [data-visualizer-safe-area='true'],
-html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-style][data-visualizer-self-backdrop='true'] [data-visualizer-subtitle-overlay='true'] {
+html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true'],
+html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-subtitle-overlay='true'],
+html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
     transition: none !important;
 }
 

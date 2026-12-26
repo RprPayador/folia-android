@@ -47,8 +47,8 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
     const renderScale = isPreviewMode ? 1 : renderQuality.scale;
     const seeThrough = nebbiaSeesThrough(nebbiaTuning, props.background, props.isPreviewMode);
     const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
-    // When seeThrough is true, Nebbia uses the shared backdrop so [data-visualizer-style] is already framed to the right 58%.
-    const safeInsetLeft = seeThrough ? 0 : resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
+    // All visualizer style layers are 100% full-bleed in split-landscape, so Nebbia always centers lyrics in the right 58% safe area.
+    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
     // 透出后面时（播放页透明）窗外不画，但选了水族箱时水珠里折射的还是水族箱（水母照样游，车不颠）；选了共用背景就折射街景
     const scene = nebbiaTuning.behind === 'aquarium' ? 'aquarium' : 'night';
     const glass = nebbiaTuning.glass;

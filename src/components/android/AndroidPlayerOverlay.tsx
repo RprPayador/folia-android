@@ -1509,8 +1509,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             )}
 
             {/* Split Stage — Tablet Landscape Left 42% panel. Always mounted: it slides in and out on the compositor
-                (transform), in step with the lyric surface's own geometry transition. Uses a subtle horizontal fade
-                veil over the unified full-bleed visualizer background (zero 42% seam, dark & daylight aware). */}
+                (transform), in step with the lyric surface's own geometry transition. Floats directly over the
+                unified 100% full-bleed visualizer canvas with zero 42% veil seam (dark & daylight aware). */}
             <aside
                 data-testid="android-split-stage-left"
                 data-compact-split={isCompactSplitHeight ? 'true' : 'false'}
@@ -1527,11 +1527,6 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     paddingLeft: 'calc(var(--folia-safe-left) + 24px)',
                 }}
             >
-                <div
-                    aria-hidden="true"
-                    className="android-split-veil pointer-events-none absolute inset-0"
-                />
-
                 <div
                     ref={splitTopBarRef}
                     data-testid="android-split-top-bar"
@@ -1593,10 +1588,10 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     </div>
 
                     <div className={`${isCompactSplitHeight ? 'mt-2' : 'mt-4'} w-full max-w-[420px] text-center`}>
-                        <h2 className="truncate text-xl font-bold tracking-tight sm:text-2xl">
+                        <h2 className="android-split-readable-text truncate text-xl font-bold tracking-tight sm:text-2xl">
                             {currentSong?.name ?? 'Folia'}
                         </h2>
-                        <p className="android-player-subtitle mt-1 truncate text-sm sm:text-[15px]">
+                        <p className="android-player-subtitle android-split-readable-text mt-1 truncate text-sm sm:text-[15px]">
                             {artistLabel}{albumLabel ? ` · ${albumLabel}` : ''}
                         </p>
                     </div>

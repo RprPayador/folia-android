@@ -633,13 +633,13 @@ const VisualizerTilt: React.FC<VisualizerTiltProps & { staticMode?: boolean; }> 
 
     return (
         <VisualizerShell
-            ref={shellRef}
             theme={theme}
             audioPower={audioPower}
             audioBands={audioBands}
             sharedProps={props}
         >
-            <div className="relative z-10 w-full h-[70vh] flex items-center justify-center p-8 pointer-events-none">
+            <div ref={shellRef} data-visualizer-safe-area="true" className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+                <div className="relative w-full h-[70vh] flex items-center justify-center p-8 pointer-events-none">
                 <AnimatePresence mode='popLayout'>
                     {showText && activeLine && layout ? (
                         <motion.div
@@ -680,6 +680,7 @@ const VisualizerTilt: React.FC<VisualizerTiltProps & { staticMode?: boolean; }> 
                         </motion.div>
                     ) : null}
                 </AnimatePresence>
+                </div>
             </div>
 
             <VisualizerSubtitleOverlay

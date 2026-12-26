@@ -150,14 +150,13 @@ const VisualizerCappella: React.FC<VisualizerCappellaProps> = (props) => {
 
     return (
         <VisualizerShell
-            ref={shellRef}
             theme={theme}
             audioPower={audioPower}
             audioBands={audioBands}
             sharedProps={props}
         >
-            {showText && (
-                <div className="relative z-10 flex h-full w-full items-start justify-center overflow-visible px-4 pb-36 pt-12 sm:px-8 sm:pb-40 sm:pt-16 lg:px-14 lg:pt-20">
+            <div ref={shellRef} data-visualizer-safe-area="true" className="absolute inset-0 z-10 flex items-start justify-center overflow-visible px-4 pb-36 pt-12 sm:px-8 sm:pb-40 sm:pt-16 lg:px-14 lg:pt-20">
+                {showText && (
                     <div className="relative flex w-full max-w-4xl flex-col justify-start gap-3 overflow-visible">
                         <AnimatePresence initial={false} mode="popLayout">
                             {visibleMessages.map((message) => (
@@ -179,8 +178,8 @@ const VisualizerCappella: React.FC<VisualizerCappellaProps> = (props) => {
                             ))}
                         </AnimatePresence>
                     </div>
-                </div>
-            )}
+                )}
+            </div>
 
             <style>{`
                 @keyframes cappella-char-fade {
