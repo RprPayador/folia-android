@@ -58,10 +58,199 @@ export const getCacheTableName = (key: string): CacheTableName => {
 const movedOutOfApiCache = (key: string): boolean =>
   USER_CACHE_KEYS.has(key) || key.startsWith('automix_profile_');
 
-const getTable = (name: CacheTableName): Table<StoredCacheEntry, string> => appDatabase.table(name);
+const AUDIO_CACHE_KEY_PREFIX = 'audio_';
+
+export interface AudioCachePruneResult {
+  evictedKeys: string[];
+  evictedBytes: number;
+  remainingBytes: number;
+}
+
+export interface AudioCachePruneOptions {
+  preserveKeys?: readonly string[];
+}
+
+interface AudioCacheMetadataRow {
+  key: string;
+  size: number;
+  lastAccessedAt: number;
+}
+
+const isAudioCacheKey = (key: string): boolean => key.startsWith(AUDIO_CACHE_KEY_PREFIX);
+
+const resolveBlobSize = (data: unknown): number => (
+  typeof Blob !== 'undefined' && data instanceof Blob ? data.size : 0
+);
+
+const resolveAudioEntrySize = (entry: StoredCacheEntry): number => {
+  if (typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size >= 0) {
+    return entry.size;
+  }
+  return resolveBlobSize(entry.data);
+};
+
+const resolveAudioLastAccessedAt = (entry: StoredCacheEntry): number => {
+  if (typeof entry.lastAccessedAt === 'number' && Number.isFinite(entry.lastAccessedAt)) {
+    return entry.lastAccessedAt;
+  }
+  return Number.isFinite(entry.timestamp) ? entry.timestamp : 0;
+};
+
+const getTable = (name: CacheTableName): Table<StoredCacheEntry, string> => appDatabase[name];
 
 export const putCacheEntry = async (key: string, data: unknown): Promise<void> => {
-  await getTable(getCacheTableName(key)).put({ key, data, timestamp: Date.now() });
+  const now = Date.now();
+  const entry: StoredCacheEntry = { key, data, timestamp: now };
+  if (isAudioCacheKey(key)) {
+    entry.size = resolveBlobSize(data);
+    entry.lastAccessedAt = now;
+  }
+  await getTable(getCacheTableName(key)).put(entry);
+};
+
+/** Refreshes an existing `audio_*` entry's LRU timestamp (and backfills `size` when supplied). */
+export const touchAudioCacheEntry = async (
+  key: string,
+  accessedAt: number = Date.now(),
+  size?: number,
+): Promise<void> => {
+  if (!isAudioCacheKey(key)) return;
+  const patch: Partial<StoredCacheEntry> = {
+    lastAccessedAt: Number.isFinite(accessedAt) ? accessedAt : Date.now(),
+  };
+  if (typeof size === 'number' && Number.isFinite(size) && size >= 0) {
+    patch.size = size;
+  }
+  await appDatabase.media_cache.update(key, patch);
+};
+
+const collectAudioCacheMetadata = async (): Promise<AudioCacheMetadataRow[]> => {
+  const rows: AudioCacheMetadataRow[] = [];
+  // Cursor iteration keeps only lightweight metadata in memory and never touches `cover_*` entries.
+  await appDatabase.media_cache
+    .where('key')
+    .startsWith(AUDIO_CACHE_KEY_PREFIX)
+    .each(entry => {
+      if (!isAudioCacheKey(entry.key)) return;
+      rows.push({
+        key: entry.key,
+        size: resolveAudioEntrySize(entry),
+        lastAccessedAt: resolveAudioLastAccessedAt(entry),
+      });
+    });
+  return rows;
+};
+
+const sortLruOldestFirst = (rows: AudioCacheMetadataRow[]): AudioCacheMetadataRow[] => (
+  rows.sort((a, b) => a.lastAccessedAt - b.lastAccessedAt || a.key.localeCompare(b.key))
+);
+
+let audioPruneQueue: Promise<void> = Promise.resolve();
+let inFlightLimitPrune: { limitBytes: number; promise: Promise<AudioCachePruneResult> } | null = null;
+
+const enqueueAudioPrune = <T>(task: () => Promise<T>): Promise<T> => {
+  const run = audioPruneQueue.then(task, task);
+  audioPruneQueue = run.then(() => undefined, () => undefined);
+  return run;
+};
+
+const runPruneAudioCacheToLimit = async (
+  limitBytes: number,
+  options?: AudioCachePruneOptions,
+): Promise<AudioCachePruneResult> => {
+  const rows = await collectAudioCacheMetadata();
+  let remainingBytes = rows.reduce((sum, row) => sum + row.size, 0);
+  if (remainingBytes <= limitBytes) {
+    return { evictedKeys: [], evictedBytes: 0, remainingBytes };
+  }
+
+  const preserved = new Set(options?.preserveKeys ?? []);
+  const ordered = sortLruOldestFirst(rows);
+  const candidates = [
+    ...ordered.filter(row => !preserved.has(row.key)),
+    ...ordered.filter(row => preserved.has(row.key)),
+  ];
+
+  const evictedKeys: string[] = [];
+  let evictedBytes = 0;
+  for (const row of candidates) {
+    if (remainingBytes <= limitBytes) break;
+    if (!isAudioCacheKey(row.key)) continue;
+    evictedKeys.push(row.key);
+    evictedBytes += row.size;
+    remainingBytes -= row.size;
+  }
+
+  if (evictedKeys.length > 0) {
+    await appDatabase.media_cache.bulkDelete(evictedKeys);
+  }
+
+  return { evictedKeys, evictedBytes, remainingBytes: Math.max(0, remainingBytes) };
+};
+
+/**
+ * Enforces an LRU byte budget across `audio_*` entries in `media_cache` only.
+ * A limit of `0` (or non-positive / non-finite) means unbounded and skips pruning.
+ */
+export const pruneAudioCacheToLimit = async (
+  limitBytes: number,
+  options?: AudioCachePruneOptions,
+): Promise<AudioCachePruneResult> => {
+  if (!Number.isFinite(limitBytes) || limitBytes <= 0) {
+    return { evictedKeys: [], evictedBytes: 0, remainingBytes: 0 };
+  }
+
+  const hasPreserveKeys = Boolean(options?.preserveKeys && options.preserveKeys.length > 0);
+  if (!hasPreserveKeys && inFlightLimitPrune && inFlightLimitPrune.limitBytes === limitBytes) {
+    return inFlightLimitPrune.promise;
+  }
+
+  const promise = enqueueAudioPrune(() => runPruneAudioCacheToLimit(limitBytes, options));
+  if (!hasPreserveKeys) {
+    inFlightLimitPrune = { limitBytes, promise };
+    void promise.finally(() => {
+      if (inFlightLimitPrune?.promise === promise) {
+        inFlightLimitPrune = null;
+      }
+    });
+  }
+  return promise;
+};
+
+/**
+ * Aggressively evicts oldest `audio_*` entries until at least `targetFreeBytes` are reclaimed.
+ * Used as a recovery path when IndexedDB throws `QuotaExceededError`.
+ */
+export const evictOldestAudioCacheBytes = async (
+  targetFreeBytes: number,
+  options?: AudioCachePruneOptions,
+): Promise<AudioCachePruneResult> => {
+  if (!Number.isFinite(targetFreeBytes) || targetFreeBytes <= 0) {
+    return { evictedKeys: [], evictedBytes: 0, remainingBytes: 0 };
+  }
+
+  return enqueueAudioPrune(async () => {
+    const rows = await collectAudioCacheMetadata();
+    let remainingBytes = rows.reduce((sum, row) => sum + row.size, 0);
+    const preserved = new Set(options?.preserveKeys ?? []);
+    const ordered = sortLruOldestFirst(rows).filter(row => !preserved.has(row.key));
+
+    const evictedKeys: string[] = [];
+    let evictedBytes = 0;
+    for (const row of ordered) {
+      if (evictedBytes >= targetFreeBytes) break;
+      if (!isAudioCacheKey(row.key)) continue;
+      evictedKeys.push(row.key);
+      evictedBytes += row.size;
+      remainingBytes -= row.size;
+    }
+
+    if (evictedKeys.length > 0) {
+      await appDatabase.media_cache.bulkDelete(evictedKeys);
+    }
+
+    return { evictedKeys, evictedBytes, remainingBytes: Math.max(0, remainingBytes) };
+  });
 };
 
 export const hasCacheEntry = async (key: string): Promise<boolean> => {

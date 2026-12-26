@@ -32,6 +32,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.KeyGenerator
 
 /**
@@ -1027,5 +1028,214 @@ class SoundCloudOAuthResilienceTest {
         assertTrue("Bandcamp auth ops must preserve SoundCloud pending PKCE session", manager.hasActivePendingSession())
         assertTrue("Bandcamp auth ops must preserve SoundCloud pending OAuth call", plugin.hasPendingSoundCloudOAuthCall())
         assertTrue(cancelledCalls.isEmpty())
+    }
+
+    private class OAuthCapturingPluginCall(
+        callbackId: String = "cb-oauth",
+    ) : PluginCall(null, "FoliaAndroid", callbackId, "openSourceWebLogin", JSObject()) {
+        val resolvedLatch = CountDownLatch(1)
+        val rejectedLatch = CountDownLatch(1)
+        val resolveCount = AtomicInteger(0)
+        val rejectCount = AtomicInteger(0)
+        val resolvedData = AtomicReference<JSObject?>()
+        val rejectedMessage = AtomicReference<String?>()
+
+        override fun resolve(data: JSObject?) {
+            resolveCount.incrementAndGet()
+            resolvedData.set(data)
+            resolvedLatch.countDown()
+        }
+
+        override fun reject(msg: String?) {
+            rejectCount.incrementAndGet()
+            rejectedMessage.set(msg)
+            rejectedLatch.countDown()
+        }
+    }
+
+    @Test
+    fun slowTokenExchangeOver1000msIsNotCancelledByOnHostResumedAndResolvesAuthenticated() {
+        val nowMs = AtomicLong(1_750_000_000_000L)
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        val exchangeStarted = CountDownLatch(1)
+        val slowClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                exchangeStarted.countDown()
+                Thread.sleep(1_100L)
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"slow-valid-token","refresh_token":"slow-refresh","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = slowClient,
+            clock = { nowMs.get() },
+        )
+        val authorizeUrl = manager.beginAuthorization()
+        val state = URI(authorizeUrl).rawQuery.split('&').first { it.startsWith("state=") }.substringAfter("state=")
+
+        val scheduledDelayed = mutableListOf<Pair<Runnable, Long>>()
+        val removedCallbacks = mutableListOf<Runnable>()
+        val plugin = FoliaAndroidPlugin().apply {
+            sourceSecretStoreOverride = store
+            soundCloudOAuthManagerOverride = manager
+            clockMsOverride = { nowMs.get() }
+            isOnMainThreadOverride = { false }
+            mainThreadPosterOverride = { it.run() }
+            mainThreadDelayedPosterOverride = { runnable, delay -> scheduledDelayed.add(runnable to delay) }
+            mainThreadRemoveCallbackOverride = { removedCallbacks.add(it) }
+        }
+        try {
+            val call = OAuthCapturingPluginCall("cb-slow-ok")
+            plugin.setPendingSoundCloudOAuthCallForTest(call, launchedAtMs = nowMs.get() - 500L)
+            assertEquals(FoliaAndroidPlugin.SoundCloudOAuthPhase.AWAITING_CALLBACK, plugin.currentSoundCloudOAuthPhaseForTest())
+
+            // Simulate MainActivity.onNewIntent -> handleIncomingSoundCloudOAuthCallback immediately followed by onResume -> onHostResumed.
+            plugin.handleIncomingSoundCloudOAuthCallback("folia://auth/soundcloud/callback?code=slow_ok&state=$state")
+            assertEquals(FoliaAndroidPlugin.SoundCloudOAuthPhase.EXCHANGING_TOKEN, plugin.currentSoundCloudOAuthPhaseForTest())
+            plugin.onHostResumed()
+            assertTrue("onHostResumed must NOT schedule 650ms cancel timer while exchanging token", scheduledDelayed.isEmpty())
+
+            // Duplicate callback arriving during exchange must be idempotently ignored.
+            assertTrue(exchangeStarted.await(5, TimeUnit.SECONDS))
+            plugin.handleIncomingSoundCloudOAuthCallback("folia://auth/soundcloud/callback?code=dup_code&state=$state")
+
+            assertTrue("Slow token exchange must resolve authenticated", call.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(1, call.resolveCount.get())
+            assertEquals("authenticated", call.resolvedData.get()?.getString("status"))
+            assertEquals(FoliaAndroidPlugin.SoundCloudOAuthPhase.IDLE, plugin.currentSoundCloudOAuthPhaseForTest())
+            assertFalse(plugin.hasPendingSoundCloudOAuthCall())
+        } finally {
+            plugin.handleOnDestroy()
+        }
+    }
+
+    @Test
+    fun slowTokenExchangeFailureOver1000msSurfacesNormalizedErrorWithoutSilentSwallow() {
+        val nowMs = AtomicLong(1_750_000_000_000L)
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        val slowFailClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Thread.sleep(1_100L)
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(502)
+                    .message("Bad Gateway")
+                    .body("upstream error".toResponseBody("text/plain".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = slowFailClient,
+            clock = { nowMs.get() },
+        )
+        val authorizeUrl = manager.beginAuthorization()
+        val state = URI(authorizeUrl).rawQuery.split('&').first { it.startsWith("state=") }.substringAfter("state=")
+
+        val scheduledDelayed = mutableListOf<Pair<Runnable, Long>>()
+        val plugin = FoliaAndroidPlugin().apply {
+            sourceSecretStoreOverride = store
+            soundCloudOAuthManagerOverride = manager
+            clockMsOverride = { nowMs.get() }
+            isOnMainThreadOverride = { false }
+            mainThreadPosterOverride = { it.run() }
+            mainThreadDelayedPosterOverride = { runnable, delay -> scheduledDelayed.add(runnable to delay) }
+            mainThreadRemoveCallbackOverride = {}
+        }
+        try {
+            val call = OAuthCapturingPluginCall("cb-slow-fail")
+            plugin.setPendingSoundCloudOAuthCallForTest(call, launchedAtMs = nowMs.get() - 500L)
+
+            plugin.handleIncomingSoundCloudOAuthCallback("folia://auth/soundcloud/callback?code=slow_fail&state=$state")
+            plugin.onHostResumed()
+            assertTrue("onHostResumed must NOT schedule cancel timer while token exchange is in flight", scheduledDelayed.isEmpty())
+
+            assertTrue("Slow token exchange failure must resolve with failed status", call.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(1, call.resolveCount.get())
+            assertEquals("failed", call.resolvedData.get()?.getString("status"))
+            assertEquals("token_exchange_failed", call.resolvedData.get()?.getString("errorCode"))
+            assertEquals(FoliaAndroidPlugin.SoundCloudOAuthPhase.IDLE, plugin.currentSoundCloudOAuthPhaseForTest())
+        } finally {
+            plugin.handleOnDestroy()
+        }
+    }
+
+    @Test
+    fun abandonedOAuthWithoutCallbackStillCancelsAfterGracePeriodAndHandlesExecutorRejectionAndDestroy() {
+        val nowMs = AtomicLong(1_750_000_000_000L)
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            clock = { nowMs.get() },
+        )
+
+        val scheduledDelayed = mutableListOf<Pair<Runnable, Long>>()
+        val plugin = FoliaAndroidPlugin().apply {
+            sourceSecretStoreOverride = store
+            soundCloudOAuthManagerOverride = manager
+            clockMsOverride = { nowMs.get() }
+            isOnMainThreadOverride = { false }
+            mainThreadPosterOverride = { it.run() }
+            mainThreadDelayedPosterOverride = { runnable, delay -> scheduledDelayed.add(runnable to delay) }
+            mainThreadRemoveCallbackOverride = {}
+        }
+        try {
+            // 1) Abandoned flow without callback: onHostResumed schedules 650ms cancel timer and resolves cancelled.
+            val abandonedCall = OAuthCapturingPluginCall("cb-abandoned")
+            plugin.setPendingSoundCloudOAuthCallForTest(abandonedCall, launchedAtMs = nowMs.get() - 400L)
+            plugin.onHostResumed()
+            assertEquals(1, scheduledDelayed.size)
+            assertEquals(650L, scheduledDelayed[0].second)
+            scheduledDelayed[0].first.run()
+            assertTrue(abandonedCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals("cancelled", abandonedCall.resolvedData.get()?.getString("status"))
+            assertEquals(FoliaAndroidPlugin.SoundCloudOAuthPhase.IDLE, plugin.currentSoundCloudOAuthPhaseForTest())
+
+            // 2) Executor rejection cleans up state and resolves pending call with failed status.
+            val rejectedCall = OAuthCapturingPluginCall("cb-exec-rejected")
+            plugin.setPendingSoundCloudOAuthCallForTest(rejectedCall, launchedAtMs = nowMs.get() - 400L)
+            plugin.aiExecutor.shutdownNow()
+            plugin.handleIncomingSoundCloudOAuthCallback("folia://auth/soundcloud/callback?code=x&state=y")
+            assertTrue(rejectedCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals("failed", rejectedCall.resolvedData.get()?.getString("status"))
+            assertEquals("oauth_failed", rejectedCall.resolvedData.get()?.getString("errorCode"))
+            assertEquals(FoliaAndroidPlugin.SoundCloudOAuthPhase.IDLE, plugin.currentSoundCloudOAuthPhaseForTest())
+            assertFalse(plugin.hasPendingSoundCloudOAuthCall())
+        } finally {
+            plugin.handleOnDestroy()
+        }
+
+        // 3) Plugin destroy clears pending OAuth call and resets phase to IDLE.
+        val destroyPlugin = FoliaAndroidPlugin().apply {
+            sourceSecretStoreOverride = store
+            soundCloudOAuthManagerOverride = manager
+            mainThreadRemoveCallbackOverride = {}
+            mainThreadClearOverride = {}
+        }
+        val destroyedCall = OAuthCapturingPluginCall("cb-destroy")
+        destroyPlugin.setPendingSoundCloudOAuthCallForTest(destroyedCall, launchedAtMs = nowMs.get())
+        destroyPlugin.handleOnDestroy()
+        assertEquals(FoliaAndroidPlugin.SoundCloudOAuthPhase.IDLE, destroyPlugin.currentSoundCloudOAuthPhaseForTest())
+        assertFalse(destroyPlugin.hasPendingSoundCloudOAuthCall())
+        assertEquals(1, destroyedCall.rejectCount.get())
     }
 }

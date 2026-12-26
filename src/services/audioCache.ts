@@ -1,27 +1,124 @@
-import { getFromCache, hasInCache, removeFromCache, saveToCache } from './db';
+import { getFromCache, hasInCache, removeFromCache } from './db';
+import {
+  evictOldestAudioCacheBytes,
+  pruneAudioCacheToLimit,
+  putCacheEntry,
+  touchAudioCacheEntry,
+} from './repositories/cacheRepository';
 import { isBlob } from '../utils/blobGuards';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 
+export const AUDIO_CACHE_TOUCH_THROTTLE_MS = 30_000;
+const MAX_TRACKED_TOUCH_KEYS = 512;
+const lastAudioTouchAt = new Map<string, number>();
+const pendingAudioTouches = new Set<Promise<void>>();
+
+export const resetAudioCacheTouchThrottle = (): void => {
+  lastAudioTouchAt.clear();
+};
+
+const flushPendingAudioCacheTouches = async (): Promise<void> => {
+  if (pendingAudioTouches.size === 0) return;
+  await Promise.allSettled([...pendingAudioTouches]);
+};
+
+const scheduleAudioCacheTouch = (cacheKey: string, size: number): void => {
+  const now = Date.now();
+  const previousTouch = lastAudioTouchAt.get(cacheKey);
+  if (previousTouch !== undefined && now - previousTouch < AUDIO_CACHE_TOUCH_THROTTLE_MS) {
+    return;
+  }
+  if (lastAudioTouchAt.size >= MAX_TRACKED_TOUCH_KEYS) {
+    lastAudioTouchAt.clear();
+  }
+  lastAudioTouchAt.set(cacheKey, now);
+
+  const touchPromise = touchAudioCacheEntry(cacheKey, now, size)
+    .catch((error: unknown) => {
+      console.warn(`[AudioCache] Failed to refresh lastAccessedAt for ${cacheKey}`, error);
+    })
+    .finally(() => {
+      pendingAudioTouches.delete(touchPromise);
+    });
+  pendingAudioTouches.add(touchPromise);
+};
+
+const isQuotaExceededError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { name?: unknown; code?: unknown; inner?: unknown };
+  if (
+    candidate.name === 'QuotaExceededError' ||
+    candidate.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    candidate.code === 22
+  ) {
+    return true;
+  }
+  return candidate.inner ? isQuotaExceededError(candidate.inner) : false;
+};
+
+const writeAudioBlobWithQuotaRecovery = async (cacheKey: string, blob: Blob): Promise<boolean> => {
+  try {
+    await putCacheEntry(cacheKey, blob);
+    return true;
+  } catch (error) {
+    if (!isQuotaExceededError(error)) {
+      throw error;
+    }
+    console.warn(`[AudioCache] IndexedDB quota exceeded while saving ${cacheKey}; evicting oldest audio entries`, error);
+    try {
+      await flushPendingAudioCacheTouches();
+      const targetFreeBytes = Math.max(blob.size * 2, 1);
+      const evicted = await evictOldestAudioCacheBytes(targetFreeBytes, { preserveKeys: [cacheKey] });
+      if (evicted.evictedKeys.length === 0) {
+        console.warn(`[AudioCache] No evictable audio entries available to recover quota for ${cacheKey}`);
+        return false;
+      }
+      await putCacheEntry(cacheKey, blob);
+      return true;
+    } catch (retryError) {
+      console.warn(`[AudioCache] Retry after quota eviction failed for ${cacheKey}; degrading gracefully`, retryError);
+      return false;
+    }
+  }
+};
+
 /**
- * The ceiling the desktop cache is pruned back to after each write, in bytes.
+ * The ceiling the desktop and Android/WebView audio cache is pruned back to after each write, in bytes.
  *
  * Read here rather than passed in, because every caller would otherwise have to know about a
  * setting that has nothing to do with the song it is saving. Zero means the listener asked for
- * no ceiling and reaches the main process unchanged.
+ * no ceiling and reaches the main process or Dexie pruner unchanged.
  */
 export const cacheLimitBytes = () =>
   useAudioSettingsStore.getState().mediaCacheLimitGb * 1024 * 1024 * 1024;
 
 /**
- * Names the ceiling to the main process before a source keeps a file in a cache of its own
- * (`keepProviderSongAudio`): that cache is in the same budget, and the source's main entry asks
- * the host to prune it without knowing the listener's setting.
+ * Names the ceiling to the main process on Electron, or immediately prunes the Dexie `audio_*`
+ * cache to the ceiling on non-Electron platforms (Android / WebView).
  */
-export const announceCacheLimit = async (): Promise<void> => {
+export const announceCacheLimit = async (limitBytesOverride?: number): Promise<void> => {
+  const limitBytes = typeof limitBytesOverride === 'number' && Number.isFinite(limitBytesOverride) && limitBytesOverride >= 0
+    ? limitBytesOverride
+    : cacheLimitBytes();
+
+  if (typeof window !== 'undefined' && typeof window.electron?.setMediaCacheLimit === 'function') {
+    try {
+      await window.electron.setMediaCacheLimit(limitBytes);
+    } catch {
+      // An older main process without the channel prunes nothing for the source.
+    }
+    return;
+  }
+
+  if (limitBytes <= 0) {
+    return;
+  }
+
   try {
-    await window.electron?.setMediaCacheLimit?.(cacheLimitBytes());
-  } catch {
-    // An older main process without the channel prunes nothing for the source.
+    await flushPendingAudioCacheTouches();
+    await pruneAudioCacheToLimit(limitBytes);
+  } catch (error) {
+    console.warn('[AudioCache] Failed to prune Dexie audio cache for updated limit', error);
   }
 };
 
@@ -32,6 +129,7 @@ interface ElectronAudioCacheEntry {
 }
 
 const isElectronAudioCacheAvailable = () =>
+  typeof window !== 'undefined' &&
   Boolean(
     window.electron &&
     typeof window.electron.getAudioCache === 'function' &&
@@ -74,6 +172,8 @@ export async function getCachedAudioBlob(cacheKey: string): Promise<Blob | null>
     } catch (error) {
       console.warn('[AudioCache] Failed to migrate IndexedDB audio cache to Electron file cache', error);
     }
+  } else {
+    scheduleAudioCacheTouch(cacheKey, indexedDbBlob.size);
   }
 
   return indexedDbBlob;
@@ -135,7 +235,24 @@ export async function saveAudioBlob(cacheKey: string, blob: Blob): Promise<void>
     const buffer = await blob.arrayBuffer();
     await window.electron!.saveAudioCache(cacheKey, buffer, blob.type || 'audio/mpeg', cacheLimitBytes());
   } else {
-    await saveToCache(cacheKey, blob);
+    const limitBytes = cacheLimitBytes();
+    if (limitBytes > 0 && blob.size > limitBytes) {
+      console.warn(
+        `[AudioCache] Skipping cache write for ${cacheKey}: blob size (${blob.size} bytes) exceeds limit (${limitBytes} bytes)`,
+      );
+      return;
+    }
+
+    lastAudioTouchAt.delete(cacheKey);
+    const saved = await writeAudioBlobWithQuotaRecovery(cacheKey, blob);
+    if (!saved) {
+      return;
+    }
+
+    if (limitBytes > 0) {
+      await flushPendingAudioCacheTouches();
+      await pruneAudioCacheToLimit(limitBytes, { preserveKeys: [cacheKey] });
+    }
   }
 
   // After the write.
@@ -155,6 +272,7 @@ export async function removeAudioBlob(cacheKey: string, size: number): Promise<b
   const stored = await getFromCache<unknown>(cacheKey);
   if (isBlob(stored) && stored.size === size) {
     await removeFromCache(cacheKey);
+    lastAudioTouchAt.delete(cacheKey);
     removed = true;
   }
   return removed;

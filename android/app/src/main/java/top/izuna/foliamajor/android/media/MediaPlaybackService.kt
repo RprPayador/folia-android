@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -29,6 +30,7 @@ import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
+import androidx.media.session.MediaButtonReceiver
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -43,7 +45,15 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -93,6 +103,12 @@ internal data class MediaNotificationVisualKey(
     val artworkIdentity: Int,
     val isPlaying: Boolean,
     val hasDuration: Boolean,
+)
+
+internal data class MediaKeyPress(
+    val action: Int,
+    val keyCode: Int,
+    val repeatCount: Int = 0,
 )
 
 /**
@@ -209,6 +225,9 @@ open class MediaPlaybackService : Service() {
         const val MAX_INLINE_ARTWORK_BYTES = 144 * 1024
         const val MAX_INLINE_ARTWORK_BASE64_CHARS = 192 * 1024
         private const val ARTWORK_STREAM_BUFFER_BYTES = 8 * 1024
+
+        internal fun isInlineArtworkDataUrl(url: String?): Boolean =
+            !url.isNullOrBlank() && url.startsWith("data:image/", ignoreCase = true)
 
         internal fun decodeInlineArtworkDataUrl(url: String?): ByteArray? {
             if (url.isNullOrBlank() || !url.startsWith("data:image/", ignoreCase = true)) return null
@@ -484,11 +503,32 @@ open class MediaPlaybackService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeArtworkCall = AtomicReference<Call?>(null)
+    private val activeInlineArtworkTask = AtomicReference<Future<*>?>(null)
+    private val inlineArtworkExecutorLazy = lazy<ExecutorService> {
+        val threadSeq = AtomicInteger(0)
+        ThreadPoolExecutor(
+            1,
+            1,
+            30L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(8),
+            ThreadFactory { runnable ->
+                Thread(runnable, "folia-media-artwork-${threadSeq.incrementAndGet()}").apply {
+                    isDaemon = true
+                }
+            },
+        ).apply {
+            allowCoreThreadTimeOut(true)
+        }
+    }
     private val artworkClientLazy = lazy {
         FoliaHttpClients.artworkClient(applicationContext)
     }
 
     internal open fun artworkCallFactory(): Call.Factory = artworkClientLazy.value
+
+    internal open fun submitInlineArtworkDecodeTask(task: Runnable): Future<*>? =
+        inlineArtworkExecutorLazy.value.submit(task)
 
     internal open fun decodeSampledArtwork(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -504,6 +544,7 @@ open class MediaPlaybackService : Service() {
 
     internal fun cancelActiveArtworkCall() {
         activeArtworkCall.getAndSet(null)?.cancel()
+        activeInlineArtworkTask.getAndSet(null)?.cancel(true)
     }
 
     internal fun isAliveForUpdates(): Boolean = !isDestroyed && !isStopping
@@ -518,6 +559,13 @@ open class MediaPlaybackService : Service() {
 
     private fun finishStop(satisfyPendingForeground: Boolean) {
         if (!stopFinalized.compareAndSet(false, true)) {
+            if (satisfyPendingForeground && pendingForegroundStart && !isDestroyed) {
+                satisfyPendingForegroundStartIfNeeded()
+                stopForegroundAndRelease()
+                performStopSelf()
+            } else if (!satisfyPendingForeground || isDestroyed) {
+                pendingForegroundStart = false
+            }
             return
         }
         if (satisfyPendingForeground) {
@@ -531,6 +579,7 @@ open class MediaPlaybackService : Service() {
 
     internal fun initiateStop(satisfyPendingForeground: Boolean = true) {
         markStoppingAndDetach()
+        cancelActiveArtworkCall()
         finishStop(satisfyPendingForeground)
     }
 
@@ -586,6 +635,26 @@ open class MediaPlaybackService : Service() {
         registerControlActionReceiver()
     }
 
+    internal fun mediaButtonReceiverClass(): Class<MediaButtonReceiver> = MediaButtonReceiver::class.java
+
+    internal fun createMediaButtonReceiverComponent(): ComponentName =
+        ComponentName(this, mediaButtonReceiverClass())
+
+    internal fun createMediaButtonPendingIntent(
+        mbrComponent: ComponentName = createMediaButtonReceiverComponent(),
+    ): PendingIntent {
+        val mediaButtonIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+            component = mbrComponent
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+        return PendingIntent.getBroadcast(this, 0, mediaButtonIntent, flags)
+    }
+
     private fun initMediaSession() {
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -596,7 +665,15 @@ open class MediaPlaybackService : Service() {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        mediaSession = MediaSessionCompat(this, "FoliaMediaSession").apply {
+        val mbrComponent = createMediaButtonReceiverComponent()
+        val mediaButtonPendingIntent = createMediaButtonPendingIntent(mbrComponent)
+        mediaSession = MediaSessionCompat(
+            this,
+            "FoliaMediaSession",
+            mbrComponent,
+            mediaButtonPendingIntent,
+        ).apply {
+            setMediaButtonReceiver(mediaButtonPendingIntent)
             setSessionActivity(sessionActivityIntent)
             setCallback(createMediaSessionCallback(), mainHandler)
             isActive = true
@@ -637,9 +714,9 @@ open class MediaPlaybackService : Service() {
             }
 
             override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean {
-                val keyEvent = extractMediaKeyEvent(mediaButtonEvent)
-                if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
-                    val mapped = resolveMediaButtonAction(keyEvent.keyCode, isPlaying)
+                val keyPress = extractMediaKeyPress(mediaButtonEvent)
+                if (keyPress != null && keyPress.action == KeyEvent.ACTION_DOWN && keyPress.repeatCount == 0) {
+                    val mapped = resolveMediaButtonAction(keyPress.keyCode, isPlaying)
                     if (mapped != null) {
                         handleControlAction(mapped)
                         return true
@@ -648,6 +725,15 @@ open class MediaPlaybackService : Service() {
                 return super.onMediaButtonEvent(mediaButtonEvent)
             }
         }
+
+    internal open fun extractMediaKeyPress(intent: Intent?): MediaKeyPress? {
+        val keyEvent = extractMediaKeyEvent(intent) ?: return null
+        return MediaKeyPress(
+            action = keyEvent.action,
+            keyCode = keyEvent.keyCode,
+            repeatCount = keyEvent.repeatCount,
+        )
+    }
 
     private fun extractMediaKeyEvent(intent: Intent?): KeyEvent? {
         if (intent == null) return null
@@ -892,7 +978,14 @@ open class MediaPlaybackService : Service() {
     }
 
     internal fun applyStateUpdate(state: MediaPlaybackStateSnapshot) {
-        if (!isAliveForUpdates()) return
+        if (!isAliveForUpdates()) {
+            if (pendingForegroundStart && !isDestroyed) {
+                finishStop(satisfyPendingForeground = true)
+            } else if (isDestroyed) {
+                pendingForegroundStart = false
+            }
+            return
+        }
         if (shouldSuppressStateUpdate(dismissedByUser, closeGeneration.get(), state)) {
             if (pendingForegroundStart) {
                 initiateStop(satisfyPendingForeground = true)
@@ -922,9 +1015,8 @@ open class MediaPlaybackService : Service() {
             cancelActiveArtworkCall()
             currentCoverUrl = cleanCoverUrl
             currentArtwork = null
-            val inlineArtworkBytes = decodeInlineArtworkDataUrl(cleanCoverUrl)
-            if (inlineArtworkBytes != null) {
-                currentArtwork = decodeSampledArtwork(inlineArtworkBytes)
+            if (isInlineArtworkDataUrl(cleanCoverUrl)) {
+                decodeInlineArtworkAsync(cleanCoverUrl)
             } else if (cleanCoverUrl.isNotBlank() && isAllowedArtworkUrl(cleanCoverUrl)) {
                 fetchArtworkAsync(cleanCoverUrl)
             }
@@ -938,10 +1030,13 @@ open class MediaPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.getBooleanExtra(EXTRA_STARTED_FOREGROUND, false) == true) {
+        val action = intent?.action
+        if (intent?.getBooleanExtra(EXTRA_STARTED_FOREGROUND, false) == true ||
+            (action == Intent.ACTION_MEDIA_BUTTON && !isForeground)
+        ) {
             pendingForegroundStart = true
         }
-        when (val action = intent?.action) {
+        when (action) {
             ACTION_CLEAR -> {
                 initiateStop(satisfyPendingForeground = true)
                 return START_NOT_STICKY
@@ -960,12 +1055,14 @@ open class MediaPlaybackService : Service() {
                 applyStateUpdate(snapshot)
             }
             Intent.ACTION_MEDIA_BUTTON -> {
-                val keyEvent = extractMediaKeyEvent(intent)
-                if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
-                    val mapped = resolveMediaButtonAction(keyEvent.keyCode, isPlaying)
+                val keyPress = extractMediaKeyPress(intent)
+                if (keyPress != null && keyPress.action == KeyEvent.ACTION_DOWN && keyPress.repeatCount == 0) {
+                    val mapped = resolveMediaButtonAction(keyPress.keyCode, isPlaying)
                     if (mapped != null) {
                         handleControlAction(mapped)
                     }
+                } else if (actionListener == null && !isPlaying && isAliveForUpdates()) {
+                    initiateStop(satisfyPendingForeground = true)
                 }
             }
             else -> {
@@ -973,6 +1070,17 @@ open class MediaPlaybackService : Service() {
                 if (mapped != null) {
                     handleControlAction(mapped)
                 }
+            }
+        }
+        if (pendingForegroundStart) {
+            if (!isAliveForUpdates()) {
+                if (!isDestroyed) {
+                    finishStop(satisfyPendingForeground = true)
+                } else {
+                    pendingForegroundStart = false
+                }
+            } else {
+                satisfyPendingForegroundStartIfNeeded()
             }
         }
         return START_NOT_STICKY
@@ -1040,6 +1148,39 @@ open class MediaPlaybackService : Service() {
         currentArtwork = bitmap
         updateMediaSessionMetadataIfChanged(force = true)
         publishNotification()
+    }
+
+    private fun decodeInlineArtworkAsync(url: String) {
+        if (!isAliveForUpdates() || url != currentCoverUrl) return
+        val taskRef = AtomicReference<Future<*>?>(null)
+        val future = try {
+            submitInlineArtworkDecodeTask(Runnable {
+                try {
+                    if (!isAliveForUpdates() || url != currentCoverUrl || Thread.currentThread().isInterrupted) return@Runnable
+                    val bytes = decodeInlineArtworkDataUrl(url) ?: return@Runnable
+                    if (!isAliveForUpdates() || url != currentCoverUrl || Thread.currentThread().isInterrupted) return@Runnable
+                    val bitmap = decodeSampledArtwork(bytes) ?: return@Runnable
+                    if (!isAliveForUpdates() || url != currentCoverUrl || Thread.currentThread().isInterrupted) return@Runnable
+                    postToMain {
+                        applyFetchedArtwork(url, bitmap)
+                    }
+                } catch (_: Exception) {
+                    // Keep empty artwork on decode errors
+                } finally {
+                    taskRef.get()?.let { activeInlineArtworkTask.compareAndSet(it, null) }
+                }
+            })
+        } catch (_: RejectedExecutionException) {
+            null
+        }
+        if (future != null) {
+            taskRef.set(future)
+            activeInlineArtworkTask.getAndSet(future)?.cancel(true)
+            if (!isAliveForUpdates() || url != currentCoverUrl) {
+                activeInlineArtworkTask.compareAndSet(future, null)
+                future.cancel(true)
+            }
+        }
     }
 
     private fun fetchArtworkAsync(url: String) {
@@ -1385,6 +1526,9 @@ open class MediaPlaybackService : Service() {
             mediaSession.release()
         }
         cancelInFlightArtworkRequests()
+        if (inlineArtworkExecutorLazy.isInitialized()) {
+            inlineArtworkExecutorLazy.value.shutdownNow()
+        }
         super.onDestroy()
     }
 

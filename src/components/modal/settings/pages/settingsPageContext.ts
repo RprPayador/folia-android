@@ -150,6 +150,7 @@ export type SettingsPageContextValue = {
             mediaCount: number;
             onChooseCacheDirectory: () => void;
             onClear: (category: CacheCategory) => void;
+            onRefreshCacheUsage?: () => Promise<void>;
         };
         desktop: {
             /** The desktop app's settings file and its update state, as the dialog holds them while it is open. */

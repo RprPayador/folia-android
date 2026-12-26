@@ -5,7 +5,7 @@ import { APP_DATABASE_NAME, appDatabase } from '../../../src/services/appDatabas
 import { getFromCache, getSessionData, getThemeRegistryEntries } from '../../../src/services/db';
 
 // test/unit/services/appDatabaseMigration.test.ts
-// Verifies legacy native databases remain readable when Dexie opens and upgrades them to v2.
+// Verifies legacy native databases remain readable when Dexie opens and upgrades them to v3.
 
 const openNativeV6 = () => new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(APP_DATABASE_NAME, 6);
@@ -80,7 +80,7 @@ describe('AppDatabase native v6 migration', () => {
 
         await appDatabase.open();
 
-        expect(appDatabase.verno).toBe(2);
+        expect(appDatabase.verno).toBe(3);
         expect(await getSessionData()).toMatchObject({ fileName: 'song.mp3' });
         expect(await getFromCache('last_song')).toEqual({ id: 42 });
         expect(await getFromCache('user_profile')).toEqual({ userId: 7 });
@@ -121,7 +121,7 @@ describe('AppDatabase native v6 migration', () => {
         await appDatabase.open();
 
         const storedSong = await appDatabase.local_music.get('legacy-cover-song');
-        expect(appDatabase.verno).toBe(2);
+        expect(appDatabase.verno).toBe(3);
         expect((storedSong as typeof storedSong & { embeddedCover?: Blob })?.embeddedCover).toBeInstanceOf(Blob);
         expect(appDatabase.local_music.schema.indexes.map(index => index.name)).toContain('localCoverAssetId');
         expect(await appDatabase.local_cover_assets.count()).toBe(0);
@@ -172,7 +172,7 @@ describe('AppDatabase native v6 migration', () => {
         await appDatabase.open();
 
         const key = 'lib/artist/album\u0000\u0000album';
-        expect(appDatabase.verno).toBe(2);
+        expect(appDatabase.verno).toBe(3);
         expect(appDatabase.local_music.schema.indexes.map(index => index.name)).toContain('albumContextKey');
         expect(appDatabase.local_music.schema.indexes.map(index => index.name)).toContain('duplicateImportKey');
         expect((await appDatabase.local_music.get('with-album'))?.albumContextKey).toBe(key);
@@ -239,7 +239,7 @@ describe('AppDatabase native v6 migration', () => {
         await appDatabase.open();
 
         const expectedKey = 'Library::Album/track.mp3::4096::1700000000000';
-        expect(appDatabase.verno).toBe(2);
+        expect(appDatabase.verno).toBe(3);
         expect(appDatabase.local_music.schema.indexes.map(index => index.name)).toContain('duplicateImportKey');
         expect((await appDatabase.local_music.get('orig-1'))?.duplicateImportKey).toBe(expectedKey);
         expect((await appDatabase.local_music.get('dup-1'))?.duplicateImportKey).toBe(expectedKey);
@@ -248,6 +248,51 @@ describe('AppDatabase native v6 migration', () => {
         expect(
             (await appDatabase.local_music.where('duplicateImportKey').equals(expectedKey).primaryKeys()).sort(),
         ).toEqual(['dup-1', 'orig-1']);
+    });
+
+    it('backfills size and lastAccessedAt for legacy audio_* rows when upgrading from v2 without touching cover_*', async () => {
+        const previous = new Dexie(APP_DATABASE_NAME);
+        previous.version(2).stores({
+            session: '',
+            api_cache: 'key',
+            user_cache: 'key',
+            media_cache: 'key',
+            metadata_cache: 'key',
+            local_music: 'id, localCoverAssetId, albumContextKey, duplicateImportKey',
+            theme_registry: 'fingerprint',
+            local_library_entities: 'id, kind, *normalizedAliases, mergedInto, needsReview, createdAt',
+            local_library_assignments: 'songId, *artistEntityIds, albumEntityId, artistOrigin, albumOrigin',
+            local_cover_assets: 'id',
+        });
+        await previous.table('media_cache').bulkPut([
+            {
+                key: 'audio_legacy_1',
+                data: new Blob([new Uint8Array(2048)], { type: 'audio/mpeg' }),
+                timestamp: 123456,
+            },
+            {
+                key: 'cover_legacy_1',
+                data: new Blob([new Uint8Array(512)], { type: 'image/png' }),
+                timestamp: 654321,
+            },
+        ]);
+        previous.close();
+
+        await appDatabase.open();
+
+        expect(appDatabase.verno).toBe(3);
+        expect(appDatabase.media_cache.schema.indexes.map(index => index.name)).toEqual(
+            expect.arrayContaining(['lastAccessedAt', 'timestamp']),
+        );
+
+        const audioRow = await appDatabase.media_cache.get('audio_legacy_1');
+        expect(audioRow?.size).toBe(2048);
+        expect(audioRow?.lastAccessedAt).toBe(123456);
+
+        const coverRow = await appDatabase.media_cache.get('cover_legacy_1');
+        expect(coverRow?.data).toBeInstanceOf(Blob);
+        expect(coverRow?.size).toBeUndefined();
+        expect(coverRow?.lastAccessedAt).toBeUndefined();
     });
 });
 

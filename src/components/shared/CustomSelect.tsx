@@ -72,6 +72,52 @@ const DROPDOWN_MIN_PREFERRED_HEIGHT = 160;
 const COMPACT_MENU_MIN_WIDTH = 160;
 const COMPACT_MENU_MAX_WIDTH = 320;
 
+interface SafeAreaInsets {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+}
+
+const ZERO_SAFE_INSETS: SafeAreaInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/** Parses a positive pixel inset from `--folia-safe-*`, falling back to `--android-safe-*` when the primary value is an unresolved CSS expression (e.g. `max(...)`). */
+const parseSafeInset = (
+    styles: CSSStyleDeclaration,
+    primaryVar: `--folia-safe-${keyof SafeAreaInsets}`,
+    fallbackVar: `--android-safe-${keyof SafeAreaInsets}`,
+): number => {
+    const primaryRaw = styles.getPropertyValue(primaryVar).trim();
+    if (primaryRaw) {
+        const parsed = Number.parseFloat(primaryRaw);
+        if (Number.isFinite(parsed)) {
+            return Math.max(0, parsed);
+        }
+    }
+    const fallbackRaw = styles.getPropertyValue(fallbackVar).trim();
+    if (fallbackRaw) {
+        const parsed = Number.parseFloat(fallbackRaw);
+        if (Number.isFinite(parsed)) {
+            return Math.max(0, parsed);
+        }
+    }
+    return 0;
+};
+
+/** Reads the active viewport safe-area insets from `:root`, returning zeros outside browser environments or when unset. */
+const readSafeAreaInsets = (): SafeAreaInsets => {
+    if (typeof window === 'undefined' || typeof document === 'undefined' || typeof window.getComputedStyle !== 'function') {
+        return ZERO_SAFE_INSETS;
+    }
+    const styles = window.getComputedStyle(document.documentElement);
+    return {
+        top: parseSafeInset(styles, '--folia-safe-top', '--android-safe-top'),
+        right: parseSafeInset(styles, '--folia-safe-right', '--android-safe-right'),
+        bottom: parseSafeInset(styles, '--folia-safe-bottom', '--android-safe-bottom'),
+        left: parseSafeInset(styles, '--folia-safe-left', '--android-safe-left'),
+    };
+};
+
 const TRIGGER_BASE_CLASS = 'w-full flex items-center justify-between border disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer';
 const TRIGGER_SIZE_CLASS: Record<NonNullable<CustomSelectProps['size']>, string> = {
     default: 'rounded-xl px-4 py-3 text-sm',
@@ -101,6 +147,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
     const containerRef = useRef<HTMLDivElement>(null);
     const menuRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
+    const safeInsetsRef = useRef<SafeAreaInsets>(ZERO_SAFE_INSETS);
     const baseId = useId();
     const valueId = `${baseId}value`;
     const listboxId = `${baseId}listbox`;
@@ -134,9 +181,17 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         const container = containerRef.current;
         if (!container) return;
 
+        const safeInsets = safeInsetsRef.current;
+        const topGutter = DROPDOWN_VIEWPORT_GUTTER + safeInsets.top;
+        const bottomGutter = DROPDOWN_VIEWPORT_GUTTER + safeInsets.bottom;
+        const leftGutter = DROPDOWN_VIEWPORT_GUTTER + safeInsets.left;
+        const rightGutter = DROPDOWN_VIEWPORT_GUTTER + safeInsets.right;
+        const safeViewportHeight = Math.max(0, window.innerHeight - topGutter - bottomGutter);
+        const safeViewportWidth = Math.max(0, window.innerWidth - leftGutter - rightGutter);
+
         const rect = container.getBoundingClientRect();
-        const spaceBelow = window.innerHeight - rect.bottom - DROPDOWN_GAP - DROPDOWN_VIEWPORT_GUTTER;
-        const spaceAbove = rect.top - DROPDOWN_GAP - DROPDOWN_VIEWPORT_GUTTER;
+        const spaceBelow = window.innerHeight - bottomGutter - rect.bottom - DROPDOWN_GAP;
+        const spaceAbove = rect.top - topGutter - DROPDOWN_GAP;
         const useViewportPlacement = Math.max(spaceAbove, spaceBelow) < DROPDOWN_MIN_PREFERRED_HEIGHT;
         // A list asked to open above does so where the whole of it shows there.
         const fitsAbove = spaceAbove >= Math.min(DROPDOWN_MAX_HEIGHT, menuHeightOf(optionCount, compact));
@@ -147,46 +202,58 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                 : spaceBelow < DROPDOWN_MIN_PREFERRED_HEIGHT && spaceAbove > spaceBelow
                     ? 'top'
                     : 'bottom';
+        const bottomAnchor = Math.max(bottomGutter, window.innerHeight - rect.top + DROPDOWN_GAP);
+        const topAnchor = Math.max(topGutter, rect.bottom + DROPDOWN_GAP);
         const availableHeight = placement === 'viewport'
-            ? window.innerHeight - DROPDOWN_VIEWPORT_GUTTER * 2
+            ? safeViewportHeight
             : placement === 'top'
-                ? spaceAbove
-                : spaceBelow;
-        const width = Math.min(rect.width, window.innerWidth - DROPDOWN_VIEWPORT_GUTTER * 2);
+                ? Math.max(0, window.innerHeight - bottomAnchor - topGutter)
+                : Math.max(0, window.innerHeight - bottomGutter - topAnchor);
+        const width = Math.min(rect.width, safeViewportWidth);
+        const compactMinTarget = Math.min(rect.width, safeViewportWidth);
+        const compactRight = Math.max(
+            rightGutter,
+            Math.min(
+                window.innerWidth - rect.right,
+                window.innerWidth - leftGutter - compactMinTarget,
+            ),
+        );
+        const compactAvailableWidth = Math.max(0, window.innerWidth - compactRight - leftGutter);
         // A compact menu hangs from the trigger's right edge and grows to the left with its longest
         // option, so it never passes the end of the row the trigger sits in.
         const horizontal = compact
             ? {
-                right: Math.max(DROPDOWN_VIEWPORT_GUTTER, window.innerWidth - rect.right),
-                // Neither bound lets the menu pass the left edge of the window.
+                right: compactRight,
+                // Neither bound lets the menu pass the left edge of the safe viewport.
                 minWidth: Math.min(
                     Math.max(rect.width, COMPACT_MENU_MIN_WIDTH),
-                    Math.max(rect.width, rect.right - DROPDOWN_VIEWPORT_GUTTER),
+                    compactAvailableWidth,
                 ),
-                maxWidth: Math.max(rect.width, Math.min(COMPACT_MENU_MAX_WIDTH, rect.right - DROPDOWN_VIEWPORT_GUTTER)),
+                maxWidth: Math.min(
+                    Math.max(rect.width, COMPACT_MENU_MAX_WIDTH),
+                    compactAvailableWidth,
+                ),
             }
             : {
                 left: Math.max(
-                    DROPDOWN_VIEWPORT_GUTTER,
-                    Math.min(rect.left, window.innerWidth - width - DROPDOWN_VIEWPORT_GUTTER),
+                    leftGutter,
+                    Math.min(rect.left, window.innerWidth - rightGutter - width),
                 ),
                 width,
             };
+        const targetMaxHeight = placement === 'viewport'
+            ? availableHeight
+            : Math.min(DROPDOWN_MAX_HEIGHT, availableHeight);
 
         setDropdownPosition({
             ...horizontal,
-            maxHeight: Math.max(
-                72,
-                placement === 'viewport'
-                    ? availableHeight
-                    : Math.min(DROPDOWN_MAX_HEIGHT, availableHeight),
-            ),
+            maxHeight: Math.min(safeViewportHeight, Math.max(72, targetMaxHeight)),
             placement,
             ...(placement === 'viewport'
-                ? { top: DROPDOWN_VIEWPORT_GUTTER }
+                ? { top: topGutter }
                 : placement === 'top'
-                ? { bottom: window.innerHeight - rect.top + DROPDOWN_GAP }
-                : { top: rect.bottom + DROPDOWN_GAP }),
+                ? { bottom: bottomAnchor }
+                : { top: topAnchor }),
         });
     }, [compact, optionCount, preferAbove]);
 
@@ -196,10 +263,15 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
             return;
         }
 
+        const refreshInsetsAndPosition = () => {
+            safeInsetsRef.current = readSafeAreaInsets();
+            updateDropdownPosition();
+        };
+
         // The list scrolling itself moves nothing. Anything else scrolling moves the trigger: a
         // compact menu closes, so it cannot follow a trigger that has left the view.
         const handleScroll = (event: Event) => {
-            if (menuRef.current?.contains(event.target as Node)) {
+            if (event.target instanceof Node && menuRef.current?.contains(event.target)) {
                 return;
             }
             if (compact) {
@@ -209,11 +281,11 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
             }
         };
 
-        updateDropdownPosition();
-        window.addEventListener('resize', updateDropdownPosition);
+        refreshInsetsAndPosition();
+        window.addEventListener('resize', refreshInsetsAndPosition);
         window.addEventListener('scroll', handleScroll, true);
         return () => {
-            window.removeEventListener('resize', updateDropdownPosition);
+            window.removeEventListener('resize', refreshInsetsAndPosition);
             window.removeEventListener('scroll', handleScroll, true);
         };
     }, [close, compact, isOpen, updateDropdownPosition]);

@@ -28,6 +28,7 @@ export const USER_CACHE_KEYS = new Set([
 
 export const getEntrySize = (entry: StoredCacheEntry): number => {
   if (typeof Blob !== 'undefined' && entry.data instanceof Blob) return entry.data.size;
+  if (typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size >= 0) return entry.size;
   try {
     return JSON.stringify(entry.data)?.length ?? 0;
   } catch {

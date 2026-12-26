@@ -18,8 +18,11 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
@@ -29,9 +32,11 @@ import top.izuna.foliamajor.android.local.SafDirectoryInfo
 import top.izuna.foliamajor.android.local.SafLocalLibraryClient
 import top.izuna.foliamajor.android.local.SafLyricFileEntry
 import top.izuna.foliamajor.android.local.SafScanResult
+import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.SourceProxyRegistry
+import java.io.File
 import java.io.IOException
 import java.lang.reflect.Proxy
 import java.util.concurrent.CancellationException
@@ -44,6 +49,9 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.KeyGenerator
 
 class FoliaAndroidPluginLifecycleTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private class MapStorage : KeyValueStorage {
         val backing = LinkedHashMap<String, String>()
@@ -571,5 +579,97 @@ class FoliaAndroidPluginLifecycleTest {
                 invokeHandleOnDestroy(plugin)
             }
         }
+    }
+
+    @Test
+    fun handleOnDestroySkipsMediaClearOnConfigChangeAndClearsOnTrueExit() {
+        val previousPlugin = FoliaAndroidPlugin.activeInstance
+        val previousService = MediaPlaybackService.activeInstance
+        val previousListener = MediaPlaybackService.actionListener
+        try {
+            val stubService = object : MediaPlaybackService() {
+                var stopSelfCount = 0
+                override fun isOnMainThread(): Boolean = true
+                override fun clearMainCallbacks() {}
+                override fun unregisterNoisyReceiver() {}
+                override fun releaseLocks() {}
+                override fun performCancelNotification() {}
+                override fun performStopForeground() {}
+                override fun performStopSelf() {
+                    stopSelfCount++
+                }
+            }
+
+            // 1) Configuration change recreation: detach plugin/listener but keep MediaPlaybackService alive.
+            val configChangePlugin = FoliaAndroidPlugin().apply {
+                isChangingConfigurationsOverride = { true }
+            }
+            FoliaAndroidPlugin.activeInstance = configChangePlugin
+            MediaPlaybackService.activeInstance = stubService
+            MediaPlaybackService.actionListener = { _, _ -> }
+
+            invokeHandleOnDestroy(configChangePlugin)
+
+            assertFalse("Config change destroy must not stop MediaPlaybackService", stubService.isStopping)
+            assertEquals(0, stubService.stopSelfCount)
+            assertEquals(stubService, MediaPlaybackService.activeInstance)
+            assertNull(FoliaAndroidPlugin.activeInstance)
+            assertNull(MediaPlaybackService.actionListener)
+
+            // 2) True Activity exit: dispatchClear stops MediaPlaybackService cleanly.
+            val exitingPlugin = FoliaAndroidPlugin().apply {
+                isChangingConfigurationsOverride = { false }
+            }
+            FoliaAndroidPlugin.activeInstance = exitingPlugin
+            MediaPlaybackService.activeInstance = stubService
+            MediaPlaybackService.actionListener = { _, _ -> }
+
+            invokeHandleOnDestroy(exitingPlugin)
+
+            assertTrue("True exit destroy must stop MediaPlaybackService", stubService.isStopping)
+            assertEquals(1, stubService.stopSelfCount)
+            assertNull(MediaPlaybackService.activeInstance)
+            assertNull(FoliaAndroidPlugin.activeInstance)
+            assertNull(MediaPlaybackService.actionListener)
+        } finally {
+            FoliaAndroidPlugin.activeInstance = previousPlugin
+            MediaPlaybackService.activeInstance = previousService
+            MediaPlaybackService.actionListener = previousListener
+        }
+    }
+
+    @Test
+    fun handleOnDestroyOffloadsExportCacheCleanupOffCallerThreadWhilePreservingActiveSafExport() {
+        val cacheDir = tempFolder.newFolder("plugin-destroy-async-cleanup")
+        val activeId = AndroidFileExportHelper.generateExportId()
+        val staleId = AndroidFileExportHelper.generateExportId()
+        val activeFile = AndroidFileExportHelper.stagePendingExportBytes(cacheDir, activeId, byteArrayOf(1, 2, 3))
+        val staleFile = AndroidFileExportHelper.stagePendingExportBytes(cacheDir, staleId, byteArrayOf(4, 5, 6))
+        // Age stale file past TTL so cleanupStaleExportFiles deletes it.
+        staleFile.setLastModified(System.currentTimeMillis() - 48L * 60L * 60L * 1000L)
+
+        val callerThread = Thread.currentThread()
+        val cleanupThread = AtomicReference<Thread?>()
+        val cleanupDone = CountDownLatch(1)
+
+        val plugin = FoliaAndroidPlugin().apply {
+            cacheDirOverride = { cacheDir }
+            exportCleanupSubmitOverride = { task ->
+                // Submit to a real background thread to verify handleOnDestroy does not run cleanup inline.
+                Thread({
+                    cleanupThread.set(Thread.currentThread())
+                    task.run()
+                    cleanupDone.countDown()
+                }, "test-export-cleanup-worker").start()
+            }
+        }
+        assertTrue(plugin.tryAcquireExportSlot(activeId))
+
+        invokeHandleOnDestroy(plugin)
+
+        assertTrue("Background export cleanup should complete", cleanupDone.await(5, TimeUnit.SECONDS))
+        assertNotSame("Export cache cleanup must run off caller thread", callerThread, cleanupThread.get())
+        assertTrue("Active SAF export file must be preserved across destroy", activeFile.exists())
+        assertFalse("Stale export file must be cleaned up asynchronously", staleFile.exists())
     }
 }
