@@ -6,7 +6,10 @@ import { resolve } from 'node:path';
 import { motionValue } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AndroidPlayerOverlay, type AndroidPlayerOverlayProps } from '../../../src/components/android/AndroidPlayerOverlay';
-import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
+import {
+    ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY,
+    useAndroidUiStore,
+} from '../../../src/components/android/androidUiStore';
 import LatentBackground, { resolveEffectiveLatentDisplayMode } from '../../../src/components/visualizer/backgrounds/latent/LatentBackground';
 import LatentBackgroundSettingsCard from '../../../src/components/visualizer/backgrounds/latent/LatentBackgroundSettingsCard';
 import {
@@ -382,6 +385,7 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
         setViewportSize(1480, 924);
         useAndroidUiStore.setState({
             stageStyle: 'split',
+            classicSplitFocusListEnabled: false,
             isQueueSheetOpen: false,
             isStylePickerOpen: false,
             isQualityPickerOpen: false,
@@ -609,6 +613,38 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
         for (const btn of buttons) {
             expect(btn.className).toContain('shrink-0');
         }
+    });
+
+    it('exposes opt-in classicSplitFocusListEnabled toggle (default off) inside the tablet split-stage lyric style sheet', () => {
+        window.localStorage.removeItem(ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY);
+        useAndroidUiStore.setState({
+            stageStyle: 'split',
+            classicSplitFocusListEnabled: false,
+            isStylePickerOpen: true,
+        });
+
+        act(() => {
+            root.render(React.createElement(AndroidPlayerOverlay, createProps({ visualizerMode: 'classic' })));
+        });
+
+        const toggleBtn = container.querySelector<HTMLButtonElement>('[data-testid="android-classic-split-focus-toggle"]');
+        expect(toggleBtn).not.toBeNull();
+        expect(toggleBtn?.getAttribute('aria-checked')).toBe('false');
+        expect(toggleBtn?.className).toContain('min-h-[44px]');
+
+        act(() => {
+            toggleBtn?.click();
+        });
+
+        expect(useAndroidUiStore.getState().classicSplitFocusListEnabled).toBe(true);
+        expect(window.localStorage.getItem(ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY)).toBe('true');
+        expect(toggleBtn?.getAttribute('aria-checked')).toBe('true');
+
+        // Clean up persisted state
+        act(() => {
+            useAndroidUiStore.getState().setClassicSplitFocusListEnabled(false);
+        });
+        window.localStorage.removeItem(ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY);
     });
 });
 

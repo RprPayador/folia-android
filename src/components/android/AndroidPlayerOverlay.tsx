@@ -608,6 +608,8 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
 
     const stageStyle = useAndroidUiStore(state => state.stageStyle);
     const toggleStageStyle = useAndroidUiStore(state => state.toggleStageStyle);
+    const classicSplitFocusListEnabled = useAndroidUiStore(state => state.classicSplitFocusListEnabled);
+    const setClassicSplitFocusListEnabled = useAndroidUiStore(state => state.setClassicSplitFocusListEnabled);
     const isQueueSheetOpen = useAndroidUiStore(state => state.isQueueSheetOpen);
     const setQueueSheetOpen = useAndroidUiStore(state => state.setQueueSheetOpen);
     const isStylePickerOpen = useAndroidUiStore(state => state.isStylePickerOpen);
@@ -1258,7 +1260,44 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
     );
 
     const hasThemeSection = Boolean(onGenerateTheme || onOpenThemePark || onSelectThemeMode);
+    const showClassicSplitFocusToggle = canSplitLandscape && visualizerMode === 'classic';
     const useDualColumnStyleSheet = isCompactLandscapeSheet && hasThemeSection;
+
+    const renderClassicSplitFocusToggle = () => (
+        <div
+            data-testid="android-classic-split-focus-section"
+            className="android-dialog-section rounded-[14px] border p-3"
+        >
+            <button
+                type="button"
+                role="switch"
+                aria-checked={classicSplitFocusListEnabled}
+                aria-pressed={classicSplitFocusListEnabled}
+                data-testid="android-classic-split-focus-toggle"
+                onClick={() => setClassicSplitFocusListEnabled(!classicSplitFocusListEnabled)}
+                className={`android-touch-target android-sheet-option flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-[transform,background-color,border-color] active:scale-[0.99] ${
+                    classicSplitFocusListEnabled ? 'is-active' : ''
+                }`}
+            >
+                <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">
+                        {t('android.playback.classicSplitFocusList')}
+                    </div>
+                    <p className="android-dialog-subtle mt-0.5 text-xs leading-snug">
+                        {t('android.playback.classicSplitFocusListDesc')}
+                    </p>
+                </div>
+                <span
+                    aria-hidden="true"
+                    className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                        classicSplitFocusListEnabled ? 'bg-sky-500 justify-end' : 'bg-zinc-500/40 justify-start'
+                    }`}
+                >
+                    <span className="h-5 w-5 rounded-full bg-white shadow-sm" />
+                </span>
+            </button>
+        </div>
+    );
 
     const renderThemeSection = (compact = false) => (
         <div
@@ -1651,6 +1690,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                             {renderThemeSection(true)}
                         </div>
                         <div className="android-scroll android-sheet-scroll-fade min-h-0 space-y-3 overflow-y-auto pr-1">
+                            {showClassicSplitFocusToggle && renderClassicSplitFocusToggle()}
                             {renderStyleGroup(t('android.meta.styleLightweight'), lightweightStyles)}
                             {renderStyleGroup(t('android.meta.styleVisualEngine'), visualEngineStyles)}
                         </div>
@@ -1662,6 +1702,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                         className="android-scroll android-sheet-scroll-fade min-h-0 flex-1 space-y-5 overflow-y-auto pr-1"
                     >
                         {hasThemeSection && renderThemeSection(false)}
+                        {showClassicSplitFocusToggle && renderClassicSplitFocusToggle()}
                         {renderStyleGroup(t('android.meta.styleLightweight'), lightweightStyles)}
                         {renderStyleGroup(t('android.meta.styleVisualEngine'), visualEngineStyles)}
                     </div>

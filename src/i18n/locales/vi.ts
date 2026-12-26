@@ -7946,7 +7946,9 @@ export default {
       "externalIntentUnsupported": "Liên kết hoặc nội dung này hiện chưa được hỗ trợ"
     },
     "playback": {
-      "keepScreenOnDesc": "Giữ màn hình Android luôn sáng khi đang phát nhạc (đồng bộ với nút Giữ màn hình sáng ở trình phát)."
+      "keepScreenOnDesc": "Giữ màn hình Android luôn sáng khi đang phát nhạc (đồng bộ với nút Giữ màn hình sáng ở trình phát).",
+      "classicSplitFocusList": "Danh sách tập trung chia đôi Classic",
+      "classicSplitFocusListDesc": "Dùng danh sách lời cuộn tập trung nhiều dòng cho kiểu Classic khi chia đôi màn hình ngang; khi tắt, Classic giữ nguyên hiệu ứng phát sáng từng từ gốc."
     },
     "sources": {
       "bundledFoot": "Android tích hợp sẵn các nguồn nhạc trực tuyến hỗ trợ kèm cầu nối gốc; xem trạng thái tài khoản và đăng nhập tại đây.",
