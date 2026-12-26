@@ -252,6 +252,7 @@ export const FontPicker: React.FC<FontPickerProps> = ({
         <div className="absolute inset-0 z-50 grid place-items-center bg-[color-mix(in_srgb,var(--st-win)_72%,transparent)] p-4 backdrop-blur-sm sm:p-6">
             <div
                 role="dialog"
+                aria-modal="true"
                 aria-label={title}
                 className="flex h-full max-h-[640px] w-full max-w-[560px] flex-col overflow-hidden rounded-2xl bg-[var(--st-win)] shadow-[0_24px_60px_rgba(0,0,0,0.35),0_0_0_1px_var(--st-line2)]"
             >

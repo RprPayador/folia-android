@@ -2275,7 +2275,6 @@ html[data-reduce-motion~='uiMicroMotion'] :is(.android-scrubber-track, .android-
     color: var(--android-ink);
     font-size: 16px;
     background: transparent;
-    outline: none;
 }
 
 .android-underline-input:focus { border-bottom-color: var(--android-accent); }
@@ -2590,7 +2589,6 @@ html[data-reduce-motion~='uiMicroMotion'] :is(.android-scrubber-track, .android-
 
 .android-dialog-input:focus {
     border-color: var(--focus-ring-color, var(--android-accent));
-    outline: none;
 }
 
 .android-dialog-primary-btn {

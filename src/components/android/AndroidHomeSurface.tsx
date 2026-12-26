@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     Check,
@@ -35,6 +35,7 @@ import { currentTime as playbackCurrentTime } from '../../stores/motionSignals';
 import { useLibraryPlayerOcclusionStore } from '../../stores/useLibraryPlayerOcclusionStore';
 import { openSettings } from '../../stores/useSettingsModalStore';
 import { useRovingTablist } from '../../hooks/useRovingTablist';
+import { useDialogA11y } from '../shared/useDialogA11y';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { useSearchNavigationStore } from '../../stores/useSearchNavigationStore';
 import { openLoginWindow } from '../login/loginWindowStore';
@@ -474,8 +475,22 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
 
     const useSplitPane = viewport.profile === 'tablet-landscape';
     const isSplitOpen = useSplitPane && selectedCollection !== null;
+    const isFullscreenCollectionOpen = !useSplitPane && selectedCollection !== null;
     const useLeftRail = viewport.isTablet || viewport.isLandscape;
     const columns = resolveAndroidGridColumns(viewport.width, viewport.height, isSplitOpen);
+
+    const mobileStreamingPanelRef = useRef<HTMLDivElement | null>(null);
+    const mobileStreamingTitleId = useId();
+    const isMobileStreamingDrawerOpen = !useLeftRail && activeSection === 'streaming' && isMobileStreamingMenuOpen;
+    const handleCloseMobileStreamingMenu = useCallback(() => {
+        setMobileStreamingMenuOpen(false);
+    }, [setMobileStreamingMenuOpen]);
+
+    useDialogA11y({
+        isOpen: isMobileStreamingDrawerOpen,
+        panelRef: mobileStreamingPanelRef,
+        onClose: handleCloseMobileStreamingMenu,
+    });
 
     const handleSelectCollection = useCallback((collection: ProviderCollection) => {
         setSelectedCollection(collection);
@@ -996,6 +1011,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                 <main
                     id="main-content"
                     tabIndex={-1}
+                    inert={isFullscreenCollectionOpen || undefined}
                     className="android-catalog relative flex min-w-0 flex-1 flex-col overflow-hidden"
                     style={{
                         paddingTop: 'var(--folia-safe-top)',
@@ -1098,14 +1114,22 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     )}
 
                     {/* Phone portrait collapsible Streaming sources & accounts dropdown drawer */}
-                    {!useLeftRail && activeSection === 'streaming' && isMobileStreamingMenuOpen && (
+                    {isMobileStreamingDrawerOpen && (
                         <>
-                            <div
+                            <button
+                                type="button"
+                                tabIndex={-1}
+                                aria-hidden="true"
                                 data-testid="android-mobile-streaming-backdrop"
-                                className="android-sheet-backdrop fixed inset-0 z-40"
-                                onClick={() => setMobileStreamingMenuOpen(false)}
+                                className="android-sheet-backdrop fixed inset-0 z-40 border-0 p-0"
+                                onClick={handleCloseMobileStreamingMenu}
                             />
                             <div
+                                ref={mobileStreamingPanelRef}
+                                role="dialog"
+                                aria-modal="true"
+                                aria-labelledby={mobileStreamingTitleId}
+                                tabIndex={-1}
                                 data-testid="android-mobile-streaming-panel"
                                 style={{
                                     top: mobileSheetTopPx !== null
@@ -1117,12 +1141,12 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 className="android-sheet absolute left-3 right-3 z-50 px-4 pb-2 pt-1"
                             >
                                 <div className="flex items-center justify-between">
-                                    <span className="android-eyebrow">
+                                    <span id={mobileStreamingTitleId} className="android-eyebrow">
                                         {t('android.streaming.mobileDrawerTitle')}
                                     </span>
                                     <button
                                         type="button"
-                                        onClick={() => setMobileStreamingMenuOpen(false)}
+                                        onClick={handleCloseMobileStreamingMenu}
                                         aria-label={t('android.actions.close')}
                                         className="android-chrome-button is-icon"
                                     >
@@ -1232,6 +1256,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             {!useLeftRail && (
                 <nav
                     aria-label={t('home.navMenu')}
+                    inert={isFullscreenCollectionOpen || undefined}
                     className="android-bottom-nav fixed inset-x-0 bottom-0 z-30 flex items-stretch justify-around px-1"
                     style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 2px)' }}
                 >

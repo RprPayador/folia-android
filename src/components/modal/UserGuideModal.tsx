@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Lightbulb } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -21,11 +21,18 @@ export const UserGuideModal: React.FC<{ theme?: Theme | null }> = ({ theme }) =>
     const accent = theme?.accentColor || (isDaylight ? '#18181b' : '#f4f4f5');
     const panelRef = useRef<HTMLDivElement>(null);
 
+    const handleClose = useCallback(() => {
+        const modal = useSettingsModalStore.getState();
+        if (typeof __APP_VERSION__ !== 'undefined') {
+            modal.setLastSeenGuideVersion(__APP_VERSION__);
+        }
+        modal.setIsUserGuideModalOpen(false);
+    }, []);
+
     useDialogA11y({
         isOpen,
         panelRef,
-        onClose: () => {},
-        closeDisabled: true,
+        onClose: handleClose,
     });
 
     return (
@@ -71,17 +78,31 @@ export const UserGuideModal: React.FC<{ theme?: Theme | null }> = ({ theme }) =>
                             </div>
                         )}
 
-                        {/* 按钮始终在：这一步完不成就出不去，指针判断一旦错了，没有键盘的人只看到 Ctrl/Cmd+G 会被卡死。 */}
-                        <button
-                            type="button"
-                            data-testid="ponder-onboarding-open-button"
-                            onClick={openCurrentPagePonder}
-                            className={`${supportsFinePointer ? 'mt-4' : 'mt-7'} inline-flex items-center gap-2 rounded-full border px-5 py-3 text-sm font-medium transition-transform active:scale-95`}
-                            style={{ borderColor: accent, color: accent }}
-                        >
-                            <Lightbulb size={17} aria-hidden="true" />
-                            {t('ponder.openPage')}
-                        </button>
+                        <div className={`${supportsFinePointer ? 'mt-4' : 'mt-7'} flex flex-col items-center gap-2.5`}>
+                            {/* 按钮始终在：指针判断一旦错了，没有键盘的人也能直接进入或关闭引导。 */}
+                            <button
+                                type="button"
+                                data-testid="ponder-onboarding-open-button"
+                                onClick={openCurrentPagePonder}
+                                className="inline-flex items-center gap-2 rounded-full border px-5 py-3 text-sm font-medium transition-transform active:scale-95"
+                                style={{ borderColor: accent, color: accent }}
+                            >
+                                <Lightbulb size={17} aria-hidden="true" />
+                                {t('ponder.openPage')}
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="ponder-onboarding-close-button"
+                                onClick={handleClose}
+                                className={`inline-flex min-h-9 min-w-9 items-center justify-center rounded-full px-4 py-1.5 text-xs font-medium transition-colors ${
+                                    isDaylight
+                                        ? 'text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900'
+                                        : 'text-zinc-400 hover:bg-white/10 hover:text-zinc-100'
+                                }`}
+                            >
+                                {t('ui.close')}
+                            </button>
+                        </div>
 
                         <p className="mt-6 text-xs text-[color:var(--text-tertiary)]">{t('ponder.onboarding.required')}</p>
                     </motion.div>
