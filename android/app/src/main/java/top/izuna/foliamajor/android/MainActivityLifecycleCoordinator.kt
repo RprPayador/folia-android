@@ -51,12 +51,15 @@ internal class MainActivityPendingHandoffCoordinator(
     private var pendingOAuthCallbackUrl: String? = null
     private var pendingVerificationLink: DetectedVerificationLink? = null
     private var pendingSharedContent: SharedContentPayload? = null
+    private var pendingExternalIntent: ExternalIntentPayload? = null
 
     fun hasPendingOAuthCallback(): Boolean = pendingOAuthCallbackUrl != null
 
     fun hasPendingVerificationLink(): Boolean = pendingVerificationLink != null
 
     fun hasPendingSharedContent(): Boolean = pendingSharedContent != null
+
+    fun hasPendingExternalIntent(): Boolean = pendingExternalIntent != null
 
     fun isLaunchedFromHistory(flags: Int): Boolean = (flags and FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
 
@@ -149,6 +152,90 @@ internal class MainActivityPendingHandoffCoordinator(
         return payload
     }
 
+    /** 供前端初始化或恢复就绪后精确消费一次待交接的统一外部 Intent（分享、Deep Link、音频打开等）。 */
+    fun consumePendingExternalIntent(): ExternalIntentPayload? {
+        val payload = pendingExternalIntent
+        pendingExternalIntent = null
+        return payload
+    }
+
+    /**
+     * 统一入口：解析并分发所有外部 Intent（OAuth 回调、验证链接、Deep Link、本地音频与通用分享）。
+     * 无论消费、去重还是不支持的载荷均清理已消费 Intent，确保不会因配置变更或历史栈重放。
+     */
+    fun handleIncomingIntent(
+        input: IncomingIntentInput?,
+        isPluginReady: Boolean,
+        isWebViewLoaded: Boolean,
+        nextSeq: () -> Long,
+        onClearConsumedIntent: () -> Unit,
+        onDeliverOAuthImmediately: (String) -> Unit,
+        onDeliverVerificationImmediately: (DetectedVerificationLink) -> Unit,
+        onAuthorizeExternalAudioUri: (String) -> Boolean = { true },
+        onDeliverExternalIntentImmediately: (ExternalIntentPayload) -> Unit,
+    ) {
+        if (input == null) return
+        when (
+            val parsed = IncomingIntentParser.parse(
+                input = input,
+                oauthCallbackMatcher = oauthCallbackMatcher,
+                verificationLinkExtractor = verificationLinkExtractor,
+                nextSeq = nextSeq,
+            )
+        ) {
+            ParsedIncomingIntent.Ignored -> return
+
+            is ParsedIncomingIntent.OAuthCallback -> {
+                if (!intentState.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, parsed.rawUrl)) {
+                    onClearConsumedIntent()
+                    return
+                }
+                onClearConsumedIntent()
+                if (isPluginReady) {
+                    onDeliverOAuthImmediately(parsed.rawUrl)
+                } else {
+                    pendingOAuthCallbackUrl = parsed.rawUrl
+                }
+            }
+
+            is ParsedIncomingIntent.VerificationLink -> {
+                if (!intentState.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_VERIFICATION, parsed.detected.url)) {
+                    onClearConsumedIntent()
+                    return
+                }
+                onClearConsumedIntent()
+                if (isPluginReady) {
+                    onDeliverVerificationImmediately(parsed.detected)
+                } else {
+                    pendingVerificationLink = parsed.detected
+                }
+            }
+
+            is ParsedIncomingIntent.ExternalIntent -> {
+                if (!intentState.markConsumedIfNew(parsed.dedupeKind, parsed.dedupeKey)) {
+                    onClearConsumedIntent()
+                    return
+                }
+                onClearConsumedIntent()
+                var payload = parsed.payload
+                if (payload.kind == IncomingIntentParser.KIND_AUDIO) {
+                    val uri = payload.audioUri.orEmpty()
+                    if (!onAuthorizeExternalAudioUri(uri)) {
+                        payload = payload.copy(
+                            kind = IncomingIntentParser.KIND_UNSUPPORTED,
+                            reason = "audio_authorization_failed",
+                        )
+                    }
+                }
+                if (isPluginReady && isWebViewLoaded) {
+                    onDeliverExternalIntentImmediately(payload)
+                } else {
+                    pendingExternalIntent = payload
+                }
+            }
+        }
+    }
+
     /**
      * 在 `MainActivity.onResume` 期间按插件就绪状态分发待交接事件：
      * - 仅当 [pluginAvailable] 为 `true` 时消费并交付待交接的 OAuth 回调与验证链接；
@@ -176,6 +263,16 @@ internal class MainActivityPendingHandoffCoordinator(
         }
         if (webViewPageLoaded) {
             consumePendingSharedContent()?.let(onFlushSharedContent)
+        }
+    }
+
+    fun flushPendingExternalIntentIfReady(
+        isPluginReady: Boolean,
+        isWebViewLoaded: Boolean,
+        onDeliver: (ExternalIntentPayload) -> Unit,
+    ) {
+        if (isPluginReady && isWebViewLoaded) {
+            consumePendingExternalIntent()?.let(onDeliver)
         }
     }
 }

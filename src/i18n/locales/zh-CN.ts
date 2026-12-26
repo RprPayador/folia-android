@@ -7933,7 +7933,14 @@ export default {
       "externalBrowserUnavailableCopied": "无法打开外部浏览器，已复制链接到剪贴板",
       "externalBrowserUnavailable": "无法打开外部浏览器，请检查是否已安装可用浏览器",
       "sharedLinkReceived": "已接收分享链接，已填入搜索框",
-      "sharedTextReceived": "已接收分享内容，已填入搜索框"
+      "sharedTextReceived": "已接收分享内容，已填入搜索框",
+      "deepLinkSearchOpened": "已通过链接打开搜索：{{query}}",
+      "deepLinkPlayOpened": "已通过链接恢复播放",
+      "deepLinkPlayNoTrack": "当前没有可播放的曲目",
+      "deepLinkViewOpened": "已通过链接打开页面",
+      "externalAudioOpened": "正在播放外部音频：{{title}}",
+      "externalAudioOpenFailed": "无法打开该音频文件，请检查文件访问权限",
+      "externalIntentUnsupported": "暂不支持直接打开此链接或内容"
     },
     "playback": {
       "keepScreenOnDesc": "播放期间保持屏幕常亮（与播放页「歌词常亮」共用 Android 窗口常亮能力）。"

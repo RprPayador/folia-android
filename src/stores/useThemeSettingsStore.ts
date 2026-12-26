@@ -16,6 +16,24 @@ import i18n from '../i18n/config';
 import { getStoredBoolean, setStoredBoolean } from './storagePrimitives';
 import { setStatusMessage } from './useStatusMessageStore';
 import { isPerfCheckSurface } from '../utils/appSurface';
+import {
+    getAndroidNativePlugin,
+    isAndroidApp,
+    type AndroidNativeThemeMode,
+} from '../utils/androidRuntime';
+
+const syncNativeThemePreference = (mode: AndroidNativeThemeMode): void => {
+    if (typeof window === 'undefined') return;
+    if (window.electron?.setNativeTheme) {
+        void window.electron.setNativeTheme(mode);
+    }
+    if (isAndroidApp()) {
+        const plugin = getAndroidNativePlugin();
+        if (plugin && typeof plugin.setNativeTheme === 'function') {
+            void plugin.setNativeTheme({ mode }).catch(() => undefined);
+        }
+    }
+};
 
 export const FOLLOW_SYSTEM_THEME_STORAGE_KEY = 'follow_system_theme';
 
@@ -104,17 +122,13 @@ export const useThemeSettingsStore = create<ThemeSettingsState>((set, get) => ({
 
         setStoredBoolean('default_theme_daylight', enabled);
         set({ isDaylight: enabled });
-        if (typeof window !== 'undefined' && window.electron?.setNativeTheme) {
-            void window.electron.setNativeTheme('system');
-        }
+        syncNativeThemePreference('system');
     },
     setFollowSystemTheme: (enabled) => {
         setStoredBoolean(FOLLOW_SYSTEM_THEME_STORAGE_KEY, enabled);
         set({ followSystemTheme: enabled });
 
-        if (typeof window !== 'undefined' && window.electron?.setNativeTheme) {
-            void window.electron.setNativeTheme(enabled ? 'system' : (get().isDaylight ? 'light' : 'dark'));
-        }
+        syncNativeThemePreference(enabled ? 'system' : (get().isDaylight ? 'light' : 'dark'));
 
         if (enabled) {
             const systemThemeIsDaylight = readSystemThemeIsDaylight();
@@ -130,9 +144,7 @@ export const useThemeSettingsStore = create<ThemeSettingsState>((set, get) => ({
         }
         setStoredBoolean('default_theme_daylight', enabled);
         set({ isDaylight: enabled, ...(wasFollowingSystem ? { followSystemTheme: false } : {}) });
-        if (typeof window !== 'undefined' && window.electron?.setNativeTheme) {
-            void window.electron.setNativeTheme(enabled ? 'light' : 'dark');
-        }
+        syncNativeThemePreference(enabled ? 'light' : 'dark');
     },
 }));
 
@@ -154,12 +166,12 @@ export const selectThemeSettingsSnapshot = (state: ThemeSettingsState) => ({
     handleToggleDisableHomeDynamicBackground: state.handleToggleDisableHomeDynamicBackground,
 });
 
-// Seed Electron's native theme from the stored preference at startup. Lives here rather than in
+// Seed Electron / Android native theme from the stored preference at startup. Lives here rather than in
 // useSettingsUiStore because it reads nothing but this domain.
 // Not from the performance check's window, which may not set it (the main window has, already).
-if (typeof window !== 'undefined' && !isPerfCheckSurface && window.electron?.setNativeTheme) {
+if (typeof window !== 'undefined' && !isPerfCheckSurface) {
     const initialTheme = useThemeSettingsStore.getState();
-    void window.electron.setNativeTheme(
+    syncNativeThemePreference(
         initialTheme.followSystemTheme ? 'system' : (initialTheme.isDaylight ? 'light' : 'dark'),
     );
 }

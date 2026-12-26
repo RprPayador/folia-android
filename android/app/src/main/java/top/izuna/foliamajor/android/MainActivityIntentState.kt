@@ -92,6 +92,8 @@ internal class MainActivityIntentState {
         const val KIND_OAUTH_REDIRECT = "oauth_redirect"
         const val KIND_SHARE_VERIFICATION = "share_verification"
         const val KIND_SHARE_CONTENT = "share_content"
+        const val KIND_DEEP_LINK = "deep_link"
+        const val KIND_EXTERNAL_AUDIO = "external_audio"
 
         internal const val KEY_IMMERSIVE_REQUESTED = "folia_immersive_requested"
         internal const val KEY_LIGHT_SYSTEM_BARS = "folia_light_system_bars"

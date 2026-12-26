@@ -52,6 +52,7 @@ internal data class ParsedSafDocumentUri(
 object AndroidLocalLibraryHelper {
 
     const val LOCAL_MEDIA_PROXY_PATH = "/__folia_local_media"
+    const val EXTERNAL_AUDIO_TREE_URI = "folia-external-audio://session"
     const val QUERY_PARAM_TREE_URI = "treeUri"
     const val QUERY_PARAM_DOCUMENT_URI = "documentUri"
     const val QUERY_PARAM_KIND = "kind"
@@ -157,6 +158,32 @@ object AndroidLocalLibraryHelper {
         val encDoc = URLEncoder.encode(documentUri, "UTF-8")
         val encKind = URLEncoder.encode(kind, "UTF-8")
         return "$LOCAL_MEDIA_PROXY_PATH?$QUERY_PARAM_TREE_URI=$encTree&$QUERY_PARAM_DOCUMENT_URI=$encDoc&$QUERY_PARAM_KIND=$encKind"
+    }
+
+    fun buildExternalAudioMediaUrl(documentUri: String, kind: String = "audio"): String =
+        buildLocalMediaUrl(EXTERNAL_AUDIO_TREE_URI, documentUri, kind)
+
+    /**
+     * Validates a single-file external audio URI received from `ACTION_VIEW` (`content://` or `file://`).
+     * Rejects other schemes, missing authority/path, NUL bytes, and `..` path traversal segments.
+     */
+    fun isValidExternalAudioUri(rawUri: String?): Boolean {
+        val trimmed = rawUri?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.contains('\u0000')) return false
+        val uri = try {
+            URI(trimmed)
+        } catch (_: Exception) {
+            return false
+        }
+        val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+        val rawPath = uri.rawPath.orEmpty()
+        val decodedPath = decodePercent(rawPath)
+        if (containsTraversalSegment(decodedPath)) return false
+        return when (scheme) {
+            "content" -> !uri.rawAuthority.isNullOrBlank() && rawPath.isNotBlank()
+            "file" -> decodedPath.isNotBlank() && decodedPath.startsWith("/")
+            else -> false
+        }
     }
 
     fun parsePositiveTrackIndex(raw: String?): Int? {

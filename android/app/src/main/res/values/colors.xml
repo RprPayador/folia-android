@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="folia_window_background">#fafaf9</color>
+    <color name="folia_color_primary">#fafaf9</color>
+    <color name="folia_color_primary_dark">#fafaf9</color>
+    <color name="folia_color_accent">#e11d48</color>
+    <color name="folia_splash_background">#fafaf9</color>
+</resources>

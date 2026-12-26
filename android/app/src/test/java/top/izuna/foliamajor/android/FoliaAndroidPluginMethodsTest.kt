@@ -1238,4 +1238,71 @@ class FoliaAndroidPluginMethodsTest {
             plugin.handleOnDestroy()
         }
     }
+
+    @Test
+    fun systemThemeAndPendingExternalIntentPluginMethodsBridgeCorrectly() {
+        val plugin = newInlineMainPlugin()
+        try {
+            var currentSnapshot = SystemThemeStateTracker.buildSnapshot(
+                mode = NativeThemeMode.SYSTEM,
+                systemIsDaylight = false,
+            )
+            val setModeCalls = mutableListOf<String>()
+            var pendingIntent: ExternalIntentPayload? = ExternalIntentPayload(
+                seq = 7L,
+                kind = "deeplink",
+                action = Intent.ACTION_VIEW,
+                route = "search",
+                query = "Kenshi Yonezu",
+            )
+
+            plugin.getSystemThemeOverride = { currentSnapshot }
+            plugin.setNativeThemeOverride = { rawMode ->
+                setModeCalls.add(rawMode.orEmpty())
+                currentSnapshot = SystemThemeStateTracker.buildSnapshot(
+                    mode = NativeThemeMode.fromWireValue(rawMode),
+                    systemIsDaylight = false,
+                )
+                currentSnapshot
+            }
+            plugin.consumePendingExternalIntentOverride = {
+                val out = pendingIntent
+                pendingIntent = null
+                out
+            }
+
+            // 1) getSystemTheme returns current snapshot.
+            val getCall = CapturingPluginCall("getSystemTheme")
+            plugin.getSystemTheme(getCall)
+            assertEquals("system", getCall.resolvedData.get()?.getString("mode"))
+            assertEquals(false, getCall.resolvedData.get()?.getBoolean("systemIsDaylight"))
+            assertEquals(false, getCall.resolvedData.get()?.getBoolean("effectiveIsDaylight"))
+
+            // 2) setNativeTheme normalizes unknown mode to system and resolves valid mode.
+            val validSetCall = CapturingPluginCall(
+                "setNativeTheme",
+                JSObject().apply { put("mode", "light") },
+            )
+            plugin.setNativeTheme(validSetCall)
+            assertEquals(listOf("light"), setModeCalls)
+            assertEquals("light", validSetCall.resolvedData.get()?.getString("mode"))
+            assertEquals(true, validSetCall.resolvedData.get()?.getBoolean("effectiveIsDaylight"))
+
+            // 3) consumePendingExternalIntent returns staged intent once, then null.
+            val firstConsume = CapturingPluginCall("consumePendingExternalIntent")
+            plugin.consumePendingExternalIntent(firstConsume)
+            val intentObj = firstConsume.resolvedData.get()?.getJSObject("intent")
+            assertNotNull(intentObj)
+            assertEquals("deeplink", intentObj?.getString("kind"))
+            assertEquals("search", intentObj?.getString("route"))
+            assertEquals("Kenshi Yonezu", intentObj?.getString("query"))
+            assertEquals(7L, intentObj?.getLong("seq"))
+
+            val secondConsume = CapturingPluginCall("consumePendingExternalIntent")
+            plugin.consumePendingExternalIntent(secondConsume)
+            assertTrue(secondConsume.resolvedData.get()?.isNull("intent") == true)
+        } finally {
+            plugin.handleOnDestroy()
+        }
+    }
 }

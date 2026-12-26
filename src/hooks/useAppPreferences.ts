@@ -21,6 +21,13 @@ import { usePlayerChromeSettingsStore } from '../stores/usePlayerChromeSettingsS
 import { readSystemThemeIsDaylight } from '../stores/useThemeSettingsStore';
 import { useThemeSettingsStore } from '../stores/useThemeSettingsStore';
 import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
+import {
+    ANDROID_SYSTEM_THEME_CHANGED_EVENT,
+    getAndroidNativePlugin,
+    isAndroidApp,
+    type AndroidPluginListenerHandle,
+    type AndroidSystemThemeState,
+} from '../utils/androidRuntime';
 
 export { resolveStoredCappellaTuning, resolveStoredCustomLyricsFont, resolveStoredMonetBackgroundTuning, resolveVisualizerBackgroundMode };
 
@@ -70,31 +77,81 @@ export function useAppPreferences() {
 
     // Keep the persisted daylight value in sync with OS changes only while auto-follow is enabled.
     useEffect(() => {
-        if (!followSystemTheme || typeof window.matchMedia !== 'function') {
+        if (!followSystemTheme) {
             return;
         }
 
-        const mediaQuery = window.matchMedia('(prefers-color-scheme: light)');
+        let disposed = false;
+        const cleanups: Array<() => void> = [];
         const syncWithSystemTheme = (isLight: boolean) => {
-            setDaylightPreferenceFromSystem(isLight);
+            if (!disposed) {
+                setDaylightPreferenceFromSystem(isLight);
+            }
         };
 
-        const handleSystemThemeChange = (event: MediaQueryListEvent) => {
-            syncWithSystemTheme(event.matches);
+        if (typeof window.matchMedia === 'function') {
+            const mediaQuery = window.matchMedia('(prefers-color-scheme: light)');
+            const handleSystemThemeChange = (event: MediaQueryListEvent) => {
+                syncWithSystemTheme(event.matches);
+            };
+
+            const initialSystemTheme = readSystemThemeIsDaylight();
+            if (initialSystemTheme !== null) {
+                syncWithSystemTheme(initialSystemTheme);
+            }
+
+            if (typeof mediaQuery.addEventListener === 'function') {
+                mediaQuery.addEventListener('change', handleSystemThemeChange);
+                cleanups.push(() => mediaQuery.removeEventListener('change', handleSystemThemeChange));
+            } else {
+                mediaQuery.addListener(handleSystemThemeChange);
+                cleanups.push(() => mediaQuery.removeListener(handleSystemThemeChange));
+            }
+        }
+
+        if (isAndroidApp()) {
+            const handleNativeThemeEvent = (state: AndroidSystemThemeState | null | undefined) => {
+                if (state && typeof state.systemIsDaylight === 'boolean') {
+                    syncWithSystemTheme(state.systemIsDaylight);
+                }
+            };
+            const onBrowserSystemThemeChanged = (event: Event) => {
+                handleNativeThemeEvent((event as CustomEvent<AndroidSystemThemeState | null>).detail);
+            };
+            window.addEventListener(ANDROID_SYSTEM_THEME_CHANGED_EVENT, onBrowserSystemThemeChanged);
+            cleanups.push(() => window.removeEventListener(ANDROID_SYSTEM_THEME_CHANGED_EVENT, onBrowserSystemThemeChanged));
+
+            const plugin = getAndroidNativePlugin();
+            if (plugin) {
+                if (typeof plugin.getSystemTheme === 'function') {
+                    void plugin.getSystemTheme()
+                        .then(handleNativeThemeEvent)
+                        .catch(() => undefined);
+                }
+                let pluginHandle: AndroidPluginListenerHandle | null = null;
+                void Promise.resolve(plugin.addListener('systemThemeChanged', handleNativeThemeEvent))
+                    .then(handle => {
+                        if (disposed) {
+                            void handle.remove();
+                        } else {
+                            pluginHandle = handle;
+                        }
+                    })
+                    .catch(() => undefined);
+                cleanups.push(() => {
+                    if (pluginHandle) {
+                        void pluginHandle.remove();
+                    }
+                });
+            }
+        }
+
+        return () => {
+            disposed = true;
+            for (const cleanup of cleanups) {
+                cleanup();
+            }
         };
-
-        const initialSystemTheme = readSystemThemeIsDaylight();
-        if (initialSystemTheme !== null) {
-            syncWithSystemTheme(initialSystemTheme);
-        }
-
-        if (typeof mediaQuery.addEventListener === 'function') {
-            mediaQuery.addEventListener('change', handleSystemThemeChange);
-            return () => mediaQuery.removeEventListener('change', handleSystemThemeChange);
-        }
-
-        mediaQuery.addListener(handleSystemThemeChange);
-        return () => mediaQuery.removeListener(handleSystemThemeChange);
     }, [followSystemTheme, setDaylightPreferenceFromSystem]);
 
     useEffect(() => {

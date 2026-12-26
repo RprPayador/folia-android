@@ -41,7 +41,12 @@ interface LocalMediaDataSource {
 class AndroidLocalMediaProxy(
     private val dataSource: LocalMediaDataSource,
 ) {
+    private val externalAudioLock = Any()
+    private val authorizedExternalAudioUris = LinkedHashSet<String>()
+
     companion object {
+        const val MAX_AUTHORIZED_EXTERNAL_AUDIO_URIS = 32
+
         fun create(context: Context): AndroidLocalMediaProxy =
             AndroidLocalMediaProxy(AndroidContentResolverMediaDataSource(context.applicationContext))
 
@@ -55,6 +60,38 @@ class AndroidLocalMediaProxy(
             } else {
                 "https://localhost"
             }
+        }
+    }
+
+    /**
+     * Registers a single external audio URI explicitly received via `ACTION_VIEW` in this session.
+     * Uses a bounded LRU-like set so only explicitly opened URIs are readable via the local proxy.
+     */
+    fun authorizeExternalAudioUri(documentUri: String?): Boolean {
+        val clean = documentUri?.trim().orEmpty()
+        if (!AndroidLocalLibraryHelper.isValidExternalAudioUri(clean)) return false
+        synchronized(externalAudioLock) {
+            authorizedExternalAudioUris.remove(clean)
+            authorizedExternalAudioUris.add(clean)
+            while (authorizedExternalAudioUris.size > MAX_AUTHORIZED_EXTERNAL_AUDIO_URIS) {
+                val oldest = authorizedExternalAudioUris.iterator().next()
+                authorizedExternalAudioUris.remove(oldest)
+            }
+        }
+        return true
+    }
+
+    fun isAuthorizedExternalAudioUri(documentUri: String?): Boolean {
+        val clean = documentUri?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        synchronized(externalAudioLock) {
+            return authorizedExternalAudioUris.contains(clean)
+        }
+    }
+
+    fun clearAuthorizedExternalAudioUris() {
+        synchronized(externalAudioLock) {
+            authorizedExternalAudioUris.clear()
         }
     }
 
@@ -113,8 +150,11 @@ class AndroidLocalMediaProxy(
             AndroidLocalLibraryHelper.QUERY_PARAM_KIND,
         )?.trim()?.lowercase() ?: "audio"
 
-        val authorizedTrees = dataSource.getAuthorizedTreeUris()
-        if (!AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, docUri, authorizedTrees)) {
+        val isExternalSessionAuthorized =
+            treeUri == AndroidLocalLibraryHelper.EXTERNAL_AUDIO_TREE_URI &&
+                isAuthorizedExternalAudioUri(docUri)
+        val authorizedTrees = if (isExternalSessionAuthorized) emptySet() else dataSource.getAuthorizedTreeUris()
+        if (!isExternalSessionAuthorized && !AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, docUri, authorizedTrees)) {
             return buildSimpleError(403, "Forbidden", corsOrigin)
         }
 
@@ -350,6 +390,16 @@ internal class AndroidContentResolverMediaDataSource(
         } catch (_: Exception) {
             return null
         }
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val path = uri.path ?: return null
+            val file = java.io.File(path)
+            if (!file.isFile || !file.canRead()) return null
+            return LocalMediaFileMeta(
+                size = file.length(),
+                mimeType = AndroidLocalLibraryHelper.guessMimeType(file.name, null),
+                displayName = file.name,
+            )
+        }
         val resolver = context.contentResolver
         var displayName: String? = null
         var size = -1L
@@ -402,6 +452,20 @@ internal class AndroidContentResolverMediaDataSource(
             Uri.parse(documentUri)
         } catch (_: Exception) {
             return null
+        }
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val path = uri.path ?: return null
+            val file = java.io.File(path)
+            if (!file.isFile || !file.canRead()) return null
+            return try {
+                val fis = FileInputStream(file)
+                if (startOffset > 0L) {
+                    fis.channel.position(startOffset)
+                }
+                OpenedLocalMediaStream(stream = fis, alreadyPositioned = true)
+            } catch (_: Exception) {
+                null
+            }
         }
         val resolver = context.contentResolver
         // Prefer ParcelFileDescriptor + FileChannel.position(startOffset) for O(1) seek on large FLAC/WAV files.

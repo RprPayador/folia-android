@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
-import { PlayerState, type SongResult, type UnifiedSong } from '../types';
+import { PlayerState, type LocalSong, type SongResult, type UnifiedSong } from '../types';
 import type { AutomixDeckId } from '../services/automix/automixSession';
 import { omni } from '../services/onlineMusic/omni';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl, getSongDurationMs } from '../services/onlineMusic/songMetadata';
@@ -10,10 +10,13 @@ import {
     ANDROID_AUDIO_INTERRUPTION_EVENT,
     ANDROID_BACK_EVENT,
     ANDROID_BACKGROUND_EVENT,
+    ANDROID_EXTERNAL_AUDIO_TREE_URI,
+    ANDROID_EXTERNAL_INTENT_EVENT,
     ANDROID_INSETS_CHANGED_EVENT,
     ANDROID_LOCAL_MEDIA_PROXY_PATH,
     ANDROID_MEDIA_ACTION_EVENT,
     ANDROID_NETWORK_CHANGED_EVENT,
+    ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL,
     ANDROID_PENDING_SHARED_CONTENT_GLOBAL,
     ANDROID_SHARED_CONTENT_EVENT,
     ANDROID_SOURCE_AUTH_CHANGED_EVENT,
@@ -24,6 +27,7 @@ import {
     runAndroidBackHandlers,
     subscribeAndroidBackHandlerCount,
     type AndroidAudioInterruptionEvent,
+    type AndroidExternalIntentEvent,
     type AndroidMediaActionEvent,
     type AndroidMediaStatePayload,
     type AndroidNetworkStateEvent,
@@ -72,7 +76,9 @@ export interface UseAndroidNativeBridgeOptions {
     isDaylight: boolean;
     backgroundColor?: string;
     onNavigateHome: () => void;
+    onNavigateToPlayer?: () => void;
     onNavigateBackFromLattice?: () => void;
+    onPlayExternalAudio?: (song: LocalSong) => Promise<void> | void;
     onCloseOverlay: () => boolean;
     onPlay: () => Promise<void> | void;
     onPause: () => void;
@@ -243,12 +249,49 @@ const resolveAndroidLocalCoverDataUrl = async (rawCover: string): Promise<string
 };
 
 export const shouldUseDarkAndroidBarIcons = ({
-    currentView, backgroundColor, isDaylight,
-}: Pick<UseAndroidNativeBridgeOptions, 'currentView' | 'backgroundColor' | 'isDaylight'>): boolean => (
-    currentView !== 'player' && (backgroundColor
+    currentView, backgroundColor, isDaylight, isOverlayOpen = false,
+}: Pick<UseAndroidNativeBridgeOptions, 'currentView' | 'backgroundColor' | 'isDaylight'> & {
+    isOverlayOpen?: boolean;
+}): boolean => {
+    if (currentView === 'player') {
+        return isOverlayOpen ? isDaylight : false;
+    }
+    return backgroundColor
         ? getContrastRatio('#000', backgroundColor) >= getContrastRatio('#fff', backgroundColor)
-        : isDaylight)
+        : isDaylight;
+};
+
+const stripAudioExtension = (rawName: string): string => (
+    rawName.replace(/\.(?:mp3|flac|wav|ogg|opus|m4a|aac|webm|wma|aiff|alac)$/i, '').trim()
 );
+
+const buildExternalAudioLocalSong = (payload: AndroidExternalIntentEvent): LocalSong => {
+    const audioUri = payload.audioUri?.trim() || '';
+    const rawDisplayName = payload.displayName?.trim() || 'External Audio';
+    const title = stripAudioExtension(rawDisplayName) || rawDisplayName;
+    const mimeType = payload.mimeType?.trim() || 'audio/*';
+    return {
+        id: `android-external-audio:${audioUri}`,
+        fileName: rawDisplayName,
+        filePath: audioUri,
+        androidTreeUri: ANDROID_EXTERNAL_AUDIO_TREE_URI,
+        androidDocumentUri: audioUri,
+        androidHasEmbeddedCover: true,
+        duration: 0,
+        fileSize: 0,
+        mimeType,
+        addedAt: Date.now(),
+        title,
+        titleOrigin: 'import',
+        importedMetadata: {
+            title,
+            titleSource: 'filename',
+            artistNames: [],
+            albumName: '',
+        },
+        noAutoMatch: true,
+    };
+};
 
 /**
  * Mirrors a native system-bar snapshot onto the document root: the four `--android-safe-*` insets and
@@ -449,7 +492,9 @@ export const useAndroidNativeBridge = ({
     isDaylight,
     backgroundColor,
     onNavigateHome,
+    onNavigateToPlayer,
     onNavigateBackFromLattice,
+    onPlayExternalAudio,
     onCloseOverlay,
     onPlay,
     onPause,
@@ -520,11 +565,14 @@ export const useAndroidNativeBridge = ({
     const handledMediaSeqsRef = useRef<Set<number>>(new Set());
     const handledSourceAuthSeqsRef = useRef<Set<number>>(new Set());
     const handledSharedContentSeqsRef = useRef<Set<number>>(new Set());
+    const handledExternalIntentSeqsRef = useRef<Set<number>>(new Set());
     const lastBackgroundRef = useRef<boolean | null>(null);
 
     const callbacksRef = useRef({
         onNavigateHome,
+        onNavigateToPlayer,
         onNavigateBackFromLattice,
+        onPlayExternalAudio,
         onCloseOverlay,
         onPlay,
         onPause,
@@ -538,7 +586,9 @@ export const useAndroidNativeBridge = ({
     });
     callbacksRef.current = {
         onNavigateHome,
+        onNavigateToPlayer,
         onNavigateBackFromLattice,
+        onPlayExternalAudio,
         onCloseOverlay,
         onPlay,
         onPause,
@@ -975,6 +1025,241 @@ export const useAndroidNativeBridge = ({
         };
     }, []);
 
+    // Unified Android external intent bridge: handles share, folia:// Deep Links, external audio files,
+    // and unsupported intents from both warm events and cold-start pending handoff.
+    useEffect(() => {
+        if (!isAndroidApp()) return undefined;
+
+        let disposed = false;
+        let pluginHandle: AndroidPluginListenerHandle | null = null;
+
+        const clearPendingExternalIntent = () => {
+            const host = window as unknown as Record<string, unknown>;
+            if (ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL in host) {
+                host[ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL] = null;
+            }
+        };
+
+        const openSearchWithQuery = (query: string) => {
+            const searchStore = useSearchNavigationStore.getState();
+            if (query) {
+                searchStore.setSearchQuery(query);
+            }
+            if (callbacksRef.current.currentView !== 'home') {
+                callbacksRef.current.onNavigateHome();
+            }
+            searchStore.openSearchOverlay();
+        };
+
+        const handleExternalIntent = (payload: AndroidExternalIntentEvent | null | undefined) => {
+            if (disposed || !payload) return;
+            if (typeof payload.seq === 'number' && Number.isFinite(payload.seq)) {
+                const seen = handledExternalIntentSeqsRef.current;
+                if (seen.has(payload.seq)) return;
+                seen.add(payload.seq);
+                if (seen.size > MAX_TRACKED_MEDIA_ACTION_SEQS) {
+                    const oldest = seen.values().next().value;
+                    if (typeof oldest === 'number') seen.delete(oldest);
+                }
+            }
+            clearPendingExternalIntent();
+
+            if (payload.kind === 'share') {
+                const queryCandidate = (
+                    payload.queryHint?.trim()
+                    || payload.subject?.trim()
+                    || payload.url?.trim()
+                    || payload.text?.trim()
+                    || ''
+                );
+                if (!queryCandidate) {
+                    setStatusMessage({
+                        type: 'info',
+                        text: i18n.t('android.system.externalIntentUnsupported'),
+                    });
+                    return;
+                }
+                openSearchWithQuery(queryCandidate);
+                const hasUrl = Boolean(payload.url?.trim());
+                setStatusMessage({
+                    type: 'info',
+                    text: i18n.t(hasUrl ? 'android.system.sharedLinkReceived' : 'android.system.sharedTextReceived'),
+                });
+                return;
+            }
+
+            if (payload.kind === 'deeplink') {
+                const route = payload.route?.trim().toLowerCase() || '';
+                if (route === 'search') {
+                    const query = payload.query?.trim() || payload.queryHint?.trim() || '';
+                    openSearchWithQuery(query);
+                    setStatusMessage({
+                        type: 'info',
+                        text: query
+                            ? i18n.t('android.system.deepLinkSearchOpened', { query })
+                            : i18n.t('android.system.deepLinkViewOpened'),
+                    });
+                    return;
+                }
+                if (route === 'play') {
+                    const query = payload.query?.trim() || payload.trackId?.trim() || '';
+                    if (query) {
+                        openSearchWithQuery(query);
+                        setStatusMessage({
+                            type: 'info',
+                            text: i18n.t('android.system.deepLinkSearchOpened', { query }),
+                        });
+                        return;
+                    }
+                    if (callbacksRef.current.currentSong) {
+                        callbacksRef.current.onNavigateToPlayer?.();
+                        void Promise.resolve(callbacksRef.current.onPlay()).catch(() => undefined);
+                        setStatusMessage({
+                            type: 'info',
+                            text: i18n.t('android.system.deepLinkPlayOpened'),
+                        });
+                    } else {
+                        setStatusMessage({
+                            type: 'info',
+                            text: i18n.t('android.system.deepLinkPlayNoTrack'),
+                        });
+                    }
+                    return;
+                }
+                if (route === 'open') {
+                    const target = payload.target?.trim().toLowerCase() || '';
+                    if (target === 'player') {
+                        if (callbacksRef.current.currentSong) {
+                            callbacksRef.current.onNavigateToPlayer?.();
+                            setStatusMessage({
+                                type: 'info',
+                                text: i18n.t('android.system.deepLinkViewOpened'),
+                            });
+                        } else {
+                            if (callbacksRef.current.currentView !== 'home') {
+                                callbacksRef.current.onNavigateHome();
+                            }
+                            setStatusMessage({
+                                type: 'info',
+                                text: i18n.t('android.system.deepLinkPlayNoTrack'),
+                            });
+                        }
+                        return;
+                    }
+                    if (target === 'settings') {
+                        useSettingsModalStore.getState().openSettings();
+                        setStatusMessage({
+                            type: 'info',
+                            text: i18n.t('android.system.deepLinkViewOpened'),
+                        });
+                        return;
+                    }
+                    if (target === 'search') {
+                        openSearchWithQuery('');
+                        setStatusMessage({
+                            type: 'info',
+                            text: i18n.t('android.system.deepLinkViewOpened'),
+                        });
+                        return;
+                    }
+                    if (callbacksRef.current.currentView !== 'home') {
+                        callbacksRef.current.onNavigateHome();
+                    }
+                    setStatusMessage({
+                        type: 'info',
+                        text: i18n.t('android.system.deepLinkViewOpened'),
+                    });
+                    return;
+                }
+                setStatusMessage({
+                    type: 'info',
+                    text: i18n.t('android.system.externalIntentUnsupported'),
+                });
+                return;
+            }
+
+            if (payload.kind === 'audio') {
+                const audioUri = payload.audioUri?.trim() || '';
+                const playExternalAudio = callbacksRef.current.onPlayExternalAudio;
+                if (!audioUri || !playExternalAudio) {
+                    setStatusMessage({
+                        type: 'error',
+                        text: i18n.t('android.system.externalAudioOpenFailed'),
+                    });
+                    return;
+                }
+                const song = buildExternalAudioLocalSong(payload);
+                void Promise.resolve(playExternalAudio(song))
+                    .then(() => {
+                        if (disposed) return;
+                        setStatusMessage({
+                            type: 'info',
+                            text: i18n.t('android.system.externalAudioOpened', { title: song.title }),
+                        });
+                    })
+                    .catch((error: unknown) => {
+                        console.warn('[AndroidBridge] Failed to play external audio intent', error);
+                        if (disposed) return;
+                        setStatusMessage({
+                            type: 'error',
+                            text: i18n.t('android.system.externalAudioOpenFailed'),
+                        });
+                    });
+                return;
+            }
+
+            setStatusMessage({
+                type: 'info',
+                text: i18n.t('android.system.externalIntentUnsupported'),
+            });
+        };
+
+        const onBrowserExternalIntent = (event: Event) => {
+            handleExternalIntent((event as CustomEvent<AndroidExternalIntentEvent | null>).detail);
+        };
+        window.addEventListener(ANDROID_EXTERNAL_INTENT_EVENT, onBrowserExternalIntent);
+
+        const host = window as unknown as Record<string, unknown>;
+        const pending = host[ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL] as AndroidExternalIntentEvent | null | undefined;
+        if (pending && typeof pending === 'object') {
+            handleExternalIntent(pending);
+        }
+
+        const plugin = getAndroidNativePlugin();
+        if (plugin) {
+            void Promise.resolve(plugin.addListener('externalIntent', handleExternalIntent))
+                .then(handle => {
+                    if (disposed) {
+                        void handle.remove();
+                    } else {
+                        pluginHandle = handle;
+                    }
+                })
+                .catch((error: unknown) => {
+                    console.warn('[AndroidBridge] Failed to attach externalIntent listener', error);
+                });
+
+            if (typeof plugin.consumePendingExternalIntent === 'function') {
+                void plugin.consumePendingExternalIntent()
+                    .then(result => {
+                        if (disposed || !result.intent) return;
+                        handleExternalIntent(result.intent);
+                    })
+                    .catch((error: unknown) => {
+                        console.warn('[AndroidBridge] Failed to consume pending external intent', error);
+                    });
+            }
+        }
+
+        return () => {
+            disposed = true;
+            window.removeEventListener(ANDROID_EXTERNAL_INTENT_EVENT, onBrowserExternalIntent);
+            if (pluginHandle) {
+                void pluginHandle.remove();
+            }
+        };
+    }, []);
+
     // True Android immersive mode: player stage (split or fullscreen lyrics), Lattice poster wall, and
     // Bravais library poster wall all hide the status and navigation bars consistently; the touch library
     // home screen and any panel or dialog opened over the stage bring them back. Only the desired state is
@@ -1034,7 +1319,12 @@ export const useAndroidNativeBridge = ({
             return undefined;
         }
         const syncAppearance = () => {
-            const darkIcons = shouldUseDarkAndroidBarIcons({ currentView, backgroundColor, isDaylight });
+            const darkIcons = shouldUseDarkAndroidBarIcons({
+                currentView,
+                backgroundColor,
+                isDaylight,
+                isOverlayOpen,
+            });
             void plugin.setSystemBarAppearance({ light: darkIcons }).catch(() => undefined);
         };
         syncSystemBarAppearanceRef.current = syncAppearance;
