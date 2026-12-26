@@ -10,6 +10,15 @@ data class SafeInsetsDp(
     val left: Int,
 )
 
+/** WindowInsets mask source selected for safe-area forwarding and CSS synchronization. */
+enum class SafeAreaInsetSource {
+    /** Full `systemBars() or displayCutout()` (including freeform `captionBar`). */
+    SYSTEM_BARS_AND_CUTOUT,
+
+    /** Physical `displayCutout()` only, used during effective fullscreen immersive mode. */
+    DISPLAY_CUTOUT_ONLY,
+}
+
 /**
  * Snapshot of Android system bars visibility, immersive mode state, and effective safe-area insets.
  * Pure Kotlin model so JVM unit tests can verify deduplication and WebView sync scripts directly.
@@ -32,6 +41,29 @@ data class SystemBarsState(
             statusBarVisible = true,
             navigationBarVisible = true,
         )
+
+        /**
+         * Resolves whether immersive mode is actually effective for the current windowing mode.
+         * In multi-window / split-screen / freeform mode, system bars and captionBar remain visible
+         * and cannot be hidden, so effective immersive mode is always downgraded to `false`.
+         */
+        fun resolveEffectiveImmersive(
+            immersiveRequested: Boolean,
+            isInMultiWindowMode: Boolean,
+        ): Boolean = immersiveRequested && !isInMultiWindowMode
+
+        /**
+         * Resolves which WindowInsets source should drive safe-area calculations.
+         * Multi-window mode always retains `systemBars() or displayCutout()` (including `captionBar`).
+         */
+        fun resolveSafeAreaInsetSource(
+            immersiveRequested: Boolean,
+            isInMultiWindowMode: Boolean,
+        ): SafeAreaInsetSource = if (resolveEffectiveImmersive(immersiveRequested, isInMultiWindowMode)) {
+            SafeAreaInsetSource.DISPLAY_CUTOUT_ONLY
+        } else {
+            SafeAreaInsetSource.SYSTEM_BARS_AND_CUTOUT
+        }
 
         fun fromPixels(
             topPx: Int,
