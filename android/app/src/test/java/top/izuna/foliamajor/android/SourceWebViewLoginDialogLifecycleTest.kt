@@ -25,7 +25,10 @@ import top.izuna.foliamajor.android.source.RenderProcessGoneTarget
 import top.izuna.foliamajor.android.source.SourceProxyRegistry
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.util.ArrayDeque
+import java.util.Collections
 import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1090,5 +1093,413 @@ class SourceWebViewLoginDialogLifecycleTest {
             listOf("clear", "ready", "flush", "flush", "persist_flush", "finished:true:false"),
             events,
         )
+    }
+
+    @Test
+    fun cookiePollingAndFlushExecuteOnBackgroundExecutorNotMainThread() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val store = createSecretStore()
+        val host = FakeHostActivity()
+        val mainThreadName = Thread.currentThread().name
+        val bgExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "test-bg-login-io").apply { isDaemon = true }
+        }
+        try {
+            val mainQueue = Collections.synchronizedList(mutableListOf<Runnable>())
+            val delayedPolls = Collections.synchronizedList(mutableListOf<Pair<Runnable, Long>>())
+            val readerThreads = Collections.synchronizedList(mutableListOf<String>())
+            val flusherThreads = Collections.synchronizedList(mutableListOf<String>())
+            val finishThreads = Collections.synchronizedList(mutableListOf<String>())
+            val firstPollDone = CountDownLatch(1)
+            val secondPollDone = CountDownLatch(1)
+            val persistDone = CountDownLatch(1)
+            val pollRound = AtomicInteger(0)
+            val finishedCount = AtomicInteger(0)
+            var lastResult: Pair<Boolean, Boolean>? = null
+
+            val dialog = SourceWebViewLoginDialog(
+                activity = host,
+                policy = policy,
+                secretStore = store,
+                ioExecutor = bgExecutor,
+            ) { authenticated, cancelled ->
+                finishThreads.add(Thread.currentThread().name)
+                finishedCount.incrementAndGet()
+                lastResult = authenticated to cancelled
+            }
+            dialog.mainDispatcher = { runnable ->
+                mainQueue.add(runnable)
+                if (pollRound.get() == 1 && firstPollDone.count > 0) {
+                    firstPollDone.countDown()
+                } else if (pollRound.get() == 2 && secondPollDone.count > 0) {
+                    secondPollDone.countDown()
+                } else if (store.readCookie(policy.sourceId) != null && persistDone.count > 0) {
+                    persistDone.countDown()
+                }
+            }
+            dialog.mainDelayedDispatcher = { runnable, delayMs ->
+                delayedPolls.add(runnable to delayMs)
+            }
+            dialog.mainCallbacksRemover = { runnable ->
+                delayedPolls.removeAll { it.first === runnable }
+            }
+            dialog.mainAllCallbacksRemover = {
+                delayedPolls.clear()
+            }
+            dialog.activeUrlProvider = { "https://bandcamp.com/login" }
+            dialog.cookieReader = { url ->
+                readerThreads.add(Thread.currentThread().name)
+                if (pollRound.get() >= 2 && url == policy.loginCookieDomain) {
+                    "identity=valid_bg_cookie_123456"
+                } else {
+                    null
+                }
+            }
+            dialog.cookieFlusher = {
+                flusherThreads.add(Thread.currentThread().name)
+                assertNull(
+                    "flush() must run before secretStore.saveCookie()",
+                    store.readCookie(policy.sourceId),
+                )
+            }
+
+            // Starting polling only schedules a delayed main runnable; no cookie read occurs synchronously on main thread.
+            dialog.startPolling()
+            assertTrue(dialog.isPollingActive)
+            assertEquals(1, delayedPolls.size)
+            assertEquals(SourceWebViewLoginDialog.INITIAL_POLL_DELAY_MS, delayedPolls[0].second)
+            assertTrue("cookieReader must not be called on main thread during startPolling", readerThreads.isEmpty())
+
+            // Round 1: miss -> cookieReader runs on background thread, then main thread schedules next 650ms poll.
+            pollRound.set(1)
+            val firstPoll = delayedPolls.removeAt(0).first
+            firstPoll.run()
+            assertTrue("First background poll timed out", firstPollDone.await(5, TimeUnit.SECONDS))
+            while (mainQueue.isNotEmpty()) {
+                mainQueue.removeAt(0).run()
+            }
+            assertTrue(readerThreads.isNotEmpty())
+            assertTrue(
+                "All cookieReader calls must execute on background worker thread",
+                readerThreads.all { it == "test-bg-login-io" && it != mainThreadName },
+            )
+            assertFalse(dialog.isCheckingCookies)
+            assertEquals(1, delayedPolls.size)
+            assertEquals(SourceWebViewLoginDialog.POLL_INTERVAL_MS, delayedPolls[0].second)
+
+            // Round 2: hit -> cookieReader on background thread -> dispatchToMain -> persistCapturedCookie -> flush + save on background thread -> finish on main thread.
+            pollRound.set(2)
+            val secondPoll = delayedPolls.removeAt(0).first
+            secondPoll.run()
+            assertTrue("Second background poll timed out", secondPollDone.await(5, TimeUnit.SECONDS))
+            while (mainQueue.isNotEmpty()) {
+                mainQueue.removeAt(0).run()
+            }
+            assertFalse("Polling must stop once valid cookie enters persistCapturedCookie", dialog.isPollingActive)
+            assertTrue("Delayed polls must be cleared when persisting starts", delayedPolls.isEmpty())
+
+            assertTrue("Background persist/flush timed out", persistDone.await(5, TimeUnit.SECONDS))
+            while (mainQueue.isNotEmpty()) {
+                mainQueue.removeAt(0).run()
+            }
+
+            assertEquals(1, flusherThreads.size)
+            assertEquals("test-bg-login-io", flusherThreads[0])
+            assertTrue(flusherThreads[0] != mainThreadName)
+            assertEquals(listOf(mainThreadName), finishThreads)
+            assertEquals("identity=valid_bg_cookie_123456", store.readCookie(policy.sourceId))
+            assertTrue(dialog.isDestroyed)
+            assertFalse(dialog.persistingCookie)
+            assertFalse(dialog.isCheckingCookies)
+            assertEquals(1, finishedCount.get())
+            assertEquals(true to false, lastResult)
+        } finally {
+            bgExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun slowBackgroundCookieCheckPreventsConcurrentReentryAndTaskPileUp() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val store = createSecretStore()
+        val host = FakeHostActivity()
+        val queuedExecutor = ManualQueueExecutor()
+        val mainQueue = ArrayDeque<Runnable>()
+        val delayedPolls = mutableListOf<Pair<Runnable, Long>>()
+        val readCalls = AtomicInteger(0)
+
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = queuedExecutor,
+        ) { _, _ -> }
+        dialog.mainDispatcher = { runnable -> mainQueue.addLast(runnable) }
+        dialog.mainDelayedDispatcher = { runnable, delayMs -> delayedPolls.add(runnable to delayMs) }
+        dialog.mainCallbacksRemover = { runnable -> delayedPolls.removeAll { it.first === runnable } }
+        dialog.mainAllCallbacksRemover = { delayedPolls.clear() }
+        dialog.activeUrlProvider = { "https://bandcamp.com/login" }
+        dialog.cookieReader = {
+            readCalls.incrementAndGet()
+            null
+        }
+
+        dialog.startPolling()
+        assertEquals(1, delayedPolls.size)
+        val firstPoll = delayedPolls.removeAt(0).first
+        firstPoll.run()
+
+        // Exactly one background check is queued; no next poll is scheduled while it is still running.
+        assertTrue(dialog.isCheckingCookies)
+        assertEquals(1, queuedExecutor.queue.size)
+        assertEquals(1, queuedExecutor.submittedCount.get())
+        assertTrue("Next poll must wait until in-flight check finishes", delayedPolls.isEmpty())
+
+        // Repeated calls while the first check is still in flight must NOT pile up background tasks.
+        assertFalse(dialog.checkCookiesAndMaybeFinish("https://bandcamp.com/login"))
+        assertFalse(dialog.checkCookiesAndMaybeFinish("https://bandcamp.com/login"))
+        assertEquals(1, queuedExecutor.queue.size)
+        assertEquals(1, queuedExecutor.submittedCount.get())
+
+        // Even if a poll tick fires while a one-shot check is in flight, it reschedules without submitting a duplicate IO task.
+        firstPoll.run()
+        assertEquals(1, queuedExecutor.queue.size)
+        assertEquals(1, queuedExecutor.submittedCount.get())
+        assertEquals(1, delayedPolls.size)
+        assertEquals(SourceWebViewLoginDialog.POLL_INTERVAL_MS, delayedPolls[0].second)
+
+        // Complete the single in-flight background check -> flag resets and next 650ms poll is scheduled cleanly.
+        queuedExecutor.drainAll()
+        assertFalse(dialog.isCheckingCookies)
+        assertTrue(readCalls.get() > 0)
+        while (mainQueue.isNotEmpty()) {
+            mainQueue.removeFirst().run()
+        }
+        assertEquals(1, delayedPolls.size)
+        assertEquals(SourceWebViewLoginDialog.POLL_INTERVAL_MS, delayedPolls[0].second)
+
+        // Running the next poll submits exactly one new background check.
+        val nextPoll = delayedPolls.removeAt(0).first
+        nextPoll.run()
+        assertEquals(1, queuedExecutor.queue.size)
+        assertEquals(2, queuedExecutor.submittedCount.get())
+    }
+
+    @Test
+    fun destroyDuringBackgroundCheckOrFlushCancelsPollingAndSuppressesLateCallbacks() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+
+        // Case 1: Dismiss while background cookieReader is running and returns a valid cookie.
+        val storeA = createSecretStore()
+        val hostA = FakeHostActivity()
+        val mainQueueA = ArrayDeque<Runnable>()
+        val delayedPollsA = mutableListOf<Pair<Runnable, Long>>()
+        val finishedA = AtomicInteger(0)
+        var resultA: Pair<Boolean, Boolean>? = null
+        val flushCountA = AtomicInteger(0)
+
+        val dialogA = SourceWebViewLoginDialog(
+            activity = hostA,
+            policy = policy,
+            secretStore = storeA,
+            ioExecutor = DirectTestExecutor(),
+        ) { authenticated, cancelled ->
+            finishedA.incrementAndGet()
+            resultA = authenticated to cancelled
+        }
+        dialogA.mainDispatcher = { runnable -> mainQueueA.addLast(runnable) }
+        dialogA.mainDelayedDispatcher = { runnable, delayMs -> delayedPollsA.add(runnable to delayMs) }
+        dialogA.mainCallbacksRemover = { runnable -> delayedPollsA.removeAll { it.first === runnable } }
+        dialogA.mainAllCallbacksRemover = { delayedPollsA.clear() }
+        dialogA.cookieFlusher = { flushCountA.incrementAndGet() }
+        dialogA.cookieReader = {
+            dialogA.dismiss()
+            "identity=late_cookie_after_dismiss_123"
+        }
+
+        dialogA.startPolling()
+        assertEquals(1, delayedPollsA.size)
+        delayedPollsA.removeAt(0).first.run()
+        while (mainQueueA.isNotEmpty()) {
+            mainQueueA.removeFirst().run()
+        }
+
+        assertTrue(dialogA.isDestroyed)
+        assertFalse(dialogA.isPollingActive)
+        assertFalse(dialogA.isCheckingCookies)
+        assertFalse(dialogA.persistingCookie)
+        assertTrue("No new poll may be scheduled after destroy", delayedPollsA.isEmpty())
+        assertEquals(0, flushCountA.get())
+        assertNull("Cookie must not be persisted after mid-check destroy", storeA.readCookie(policy.sourceId))
+        assertEquals(1, finishedA.get())
+        assertEquals(false to true, resultA)
+
+        // Case 2: Dismiss during cookieFlusher() in onHostResumed() -> no cookie check or late UI callback.
+        val storeB = createSecretStore()
+        val hostB = FakeHostActivity()
+        val mainQueueB = ArrayDeque<Runnable>()
+        val delayedPollsB = mutableListOf<Pair<Runnable, Long>>()
+        val readCountB = AtomicInteger(0)
+        val finishedB = AtomicInteger(0)
+        var resultB: Pair<Boolean, Boolean>? = null
+
+        val dialogB = SourceWebViewLoginDialog(
+            activity = hostB,
+            policy = policy,
+            secretStore = storeB,
+            ioExecutor = DirectTestExecutor(),
+        ) { authenticated, cancelled ->
+            finishedB.incrementAndGet()
+            resultB = authenticated to cancelled
+        }
+        dialogB.mainDispatcher = { runnable -> mainQueueB.addLast(runnable) }
+        dialogB.mainDelayedDispatcher = { runnable, delayMs -> delayedPollsB.add(runnable to delayMs) }
+        dialogB.mainCallbacksRemover = { runnable -> delayedPollsB.removeAll { it.first === runnable } }
+        dialogB.mainAllCallbacksRemover = { delayedPollsB.clear() }
+        dialogB.cookieFlusher = { dialogB.dismiss() }
+        dialogB.cookieReader = {
+            readCountB.incrementAndGet()
+            "identity=should_never_read_123456"
+        }
+
+        dialogB.startPolling()
+        dialogB.onHostResumed()
+        while (mainQueueB.isNotEmpty()) {
+            mainQueueB.removeFirst().run()
+        }
+
+        assertTrue(dialogB.isDestroyed)
+        assertFalse(dialogB.isPollingActive)
+        assertTrue(delayedPollsB.isEmpty())
+        assertEquals(0, readCountB.get())
+        assertEquals(1, finishedB.get())
+        assertEquals(false to true, resultB)
+
+        // Case 3: Dismiss before initial delayed poll fires -> stale poll runnable is removed and no-ops if invoked.
+        val storeC = createSecretStore()
+        val hostC = FakeHostActivity()
+        val executorC = DirectTestExecutor()
+        val delayedPollsC = mutableListOf<Pair<Runnable, Long>>()
+        val removedCallbacksC = AtomicInteger(0)
+        val allRemovedC = AtomicInteger(0)
+
+        val dialogC = SourceWebViewLoginDialog(
+            activity = hostC,
+            policy = policy,
+            secretStore = storeC,
+            ioExecutor = executorC,
+        ) { _, _ -> }
+        dialogC.mainDispatcher = { runnable -> runnable.run() }
+        dialogC.mainDelayedDispatcher = { runnable, delayMs -> delayedPollsC.add(runnable to delayMs) }
+        dialogC.mainCallbacksRemover = { runnable ->
+            if (delayedPollsC.removeAll { it.first === runnable }) {
+                removedCallbacksC.incrementAndGet()
+            }
+        }
+        dialogC.mainAllCallbacksRemover = {
+            delayedPollsC.clear()
+            allRemovedC.incrementAndGet()
+        }
+
+        dialogC.startPolling()
+        val stalePollRunnable = delayedPollsC.first().first
+        dialogC.dismiss()
+        assertTrue(delayedPollsC.isEmpty())
+        assertTrue(removedCallbacksC.get() >= 1)
+        assertTrue(allRemovedC.get() >= 1)
+
+        // Even if Android Handler already dequeued the stale runnable, it must be a no-op.
+        stalePollRunnable.run()
+        assertEquals(0, executorC.submittedCount.get())
+        assertTrue(delayedPollsC.isEmpty())
+    }
+
+    @Test
+    fun cookieReaderFlusherExceptionsAndRejectionResetStateWithoutCrashing() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val store = createSecretStore()
+        val host = FakeHostActivity()
+        val executor = ToggleableRejectingExecutor(rejectSubmissions = true)
+        val delayedPolls = mutableListOf<Pair<Runnable, Long>>()
+        val finishedCount = AtomicInteger(0)
+        var lastResult: Pair<Boolean, Boolean>? = null
+        val readerAttempts = AtomicInteger(0)
+        val flushAttempts = AtomicInteger(0)
+        val throwOnAllReads = AtomicBoolean(true)
+
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = executor,
+        ) { authenticated, cancelled ->
+            finishedCount.incrementAndGet()
+            lastResult = authenticated to cancelled
+        }
+        dialog.mainDispatcher = { runnable -> runnable.run() }
+        dialog.mainDelayedDispatcher = { runnable, delayMs -> delayedPolls.add(runnable to delayMs) }
+        dialog.mainCallbacksRemover = { runnable -> delayedPolls.removeAll { it.first === runnable } }
+        dialog.mainAllCallbacksRemover = { delayedPolls.clear() }
+        dialog.activeUrlProvider = { "https://bandcamp.com/login_verify?token=abc" }
+        dialog.cookieReader = { url ->
+            readerAttempts.incrementAndGet()
+            if (throwOnAllReads.get()) {
+                throw IllegalStateException("Simulated CookieManager IPC error for $url")
+            }
+            if (url == policy.loginCookieDomain) {
+                throw RuntimeException("Transient domain read failure")
+            }
+            "identity=recovered_after_error_123456"
+        }
+        dialog.cookieFlusher = {
+            flushAttempts.incrementAndGet()
+            throw RuntimeException("Simulated SQLite flush error")
+        }
+
+        // 1. Transient RejectedExecutionException during polling resets checkingCookies and reschedules cleanly.
+        dialog.startPolling()
+        assertEquals(1, delayedPolls.size)
+        delayedPolls.removeAt(0).first.run()
+        assertFalse("isCheckingCookies must reset after RejectedExecutionException", dialog.isCheckingCookies)
+        assertEquals(0, readerAttempts.get())
+        assertEquals(1, delayedPolls.size)
+        assertEquals(SourceWebViewLoginDialog.POLL_INTERVAL_MS, delayedPolls[0].second)
+
+        // 2. Shutdown executor must NOT spin-reschedule polls.
+        executor.shutdownFlag = true
+        delayedPolls.removeAt(0).first.run()
+        assertFalse(dialog.isCheckingCookies)
+        assertTrue("Shutdown executor must not reschedule polling", delayedPolls.isEmpty())
+
+        // 3. Recover executor: cookieReader throws on every candidate -> no crash, flag resets, next poll scheduled.
+        executor.shutdownFlag = false
+        executor.rejectSubmissions = false
+        dialog.startPolling()
+        delayedPolls.removeAt(0).first.run()
+        assertTrue(readerAttempts.get() > 0)
+        assertFalse("isCheckingCookies must reset after cookieReader exception", dialog.isCheckingCookies)
+        assertEquals(0, finishedCount.get())
+        assertEquals(1, delayedPolls.size)
+
+        // 4. onHostResumed & handleManualRefreshAndCheck tolerate cookieFlusher exceptions without crashing.
+        dialog.onHostResumed()
+        dialog.handleManualRefreshAndCheck()
+        assertEquals(2, flushAttempts.get())
+        assertFalse(dialog.isCheckingCookies)
+        assertFalse(dialog.persistingCookie)
+        assertFalse(dialog.isDestroyed)
+
+        // 5. Partial cookieReader failure (domain 1 throws, domain 2 returns valid cookie) + cookieFlusher exception
+        // still completes persistence and resets all state flags cleanly.
+        throwOnAllReads.set(false)
+        delayedPolls.removeAt(0).first.run()
+        assertEquals("identity=recovered_after_error_123456", store.readCookie(policy.sourceId))
+        assertEquals(3, flushAttempts.get())
+        assertTrue(dialog.isDestroyed)
+        assertFalse(dialog.isPollingActive)
+        assertFalse(dialog.isCheckingCookies)
+        assertFalse(dialog.persistingCookie)
+        assertEquals(1, finishedCount.get())
+        assertEquals(true to false, lastResult)
     }
 }

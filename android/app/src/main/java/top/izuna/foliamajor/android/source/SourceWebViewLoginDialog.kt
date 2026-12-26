@@ -159,16 +159,35 @@ class SourceWebViewLoginDialog(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     internal var mainDispatcher: (Runnable) -> Unit = { mainHandler.post(it) }
+    internal var mainDelayedDispatcher: (Runnable, Long) -> Unit = { runnable, delayMs ->
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+    internal var mainCallbacksRemover: (Runnable) -> Unit = { runnable ->
+        mainHandler.removeCallbacks(runnable)
+    }
+    internal var mainAllCallbacksRemover: () -> Unit = {
+        mainHandler.removeCallbacksAndMessages(null)
+    }
+    internal var cookieReader: (String) -> String? = { url -> CookieManager.getInstance().getCookie(url) }
     internal var cookieFlusher: () -> Unit = { CookieManager.getInstance().flush() }
+    internal var activeUrlProvider: () -> String = { popupWebView?.url ?: webView?.url.orEmpty() }
     internal var lastErrorBannerMessage: String? = null
     private val destroyedState = AtomicBoolean(false)
     private val persistingCookieState = AtomicBoolean(false)
+    private val checkingCookiesState = AtomicBoolean(false)
+    private val pollingActiveState = AtomicBoolean(false)
 
     internal val isDestroyed: Boolean
         get() = destroyedState.get()
 
     internal val persistingCookie: Boolean
         get() = persistingCookieState.get()
+
+    internal val isCheckingCookies: Boolean
+        get() = checkingCookiesState.get()
+
+    internal val isPollingActive: Boolean
+        get() = pollingActiveState.get()
 
     private var dialog: ComponentDialog? = null
     private var pasteLinkDialog: AlertDialog? = null
@@ -1167,23 +1186,28 @@ class SourceWebViewLoginDialog(
                     return@dispatchToMain
                 }
                 val active = popupWebView ?: webView
-                val currentUrl = active?.url.orEmpty()
-                checkCookiesAndMaybeFinish(currentUrl)
-                if (isDestroyed || persistingCookie) return@dispatchToMain
+                val currentUrl = active?.url ?: activeUrlProvider()
+                checkCookiesAndMaybeFinish(
+                    currentUrl = currentUrl,
+                    onNoValidCookie = {
+                        if (isDestroyed || persistingCookie) return@checkCookiesAndMaybeFinish
 
-                inspectClipboardForVerificationLink()
+                        inspectClipboardForVerificationLink()
 
-                if (active == null) {
-                    if (webContainer != null && !recreateMainWebView(policy.loginUrl)) {
-                        finish(authenticated = false, cancelled = false)
-                    }
-                    return@dispatchToMain
-                }
+                        val currentActive = popupWebView ?: webView
+                        if (currentActive == null) {
+                            if (webContainer != null && !recreateMainWebView(policy.loginUrl)) {
+                                finish(authenticated = false, cancelled = false)
+                            }
+                            return@checkCookiesAndMaybeFinish
+                        }
 
-                val elapsedMs = if (lastPausedAtMs > 0L) System.currentTimeMillis() - lastPausedAtMs else 0L
-                if (shouldReloadOnResume(policy.sourceId, currentUrl, elapsedMs)) {
-                    active.reload()
-                }
+                        val elapsedMs = if (lastPausedAtMs > 0L) System.currentTimeMillis() - lastPausedAtMs else 0L
+                        if (shouldReloadOnResume(policy.sourceId, currentActive.url.orEmpty(), elapsedMs)) {
+                            currentActive.reload()
+                        }
+                    },
+                )
             }
         }
     }
@@ -1246,14 +1270,20 @@ class SourceWebViewLoginDialog(
                     return@dispatchToMain
                 }
                 val active = popupWebView ?: webView
-                checkCookiesAndMaybeFinish(active?.url.orEmpty())
-                if (!isDestroyed && !persistingCookie) {
-                    if (active != null) {
-                        active.reload()
-                    } else if (webContainer != null && !recreateMainWebView(policy.loginUrl)) {
-                        finish(authenticated = false, cancelled = false)
-                    }
-                }
+                val currentUrl = active?.url ?: activeUrlProvider()
+                checkCookiesAndMaybeFinish(
+                    currentUrl = currentUrl,
+                    onNoValidCookie = {
+                        if (!isDestroyed && !persistingCookie) {
+                            val currentActive = popupWebView ?: webView
+                            if (currentActive != null) {
+                                currentActive.reload()
+                            } else if (webContainer != null && !recreateMainWebView(policy.loginUrl)) {
+                                finish(authenticated = false, cancelled = false)
+                            }
+                        }
+                    },
+                )
             }
         }
         submitIoTask(
@@ -1369,24 +1399,30 @@ class SourceWebViewLoginDialog(
         alert.show()
     }
 
-    private fun startPolling() {
+    internal fun startPolling() {
         stopPolling()
-        if (!isActiveForWork()) return
-        val task = object : Runnable {
-            override fun run() {
-                if (isDestroyed) return
-                if (!isHostAlive()) {
-                    finish(authenticated = false, cancelled = true)
-                    return
-                }
-                checkCookiesAndMaybeFinish(popupWebView?.url ?: webView?.url.orEmpty())
-                if (isActiveForWork()) {
-                    mainHandler.postDelayed(this, 650L)
-                }
+        if (!isActiveForWork() || persistingCookie) return
+        pollingActiveState.set(true)
+        scheduleNextPoll(INITIAL_POLL_DELAY_MS)
+    }
+
+    private fun scheduleNextPoll(delayMs: Long) {
+        if (!pollingActiveState.get() || !isActiveForWork() || persistingCookie) return
+        pollRunnable?.let { mainCallbacksRemover(it) }
+        val task = Runnable {
+            if (isDestroyed || !pollingActiveState.get()) return@Runnable
+            if (!isHostAlive()) {
+                finish(authenticated = false, cancelled = true)
+                return@Runnable
             }
+            if (persistingCookie) return@Runnable
+            checkCookiesAndMaybeFinish(
+                currentUrl = activeUrlProvider(),
+                reschedulePollingOnMiss = true,
+            )
         }
         pollRunnable = task
-        mainHandler.postDelayed(task, 800L)
+        mainDelayedDispatcher(task, delayMs)
     }
 
     private fun scheduleSoundCloudUpsellWatchdog(view: WebView, loadedUrl: String) {
@@ -1423,36 +1459,126 @@ class SourceWebViewLoginDialog(
         soundCloudUpsellWatchdog = null
     }
 
-    private fun stopPolling() {
-        pollRunnable?.let { mainHandler.removeCallbacks(it) }
+    internal fun stopPolling() {
+        pollingActiveState.set(false)
+        pollRunnable?.let { mainCallbacksRemover(it) }
         pollRunnable = null
         cancelSoundCloudUpsellWatchdog()
         cancelGoogleBlockCheck()
-        mainHandler.removeCallbacksAndMessages(null)
+        mainAllCallbacksRemover()
     }
 
-    private fun checkCookiesAndMaybeFinish(currentUrl: String) {
-        if (!isActiveForWork() || persistingCookie) return
-        val cookieManager = try {
-            CookieManager.getInstance()
-        } catch (_: Exception) {
-            null
-        } ?: return
+    internal fun checkCookiesAndMaybeFinish(
+        currentUrl: String,
+        reschedulePollingOnMiss: Boolean = false,
+        onNoValidCookie: (() -> Unit)? = null,
+    ): Boolean {
+        if (!isActiveForWork() || persistingCookie) return false
+        if (!checkingCookiesState.compareAndSet(false, true)) {
+            if (isActiveForWork() && !persistingCookie) {
+                onNoValidCookie?.invoke()
+                if (reschedulePollingOnMiss && pollingActiveState.get()) {
+                    scheduleNextPoll(POLL_INTERVAL_MS)
+                }
+            }
+            return false
+        }
         val candidateUrls = buildList {
             add(policy.loginCookieDomain)
             addAll(policy.additionalCookieDomains)
             if (isAllowedCookieCaptureUrl(currentUrl, policy)) add(currentUrl)
         }.distinct()
 
-        for (candidate in candidateUrls) {
-            val rawCookie = try {
-                cookieManager.getCookie(candidate)
-            } catch (_: Exception) {
-                null
+        return submitIoTask(
+            taskName = "checkAuthCookies",
+            onRejected = {
+                checkingCookiesState.set(false)
+                if (isDestroyed) return@submitIoTask
+                if (!isHostAlive()) {
+                    dispatchToMain {
+                        if (!isDestroyed) {
+                            finish(authenticated = false, cancelled = true)
+                        }
+                    }
+                    return@submitIoTask
+                }
+                val canReschedule = reschedulePollingOnMiss && pollingActiveState.get() && !ioExecutor.isShutdown
+                if (onNoValidCookie != null || canReschedule) {
+                    dispatchToMain {
+                        if (isDestroyed) return@dispatchToMain
+                        if (!isHostAlive()) {
+                            finish(authenticated = false, cancelled = true)
+                            return@dispatchToMain
+                        }
+                        if (!persistingCookie) {
+                            onNoValidCookie?.invoke()
+                            if (reschedulePollingOnMiss && pollingActiveState.get() && isActiveForWork() && !ioExecutor.isShutdown) {
+                                scheduleNextPoll(POLL_INTERVAL_MS)
+                            }
+                        }
+                    }
+                }
+            },
+        ) {
+            var capturedCookie: String? = null
+            try {
+                for (candidate in candidateUrls) {
+                    if (!isActiveForWork() || persistingCookie) {
+                        return@submitIoTask
+                    }
+                    val rawCookie = try {
+                        cookieReader(candidate)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (isCapturedAuthCookieValid(rawCookie, policy.requiredCookieName) && !rawCookie.isNullOrBlank()) {
+                        capturedCookie = rawCookie
+                        break
+                    }
+                }
+            } finally {
+                checkingCookiesState.set(false)
             }
-            if (isCapturedAuthCookieValid(rawCookie, policy.requiredCookieName) && !rawCookie.isNullOrBlank()) {
-                persistCapturedCookie(rawCookie) { cookieManager.flush() }
-                return
+
+            if (capturedCookie != null) {
+                if (!isActiveForWork() || persistingCookie) return@submitIoTask
+                val validCookie = capturedCookie
+                dispatchToMain {
+                    if (isDestroyed) return@dispatchToMain
+                    if (!isHostAlive()) {
+                        finish(authenticated = false, cancelled = true)
+                        return@dispatchToMain
+                    }
+                    if (!persistingCookie) {
+                        persistCapturedCookie(validCookie, cookieFlusher)
+                    }
+                }
+                return@submitIoTask
+            }
+
+            if (isDestroyed) return@submitIoTask
+            if (!isHostAlive()) {
+                dispatchToMain {
+                    if (!isDestroyed) {
+                        finish(authenticated = false, cancelled = true)
+                    }
+                }
+                return@submitIoTask
+            }
+            if (onNoValidCookie != null || (reschedulePollingOnMiss && pollingActiveState.get())) {
+                dispatchToMain {
+                    if (isDestroyed) return@dispatchToMain
+                    if (!isHostAlive()) {
+                        finish(authenticated = false, cancelled = true)
+                        return@dispatchToMain
+                    }
+                    if (!persistingCookie) {
+                        onNoValidCookie?.invoke()
+                        if (reschedulePollingOnMiss && pollingActiveState.get() && isActiveForWork() && !persistingCookie) {
+                            scheduleNextPoll(POLL_INTERVAL_MS)
+                        }
+                    }
+                }
             }
         }
     }
@@ -1519,6 +1645,8 @@ class SourceWebViewLoginDialog(
 
     private fun finish(authenticated: Boolean, cancelled: Boolean) {
         if (!destroyedState.compareAndSet(false, true)) return
+        pollingActiveState.set(false)
+        checkingCookiesState.set(false)
         persistingCookieState.set(false)
         detachHostLifecycleObserver()
         if (activeDialog === this) {
@@ -1579,6 +1707,9 @@ class SourceWebViewLoginDialog(
 
     companion object {
         private const val TAG = "FoliaSourceLogin"
+
+        internal const val INITIAL_POLL_DELAY_MS = 800L
+        internal const val POLL_INTERVAL_MS = 650L
 
         const val MAX_MAIN_RENDERER_RECOVERY_ATTEMPTS = 1
 
