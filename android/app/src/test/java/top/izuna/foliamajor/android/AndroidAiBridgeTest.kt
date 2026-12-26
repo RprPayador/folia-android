@@ -795,4 +795,44 @@ class AndroidAiBridgeTest {
             dispatcher.executorService.shutdownNow()
         }
     }
+
+    @Test
+    fun keystoreCipher_handlesMalformedCiphertextAndDeleteFailureWithoutThrowing() {
+        val deleteAttempts = AtomicInteger(0)
+        val generatedKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val backend = object : KeystoreKeyBackend {
+            override fun getKey(alias: String): SecretKey = generatedKey
+
+            override fun generateKey(alias: String): SecretKey = generatedKey
+
+            override fun deleteKey(alias: String) {
+                deleteAttempts.incrementAndGet()
+                throw ProviderException("Simulated Keystore delete failure")
+            }
+
+            override fun decrypt(iv: ByteArray, payload: ByteArray, key: SecretKey): String {
+                throw InvalidKeyException("Simulated invalidated key during decrypt")
+            }
+        }
+        val cipher = AndroidKeystoreAesGcmCipher("test_invalidated_alias", backend)
+
+        assertNull(cipher.decrypt("!!!not-valid-base64!!!"))
+        assertFalse(AndroidKeystoreSecretStore.hasValidCiphertextPayload("!!!not-valid-base64!!!"))
+
+        val fakeValidLengthPayload = Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() })
+        assertNull(cipher.decrypt(fakeValidLengthPayload))
+        assertEquals(1, deleteAttempts.get())
+
+        val storage = object : KeyValueStorage {
+            private val map = HashMap<String, String>()
+            override fun getString(key: String): String? = map[key]
+            override fun putString(key: String, value: String) { map[key] = value }
+            override fun remove(key: String) { map.remove(key) }
+        }
+        storage.putString("enc_gemini_api_key", fakeValidLengthPayload)
+        val store = AndroidKeystoreSecretStore(storage, cipher)
+        assertNull(store.readApiKey(AndroidKeystoreSecretStore.KEY_GEMINI))
+        assertFalse(store.getStatus().geminiConfigured)
+        assertEquals("not a valid uri", AndroidKeystoreSecretStore.normalizeEndpoint("not a valid uri///"))
+    }
 }

@@ -176,7 +176,10 @@ export const createAccountReads = <R>(deps: AccountReadsDeps<R>) => {
     // no snapshot is found, what the adapter's build from before the snapshot kept is made one;
     // once it is saved the adapter forgets it, and where the save fails it is kept for the next start.
     const keptAccount = async (provider: OnlineMusicProvider): Promise<ProviderAccountSnapshot | null> => {
-        let kept = await loadProviderAccountSnapshot(provider.id).catch(() => null);
+        let kept = await loadProviderAccountSnapshot(provider.id).catch((error: unknown) => {
+            console.warn(`[Account] ${provider.id}: failed to load kept account snapshot`, error);
+            return null;
+        });
         const auth = provider.auth;
         if (!kept && auth?.oldKeptAccount) {
             kept = await auth.oldKeptAccount()
@@ -186,7 +189,10 @@ export const createAccountReads = <R>(deps: AccountReadsDeps<R>) => {
                     await auth.forgetOldKeptAccount?.();
                     return saved;
                 })
-                .catch(() => null);
+                .catch((error: unknown) => {
+                    console.warn(`[Account] ${provider.id}: failed to migrate legacy kept account`, error);
+                    return null;
+                });
         }
         if (!kept) return null;
         const user = provider.normalizeUser ? provider.normalizeUser(kept.user) : kept.user;
@@ -204,7 +210,9 @@ export const createAccountReads = <R>(deps: AccountReadsDeps<R>) => {
     // Saves the account as the store holds it now, with `collections` as they were just read,
     // after the save before it. Null where the account left meanwhile.
     const save = (providerId: OnlineProviderId, reads: PlatformReads, generation: number, collections: ProviderCollection[]) => {
-        const saved = reads.saving.catch(() => {}).then(() => {
+        const saved = reads.saving.catch((error: unknown) => {
+            console.warn(`[Account] ${providerId}: previous account snapshot save failed before next save`, error);
+        }).then(() => {
             const account = store().accounts[providerId];
             if (reads.generation !== generation || !account?.user) return null;
             return saveProviderAccountSnapshot(providerId, {
@@ -243,7 +251,9 @@ export const createAccountReads = <R>(deps: AccountReadsDeps<R>) => {
         }
         store().clearAccount(providerId, error);
         deps.forgetLikePresses(providerId);
-        await reads.saving.catch(() => {});
+        await reads.saving.catch((error: unknown) => {
+            console.warn(`[Account] ${providerId}: pending account snapshot save failed before clearing account`, error);
+        });
         const [adapterFailure, removalFailure] = await Promise.all([told, clearProviderAccountSnapshot(providerId).then(() => null, messageOf)]);
         if (adapterFailure !== null) console.warn(`[Account] ${providerId}: its adapter could not be told that the account left: ${adapterFailure}`);
         if (removalFailure !== null) console.warn(`[Account] ${providerId}: the kept account could not be removed: ${removalFailure}`);

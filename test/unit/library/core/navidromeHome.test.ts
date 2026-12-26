@@ -20,6 +20,7 @@ import {
     NAVIDROME_ALBUM_PAGE_SIZE,
     type NavidromeHomeLibraryDeps,
 } from '@/library/core/home/navidrome/navidromeHomeLibrary.service';
+import { NavidromeSubsonicError } from '@/services/navidromeService';
 
 // test/unit/library/core/navidromeHome.test.ts
 // Navidrome 页签（原 NavidromeGrid3DView 与 useNavidromeGridLibrary）：section、卡片（虚拟「随机」「收藏」带
@@ -215,5 +216,33 @@ describe('createNavidromeHomeLibrary', () => {
         expect(library.getSnapshot()).toMatchObject({ isLoading: false });
         expect(library.getSnapshot().data.artists).toHaveLength(1);
         expect(error).toHaveBeenCalledTimes(1);
+    });
+
+    it('records structured auth/network errors in snapshot and clears them after a successful retry', async () => {
+        let shouldFail = true;
+        const library = createNavidromeHomeLibrary(createDeps({
+            getPlaylists: vi.fn(async () => {
+                if (shouldFail) {
+                    throw new NavidromeSubsonicError({
+                        kind: 'auth',
+                        subsonicCode: 40,
+                        message: 'Wrong username or password',
+                    });
+                }
+                return [{ id: 'pl-ok', name: 'Recovered', songCount: 1, duration: 1 }];
+            }),
+        }));
+
+        await library.load();
+        expect(library.getSnapshot().isLoading).toBe(false);
+        expect(library.getSnapshot().error).toMatchObject({
+            kind: 'auth',
+            subsonicCode: 40,
+        });
+
+        shouldFail = false;
+        await library.load();
+        expect(library.getSnapshot().error).toBeNull();
+        expect(library.getSnapshot().data.playlists.map(item => item.id)).toEqual(['pl-ok']);
     });
 });

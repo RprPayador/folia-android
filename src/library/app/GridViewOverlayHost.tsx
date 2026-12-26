@@ -652,12 +652,17 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
             return;
         }
 
-        const playlists = await navidromeApi.getPlaylists(config);
-        setNavidromePlaylistItems(playlists.map(playlist => ({
-            id: playlist.id,
-            name: playlist.name,
-            description: playlist.owner,
-        })));
+        try {
+            const playlists = await navidromeApi.getPlaylists(config);
+            setNavidromePlaylistItems(playlists.map(playlist => ({
+                id: playlist.id,
+                name: playlist.name,
+                description: playlist.owner,
+            })));
+        } catch (error) {
+            console.warn('[GridViewOverlayHost] Failed to load Navidrome playlists:', error);
+            setNavidromePlaylistItems([]);
+        }
     }, []);
 
     useEffect(() => {

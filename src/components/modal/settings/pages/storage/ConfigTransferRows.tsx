@@ -5,7 +5,7 @@ import { selectWebObsSource } from '../../../../../services/obs/webObsTarget';
 import { useStageSettingsStore } from '../../../../../stores/useStageSettingsStore';
 import { setStatusMessage } from '../../../../../stores/useStatusMessageStore';
 import { shareAndroidText } from '../../../../../utils/androidShare';
-import { compressConfig } from '../../../../../utils/appearanceCodec';
+import { compressConfig, type AppearanceConfig } from '../../../../../utils/appearanceCodec';
 import type { ImportPlan } from '../../../../../utils/appearanceImportPlan';
 import ImportConfirmDialog from '../../ImportConfirmDialog';
 import { Button, CopyButton, Reveal, Row, Select, TextArea, useSettingsKitTheme } from '../../kit';
@@ -29,7 +29,7 @@ export const ConfigTransferRows: React.FC = () => {
     const webObsSource = useStageSettingsStore(selectWebObsSource);
     const [importText, setImportText] = useState('');
     // The parsed config, held back until the person confirms which groups to take.
-    const [pendingImport, setPendingImport] = useState<{ config: unknown; plan: ImportPlan } | null>(null);
+    const [pendingImport, setPendingImport] = useState<{ config: AppearanceConfig; plan: ImportPlan } | null>(null);
     const [exportThemeType, setExportThemeType] = useState<ExportThemeChoice>(() => {
         if (theme.bgMode === 'ai' && aiTheme) return 'ai';
         if (customTheme) return 'custom';

@@ -971,4 +971,37 @@ describe.each([
             expect(auth.getLoginStatus).toHaveBeenCalledTimes(1);
         });
     });
+
+    describe('kept snapshot failure diagnostics', () => {
+        it('logs a structured warning and falls back to live read when the kept snapshot is corrupted', async () => {
+            stored.set(snapshotKey(), '{invalid-json');
+            platform({ auth: { showsKeptAccountAtStart: true } });
+
+            await expect(omni.readAccount(providerId, 'start')).resolves.toBe('read');
+            expect(warn).toHaveBeenCalledWith(
+                `[Account] ${providerId}: failed to load kept account snapshot`,
+                expect.any(SyntaxError),
+            );
+            expect(account()).toMatchObject({ status: 'authenticated', user, collections: [{ id: 'one' }], freshness: 'fresh' });
+        });
+
+        it('logs a structured warning and falls back to live read when migrating a legacy kept account fails', async () => {
+            const migrationFailure = new Error('legacy storage unreadable');
+            platform({
+                auth: {
+                    showsKeptAccountAtStart: true,
+                    oldKeptAccount: vi.fn(async () => {
+                        throw migrationFailure;
+                    }),
+                },
+            });
+
+            await expect(omni.readAccount(providerId, 'start')).resolves.toBe('read');
+            expect(warn).toHaveBeenCalledWith(
+                `[Account] ${providerId}: failed to migrate legacy kept account`,
+                migrationFailure,
+            );
+            expect(account()).toMatchObject({ status: 'authenticated', user, collections: [{ id: 'one' }], freshness: 'fresh' });
+        });
+    });
 });

@@ -1,6 +1,8 @@
 // @builtin-sources
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+    SEARCH_CACHE_MAX_ENTRIES,
+    SEARCH_CACHE_TTL_MS,
     UNSET_SEARCH_SOURCE,
     getSearchKinds,
     isLibrarySearchCollection,
@@ -10,6 +12,7 @@ import {
 } from '@/stores/useSearchNavigationStore';
 import { neteaseApi } from '../../../sources/netease/core/netease';
 import { getNavidromeConfig, navidromeApi } from '@/services/navidromeService';
+import { omni } from '@/services/onlineMusic/omni';
 import type { LocalLibraryAssignment, LocalLibraryEntity } from '@/types/localLibrary';
 
 // The module's own pure helpers stay real (the source reads songs through them); the search is mocked.
@@ -65,6 +68,7 @@ describe('useSearchNavigationStore', () => {
             hasMore: false,
             scrollTop: 0,
             searchCache: {},
+            searchCacheEpochs: { global: 0, bySource: {} },
             searchHistory: [],
         });
     });
@@ -651,6 +655,140 @@ describe('useSearchNavigationStore', () => {
             expect(useSearchNavigationStore.getState().searchHistory).toEqual(['b']);
             useSearchNavigationStore.getState().clearSearchHistory();
             expect(useSearchNavigationStore.getState().searchHistory).toEqual([]);
+        });
+    });
+
+    describe('pre-guard loading reset and scoped bounded cache', () => {
+        it('resets isSearching and isLoadingMore on early guard returns in submitSearch and unavailable source selection', async () => {
+            const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+
+            useSearchNavigationStore.setState({ isSearching: true, isLoadingMore: true, searchQuery: '   ' });
+            expect(await useSearchNavigationStore.getState().submitSearch({ query: '   ', sourceTab: 'local', deps })).toBe(false);
+            expect(useSearchNavigationStore.getState()).toMatchObject({ isSearching: false, isLoadingMore: false });
+
+            const activeProviderSpy = vi.spyOn(omni, 'getActiveProviderSummary').mockReturnValueOnce(undefined);
+            useSearchNavigationStore.setState({ isSearching: true, isLoadingMore: true, searchQuery: 'hello' });
+            expect(await useSearchNavigationStore.getState().submitSearch({ query: 'hello', sourceTab: UNSET_SEARCH_SOURCE, deps })).toBe(false);
+            expect(useSearchNavigationStore.getState()).toMatchObject({ isSearching: false, isLoadingMore: false });
+            activeProviderSpy.mockRestore();
+
+            useSearchNavigationStore.setState({ isSearching: true, isLoadingMore: true, searchQuery: 'hello' });
+            expect(await useSearchNavigationStore.getState().submitSearch({ query: 'hello', sourceTab: 'unregistered-source', deps })).toBe(false);
+            expect(useSearchNavigationStore.getState()).toMatchObject({ isSearching: false, isLoadingMore: false });
+
+            // selectSearchSource / selectSearchKind with an unregistered source when providers exist does not hang in isSearching
+            useSearchNavigationStore.setState({ searchQuery: 'hello', submittedQuery: 'hello', isSearching: false });
+            const selected = useSearchNavigationStore.getState().selectSearchSource('unregistered-source');
+            expect(selected.shouldSearch).toBe(false);
+            expect(useSearchNavigationStore.getState().isSearching).toBe(false);
+
+            info.mockRestore();
+        });
+
+        it('preserves Navidrome loaded results, hasMore, and cache on pagination failure and succeeds on retry', async () => {
+            getNavidromeConfigMock.mockReturnValue({
+                serverUrl: 'https://navi-a.test',
+                username: 'alice',
+                passwordHash: 'super-secret-hash',
+            } as any);
+            const page = (from: number, count: number) => ({
+                song: Array.from({ length: count }, (_, index) => ({ id: `ns-${from + index}` })),
+            }) as any;
+            navidromeSearchMock
+                .mockResolvedValueOnce(page(0, 30))
+                .mockRejectedValueOnce(new Error('HTTP 503'))
+                .mockResolvedValueOnce(page(30, 5));
+            toNavidromeSongMock.mockImplementation((_config, song: any) => ({ id: song.id, isNavidrome: true }) as any);
+
+            await useSearchNavigationStore.getState().submitSearch({ query: 'ambient', sourceTab: 'navidrome', deps });
+            expect(useSearchNavigationStore.getState()).toMatchObject({ hasMore: true, offset: 30 });
+
+            await useSearchNavigationStore.getState().loadMoreSearchResults({ deps });
+            expect(useSearchNavigationStore.getState()).toMatchObject({
+                hasMore: true,
+                offset: 30,
+                isLoadingMore: false,
+                searchError: 'HTTP 503',
+            });
+            expect(useSearchNavigationStore.getState().searchResults).toHaveLength(30);
+
+            await useSearchNavigationStore.getState().loadMoreSearchResults({ deps });
+            expect(useSearchNavigationStore.getState()).toMatchObject({
+                hasMore: false,
+                offset: 35,
+                searchError: null,
+            });
+            expect(useSearchNavigationStore.getState().searchResults).toHaveLength(35);
+        });
+
+        it('isolates Navidrome search cache across server/user changes without embedding credentials', async () => {
+            getNavidromeConfigMock.mockReturnValue({
+                serverUrl: 'https://navi-a.test/',
+                username: 'alice',
+                passwordHash: 'secret-token-value',
+            } as any);
+            navidromeSearchMock.mockResolvedValueOnce({ song: [{ id: 'a1' }] } as any);
+            toNavidromeSongMock.mockImplementation((_config, song: any) => ({ id: song.id, isNavidrome: true }) as any);
+
+            await useSearchNavigationStore.getState().submitSearch({ query: 'jazz', sourceTab: 'navidrome', deps });
+            const keys = Object.keys(useSearchNavigationStore.getState().searchCache);
+            expect(keys.length).toBe(1);
+            expect(keys[0]).toContain('https://navi-a.test|alice');
+            expect(keys[0]).not.toContain('secret-token-value');
+
+            // Switching to another Navidrome account misses the cache cleanly
+            getNavidromeConfigMock.mockReturnValue({
+                serverUrl: 'https://navi-b.test',
+                username: 'bob',
+                passwordHash: 'other-secret',
+            } as any);
+            useSearchNavigationStore.getState().restoreSearch({ query: 'jazz', sourceTab: 'navidrome', kind: 'song' });
+            expect(useSearchNavigationStore.getState().searchResults).toBeNull();
+        });
+
+        it('invalidates cache by source or globally and enforces TTL and max-entry eviction', async () => {
+            const localSongs = [{
+                id: 'local-1',
+                fileName: 'a.mp3',
+                filePath: '/a.mp3',
+                title: 'Alpha',
+                importedMetadata: { artistNames: ['Artist'], albumName: 'Album' },
+            }] as any;
+            await useSearchNavigationStore.getState().submitSearch({
+                query: 'alpha',
+                sourceTab: 'local',
+                deps: { ...deps, localSongs },
+            });
+            expect(useSearchNavigationStore.getState().searchResults).toHaveLength(1);
+
+            useSearchNavigationStore.getState().invalidateSearchCache('local');
+            useSearchNavigationStore.getState().restoreSearch({ query: 'alpha', sourceTab: 'local', kind: 'song' });
+            expect(useSearchNavigationStore.getState().searchResults).toBeNull();
+
+            // TTL expiration
+            const nowSpy = vi.spyOn(Date, 'now');
+            nowSpy.mockReturnValue(1_000_000);
+            await useSearchNavigationStore.getState().submitSearch({
+                query: 'alpha',
+                sourceTab: 'local',
+                deps: { ...deps, localSongs },
+            });
+            nowSpy.mockReturnValue(1_000_000 + SEARCH_CACHE_TTL_MS + 1);
+            useSearchNavigationStore.getState().restoreSearch({ query: 'alpha', sourceTab: 'local', kind: 'song' });
+            expect(useSearchNavigationStore.getState().searchResults).toBeNull();
+
+            // Capacity eviction
+            nowSpy.mockReturnValue(2_000_000);
+            for (let index = 0; index < SEARCH_CACHE_MAX_ENTRIES + 5; index += 1) {
+                nowSpy.mockReturnValue(2_000_000 + index);
+                await useSearchNavigationStore.getState().submitSearch({
+                    query: `alpha-${index}`,
+                    sourceTab: 'local',
+                    deps: { ...deps, localSongs },
+                });
+            }
+            expect(Object.keys(useSearchNavigationStore.getState().searchCache).length).toBeLessThanOrEqual(SEARCH_CACHE_MAX_ENTRIES);
+            nowSpy.mockRestore();
         });
     });
 });

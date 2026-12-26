@@ -1,4 +1,4 @@
-import { getAvailableCommandPaletteCommands } from '../commandRegistry';
+import { readAvailableCommandPaletteCommands } from '../availableCommandsReader';
 import { buildExecuteShortcutIndex, resolveExecuteShortcut } from '../executeShortcuts';
 import type { CommandPaletteSurface } from './types';
 
@@ -8,8 +8,8 @@ import type { CommandPaletteSurface } from './types';
 
 // Shortcuts resolve against the commands actually available, so a Linux-only key cannot fire on
 // Windows even though the prefix-free check covers the whole registry.
-const resolve = (context: Parameters<typeof getAvailableCommandPaletteCommands>[0], buffer: string) => (
-    resolveExecuteShortcut(buildExecuteShortcutIndex(getAvailableCommandPaletteCommands(context)), buffer)
+const resolve = (context: Parameters<typeof readAvailableCommandPaletteCommands>[0], buffer: string) => (
+    resolveExecuteShortcut(buildExecuteShortcutIndex(readAvailableCommandPaletteCommands(context)), buffer)
 );
 
 export const executeModeSurface: CommandPaletteSurface = {

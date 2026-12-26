@@ -244,8 +244,9 @@ internal class PlaybackWakeLockController(
             if (handle.isHeld) {
                 handle.release()
             }
-        } catch (_: Exception) {
+        } catch (err: Exception) {
             // Ignore lock release failures on restricted OEM builds
+            Log.w(MediaPlaybackService.TAG, "[WakeLock] Failed to release WakeLock (${err.javaClass.simpleName})")
         }
     }
 
@@ -253,8 +254,9 @@ internal class PlaybackWakeLockController(
         try {
             handle.acquire(leaseMs)
             lastAcquiredAtElapsedMs = now
-        } catch (_: Exception) {
+        } catch (err: Exception) {
             // Ignore lock acquisition failures on restricted OEM builds
+            Log.w(MediaPlaybackService.TAG, "[WakeLock] Failed to acquire WakeLock lease (${err.javaClass.simpleName})")
         }
     }
 
@@ -288,7 +290,7 @@ internal class PlaybackWakeLockController(
 open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     companion object {
-        private const val TAG = "FoliaMediaService"
+        internal const val TAG = "FoliaMediaService"
 
         const val CHANNEL_ID = "folia_media_playback"
         const val NOTIFICATION_ID = 4101
@@ -454,7 +456,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             return try {
                 val decoded = Base64Compat.decode(payload)
                 if (decoded.isEmpty() || decoded.size > MAX_INLINE_ARTWORK_BYTES) null else decoded
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                Log.w(TAG, "[Artwork] Failed to Base64-decode inline artwork data URL (${err.javaClass.simpleName})")
                 null
             }
         }
@@ -641,7 +644,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             }
             try {
                 context.startService(intent)
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                Log.w(TAG, "[MediaPlaybackService] Failed to dispatch ACTION_CLEAR to service (${err.javaClass.simpleName})")
                 pendingServiceStart = false
             }
         }
@@ -1168,8 +1172,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         if (!controlReceiverRegistered) return
         try {
             unregisterReceiver(controlActionReceiver)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
             // Already unregistered
+            Log.w(TAG, "[MediaPlaybackService] Failed to unregister control action receiver (${err.javaClass.simpleName})")
         }
         controlReceiverRegistered = false
     }
@@ -1181,7 +1186,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     internal open fun resolveActionLabel(resId: Int, fallback: String): String = try {
         val resolved: String? = getString(resId)
         if (resolved.isNullOrBlank()) fallback else resolved
-    } catch (_: Exception) {
+    } catch (err: Exception) {
+        Log.w(TAG, "[MediaPlaybackService] Failed to resolve action label resId=$resId (${err.javaClass.simpleName})")
         fallback
     }
 
@@ -1281,8 +1287,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(NOTIFICATION_ID)
-        } catch (_: Exception) {
-            // Ignore
+        } catch (err: Exception) {
+            Log.w(TAG, "[MediaPlaybackService] Failed to cancel media notification (${err.javaClass.simpleName})")
         }
     }
 
@@ -1610,8 +1616,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 requiresNetwork = currentRequiresNetwork,
             )
             PlaybackPowerLockPolicy.syncWifiLock(wifiLockHandle(), shouldHoldWifi)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
             // Ignore lock failures on restricted OEM builds
+            Log.w(TAG, "[MediaPlaybackService] Failed to acquire playback locks (${err.javaClass.simpleName})")
         }
     }
 
@@ -1646,8 +1653,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         if (!noisyReceiverRegistered) return
         try {
             unregisterReceiver(noisyReceiver)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
             // Already unregistered
+            Log.w(TAG, "[MediaPlaybackService] Failed to unregister noisy audio receiver (${err.javaClass.simpleName})")
         }
         noisyReceiverRegistered = false
     }
@@ -1681,13 +1689,15 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     postToMain {
                         applyFetchedArtwork(url, bitmap)
                     }
-                } catch (_: Exception) {
+                } catch (err: Exception) {
                     // Keep empty artwork on decode errors
+                    Log.w(TAG, "[Artwork] Failed to decode inline artwork (${err.javaClass.simpleName})")
                 } finally {
                     taskRef.get()?.let { activeInlineArtworkTask.compareAndSet(it, null) }
                 }
             })
-        } catch (_: RejectedExecutionException) {
+        } catch (err: RejectedExecutionException) {
+            Log.w(TAG, "[Artwork] Inline artwork decode task rejected by executor (${err.javaClass.simpleName})")
             null
         }
         if (future != null) {
@@ -1713,7 +1723,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                         header("Referer", referer)
                     }
                 }
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            Log.w(TAG, "[Artwork] Failed to build artwork request (${err.javaClass.simpleName})")
             return
         }
 
@@ -1729,6 +1740,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             override fun onFailure(call: Call, e: IOException) {
                 activeArtworkCall.compareAndSet(call, null)
                 // Keep empty artwork on network errors or cancellation
+                if (!call.isCanceled()) {
+                    Log.w(TAG, "[Artwork] Failed to fetch artwork (${e.javaClass.simpleName})")
+                }
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -1752,8 +1766,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                             applyFetchedArtwork(url, bitmap)
                         }
                     }
-                } catch (_: Exception) {
+                } catch (err: Exception) {
                     // Keep empty artwork on decode or stream errors
+                    Log.w(TAG, "[Artwork] Failed to process artwork response (${err.javaClass.simpleName})")
                 } finally {
                     activeArtworkCall.compareAndSet(call, null)
                 }

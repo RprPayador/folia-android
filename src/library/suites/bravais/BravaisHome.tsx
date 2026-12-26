@@ -129,7 +129,12 @@ const BravaisHome: React.FC<LibraryHomeSurfaceProps> = (props) => {
                     directoryActions={directoryActions}
                 />
             ) : (
-                <BravaisHomeNavidrome {...common} meta={tabLabel('navidrome')} overview={homeResources.navidromeOverview} />
+                <BravaisHomeNavidrome
+                    {...common}
+                    meta={tabLabel('navidrome')}
+                    overview={homeResources.navidromeOverview}
+                    onOpenSettings={props.onOpenSettings ? () => props.onOpenSettings?.('options') : undefined}
+                />
             )}
         </main>
     );

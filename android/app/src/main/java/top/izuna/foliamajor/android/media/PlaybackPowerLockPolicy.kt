@@ -2,6 +2,7 @@ package top.izuna.foliamajor.android.media
 
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.util.Log
 
 internal interface WifiLockHandle {
     val isHeld: Boolean
@@ -69,8 +70,10 @@ internal object PlaybackPowerLockPolicy {
             } else if (handle.isHeld) {
                 handle.release()
             }
-        } catch (_: Exception) {
+        } catch (err: Exception) {
             // Ignore lock failures on restricted OEM builds
+            val action = if (shouldHold) "acquire" else "release"
+            Log.w(MediaPlaybackService.TAG, "[WifiLock] Failed to $action WifiLock (${err.javaClass.simpleName})")
         }
     }
 }

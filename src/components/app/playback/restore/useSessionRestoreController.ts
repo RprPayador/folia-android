@@ -139,28 +139,38 @@ export function useSessionRestoreController({
                     || Boolean((song as any).localRef?.songId)
                     || Boolean((song as any).localData?.id)
                 ));
+                let localLibraryReadFailed = false;
                 if (containsLocalSnapshot) {
-                    const [localSongs, catalog] = await Promise.all([
-                        getLocalSongs(),
-                        getLocalLibraryCatalogSnapshot(),
-                    ]);
-                    const songsById = new Map(localSongs.map(song => [song.id, song]));
-                    const rebuild = (cached: SongResult): SongResult | null => {
-                        const songId = (cached as any).localRef?.songId || (cached as any).localData?.id;
-                        if (!songId) return cached;
-                        const localSong = songsById.get(songId);
-                        if (!localSong) return null;
-                        return buildLocalQueue([localSong], undefined, catalog)[0] || null;
-                    };
-                    lastSong = rebuild(lastSong);
-                    lastQueue = (lastQueue || []).map(rebuild).filter((song): song is SongResult => Boolean(song));
-                    if (!lastSong || signedOut(lastSong)) return;
-                    lastQueue = keepSongsOfProvidersStanding(lastQueue, providerDropsAtStart);
-                    const lastSongKey = getPlaybackSongKey(lastSong);
-                    if (!lastQueue.some(song => getPlaybackSongKey(song) === lastSongKey)) {
-                        lastQueue.unshift(lastSong);
+                    let localSongsAndCatalog: [Awaited<ReturnType<typeof getLocalSongs>>, Awaited<ReturnType<typeof getLocalLibraryCatalogSnapshot>>] | null = null;
+                    try {
+                        localSongsAndCatalog = await Promise.all([
+                            getLocalSongs(),
+                            getLocalLibraryCatalogSnapshot(),
+                        ]);
+                    } catch (error) {
+                        localLibraryReadFailed = true;
+                        console.error('[Session] Failed to read local library during session restore; freezing queue overwrite and keeping cached local snapshots', error);
                     }
-                    await persistLastPlaybackCache(lastSong, rewritten() ? usePlaybackStore.getState().playQueue : lastQueue);
+                    if (localSongsAndCatalog) {
+                        const [localSongs, catalog] = localSongsAndCatalog;
+                        const songsById = new Map(localSongs.map(song => [song.id, song]));
+                        const rebuild = (cached: SongResult): SongResult | null => {
+                            const songId = (cached as any).localRef?.songId || (cached as any).localData?.id;
+                            if (!songId) return cached;
+                            const localSong = songsById.get(songId);
+                            if (!localSong) return null;
+                            return buildLocalQueue([localSong], undefined, catalog)[0] || null;
+                        };
+                        lastSong = rebuild(lastSong);
+                        lastQueue = (lastQueue || []).map(rebuild).filter((song): song is SongResult => Boolean(song));
+                        if (!lastSong || signedOut(lastSong)) return;
+                        lastQueue = keepSongsOfProvidersStanding(lastQueue, providerDropsAtStart);
+                        const lastSongKey = getPlaybackSongKey(lastSong);
+                        if (!lastQueue.some(song => getPlaybackSongKey(song) === lastSongKey)) {
+                            lastQueue.unshift(lastSong);
+                        }
+                        await persistLastPlaybackCache(lastSong, rewritten() ? usePlaybackStore.getState().playQueue : lastQueue);
+                    }
                 }
 
                 if (signedOut(lastSong)) return;
@@ -177,7 +187,9 @@ export function useSessionRestoreController({
                 const rememberedQueue = lastQueue && lastQueue.length > 0 ? lastQueue : [lastSong];
                 if (rewritten()) {
                     // Saved again now that a song is current: the replacement's own save found none, so it kept nothing.
-                    void persistLastPlaybackCache(lastSong, usePlaybackStore.getState().playQueue);
+                    if (!localLibraryReadFailed) {
+                        void persistLastPlaybackCache(lastSong, usePlaybackStore.getState().playQueue);
+                    }
                     // The remembered queue is the listener's: the replacement's undo puts it back.
                     reportYieldedQueue({ queue: rememberedQueue, song: lastSong });
                 } else {
@@ -191,7 +203,7 @@ export function useSessionRestoreController({
                     currentOnlineAudioUrlFetchedAtRef,
                     setLyrics,
                     restoreCachedThemeForSong,
-                    persistLastPlaybackCache,
+                    persistLastPlaybackCache: localLibraryReadFailed ? undefined : persistLastPlaybackCache,
                     queue: lastQueue || [lastSong],
                     stillWanted,
                     queueWritesAtStart: writesAtStart,

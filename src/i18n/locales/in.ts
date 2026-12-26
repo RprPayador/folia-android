@@ -929,6 +929,7 @@ export default {
     "added_to_play_queue": "Ditambahkan ke antrean putar",
     "matchingLyricsAndCover": "Mencocokkan lirik dan sampul...",
     "localSongNotInLibrary": "Lagu lokal yang diputar sebelumnya tidak lagi ada di perpustakaan",
+    "localLibraryReadFailed": "Gagal membaca perpustakaan musik lokal. Silakan coba segarkan lagi nanti.",
     "localFileReauthorize": "File lagu lokal perlu diotorisasi ulang. Silakan pilih lagi dari daftar musik lokal.",
     "localFilePlaybackError": "Tidak dapat memutar file lokal (file mungkin telah dipindahkan atau izin hilang)",
     "localFileAccessError": "Tidak bisa mengakses file. Silakan impor ulang folder",
@@ -5761,6 +5762,14 @@ export default {
     "usingServerPreset": "Menggunakan akun preset server",
     "restoreServerPreset": "Gunakan preset server",
     "restoreServerPresetFailed": "Tidak dapat mengambil preset server. Coba lagi nanti.",
+    "errorAuthInvalidCredentials": "Nama pengguna atau kata sandi salah",
+    "errorAuthTokenUnsupported": "Server tidak mendukung autentikasi token",
+    "errorAuthForbidden": "Izin ditolak untuk akun Navidrome ini",
+    "errorAuthFailed": "Autentikasi Navidrome gagal. Silakan masuk lagi di Pengaturan.",
+    "errorHttpStatus": "Server mengembalikan HTTP {{status}}",
+    "errorNetwork": "Tidak dapat menjangkau server Navidrome (kesalahan jaringan atau waktu habis)",
+    "errorProtocol": "Kesalahan server Navidrome: {{detail}}",
+    "loadFailed": "Gagal memuat perpustakaan Navidrome",
   },
   "hifi": {
     "settings": {

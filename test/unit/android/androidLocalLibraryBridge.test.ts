@@ -769,4 +769,32 @@ describe('Android SAF local library bridge', () => {
         expect(releaseMock).toHaveBeenCalledTimes(1);
         expect(releaseMock).toHaveBeenCalledWith({ treeUri: oldTreeUri });
     });
+
+    it('propagates DB read errors instead of misreporting LocalFolderAccessLostError when rescanning an Android SAF root', async () => {
+        const checkPermissionMock = vi.fn(async () => ({ granted: true, readable: true }));
+        installAndroidCapacitor({
+            pickLocalDirectory: vi.fn(),
+            checkLocalDirectoryPermission: checkPermissionMock,
+            scanLocalDirectory: vi.fn(),
+        });
+
+        const dbReadError = new Error('IndexedDB local_music read failed');
+        const { getLocalSongs } = await import('@/services/db');
+        const { LocalFolderAccessLostError } = await import('@/services/localMusicService');
+        vi.mocked(getLocalSongs).mockRejectedValueOnce(dbReadError);
+
+        await expect(importFolder('Music')).rejects.toBe(dbReadError);
+        await expect(
+            (async () => {
+                vi.mocked(getLocalSongs).mockRejectedValueOnce(dbReadError);
+                try {
+                    await importFolder('Music');
+                } catch (error) {
+                    return error instanceof LocalFolderAccessLostError;
+                }
+                return false;
+            })(),
+        ).resolves.toBe(false);
+        expect(checkPermissionMock).not.toHaveBeenCalled();
+    });
 });

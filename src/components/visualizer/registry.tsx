@@ -1,5 +1,6 @@
 import { type VisualizerMode } from '../../types';
 import { BUILTIN_VISUALIZER_MODES, DEFAULT_VISUALIZER_MODE, assertBuiltinModeList } from '../../types/visualizerModes';
+import { registerVisualizerModeLabelResolver } from '../../utils/visualizerModeLabels';
 import {
     type VisualizerEntryModule,
     type VisualizerRegistryEntry,
@@ -62,6 +63,8 @@ export const getVisualizerModeLabel = (mode: VisualizerMode, t: (key: string) =>
     const translated = t(entry.labelKey);
     return !translated || translated === entry.labelKey ? entry.labelFallback : translated;
 };
+
+registerVisualizerModeLabelResolver(getVisualizerModeLabel);
 
 export const getVisualizerPreviewStartOffset = (mode: VisualizerMode, loopDuration: number) => {
     if (loopDuration <= 0) {
