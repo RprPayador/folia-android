@@ -82,16 +82,48 @@
     background: var(--library-mark);
 }
 
+.android-touch-home > .android-rail[data-rail-can-scroll-down="true"]::after {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: block;
+    height: 28px;
+    margin-top: -28px;
+    flex-shrink: 0;
+    pointer-events: none;
+    background: linear-gradient(to bottom, transparent, var(--library-edge) 85%);
+    content: '';
+}
+
 .android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-library-brand {
-    padding: 2px 14px 2px 18px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px 2px 16px;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-library-brand > svg {
+    width: 16px;
+    height: 21px;
 }
 
 .android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-library-brand > strong {
-    font-size: 18px;
+    font-size: 15px;
+    line-height: 1.1;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-library-brand > .android-eyebrow {
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    font-size: 10px;
+    line-height: 1;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-rail-rule {
-    margin-block: 6px;
+    margin-block: 4px;
 }
 
 .android-touch-home > .android-rail .android-rail-rule {
@@ -300,7 +332,7 @@
     font-weight: 500;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-accordion-bar {
+.android-touch-home .android-catalog .android-scroll .android-accordion-bar {
     padding-inline: 0 14px;
     gap: 9px;
     color: var(--library-label);
@@ -308,31 +340,31 @@
     transition-property: color;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-accordion-bar.is-expanded {
+.android-touch-home .android-catalog .android-scroll .android-accordion-bar.is-expanded {
     padding-right: 0;
     color: var(--android-ink);
     background: var(--library-page);
     border-color: transparent;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-provider-badge {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) .android-provider-badge {
     width: 21px;
     height: 21px;
     font-size: 11px;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-provider-badge.is-letter {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) .android-provider-badge.is-letter {
     border-radius: 4px;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-accordion-heading {
+.android-touch-home .android-catalog .android-scroll .android-accordion-heading {
     flex: 0 1 auto;
     font-size: 13px;
     font-weight: 600;
     letter-spacing: 0.015em;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-accordion-bar.is-expanded::after {
+.android-touch-home .android-catalog .android-scroll .android-accordion-bar.is-expanded::after {
     content: '';
     height: 1px;
     min-width: 0;
@@ -341,20 +373,20 @@
     background: var(--android-rule);
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-accordion-bar:not(.is-expanded) > span:last-child {
+.android-touch-home .android-catalog .android-scroll .android-accordion-bar:not(.is-expanded) > span:last-child {
     margin-left: auto;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-music-bar {
+.android-touch-home .android-catalog .android-scroll .android-music-bar {
     padding-left: 0;
     background: var(--library-page);
     border-color: transparent;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-music-toggle,
-.android-touch-home .android-catalog > .android-scroll .android-section-title,
-.android-touch-home .android-catalog > .android-scroll .android-notice-title,
-.android-touch-home .android-catalog > .android-scroll .android-library-empty h2 {
+.android-touch-home .android-catalog .android-scroll .android-music-toggle,
+.android-touch-home .android-catalog .android-scroll .android-section-title,
+.android-touch-home .android-catalog .android-scroll .android-notice-title,
+.android-touch-home .android-catalog .android-scroll .android-library-empty h2 {
     font-family: var(--font-serif, serif);
     font-size: clamp(20px, 1.85vw, 26px);
     font-weight: 600;
@@ -362,13 +394,13 @@
     letter-spacing: -0.025em;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-section-title {
+.android-touch-home .android-catalog .android-scroll .android-section-title {
     font-size: clamp(17px, 1.6vw, 22px);
     white-space: normal;
     overflow-wrap: anywhere;
 }
 
-.android-touch-home .android-catalog > .android-scroll :is(.android-accordion-count, .android-section-count) {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) :is(.android-accordion-count, .android-section-count) {
     color: var(--library-note);
     font-family: var(--font-sans, sans-serif);
     font-size: 12px;
@@ -376,34 +408,34 @@
     letter-spacing: normal;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-music-toggle .android-section-count {
+.android-touch-home .android-catalog .android-scroll .android-music-toggle .android-section-count {
     align-self: flex-start;
     margin-top: 8px;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-music-section > [aria-busy] {
+.android-touch-home .android-catalog .android-scroll .android-music-section > [aria-busy] {
     padding-block: 4px 18px;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-music-bar .android-chrome-button {
+.android-touch-home .android-catalog .android-scroll .android-music-bar .android-chrome-button {
     color: var(--library-label);
     font-weight: 500;
 }
 
-.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-grid {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) .android-gallery-grid {
     gap: clamp(20px, 1.8vw, 28px) clamp(12px, 1.4vw, 24px);
 }
 
-.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-card {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) .android-gallery-card {
     gap: 2px;
     justify-content: flex-start;
 }
 
-.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-cover {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) .android-gallery-cover {
     margin-bottom: 6px;
 }
 
-.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-title {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) .android-gallery-title {
     display: -webkit-box;
     font-size: clamp(14px, 1.1vw, 16px);
     font-weight: 650;
@@ -415,13 +447,13 @@
     -webkit-line-clamp: 2;
 }
 
-.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-sub {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) .android-gallery-sub {
     color: var(--library-label);
     font-size: clamp(12px, 1vw, 13px);
     line-height: 1.35;
 }
 
-.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow {
     order: 1;
     padding-top: 4px;
     gap: 5px;
@@ -431,21 +463,21 @@
     letter-spacing: normal;
 }
 
-.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow > .android-gallery-dot {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow > .android-gallery-dot {
     width: 4px;
     height: 4px;
 }
 
-.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow > .android-gallery-count {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow > .android-gallery-count {
     margin-left: 0;
 }
 
-.android-touch-home .android-catalog > :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow > span + .android-gallery-count::before {
+.android-touch-home .android-catalog :is(.android-scroll, .android-carousel-expanded) .android-gallery-eyebrow > span + .android-gallery-count::before {
     content: '·';
     margin-right: 5px;
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-library-intro {
+.android-touch-home .android-catalog .android-scroll .android-library-intro {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -456,36 +488,36 @@
     border-bottom: 1px solid var(--android-rule);
 }
 
-.android-touch-home .android-catalog > .android-scroll .android-library-intro > p {
+.android-touch-home .android-catalog .android-scroll .android-library-intro > p {
     flex: 1 1 280px;
     color: var(--library-label);
     font-size: 14px;
     text-wrap: pretty;
 }
 
-.android-touch-home .android-catalog > .android-scroll :is(.android-library-intro, form, .android-notice-actions) .android-chrome-button {
+.android-touch-home .android-catalog .android-scroll :is(.android-library-intro, form, .android-notice-actions) .android-chrome-button {
     border-radius: 4px;
     font-weight: 550;
 }
 
-.android-touch-home .android-catalog > .android-scroll :is(.android-library-intro, form, .android-notice-actions) .android-chrome-button.is-primary {
+.android-touch-home .android-catalog .android-scroll :is(.android-library-intro, form, .android-notice-actions) .android-chrome-button.is-primary {
     color: var(--library-page);
     background: var(--android-ink);
 }
 
-.android-touch-home .android-catalog > .android-scroll > .android-library-empty {
+.android-touch-home .android-catalog .android-scroll > .android-library-empty {
     margin-inline: auto;
     max-width: 390px;
     padding-block: clamp(32px, 10vh, 118px);
     text-wrap: balance;
 }
 
-.android-touch-home .android-catalog > .android-scroll > .android-library-empty > .android-body-text,
-.android-touch-home .android-catalog > .android-scroll > .android-library-empty.android-body-text {
+.android-touch-home .android-catalog .android-scroll > .android-library-empty > .android-body-text,
+.android-touch-home .android-catalog .android-scroll > .android-library-empty.android-body-text {
     color: var(--library-note);
 }
 
-.android-touch-home .android-catalog > .android-scroll > .android-library-empty > svg {
+.android-touch-home .android-catalog .android-scroll > .android-library-empty > svg {
     color: var(--library-mark);
     opacity: 1;
     stroke-width: 1.5;
@@ -500,8 +532,9 @@
     background: var(--library-mark);
 }
 
-/* 平板横屏分屏详情页与左栏曲库保持同一暖纸表面、发丝左边界与反白实心主按钮。 */
+/* 平板横屏分屏详情页与左栏曲库保持同一暖纸表面、发丝左边界、窄容器 gutter 与反白实心主按钮。 */
 .android-touch-home .android-detail.is-split {
+    --android-gutter: 20px;
     background: var(--library-page);
     border-left: 1px solid var(--android-rule);
     box-shadow: -10px 0 32px rgb(0 0 0 / 22%);
@@ -509,6 +542,11 @@
 
 .android-touch-home.is-daylight .android-detail.is-split {
     box-shadow: -10px 0 32px rgb(42 35 27 / 10%);
+}
+
+.android-touch-home .android-detail.is-split .android-detail-header {
+    padding-block: 8px;
+    box-shadow: inset 0 -1px var(--android-rule);
 }
 
 .android-touch-home .android-detail .android-chrome-button.is-primary {
