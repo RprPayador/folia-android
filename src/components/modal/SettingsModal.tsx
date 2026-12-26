@@ -6,9 +6,10 @@ import { getCacheUsageByCategory, clearCacheByCategory } from '../../services/db
 import { forgetSettledDrumHits } from '../../services/analysis/drumHits';
 import { clearBalanceRuntime } from '../../services/volumeBalance/balanceRecords';
 import { DualTheme, StageStatus, StageSource, Theme, ThemeMode, type NowPlayingConnectionStatus, type ReplayGainMode } from '../../types';
-import { getNavidromeConfig, saveNavidromeConfig, clearNavidromeConfig, hashPassword, navidromeApi, setNavidromeEnabled, getCachedNavidromeServerProfile, refreshNavidromeServerProfile, getNavidromeConfigOrigin, dismissNavidromeServerPreset } from '../../services/navidromeService';
+import { getNavidromeConfig, saveNavidromeConfig, clearNavidromeConfig, hashPassword, navidromeApi, setNavidromeEnabled, getCachedNavidromeServerProfile, refreshNavidromeServerProfile, getNavidromeConfigOrigin, dismissNavidromeServerPreset, toNavidromeErrorInfo } from '../../services/navidromeService';
 import { fetchNavidromeServerPreset, markNavidromeConfigAsPresetIfMatching, restoreNavidromeServerPreset } from '../../services/navidromeServerPreset';
-import { NavidromeConfig, NavidromeServerProfile } from '../../types/navidrome';
+import { NavidromeConfig, NavidromeErrorInfo, NavidromeServerProfile } from '../../types/navidrome';
+import { useSearchNavigationStore } from '../../stores/useSearchNavigationStore';
 import VisPlayground from '../visualizer/window/VisPlayground';
 import { useVisualizerTunings } from '../visualizer/useVisualizerTunings';
 import ThemePark from './ThemePark';
@@ -849,6 +850,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const [navidromeUsername, setNavidromeUsername] = useState('');
     const [navidromePassword, setNavidromePassword] = useState('');
     const [navidromeTestStatus, setNavidromeTestStatus] = useState<'idle' | 'testing' | 'success' | 'failed'>('idle');
+    const [navidromeTestError, setNavidromeTestError] = useState<NavidromeErrorInfo | null>(null);
     const [navidromeConfigured, setNavidromeConfigured] = useState(false);
     const [navidromeServerProfile, setNavidromeServerProfile] = useState<NavidromeServerProfile | null>(null);
     // Docker 部署预置了凭据时，手动配置可以随时切回预置。
@@ -889,10 +891,12 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     // Test Navidrome connection
     const testNavidromeConnection = async () => {
         if (!navidromeUrl || !navidromeUsername || !navidromePassword) {
+            setNavidromeTestError(null);
             setNavidromeTestStatus('failed');
             return;
         }
 
+        setNavidromeTestError(null);
         setNavidromeTestStatus('testing');
         const config: NavidromeConfig = {
             serverUrl: navidromeUrl.replace(/\/$/, ''), // Remove trailing slash
@@ -900,18 +904,21 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             passwordHash: hashPassword(navidromePassword)
         };
 
-        const success = await navidromeApi.ping(config);
-        if (success) {
+        const result = await navidromeApi.pingDetailed(config);
+        if (result.ok) {
             // 先按手动配置立刻存下，不让预置请求挡住保存；填的正好是预置的话，预置返回后再改标。
             saveNavidromeConfig(config);
+            useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
             setNavidromeConfigured(true);
             setNavidromeUsesPreset(false);
+            setNavidromeTestError(null);
             setNavidromeTestStatus('success');
             refreshServerProfile(config);
             void markNavidromeConfigAsPresetIfMatching(config).then((marked) => {
                 if (marked) setNavidromeUsesPreset(true);
             });
         } else {
+            setNavidromeTestError(toNavidromeErrorInfo(result.error, 'ping'));
             setNavidromeTestStatus('failed');
         }
     };
@@ -928,6 +935,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     // Clear Navidrome config
     const handleClearNavidrome = () => {
         clearNavidromeConfig();
+        useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
         dismissNavidromeServerPreset();
         setNavidromeUrl('');
         setNavidromeUsername('');
@@ -935,6 +943,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         setNavidromeConfigured(false);
         setNavidromeUsesPreset(false);
         setNavidromeServerProfile(null);
+        setNavidromeTestError(null);
         setNavidromeTestStatus('idle');
     };
 
@@ -948,6 +957,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             setNavidromeRestoreFailed(true);
             return;
         }
+        useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
+        setNavidromeTestError(null);
         setNavidromeUrl(config.serverUrl);
         setNavidromeUsername(config.username);
         setNavidromePassword('');
@@ -1279,6 +1290,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                     navidromePassword,
                     navidromeServerProfile,
                     navidromeTestStatus,
+                    navidromeTestError,
                     navidromeUrl,
                     navidromeUsername,
                     navidromeCanRestorePreset: navidromePresetAvailable && !navidromeUsesPreset,

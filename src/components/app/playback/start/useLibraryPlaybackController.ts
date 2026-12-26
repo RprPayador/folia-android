@@ -58,6 +58,7 @@ import { buildLocalSongLyricMatchContext, shouldRefreshLocalSongLyricsFromMetada
 import { getLocalLibraryCatalogSnapshot } from '../../../../services/localLibraryEntityRepository';
 import { setStatusMessage as setStatusMsg } from '../../../../stores/useStatusMessageStore';
 import { useLyricSettingsStore } from '../../../../stores/useLyricSettingsStore';
+import { useSearchNavigationStore } from '../../../../stores/useSearchNavigationStore';
 import { setActiveLocalLyricsSource, setAudioSrc, setCachedCoverUrl, setCurrentLineIndex, setCurrentSong, setPlayerState, setPlayQueue, startLoadingToPlay } from '../../../../stores/usePlaybackStore';
 import { askedSongKeyRef, askForSong, keepSongsOfProvidersStanding, playsDroppedSoFar, providerDropsSoFar, replaceShownSong, showSong, startPlay } from '../currentSong';
 import { loadLocalSongAudio, loadLocalSongHifiSource, loadNavidromeSongAudio } from '../source/songAudioSource';
@@ -329,6 +330,7 @@ export function useLibraryPlaybackController({
     const loadFoliaPlaylists = useCallback(() => useFoliaPlaylistsStore.getState().refresh(), []);
 
     const onRefreshLocalSongs = useCallback(async () => {
+        useSearchNavigationStore.getState().invalidateSearchCache('local');
         const [songs, catalog] = await Promise.all([
             getLocalSongs(),
             getLocalLibraryCatalogSnapshot(),
@@ -373,7 +375,7 @@ export function useLibraryPlaybackController({
         setLyrics(resolvedLyrics.lyrics);
         setActiveLocalLyricsSource(resolvedLyrics.source);
         setCurrentLineIndex(-1);
-    }, [loadFoliaPlaylists, setCurrentSong, setIsLyricsLoading, setLyrics, setPlayQueue, shouldAutoPlayRef]);
+    }, [loadFoliaPlaylists, setIsLyricsLoading, setLyrics, shouldAutoPlayRef]);
 
     const favoritePlaylist = useMemo(
         () => localPlaylists.find(playlist => playlist.isFavorite) ?? null,
@@ -469,24 +471,19 @@ export function useLibraryPlaybackController({
 
     const addPickedSongsToNavidromePlaylist = useCallback(async (playlistId: string, songs: SongResult[]) => {
         const { config, ids } = resolveNavidromeSongIds(songs);
-        // The API answers false rather than throwing; the picker reports a throw.
-        const updated = await navidromeApi.updatePlaylist(config, playlistId, {
+        await navidromeApi.updatePlaylistOrThrow(config, playlistId, {
             songIdsToAdd: ids,
         });
-        if (!updated) {
-            throw new Error('Navidrome did not update the playlist');
-        }
+        useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
         setStatusMsg({ type: 'success', text: t('status.playlistUpdated') || '' });
-    }, [setStatusMsg, t]);
+    }, [t]);
 
     const createNavidromePlaylistWithSongs = useCallback(async (name: string, songs: SongResult[]) => {
         const { config, ids } = resolveNavidromeSongIds(songs);
-        const created = await navidromeApi.createPlaylist(config, name, ids);
-        if (!created) {
-            throw new Error('Navidrome did not create the playlist');
-        }
+        await navidromeApi.createPlaylistOrThrow(config, name, ids);
+        useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
         setStatusMsg({ type: 'success', text: t('status.playlistUpdated') || '' });
-    }, [setStatusMsg, t]);
+    }, [t]);
 
     const handleLocalSongMatch = useCallback(async (localSong: LocalSong): Promise<{ updatedLocalSong: LocalSong; matchedSongResult: SongResult | null; }> => {
         let updatedLocalSong = localSong;

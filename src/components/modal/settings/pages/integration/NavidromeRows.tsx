@@ -3,6 +3,7 @@ import { RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, Reveal, Row, Status, TextField, Toggle } from '../../kit';
 import { useSettingsPage } from '../settingsPageContext';
+import { formatNavidromeErrorMessage } from '../../../../../utils/navidromeErrorText';
 import { O } from './options';
 
 // src/components/modal/settings/pages/integration/NavidromeRows.tsx
@@ -19,6 +20,7 @@ export const NavidromeRows: React.FC = () => {
         navidromePassword: password,
         navidromeServerProfile: profile,
         navidromeTestStatus: testStatus,
+        navidromeTestError: testError,
         navidromeUrl: url,
         navidromeUsername: username,
         navidromeCanRestorePreset: canRestorePreset,
@@ -66,7 +68,7 @@ export const NavidromeRows: React.FC = () => {
                 <Row
                     sub
                     label={testStatus === 'failed'
-                        ? <Status tone="error">{t('navidrome.connectionFailed')}</Status>
+                        ? <Status tone="error">{testError ? formatNavidromeErrorMessage(testError, t) : t('navidrome.connectionFailed')}</Status>
                         : configured
                             ? <Status tone="ok">{t('navidrome.connectionSuccess')}</Status>
                             : <Status>{t('navidrome.notConfigured')}</Status>}

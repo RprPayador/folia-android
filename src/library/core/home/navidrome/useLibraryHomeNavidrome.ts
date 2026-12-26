@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { NavidromeConfig } from '../../../../types/navidrome';
+import type { NavidromeConfig, NavidromeErrorInfo } from '../../../../types/navidrome';
 import type { LibraryHomeCard, LibraryHomeListAction, LibraryNavidromeHomeResource } from '../homeModel.contract';
 import {
     buildNavidromeSectionCards,
@@ -12,6 +12,7 @@ import {
 } from './navidromeHomeModel';
 import { useNavidromeHomeSectionStore } from './useNavidromeHomeSectionStore';
 import { navidromeApi } from '../../../../services/navidromeService';
+import { formatNavidromeErrorMessage } from '../../../../utils/navidromeErrorText';
 
 // src/library/core/home/navidrome/useLibraryHomeNavidrome.ts
 // Navidrome 页签的模型：概览资源（首页宿主持有的 core/home/navidrome/navidromeHomeLibrary.service，进页签时 ensure——离开页签
@@ -29,6 +30,9 @@ export type LibraryHomeNavidrome = {
     /** 五个 section 各自的卡片（与 items 同一份；首页的直达入口要看当前 section 之外的卡片，例如歌单里的随机 / 收藏）。 */
     cardsBySection: Readonly<Record<NavidromeHomeSection, LibraryHomeCard[]>>;
     isLoading: boolean;
+    error: NavidromeErrorInfo | null;
+    errorMessage: string | null;
+    isAuthError: boolean;
     emptyMessage: string;
     actions: LibraryHomeListAction[];
     refresh: () => Promise<void>;
@@ -41,7 +45,9 @@ export const useLibraryHomeNavidrome = (resource: LibraryNavidromeHomeResource):
     useEffect(() => {
         void resource.ensure();
     }, [resource]);
-    const { config, isLoading, data } = useSyncExternalStore(resource.subscribe, resource.getSnapshot);
+    const { config, isLoading, data, error = null } = useSyncExternalStore(resource.subscribe, resource.getSnapshot);
+    const errorMessage = useMemo(() => (error ? formatNavidromeErrorMessage(error, t) : null), [error, t]);
+    const isAuthError = error?.kind === 'auth';
     const section = useNavidromeHomeSectionStore(state => state.section);
     const setSection = useNavidromeHomeSectionStore(state => state.setSection);
 
@@ -74,7 +80,10 @@ export const useLibraryHomeNavidrome = (resource: LibraryNavidromeHomeResource):
         items,
         cardsBySection,
         isLoading,
-        emptyMessage: t(navidromeSectionEmptyKey(section)),
+        error,
+        errorMessage,
+        isAuthError,
+        emptyMessage: errorMessage ?? t(navidromeSectionEmptyKey(section)),
         actions: resolveNavidromeHomeActions(isLoading),
         refresh,
     };

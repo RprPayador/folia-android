@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearStableUrlSaltCache, navidromeApi, saveNavidromeConfig } from '@/services/navidromeService';
+import {
+    clearStableUrlSaltCache,
+    isNavidromeSubsonicError,
+    navidromeApi,
+    saveNavidromeConfig,
+    type NavidromeSubsonicError,
+} from '@/services/navidromeService';
 import type { NavidromeConfig } from '@/types/navidrome';
 
 // test/unit/navidrome/navidromeService.test.ts
@@ -220,5 +226,121 @@ describe('navidromeService P0 endpoints', () => {
         expect(profile.license?.valid).toBe(true);
         expect(profile.openSubsonicExtensions).toEqual([]);
         expect(profile.capabilities.supportsFormPost).toBe(false);
+    });
+});
+
+describe('navidromeService structured error handling', () => {
+    beforeEach(() => {
+        vi.stubGlobal('crypto', {
+            getRandomValues: (array: Uint8Array) => {
+                array.fill(1);
+                return array;
+            },
+        });
+    });
+
+    afterEach(() => {
+        clearStableUrlSaltCache();
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    it('pingDetailed distinguishes ok, auth codes (40/41/50), HTTP errors, network errors, and protocol errors', async () => {
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(okResponse(subsonicOk()))
+            .mockResolvedValueOnce(okResponse({ 'subsonic-response': { status: 'failed', error: { code: 40, message: 'Wrong username or password' } } }))
+            .mockResolvedValueOnce(okResponse({ 'subsonic-response': { status: 'failed', error: { code: 41, message: 'Token auth not supported' } } }))
+            .mockResolvedValueOnce(okResponse({ 'subsonic-response': { status: 'failed', error: { code: 50, message: 'User is not authorized' } } }))
+            .mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({}) })
+            .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+            .mockResolvedValueOnce(okResponse({ 'subsonic-response': { status: 'failed', error: { code: 70, message: 'Requested data not found' } } }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(navidromeApi.pingDetailed(config)).resolves.toEqual({ ok: true });
+        await expect(navidromeApi.pingDetailed(config)).resolves.toMatchObject({
+            ok: false,
+            error: { kind: 'auth', subsonicCode: 40 },
+        });
+        await expect(navidromeApi.pingDetailed(config)).resolves.toMatchObject({
+            ok: false,
+            error: { kind: 'auth', subsonicCode: 41 },
+        });
+        await expect(navidromeApi.pingDetailed(config)).resolves.toMatchObject({
+            ok: false,
+            error: { kind: 'auth', subsonicCode: 50 },
+        });
+        await expect(navidromeApi.pingDetailed(config)).resolves.toMatchObject({
+            ok: false,
+            error: { kind: 'http', httpStatus: 502 },
+        });
+        await expect(navidromeApi.pingDetailed(config)).resolves.toMatchObject({
+            ok: false,
+            error: { kind: 'network' },
+        });
+        await expect(navidromeApi.pingDetailed(config)).resolves.toMatchObject({
+            ok: false,
+            error: { kind: 'protocol', subsonicCode: 70, message: 'Requested data not found' },
+        });
+    });
+
+    it('propagates NavidromeSubsonicError from core read APIs while returning empty results on status=ok', async () => {
+        const authFailure = okResponse({
+            'subsonic-response': { status: 'failed', error: { code: 40, message: 'Bad credentials' } },
+        });
+        vi.stubGlobal('fetch', vi.fn(async () => authFailure));
+
+        for (const call of [
+            () => navidromeApi.getAlbumList2(config),
+            () => navidromeApi.getPlaylists(config),
+            () => navidromeApi.getArtists(config),
+            () => navidromeApi.getRandomSongs(config),
+            () => navidromeApi.getStarred2(config),
+            () => navidromeApi.search(config, 'test'),
+        ]) {
+            let caught: unknown;
+            try {
+                await call();
+            } catch (error) {
+                caught = error;
+            }
+            expect(isNavidromeSubsonicError(caught)).toBe(true);
+            expect((caught as NavidromeSubsonicError).kind).toBe('auth');
+            expect((caught as NavidromeSubsonicError).subsonicCode).toBe(40);
+        }
+
+        vi.stubGlobal('fetch', vi.fn(async () => okResponse(subsonicOk())));
+        await expect(navidromeApi.getAlbumList2(config)).resolves.toEqual([]);
+        await expect(navidromeApi.getPlaylists(config)).resolves.toEqual([]);
+        await expect(navidromeApi.getArtists(config)).resolves.toEqual([]);
+        await expect(navidromeApi.getRandomSongs(config)).resolves.toEqual([]);
+        await expect(navidromeApi.getStarred2(config)).resolves.toEqual([]);
+        await expect(navidromeApi.search(config, 'test')).resolves.toEqual({});
+    });
+
+    it('throws structured errors from strict playlist write APIs and rejects missing playlist payload', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })));
+        await expect(navidromeApi.createPlaylistOrThrow(config, 'My List', ['s1'])).rejects.toMatchObject({
+            kind: 'http',
+            httpStatus: 500,
+        });
+        await expect(navidromeApi.updatePlaylistOrThrow(config, 'pl-1', { name: 'Renamed' })).rejects.toMatchObject({
+            kind: 'http',
+            httpStatus: 500,
+        });
+        await expect(navidromeApi.deletePlaylistOrThrow(config, 'pl-1')).rejects.toMatchObject({
+            kind: 'http',
+            httpStatus: 500,
+        });
+
+        // Legacy wrappers still tolerate failure as null/false
+        await expect(navidromeApi.createPlaylist(config, 'My List')).resolves.toBeNull();
+        await expect(navidromeApi.updatePlaylist(config, 'pl-1', { name: 'Renamed' })).resolves.toBe(false);
+        await expect(navidromeApi.deletePlaylist(config, 'pl-1')).resolves.toBe(false);
+
+        // createPlaylistOrThrow rejects when status=ok omits the playlist object
+        vi.stubGlobal('fetch', vi.fn(async () => okResponse(subsonicOk({}))));
+        await expect(navidromeApi.createPlaylistOrThrow(config, 'Missing')).rejects.toMatchObject({
+            kind: 'protocol',
+        });
     });
 });

@@ -5763,6 +5763,14 @@ export default {
     "usingServerPreset": "Dùng tài khoản đặt sẵn của máy chủ",
     "restoreServerPreset": "Dùng đặt sẵn của máy chủ",
     "restoreServerPresetFailed": "Không thể kết nối cấu hình máy chủ sẵn có. Thử lại sau.",
+    "errorAuthInvalidCredentials": "Tên người dùng hoặc mật khẩu không đúng",
+    "errorAuthTokenUnsupported": "Máy chủ không hỗ trợ xác thực bằng token",
+    "errorAuthForbidden": "Tài khoản Navidrome này không có quyền truy cập",
+    "errorAuthFailed": "Xác thực Navidrome thất bại. Vui lòng đăng nhập lại trong Cài đặt.",
+    "errorHttpStatus": "Máy chủ trả về mã lỗi HTTP {{status}}",
+    "errorNetwork": "Không thể kết nối tới máy chủ Navidrome (lỗi mạng hoặc quá thời gian)",
+    "errorProtocol": "Lỗi máy chủ Navidrome: {{detail}}",
+    "loadFailed": "Không thể tải thư viện Navidrome",
   },
   "hifi": {
     "settings": {
