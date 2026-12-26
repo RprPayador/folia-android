@@ -7920,7 +7920,11 @@ export default {
       "nativeOnlyHint": "该操作需要在 Android 真机 APK 中调起系统页面。",
       "webPreviewFoot": "网页预览环境下无法直接唤起 Android 系统设置页；分享按钮会自动回退为浏览器分享或剪贴板复制。",
       "shareCopiedFallback": "已复制到剪贴板",
-      "shareFailed": "分享或复制失败，请稍后重试"
+      "shareFailed": "分享或复制失败，请稍后重试",
+      "externalBrowserUnavailableCopied": "无法打开外部浏览器，已复制链接到剪贴板",
+      "externalBrowserUnavailable": "无法打开外部浏览器，请检查是否已安装可用浏览器",
+      "sharedLinkReceived": "已接收分享链接，已填入搜索框",
+      "sharedTextReceived": "已接收分享内容，已填入搜索框"
     },
     "playback": {
       "keepScreenOnDesc": "播放期间保持屏幕常亮（与播放页「歌词常亮」共用 Android 窗口常亮能力）。"

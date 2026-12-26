@@ -7922,7 +7922,11 @@ export default {
       "nativeOnlyHint": "Thao tác này mở trang cài đặt hệ thống Android khi chạy trên APK đã cài đặt.",
       "webPreviewFoot": "Các trang cài đặt hệ thống Android cần APK đã cài đặt; nút Chia sẻ sẽ dùng Web Share hoặc sao chép vào bộ nhớ tạm.",
       "shareCopiedFallback": "Đã sao chép vào bộ nhớ tạm",
-      "shareFailed": "Không thể chia sẻ hoặc sao chép lúc này"
+      "shareFailed": "Không thể chia sẻ hoặc sao chép lúc này",
+      "externalBrowserUnavailableCopied": "Không thể mở trình duyệt ngoài; đã sao chép liên kết vào bộ nhớ tạm",
+      "externalBrowserUnavailable": "Không thể mở trình duyệt ngoài; vui lòng kiểm tra xem đã cài trình duyệt hay chưa",
+      "sharedLinkReceived": "Đã nhận liên kết được chia sẻ và điền vào ô tìm kiếm",
+      "sharedTextReceived": "Đã nhận nội dung được chia sẻ và điền vào ô tìm kiếm"
     },
     "playback": {
       "keepScreenOnDesc": "Giữ màn hình Android luôn sáng khi đang phát nhạc (đồng bộ với nút Giữ màn hình sáng ở trình phát)."
