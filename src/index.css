@@ -102,10 +102,20 @@ body:lang(vi) {
   }
 }
 
-.focus-ring-within:focus-within {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-halo);
+@supports selector(:has(*)) {
+  .focus-ring-within:has(:focus-visible) {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+    box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-halo);
+  }
+}
+
+@supports not selector(:has(*)) {
+  .focus-ring-within:focus-within {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+    box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-halo);
+  }
 }
 
 .focus-ring-within :is(input, textarea, select):focus-visible {

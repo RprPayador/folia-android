@@ -8,13 +8,13 @@ import RadioSpectrum from './RadioSpectrum';
 import { RADIO_WAVE_TURN_DEG, radioCardRect, radioStationRadius, radioUpperRings, radioWaveCenter, type RadioMetrics } from './radioWallModel';
 
 // src/components/app/lattice/radio/RadioBackdrop.tsx
-// 电台墙底下的几何构图（只是装饰，屏幕阅读器跳过）。手法同搜索页的至上主义构图（search.css）：墨条、斜线小方块、
+// 电台墙底下的几何构图（只是装饰，屏幕阅读器跳过）。手法同搜索页的至上主义构图（search.css）：斜线小方块、
 // 淡字；主题换成电波：几道大同心圆和卡牌那一圈弧同心（卡就排在其中一道电波上），左上角一个发射点，外面一圈圆形频谱
 // （RadioSpectrum）跟着正在播放的音乐动，暂停时缩回去。正在播放那张卡上方一段调频刻度（两端渐隐），一根强调色的
 // 指针指着正在播放的那张：左右浏览时卡沿弧走开，指针跟着它沿刻度滑过去，滑出刻度窗就淡掉。
 // 上半屏另有几道淡一些的轨道，信号包沿着它们滑，发射点一圈圈往外发电波、外面有卫星绕行（RadioOrbits 的 canvas）。
 // 同心圆和刻度跟着卡牌的轨道同向轻转（卡往左走一格就逆时针转 RADIO_WAVE_TURN_DEG）。以黑白（墨色）为主，主题色
-// 只用在发射点、指针、一颗轨道点和一小段短条上，不铺大面积的色块。挂上时依次浮入；降低动态效果时没有动画。
+// 只用在发射点、指针和一颗轨道点上，不铺大面积的色块。挂上时依次浮入；降低动态效果时没有动画。
 // 转动、指针都由轨道（MotionValue）直接驱动，转的是常驻合成层的外层，不经过 React、也不重画 SVG。
 
 /** 和卡牌那一圈同心的几道电波：半径相对卡牌弧的半径。 */
@@ -175,8 +175,6 @@ function RadioBackdrop({ metrics, rail, anchor, word, entering }: RadioBackdropP
                     }}
                 />
             )}
-            <div className="lattice-radio-figure is-bar"><i /></div>
-            <div className="lattice-radio-figure is-tick"><i /></div>
             <div className="lattice-radio-figure is-hatch"><i /></div>
             <div ref={transmitterRef} className="lattice-radio-figure is-transmitter">
                 <i className="is-ring" />

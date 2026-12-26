@@ -1,5 +1,5 @@
 /* src/components/app/search/search.css
-   搜索页的至上主义平面构图：几何形（斜切色块、圆、粗横条、贯穿细线、斜线小方块、「· · ·」、竖排的碎字）压在列表底下，
+   搜索页的至上主义平面构图：几何形（斜切色块、圆、贯穿细线、斜线小方块、「· · ·」、竖排的碎字）压在列表底下，
    按搜的种类（单曲 / 专辑 / 歌单）各有一套站位，换种类时移过去；页面打开时依次飞入；换来源时整幅转到那个来源的站位，
    一道淡墨宽带和一条强调色细线扫过一次。列表本身是平的：方角、发丝分隔线，
    悬停时左边长出一道主题色竖条。颜色只有三种：墨色（--search-ink，主题主色）、主题强调色（--search-accent）和纸色
@@ -100,23 +100,7 @@
     opacity: 0.85;
 }
 
-/* 一道粗的墨色横条，斜着压过色块的下缘。 */
-.search-figure.is-bar {
-    top: 34vh;
-    right: 6vw;
-    width: min(46vw, 640px);
-    height: 14px;
-    transform-origin: 100% 50%;
-    --search-figure-delay: 260ms;
-}
-
-.search-figure.is-bar > i {
-    background: var(--search-ink);
-    transform-origin: 100% 50%;
-    animation-name: search-bar-in;
-}
-
-@keyframes search-bar-in { from { transform: scaleX(0); } }
+@keyframes search-line-in { from { transform: scaleX(0); } }
 
 /* 两条贯穿全页的发丝线。 */
 .search-figure.is-line {
@@ -129,7 +113,7 @@
 .search-figure.is-line > i {
     background: color-mix(in srgb, var(--search-ink) 14%, transparent);
     transform-origin: 0 50%;
-    animation-name: search-bar-in;
+    animation-name: search-line-in;
     animation-duration: 1400ms;
 }
 
@@ -184,19 +168,17 @@
 
 .search-figure.is-word > i { width: auto; height: auto; font-style: normal; }
 
-/* 专辑：色块挪到左下，圆滚到右上像一张唱片，横条竖起来。 */
+/* 专辑：色块挪到左下，圆滚到右上像一张唱片。 */
 .search-composition[data-search-kind='album'] .search-figure.is-slab { transform: translate(-58vw, 62vh) rotate(180deg) scale(0.8); }
 .search-composition[data-search-kind='album'] .search-figure.is-disc { transform: translate(calc(100vw - 30vh), -64vh) scale(1.15); }
 .search-composition[data-search-kind='album'] .search-figure.is-dot { transform: translate(calc(100vw - 26vh), -54vh) scale(1.5); }
-.search-composition[data-search-kind='album'] .search-figure.is-bar { transform: translate(-2vw, -10vh) rotate(-90deg) scaleX(0.6); }
 .search-composition[data-search-kind='album'] .search-figure.is-hatch { transform: translate(0, 26vh); }
 .search-composition[data-search-kind='album'] .search-figure.is-dots { transform: translate(0, 26vh); }
 
-/* 歌单：色块变成右边一根竖条，圆缩小，横条沉到下面，像一列条目。 */
+/* 歌单：色块变成右边一根竖条，圆缩小，细线拉平像一列条目。 */
 .search-composition[data-search-kind='playlist'] .search-figure.is-slab { transform: translate(6vw, 12vh) scale(0.5, 1.5); }
 .search-composition[data-search-kind='playlist'] .search-figure.is-disc { transform: translate(4vh, -4vh) scale(0.55); }
 .search-composition[data-search-kind='playlist'] .search-figure.is-dot { transform: translate(calc(100vw - 52vh), -60vh) scale(0.7); }
-.search-composition[data-search-kind='playlist'] .search-figure.is-bar { transform: translate(-4vw, 46vh) rotate(6deg); }
 .search-composition[data-search-kind='playlist'] .search-figure.is-line.is-first { transform: rotate(0deg); }
 .search-composition[data-search-kind='playlist'] .search-figure.is-line.is-second { transform: rotate(0deg) translateY(-6vh); }
 
@@ -249,7 +231,6 @@
 /* 手机上只留色块、大圆、细线和碎字：小形状没有页边可放，只会压在页签上。 */
 @media (max-width: 640px) {
     .search-figure.is-dot,
-    .search-figure.is-bar,
     .search-figure.is-hatch,
     .search-figure.is-dots { display: none; }
 }
@@ -262,11 +243,27 @@
     align-items: center;
     gap: 14px;
     border-bottom: 2px solid var(--search-ink);
-    transition: border-color 200ms ease;
+    transition: border-color 200ms ease, box-shadow 200ms ease;
 }
 
 .search-field:focus-within {
     border-bottom-color: var(--search-accent);
+}
+
+.search-field:has(input:focus-visible) {
+    box-shadow: 0 1px 0 0 var(--search-accent);
+}
+
+.search-submit-btn {
+    border: 1px solid color-mix(in srgb, var(--search-ink) 18%, transparent);
+    color: var(--search-ink);
+    background: color-mix(in srgb, var(--search-ink) 6%, var(--search-paper));
+    transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease;
+}
+
+.search-submit-btn:hover {
+    border-color: color-mix(in srgb, var(--search-ink) 34%, transparent);
+    background: color-mix(in srgb, var(--search-ink) 12%, var(--search-paper));
 }
 
 .search-field input {
@@ -478,6 +475,15 @@
         height: 8px;
         margin-top: -4px;
     }
+
+    .search-list-scroll {
+        padding-bottom: 16px;
+        scroll-padding-bottom: 16px;
+    }
+
+    .search-results-footer {
+        padding: 8px 0;
+    }
 }
 
 /* 状态行：数量 + 一道延伸到右边的细线。 */
@@ -500,10 +506,22 @@
 
 /* ---------- 列表 ---------- */
 
-/* 结果区本身也是构图里的一块：一张纸色的平面，几何形从它四周露出来，不压在文字底下。 */
+/* 结果区本身也是构图里的一块：一张实色纸面，几何形从它四周露出来，不透穿文字底下。 */
 .search-plane {
     margin-top: var(--search-plane-gap);
-    background: color-mix(in srgb, var(--search-paper) 88%, transparent);
+    background: var(--search-paper);
+}
+
+/* 虚拟列表底部安全留白：滚到末行时完整露出，不被底栏边缘半截裁切。 */
+.search-list-scroll {
+    padding-bottom: 24px;
+    scroll-padding-bottom: 24px;
+}
+
+.search-results-footer {
+    padding: 12px 0;
+    border-top: 1px solid var(--search-hairline);
+    background: var(--search-paper);
 }
 
 .search-row {
@@ -717,7 +735,7 @@
     margin-top: -3px;
     background: var(--search-accent);
     transform: rotate(-32deg);
-    animation: search-bar-in 700ms var(--search-ease) 120ms backwards;
+    animation: search-line-in 700ms var(--search-ease) 120ms backwards;
 }
 
 .search-flat-button {
@@ -748,6 +766,7 @@
 :root[data-reduce-motion~='uiMicroMotion'] .search-figure,
 :root[data-reduce-motion~='uiMicroMotion'] .search-composition-stage,
 :root[data-reduce-motion~='uiMicroMotion'] .search-field,
+:root[data-reduce-motion~='uiMicroMotion'] .search-submit-btn,
 :root[data-reduce-motion~='uiMicroMotion'] .search-row,
 :root[data-reduce-motion~='uiMicroMotion'] .search-row::before,
 :root[data-reduce-motion~='uiMicroMotion'] .search-collection-disc,

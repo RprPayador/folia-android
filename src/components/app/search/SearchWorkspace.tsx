@@ -196,7 +196,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                         <div className="flex items-center gap-4">
                             <form
                                 action="#"
-                                className="search-field focus-ring-within flex-1"
+                                className="search-field flex-1"
                                 onSubmit={(event) => {
                                     event.preventDefault();
                                     onSubmitSearch();
@@ -224,11 +224,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                                     type="submit"
                                     data-testid="search-submit-btn"
                                     aria-label={t('home.searchButton')}
-                                    className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
-                                        isDaylight
-                                            ? 'border-black/15 bg-zinc-900/10 text-zinc-900 hover:bg-zinc-900/20'
-                                            : 'border-white/20 bg-zinc-950/85 text-white hover:bg-zinc-900'
-                                    }`}
+                                    className="search-submit-btn inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold"
                                 >
                                     <Search size={16} />
                                     <span className="hidden sm:inline">{t('home.searchButton')}</span>
@@ -352,7 +348,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                                 </div>
                                 {/* 靠右放：底部正中是播放进度条，居中会被它压住。滚到底也会自己加载下一页，按钮留作手动的那一下。 */}
                                 {searchError ? (
-                                    <div className="flex shrink-0 items-center justify-end gap-4 py-3 text-sm">
+                                    <div className="search-results-footer flex shrink-0 items-center justify-end gap-4 text-sm">
                                         <LiveStatus
                                             as="span"
                                             politeness="assertive"
@@ -371,7 +367,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                                         </button>
                                     </div>
                                 ) : hasMore && (
-                                    <div className="flex shrink-0 justify-end py-3">
+                                    <div className="search-results-footer flex shrink-0 justify-end">
                                         <button
                                             type="button"
                                             disabled={isLoadingMore}

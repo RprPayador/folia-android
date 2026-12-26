@@ -170,11 +170,18 @@ describe('Dialog & overlay accessibility (useDialogA11y)', () => {
         }));
 
         const dialog = document.querySelector<HTMLElement>('[data-testid="search-workspace"]');
+        const form = dialog?.querySelector<HTMLFormElement>('form.search-field');
         const input = document.querySelector<HTMLInputElement>('[data-testid="search-input"]');
+        const submitBtn = document.querySelector<HTMLButtonElement>('[data-testid="search-submit-btn"]');
         expect(dialog?.getAttribute('role')).toBe('dialog');
         expect(dialog?.getAttribute('aria-modal')).toBe('true');
         expect(dialog?.getAttribute('aria-label')).toBe('home.searchButton');
         expect(dialog?.getAttribute('tabindex')).toBe('-1');
+        expect(form?.classList.contains('focus-ring-within')).toBe(false);
+        expect(submitBtn?.classList.contains('search-submit-btn')).toBe(true);
+        expect(submitBtn?.className).toContain('min-h-[44px]');
+        expect(submitBtn?.className).toContain('min-w-[44px]');
+        expect(submitBtn?.className).not.toContain('outline-none');
         expect(input?.getAttribute('aria-label')).toBe('search.placeholder');
         expect(input?.hasAttribute('data-autofocus')).toBe(true);
         expect(document.activeElement).toBe(input);
