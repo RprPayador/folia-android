@@ -144,7 +144,10 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [da
     --android-glass-border: rgba(255, 255, 255, 0.14);
     --android-dock-bg: rgba(14, 16, 26, 0.32);
     --android-dock-border: rgba(255, 255, 255, 0.12);
-    --android-cover-shadow: 0 28px 60px -16px rgba(6, 8, 18, 0.68), 0 12px 24px -8px rgba(6, 8, 18, 0.42);
+    --android-player-cover-border: rgba(255, 255, 255, 0.15);
+    --android-player-cover-bg: #18181b;
+    --android-player-cover-shadow: 0 28px 60px -16px rgba(6, 8, 18, 0.68), 0 12px 24px -8px rgba(6, 8, 18, 0.42);
+    --android-cover-shadow: var(--android-player-cover-shadow);
     color: var(--android-player-ink);
 }
 
@@ -165,7 +168,58 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [da
     --android-glass-border: rgba(24, 24, 27, 0.12);
     --android-dock-bg: rgba(255, 255, 255, 0.48);
     --android-dock-border: rgba(24, 24, 27, 0.10);
-    --android-cover-shadow: 0 24px 52px -16px rgba(24, 24, 27, 0.24), 0 10px 22px -8px rgba(24, 24, 27, 0.14);
+    --android-player-cover-border: rgba(24, 24, 27, 0.12);
+    --android-player-cover-bg: #e4e4e7;
+    --android-player-cover-shadow: 0 24px 52px -16px rgba(24, 24, 27, 0.24), 0 10px 22px -8px rgba(24, 24, 27, 0.14);
+    --android-cover-shadow: var(--android-player-cover-shadow);
+}
+
+@supports (color: color-mix(in srgb, #000, #fff)) {
+    .android-player-overlay {
+        --android-player-ink: var(--text-primary, #f7f4ee);
+        --android-player-ink-soft: color-mix(in srgb, var(--text-primary, #f7f4ee) 72%, transparent);
+        --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #f7f4ee) 52%, transparent);
+        --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #f7f4ee) 92%, transparent);
+        --android-split-veil-bg: linear-gradient(
+            90deg,
+            color-mix(in srgb, var(--bg-color, #080a12) 42%, transparent) 0%,
+            color-mix(in srgb, var(--bg-color, #080a12) 26%, transparent) 56%,
+            color-mix(in srgb, var(--bg-color, #080a12) 10%, transparent) 82%,
+            transparent 100%
+        );
+        --android-glass-bg: color-mix(in srgb, var(--text-primary, #f7f4ee) 9%, transparent);
+        --android-glass-bg-active: color-mix(in srgb, var(--text-primary, #f7f4ee) 18%, transparent);
+        --android-glass-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 14%, transparent);
+        --android-dock-bg: color-mix(in srgb, var(--bg-color, #0e101a) 36%, transparent);
+        --android-dock-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 12%, transparent);
+        --android-player-cover-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 15%, transparent);
+        --android-player-cover-bg: color-mix(in srgb, var(--bg-color, #070707) 88%, var(--text-primary, #f7f4ee));
+    }
+
+    .android-player-overlay.is-daylight {
+        --android-player-ink: var(--text-primary, #1c1917);
+        --android-player-ink-soft: color-mix(in srgb, var(--text-primary, #1c1917) 72%, transparent);
+        --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #1c1917) 52%, transparent);
+        --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #1c1917) 88%, transparent);
+        --android-split-veil-bg: linear-gradient(
+            90deg,
+            color-mix(in srgb, var(--bg-color, #f8f6f2) 60%, transparent) 0%,
+            color-mix(in srgb, var(--bg-color, #f8f6f2) 40%, transparent) 56%,
+            color-mix(in srgb, var(--bg-color, #f8f6f2) 14%, transparent) 82%,
+            transparent 100%
+        );
+        --android-glass-bg: color-mix(in srgb, var(--bg-color, #ffffff) 56%, transparent);
+        --android-glass-bg-active: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
+        --android-glass-border: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
+        --android-dock-bg: color-mix(in srgb, var(--bg-color, #ffffff) 52%, transparent);
+        --android-dock-border: color-mix(in srgb, var(--text-primary, #1c1917) 10%, transparent);
+        --android-player-cover-border: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
+        --android-player-cover-bg: color-mix(in srgb, var(--bg-color, #f5f5f4) 88%, var(--text-primary, #1c1917));
+    }
+}
+
+.android-player-subtitle {
+    color: var(--android-player-ink-soft);
 }
 
 .android-split-veil {
@@ -192,7 +246,13 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [da
 }
 
 .android-cover-frame {
-    box-shadow: var(--android-cover-shadow);
+    border-color: var(--android-player-cover-border);
+    background-color: var(--android-player-cover-bg);
+    box-shadow: var(--android-player-cover-shadow, var(--android-cover-shadow));
+}
+
+.android-split-panel .android-cover-frame {
+    box-shadow: var(--android-player-cover-shadow);
 }
 
 .android-player-overlay button:focus-visible {
@@ -259,6 +319,7 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [da
     opacity: 0;
     transform: translate(50%, 4px) scale(0.92);
     transition: opacity 140ms ease, transform 140ms ease;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 35%);
 }
 
 .android-scrubber[data-scrubbing='true'] .android-scrubber-bubble {
@@ -2845,7 +2906,7 @@ html[data-reduce-motion~='uiMicroMotion'] :is(.android-scrubber-track, .android-
 
 /* 竖屏 / 非分屏全屏播放器 HUD 与进度条语义样式（暗色默认，日光下切换高对比度暖纸/深墨色）。 */
 .android-fullscreen-hud {
-    color: #ffffff;
+    color: var(--android-ink, #ffffff);
 }
 
 .android-fullscreen-hud.is-daylight {
@@ -2868,35 +2929,17 @@ html[data-reduce-motion~='uiMicroMotion'] :is(.android-scrubber-track, .android-
     background: linear-gradient(0deg, rgb(245 245 244 / 94%) 0%, rgb(245 245 244 / 74%) 62%, transparent 100%);
 }
 
-@supports (color: color-mix(in srgb, #000, #fff)) {
-    .android-fullscreen-hud.is-daylight .android-hud-scrim-top {
-        background: linear-gradient(
-            180deg,
-            color-mix(in srgb, var(--bg-color, #f5f5f4) 88%, transparent) 0%,
-            color-mix(in srgb, var(--bg-color, #f5f5f4) 45%, transparent) 60%,
-            transparent 100%
-        );
-    }
-
-    .android-fullscreen-hud.is-daylight .android-hud-scrim-bottom {
-        background: linear-gradient(
-            0deg,
-            color-mix(in srgb, var(--bg-color, #f5f5f4) 94%, transparent) 0%,
-            color-mix(in srgb, var(--bg-color, #f5f5f4) 74%, transparent) 62%,
-            transparent 100%
-        );
-    }
-}
-
 .android-hud-pill-btn {
     background: rgb(0 0 0 / 45%);
     color: #ffffff;
 }
 
-.android-fullscreen-hud.is-daylight .android-hud-pill-btn {
-    background: var(--android-paper);
-    color: var(--android-ink);
-    border: 1px solid var(--android-rule);
+.android-fullscreen-hud.is-daylight .android-hud-pill-btn,
+.android-split-panel.is-daylight .android-hud-pill-btn,
+.android-scrubber-root.is-daylight .android-scrubber-bubble {
+    background: var(--android-paper, #eeece8);
+    color: var(--android-ink, #1c1917);
+    border: 1px solid var(--android-rule, rgb(28 25 23 / 14%));
     box-shadow: 0 4px 16px rgb(42 35 27 / 10%);
 }
 
@@ -2950,22 +2993,26 @@ html[data-reduce-motion~='uiMicroMotion'] :is(.android-scrubber-track, .android-
 }
 
 .android-scrubber-root.is-daylight .android-scrubber-time,
-.android-fullscreen-hud.is-daylight .android-scrubber-time {
+.android-fullscreen-hud.is-daylight .android-scrubber-time,
+.android-split-panel.is-daylight .android-scrubber-time {
     color: var(--android-ink-soft, #44403c);
 }
 
 .android-scrubber-root.is-daylight .android-scrubber-track,
-.android-fullscreen-hud.is-daylight .android-scrubber-track {
+.android-fullscreen-hud.is-daylight .android-scrubber-track,
+.android-split-panel.is-daylight .android-scrubber-track {
     background: var(--android-rule, rgb(28 25 23 / 18%));
 }
 
 .android-scrubber-root.is-daylight .android-scrubber-fill,
-.android-fullscreen-hud.is-daylight .android-scrubber-fill {
+.android-fullscreen-hud.is-daylight .android-scrubber-fill,
+.android-split-panel.is-daylight .android-scrubber-fill {
     background: var(--android-ink, #1c1917);
 }
 
 .android-scrubber-root.is-daylight .android-scrubber-thumb,
-.android-fullscreen-hud.is-daylight .android-scrubber-thumb {
+.android-fullscreen-hud.is-daylight .android-scrubber-thumb,
+.android-split-panel.is-daylight .android-scrubber-thumb {
     background: var(--android-ink, #1c1917);
     box-shadow: 0 1px 6px rgb(42 35 27 / 30%);
 }
@@ -2974,14 +3021,23 @@ html[data-reduce-motion~='uiMicroMotion'] :is(.android-scrubber-track, .android-
     color: rgb(255 255 255 / 90%);
 }
 
+.android-hud-transport-btn.is-subtle {
+    color: rgb(255 255 255 / 75%);
+}
+
 .android-hud-transport-btn.is-muted {
-    color: rgb(255 255 255 / 55%);
+    color: rgb(255 255 255 / 50%);
 }
 
 .android-hud-play-btn {
     background: #ffffff;
     color: #09090b;
     box-shadow: 0 10px 28px rgb(0 0 0 / 35%);
+}
+
+.android-hud-play-btn.is-tablet {
+    background: rgb(255 255 255 / 92%);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 24%), 0 0 0 1px rgb(255 255 255 / 25%);
 }
 
 .android-hud-tile {
@@ -3013,45 +3069,343 @@ html[data-reduce-motion~='uiMicroMotion'] :is(.android-scrubber-track, .android-
     color: #fef3c7;
 }
 
-.android-fullscreen-hud.is-daylight .android-hud-transport-btn {
-    color: var(--android-ink);
+.android-dock-item {
+    color: rgb(255 255 255 / 80%);
 }
 
-.android-fullscreen-hud.is-daylight .android-hud-transport-btn.is-muted {
-    color: var(--android-ink-soft);
+.android-dock-item:hover {
+    background: rgb(255 255 255 / 8%);
 }
 
-.android-fullscreen-hud.is-daylight .android-hud-play-btn {
-    background: var(--android-ink);
-    color: var(--android-paper);
-    box-shadow: 0 10px 28px rgb(42 35 27 / 22%);
+.android-dock-item:active {
+    background: rgb(255 255 255 / 15%);
 }
 
-.android-fullscreen-hud.is-daylight .android-hud-tile {
-    border-color: var(--android-rule);
-    background: var(--android-fill-soft);
-    color: var(--android-ink);
+.android-dock-item.is-active {
+    background: rgb(251 191 36 / 18%);
+    color: #fde68a;
 }
 
-.android-fullscreen-hud.is-daylight .android-hud-tile:active:not(:disabled) {
-    background: var(--android-fill-active);
+.android-fullscreen-hud.is-daylight .android-hud-transport-btn,
+.android-split-panel.is-daylight .android-hud-transport-btn {
+    color: var(--android-ink, #1c1917);
 }
 
-.android-fullscreen-hud.is-daylight .android-hud-tile.is-disabled {
-    border-color: var(--android-hairline);
-    background: var(--android-fill-cover);
-    color: var(--android-ink-faint);
+.android-fullscreen-hud.is-daylight .android-hud-transport-btn.is-subtle,
+.android-split-panel.is-daylight .android-hud-transport-btn.is-subtle {
+    color: var(--android-ink-soft, #44403c);
 }
 
-.android-fullscreen-hud.is-daylight .android-hud-tile.is-liked-cloud {
+.android-fullscreen-hud.is-daylight .android-hud-transport-btn.is-muted,
+.android-split-panel.is-daylight .android-hud-transport-btn.is-muted {
+    color: var(--android-ink-faint, #78716c);
+}
+
+.android-fullscreen-hud.is-daylight .android-hud-play-btn,
+.android-split-panel.is-daylight .android-hud-play-btn,
+.android-fullscreen-hud.is-daylight .android-hud-play-btn.is-tablet,
+.android-split-panel.is-daylight .android-hud-play-btn.is-tablet {
+    background: var(--android-ink, #1c1917);
+    color: var(--android-paper, #eeece8);
+    box-shadow: 0 8px 22px rgb(42 35 27 / 22%);
+}
+
+.android-fullscreen-hud.is-daylight .android-hud-tile,
+.android-split-panel.is-daylight .android-hud-tile {
+    border-color: var(--android-rule, rgb(28 25 23 / 14%));
+    background: var(--android-fill-soft, rgb(28 25 23 / 8%));
+    color: var(--android-ink, #1c1917);
+}
+
+.android-fullscreen-hud.is-daylight .android-hud-tile:active:not(:disabled),
+.android-split-panel.is-daylight .android-hud-tile:active:not(:disabled) {
+    background: var(--android-fill-active, rgb(28 25 23 / 14%));
+}
+
+.android-fullscreen-hud.is-daylight .android-hud-tile.is-disabled,
+.android-split-panel.is-daylight .android-hud-tile.is-disabled {
+    border-color: var(--android-hairline, rgb(28 25 23 / 8%));
+    background: var(--android-fill-cover, rgb(28 25 23 / 4%));
+    color: var(--android-ink-faint, rgb(28 25 23 / 35%));
+}
+
+.android-fullscreen-hud.is-daylight .android-hud-tile.is-liked-cloud,
+.android-split-panel.is-daylight .android-hud-tile.is-liked-cloud {
     border-color: rgb(190 18 60 / 32%);
     background: rgb(190 18 60 / 10%);
     color: #9f1239;
 }
 
 .android-fullscreen-hud.is-daylight .android-hud-tile.is-liked-local,
-.android-fullscreen-hud.is-daylight .android-hud-tile.is-warning-active {
-    border-color: var(--android-warning-border);
-    background: var(--android-warning-bg);
-    color: var(--android-warning-ink);
+.android-fullscreen-hud.is-daylight .android-hud-tile.is-warning-active,
+.android-split-panel.is-daylight .android-hud-tile.is-liked-local,
+.android-split-panel.is-daylight .android-hud-tile.is-warning-active {
+    border-color: var(--android-warning-border, rgb(180 83 9 / 38%));
+    background: var(--android-warning-bg, rgb(180 83 9 / 10%));
+    color: var(--android-warning-ink, #92400e);
+}
+
+.android-fullscreen-hud.is-daylight .android-dock-item,
+.android-split-panel.is-daylight .android-dock-item {
+    color: var(--android-ink, #1c1917);
+}
+
+.android-fullscreen-hud.is-daylight .android-dock-item:hover,
+.android-split-panel.is-daylight .android-dock-item:hover {
+    background: var(--android-fill-cover, rgb(28 25 23 / 6%));
+}
+
+.android-fullscreen-hud.is-daylight .android-dock-item:active,
+.android-split-panel.is-daylight .android-dock-item:active {
+    background: var(--android-fill-active, rgb(28 25 23 / 12%));
+}
+
+.android-fullscreen-hud.is-daylight .android-dock-item.is-active,
+.android-split-panel.is-daylight .android-dock-item.is-active {
+    background: var(--android-warning-bg, rgb(180 83 9 / 14%));
+    color: var(--android-warning-ink, #92400e);
+}
+
+@supports (color: color-mix(in srgb, #000, #fff)) {
+    .android-fullscreen-hud {
+        color: var(--android-ink, var(--text-primary, #f7f4ee));
+    }
+
+    .android-hud-scrim-top {
+        background: linear-gradient(
+            180deg,
+            color-mix(in srgb, var(--bg-color, #070707) 64%, transparent) 0%,
+            color-mix(in srgb, var(--bg-color, #070707) 28%, transparent) 55%,
+            transparent 100%
+        );
+    }
+
+    .android-hud-scrim-bottom {
+        background: linear-gradient(
+            0deg,
+            color-mix(in srgb, var(--bg-color, #070707) 86%, transparent) 0%,
+            color-mix(in srgb, var(--bg-color, #070707) 52%, transparent) 58%,
+            transparent 100%
+        );
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-scrim-top {
+        background: linear-gradient(
+            180deg,
+            color-mix(in srgb, var(--bg-color, #f5f5f4) 88%, transparent) 0%,
+            color-mix(in srgb, var(--bg-color, #f5f5f4) 45%, transparent) 60%,
+            transparent 100%
+        );
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-scrim-bottom {
+        background: linear-gradient(
+            0deg,
+            color-mix(in srgb, var(--bg-color, #f5f5f4) 94%, transparent) 0%,
+            color-mix(in srgb, var(--bg-color, #f5f5f4) 74%, transparent) 62%,
+            transparent 100%
+        );
+    }
+
+    .android-hud-pill-btn {
+        background: color-mix(in srgb, var(--bg-color, #070707) 52%, transparent);
+        color: var(--android-ink, var(--text-primary, #f7f4ee));
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-pill-btn,
+    .android-split-panel.is-daylight .android-hud-pill-btn,
+    .android-scrubber-root.is-daylight .android-scrubber-bubble {
+        background: var(--android-paper, color-mix(in srgb, var(--bg-color, #f5f5f4) 94%, var(--text-primary, #1c1917)));
+        color: var(--android-ink, var(--text-primary, #1c1917));
+        border: 1px solid var(--android-rule, color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent));
+    }
+
+    .android-hud-track-cover {
+        border-color: color-mix(in srgb, var(--text-primary, #f7f4ee) 15%, transparent);
+        background: color-mix(in srgb, var(--text-primary, #f7f4ee) 10%, transparent);
+    }
+
+    .android-hud-track-title {
+        color: var(--android-ink, var(--text-primary, #f7f4ee));
+        text-shadow: 0 1px 10px color-mix(in srgb, var(--bg-color, #070707) 62%, transparent);
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-track-title {
+        color: var(--android-ink, var(--text-primary, #1c1917));
+        text-shadow: 0 1px 10px color-mix(in srgb, var(--bg-color, #f5f5f4) 88%, transparent);
+    }
+
+    .android-hud-track-artist {
+        color: color-mix(in srgb, var(--text-primary, #f7f4ee) 78%, transparent);
+        text-shadow: 0 1px 8px color-mix(in srgb, var(--bg-color, #070707) 54%, transparent);
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-track-artist {
+        color: var(--android-ink-soft, color-mix(in srgb, var(--text-primary, #1c1917) 70%, transparent));
+        text-shadow: 0 1px 8px color-mix(in srgb, var(--bg-color, #f5f5f4) 82%, transparent);
+    }
+
+    .android-scrubber-time {
+        color: color-mix(in srgb, var(--text-primary, #f7f4ee) 72%, transparent);
+    }
+
+    .android-scrubber-track {
+        background: color-mix(in srgb, var(--text-primary, #f7f4ee) 25%, transparent);
+    }
+
+    .android-scrubber-fill,
+    .android-scrubber-thumb {
+        background: var(--android-ink, var(--text-primary, #f7f4ee));
+    }
+
+    .android-scrubber-root.is-daylight .android-scrubber-time,
+    .android-fullscreen-hud.is-daylight .android-scrubber-time,
+    .android-split-panel.is-daylight .android-scrubber-time {
+        color: var(--android-ink-soft, color-mix(in srgb, var(--text-primary, #1c1917) 70%, transparent));
+    }
+
+    .android-scrubber-root.is-daylight .android-scrubber-track,
+    .android-fullscreen-hud.is-daylight .android-scrubber-track,
+    .android-split-panel.is-daylight .android-scrubber-track {
+        background: var(--android-rule, color-mix(in srgb, var(--text-primary, #1c1917) 14%, transparent));
+    }
+
+    .android-scrubber-root.is-daylight .android-scrubber-fill,
+    .android-fullscreen-hud.is-daylight .android-scrubber-fill,
+    .android-split-panel.is-daylight .android-scrubber-fill,
+    .android-scrubber-root.is-daylight .android-scrubber-thumb,
+    .android-fullscreen-hud.is-daylight .android-scrubber-thumb,
+    .android-split-panel.is-daylight .android-scrubber-thumb {
+        background: var(--android-ink, var(--text-primary, #1c1917));
+    }
+
+    .android-hud-transport-btn {
+        color: color-mix(in srgb, var(--text-primary, #f7f4ee) 90%, transparent);
+    }
+
+    .android-hud-transport-btn.is-subtle {
+        color: color-mix(in srgb, var(--text-primary, #f7f4ee) 75%, transparent);
+    }
+
+    .android-hud-transport-btn.is-muted {
+        color: color-mix(in srgb, var(--text-primary, #f7f4ee) 50%, transparent);
+    }
+
+    .android-hud-play-btn {
+        background: var(--android-ink, var(--text-primary, #f7f4ee));
+        color: var(--bg-color, #09090b);
+    }
+
+    .android-hud-play-btn.is-tablet {
+        background: color-mix(in srgb, var(--text-primary, #f7f4ee) 92%, transparent);
+        color: var(--bg-color, #09090b);
+        box-shadow: 0 6px 20px rgb(0 0 0 / 24%), 0 0 0 1px color-mix(in srgb, var(--text-primary, #f7f4ee) 25%, transparent);
+    }
+
+    .android-hud-tile {
+        border-color: var(--android-rule, color-mix(in srgb, var(--text-primary, #f7f4ee) 12%, transparent));
+        background: var(--android-fill-soft, color-mix(in srgb, var(--text-primary, #f7f4ee) 9%, transparent));
+        color: color-mix(in srgb, var(--text-primary, #f7f4ee) 92%, transparent);
+    }
+
+    .android-hud-tile:active:not(:disabled) {
+        background: var(--android-fill-pressed, color-mix(in srgb, var(--text-primary, #f7f4ee) 20%, transparent));
+    }
+
+    .android-hud-tile.is-disabled {
+        border-color: var(--android-hairline, color-mix(in srgb, var(--text-primary, #f7f4ee) 8%, transparent));
+        background: color-mix(in srgb, var(--text-primary, #f7f4ee) 4%, transparent);
+        color: var(--android-ink-faint, color-mix(in srgb, var(--text-primary, #f7f4ee) 38%, transparent));
+    }
+
+    .android-dock-item {
+        color: color-mix(in srgb, var(--text-primary, #f7f4ee) 80%, transparent);
+    }
+
+    .android-dock-item:hover {
+        background: var(--android-fill-soft, color-mix(in srgb, var(--text-primary, #f7f4ee) 8%, transparent));
+    }
+
+    .android-dock-item:active {
+        background: var(--android-fill-active, color-mix(in srgb, var(--text-primary, #f7f4ee) 15%, transparent));
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-transport-btn,
+    .android-split-panel.is-daylight .android-hud-transport-btn {
+        color: var(--android-ink, var(--text-primary, #1c1917));
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-transport-btn.is-subtle,
+    .android-split-panel.is-daylight .android-hud-transport-btn.is-subtle {
+        color: var(--android-ink-soft, color-mix(in srgb, var(--text-primary, #1c1917) 70%, transparent));
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-transport-btn.is-muted,
+    .android-split-panel.is-daylight .android-hud-transport-btn.is-muted {
+        color: var(--android-ink-faint, color-mix(in srgb, var(--text-primary, #1c1917) 45%, transparent));
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-play-btn,
+    .android-split-panel.is-daylight .android-hud-play-btn,
+    .android-fullscreen-hud.is-daylight .android-hud-play-btn.is-tablet,
+    .android-split-panel.is-daylight .android-hud-play-btn.is-tablet {
+        background: var(--android-ink, var(--text-primary, #1c1917));
+        color: var(--android-paper, var(--bg-color, #f5f5f4));
+        box-shadow: 0 8px 22px rgb(42 35 27 / 22%);
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-tile,
+    .android-split-panel.is-daylight .android-hud-tile {
+        border-color: var(--android-rule, color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent));
+        background: color-mix(in srgb, var(--bg-color, #ffffff) 55%, transparent);
+        color: var(--android-ink, var(--text-primary, #1c1917));
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-tile:active:not(:disabled),
+    .android-split-panel.is-daylight .android-hud-tile:active:not(:disabled) {
+        background: var(--android-fill-active, color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent));
+    }
+
+    .android-fullscreen-hud.is-daylight .android-hud-tile.is-disabled,
+    .android-split-panel.is-daylight .android-hud-tile.is-disabled {
+        border-color: var(--android-hairline, color-mix(in srgb, var(--text-primary, #1c1917) 8%, transparent));
+        background: var(--android-fill-cover, color-mix(in srgb, var(--text-primary, #1c1917) 4%, transparent));
+        color: var(--android-ink-faint, color-mix(in srgb, var(--text-primary, #1c1917) 36%, transparent));
+    }
+
+    .android-fullscreen-hud.is-daylight .android-dock-item,
+    .android-split-panel.is-daylight .android-dock-item {
+        color: color-mix(in srgb, var(--text-primary, #1c1917) 85%, transparent);
+    }
+
+    .android-fullscreen-hud.is-daylight .android-dock-item:hover,
+    .android-split-panel.is-daylight .android-dock-item:hover {
+        background: var(--android-fill-cover, color-mix(in srgb, var(--text-primary, #1c1917) 6%, transparent));
+    }
+
+    .android-fullscreen-hud.is-daylight .android-dock-item:active,
+    .android-split-panel.is-daylight .android-dock-item:active {
+        background: var(--android-fill-active, color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent));
+    }
+}
+
+/* 手机横屏底栏横向可滚动胶囊条（隐藏原生滚动条并附右侧微妙渐隐提示）。 */
+.android-landscape-actions-strip {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 14px), transparent 100%);
+    mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 14px), transparent 100%);
+    padding-right: 12px;
+}
+
+.android-landscape-actions-strip::-webkit-scrollbar {
+    display: none;
+}
+
+/* 抽屉滚动区底部微妙渐隐，提示下方仍有更多内容可滚动。 */
+.android-sheet-scroll-fade {
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 calc(100% - 14px), transparent 100%);
+    mask-image: linear-gradient(180deg, #000 0%, #000 calc(100% - 14px), transparent 100%);
+    padding-bottom: 10px;
 }
