@@ -14,6 +14,16 @@ export type AndroidStreamingMultiSourceLayout = 'accordion' | 'carousel';
 export const ANDROID_STREAMING_SOURCES_STORAGE_KEY = 'android_streaming_selected_sources';
 export const ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY = 'android_streaming_menu_expanded';
 export const ANDROID_STREAMING_LAYOUT_STORAGE_KEY = 'android_streaming_multi_source_layout';
+export const ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY = 'android_classic_split_focus_list_enabled';
+
+const readInitialClassicSplitFocusListEnabled = (): boolean => {
+    const raw = readStoredString(ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY);
+    return raw === 'true';
+};
+
+const persistClassicSplitFocusListEnabled = (enabled: boolean): void => {
+    setStoredString(ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY, enabled ? 'true' : 'false');
+};
 
 const readInitialStreamingMenuExpanded = (): boolean => {
     const raw = readStoredString(ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY);
@@ -91,6 +101,8 @@ interface AndroidUiState {
     isMobileStreamingMenuOpen: boolean;
     selectedCollection: ProviderCollection | null;
     stageStyle: AndroidStageStyle;
+    /** Opt-in toggle for replacing Classic lyrics with the multi-line focus list in Android tablet split-landscape (default false). */
+    classicSplitFocusListEnabled: boolean;
     useClassicGrid: boolean;
     isCookieDialogOpen: boolean;
     cookieDialogProviderId: OnlineProviderId | null;
@@ -112,6 +124,7 @@ interface AndroidUiState {
     setSelectedCollection: (collection: ProviderCollection | null) => void;
     setStageStyle: (style: AndroidStageStyle) => void;
     toggleStageStyle: (currentlySplit: boolean) => void;
+    setClassicSplitFocusListEnabled: (enabled: boolean) => void;
     setUseClassicGrid: (enabled: boolean) => void;
     setCookieDialogOpen: (open: boolean, providerId?: OnlineProviderId | null) => void;
     setQueueSheetOpen: (open: boolean) => void;
@@ -132,6 +145,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     isMobileStreamingMenuOpen: false,
     selectedCollection: null,
     stageStyle: 'auto',
+    classicSplitFocusListEnabled: readInitialClassicSplitFocusListEnabled(),
     useClassicGrid: false,
     isCookieDialogOpen: false,
     cookieDialogProviderId: null,
@@ -181,6 +195,10 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     toggleStageStyle: currentlySplit => set({
         stageStyle: currentlySplit ? 'fullscreen' : 'split',
     }),
+    setClassicSplitFocusListEnabled: classicSplitFocusListEnabled => {
+        persistClassicSplitFocusListEnabled(classicSplitFocusListEnabled);
+        set({ classicSplitFocusListEnabled });
+    },
     setUseClassicGrid: useClassicGrid => set({ useClassicGrid }),
     setCookieDialogOpen: (isCookieDialogOpen, providerId) => set(state => ({
         isCookieDialogOpen,

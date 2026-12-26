@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_CLASSIC_TUNING, AudioBands, type ClassicTuning } from '../../../types';
@@ -18,7 +18,8 @@ import { buildGlowWordLayoutVariants, glowWordBodyVariants } from '../glowWordVa
 import { getGlowWordOverflow, getGlowWordPairGap, measureGlowWordWidth as measureWordWidth, type GlowWordPlacement } from '../glowWordOverlap';
 import { OVERLAP_FIT_LINE_ATTRIBUTE, useOverlapFit } from '../useOverlapFit';
 import { useReducedMotionFor } from '../../../hooks/useReducedMotionFor';
-import { useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
+import { useAndroidUiStore } from '../../android/androidUiStore';
+import { useIsAndroidSplitLandscapeStage, useVisualizerContainerSize } from '../splitStageLayout';
 import SplitStageFocusLyrics, { IntroBreathingDots } from './SplitStageFocusLyrics';
 
 // This mode is the most straightforward lyric pipeline in the folder.
@@ -81,6 +82,24 @@ export interface ClassicStageTransitionTiming {
 
 const STAGE_TRANSITION_EASE: readonly [number, number, number, number] = [0.22, 1, 0.36, 1];
 
+/** Resolves pixel font size for classic main lyrics using the observed visualizer container width. */
+export const resolveClassicPixelFontSize = (fontScale: number, containerWidth: number): number => {
+    const rem = 16;
+    const minPx = 2.25 * fontScale * rem;
+    const valPx = (6 * fontScale * Math.max(1, containerWidth)) / 100;
+    const maxPx = 4.5 * fontScale * rem;
+    return Math.max(minPx, Math.min(valPx, maxPx));
+};
+
+/** Resolves CSS clamp font size for classic main lyrics relative to the observed container width. */
+export const resolveClassicMainFontSize = (lineFontScale: number, containerWidth: number): string => (
+    `clamp(${(2.25 * lineFontScale).toFixed(3)}rem, ${((6 * lineFontScale * Math.max(1, containerWidth)) / 100).toFixed(2)}px, ${(4.5 * lineFontScale).toFixed(3)}rem)`
+);
+
+const resolveClassicEmptyFontSize = (lyricsFontScale: number, containerWidth: number): string => (
+    `clamp(${(1.5 * lyricsFontScale).toFixed(3)}rem, ${((3.5 * lyricsFontScale * Math.max(1, containerWidth)) / 100).toFixed(2)}px, ${(2.25 * lyricsFontScale).toFixed(3)}rem)`
+);
+
 /** Resolves staged fade-out/fade-in durations for classic split <-> fullscreen lyric tree swaps. */
 export const resolveClassicStageTransition = (reducedMotion: boolean): ClassicStageTransitionTiming => (
     reducedMotion
@@ -115,7 +134,11 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
         onLyricLineSeek,
     } = props;
     const { t } = useTranslation();
+    const shellRef = useRef<HTMLDivElement | null>(null);
+    const { width: containerWidth, height: containerHeight } = useVisualizerContainerSize(shellRef);
     const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
+    const classicSplitFocusListEnabled = useAndroidUiStore(state => state.classicSplitFocusListEnabled);
+    const useSplitFocusList = isAndroidSplitStage && classicSplitFocusListEnabled;
     const reduceStageMotion = useReducedMotionFor('uiMicroMotion');
     const stageTransition = useMemo(
         () => resolveClassicStageTransition(reduceStageMotion),
@@ -138,24 +161,6 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
     const activeWordRenderProfile = activeLineRenderProfile ?? (activeLine ? resolveGlowWordRenderProfile(activeLine) : null);
     const activeLineContainerMotion = getGlowWordLineContainerMotion(activeLineRenderProfile);
 
-    const [viewportWidth, setViewportWidth] = useState(() => (
-        typeof window === 'undefined' ? 1200 : window.innerWidth
-    ));
-
-    // Only the overlap fit reads the height: a line that no longer fits a shorter window shrinks again.
-    const [viewportHeight, setViewportHeight] = useState(() => (
-        typeof window === 'undefined' ? 800 : window.innerHeight
-    ));
-
-    useEffect(() => {
-        const handleResize = () => {
-            setViewportWidth(window.innerWidth);
-            setViewportHeight(window.innerHeight);
-        };
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, []);
-
     const displayWords = useMemo(() => {
         if (!activeLine) return [];
         if (resolvedClassicTuning.useLegacyLayout) {
@@ -171,11 +176,11 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
         Boolean(resolvedClassicTuning.avoidOverlap) && !resolvedClassicTuning.useLegacyLayout,
         activeLine?.startTime,
         lyricAreaRef,
-        [displayWords, lyricsFontScale, viewportWidth, viewportHeight, resolvedClassicTuning, theme],
+        [displayWords, lyricsFontScale, containerWidth, containerHeight, resolvedClassicTuning, theme],
     );
     const lineFontScale = lyricsFontScale * overlapFit;
-    const mainFontSize = `clamp(${(2.25 * lineFontScale).toFixed(3)}rem, ${(6 * lineFontScale).toFixed(3)}vw, ${(4.5 * lineFontScale).toFixed(3)}rem)`;
-    const emptyFontSize = `clamp(${(1.5 * lyricsFontScale).toFixed(3)}rem, ${(3.5 * lyricsFontScale).toFixed(3)}vw, ${(2.25 * lyricsFontScale).toFixed(3)}rem)`;
+    const mainFontSize = resolveClassicMainFontSize(lineFontScale, containerWidth);
+    const emptyFontSize = resolveClassicEmptyFontSize(lyricsFontScale, containerWidth);
     const { translationFontSize, upcomingFontSize } = resolveSubtitleFontSizes(lyricsFontScale);
 
     // Generate a stable random layout configuration for the current line.
@@ -210,14 +215,7 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
         // That is important because time should change the animation state, not the base geometry.
         const fontStack = resolveThemeFontStack(theme);
         const fontWeight = resolveThemeFontWeight(theme, 700);
-        const getPixelFontSize = (fontScale: number, width: number): number => {
-            const rem = 16;
-            const minPx = 2.25 * fontScale * rem;
-            const valPx = (6 * fontScale * width) / 100;
-            const maxPx = 4.5 * fontScale * rem;
-            return Math.max(minPx, Math.min(valPx, maxPx));
-        };
-        const pxFontSize = getPixelFontSize(lineFontScale, viewportWidth);
+        const pxFontSize = resolveClassicPixelFontSize(lineFontScale, containerWidth);
         const wordWidths = displayWords.map(w => measureWordWidth(w.text, pxFontSize, fontStack, fontWeight));
 
         const baseSpread = isChaotic ? 60 : isCalm ? 0 : 20;
@@ -338,7 +336,7 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
         }
 
         return { wordConfigs, lineConfig };
-    }, [activeLine, displayWords, resolvedClassicTuning.enableWordRotation, resolvedClassicTuning.useLegacyLayout, resolvedClassicTuning.wordSpacing, resolvedClassicTuning.avoidOverlap, theme, lineFontScale, viewportWidth]);
+    }, [activeLine, displayWords, resolvedClassicTuning.enableWordRotation, resolvedClassicTuning.useLegacyLayout, resolvedClassicTuning.wordSpacing, resolvedClassicTuning.avoidOverlap, theme, lineFontScale, containerWidth]);
 
     const layoutVariants = buildGlowWordLayoutVariants(theme.animationIntensity, resolvedClassicTuning.enableWordRotation);
     const bodyVariants = glowWordBodyVariants;
@@ -374,14 +372,15 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
 
     return (
         <VisualizerShell
+            ref={shellRef}
             theme={theme}
             audioPower={audioPower}
             audioBands={audioBands}
             sharedProps={props}
-            disableSplitIntroPreview
+            disableSplitIntroPreview={useSplitFocusList}
         >
             <AnimatePresence mode="wait" initial={false}>
-                {isAndroidSplitStage ? (
+                {useSplitFocusList ? (
                     <motion.div
                         key="split-stage-lyrics"
                         data-testid="classic-stage-lyrics-transition"
@@ -509,6 +508,7 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
                                         <motion.div
                                             key="intro-preview"
                                             data-testid="classic-intro-preview"
+                                            data-visualizer-waiting-fallback="true"
                                             initial={{ opacity: 0, y: 8 }}
                                             animate={{ opacity: 1, y: 0 }}
                                             exit={{ opacity: 0, y: -8 }}
@@ -537,6 +537,7 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
                                     ) : (
                                         <motion.div
                                             key="empty"
+                                            data-visualizer-waiting-fallback="true"
                                             initial={{ opacity: 0 }}
                                             animate={{ opacity: 1 }}
                                             exit={{ opacity: 0 }}

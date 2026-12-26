@@ -14,6 +14,8 @@ import {
 import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
 import { WALL_CHROME_IDLE_MS } from '../../../src/components/wall/useWallChromeIdle';
 import ClassicVisualizer, {
+    resolveClassicMainFontSize,
+    resolveClassicPixelFontSize,
     resolveClassicStageTransition,
 } from '../../../src/components/visualizer/classic/Visualizer';
 import { VisualizerBackdropContext } from '../../../src/components/visualizer/VisualizerBackdrop';
@@ -430,6 +432,7 @@ describe('Classic Visualizer dual lyric tree crossfade choreography', () => {
             followSystemReducedMotion: false,
             systemPrefersReducedMotion: false,
         }));
+        useAndroidUiStore.setState({ classicSplitFocusListEnabled: false });
         document.documentElement.setAttribute('data-android-stage', 'split-landscape');
     });
 
@@ -438,6 +441,7 @@ describe('Classic Visualizer dual lyric tree crossfade choreography', () => {
             root.unmount();
         });
         container.remove();
+        useAndroidUiStore.setState({ classicSplitFocusListEnabled: false });
         document.documentElement.removeAttribute('data-android-stage');
         vi.restoreAllMocks();
     });
@@ -453,7 +457,66 @@ describe('Classic Visualizer dual lyric tree crossfade choreography', () => {
         expect(reduced.enterDuration).toBe(0);
     });
 
-    it('orchestrates split <-> fullscreen lyric tree swaps on data-android-stage change and respects reduceMicroMotion', async () => {
+    it('renders original classic glow layout by default in split-landscape and adapts font size to container width', async () => {
+        const lines = makeLines();
+        expect(resolveClassicPixelFontSize(1, 1480)).toBe(72);
+        expect(resolveClassicPixelFontSize(1, 858)).toBeCloseTo(51.48, 2);
+        expect(resolveClassicMainFontSize(1, 858)).toBe('clamp(2.250rem, 51.48px, 4.500rem)');
+        expect(resolveClassicMainFontSize(1, 1480)).toBe('clamp(2.250rem, 88.80px, 4.500rem)');
+
+        const resizeCallbacks: ResizeObserverCallback[] = [];
+        class MockResizeObserver {
+            constructor(cb: ResizeObserverCallback) {
+                resizeCallbacks.push(cb);
+            }
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        }
+        vi.stubGlobal('ResizeObserver', MockResizeObserver);
+        vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+            cb(0);
+            return 1;
+        });
+
+        await act(async () => {
+            root.render(
+                React.createElement(
+                    VisualizerBackdropContext.Provider,
+                    { value: { pointerArea: null } },
+                    React.createElement(ClassicVisualizer, {
+                        currentTime: motionValue(11),
+                        currentLineIndex: 0,
+                        lines,
+                        theme: TEST_THEME,
+                        audioPower: motionValue(0),
+                        audioBands: makeAudioBands(),
+                        showText: true,
+                    }),
+                ),
+            );
+        });
+
+        const wrapper = container.querySelector('[data-testid="classic-stage-lyrics-transition"]');
+        expect(wrapper?.getAttribute('data-stage-tree')).toBe('fullscreen');
+        expect(container.querySelector('[data-testid="split-stage-focus-lyrics"]')).toBeNull();
+        expect(resizeCallbacks.length).toBeGreaterThan(0);
+
+        // Simulate container resizing to the right 58% split safe-zone width (858px on 1480px tablet).
+        await act(async () => {
+            for (const cb of resizeCallbacks) {
+                cb(
+                    [{ contentRect: { width: 858, height: 924 } as DOMRectReadOnly } as ResizeObserverEntry],
+                    {} as ResizeObserver,
+                );
+            }
+        });
+
+        expect(container.innerHTML).toContain('51.48px');
+        vi.unstubAllGlobals();
+    });
+
+    it('orchestrates split <-> fullscreen lyric tree swaps when classicSplitFocusListEnabled is explicitly enabled and respects reduceMicroMotion', async () => {
         const lines = makeLines();
         const renderClassic = () => React.createElement(
             VisualizerBackdropContext.Provider,
@@ -469,7 +532,8 @@ describe('Classic Visualizer dual lyric tree crossfade choreography', () => {
             }),
         );
 
-        // Start in split-landscape with reduced motion enabled so mode="wait" completes deterministically in JSDOM.
+        // Explicitly opt in to classic split focus list and enable reduced motion so mode="wait" completes deterministically in JSDOM.
+        useAndroidUiStore.setState({ classicSplitFocusListEnabled: true });
         useMotionSettingsStore.setState(state => ({
             reducedMotionSurfaces: {
                 ...state.reducedMotionSurfaces,
