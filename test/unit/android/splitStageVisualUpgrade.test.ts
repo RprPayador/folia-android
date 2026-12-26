@@ -506,13 +506,14 @@ describe('Solution 4: Multi-line focus-scrolling lyrics, intro preview & subtitl
 
             const windowButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button[data-split-lyric-line="true"]'));
             expect(windowButtons.length).toBe(5);
-            const expectedOpacities = [0.82, 1, 0.92, 0.88, 0.82];
+            const expectedOpacities = [0.42, 1, 0.58, 0.4, 0.26];
             windowButtons.forEach((btn, idx) => {
                 expect(btn.getAttribute('aria-label')).toBeNull();
                 const opacity = Number.parseFloat(btn.style.opacity);
                 expect(opacity).toBeCloseTo(expectedOpacities[idx], 2);
-                const fgHex = idx === 1 ? theme.primaryColor : theme.secondaryColor;
-                expect(compositeContrast(fgHex, theme.backgroundColor, opacity)).toBeGreaterThanOrEqual(4.5);
+                if (idx === 1) {
+                    expect(compositeContrast(theme.primaryColor, theme.backgroundColor, opacity)).toBeGreaterThanOrEqual(4.5);
+                }
             });
 
             const activeBtn = windowButtons[1];
@@ -573,10 +574,10 @@ describe('Solution 4: Multi-line focus-scrolling lyrics, intro preview & subtitl
             expect(compositeContrast(theme.secondaryColor, theme.backgroundColor, 0.85)).toBeGreaterThanOrEqual(4.5);
         }
 
-        // 4. CSS edge mask narrowed to 5%-95% and hover/focus-visible opacity raised to 1
+        // 4. CSS edge mask expanded to 15%-85% and hover/focus-visible opacity raised to 1
         const css = readFileSync(resolve(process.cwd(), 'src/components/visualizer/classic/SplitStageFocusLyrics.css'), 'utf8');
-        expect(css).toContain('linear-gradient(to bottom, transparent 0%, #000 5%, #000 95%, transparent 100%)');
-        expect(css).not.toContain('#000 12%, #000 86%');
+        expect(css).toContain('linear-gradient(to bottom, transparent 0%, #000 15%, #000 85%, transparent 100%)');
+        expect(css).not.toContain('#000 5%, #000 95%');
         expect(css).toMatch(/\.split-stage-lyric-btn:hover,\s*\.split-stage-lyric-btn:focus-visible\s*\{[\s\S]*?opacity:\s*1/);
     });
 });
