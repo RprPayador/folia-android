@@ -67,6 +67,11 @@ jobs:
       - name: Run typecheck
         run: npm run typecheck
 
+      - name: Build and verify Vercel API
+        run: |
+          npm run build:vercel-api
+          git diff --exit-code -- api/
+
       - name: Run unit tests
         run: npm run test:unit
 

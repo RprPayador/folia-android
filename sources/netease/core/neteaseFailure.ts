@@ -1,21 +1,33 @@
 import type { FoliumSourceError, FoliumSourceFailureDetail } from '@folia/folium';
 import { isNeteaseError, neteaseError } from './neteaseEnv';
-import { NETEASE_API_BASE_MISSING, NETEASE_API_OFFLINE, httpErrorStatusOf, isNeteaseApiUnavailable, isNeteaseNetworkFailure } from './netease';
+import {
+    NETEASE_API_BASE_MISSING,
+    NETEASE_API_OFFLINE,
+    asNeteaseRecord,
+    httpErrorStatusOf,
+    isNeteaseApiUnavailable,
+    isNeteaseNetworkFailure,
+    readNeteaseText,
+} from './netease';
 
 // sources/netease/core/neteaseFailure.ts
 // 网易云要播放地址、读歌单和专辑的歌曲没有成功时交出的事实（音源定义的 describeFailure，宿主按它的规则分）。
 // 网易云自己的回答是什么意思，只在这里说。
 
 // 回答带着一个不是 200 的 code。没有 code 的回答照旧去读。
-export const isRefusedNeteaseAnswer = (response: any): boolean => response?.code != null && Number(response.code) !== 200;
+export const isRefusedNeteaseAnswer = (response: unknown): boolean => {
+    const raw = asNeteaseRecord(response);
+    return raw?.code != null && Number(raw.code) !== 200;
+};
 
 // 这样的回答抛的错：301、401、403 是没有登录或登录已失效（和听歌上报的分法一样），别的是网易云拒绝了
 // 这次请求。它的码和原话放在错的 cause 上，回答带着的 HTTP 错误状态也放在那里。
-export const neteaseAnswerError = (response: any, what: string): FoliumSourceError => {
-    const code = Number(response?.code);
-    const said = response?.message || response?.msg;
+export const neteaseAnswerError = (response: unknown, what: string): FoliumSourceError => {
+    const raw = asNeteaseRecord(response);
+    const code = Number(raw?.code);
+    const said = readNeteaseText(raw?.message) || readNeteaseText(raw?.msg);
     const httpStatus = httpErrorStatusOf(response);
-    const cause = { code, ...(said ? { message: String(said) } : {}), ...(httpStatus === undefined ? {} : { httpStatus }) };
+    const cause = { code, ...(said ? { message: said } : {}), ...(httpStatus === undefined ? {} : { httpStatus }) };
     return [301, 401, 403].includes(code)
         ? neteaseError('auth-required', `NetEase refused ${what}: not signed in`, cause)
         : neteaseError('unavailable', `NetEase refused ${what}: code ${code}`, cause);
