@@ -28,6 +28,12 @@ export const resolvePlayerBottomBarMaxOffset = (viewportHeightPx: number): numbe
     );
 };
 
+/** 单指针按钮与方向键的默认步进幅度（px）。 */
+export const PLAYER_BOTTOM_BAR_STEP_PX = 8;
+
+/** 按住 Shift 时的粗调步进幅度（px）。 */
+export const PLAYER_BOTTOM_BAR_COARSE_STEP_PX = 24;
+
 /** 把偏移量夹进 [基线, 上限]；非有限值一律退回基线。 */
 export const clampPlayerBottomBarOffset = (offsetPx: number, viewportHeightPx: number): number => {
     if (!Number.isFinite(offsetPx)) {
@@ -35,6 +41,19 @@ export const clampPlayerBottomBarOffset = (offsetPx: number, viewportHeightPx: n
     }
     const max = resolvePlayerBottomBarMaxOffset(viewportHeightPx);
     return Math.min(max, Math.max(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX, Math.round(offsetPx)));
+};
+
+/** 按方向步进偏移量并钳制到当前视口允许区间；coarse 为 true 时使用粗调步长。 */
+export const stepPlayerBottomBarOffset = (
+    currentOffsetPx: number,
+    direction: 'up' | 'down',
+    viewportHeightPx: number,
+    coarse = false,
+): number => {
+    const base = clampPlayerBottomBarOffset(currentOffsetPx, viewportHeightPx);
+    const step = coarse ? PLAYER_BOTTOM_BAR_COARSE_STEP_PX : PLAYER_BOTTOM_BAR_STEP_PX;
+    const next = direction === 'up' ? base + step : base - step;
+    return clampPlayerBottomBarOffset(next, viewportHeightPx);
 };
 
 /** 保留组件原有底距，只叠加全局基线相对默认值的抬升量。 */

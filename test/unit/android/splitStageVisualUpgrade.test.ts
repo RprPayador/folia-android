@@ -15,6 +15,7 @@ import {
     hasReadableLyricText,
 } from '../../../src/components/visualizer/runtime';
 import { resolveSubtitleFontSizes } from '../../../src/components/visualizer/subtitleFontSizes';
+import { DAYLIGHT_THEME, DEFAULT_THEME } from '../../../src/services/baseThemes';
 import { useTypographySettingsStore } from '../../../src/stores/useTypographySettingsStore';
 import { PlayerState, type Line, type SongResult, type Theme } from '../../../src/types';
 
@@ -378,5 +379,130 @@ describe('Solution 4: Multi-line focus-scrolling lyrics, intro preview & subtitl
             activeBtn?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
         });
         expect(document.activeElement).toBe(firstLineBtn);
+    });
+
+    it('keeps WCAG AA contrast opacities across dark/daylight themes, narrows edge mask, and exposes inline translation without aria-label override', () => {
+        const parseHex = (hex: string): [number, number, number] => {
+            const clean = hex.replace('#', '');
+            return [
+                Number.parseInt(clean.slice(0, 2), 16),
+                Number.parseInt(clean.slice(2, 4), 16),
+                Number.parseInt(clean.slice(4, 6), 16),
+            ];
+        };
+        const compositeContrast = (fgHex: string, bgHex: string, alpha: number): number => {
+            const fg = parseHex(fgHex);
+            const bg = parseHex(bgHex);
+            const blended = fg.map((channel, i) => channel * alpha + bg[i] * (1 - alpha)) as [number, number, number];
+            const luminance = (rgb: [number, number, number]) => {
+                const [r, g, b] = rgb.map(v => {
+                    const s = v / 255;
+                    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+                });
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            };
+            const l1 = luminance(blended);
+            const l2 = luminance(bg);
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
+
+        const lines: Line[] = [
+            ...sampleLines(),
+            { id: 'line-3', startTime: 28, endTime: 33, fullText: 'Fourth line rises to the sky', words: [] },
+            { id: 'line-4', startTime: 34, endTime: 39, fullText: 'Fifth line settles in the night', words: [] },
+        ];
+
+        for (const [theme, isDaylight] of [[DEFAULT_THEME, false], [DAYLIGHT_THEME, true]] as const) {
+            // 1. Active window lines + inline translation
+            act(() => {
+                root.render(
+                    React.createElement(SplitStageFocusLyrics, {
+                        currentTime: motionValue(17.5),
+                        lines,
+                        activeLine: lines[1],
+                        introPreviewLines: [],
+                        theme,
+                        isDaylight,
+                        upcomingFontSize: '1.35rem',
+                        translationFontSize: '1.25rem',
+                        showSubtitleTranslation: true,
+                    }),
+                );
+            });
+
+            const windowButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button[data-split-lyric-line="true"]'));
+            expect(windowButtons.length).toBe(5);
+            const expectedOpacities = [0.82, 1, 0.92, 0.88, 0.82];
+            windowButtons.forEach((btn, idx) => {
+                expect(btn.getAttribute('aria-label')).toBeNull();
+                const opacity = Number.parseFloat(btn.style.opacity);
+                expect(opacity).toBeCloseTo(expectedOpacities[idx], 2);
+                const fgHex = idx === 1 ? theme.primaryColor : theme.secondaryColor;
+                expect(compositeContrast(fgHex, theme.backgroundColor, opacity)).toBeGreaterThanOrEqual(4.5);
+            });
+
+            const activeBtn = windowButtons[1];
+            expect(activeBtn.textContent).toContain('Second line');
+            expect(activeBtn.textContent).toContain('第二句承载副歌旋律');
+
+            const translationEl = container.querySelector<HTMLElement>('[data-testid="split-stage-active-translation"]');
+            expect(translationEl).not.toBeNull();
+            const translationOpacity = Number.parseFloat(translationEl?.style.opacity ?? '0');
+            expect(translationOpacity).toBeCloseTo(0.88, 2);
+            expect(compositeContrast(theme.secondaryColor, theme.backgroundColor, translationOpacity)).toBeGreaterThanOrEqual(4.5);
+
+            // 2. Intro preview lines
+            act(() => {
+                root.render(
+                    React.createElement(SplitStageFocusLyrics, {
+                        currentTime: motionValue(2),
+                        lines,
+                        activeLine: null,
+                        introPreviewLines: lines.slice(0, 3),
+                        theme,
+                        isDaylight,
+                        upcomingFontSize: '1.35rem',
+                        translationFontSize: '1.25rem',
+                    }),
+                );
+            });
+
+            const introButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button[data-lyric-state="intro-preview"]'));
+            expect(introButtons.length).toBe(3);
+            const expectedIntroOpacities = [0.92, 0.88, 0.82];
+            introButtons.forEach((btn, idx) => {
+                expect(btn.getAttribute('aria-label')).toBeNull();
+                const opacity = Number.parseFloat(btn.style.opacity);
+                expect(opacity).toBeCloseTo(expectedIntroOpacities[idx], 2);
+                const fgHex = idx === 0 ? theme.primaryColor : theme.secondaryColor;
+                expect(compositeContrast(fgHex, theme.backgroundColor, opacity)).toBeGreaterThanOrEqual(4.5);
+            });
+
+            // 3. Waiting fallback text
+            act(() => {
+                root.render(
+                    React.createElement(SplitStageFocusLyrics, {
+                        currentTime: motionValue(0),
+                        lines: [],
+                        activeLine: null,
+                        introPreviewLines: [],
+                        theme,
+                        isDaylight,
+                        upcomingFontSize: '1.35rem',
+                        translationFontSize: '1.25rem',
+                    }),
+                );
+            });
+
+            const waitingSpan = container.querySelector<HTMLElement>('[data-testid="split-stage-waiting-fallback"] span');
+            expect(waitingSpan?.className).toContain('opacity-85');
+            expect(compositeContrast(theme.secondaryColor, theme.backgroundColor, 0.85)).toBeGreaterThanOrEqual(4.5);
+        }
+
+        // 4. CSS edge mask narrowed to 5%-95% and hover/focus-visible opacity raised to 1
+        const css = readFileSync(resolve(process.cwd(), 'src/components/visualizer/classic/SplitStageFocusLyrics.css'), 'utf8');
+        expect(css).toContain('linear-gradient(to bottom, transparent 0%, #000 5%, #000 95%, transparent 100%)');
+        expect(css).not.toContain('#000 12%, #000 86%');
+        expect(css).toMatch(/\.split-stage-lyric-btn:hover,\s*\.split-stage-lyric-btn:focus-visible\s*\{[\s\S]*?opacity:\s*1/);
     });
 });

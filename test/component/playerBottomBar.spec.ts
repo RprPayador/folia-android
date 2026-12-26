@@ -188,6 +188,87 @@ test.describe('player bottom bar positioning', () => {
         await expect(page.locator(ROOT)).toHaveAttribute('data-probe-positioning', 'off');
         expect(await offsetOf(page)).toBe('32');
     });
+
+    test('single-pointer move up/down buttons adjust height, meet 24x24 target size, and respect bounds', async ({ page }) => {
+        await enterPositioning(page);
+        const moveUp = page.getByRole('button', { name: /move bar up|上移控制条/i });
+        const moveDown = page.getByRole('button', { name: /move bar down|下移控制条/i });
+        const status = page.locator('[data-player-positioner-toolbar="true"] [role="status"]');
+
+        await expect(moveUp).toBeEnabled();
+        await expect(moveDown).toBeDisabled();
+
+        const upBox = (await moveUp.boundingBox())!;
+        const downBox = (await moveDown.boundingBox())!;
+        expect(upBox.width).toBeGreaterThanOrEqual(24);
+        expect(upBox.height).toBeGreaterThanOrEqual(24);
+        expect(downBox.width).toBeGreaterThanOrEqual(24);
+        expect(downBox.height).toBeGreaterThanOrEqual(24);
+
+        await moveUp.click();
+        expect(Number(await offsetOf(page))).toBe(40);
+        await expect(moveDown).toBeEnabled();
+        await expect(status).toContainText('40px');
+
+        await moveDown.click();
+        expect(Number(await offsetOf(page))).toBe(32);
+        await expect(moveDown).toBeDisabled();
+        await expect(status).toContainText('32px');
+    });
+
+    test('keyboard arrows, Shift+arrows, Home, and End adjust height and announce status', async ({ page }) => {
+        await enterPositioning(page);
+        const moveUp = page.getByRole('button', { name: /move bar up|上移控制条/i });
+        const moveDown = page.getByRole('button', { name: /move bar down|下移控制条/i });
+        const status = page.locator('[data-player-positioner-toolbar="true"] [role="status"]');
+
+        await page.keyboard.press('ArrowUp');
+        expect(Number(await offsetOf(page))).toBe(40);
+        await expect(status).toContainText('40px');
+
+        await page.keyboard.press('Shift+ArrowUp');
+        expect(Number(await offsetOf(page))).toBe(64);
+        await expect(status).toContainText('64px');
+
+        await page.keyboard.press('ArrowDown');
+        expect(Number(await offsetOf(page))).toBe(56);
+        await expect(status).toContainText('56px');
+
+        await page.keyboard.press('End');
+        const maxOffset = Number(await offsetOf(page));
+        expect(maxOffset).toBeGreaterThan(64);
+        await expect(moveUp).toBeDisabled();
+        await expect(status).toContainText(`${maxOffset}px`);
+
+        await page.keyboard.press('Home');
+        expect(Number(await offsetOf(page))).toBe(32);
+        await expect(moveDown).toBeDisabled();
+        await expect(moveUp).toBeEnabled();
+        await expect(status).toContainText('32px');
+    });
+
+    test('pressing Enter on a toolbar button activates that button without committing', async ({ page }) => {
+        await enterPositioning(page);
+        const moveUp = page.getByRole('button', { name: /move bar up|上移控制条/i });
+        const reset = page.getByRole('button', { name: /reset height|恢复默认高度/i });
+
+        await moveUp.focus();
+        await page.keyboard.press('Enter');
+        await expect(page.locator(ROOT)).toHaveAttribute('data-probe-positioning', 'on');
+        expect(Number(await offsetOf(page))).toBe(40);
+
+        await reset.focus();
+        await page.keyboard.press('Enter');
+        await expect(page.locator(ROOT)).toHaveAttribute('data-probe-positioning', 'on');
+        expect(Number(await offsetOf(page))).toBe(32);
+
+        // Moving focus off the toolbar lets Enter commit and exit positioning mode.
+        await page.keyboard.press('ArrowUp');
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await page.keyboard.press('Enter');
+        await expect(page.locator(ROOT)).toHaveAttribute('data-probe-positioning', 'off');
+        expect(Number(await page.locator(ROOT).getAttribute('data-probe-committed'))).toBe(40);
+    });
 });
 
 test.describe('capsule navigation', () => {

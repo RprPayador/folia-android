@@ -73,10 +73,10 @@ const FocusActiveWord: React.FC<{
 /** Resolves the visual opacity for a line relative to the currently active line. */
 const resolveFocusLineOpacity = (delta: number): number => {
     if (delta === 0) return 1;
-    if (delta === 1) return 0.62;
-    if (delta === 2) return 0.44;
-    if (delta >= 3) return 0.34;
-    return 0.35;
+    if (delta === 1) return 0.92;
+    if (delta === 2) return 0.88;
+    if (delta >= 3) return 0.82;
+    return 0.82;
 };
 
 /** Resolves alternate translation/romanization text for an active line respecting user subtitle preferences. */
@@ -219,7 +219,6 @@ const SplitStageFocusLyrics: React.FC<SplitStageFocusLyricsProps> = ({
                                     data-split-lyric-line="true"
                                     data-lyric-state={isActive ? 'active' : delta < 0 ? 'passed' : 'upcoming'}
                                     aria-current={isActive ? 'true' : undefined}
-                                    aria-label={line.fullText}
                                     dir={direction}
                                     onClick={event => handleLineClick(event, line.startTime)}
                                     onKeyDown={handleLineKeyDown}
@@ -257,7 +256,7 @@ const SplitStageFocusLyrics: React.FC<SplitStageFocusLyricsProps> = ({
                                             className="mt-2 block break-words leading-relaxed"
                                             style={{
                                                 color: secondaryColor,
-                                                opacity: 0.78,
+                                                opacity: 0.88,
                                                 fontFamily: translationFontFamily,
                                                 fontSize: translationFontSize,
                                                 fontWeight: resolveThemeFontWeight(subtitleTheme ?? theme, 400),
@@ -283,14 +282,13 @@ const SplitStageFocusLyrics: React.FC<SplitStageFocusLyricsProps> = ({
                         {introPreviewLines.map((line, index) => {
                             const direction = resolveLyricTextDirection(line.fullText);
                             const isLead = index === 0;
-                            const introOpacity = isLead ? 0.92 : index === 1 ? 0.56 : 0.38;
+                            const introOpacity = isLead ? 0.92 : index === 1 ? 0.88 : 0.82;
                             return (
                                 <div key={`${line.startTime}-${index}`} role="listitem" className="w-full">
                                     <button
                                         type="button"
                                         data-split-lyric-line="true"
                                         data-lyric-state="intro-preview"
-                                        aria-label={line.fullText}
                                         dir={direction}
                                         onClick={event => handleLineClick(event, line.startTime)}
                                         onKeyDown={handleLineKeyDown}
@@ -319,7 +317,7 @@ const SplitStageFocusLyrics: React.FC<SplitStageFocusLyricsProps> = ({
                     className="flex w-full items-center justify-center text-center"
                 >
                     <span
-                        className="opacity-55"
+                        className="opacity-85"
                         style={{
                             color: secondaryColor,
                             fontFamily,
