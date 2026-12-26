@@ -124,7 +124,9 @@ const FoliaBrandMark: React.FC<{ isDaylight: boolean; compact?: boolean }> = ({ 
 
 const MINI_COVER_PX = 96;
 const LEFT_RAIL_WIDTH_PX = 216;
+const SPLIT_PANE_WIDTH_PX = 436;
 const MINI_PLAYER_RAIL_GAP_PX = 24;
+const MINI_PLAYER_RIGHT_GAP_PX = 16;
 const HEADER_GROUP_GAP_PX = 8;
 const MOBILE_SHEET_ANCHOR_GAP_PX = 6;
 
@@ -511,6 +513,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     ]);
 
     const useSplitPane = viewport.profile === 'tablet-landscape';
+    const isPhoneLandscape = viewport.profile === 'phone-landscape';
     const isSplitOpen = useSplitPane && selectedCollection !== null;
     const isFullscreenCollectionOpen = !useSplitPane && selectedCollection !== null;
     const useLeftRail = viewport.isTablet || viewport.isLandscape;
@@ -620,8 +623,52 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const headerSubTabsRef = useRef<HTMLDivElement | null>(null);
     const headerActionsRef = useRef<HTMLDivElement | null>(null);
     const mobileSubTabsStripRef = useRef<HTMLDivElement | null>(null);
+    const railRef = useRef<HTMLElement | null>(null);
     const [isSubTabsStacked, setIsSubTabsStacked] = useState(false);
     const [mobileSheetTopPx, setMobileSheetTopPx] = useState<number | null>(null);
+    const [railScrollState, setRailScrollState] = useState({ canScrollUp: false, canScrollDown: false });
+
+    const updateRailScrollState = useCallback(() => {
+        const el = railRef.current;
+        if (!el) return;
+        const canScrollUp = el.scrollTop > 2;
+        const canScrollDown = el.scrollHeight - el.clientHeight - el.scrollTop > 2;
+        setRailScrollState(prev => (
+            prev.canScrollUp === canScrollUp && prev.canScrollDown === canScrollDown
+                ? prev
+                : { canScrollUp, canScrollDown }
+        ));
+    }, []);
+
+    useLayoutEffect(() => {
+        if (!useLeftRail) {
+            setRailScrollState(prev => (
+                prev.canScrollUp || prev.canScrollDown
+                    ? { canScrollUp: false, canScrollDown: false }
+                    : prev
+            ));
+            return undefined;
+        }
+        updateRailScrollState();
+        const rail = railRef.current;
+        if (!rail || typeof ResizeObserver === 'undefined') {
+            return undefined;
+        }
+        const observer = new ResizeObserver(updateRailScrollState);
+        observer.observe(rail);
+        for (const child of Array.from(rail.children)) {
+            observer.observe(child);
+        }
+        return () => observer.disconnect();
+    }, [
+        isStreamingMenuExpanded,
+        providers.length,
+        updateRailScrollState,
+        useLeftRail,
+        viewport.height,
+        viewport.profile,
+        viewport.width,
+    ]);
 
     useLayoutEffect(() => {
         if (useLeftRail || activeSection !== 'streaming' || !isMobileStreamingMenuOpen) {
@@ -698,6 +745,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     }, [
         hasHeaderSubTabs,
         headerTitle,
+        isPhoneLandscape,
         streamingSubTabs,
     ]);
 
@@ -817,14 +865,16 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
 
     const renderMiniPlayer = () => {
         if (!currentTrack) return null;
-        const splitRightOffset = useSplitPane && selectedCollection ? 452 : 16;
+        const miniPlayerRight = isSplitOpen
+            ? `calc(var(--android-split-pane-width, ${SPLIT_PANE_WIDTH_PX}px) + var(--folia-safe-right) + ${MINI_PLAYER_RIGHT_GAP_PX}px)`
+            : `calc(var(--folia-safe-right) + ${MINI_PLAYER_RIGHT_GAP_PX}px)`;
         return (
             <div
                 data-testid="android-mini-player"
                 className="android-mini-player pointer-events-auto fixed z-40"
                 style={{
                     left: useLeftRail ? `calc(var(--folia-safe-left) + ${LEFT_RAIL_WIDTH_PX + MINI_PLAYER_RAIL_GAP_PX}px)` : 'calc(var(--folia-safe-left) + 12px)',
-                    right: `calc(var(--folia-safe-right) + ${splitRightOffset}px)`,
+                    right: miniPlayerRight,
                     bottom: useLeftRail
                         ? 'calc(var(--folia-safe-bottom) + 16px)'
                         : 'calc(var(--folia-safe-bottom) + 62px)',
@@ -888,7 +938,11 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             {/* Tablet (Portrait & Landscape) / Phone Landscape Left Navigation Rail */}
             {useLeftRail && (
                 <aside
+                    ref={railRef}
                     data-testid="android-left-rail"
+                    data-rail-can-scroll-up={railScrollState.canScrollUp ? 'true' : 'false'}
+                    data-rail-can-scroll-down={railScrollState.canScrollDown ? 'true' : 'false'}
+                    onScroll={updateRailScrollState}
                     inert={isFullscreenCollectionOpen || undefined}
                     className="android-rail android-rail-scroll relative z-50 flex shrink-0 flex-col items-stretch justify-between overflow-y-auto"
                     style={{
@@ -1038,7 +1092,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             aria-hidden="true"
                             data-testid="android-rail-safe-bottom-spacer"
                             className="w-full shrink-0"
-                            style={{ height: 'calc(var(--folia-safe-bottom) + 8px)' }}
+                            style={{ height: 'calc(var(--folia-safe-bottom) + var(--android-rail-safe-bottom-extra, 8px))' }}
                         />
                     </div>
                 </aside>
@@ -1113,10 +1167,10 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 data-testid="android-header-search-btn"
                                 aria-label={t('home.searchButton')}
                                 title={t('home.searchButton')}
-                                className="android-chrome-button is-icon is-wide-sm"
+                                className={`android-chrome-button is-icon${isPhoneLandscape ? '' : ' is-wide-sm'}`}
                             >
                                 <Search size={18} />
-                                <span className="hidden sm:inline">{t('home.searchButton')}</span>
+                                {!isPhoneLandscape && <span className="hidden sm:inline">{t('home.searchButton')}</span>}
                             </button>
                             <button
                                 type="button"
@@ -1224,38 +1278,34 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                             onRescanFolders={() => { void homeResources.actions.refreshFolders(); }}
                         />
                     ) : (
-                        <div
-                            className="flex min-h-0 flex-1 flex-col"
-                            {...(selectedSourceIds.length > 0 ? streamingSubTablist.getPanelProps(effectiveSubTab) : {})}
-                        >
-                            <AndroidStreamingSectionList
-                                sections={activeStreamingSections}
-                                columns={columns}
-                                layoutMode={streamingMultiSourceLayout}
-                                expandedCarouselSectionId={expandedCarouselSectionId}
-                                onExpandedCarouselSectionChange={setExpandedCarouselSectionId}
-                                hasMiniPlayer={Boolean(currentTrack)}
-                                useLeftRail={useLeftRail}
-                                showSourceBadges
-                                selectedCollection={selectedCollection}
-                                currentTrack={currentTrack}
-                                onPlaySong={onPlaySong}
-                                onSelectCollection={handleSelectCollection}
-                                onTriggerWebLogin={id => { void handleTriggerWebLogin(id); }}
-                                onTriggerQrLogin={handleTriggerQrLogin}
-                                onTriggerCookieLogin={handleTriggerCookieLogin}
-                                onRefresh={handleRefresh}
-                                onRefreshProvider={providerId => {
-                                    void streamingFeeds.refreshProvider(providerId);
-                                }}
-                                onLoadMoreExplore={(providerId, sectionId, cursor) => {
-                                    void streamingFeeds.loadMoreExploreSection(providerId, sectionId, cursor);
-                                }}
-                                onLoadMoreAlbums={providerId => {
-                                    void streamingFeeds.loadMoreProviderAlbums(providerId);
-                                }}
-                            />
-                        </div>
+                        <AndroidStreamingSectionList
+                            panelProps={selectedSourceIds.length > 0 ? streamingSubTablist.getPanelProps(effectiveSubTab) : undefined}
+                            sections={activeStreamingSections}
+                            columns={columns}
+                            layoutMode={streamingMultiSourceLayout}
+                            expandedCarouselSectionId={expandedCarouselSectionId}
+                            onExpandedCarouselSectionChange={setExpandedCarouselSectionId}
+                            hasMiniPlayer={Boolean(currentTrack)}
+                            useLeftRail={useLeftRail}
+                            showSourceBadges
+                            selectedCollection={selectedCollection}
+                            currentTrack={currentTrack}
+                            onPlaySong={onPlaySong}
+                            onSelectCollection={handleSelectCollection}
+                            onTriggerWebLogin={id => { void handleTriggerWebLogin(id); }}
+                            onTriggerQrLogin={handleTriggerQrLogin}
+                            onTriggerCookieLogin={handleTriggerCookieLogin}
+                            onRefresh={handleRefresh}
+                            onRefreshProvider={providerId => {
+                                void streamingFeeds.refreshProvider(providerId);
+                            }}
+                            onLoadMoreExplore={(providerId, sectionId, cursor) => {
+                                void streamingFeeds.loadMoreExploreSection(providerId, sectionId, cursor);
+                            }}
+                            onLoadMoreAlbums={providerId => {
+                                void streamingFeeds.loadMoreProviderAlbums(providerId);
+                            }}
+                        />
                     )}
                 </main>
 
@@ -1264,9 +1314,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     <div
                         data-testid="android-collection-detail-slot"
                         data-layout-mode={useSplitPane ? 'split' : 'fullscreen'}
-                        className={useSplitPane ? 'w-[436px] shrink-0' : 'fixed inset-0 z-[60]'}
+                        className={useSplitPane ? 'shrink-0' : 'fixed inset-0 z-[60]'}
                         style={useSplitPane
-                            ? { paddingTop: 'var(--folia-safe-top)', paddingRight: 'var(--folia-safe-right)' }
+                            ? { width: `calc(var(--android-split-pane-width, ${SPLIT_PANE_WIDTH_PX}px) + var(--folia-safe-right))` }
                             : undefined}
                     >
                         <AndroidCollectionDetail

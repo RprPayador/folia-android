@@ -1019,6 +1019,13 @@ export class MachiRuntime {
         this.wake();
     }
 
+    /** Offsets the orthographic camera framing away from the Android split-landscape left cover pane. */
+    setSafeInsetLeft(inset: number) {
+        this.camera.setSafeInsetLeft(inset);
+        this.wantsFrame = true;
+        this.wake();
+    }
+
     setStaticMode(staticMode: boolean) {
         this.staticMode = staticMode;
         if (staticMode) this.refreshEnvironmentTarget(true);

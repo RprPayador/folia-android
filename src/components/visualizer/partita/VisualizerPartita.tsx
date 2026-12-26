@@ -1,10 +1,11 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence, useMotionValueEvent } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_PARTITA_TUNING, Line } from '../../../types';
 import { getLineRenderEndTime } from '../../../utils/lyrics/renderHints';
 import { shouldPreheatLine, useVisualizerRuntime } from '../runtime';
 import { type VisualizerSharedProps } from '../definition';
+import { useVisualizerContainerSize } from '../splitStageLayout';
 import VisualizerShell from '../VisualizerShell';
 import VisualizerSubtitleOverlay from '../VisualizerSubtitleOverlay';
 import { buildGlowWordLayoutVariants, glowWordBodyVariants } from '../glowWordVariants';
@@ -63,19 +64,10 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
         subtitleOverlayLayout,
     } = props;
     const { t } = useTranslation();
-    const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
-    const [windowHeight, setWindowHeight] = useState(() => window.innerHeight);
+    const shellRef = useRef<HTMLDivElement | null>(null);
+    const { width: containerWidth, height: containerHeight } = useVisualizerContainerSize(shellRef);
     const resolvedPartitaTuning = useMemo(() => resolvePartitaTuning(partitaTuning), [partitaTuning]);
     const layoutCacheRef = useRef<Map<string, PartitaSequentialLayout>>(new Map());
-
-    useEffect(() => {
-        const handleResize = () => {
-            setWindowWidth(window.innerWidth);
-            setWindowHeight(window.innerHeight);
-        };
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, []);
 
     const {
         activeLine,
@@ -96,8 +88,8 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
             return EMPTY_PARTITA_LAYOUT;
         }
 
-        return getOrBuildPartitaLayout(layoutCacheRef.current, activeLine, theme, windowWidth, windowHeight, resolvedPartitaTuning);
-    }, [activeLine, theme, windowWidth, windowHeight, resolvedPartitaTuning]);
+        return getOrBuildPartitaLayout(layoutCacheRef.current, activeLine, theme, containerWidth, containerHeight, resolvedPartitaTuning);
+    }, [activeLine, theme, containerWidth, containerHeight, resolvedPartitaTuning]);
 
     const nextLineRef = useRef<Line | null>(upcomingLine);
     useEffect(() => {
@@ -114,7 +106,7 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
             return;
         }
 
-        getOrBuildPartitaLayout(layoutCacheRef.current, nextLine, theme, windowWidth, windowHeight, resolvedPartitaTuning);
+        getOrBuildPartitaLayout(layoutCacheRef.current, nextLine, theme, containerWidth, containerHeight, resolvedPartitaTuning);
     });
 
     // avoidOverlap: every chunk's gaps, worked out once per line from its words measured in em.
@@ -149,12 +141,13 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
         Boolean(resolvedPartitaTuning.avoidOverlap),
         activeLine?.startTime,
         lyricAreaRef,
-        [sequentialLayout, lyricsFontScale, windowWidth, windowHeight, theme],
+        [sequentialLayout, lyricsFontScale, containerWidth, containerHeight, theme],
     );
     const densityScale = (sequentialLayout.totalGraphemes > 40 ? 0.8 : 1) * overlapFit;
     // The width-aware layout spreads the line across the screen; this cap only decides how big a word
     // may get before the fit has to shrink the whole line (a phone still lands on the 2.5rem floor).
-    const mainFontSize = `clamp(${(2.5 * densityScale * lyricsFontScale).toFixed(3)}rem, ${(7 * densityScale * lyricsFontScale).toFixed(3)}vw, ${(9 * densityScale * lyricsFontScale).toFixed(3)}rem)`;
+    const mainPreferredPx = (Math.max(320, containerWidth) * 0.07 * densityScale * lyricsFontScale).toFixed(2);
+    const mainFontSize = `clamp(${(2.5 * densityScale * lyricsFontScale).toFixed(3)}rem, ${mainPreferredPx}px, ${(9 * densityScale * lyricsFontScale).toFixed(3)}rem)`;
     // Columns read left to right for LTR lines; only an RTL line puts its first column on the right.
     const lineIsRtl = resolveLyricTextDirection(activeLine?.fullText ?? '') === 'rtl';
     const emptyFontSize = `clamp(${(1.2 * lyricsFontScale).toFixed(3)}rem, ${(2.8 * lyricsFontScale).toFixed(3)}vw, ${(1.9 * lyricsFontScale).toFixed(3)}rem)`;
@@ -188,6 +181,7 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
 
     return (
         <VisualizerShell
+            ref={shellRef}
             theme={theme}
             audioPower={audioPower}
             audioBands={audioBands}
@@ -256,6 +250,7 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
                     {showText && !activeLine && (
                         <motion.div
                             key="empty"
+                            data-visualizer-waiting-fallback="true"
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}

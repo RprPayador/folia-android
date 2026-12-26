@@ -18,6 +18,7 @@ import { buildGlowWordLayoutVariants, glowWordBodyVariants } from '../glowWordVa
 import { getGlowWordOverflow, getGlowWordPairGap, measureGlowWordWidth as measureWordWidth, type GlowWordPlacement } from '../glowWordOverlap';
 import { OVERLAP_FIT_LINE_ATTRIBUTE, useOverlapFit } from '../useOverlapFit';
 import { useReducedMotionFor } from '../../../hooks/useReducedMotionFor';
+import { useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
 import SplitStageFocusLyrics, { IntroBreathingDots } from './SplitStageFocusLyrics';
 
 // This mode is the most straightforward lyric pipeline in the folder.
@@ -86,31 +87,6 @@ export const resolveClassicStageTransition = (reducedMotion: boolean): ClassicSt
         ? { exitDuration: 0, enterDuration: 0, ease: STAGE_TRANSITION_EASE }
         : { exitDuration: 0.16, enterDuration: 0.24, ease: STAGE_TRANSITION_EASE }
 );
-
-/** Subscribes to `html[data-android-stage='split-landscape']` without coupling visualizers to Android UI stores. */
-const useIsAndroidSplitLandscapeStage = (disabled: boolean): boolean => {
-    const [isSplit, setIsSplit] = useState(() => (
-        !disabled && typeof document !== 'undefined'
-            ? document.documentElement.getAttribute('data-android-stage') === 'split-landscape'
-            : false
-    ));
-
-    useEffect(() => {
-        if (disabled || typeof document === 'undefined') {
-            setIsSplit(false);
-            return undefined;
-        }
-        const root = document.documentElement;
-        const sync = () => setIsSplit(root.getAttribute('data-android-stage') === 'split-landscape');
-        sync();
-        if (typeof MutationObserver === 'undefined') return undefined;
-        const observer = new MutationObserver(sync);
-        observer.observe(root, { attributes: true, attributeFilter: ['data-android-stage'] });
-        return () => observer.disconnect();
-    }, [disabled]);
-
-    return isSplit;
-};
 
 const Visualizer: React.FC<VisualizerProps> = (props) => {
     const {
@@ -402,6 +378,7 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
             audioPower={audioPower}
             audioBands={audioBands}
             sharedProps={props}
+            disableSplitIntroPreview
         >
             <AnimatePresence mode="wait" initial={false}>
                 {isAndroidSplitStage ? (

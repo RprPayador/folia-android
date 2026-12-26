@@ -538,6 +538,7 @@ const VisualizerCadenza: React.FC<VisualizerProps> = (props) => {
                     {showText && !activeLine && (
                         <motion.div
                             key="empty"
+                            data-visualizer-waiting-fallback="true"
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}

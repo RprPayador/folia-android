@@ -9,6 +9,7 @@ import { resolveThemeFontStack, resolveThemeFontWeight } from '../../../utils/fo
 import { SentenceLayout } from '../../../utils/lyrics/sentenceLayout';
 import { type VisualizerSharedProps } from '../definition';
 import { useVisualizerRuntime } from '../runtime';
+import { useVisualizerContainerSize } from '../splitStageLayout';
 import VisualizerShell from '../VisualizerShell';
 import VisualizerSubtitleOverlay from '../VisualizerSubtitleOverlay';
 import { resolveSubtitleFontSizes } from '../subtitleFontSizes';
@@ -51,10 +52,7 @@ const RESPLIT_THRESHOLD = 1.6;
 const SCALE_FLOOR_NORMAL = 0.55;
 const SCALE_FLOOR_TILT = 0.5;
 
-const getAvailableWidth = (): number => {
-    if (typeof window === 'undefined') return 1200;
-    return Math.max(320, window.innerWidth) * 0.85;
-};
+export const getTiltAvailableWidth = (containerWidth: number): number => Math.max(320, containerWidth) * 0.85;
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -208,15 +206,15 @@ const seededRandom = (seed: number, offset: number): number => {
     return x - Math.floor(x);
 };
 
-const buildTiltLayout = (fullText: string, lineSeed: number, tuning: TiltTuning, theme: Theme, fontScale: number): TiltLayout => {
+const buildTiltLayout = (fullText: string, lineSeed: number, tuning: TiltTuning, theme: Theme, fontScale: number, containerWidth: number): TiltLayout => {
     const fontStack = resolveThemeFontStack(theme);
-    const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1200;
-    const measureMaxPx = Math.max(viewportWidth * 0.06875, 5.625 * REM_PX * fontScale);
+    const effectiveWidth = Math.max(320, containerWidth);
+    const measureMaxPx = Math.max(effectiveWidth * 0.06875, 5.625 * REM_PX * fontScale);
     const normalBasePx = measureMaxPx;
     const tiltBasePx = measureMaxPx;
     const normalFontSpec = `${resolveThemeFontWeight(theme, 400)} ${normalBasePx}px ${fontStack}`;
     const tiltFontSpec = `${resolveThemeFontWeight(theme, 300)} ${tiltBasePx}px ${fontStack} italic`;
-    const availableWidth = getAvailableWidth();
+    const availableWidth = getTiltAvailableWidth(effectiveWidth);
 
     const charCount = fullText.trim().length;
     const isEllipsisOnly = /^[\s.…·。]+$/.test(fullText.trim());
@@ -336,20 +334,23 @@ const TiltLine: React.FC<{
     theme: Theme;
     fontScale: number;
     scaleMultiplier: number;
+    containerWidth: number;
     visible: boolean;
     colorScheme?: TiltColorScheme;
     currentTime?: MotionValue<number>;
     segmentStartTime?: number;
     segmentEndTime?: number;
     activeLine?: Line | null;
-}> = ({ segment, theme, fontScale, scaleMultiplier, visible, colorScheme = 'default', currentTime, segmentStartTime = 0, segmentEndTime = 0, activeLine = null }) => {
+}> = ({ segment, theme, fontScale, scaleMultiplier, containerWidth, visible, colorScheme = 'default', currentTime, segmentStartTime = 0, segmentEndTime = 0, activeLine = null }) => {
     const baseFontScale = fontScale * scaleMultiplier;
     const shortLastBoost = segment.isShortLastLine ? 1.18 : 1;
-    const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1200;
-    const tiltFontPx = Math.min(viewportWidth * 0.06875 * baseFontScale, 5.625 * REM_PX * baseFontScale);
+    const effectiveWidth = Math.max(320, containerWidth);
+    const tiltFontPx = Math.min(effectiveWidth * 0.06875 * baseFontScale, 5.625 * REM_PX * baseFontScale);
     const yOffset = tiltFontPx / 6;
-    const normalFontSize = `clamp(${(3.125 * baseFontScale * shortLastBoost).toFixed(3)}rem, ${(6.875 * baseFontScale * shortLastBoost).toFixed(3)}vw, ${(5.625 * baseFontScale * shortLastBoost).toFixed(3)}rem)`;
-    const tiltFontSize = `clamp(${(3.125 * baseFontScale).toFixed(3)}rem, ${(6.875 * baseFontScale).toFixed(3)}vw, ${(5.625 * baseFontScale).toFixed(3)}rem)`;
+    const normalPreferredPx = (effectiveWidth * 0.06875 * baseFontScale * shortLastBoost).toFixed(2);
+    const tiltPreferredPx = (effectiveWidth * 0.06875 * baseFontScale).toFixed(2);
+    const normalFontSize = `clamp(${(3.125 * baseFontScale * shortLastBoost).toFixed(3)}rem, ${normalPreferredPx}px, ${(5.625 * baseFontScale * shortLastBoost).toFixed(3)}rem)`;
+    const tiltFontSize = `clamp(${(3.125 * baseFontScale).toFixed(3)}rem, ${tiltPreferredPx}px, ${(5.625 * baseFontScale).toFixed(3)}rem)`;
 
     /* eslint-disable-next-line no-warning-comments -- @AI: KEEP THIS EXACTLY AS IS */
     // @note Version Control: Project Folia version 0.5.27-a16525c
@@ -559,6 +560,8 @@ const VisualizerTilt: React.FC<VisualizerTiltProps & { staticMode?: boolean; }> 
         tiltTuning = DEFAULT_TILT_TUNING,
     } = props;
     const { t } = useTranslation();
+    const shellRef = useRef<HTMLDivElement | null>(null);
+    const { width: containerWidth } = useVisualizerContainerSize(shellRef, { fallbackWidth: 1200, fallbackHeight: 800 });
     const [visibleSegmentIndex, setVisibleSegmentIndex] = useState(-1);
 
     const {
@@ -574,8 +577,8 @@ const VisualizerTilt: React.FC<VisualizerTiltProps & { staticMode?: boolean; }> 
 
     const layout = useMemo<TiltLayout | null>(() => {
         if (!activeLine?.fullText) return null;
-        return buildTiltLayout(activeLine.fullText, activeLine.startTime, tiltTuning, theme, lyricsFontScale);
-    }, [activeLine?.fullText, activeLine?.startTime, tiltTuning, theme, lyricsFontScale]);
+        return buildTiltLayout(activeLine.fullText, activeLine.startTime, tiltTuning, theme, lyricsFontScale, containerWidth);
+    }, [activeLine?.fullText, activeLine?.startTime, tiltTuning, theme, lyricsFontScale, containerWidth]);
 
     const segmentTimings = useMemo(() => {
         if (!activeLine || !layout) return null;
@@ -630,6 +633,7 @@ const VisualizerTilt: React.FC<VisualizerTiltProps & { staticMode?: boolean; }> 
 
     return (
         <VisualizerShell
+            ref={shellRef}
             theme={theme}
             audioPower={audioPower}
             audioBands={audioBands}
@@ -652,6 +656,7 @@ const VisualizerTilt: React.FC<VisualizerTiltProps & { staticMode?: boolean; }> 
                                     theme={theme}
                                     fontScale={lyricsFontScale}
                                     scaleMultiplier={layout.scaleMultiplier}
+                                    containerWidth={containerWidth}
                                     visible={si <= visibleSegmentIndex}
                                     colorScheme={tiltTuning?.colorScheme}
                                     currentTime={currentTime}
@@ -664,6 +669,7 @@ const VisualizerTilt: React.FC<VisualizerTiltProps & { staticMode?: boolean; }> 
                     ) : showText && !activeLine ? (
                         <motion.div
                             key="tilt-empty"
+                            data-visualizer-waiting-fallback="true"
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}

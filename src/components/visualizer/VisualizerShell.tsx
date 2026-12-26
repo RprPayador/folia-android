@@ -1,8 +1,10 @@
-import React, { forwardRef, useContext, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { forwardRef, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MotionValue } from 'framer-motion';
 import { AudioBands, Theme } from '../../types';
 import { resolveThemeFontStack, resolveThemeFontWeight } from '../../utils/fontStacks';
 import { type VisualizerSharedProps } from './definition';
+import { useIsAndroidSplitLandscapeStage } from './splitStageLayout';
+import SplitStageIntroPreviewOverlay from './SplitStageIntroPreviewOverlay';
 import { VisualizerBackdropContext, VisualizerBackdropLayers } from './VisualizerBackdrop';
 import { FoliumStageLayerSlot } from '../../mods/folium/registries/stageLayers';
 import { usePlayerChrome } from './usePlayerChrome';
@@ -28,7 +30,15 @@ type VisualizerShellSharedProps = Pick<
     | 'alwaysShowBackButton'
     | 'onPlayerPanelGuideHotspotChange'
     | 'isPreviewMode'
->;
+> & Partial<Pick<
+    VisualizerSharedProps,
+    | 'currentTime'
+    | 'currentLineIndex'
+    | 'lines'
+    | 'showText'
+    | 'lyricsFontScale'
+    | 'onLyricLineSeek'
+>>;
 
 interface VisualizerShellProps {
     theme: Theme;
@@ -38,6 +48,8 @@ interface VisualizerShellProps {
     visualizerOpacity?: number;
     /** False for a style drawn over no background. Inside VisualizerRenderer the style's registry entry says it instead (`background`). */
     renderBackground?: boolean;
+    /** Opt out of the shared split-stage intro preview overlay (e.g. classic, monet, still). */
+    disableSplitIntroPreview?: boolean;
     children: React.ReactNode;
     className?: string;
 }
@@ -49,6 +61,7 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
     sharedProps,
     visualizerOpacity = 1,
     renderBackground = true,
+    disableSplitIntroPreview = false,
     children,
     className = '',
 }, ref) => {
@@ -60,6 +73,29 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
     const resolvedStaticMode = sharedProps?.staticMode ?? false;
     const resolvedPaused = sharedProps?.paused ?? false;
     const showStageLayers = !isInBackdrop && !sharedProps?.isPreviewMode && !resolvedStaticMode;
+    const splitIntroDisabled = disableSplitIntroPreview || Boolean(sharedProps?.isPreviewMode) || resolvedStaticMode;
+    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(splitIntroDisabled);
+    const splitIntroProps = isAndroidSplitStage
+        && !splitIntroDisabled
+        && sharedProps?.currentTime !== undefined
+        && sharedProps.currentLineIndex !== undefined
+        && Array.isArray(sharedProps.lines)
+        ? {
+            currentTime: sharedProps.currentTime,
+            currentLineIndex: sharedProps.currentLineIndex,
+            lines: sharedProps.lines,
+            showText: sharedProps.showText,
+            lyricsFontScale: sharedProps.lyricsFontScale,
+            onLyricLineSeek: sharedProps.onLyricLineSeek,
+        }
+        : null;
+    const canRenderSplitIntro = splitIntroProps !== null;
+    const [splitIntroActive, setSplitIntroActive] = useState(false);
+    useEffect(() => {
+        if (!canRenderSplitIntro) {
+            setSplitIntroActive(false);
+        }
+    }, [canRenderSplitIntro]);
     const { pointer, backButton } = usePlayerChrome(sharedProps);
 
     // Inside a backdrop the shell's box lets the pointer through (to stage layers under the style), so
@@ -104,6 +140,7 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
     return (
         <div
             ref={ref}
+            data-visualizer-split-intro-active={canRenderSplitIntro && splitIntroActive ? 'true' : undefined}
             className={`w-full h-full flex flex-col items-center justify-center overflow-hidden relative ${fontClassName} transition-colors duration-1000 ${className}`.trim()}
             style={{
                 backgroundColor: 'transparent',
@@ -143,6 +180,20 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
             {/* Without a box of its own, so the style lays out as before; it gives the style back the
                 pointer that the shell's box lets through. */}
             {isInBackdrop ? <div style={{ display: 'contents', pointerEvents: 'auto' }}>{children}</div> : children}
+
+            {splitIntroProps && (
+                <SplitStageIntroPreviewOverlay
+                    currentTime={splitIntroProps.currentTime}
+                    currentLineIndex={splitIntroProps.currentLineIndex}
+                    lines={splitIntroProps.lines}
+                    theme={theme}
+                    isDaylight={resolvedIsDaylight}
+                    showText={splitIntroProps.showText}
+                    lyricsFontScale={splitIntroProps.lyricsFontScale}
+                    onLyricLineSeek={splitIntroProps.onLyricLineSeek}
+                    onActiveChange={setSplitIntroActive}
+                />
+            )}
 
             {showStageLayers && (
                 <FoliumStageLayerSlot
