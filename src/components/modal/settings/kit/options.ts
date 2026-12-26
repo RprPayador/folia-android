@@ -16,6 +16,8 @@ export type SettingsGroupDef = {
     androidSupported?: boolean;
     /** A group only shown on Android builds; hidden on desktop and web. */
     androidOnly?: boolean;
+    /** Hides a group on Android builds when its host/desktop capability is unavailable there. */
+    hideOnAndroid?: boolean;
     /** Asked by the search: false where the page does not draw the group on this machine (a browser that cannot watch a folder). */
     available?: () => boolean;
 };
@@ -32,17 +34,20 @@ export type SettingsOptionDef = {
     androidSupported?: boolean;
     /** A row only shown on Android builds; hidden on desktop and web. */
     androidOnly?: boolean;
+    /** Hides a row on Android builds when its host/desktop capability is unavailable there. */
+    hideOnAndroid?: boolean;
     /** Asked by the search: false where the page does not draw the row on this machine (a row for one system). */
     available?: () => boolean;
 };
 
 /** Whether the page draws a group or a row here: what the search asks before it lists one. */
 export const isDrawnHere = (
-    def: Pick<SettingsGroupDef, 'electronOnly' | 'androidSupported' | 'androidOnly' | 'available'>,
+    def: Pick<SettingsGroupDef, 'electronOnly' | 'androidSupported' | 'androidOnly' | 'hideOnAndroid' | 'available'>,
     machine: { isElectron: boolean; isAndroid?: boolean },
 ): boolean => (
     (machine.isElectron || (Boolean(machine.isAndroid) && Boolean(def.androidSupported)) || !def.electronOnly)
     && (!def.androidOnly || Boolean(machine.isAndroid))
+    && !(Boolean(machine.isAndroid) && Boolean(def.hideOnAndroid))
     && def.available?.() !== false
 );
 
@@ -50,7 +55,7 @@ export const option = (
     group: SettingsGroupDef,
     id: string,
     labelKey: string,
-    marks?: Pick<SettingsOptionDef, 'electronOnly' | 'androidSupported' | 'androidOnly' | 'available'>,
+    marks?: Pick<SettingsOptionDef, 'electronOnly' | 'androidSupported' | 'androidOnly' | 'hideOnAndroid' | 'available'>,
 ): SettingsOptionDef => ({
     id,
     labelKey,

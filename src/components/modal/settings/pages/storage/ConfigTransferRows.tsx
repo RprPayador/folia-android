@@ -119,7 +119,7 @@ export const ConfigTransferRows: React.FC = () => {
             >
                 <Button variant="primary" onClick={planImport} disabled={!importText.trim()}>{t('options.importBtn')}</Button>
             </Row>
-            {!isElectron && (
+            {!isElectron && !isAndroid && (
                 <Reveal when={webObsSource !== null}>
                     <ObsLinkRows />
                 </Reveal>
