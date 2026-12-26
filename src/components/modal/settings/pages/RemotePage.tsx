@@ -4,8 +4,9 @@ import { useShallow } from 'zustand/react/shallow';
 import { useDesktopSettingsStore } from '../../../../stores/useDesktopSettingsStore';
 import type { RemoteLyricMainRow, RemoteLyricSubRow } from '../../../../types/remoteControl';
 import { REMOTE_LYRIC_MAIN_ROWS, REMOTE_LYRIC_SUB_ROWS, withRemoteLyricPairs, withRemoteLyricRow } from '../../../../utils/remoteLyricLayout';
-import { Group, Reveal, Row, Segmented, Select, Toggle, option, type SettingsGroupDef } from '../kit';
-import { ALPHA_EXPORT_OPTIONS, AlphaExportFfmpegGroup } from './videoExport/AlphaExportFfmpegGroup';
+import { Group, Reveal, Row, Segmented, Select, Toggle } from '../kit';
+import { REMOTE_LYRICS_GROUP, REMOTE_OPTION_MAP, REMOTE_PAGE_OPTIONS, REMOTE_WINDOW_GROUP } from './electronOnlyPageOptions';
+import { AlphaExportFfmpegGroup } from './videoExport/AlphaExportFfmpegGroup';
 
 // src/components/modal/settings/pages/RemotePage.tsx
 // The Remote Control page (desktop app only): the remote window's own switches, and its lyric rows,
@@ -13,24 +14,11 @@ import { ALPHA_EXPORT_OPTIONS, AlphaExportFfmpegGroup } from './videoExport/Alph
 // (top left) opens the dialog here. Its export tab's transparent formats need a full ffmpeg: the
 // group that says which one is used is the last one here.
 
-const WINDOW: SettingsGroupDef = { id: 'remoteControl', titleKey: 'options.remoteControlWindowGroup', electronOnly: true };
-const LYRICS: SettingsGroupDef = { id: 'remoteLyrics', titleKey: 'options.remoteLyricsGroup', electronOnly: true };
+const WINDOW = REMOTE_WINDOW_GROUP;
+const LYRICS = REMOTE_LYRICS_GROUP;
+const O = REMOTE_OPTION_MAP;
 
-const O = {
-    remoteOpen: option(WINDOW, 'remoteControlOpen', 'options.remoteControlOpen'),
-    remoteTaskbarIcon: option(WINDOW, 'hideRemoteControlTaskbarIcon', 'options.hideRemoteControlTaskbarIcon'),
-    remoteTitlebar: option(WINDOW, 'hideRemoteControlTitlebar', 'options.hideRemoteControlTitlebar'),
-    remoteClickThrough: option(WINDOW, 'remoteControlClickThrough', 'options.remoteControlClickThrough'),
-    remoteExpandCover: option(WINDOW, 'remoteControlExpandCover', 'options.remoteControlExpandCover'),
-    remoteTextShade: option(WINDOW, 'remoteControlTextShade', 'options.remoteControlTextShade'),
-    lyricPairs: option(LYRICS, 'remoteLyricPairs', 'options.remoteLyricPairs'),
-    lyricRow1: option(LYRICS, 'remoteLyricRow1', 'options.remoteLyricRow1'),
-    lyricRow2: option(LYRICS, 'remoteLyricRow2', 'options.remoteLyricRow2'),
-    lyricRow3: option(LYRICS, 'remoteLyricRow3', 'options.remoteLyricRow3'),
-    lyricRow4: option(LYRICS, 'remoteLyricRow4', 'options.remoteLyricRow4'),
-};
-
-export const OPTIONS = [...Object.values(O), ...Object.values(ALPHA_EXPORT_OPTIONS)];
+export const OPTIONS = REMOTE_PAGE_OPTIONS;
 
 const MAIN_ROW_KEYS: Record<RemoteLyricMainRow, string> = {
     original: 'options.remoteLyricSourceOriginal',

@@ -1484,7 +1484,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                     <SettingsPageContext.Provider value={pageContext}>
                                         {/* Keyed by the category, so each page comes in with the kit's motion. */}
                                         <div key={resolvedSettingsSection} data-settings-active-section={resolvedSettingsSection} className="st-page-in">
-                                            <ActivePage />
+                                            <Suspense fallback={null}>
+                                                <ActivePage />
+                                            </Suspense>
                                         </div>
                                     </SettingsPageContext.Provider>
                                 </SettingsAnchorProvider>

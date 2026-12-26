@@ -3,19 +3,15 @@ import { FolderOpen, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useVideoExportFfmpegStatus } from '../../../../../hooks/useVideoExportFfmpegStatus';
 import { isAlphaVideoFormatId, type VideoExportFfmpegProblem } from '../../../../../types/videoExport';
-import { Button, Group, Row, Status, option, type SettingsGroupDef } from '../../kit';
+import { Button, Group, Row, Status } from '../../kit';
+import { ALPHA_EXPORT_GROUP, ALPHA_EXPORT_OPTIONS } from '../electronOnlyPageOptions';
 
 // src/components/modal/settings/pages/videoExport/AlphaExportFfmpegGroup.tsx
 // The 透明视频导出 group of the Remote Control page (the export lives in that window): which ffmpeg
 // the transparent export uses (found by the search, chosen by hand, or none), its version and the
 // transparent formats it can write, with "search again", "choose a file" and "back to the search".
 
-export const ALPHA_EXPORT_GROUP: SettingsGroupDef = { id: 'alphaVideoExport', titleKey: 'options.alphaExportGroup', electronOnly: true };
-
-export const ALPHA_EXPORT_OPTIONS = {
-    ffmpeg: option(ALPHA_EXPORT_GROUP, 'alphaExportFfmpeg', 'options.alphaExportFfmpeg'),
-    formats: option(ALPHA_EXPORT_GROUP, 'alphaExportFormats', 'options.alphaExportFormats'),
-};
+export { ALPHA_EXPORT_GROUP, ALPHA_EXPORT_OPTIONS };
 
 const FORMAT_LABEL_KEYS = {
     prores: 'options.alphaExportFormatProres',
