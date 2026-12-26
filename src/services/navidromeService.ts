@@ -28,8 +28,61 @@ import {
     LicenseResponse,
     NavidromeCapabilities,
     NavidromeServerProfile,
+    NavidromeErrorInfo,
+    NavidromeSubsonicErrorKind,
 } from '../types/navidrome';
 import md5 from 'blueimp-md5';
+
+const SUBSONIC_AUTH_ERROR_CODES = new Set([40, 41, 42, 43, 44, 50]);
+
+export const isNavidromeAuthErrorCode = (code: number | undefined): boolean => (
+    typeof code === 'number' && SUBSONIC_AUTH_ERROR_CODES.has(code)
+);
+
+/** Structured error thrown by Navidrome / Subsonic requests across read, probe, and write paths. */
+export class NavidromeSubsonicError extends Error {
+    readonly kind: NavidromeSubsonicErrorKind;
+    readonly subsonicCode?: number;
+    readonly httpStatus?: number;
+    readonly endpoint?: string;
+
+    constructor(info: NavidromeErrorInfo, options?: { cause?: unknown }) {
+        super(info.message, options);
+        this.name = 'NavidromeSubsonicError';
+        this.kind = info.kind;
+        this.subsonicCode = info.subsonicCode;
+        this.httpStatus = info.httpStatus;
+        this.endpoint = info.endpoint;
+    }
+}
+
+export const isNavidromeSubsonicError = (error: unknown): error is NavidromeSubsonicError => (
+    error instanceof NavidromeSubsonicError
+);
+
+export const toNavidromeErrorInfo = (error: unknown, endpoint?: string): NavidromeErrorInfo => {
+    if (error instanceof NavidromeSubsonicError) {
+        return {
+            kind: error.kind,
+            message: error.message,
+            ...(error.subsonicCode !== undefined ? { subsonicCode: error.subsonicCode } : {}),
+            ...(error.httpStatus !== undefined ? { httpStatus: error.httpStatus } : {}),
+            ...(error.endpoint !== undefined ? { endpoint: error.endpoint } : endpoint ? { endpoint } : {}),
+        };
+    }
+    if (error instanceof Error) {
+        return {
+            kind: 'unknown',
+            message: error.message || 'Unknown Navidrome error',
+            ...(endpoint ? { endpoint } : {}),
+        };
+    }
+    return {
+        kind: 'unknown',
+        message: typeof error === 'string' && error.trim() ? error.trim() : 'Unknown Navidrome error',
+        ...(endpoint ? { endpoint } : {}),
+    };
+};
 
 // LocalStorage key for config
 const CONFIG_KEY = 'navidrome_config';
@@ -185,13 +238,22 @@ const buildStableUrlAuthParams = (config: NavidromeConfig, scope: string): URLSe
     return buildAuthParamsWithSalt(config, salt);
 };
 
-// Generic API fetch function
+// Generic API fetch function with unified HTTP, network, JSON, and Subsonic protocol error parsing
 const fetchSubsonic = async <T>(
     config: NavidromeConfig,
     endpoint: string,
     extraParams?: Record<string, SubsonicParamValue>
 ): Promise<SubsonicResponse<T>> => {
-    const url = new URL(`${config.serverUrl}/rest/${endpoint}`);
+    let url: URL;
+    try {
+        url = new URL(`${config.serverUrl}/rest/${endpoint}`);
+    } catch (error) {
+        throw new NavidromeSubsonicError({
+            kind: 'network',
+            message: 'Invalid Navidrome server URL',
+            endpoint,
+        }, { cause: error });
+    }
     const authParams = buildAuthParams(config);
 
     // Add auth params
@@ -211,12 +273,67 @@ const fetchSubsonic = async <T>(
         });
     }
 
-    const response = await fetch(url.toString());
-    if (!response.ok) {
-        throw new Error(`HTTP error: ${response.status}`);
+    let response: Response;
+    try {
+        response = await fetch(url.toString());
+    } catch (error) {
+        throw new NavidromeSubsonicError({
+            kind: 'network',
+            message: error instanceof Error && error.message ? error.message : 'Network request failed',
+            endpoint,
+        }, { cause: error });
     }
 
-    return response.json();
+    if (!response.ok) {
+        throw new NavidromeSubsonicError({
+            kind: 'http',
+            httpStatus: response.status,
+            message: `HTTP error: ${response.status}`,
+            endpoint,
+        });
+    }
+
+    let payload: unknown;
+    try {
+        payload = await response.json();
+    } catch (error) {
+        throw new NavidromeSubsonicError({
+            kind: 'protocol',
+            message: 'Invalid Subsonic JSON response',
+            endpoint,
+        }, { cause: error });
+    }
+
+    const parsed = payload as Partial<SubsonicResponse<T>> | null | undefined;
+    const subsonicResponse = parsed && typeof parsed === 'object' ? parsed['subsonic-response'] : undefined;
+    if (!subsonicResponse || typeof subsonicResponse !== 'object') {
+        throw new NavidromeSubsonicError({
+            kind: 'protocol',
+            message: 'Missing subsonic-response payload',
+            endpoint,
+        });
+    }
+
+    if (subsonicResponse.status !== 'ok') {
+        const subsonicCode = typeof subsonicResponse.error?.code === 'number'
+            ? subsonicResponse.error.code
+            : undefined;
+        const serverMessage = typeof subsonicResponse.error?.message === 'string'
+            ? subsonicResponse.error.message.trim()
+            : '';
+        const kind: NavidromeSubsonicErrorKind = isNavidromeAuthErrorCode(subsonicCode) ? 'auth' : 'protocol';
+        const fallbackMessage = subsonicCode !== undefined
+            ? `Subsonic error ${subsonicCode}`
+            : 'Subsonic request failed';
+        throw new NavidromeSubsonicError({
+            kind,
+            subsonicCode,
+            message: serverMessage || fallbackMessage,
+            endpoint,
+        });
+    }
+
+    return parsed as SubsonicResponse<T>;
 };
 
 const buildNavidromeCapabilities = (
@@ -247,15 +364,26 @@ export const refreshNavidromeServerProfile = async (config: NavidromeConfig): Pr
 
 // API Methods
 export const navidromeApi = {
-    // Test connection
-    ping: async (config: NavidromeConfig): Promise<boolean> => {
+    // Test connection with structured failure details (used by settings connection test)
+    pingDetailed: async (
+        config: NavidromeConfig
+    ): Promise<{ ok: true } | { ok: false; error: NavidromeSubsonicError }> => {
         try {
-            const res = await fetchSubsonic<PingResponse>(config, 'ping');
-            return res['subsonic-response'].status === 'ok';
-        } catch (e) {
-            console.error('[Navidrome] Ping failed:', e);
-            return false;
+            await fetchSubsonic<PingResponse>(config, 'ping');
+            return { ok: true };
+        } catch (error) {
+            console.error('[Navidrome] Ping failed:', error);
+            const structured = isNavidromeSubsonicError(error)
+                ? error
+                : new NavidromeSubsonicError(toNavidromeErrorInfo(error, 'ping'), { cause: error });
+            return { ok: false, error: structured };
         }
+    },
+
+    // Test connection (legacy boolean contract)
+    ping: async (config: NavidromeConfig): Promise<boolean> => {
+        const result = await navidromeApi.pingDetailed(config);
+        return result.ok;
     },
 
     getOpenSubsonicExtensions: async (config: NavidromeConfig): Promise<OpenSubsonicExtension[]> => {
@@ -336,78 +464,105 @@ export const navidromeApi = {
         };
     },
 
-    // Get album list
+    // Get album list (propagates NavidromeSubsonicError on failure)
     getAlbumList2: async (
         config: NavidromeConfig,
         type: 'alphabeticalByName' | 'alphabeticalByArtist' | 'newest' | 'recent' | 'frequent' | 'random' = 'alphabeticalByName',
         size: number = 50,
         offset: number = 0
     ): Promise<SubsonicAlbum[]> => {
-        try {
-            const res = await fetchSubsonic<AlbumList2Response>(config, 'getAlbumList2', {
-                type,
-                size: size.toString(),
-                offset: offset.toString(),
-            });
-            if (res['subsonic-response'].status === 'ok') {
-                return res['subsonic-response'].albumList2?.album || [];
-            }
-        } catch (e) {
-            console.error('[Navidrome] getAlbumList2 failed:', e);
-        }
-        return [];
+        const res = await fetchSubsonic<AlbumList2Response>(config, 'getAlbumList2', {
+            type,
+            size: size.toString(),
+            offset: offset.toString(),
+        });
+        return res['subsonic-response'].albumList2?.album || [];
     },
 
     // Get album details with songs
     getAlbum: async (config: NavidromeConfig, id: string): Promise<SubsonicAlbum | null> => {
         try {
             const res = await fetchSubsonic<AlbumResponse>(config, 'getAlbum', { id });
-            if (res['subsonic-response'].status === 'ok') {
-                return res['subsonic-response'].album;
-            }
+            return res['subsonic-response'].album;
         } catch (e) {
             console.error('[Navidrome] getAlbum failed:', e);
         }
         return null;
     },
 
+    // Get playlists (propagates NavidromeSubsonicError on failure)
     getPlaylists: async (config: NavidromeConfig): Promise<SubsonicPlaylist[]> => {
-        try {
-            const res = await fetchSubsonic<PlaylistsResponse>(config, 'getPlaylists');
-            if (res['subsonic-response'].status === 'ok') {
-                return res['subsonic-response'].playlists?.playlist || [];
-            }
-        } catch (e) {
-            console.error('[Navidrome] getPlaylists failed:', e);
-        }
-        return [];
+        const res = await fetchSubsonic<PlaylistsResponse>(config, 'getPlaylists');
+        return res['subsonic-response'].playlists?.playlist || [];
     },
 
     getPlaylist: async (config: NavidromeConfig, id: string): Promise<SubsonicPlaylist | null> => {
         try {
             const res = await fetchSubsonic<PlaylistResponse>(config, 'getPlaylist', { id });
-            if (res['subsonic-response'].status === 'ok') {
-                return res['subsonic-response'].playlist;
-            }
+            return res['subsonic-response'].playlist;
         } catch (e) {
             console.error('[Navidrome] getPlaylist failed:', e);
         }
         return null;
     },
 
+    // Throwing playlist write APIs: preserve structured Subsonic/HTTP/network errors for mutation ports and controllers.
+    createPlaylistOrThrow: async (
+        config: NavidromeConfig,
+        name: string,
+        songIds: string[] = []
+    ): Promise<SubsonicPlaylist> => {
+        const res = await fetchSubsonic<CreatePlaylistResponse>(config, 'createPlaylist', {
+            name,
+            songId: songIds,
+        });
+        const playlist = res['subsonic-response'].playlist;
+        if (!playlist) {
+            throw new NavidromeSubsonicError({
+                kind: 'protocol',
+                message: 'Navidrome did not return the created playlist',
+                endpoint: 'createPlaylist',
+            });
+        }
+        return playlist;
+    },
+
+    deletePlaylistOrThrow: async (config: NavidromeConfig, playlistId: string): Promise<void> => {
+        await fetchSubsonic<Record<string, never>>(config, 'deletePlaylist', {
+            id: playlistId,
+        });
+    },
+
+    updatePlaylistOrThrow: async (
+        config: NavidromeConfig,
+        playlistId: string,
+        options: {
+            name?: string;
+            comment?: string;
+            public?: boolean;
+            songIdsToAdd?: string[];
+            songIndexesToRemove?: number[];
+        }
+    ): Promise<void> => {
+        await fetchSubsonic<Record<string, never>>(config, 'updatePlaylist', {
+            playlistId,
+            ...(options.name ? { name: options.name } : {}),
+            ...(options.comment ? { comment: options.comment } : {}),
+            ...(typeof options.public === 'boolean' ? { public: options.public } : {}),
+            ...(options.songIdsToAdd?.length ? { songIdToAdd: options.songIdsToAdd } : {}),
+            ...(options.songIndexesToRemove?.length ? { songIndexToRemove: options.songIndexesToRemove } : {}),
+        });
+    },
+
+    // Legacy null/boolean-returning playlist write wrappers kept for backwards compatibility;
+    // mutation ports and interactive callers should use *OrThrow above to preserve structured error details.
     createPlaylist: async (
         config: NavidromeConfig,
         name: string,
         songIds: string[] = []
     ): Promise<SubsonicPlaylist | null> => {
         try {
-            const res = await fetchSubsonic<CreatePlaylistResponse>(config, 'createPlaylist', {
-                name,
-                songId: songIds,
-            });
-            if (res['subsonic-response'].status === 'ok') {
-                return res['subsonic-response'].playlist || null;
-            }
+            return await navidromeApi.createPlaylistOrThrow(config, name, songIds);
         } catch (e) {
             console.error('[Navidrome] createPlaylist failed:', e);
         }
@@ -416,10 +571,8 @@ export const navidromeApi = {
 
     deletePlaylist: async (config: NavidromeConfig, playlistId: string): Promise<boolean> => {
         try {
-            const res = await fetchSubsonic<Record<string, never>>(config, 'deletePlaylist', {
-                id: playlistId,
-            });
-            return res['subsonic-response'].status === 'ok';
+            await navidromeApi.deletePlaylistOrThrow(config, playlistId);
+            return true;
         } catch (e) {
             console.error('[Navidrome] deletePlaylist failed:', e);
         }
@@ -438,47 +591,26 @@ export const navidromeApi = {
         }
     ): Promise<boolean> => {
         try {
-            const res = await fetchSubsonic<Record<string, never>>(config, 'updatePlaylist', {
-                playlistId,
-                ...(options.name ? { name: options.name } : {}),
-                ...(options.comment ? { comment: options.comment } : {}),
-                ...(typeof options.public === 'boolean' ? { public: options.public } : {}),
-                ...(options.songIdsToAdd?.length ? { songIdToAdd: options.songIdsToAdd } : {}),
-                ...(options.songIndexesToRemove?.length ? { songIndexToRemove: options.songIndexesToRemove } : {}),
-            });
-            return res['subsonic-response'].status === 'ok';
+            await navidromeApi.updatePlaylistOrThrow(config, playlistId, options);
+            return true;
         } catch (e) {
             console.error('[Navidrome] updatePlaylist failed:', e);
         }
         return false;
     },
 
-    // null when the songs could not be read; an empty list is the server saying there are none.
-    getRandomSongs: async (config: NavidromeConfig, size: number = 100): Promise<SubsonicSong[] | null> => {
-        try {
-            const res = await fetchSubsonic<RandomSongsResponse>(config, 'getRandomSongs', {
-                size: size.toString(),
-            });
-            if (res['subsonic-response'].status === 'ok') {
-                return res['subsonic-response'].randomSongs?.song || [];
-            }
-        } catch (e) {
-            console.error('[Navidrome] getRandomSongs failed:', e);
-        }
-        return null;
+    // Get random songs (propagates NavidromeSubsonicError on failure; empty list means the server returned none).
+    getRandomSongs: async (config: NavidromeConfig, size: number = 100): Promise<SubsonicSong[]> => {
+        const res = await fetchSubsonic<RandomSongsResponse>(config, 'getRandomSongs', {
+            size: size.toString(),
+        });
+        return res['subsonic-response'].randomSongs?.song || [];
     },
 
-    // null when the songs could not be read; an empty list is the server saying there are none.
-    getStarred2: async (config: NavidromeConfig): Promise<SubsonicSong[] | null> => {
-        try {
-            const res = await fetchSubsonic<Starred2Response>(config, 'getStarred2');
-            if (res['subsonic-response'].status === 'ok') {
-                return res['subsonic-response'].starred2?.song || [];
-            }
-        } catch (e) {
-            console.error('[Navidrome] getStarred2 failed:', e);
-        }
-        return null;
+    // Get starred songs (propagates NavidromeSubsonicError on failure; empty list means the server returned none).
+    getStarred2: async (config: NavidromeConfig): Promise<SubsonicSong[]> => {
+        const res = await fetchSubsonic<Starred2Response>(config, 'getStarred2');
+        return res['subsonic-response'].starred2?.song || [];
     },
 
     // Star a song on the Navidrome server
@@ -524,17 +656,11 @@ export const navidromeApi = {
         return false;
     },
 
+    // Get artists (propagates NavidromeSubsonicError on failure)
     getArtists: async (config: NavidromeConfig): Promise<SubsonicArtist[]> => {
-        try {
-            const res = await fetchSubsonic<ArtistsIndexResponse>(config, 'getArtists');
-            if (res['subsonic-response'].status === 'ok') {
-                const indexes = res['subsonic-response'].artists?.index || [];
-                return indexes.flatMap(index => index.artist || []);
-            }
-        } catch (e) {
-            console.error('[Navidrome] getArtists failed:', e);
-        }
-        return [];
+        const res = await fetchSubsonic<ArtistsIndexResponse>(config, 'getArtists');
+        const indexes = res['subsonic-response'].artists?.index || [];
+        return indexes.flatMap(index => index.artist || []);
     },
 
     getArtist: async (config: NavidromeConfig, id: string): Promise<(SubsonicArtist & { album?: SubsonicAlbum[]; }) | null> => {
@@ -635,7 +761,7 @@ export const navidromeApi = {
         return null;
     },
 
-    // Search
+    // Search (propagates NavidromeSubsonicError on failure)
     search: async (
         config: NavidromeConfig,
         query: string,
@@ -645,22 +771,15 @@ export const navidromeApi = {
         songOffset: number = 0,
         albumOffset: number = 0
     ): Promise<Search3Response['searchResult3']> => {
-        try {
-            const res = await fetchSubsonic<Search3Response>(config, 'search3', {
-                query,
-                artistCount: artistCount.toString(),
-                albumCount: albumCount.toString(),
-                songCount: songCount.toString(),
-                songOffset: songOffset.toString(),
-                albumOffset: albumOffset.toString(),
-            });
-            if (res['subsonic-response'].status === 'ok') {
-                return res['subsonic-response'].searchResult3 || {};
-            }
-        } catch (e) {
-            console.error('[Navidrome] search failed:', e);
-        }
-        return {};
+        const res = await fetchSubsonic<Search3Response>(config, 'search3', {
+            query,
+            artistCount: artistCount.toString(),
+            albumCount: albumCount.toString(),
+            songCount: songCount.toString(),
+            songOffset: songOffset.toString(),
+            albumOffset: albumOffset.toString(),
+        });
+        return res['subsonic-response'].searchResult3 || {};
     },
 
     // Convert SubsonicSong to NavidromeSong (for playback)

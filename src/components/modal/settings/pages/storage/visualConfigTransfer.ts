@@ -13,7 +13,7 @@ import { useTypographySettingsStore } from '../../../../../stores/useTypographyS
 import { useVisualizerAssetStore } from '../../../../../stores/useVisualizerAssetStore';
 import { useVisualizerSettingsStore } from '../../../../../stores/useVisualizerSettingsStore';
 import type { DualTheme, ThemeMode, UrlBackgroundItem } from '../../../../../types';
-import { decompressConfig, readSavedCustomTheme } from '../../../../../utils/appearanceCodec';
+import { decompressConfig, readSavedCustomTheme, type AppearanceConfig } from '../../../../../utils/appearanceCodec';
 import { parseSubtitleOverlayLayout } from '../../../../../utils/lyrics/subtitleOverlayLayout';
 import { ACTIVATE_CUSTOM_THEME_KEY, buildImportPlan, THEME_DARK_KEY, THEME_LIGHT_KEY, type ImportPlan } from '../../../../../utils/appearanceImportPlan';
 import { isFontFamilyAvailable } from '../../../../../utils/fontAvailability';
@@ -72,7 +72,7 @@ export const buildCurrentConfig = (theme: ConfigThemeControls, exportThemeType: 
  * waits for the confirmation, because a config can change settings it never mentions (unpinning a
  * custom theme, discarding an uploaded font). Throws when the text cannot be read.
  */
-export const planConfigImport = (text: string, theme: ConfigThemeControls): { config: any; plan: ImportPlan } => {
+export const planConfigImport = (text: string, theme: ConfigThemeControls): { config: AppearanceConfig; plan: ImportPlan } => {
     // Import accepts a bare shortcode/JSON or a full OBS URL (extracting its cfg param), so a look can be re-tuned from someone's link.
     const config = decompressConfig(extractCfgFromInput(text));
     const customFont = useTypographySettingsStore.getState().lyricsCustomFont;
@@ -87,7 +87,7 @@ export const planConfigImport = (text: string, theme: ConfigThemeControls): { co
         customFontSource: customFont?.source ?? null,
         customFontLabel: customFont?.label ?? customFont?.family ?? null,
         incomingFontAvailable: config.lyricsCustomFontFamily
-            ? isFontFamilyAvailable(String(config.lyricsCustomFontFamily))
+            ? isFontFamilyAvailable(config.lyricsCustomFontFamily)
             : undefined,
         isCustomThemeActive: theme.bgMode === 'custom',
         // A config names an uploaded image or emoji pack by source, but never carries it.
@@ -104,7 +104,7 @@ export const planConfigImport = (text: string, theme: ConfigThemeControls): { co
  * Applies the picked changes of a config. `keys` are the plan's change keys, which are the config
  * field names apart from the two theme sides. Anything not picked is left exactly as it is.
  */
-export const applyImportedConfig = (config: any, keys: string[], theme: ConfigThemeControls): void => {
+export const applyImportedConfig = (config: AppearanceConfig, keys: string[], theme: ConfigThemeControls): void => {
     const has = (key: string) => keys.includes(key);
     const storeVisualizer = useVisualizerSettingsStore.getState();
     const storeTypographySettings = useTypographySettingsStore.getState();
@@ -113,14 +113,14 @@ export const applyImportedConfig = (config: any, keys: string[], theme: ConfigTh
 
     // 1. Restore Theme, per side: taking someone's night colours must not drag their day
     // ones along, so the side that was not picked keeps whatever is saved now.
-    const savesTheme = Boolean(config.theme) && (has(THEME_LIGHT_KEY) || has(THEME_DARK_KEY));
-    if (savesTheme) {
-        const base = theme.customTheme ?? config.theme;
+    const incomingTheme = config.theme;
+    if (incomingTheme && (has(THEME_LIGHT_KEY) || has(THEME_DARK_KEY))) {
+        const base = theme.customTheme ?? incomingTheme;
         // Saving already switches the mode to custom (see saveCustomDualTheme), which is why
         // the plan links the activate row to the side rows instead of offering it separately.
         theme.onSaveCustomTheme({
-            light: has(THEME_LIGHT_KEY) ? config.theme.light : base.light,
-            dark: has(THEME_DARK_KEY) ? config.theme.dark : base.dark,
+            light: has(THEME_LIGHT_KEY) ? incomingTheme.light : base.light,
+            dark: has(THEME_DARK_KEY) ? incomingTheme.dark : base.dark,
         });
     } else if (has(ACTIVATE_CUSTOM_THEME_KEY)) {
         // Nothing to save -- the incoming theme is the one already stored, so this row is
@@ -132,17 +132,17 @@ export const applyImportedConfig = (config: any, keys: string[], theme: ConfigTh
     if (has('visualizerMode') && config.visualizerMode) {
         storeVisualizer.handleSetVisualizerMode(config.visualizerMode, { preserveRandom: true });
     }
-    if (has('randomVisualizerModes')) {
+    if (has('randomVisualizerModes') && Array.isArray(config.randomVisualizerModes)) {
         storeVisualizer.handleSetRandomVisualizerModes(config.randomVisualizerModes);
     }
     if (has('randomVisualizerModePerSong')) {
         storeVisualizer.handleToggleRandomVisualizerModePerSong(Boolean(config.randomVisualizerModePerSong));
     }
-    if (has('visualizerOpacity')) {
+    if (has('visualizerOpacity') && typeof config.visualizerOpacity === 'number') {
         storeVisualizer.handleSetVisualizerOpacity(config.visualizerOpacity);
     }
     if (has('lyricRenderQuality')) {
-        storeVisualizer.handleSetLyricRenderQuality(normalizeLyricRenderQuality((config as { lyricRenderQuality?: unknown }).lyricRenderQuality));
+        storeVisualizer.handleSetLyricRenderQuality(normalizeLyricRenderQuality(config.lyricRenderQuality));
     }
     if (has('playerHeaderBlur')) {
         usePlayerChromeSettingsStore.getState().handleTogglePlayerHeaderBlur(Boolean(config.playerHeaderBlur));
@@ -170,7 +170,7 @@ export const applyImportedConfig = (config: any, keys: string[], theme: ConfigTh
     if (has('subtitleUpcomingLyricsBlur')) {
         storeTypographySettings.handleToggleSubtitleUpcomingLyricsBlur(Boolean(config.subtitleUpcomingLyricsBlur));
     }
-    if (has('subtitleOverlayOpacity')) {
+    if (has('subtitleOverlayOpacity') && typeof config.subtitleOverlayOpacity === 'number') {
         storeTypographySettings.handleSetSubtitleOverlayOpacity(config.subtitleOverlayOpacity);
     }
     if (has('showHarmonySubtitle')) {
@@ -183,7 +183,7 @@ export const applyImportedConfig = (config: any, keys: string[], theme: ConfigTh
     if (has('visualizerBackgroundMode') && config.visualizerBackgroundMode) {
         storeVisualizer.handleSetVisualizerBackgroundMode(config.visualizerBackgroundMode);
     }
-    if (has('backgroundOpacity')) {
+    if (has('backgroundOpacity') && typeof config.backgroundOpacity === 'number') {
         storeVisualizer.handleSetBackgroundOpacity(config.backgroundOpacity);
     }
     // Each of these four setters raises its own toast. They fire before the importSuccess
@@ -205,37 +205,37 @@ export const applyImportedConfig = (config: any, keys: string[], theme: ConfigTh
     if (has('lyricsFontStyle') && config.lyricsFontStyle) {
         storeTypographySettings.handleSetLyricsFontStyle(config.lyricsFontStyle);
     }
-    if (has('lyricsFontScale')) {
+    if (has('lyricsFontScale') && typeof config.lyricsFontScale === 'number') {
         storeTypographySettings.handleSetLyricsFontScale(config.lyricsFontScale);
     }
-    if (has('lyricsFontWeight')) {
+    if (has('lyricsFontWeight') && config.lyricsFontWeight !== undefined) {
         storeTypographySettings.handleSetLyricsFontWeight(config.lyricsFontWeight);
     }
-    if (has('lyricsFontFallbackFamilies') && config.lyricsFontFallbackFamilies) {
+    if (has('lyricsFontFallbackFamilies') && Array.isArray(config.lyricsFontFallbackFamilies)) {
         storeTypographySettings.handleSetLyricsFontFallbackFamilies(config.lyricsFontFallbackFamilies);
     }
     // Only a system family is portable. Setting one evicts an uploaded font and deletes
     // its stored file, which is why the confirmation calls that out separately.
     if (has('lyricsCustomFontFamily') && config.lyricsCustomFontFamily) {
-        const family = String(config.lyricsCustomFontFamily);
+        const family = config.lyricsCustomFontFamily;
         useTypographySettingsStore.getState().handleSetLyricsCustomFont({ source: 'system', family, label: family });
     }
     if (has('subtitleFontInheritsLyrics')) {
         storeTypographySettings.handleSetSubtitleFontInheritsLyrics(Boolean(config.subtitleFontInheritsLyrics));
     }
-    if (has('subtitleFontScale')) {
+    if (has('subtitleFontScale') && typeof config.subtitleFontScale === 'number') {
         storeTypographySettings.handleSetSubtitleFontScale(config.subtitleFontScale);
     }
     if (has('subtitleFontStyle') && config.subtitleFontStyle) {
         storeTypographySettings.handleSetSubtitleFontStyle(config.subtitleFontStyle);
     }
-    if (has('subtitleFontWeight')) {
+    if (has('subtitleFontWeight') && config.subtitleFontWeight !== undefined) {
         storeTypographySettings.handleSetSubtitleFontWeight(config.subtitleFontWeight);
     }
-    if (has('subtitleFontFamily')) {
+    if (has('subtitleFontFamily') && config.subtitleFontFamily !== undefined) {
         storeTypographySettings.handleSetSubtitleFontFamily(config.subtitleFontFamily);
     }
-    if (has('subtitleFontFallbackFamilies') && config.subtitleFontFallbackFamilies) {
+    if (has('subtitleFontFallbackFamilies') && Array.isArray(config.subtitleFontFallbackFamilies)) {
         storeTypographySettings.handleSetSubtitleFontFallbackFamilies(config.subtitleFontFallbackFamilies);
     }
 
@@ -246,7 +246,10 @@ export const applyImportedConfig = (config: any, keys: string[], theme: ConfigTh
         storeVisualizer.handleSetSmartBeat(config.smartBeat);
     }
     if (has('visualizerTunings') && config.visualizerTunings) {
-        applyVisualizerTuningsToSettings(useVisualizerSettingsStore.getState() as unknown as Record<string, unknown>, config.visualizerTunings);
+        applyVisualizerTuningsToSettings(
+            useVisualizerSettingsStore.getState() as unknown as Record<string, unknown>,
+            config.visualizerTunings,
+        );
     }
     if (!config.visualizerTunings) {
         // Frozen: the 13 lyric-style tunings below predate the visualizerTunings bundle, which carries any
@@ -330,7 +333,7 @@ export const applyImportedConfig = (config: any, keys: string[], theme: ConfigTh
     if (has('stageTrackPillTimeoutSec') && Number.isFinite(Number(config.stageTrackPillTimeoutSec))) {
         storeStageSettings.handleSetStageTrackPillTimeoutSec(Number(config.stageTrackPillTimeoutSec));
     }
-    if (has('stageTrackPillPosition')) {
+    if (has('stageTrackPillPosition') && config.stageTrackPillPosition !== undefined) {
         storeStageSettings.handleSetStageTrackPillPosition(config.stageTrackPillPosition);
     }
     if (has('stageTrackPillOnHome')) {

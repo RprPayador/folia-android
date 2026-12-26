@@ -126,7 +126,7 @@ describe('lyric style tunings travel in the bundle alone', () => {
             .toEqual(new Set(tuningFiles.map(file => file.mode)));
 
         // What applyImportedConfig (pages/storage/visualConfigTransfer.ts) does when that row is taken.
-        applyVisualizerTuningsToSettings(readStore(), incoming.visualizerTunings);
+        applyVisualizerTuningsToSettings(readStore(), incoming.visualizerTunings ?? {});
 
         expect(readTunings()).toEqual(exported);
     });

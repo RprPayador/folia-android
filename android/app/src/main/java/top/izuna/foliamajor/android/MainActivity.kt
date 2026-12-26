@@ -1,7 +1,6 @@
 package top.izuna.foliamajor.android
 
 import android.Manifest
-import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -25,7 +24,6 @@ import top.izuna.foliamajor.android.netease.NeteaseBridge
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
-import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.util.concurrent.atomic.AtomicLong
 
@@ -80,11 +78,9 @@ class MainActivity : BridgeActivity() {
         AndroidLocalMediaProxy.create(applicationContext)
     }
     private val intentState = MainActivityIntentState()
+    private val pendingHandoff = MainActivityPendingHandoffCoordinator(intentState)
     private var notificationPermissionRequested = false
     private var lastNotificationPermissionGranted = false
-    private var pendingVerificationLink: DetectedVerificationLink? = null
-    private var pendingOAuthCallbackUrl: String? = null
-    private var pendingSharedContent: SharedContentPayload? = null
     private var webViewPageLoaded: Boolean = false
     private val shareContentSeq = AtomicLong(0L)
 
@@ -126,34 +122,24 @@ class MainActivity : BridgeActivity() {
         })
     }
 
-    private fun isLaunchedFromHistory(incoming: Intent?): Boolean =
-        incoming != null && (incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
-
     private fun handleIncomingOAuthRedirect(incoming: Intent?) {
-        if (incoming == null || incoming.action != Intent.ACTION_VIEW || isLaunchedFromHistory(incoming)) return
-        val rawUrl = incoming.data?.toString()?.trim().orEmpty()
-        if (rawUrl.isEmpty()) return
-        if (!SoundCloudOAuthManager.isCallbackUrl(rawUrl, BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI)) {
-            return
-        }
-        if (!intentState.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, rawUrl)) {
-            clearConsumedIntent()
-            return
-        }
-        clearConsumedIntent()
+        if (incoming == null) return
         val plugin = FoliaAndroidPlugin.activeInstance
-        if (plugin != null) {
-            plugin.handleIncomingSoundCloudOAuthCallback(rawUrl)
-        } else {
-            pendingOAuthCallbackUrl = rawUrl
-        }
+        pendingHandoff.handleIncomingOAuthRedirect(
+            action = incoming.action,
+            dataUrl = incoming.data?.toString(),
+            flags = incoming.flags,
+            expectedRedirectUri = BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI,
+            isPluginReady = plugin != null,
+            onClearConsumedIntent = ::clearConsumedIntent,
+            onDeliverImmediately = { rawUrl ->
+                plugin?.handleIncomingSoundCloudOAuthCallback(rawUrl)
+            },
+        )
     }
 
-    internal fun consumePendingOAuthCallbackUrl(): String? {
-        val url = pendingOAuthCallbackUrl
-        pendingOAuthCallbackUrl = null
-        return url
-    }
+    internal fun consumePendingOAuthCallbackUrl(): String? =
+        pendingHandoff.consumePendingOAuthCallbackUrl()
 
     private fun handleIncomingShareIntent(incoming: Intent?) {
         if (incoming == null) return
@@ -168,48 +154,35 @@ class MainActivity : BridgeActivity() {
             extraText = sharedText,
             extraSubject = sharedSubject,
         )
-        when (val outcome = IncomingShareIntentResolver.dispatch(
+        val plugin = FoliaAndroidPlugin.activeInstance
+        pendingHandoff.handleIncomingShareIntent(
             input = input,
-            intentState = intentState,
+            isPluginReady = plugin != null,
+            isWebViewLoaded = webViewPageLoaded && bridge?.webView != null,
             nextSeq = { shareContentSeq.incrementAndGet() },
-        )) {
-            IncomingShareDispatchOutcome.Ignored -> return
-            IncomingShareDispatchOutcome.Duplicate -> {
-                clearConsumedIntent()
-                return
-            }
-            is IncomingShareDispatchOutcome.DeliverVerificationLink -> {
-                clearConsumedIntent()
-                val plugin = FoliaAndroidPlugin.activeInstance
-                if (plugin != null) {
-                    plugin.handleIncomingVerificationLink(outcome.detected)
-                } else {
-                    pendingVerificationLink = outcome.detected
-                }
-            }
-            is IncomingShareDispatchOutcome.DeliverSharedContent -> {
-                clearConsumedIntent()
-                pendingSharedContent = outcome.payload
-                if (webViewPageLoaded) {
-                    flushPendingSharedContentToWebView()
-                }
-            }
-        }
+            onClearConsumedIntent = ::clearConsumedIntent,
+            onDeliverVerificationImmediately = { detected ->
+                plugin?.handleIncomingVerificationLink(detected)
+            },
+            onFlushSharedContent = ::dispatchSharedContentToWebView,
+        )
     }
 
     private fun flushPendingSharedContentToWebView() {
-        val payload = pendingSharedContent ?: return
         val webView = bridge?.webView ?: return
-        pendingSharedContent = null
+        val payload = pendingHandoff.consumePendingSharedContent() ?: return
         val js = IncomingShareIntentResolver.buildWebDispatchScript(payload)
         webView.post { webView.evaluateJavascript(js, null) }
     }
 
-    internal fun consumePendingVerificationLink(): DetectedVerificationLink? {
-        val link = pendingVerificationLink
-        pendingVerificationLink = null
-        return link
+    private fun dispatchSharedContentToWebView(payload: SharedContentPayload) {
+        val webView = bridge?.webView ?: return
+        val js = IncomingShareIntentResolver.buildWebDispatchScript(payload)
+        webView.post { webView.evaluateJavascript(js, null) }
     }
+
+    internal fun consumePendingVerificationLink(): DetectedVerificationLink? =
+        pendingHandoff.consumePendingVerificationLink()
 
     @Suppress("DEPRECATION")
     private fun configureEdgeToEdge() {
@@ -231,52 +204,52 @@ class MainActivity : BridgeActivity() {
             // --folia-safe-* and shift bottom touch hitboxes up by 32-56dp) while still respecting
             // active IME height for text inputs.
             val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
-            val imeBottom = if (imeVisible) {
-                windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            } else {
-                0
-            }
+            val imeBottom = windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val sysAndCutout = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            val cutoutOnly = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val statusBarVisible = windowInsets.isVisible(WindowInsetsCompat.Type.statusBars())
+            val navigationBarVisible = windowInsets.isVisible(WindowInsetsCompat.Type.navigationBars())
+            val plan = MainActivityEdgeToEdgePolicy.compute(
+                immersive = immersive,
+                imeVisible = imeVisible,
+                imeBottomPx = imeBottom,
+                systemBarsAndCutout = EdgeInsetsPx(
+                    left = sysAndCutout.left,
+                    top = sysAndCutout.top,
+                    right = sysAndCutout.right,
+                    bottom = sysAndCutout.bottom,
+                ),
+                displayCutout = EdgeInsetsPx(
+                    left = cutoutOnly.left,
+                    top = cutoutOnly.top,
+                    right = cutoutOnly.right,
+                    bottom = cutoutOnly.bottom,
+                ),
+                density = resources.displayMetrics.density,
+                statusBarVisible = statusBarVisible,
+                navigationBarVisible = navigationBarVisible,
+            )
             if (
                 view.paddingLeft != 0 ||
                 view.paddingTop != 0 ||
                 view.paddingRight != 0 ||
-                view.paddingBottom != imeBottom
+                view.paddingBottom != plan.decorBottomPaddingPx
             ) {
-                view.setPadding(0, 0, 0, imeBottom)
+                view.setPadding(0, 0, 0, plan.decorBottomPaddingPx)
             }
-            // While immersive playback is active, keep only physical cutout insets so transient
-            // swipe-revealed bars never trigger a full-page WebView reflow.
-            val insetMask = if (immersive) {
-                WindowInsetsCompat.Type.displayCutout()
-            } else {
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            }
-            val activeInsets = windowInsets.getInsets(insetMask)
-            // When the IME is visible, decorView bottom padding already covers the keyboard and
-            // navigation bar, so zero the forwarded bottom safe inset to prevent duplicate gaps.
-            val forwardedInsets = if (imeVisible && activeInsets.bottom != 0) {
-                Insets.of(activeInsets.left, activeInsets.top, activeInsets.right, 0)
-            } else {
-                activeInsets
-            }
-            val statusBarVisible = windowInsets.isVisible(WindowInsetsCompat.Type.statusBars())
-            val navigationBarVisible = windowInsets.isVisible(WindowInsetsCompat.Type.navigationBars())
-            val next = SystemBarsState.fromPixels(
-                topPx = activeInsets.top,
-                rightPx = activeInsets.right,
-                bottomPx = activeInsets.bottom,
-                leftPx = activeInsets.left,
-                density = resources.displayMetrics.density,
-                immersive = immersive,
-                statusBarVisible = statusBarVisible,
-                navigationBarVisible = navigationBarVisible,
-                imeVisible = imeVisible,
-            )
-            if (systemBarsTracker.update(next)) {
-                dispatchSystemBarsState(next)
+            if (systemBarsTracker.update(plan.systemBarsState)) {
+                dispatchSystemBarsState(plan.systemBarsState)
             }
             // Forward synchronized system-bar/cutout insets to WebView so env(safe-area-inset-*)
             // matches --android-safe-* in both normal and immersive modes without extra padding.
+            val forwardedInsets = Insets.of(
+                plan.forwardedInsets.left,
+                plan.forwardedInsets.top,
+                plan.forwardedInsets.right,
+                plan.forwardedInsets.bottom,
+            )
             val passthroughInsets = WindowInsetsCompat.Builder(windowInsets)
                 .setInsets(
                     WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
@@ -405,19 +378,17 @@ class MainActivity : BridgeActivity() {
             override fun handleOnBackPressed() {
                 val webView = bridge?.webView
                 if (webView == null) {
-                    moveTaskToBack(true)
+                    if (MainActivityBackPolicy.resolveBackDecision(hasWebView = false, jsResult = null) ==
+                        MainActivityBackDecision.MOVE_TASK_TO_BACK
+                    ) {
+                        moveTaskToBack(true)
+                    }
                     return
                 }
-                val js = """
-                    (function(){
-                        var ev = new CustomEvent('folia-android-back', { cancelable: true });
-                        window.dispatchEvent(ev);
-                        return ev.defaultPrevented ? 'handled' : 'unhandled';
-                    })();
-                """.trimIndent()
-                webView.evaluateJavascript(js) { raw ->
-                    val handled = raw != null && raw.contains("handled") && !raw.contains("unhandled")
-                    if (!handled) {
+                webView.evaluateJavascript(MainActivityBackPolicy.BACK_DISPATCH_SCRIPT) { raw ->
+                    if (MainActivityBackPolicy.resolveBackDecision(hasWebView = true, jsResult = raw) ==
+                        MainActivityBackDecision.MOVE_TASK_TO_BACK
+                    ) {
                         moveTaskToBack(true)
                     }
                 }
@@ -508,19 +479,21 @@ class MainActivity : BridgeActivity() {
                 activeLoginDialog.onHostResumed()
             }
         }
-        val pendingOAuth = consumePendingOAuthCallbackUrl()
-        if (pendingOAuth != null) {
-            FoliaAndroidPlugin.activeInstance?.handleIncomingSoundCloudOAuthCallback(pendingOAuth)
-        } else {
-            FoliaAndroidPlugin.activeInstance?.onHostResumed()
-        }
-        val pending = consumePendingVerificationLink()
-        if (pending != null) {
-            FoliaAndroidPlugin.activeInstance?.handleIncomingVerificationLink(pending)
-        }
-        if (webViewPageLoaded) {
-            flushPendingSharedContentToWebView()
-        }
+        val plugin = FoliaAndroidPlugin.activeInstance
+        pendingHandoff.dispatchOnResume(
+            pluginAvailable = plugin != null,
+            onDeliverOAuth = { pendingOAuth ->
+                plugin?.handleIncomingSoundCloudOAuthCallback(pendingOAuth)
+            },
+            onHostResumed = {
+                plugin?.onHostResumed()
+            },
+            onDeliverVerification = { pending ->
+                plugin?.handleIncomingVerificationLink(pending)
+            },
+            webViewPageLoaded = webViewPageLoaded && bridge?.webView != null,
+            onFlushSharedContent = ::dispatchSharedContentToWebView,
+        )
     }
 
     override fun onStart() {
@@ -543,17 +516,19 @@ class MainActivity : BridgeActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            FoliaHttpClients.dispatcher.executorService.execute {
-                FoliaHttpClients.evictIdleConnections()
-            }
-        }
+        MainActivityLifecycleCleanup.handleTrimMemory(
+            level = level,
+            executeAsync = { task -> FoliaHttpClients.dispatcher.executorService.execute(task) },
+            evictIdleConnections = { FoliaHttpClients.evictIdleConnections() },
+        )
     }
 
     override fun onDestroy() {
-        FoliaHttpClients.cancelByTag(httpScopeTag)
-        neteaseBridge.close()
-        SourceWebViewLoginDialog.dismissForHost(this)
+        MainActivityLifecycleCleanup.handleDestroy(
+            cancelScopedRequests = { FoliaHttpClients.cancelByTag(httpScopeTag) },
+            closeNeteaseBridge = { neteaseBridge.close() },
+            dismissLoginDialog = { SourceWebViewLoginDialog.dismissForHost(this) },
+        )
         super.onDestroy()
     }
 }

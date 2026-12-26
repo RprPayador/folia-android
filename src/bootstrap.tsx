@@ -4,6 +4,7 @@ import './i18n/config';
 import './index.css';
 import App from './App';
 import AppSplashGate from './components/AppSplashGate';
+import RootErrorBoundary from './components/RootErrorBoundary';
 import { MotionConfigRoot } from './components/MotionConfigRoot';
 import RemoteControlApp from './components/remote/RemoteControlApp';
 import ObsBrowserSourceApp from './components/obs/ObsBrowserSourceApp';
@@ -25,6 +26,7 @@ import { isNavidromeEnabled } from './services/navidromeService';
 import { setNavidromeEnabledState } from './stores/useLibraryStore';
 import { installUiZoom } from './services/uiZoomRuntime';
 import { isMainAppSurface, isObsBrowserSourceSurface, isPerfCheckSurface, isRemoteControlSurface, obsSourceKind } from './utils/appSurface';
+import { runStartupStep } from './utils/startupRecovery';
 // 副作用 import：store 在模块加载时就把 `<html data-reduce-motion>` 写好并保持同步。放在 bootstrap
 // 而不是 App 里，是因为下面按 URL 挂的根不止 App —— 远程控制窗口的进度辉光也读这个属性。
 import './stores/useMotionSettingsStore';
@@ -46,10 +48,12 @@ import './stores/useMotionSettingsStore';
 // and nowhere else: the export window waits for its mods in full.
 const FIRST_SCREEN_MOD_WAIT_MS = 1500;
 
+const runBootstrapStep = (label: string, step: () => void): boolean => runStartupStep('Bootstrap', label, step);
+
 // #394: with a selection on the page, native drag-and-drop would hijack slider gestures. Installed
 // here, for every surface this bundle mounts, rather than inside App so the remote-control and OBS
 // roots are covered too and App.tsx does not grow. See utils/nativeDragGuard.ts.
-installNativeDragGuard();
+runBootstrapStep('installNativeDragGuard', installNativeDragGuard);
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -83,17 +87,19 @@ const renderApp = () => root.render(
     <React.StrictMode>
       <MotionConfigRoot>
         <AppSplashGate>
-          {isNowPlayingObsSource
-            ? <ObsNowPlayingSourceApp />
-            : isPlayerCapObsSource
-              ? <ObsPlayerCapSourceApp />
-              : isObsBrowserSource
-                ? <ObsBrowserSourceApp />
-                : isRemoteControl
-                  ? <RemoteControlApp />
-                  : isPerfCheckSurface
-                    ? <React.Suspense fallback={null}><PerfCheckApp /></React.Suspense>
-                    : <FirstScreenMounted><App /></FirstScreenMounted>}
+          <RootErrorBoundary>
+            {isNowPlayingObsSource
+              ? <ObsNowPlayingSourceApp />
+              : isPlayerCapObsSource
+                ? <ObsPlayerCapSourceApp />
+                : isObsBrowserSource
+                  ? <ObsBrowserSourceApp />
+                  : isRemoteControl
+                    ? <RemoteControlApp />
+                    : isPerfCheckSurface
+                      ? <React.Suspense fallback={null}><PerfCheckApp /></React.Suspense>
+                      : <FirstScreenMounted><App /></FirstScreenMounted>}
+          </RootErrorBoundary>
         </AppSplashGate>
       </MotionConfigRoot>
     </React.StrictMode>
@@ -102,23 +108,23 @@ const renderApp = () => root.render(
 // Library suites declare their chrome actions in their manifests; the palette cannot import the
 // registry, so the commands are put into its list here, before anything renders (main window only,
 // like the mod commands below). A clashing execute shortcut throws here, at startup.
-if (isMainApp) installLibrarySuiteChromeCommands();
+if (isMainApp) runBootstrapStep('installLibrarySuiteChromeCommands', installLibrarySuiteChromeCommands);
 // The web build has no mod runtime: its three platforms are registered here, in every window, before
 // anything renders (Folium 2.0 plan §8, services/onlineMusic/web/). The desktop gets them from their source mods.
-if (!isModsBridgeAvailable()) registerWebSources();
+if (!isModsBridgeAvailable()) runBootstrapStep('registerWebSources', () => { registerWebSources(); });
 // One search command per registered online source (no default platform), put in again when the sources change.
-if (isMainApp) installProviderSearchCommands();
+if (isMainApp) runBootstrapStep('installProviderSearchCommands', installProviderSearchCommands);
 // One command per state each source can be switched to (Settings → Sources), following the main process's states.
-if (isMainApp) installSourceSwitchCommands();
+if (isMainApp) runBootstrapStep('installSourceSwitchCommands', installSourceSwitchCommands);
 // One #tag command per song-note tag (opens the scratchpad's Moments sheet at that tag), following the tags.
-if (isMainApp) installSongNoteTagCommands();
+if (isMainApp) runBootstrapStep('installSongNoteTagCommands', installSongNoteTagCommands);
 
 // 界面缩放（#1264）在首屏渲染前套上，免得先按 100% 排一遍版再缩。只缩主窗口。
-if (isMainApp) installUiZoom();
+if (isMainApp) runBootstrapStep('installUiZoom', installUiZoom);
 
 // 保存的歌词样式可以趁首屏加载遮罩还在时先准备（雾笺在后台编着色器，见 visualizer/prewarmVisualizers.ts）。
 // 不等它，和下面的 mod 加载一起跑；别的启动慢的样式等首屏出来、页面空闲时再准备（FirstScreenMounted）。
-if (isMainApp) prewarmSavedVisualizer();
+if (isMainApp) runBootstrapStep('prewarmSavedVisualizer', prewarmSavedVisualizer);
 
 const bootFolium = async () => {
     if (!isMainApp) return;
@@ -145,6 +151,6 @@ void Promise.allSettled([bootFolium(), bootNavidrome()])
     .finally(() => {
         // Not in the performance check's window: the cover migration it may start writes through a
         // first-party channel (the main window runs it).
-        if (!isPerfCheckSurface) initializeLocalCoverRuntime();
+        if (!isPerfCheckSurface) runBootstrapStep('initializeLocalCoverRuntime', initializeLocalCoverRuntime);
         renderApp();
     });

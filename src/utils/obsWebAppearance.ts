@@ -1,10 +1,20 @@
-import type { LyricRenderQuality, SubtitleContentMode, SubtitleOverlayLayout, Theme, VisualizerMode } from '../types';
+import type {
+  LatentBackgroundTuning,
+  LyricRenderQuality,
+  MonetBackgroundTuning,
+  NomandBackgroundTuning,
+  SoraBackgroundTuning,
+  SubtitleContentMode,
+  SubtitleOverlayLayout,
+  Theme,
+  VisualizerMode,
+} from '../types';
 import type { VisualizerTuningBundle } from '../components/visualizer/tuningRegistry';
 import type { VisualizerBackgroundConfig } from '../components/visualizer/backgrounds/definition';
 // OBS 覆盖层不加载 mods（initModVisualizers 需要 Electron 桥接，web 上是 no-op），
 // 所以短码里的模式只可能是内建的。
 import { DEFAULT_VISUALIZER_MODE, isBuiltinVisualizerMode } from '../types/visualizerModes';
-import { decompressConfig } from './appearanceCodec';
+import { decompressConfig, type AppearanceConfig } from './appearanceCodec';
 import { parseSubtitleOverlayLayout } from './lyrics/subtitleOverlayLayout';
 import { normalizeLyricRenderQuality } from './lyricRenderQuality';
 import type { ObsAiConfig } from '../services/aiText';
@@ -123,7 +133,7 @@ export function buildObsAppearanceFromShortcode(
   cfg: string | null,
   { isDaylight, transparent, visualizerOverride, themeMode }: BuildAppearanceOptions,
 ): ObsWebAppearance {
-  let decoded: any = null;
+  let decoded: AppearanceConfig | null = null;
   if (cfg) {
     try {
       decoded = decompressConfig(cfg);
@@ -162,10 +172,10 @@ export function buildObsAppearanceFromShortcode(
       disableGeometricBackground: decoded?.disableVisualizerGeometricBackground,
       disableVignette: decoded?.disableVisualizerVignette,
     },
-    monet: decoded?.monetBackgroundTuning ? { tuning: decoded.monetBackgroundTuning } : undefined,
-    nomand: decoded?.nomandBackgroundTuning ? { tuning: decoded.nomandBackgroundTuning } : undefined,
-    latent: decoded?.latentBackgroundTuning ? { tuning: decoded.latentBackgroundTuning } : undefined,
-    sora: decoded?.soraBackgroundTuning ? { tuning: decoded.soraBackgroundTuning } : undefined,
+    monet: decoded?.monetBackgroundTuning ? { tuning: decoded.monetBackgroundTuning as MonetBackgroundTuning } : undefined,
+    nomand: decoded?.nomandBackgroundTuning ? { tuning: decoded.nomandBackgroundTuning as NomandBackgroundTuning } : undefined,
+    latent: decoded?.latentBackgroundTuning ? { tuning: decoded.latentBackgroundTuning as LatentBackgroundTuning } : undefined,
+    sora: decoded?.soraBackgroundTuning ? { tuning: decoded.soraBackgroundTuning as SoraBackgroundTuning } : undefined,
     url: (urlBackgroundItems || decoded?.urlBackgroundSelectedId)
       ? { items: urlBackgroundItems, selectedId: decoded?.urlBackgroundSelectedId }
       : undefined,

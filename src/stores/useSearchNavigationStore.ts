@@ -23,6 +23,8 @@ const LAST_HOME_ONLINE_TAB_KEY = 'last_home_online_tab';
 /** 搜索历史：字符串数组的 JSON，最近的在前。列表的规则（去重、淘汰）在 utils/searchHistory.ts。 */
 const SEARCH_HISTORY_KEY = 'folia_search_history_v1';
 const DEFAULT_SEARCH_LIMIT = 30;
+export const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+export const SEARCH_CACHE_MAX_ENTRIES = 50;
 export type SearchSource = OnlineProviderId | 'local' | 'navidrome';
 export type SearchReturnView = 'home' | 'player';
 /** 搜什么：单曲、专辑或歌单。在线平台搜得到几种问 omni.getProviderSearchKinds，本地与 Navidrome 三种都有。 */
@@ -77,6 +79,12 @@ type SearchCacheEntry = {
     hasMore: boolean;
     total: number | null;
     scrollTop: number;
+    cachedAt?: number;
+};
+
+type SearchCacheEpochs = {
+    global: number;
+    bySource: Partial<Record<SearchSource, number>>;
 };
 
 interface SearchNavigationState {
@@ -103,7 +111,8 @@ interface SearchNavigationState {
     limit: number;
     hasMore: boolean;
     scrollTop: number;
-    searchCache: Record<string, SearchCacheEntry>;
+    searchCache: Partial<Record<string, SearchCacheEntry>>;
+    searchCacheEpochs: SearchCacheEpochs;
     /**
      * 搜过的词，最近的在前（跨会话保留）。只由 submitSearch 记：所有搜索入口都经过它，
      * 所以这里不提供「记一条」的动作，界面只能读、删一条或清空。
@@ -111,6 +120,8 @@ interface SearchNavigationState {
     searchHistory: string[];
     forgetSearchHistoryQuery: (query: string) => void;
     clearSearchHistory: () => void;
+    /** 使指定音源或全部音源的内存搜索缓存失效，避免数据源变更后命中过期结果。 */
+    invalidateSearchCache: (source?: SearchSource) => void;
     setHomeViewTab: (tab: HomeViewTab) => void;
     setSearchQuery: (query: string) => void;
     setSearchScrollTop: (scrollTop: number) => void;
@@ -131,9 +142,95 @@ interface SearchNavigationState {
     loadMoreSearchResults: (payload: { deps: SearchExecutorDeps; }) => Promise<void>;
 }
 
-const getSearchCacheKey = (query: string, sourceTab: SearchSource, kind: SearchKind) => (
-    `${sourceTab}:${kind}:${query.trim().toLowerCase()}`
-);
+const getNavidromeSearchScope = (): string => {
+    const config = getNavidromeConfig();
+    if (!config) return 'unconfigured';
+    const normalizedUrl = typeof config.serverUrl === 'string'
+        ? config.serverUrl.trim().replace(/\/+$/, '').toLowerCase()
+        : '';
+    const normalizedUser = typeof config.username === 'string' ? config.username.trim() : '';
+    return `${normalizedUrl}|${normalizedUser}`;
+};
+
+const getSearchCacheKey = (
+    query: string,
+    sourceTab: SearchSource,
+    kind: SearchKind,
+    epochs: SearchCacheEpochs,
+): string => {
+    const sourceEpoch = epochs.bySource[sourceTab] ?? 0;
+    const normalizedQuery = query.trim().toLowerCase();
+    const epochTag = epochs.global > 0 || sourceEpoch > 0 ? `e${epochs.global}.${sourceEpoch}` : '';
+    if (sourceTab === 'navidrome') {
+        const scope = getNavidromeSearchScope();
+        return epochTag
+            ? `${sourceTab}:${epochTag}:${scope}:${kind}:${normalizedQuery}`
+            : `${sourceTab}:${scope}:${kind}:${normalizedQuery}`;
+    }
+    return epochTag
+        ? `${sourceTab}:${epochTag}:${kind}:${normalizedQuery}`
+        : `${sourceTab}:${kind}:${normalizedQuery}`;
+};
+
+const isSearchSourceAvailable = (sourceTab: SearchSource): boolean => {
+    if (!sourceTab) return false;
+    if (sourceTab === 'local' || sourceTab === 'navidrome') return true;
+    return omni.getProviderSummaries().some(provider => provider.providerId === sourceTab);
+};
+
+const isSearchSourceAvailableForSelection = (sourceTab: SearchSource): boolean => {
+    if (!sourceTab) return false;
+    if (sourceTab === 'local' || sourceTab === 'navidrome') return true;
+    const providers = omni.getProviderSummaries();
+    if (providers.length === 0) return true;
+    return providers.some(provider => provider.providerId === sourceTab);
+};
+
+const isCacheEntryValid = (entry: SearchCacheEntry | undefined, now: number = Date.now()): entry is SearchCacheEntry => {
+    if (!entry) return false;
+    if (typeof entry.cachedAt !== 'number') return true;
+    return (now - entry.cachedAt) < SEARCH_CACHE_TTL_MS;
+};
+
+const readValidCacheEntry = (
+    cache: Partial<Record<string, SearchCacheEntry>>,
+    key: string,
+    now: number = Date.now(),
+): SearchCacheEntry | undefined => {
+    const entry = cache[key];
+    return isCacheEntryValid(entry, now) ? entry : undefined;
+};
+
+const writeCacheEntry = (
+    cache: Partial<Record<string, SearchCacheEntry>>,
+    key: string,
+    entry: Omit<SearchCacheEntry, 'cachedAt'>,
+    now: number = Date.now(),
+): Partial<Record<string, SearchCacheEntry>> => {
+    const activeEntries: Array<[string, SearchCacheEntry]> = [];
+    for (const [existingKey, existingEntry] of Object.entries(cache)) {
+        if (existingKey === key || !isCacheEntryValid(existingEntry, now)) continue;
+        activeEntries.push([existingKey, existingEntry]);
+    }
+    activeEntries.push([key, { ...entry, cachedAt: now }]);
+    const bounded = activeEntries.length > SEARCH_CACHE_MAX_ENTRIES
+        ? activeEntries.slice(activeEntries.length - SEARCH_CACHE_MAX_ENTRIES)
+        : activeEntries;
+    return Object.fromEntries(bounded);
+};
+
+const pruneCacheBySource = (
+    cache: Partial<Record<string, SearchCacheEntry>>,
+    source: SearchSource,
+): Partial<Record<string, SearchCacheEntry>> => {
+    const prefix = `${source}:`;
+    const kept: Array<[string, SearchCacheEntry]> = [];
+    for (const [key, entry] of Object.entries(cache)) {
+        if (!entry || key.startsWith(prefix)) continue;
+        kept.push([key, entry]);
+    }
+    return Object.fromEntries(kept);
+};
 
 /** 这个来源能搜的种类：在线平台问 omni，本地与 Navidrome 单曲、专辑、歌单都有。单曲总在第一个。 */
 export const getSearchKinds = (sourceTab: SearchSource): SearchKind[] => {
@@ -456,6 +553,7 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
     hasMore: false,
     scrollTop: 0,
     searchCache: {},
+    searchCacheEpochs: { global: 0, bySource: {} },
     searchHistory: readSearchHistory(),
     forgetSearchHistoryQuery: (query) => {
         const current = get().searchHistory;
@@ -469,6 +567,28 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
         writeSearchHistory([]);
         set({ searchHistory: [] });
     },
+    invalidateSearchCache: (source) => set(state => {
+        if (!source) {
+            return {
+                searchCache: {},
+                searchCacheEpochs: {
+                    global: state.searchCacheEpochs.global + 1,
+                    bySource: {},
+                },
+            };
+        }
+        const nextSourceEpoch = (state.searchCacheEpochs.bySource[source] ?? 0) + 1;
+        return {
+            searchCache: pruneCacheBySource(state.searchCache, source),
+            searchCacheEpochs: {
+                global: state.searchCacheEpochs.global,
+                bySource: {
+                    ...state.searchCacheEpochs.bySource,
+                    [source]: nextSourceEpoch,
+                },
+            },
+        };
+    }),
     setHomeViewTab: (tab) => {
         if (typeof window !== 'undefined') {
             localStorage.setItem(LAST_HOME_VIEW_TAB_KEY, tab);
@@ -499,7 +619,10 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             });
             return { shouldSearch: false, sourceTab: nextSource, kind: nextKind, query: '' };
         }
-        const cached = state.searchCache[getSearchCacheKey(activeQuery, nextSource, nextKind)];
+        const cached = readValidCacheEntry(
+            state.searchCache,
+            getSearchCacheKey(activeQuery, nextSource, nextKind, state.searchCacheEpochs),
+        );
         const hasCachedItems = Boolean(cached && (cached.results.length > 0 || cached.collections.length > 0));
         if (cached && hasCachedItems) {
             set({
@@ -514,6 +637,25 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
                 offset: cached.offset,
                 hasMore: cached.hasMore,
                 scrollTop: cached.scrollTop,
+                searchError: null,
+                isSearching: false,
+                isLoadingMore: false,
+            });
+            return { shouldSearch: false, sourceTab: nextSource, kind: nextKind, query: activeQuery };
+        }
+        if (!isSearchSourceAvailableForSelection(nextSource)) {
+            set({
+                requestId: state.requestId + 1,
+                searchQuery: activeQuery,
+                submittedQuery: activeQuery,
+                searchSourceTab: nextSource,
+                searchKind: nextKind,
+                searchResults: null,
+                collectionResults: null,
+                resultTotal: null,
+                offset: 0,
+                hasMore: false,
+                scrollTop: 0,
                 searchError: null,
                 isSearching: false,
                 isLoadingMore: false,
@@ -559,7 +701,10 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             });
             return { shouldSearch: false, sourceTab: nextSource, kind: nextKind, query: '' };
         }
-        const cached = state.searchCache[getSearchCacheKey(activeQuery, nextSource, nextKind)];
+        const cached = readValidCacheEntry(
+            state.searchCache,
+            getSearchCacheKey(activeQuery, nextSource, nextKind, state.searchCacheEpochs),
+        );
         const hasCachedItems = Boolean(cached && (cached.results.length > 0 || cached.collections.length > 0));
         if (cached && hasCachedItems) {
             set({
@@ -573,6 +718,24 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
                 offset: cached.offset,
                 hasMore: cached.hasMore,
                 scrollTop: cached.scrollTop,
+                searchError: null,
+                isSearching: false,
+                isLoadingMore: false,
+            });
+            return { shouldSearch: false, sourceTab: nextSource, kind: nextKind, query: activeQuery };
+        }
+        if (!isSearchSourceAvailableForSelection(nextSource)) {
+            set({
+                requestId: state.requestId + 1,
+                searchQuery: activeQuery,
+                submittedQuery: activeQuery,
+                searchKind: nextKind,
+                searchResults: null,
+                collectionResults: null,
+                resultTotal: null,
+                offset: 0,
+                hasMore: false,
+                scrollTop: 0,
                 searchError: null,
                 isSearching: false,
                 isLoadingMore: false,
@@ -598,8 +761,8 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
     },
     setSearchScrollTop: (scrollTop) => set(state => {
         // 滚的是按 submittedQuery 搜出来的那组结果；输入框里改了字也还是它。
-        const cacheKey = getSearchCacheKey(state.submittedQuery, state.searchSourceTab, state.searchKind);
-        const cached = state.searchCache[cacheKey];
+        const cacheKey = getSearchCacheKey(state.submittedQuery, state.searchSourceTab, state.searchKind, state.searchCacheEpochs);
+        const cached = readValidCacheEntry(state.searchCache, cacheKey);
         return {
             scrollTop,
             searchCache: cached
@@ -613,7 +776,10 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
     // 旧的历史记录没有 kind：按当前的种类恢复。requestId 往前走一格：还在途的搜索或加载更多晚到时不再写进恢复出来的这一组。
     restoreSearch: ({ query, sourceTab, kind, returnView = 'home' }) => set(state => {
         const searchKind = resolveSearchKind(sourceTab, kind ?? state.searchKind);
-        const cached = state.searchCache[getSearchCacheKey(query, sourceTab, searchKind)];
+        const cached = readValidCacheEntry(
+            state.searchCache,
+            getSearchCacheKey(query, sourceTab, searchKind, state.searchCacheEpochs),
+        );
         return {
             requestId: state.requestId + 1,
             searchQuery: query,
@@ -639,7 +805,10 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
         const nextKind = nextSource ? resolveSearchKind(nextSource, state.searchKind) : state.searchKind;
         const activeQuery = state.searchQuery.trim() || state.submittedQuery.trim();
         const cached = sourceChanged && nextSource && activeQuery
-            ? state.searchCache[getSearchCacheKey(activeQuery, nextSource, nextKind)]
+            ? readValidCacheEntry(
+                state.searchCache,
+                getSearchCacheKey(activeQuery, nextSource, nextKind, state.searchCacheEpochs),
+            )
             : undefined;
         return {
             isSearchOpen: true,
@@ -667,6 +836,19 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
     keepSearchSourceWithin: (sources, fallback) => {
         const state = get();
         if (sources.includes(state.searchSourceTab)) return false;
+        const displacedSource = state.searchSourceTab;
+        const nextCache = displacedSource
+            ? pruneCacheBySource(state.searchCache, displacedSource)
+            : state.searchCache;
+        const nextEpochs: SearchCacheEpochs = displacedSource
+            ? {
+                global: state.searchCacheEpochs.global,
+                bySource: {
+                    ...state.searchCacheEpochs.bySource,
+                    [displacedSource]: (state.searchCacheEpochs.bySource[displacedSource] ?? 0) + 1,
+                },
+            }
+            : state.searchCacheEpochs;
         set({
             searchSourceTab: fallback,
             searchKind: resolveSearchKind(fallback, state.searchKind),
@@ -680,21 +862,28 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             offset: 0,
             hasMore: false,
             scrollTop: 0,
+            searchCache: nextCache,
+            searchCacheEpochs: nextEpochs,
         });
         return true;
     },
     submitSearch: async ({ query, sourceTab: givenSourceTab, kind, deps, returnView = 'home' }) => {
         const trimmedQuery = (query ?? get().searchQuery).trim();
         if (!trimmedQuery) {
+            set({ isSearching: false, isLoadingMore: false });
             return false;
         }
         // Before any search picked a source, the platform in effect is searched.
         const sourceTab = resolveSearchSource(givenSourceTab);
-        if (!sourceTab) return false;
+        if (!sourceTab) {
+            set({ isSearching: false, isLoadingMore: false });
+            return false;
+        }
         // An online source that is not registered (no platform at all, or the chosen one missing for now) is not
         // searched: there is nothing to ask, and nothing to show but the empty state (Folium 2.0 plan §7).
-        if (sourceTab !== 'local' && sourceTab !== 'navidrome' && !omni.getProviderSummaries().some(provider => provider.providerId === sourceTab)) {
+        if (!isSearchSourceAvailable(sourceTab)) {
             console.info(`[SearchStore] ${sourceTab} is not registered; the search is not sent`);
+            set({ isSearching: false, isLoadingMore: false });
             return false;
         }
 
@@ -740,9 +929,10 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
                 isSearching: false,
                 // 上一组结果的列表卸载时会把它的滚动位置写回来（SearchResultsList 的 cleanup）：新结果从顶上开始。
                 scrollTop: 0,
-                searchCache: {
-                    ...state.searchCache,
-                    [getSearchCacheKey(trimmedQuery, sourceTab, searchKind)]: {
+                searchCache: writeCacheEntry(
+                    state.searchCache,
+                    getSearchCacheKey(trimmedQuery, sourceTab, searchKind, state.searchCacheEpochs),
+                    {
                         results: result.results,
                         collections: result.collections,
                         hasMore: result.hasMore,
@@ -750,7 +940,7 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
                         total,
                         scrollTop: 0,
                     },
-                },
+                ),
             }));
             return true;
         } catch (error) {
@@ -818,9 +1008,10 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
                     hasMore,
                     offset: result.nextOffset,
                     isLoadingMore: false,
-                    searchCache: {
-                        ...state.searchCache,
-                        [getSearchCacheKey(searchQuery, searchSourceTab, searchKind)]: {
+                    searchCache: writeCacheEntry(
+                        state.searchCache,
+                        getSearchCacheKey(searchQuery, searchSourceTab, searchKind, state.searchCacheEpochs),
+                        {
                             results,
                             collections,
                             hasMore,
@@ -828,7 +1019,7 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
                             total,
                             scrollTop: state.scrollTop,
                         },
-                    },
+                    ),
                 };
             });
         } catch (error) {

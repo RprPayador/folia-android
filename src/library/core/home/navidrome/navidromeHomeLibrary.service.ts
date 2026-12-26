@@ -1,5 +1,6 @@
 import type { NavidromeConfig, SubsonicAlbum, SubsonicArtist, SubsonicPlaylist, SubsonicSong } from '../../../../types/navidrome';
 import type { LibraryNavidromeHomeResource, LibraryNavidromeHomeSnapshot } from '../homeModel.contract';
+import { toNavidromeErrorInfo } from '../../../../services/navidromeService';
 import { EMPTY_NAVIDROME_HOME_DATA } from './navidromeHomeModel';
 
 // src/library/core/home/navidrome/navidromeHomeLibrary.service.ts
@@ -41,7 +42,7 @@ export const loadAllNavidromeAlbums = async (
 };
 
 export const createNavidromeHomeLibrary = (deps: NavidromeHomeLibraryDeps): LibraryNavidromeHomeResource => {
-    let snapshot: LibraryNavidromeHomeSnapshot = { config: deps.getConfig(), isLoading: false, data: EMPTY_NAVIDROME_HOME_DATA };
+    let snapshot: LibraryNavidromeHomeSnapshot = { config: deps.getConfig(), isLoading: false, data: EMPTY_NAVIDROME_HOME_DATA, error: null };
     let generation = 0;
     /** 作废之后发起过读取（正在读或已经读完）：ensure 不再读。 */
     let requested = false;
@@ -78,10 +79,10 @@ export const createNavidromeHomeLibrary = (deps: NavidromeHomeLibraryDeps): Libr
         const isCurrent = () => ticket === generation;
         const config = deps.getConfig();
         if (!config) {
-            commit({ config: null, isLoading: false, data: EMPTY_NAVIDROME_HOME_DATA });
+            commit({ config: null, isLoading: false, data: EMPTY_NAVIDROME_HOME_DATA, error: null });
             return;
         }
-        commit({ ...snapshot, config, isLoading: true });
+        commit({ ...snapshot, config, isLoading: true, error: null });
         try {
             const albums = await loadAllNavidromeAlbums(deps, config, isCurrent);
             if (!isCurrent()) return;
@@ -105,11 +106,12 @@ export const createNavidromeHomeLibrary = (deps: NavidromeHomeLibraryDeps): Libr
                 config,
                 isLoading: false,
                 data: { albums, recentlyAddedAlbums, recentlyPlayedAlbums, playlists, artists, randomSongs, favoriteSongs },
+                error: null,
             });
         } catch (error) {
             if (!isCurrent()) return;
             console.error('[LibraryHome] Failed to load the Navidrome overview:', error);
-            commit({ ...snapshot, isLoading: false });
+            commit({ ...snapshot, config, isLoading: false, error: toNavidromeErrorInfo(error) });
         }
     }
 

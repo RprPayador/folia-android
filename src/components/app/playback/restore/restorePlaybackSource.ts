@@ -258,12 +258,20 @@ const restoreSourceForSong = async (
         let songToRestore: LocalSong | undefined;
         // A local file that cannot be restored has no case of its own: told to the extensions with none,
         // and only where the listener sees the message.
-        const tellLocalFailure = (textKey: 'status.localSongNotInLibrary' | 'status.localFileReauthorize') => {
+        const tellLocalFailure = (textKey: 'status.localSongNotInLibrary' | 'status.localFileReauthorize' | 'status.localLibraryReadFailed') => {
             if (showRestoreMessage({ type: 'info', text: i18n.t(textKey) })) {
                 notifyPlaybackFailed({ song, reason: null, phase: 'restore', willAutoSkip: false });
             }
         };
-        const songs = await getLocalSongs();
+        let songs: LocalSong[];
+        try {
+            songs = await getLocalSongs();
+        } catch (error) {
+            if (overtaken()) return 'stale';
+            console.error('[restorePlaybackSourceForSong] Failed to read local library while restoring local song', error);
+            tellLocalFailure('status.localLibraryReadFailed');
+            return 'failed';
+        }
         if (overtaken()) return 'stale';
 
         if (localSongId) {

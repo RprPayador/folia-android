@@ -334,6 +334,24 @@ export const LibraryTuiNavidromeList: React.FC<LibraryTuiListCommonProps & {
         );
     }
 
+    if (navidrome.error && !isLoading && (navidrome.isAuthError || navidrome.items.length === 0)) {
+        return (
+            <StatusText status="navidrome-error">
+                <span>{navidrome.errorMessage || t('navidrome.loadFailed')}</span>
+                <div className="flex items-center gap-3">
+                    <button type="button" onClick={() => void navidrome.refresh()} className="self-start opacity-70 hover:opacity-100">
+                        {`[${t('search.retry')}]`}
+                    </button>
+                    {onOpenSettings ? (
+                        <button type="button" onClick={onOpenSettings} className="self-start opacity-70 hover:opacity-100">
+                            {`[${t('navidrome.goToSettings')}]`}
+                        </button>
+                    ) : null}
+                </div>
+            </StatusText>
+        );
+    }
+
     return (
         <>
             <ActionBar

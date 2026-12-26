@@ -251,10 +251,11 @@ export const BravaisHomeLocal: React.FC<BravaisHomeSourceCommonProps & {
 export const BravaisHomeNavidrome: React.FC<BravaisHomeSourceCommonProps & {
     meta: string;
     overview: LibraryNavidromeHomeResource;
-}> = ({ meta, overview, homeActions, onOpenGridView, ...common }) => {
+    onOpenSettings?: () => void;
+}> = ({ meta, overview, onOpenSettings, homeActions, onOpenGridView, ...common }) => {
     const { t } = useTranslation();
     const navidrome = useLibraryHomeNavidrome(overview);
-    const { config, section, setSection, isLoading } = navidrome;
+    const { config, section, setSection, isLoading, error, isAuthError } = navidrome;
     const canRefresh = common.declaredActions.actions.includes('home-refresh-navidrome');
     const actions = canRefresh ? navidrome.actions : [];
 
@@ -265,7 +266,7 @@ export const BravaisHomeNavidrome: React.FC<BravaisHomeSourceCommonProps & {
             directoryKey: common.directoryKey,
             hiddenScope: common.hiddenScope,
             sections: navidrome.sections.map(entry => ({ id: entry.key, label: entry.label, active: entry.active })),
-            items: navidrome.items,
+            items: isAuthError ? [] : navidrome.items,
             isLoading,
             actions: actions.map(action => ({ id: action.id, label: t(action.labelKey) || action.fallbackLabel || '', disabled: action.disabled })),
             batchSelectionType: null,
@@ -283,22 +284,40 @@ export const BravaisHomeNavidrome: React.FC<BravaisHomeSourceCommonProps & {
         },
     });
 
-    const latest = useRef({ navidrome, homeActions, onOpenGridView });
-    latest.current = { navidrome, homeActions, onOpenGridView };
+    const latest = useRef({ navidrome, homeActions, onOpenGridView, onOpenSettings });
+    latest.current = { navidrome, homeActions, onOpenGridView, onOpenSettings };
     const sections = useMemo(() => navidrome.sections.map(entry => ({ key: entry.key, label: entry.label, active: entry.active })), [navidrome.sections]);
     const onSelectSection = useMemo(() => (key: string) => {
         if (isNavidromeHomeSection(key)) latest.current.navidrome.setSection(key);
     }, []);
     const refresh = actions[0];
     const refreshLabel = refresh ? t(refresh.labelKey) || refresh.fallbackLabel || '' : null;
+    const retryLabel = t('search.retry');
+    const settingsLabel = t('navidrome.goToSettings');
     const hasConfig = Boolean(config);
-    const sourceTools = useMemo<BravaisHomeTool[]>(() => (refreshLabel !== null && hasConfig ? [{
-        id: 'refresh-navidrome',
-        label: refreshLabel,
-        busy: isLoading,
-        disabled: isLoading,
-        run: () => void latest.current.navidrome.refresh(),
-    }] : []), [hasConfig, isLoading, refreshLabel]);
+    const hasSettingsHandler = Boolean(onOpenSettings);
+    const sourceTools = useMemo<BravaisHomeTool[]>(() => {
+        const tools: BravaisHomeTool[] = [];
+        if (hasConfig && (refreshLabel !== null || error)) {
+            tools.push({
+                id: 'refresh-navidrome',
+                label: error ? retryLabel : (refreshLabel ?? retryLabel),
+                busy: isLoading,
+                disabled: isLoading,
+                run: () => void latest.current.navidrome.refresh(),
+            });
+        }
+        if (hasConfig && isAuthError && hasSettingsHandler) {
+            tools.push({
+                id: 'settings',
+                label: settingsLabel,
+                busy: false,
+                disabled: false,
+                run: () => latest.current.onOpenSettings?.(),
+            });
+        }
+        return tools;
+    }, [error, hasConfig, hasSettingsHandler, isAuthError, isLoading, refreshLabel, retryLabel, settingsLabel]);
     const onOpen = useMemo(() => (card: Parameters<LibraryHomeActionsController['openNavidromeCard']>[0]) => {
         const { navidrome: current, homeActions: actionsController, onOpenGridView: open } = latest.current;
         actionsController.openNavidromeCard(card, resolveNavidromeCollectionType(current.section, card.id), open);
@@ -315,7 +334,7 @@ export const BravaisHomeNavidrome: React.FC<BravaisHomeSourceCommonProps & {
             layerKey="home:navidrome"
             source="navidrome"
             section={section}
-            items={config ? navidrome.items : []}
+            items={config && !isAuthError ? navidrome.items : []}
             isLoading={Boolean(config) && isLoading}
             emptyMessage={config ? navidrome.emptyMessage : t('navidrome.notConfigured') || 'Navidrome is not configured.'}
             meta={meta}
@@ -324,7 +343,7 @@ export const BravaisHomeNavidrome: React.FC<BravaisHomeSourceCommonProps & {
             sourceTools={sourceTools}
             panelTitle={navidrome.title}
             onOpen={onOpen}
-            shortcutCards={config ? navidrome.cardsBySection.playlists : NO_CARDS}
+            shortcutCards={config && !isAuthError ? navidrome.cardsBySection.playlists : NO_CARDS}
             openShortcut={openShortcut}
         />
     );

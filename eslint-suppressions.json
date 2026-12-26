@@ -97,14 +97,6 @@
       "count": 1
     }
   },
-  "benchmark_chorus.js": {
-    "@stylistic/quotes": {
-      "count": 2
-    },
-    "no-useless-assignment": {
-      "count": 1
-    }
-  },
   "build/afterPack.cjs": {
     "@stylistic/indent": {
       "count": 73
@@ -1352,119 +1344,6 @@
       "count": 20
     }
   },
-  "sources/netease/core/netease.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 22
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 12
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 24
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 132
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 6
-    },
-    "@typescript-eslint/only-throw-error": {
-      "count": 3
-    },
-    "dedicatus/log-module-prefix": {
-      "count": 1
-    },
-    "no-useless-escape": {
-      "count": 1
-    }
-  },
-  "sources/netease/core/neteaseExplore.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 11
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 16
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 38
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 2
-    },
-    "@typescript-eslint/unbound-method": {
-      "count": 1
-    }
-  },
-  "sources/netease/core/neteaseFailure.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 5
-    }
-  },
-  "sources/netease/core/neteaseLoginFailure.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 5
-    }
-  },
-  "sources/netease/core/neteaseProvider.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 9
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 27
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 15
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 54
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 2
-    },
-    "@typescript-eslint/use-unknown-in-catch-callback-variable": {
-      "count": 1
-    }
-  },
-  "sources/netease/core/neteaseRaw.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 1
-    }
-  },
-  "sources/netease/main/neteaseLoginDiagnostics.cjs": {
-    "no-useless-assignment": {
-      "count": 1
-    }
-  },
   "sources/qishui/client/qishuiCatalog.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
@@ -2198,9 +2077,6 @@
     }
   },
   "src/components/UnifiedPanel.tsx": {
-    "@typescript-eslint/ban-ts-comment": {
-      "count": 1
-    },
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     },
@@ -2799,13 +2675,13 @@
       "count": 3
     },
     "dedicatus/log-module-prefix": {
-      "count": 17
+      "count": 16
     },
     "prefer-const": {
       "count": 1
     },
     "react-hooks/exhaustive-deps": {
-      "count": 25
+      "count": 23
     }
   },
   "src/components/app/playback/start/usePlaybackQueueController.ts": {
@@ -3655,20 +3531,6 @@
   "src/components/modal/settings/pages/integration/StageModeRows.tsx": {
     "@typescript-eslint/switch-exhaustiveness-check": {
       "count": 2
-    }
-  },
-  "src/components/modal/settings/pages/storage/visualConfigTransfer.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 42
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 121
     }
   },
   "src/components/modal/theme-park/ThemeParkDetailsPanel.tsx": {
@@ -7370,11 +7232,6 @@
       "count": 2
     }
   },
-  "src/hooks/useStartupExperienceGate.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
-    }
-  },
   "src/hooks/useThemeController.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
@@ -7529,9 +7386,6 @@
     }
   },
   "src/library/app/createLibraryMutationPort.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 3
-    },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 2
     },
@@ -9510,7 +9364,7 @@
       "count": 1
     },
     "dedicatus/log-module-prefix": {
-      "count": 14
+      "count": 13
     }
   },
   "src/services/dbTypes.ts": {
@@ -9671,9 +9525,6 @@
     "@typescript-eslint/await-thenable": {
       "count": 1
     },
-    "@typescript-eslint/ban-ts-comment": {
-      "count": 2
-    },
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     },
@@ -9685,12 +9536,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 9
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 4
@@ -9760,7 +9605,7 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-return": {
-      "count": 3
+      "count": 2
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
@@ -10190,11 +10035,6 @@
       "count": 1
     }
   },
-  "src/stores/useAudioSettingsStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 17
-    }
-  },
   "src/stores/useAutomixSettingsStore.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
@@ -10229,9 +10069,6 @@
   "src/stores/useHomeLayoutSettingsStore.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 10
     }
   },
   "src/stores/useInteractionSettingsStore.ts": {
@@ -10266,9 +10103,6 @@
   "src/stores/useLyricSettingsStore.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 22
     }
   },
   "src/stores/useMotionSettingsStore.ts": {
@@ -10279,9 +10113,6 @@
   "src/stores/useOnlineProviderAccountStore.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 6
     }
   },
   "src/stores/usePersonalFmModeStore.ts": {
@@ -10332,9 +10163,6 @@
     "@stylistic/indent": {
       "count": 5
     },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 12
-    },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
     },
@@ -10345,9 +10173,6 @@
   "src/stores/useSettingsModalStore.ts": {
     "@typescript-eslint/switch-exhaustiveness-check": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/stores/useSleepTimerStore.ts": {
@@ -10553,21 +10378,6 @@
     }
   },
   "src/utils/appearanceCodec.ts": {
-    "@stylistic/indent": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 72
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 455
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 966
-    },
     "dedicatus/restricted-apis": {
       "count": 1
     }
@@ -11096,15 +10906,6 @@
   "src/utils/obsWebAppearance.ts": {
     "@stylistic/indent": {
       "count": 146
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 37
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 52
     }
   },
   "src/utils/playbackNeighbors.ts": {

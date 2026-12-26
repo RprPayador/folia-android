@@ -929,6 +929,7 @@ export default {
     "added_to_play_queue": "Added to play queue",
     "matchingLyricsAndCover": "Matching lyrics and cover...",
     "localSongNotInLibrary": "The previously played local song is no longer in the library",
+    "localLibraryReadFailed": "Failed to read the local music library. Please try refreshing again later.",
     "localFileReauthorize": "The local song file needs to be re-authorized. Please select it again from the local music list.",
     "localFilePlaybackError": "Cannot play local file (file may have been moved or permissions lost)",
     "localFileAccessError": "Cannot access file. Please re-import the folder",
@@ -5763,6 +5764,14 @@ export default {
     "usingServerPreset": "Using the server preset account",
     "restoreServerPreset": "Use server preset",
     "restoreServerPresetFailed": "Could not reach the server preset. Try again later.",
+    "errorAuthInvalidCredentials": "Invalid username or password",
+    "errorAuthTokenUnsupported": "Server does not support token authentication",
+    "errorAuthForbidden": "Permission denied for this Navidrome account",
+    "errorAuthFailed": "Navidrome authentication failed. Please sign in again in Settings.",
+    "errorHttpStatus": "Server returned HTTP {{status}}",
+    "errorNetwork": "Could not reach Navidrome server (network error or timeout)",
+    "errorProtocol": "Navidrome server error: {{detail}}",
+    "loadFailed": "Failed to load Navidrome library",
   },
   "hifi": {
     "settings": {

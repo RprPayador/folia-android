@@ -133,6 +133,33 @@ export const NavidromeGrid3DView: React.FC<NavidromeGrid3DViewProps> = ({
         );
     }
 
+    if (navidrome.error && !isLoading && (navidrome.isAuthError || navidrome.items.length === 0)) {
+        return (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-5 px-6 text-center opacity-80">
+                <Settings2 size={56} />
+                <p className="text-sm max-w-md">{navidrome.errorMessage || t('navidrome.loadFailed')}</p>
+                <div className="flex items-center gap-3">
+                    <button
+                        type="button"
+                        onClick={() => void navidrome.refresh()}
+                        className="px-6 py-3 rounded-full bg-white/10 hover:bg-white/20 transition-colors text-sm font-semibold"
+                    >
+                        {t('search.retry')}
+                    </button>
+                    {onOpenSettings ? (
+                        <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            className="px-6 py-3 rounded-full bg-white/10 hover:bg-white/20 transition-colors text-sm font-semibold"
+                        >
+                            {t('navidrome.goToSettings')}
+                        </button>
+                    ) : null}
+                </div>
+            </div>
+        );
+    }
+
     return (
         <DesktopGrid3DSurface
             focusMemoryScope={JSON.stringify(['navidrome', config?.serverUrl, config?.username, section])}

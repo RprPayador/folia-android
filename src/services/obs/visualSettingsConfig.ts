@@ -1,6 +1,7 @@
 import { collectVisualizerTunings } from '../../components/visualizer/tuningRegistry';
 import { readStoredThemeAutoGenerateEnabled, readStoredThemeAutoSwitchEnabled, readStoredThemeGenerationSource } from '../themePreferences';
 import type { CappellaAvatarImage, CappellaEmojiImage, CappellaTuning, MonetBackgroundImage, MonetBackgroundTuning, MonetPortraitImage, MonetTuning, NomandBackgroundTuning } from '../../types';
+import type { AppearanceConfig } from '../../utils/appearanceCodec';
 import { useVisualizerSettingsStore } from '../../stores/useVisualizerSettingsStore';
 import { toStoredSmartBeat } from '../../stores/visualizerSettingsPersistence';
 import { useVisualizerAssetStore } from '../../stores/useVisualizerAssetStore';
@@ -16,7 +17,7 @@ import { useScratchpadSettingsStore } from '../../stores/useScratchpadSettingsSt
 // Everything compressConfig serializes except the theme. Reads the live settings store, so both
 // the import/export "copy config" and the OBS URL builder stay in sync from a single field list.
 
-export function buildVisualSettingsConfig(): Record<string, unknown> {
+export function buildVisualSettingsConfig(): AppearanceConfig {
   const storeStageSettings = useStageSettingsStore.getState();
   const storeThemeSettings = useThemeSettingsStore.getState();
   const storeTypographySettings = useTypographySettingsStore.getState();

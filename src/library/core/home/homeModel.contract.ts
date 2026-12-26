@@ -1,7 +1,7 @@
 import type { PersonalFmLaunch } from '../../../types/personalFm';
 import type { HomeOnlineViewTab, HomeViewTab, LocalLibraryGroup, LocalSong, SongResult } from '../../../types';
 import type { MediaId, ProviderAccountSummary, ProviderCollection, ProviderUser } from '../../../types/onlineMusic';
-import type { NavidromeConfig, SubsonicAlbum, SubsonicArtist, SubsonicPlaylist, SubsonicSong } from '../../../types/navidrome';
+import type { NavidromeConfig, NavidromeErrorInfo, SubsonicAlbum, SubsonicArtist, SubsonicPlaylist, SubsonicSong } from '../../../types/navidrome';
 import type { LibraryCollectionDescriptor, NavidromeGridViewCollectionType } from '../collection/collection.contract';
 import type { LibraryDirectoryNode, LibraryDirectorySelectionType, LibraryHiddenScope } from '../directory/directory.contract';
 
@@ -288,6 +288,8 @@ export type LibraryNavidromeHomeSnapshot = {
     config: NavidromeConfig | null;
     isLoading: boolean;
     data: LibraryNavidromeHomeData;
+    /** 最近一次加载失败的结构化错误；成功加载或未配置时为 null。 */
+    error?: NavidromeErrorInfo | null;
 };
 
 /** Navidrome 首页概览资源（实现在 core/home/navidrome/navidromeHomeLibrary.service）。每次 load 重新读配置，晚到的旧读取丢掉。 */

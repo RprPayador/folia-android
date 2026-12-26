@@ -7,7 +7,7 @@ import type {
     FoliumSourceSong,
     FoliumText,
 } from '@folia/folium';
-import { neteaseApi } from './netease';
+import { type NeteaseAnswer, asNeteaseRecord, asNeteaseRecords, neteaseApi, readNeteaseText } from './netease';
 import { createHandedOut, cursorWords, errorMessage, stampCursor } from '@folia/folium-source-kit';
 import { neteaseTextKey } from './neteaseEnv';
 
@@ -149,7 +149,7 @@ const newRead = (number: number, memory: ReturnType<typeof newMemory>) => ({
     homeCursor: undefined as string | undefined,
     homePages: 0,
     /** NetEase's charts, asked for once in a read. */
-    charts: undefined as Promise<any[]> | undefined,
+    charts: undefined as Promise<NeteaseAnswer[]> | undefined,
     /** Each list read whole and each home block, by its shelf's id, in the order this read hands it out in: the shelf's batch, then what its "more" goes on with. */
     held: new Map<string, FoliumSourceExploreItem[]>(),
     /** The songs a shelf may still be made of, the ones to ask with first at the front. */
@@ -168,12 +168,16 @@ const wordsOf = (error: unknown) => errorMessage(error);
 const keyOf = (item: FoliumSourceExploreItem): string => (item.kind === 'collection' ? `${item.collection.type}:${item.collection.id}` : `song:${item.song.id}`);
 const countOf = (sections: FoliumSourceExploreSection[]) => sections.reduce((count, section) => count + section.items.length, 0);
 /** The rows of a list in an answer that name something: an id and a name. */
-const rowsOf = (list: unknown): any[] => (Array.isArray(list) ? list.filter(row => row && row.id && row.name) : []);
-const blocksIn = (answer: any): HomeBlock[] => (Array.isArray(answer?.data?.blocks) ? answer.data.blocks : []);
+const rowsOf = (list: unknown): NeteaseAnswer[] => asNeteaseRecords(list).filter(row => Boolean(row.id) && Boolean(row.name));
+const blocksIn = (answer: unknown): HomeBlock[] => {
+    const blocks = asNeteaseRecord(asNeteaseRecord(answer)?.data)?.blocks;
+    return asNeteaseRecords(blocks);
+};
 /** NetEase's token for the blocks after an answer's own; none where it says the page ends there. */
-const cursorIn = (answer: any): string | undefined => {
-    const cursor = answer?.data?.cursor;
-    if (!answer?.data?.hasMore || !cursor) return undefined;
+const cursorIn = (answer: unknown): string | undefined => {
+    const data = asNeteaseRecord(asNeteaseRecord(answer)?.data);
+    const cursor = data?.cursor;
+    if (!data?.hasMore || !cursor) return undefined;
     return typeof cursor === 'string' ? cursor : JSON.stringify(cursor);
 };
 const songsOf = (items: FoliumSourceExploreItem[]): Seed[] => items.flatMap(item => (item.kind === 'song' ? [{ id: item.song.id, name: item.song.title }] : []));
@@ -214,19 +218,19 @@ export const createNeteaseExplore = (normalize: NeteaseExploreNormalizers): Foli
 
     const songItem = (raw: unknown): FoliumSourceExploreItem => ({ kind: 'song', song: normalize.song(raw) });
     // (Only the fields named: a row's own `type` is a number in one list and the release kind in another.)
-    const playlistItem = (raw: any): FoliumSourceExploreItem => ({
+    const playlistItem = (raw: NeteaseAnswer): FoliumSourceExploreItem => ({
         kind: 'collection',
         collection: normalize.collection({
             id: raw.id, name: raw.name, coverImgUrl: raw.coverImgUrl ?? raw.picUrl, description: raw.description ?? raw.copywriter,
             trackCount: raw.trackCount, playCount: raw.playCount ?? raw.playcount, creator: raw.creator,
         }),
     });
-    const albumItem = (raw: any): FoliumSourceExploreItem => ({
+    const albumItem = (raw: NeteaseAnswer): FoliumSourceExploreItem => ({
         kind: 'collection',
         collection: normalize.collection({ id: raw.id, name: raw.name, picUrl: raw.picUrl, artists: raw.artists, size: raw.size, publishTime: raw.publishTime }, 'album'),
     });
     // A chart's second line is how often NetEase says it changes ("每天更新"); a chart has no maker to name.
-    const chartItem = (raw: any): FoliumSourceExploreItem => ({
+    const chartItem = (raw: NeteaseAnswer): FoliumSourceExploreItem => ({
         ...playlistItem(raw),
         ...(typeof raw.updateFrequency === 'string' && raw.updateFrequency ? { subtitle: raw.updateFrequency } : {}),
     });
@@ -267,11 +271,15 @@ export const createNeteaseExplore = (normalize: NeteaseExploreNormalizers): Foli
             if (taken.blocks.has(`${code} ${title}`)) { leftOut.push(`${code} (stands already)`); continue; }
             // (Each entry once.)
             const met = new Set<string>();
-            const items = (block.creatives ?? []).flatMap(creative => creative.resources ?? []).map(itemOf).filter(present).filter(item => {
-                if (met.has(keyOf(item))) return false;
-                met.add(keyOf(item));
-                return true;
-            });
+            const items = asNeteaseRecords(block.creatives)
+                .flatMap(creative => asNeteaseRecords(creative.resources) as HomeResource[])
+                .map(itemOf)
+                .filter(present)
+                .filter(item => {
+                    if (met.has(keyOf(item))) return false;
+                    met.add(keyOf(item));
+                    return true;
+                });
             if (items.length === 0) { leftOut.push(`${code} (nothing the app shows)`); continue; }
             let id = `netease-block-${code}`;
             for (let count = 2; taken.blockIds.has(id); count += 1) id = `netease-block-${code}-${count}`;
@@ -332,15 +340,15 @@ export const createNeteaseExplore = (normalize: NeteaseExploreNormalizers): Foli
     /** A batch of the list `key` from `offset`, and whether NetEase has more of it after them. */
     const readPaged = async (key: string, offset: number): Promise<{ items: FoliumSourceExploreItem[]; hasMore: boolean }> => {
         if (key === NEW_ALBUMS) {
-            const answer = await neteaseApi.getNewAlbums(BATCH, offset);
+            const answer = asNeteaseRecord(await neteaseApi.getNewAlbums(BATCH, offset));
             const items = rowsOf(answer?.albums).map(albumItem);
             return { items, hasMore: offset + items.length < Number(answer?.total ?? 0) };
         }
         if (key === HOT_PLAYLISTS) {
-            const answer = await neteaseApi.getHotPlaylists(BATCH, offset);
+            const answer = asNeteaseRecord(await neteaseApi.getHotPlaylists(BATCH, offset));
             return { items: rowsOf(answer?.playlists).map(playlistItem), hasMore: Boolean(answer?.more) };
         }
-        const answer = await neteaseApi.getPlaylistTracks(Number(key.slice(CHART.length)), BATCH, offset);
+        const answer = asNeteaseRecord(await neteaseApi.getPlaylistTracks(Number(key.slice(CHART.length)), BATCH, offset));
         const items = rowsOf(answer?.songs).map(songItem);
         return { items, hasMore: items.length === BATCH };
     };
@@ -366,9 +374,9 @@ export const createNeteaseExplore = (normalize: NeteaseExploreNormalizers): Foli
         return { id: `netease-${key}`, title, items: batch.items, ...(goesOn ? { moreCursor: stamp(read, `${PAGED}${next} ${key}`) } : {}) };
     };
 
-    const chartsOf = (read: Read): Promise<any[]> => {
+    const chartsOf = (read: Read): Promise<NeteaseAnswer[]> => {
         if (!read.charts) {
-            read.charts = neteaseApi.getToplists().then((answer: any) => rowsOf(answer?.list));
+            read.charts = neteaseApi.getToplists().then((answer) => rowsOf(asNeteaseRecord(answer)?.list));
             // (One that failed is asked for again.)
             read.charts.catch(() => { read.charts = undefined; });
         }
@@ -397,8 +405,8 @@ export const createNeteaseExplore = (normalize: NeteaseExploreNormalizers): Foli
     // go with the choice: the shelves of a page are read side by side, and a song two of them were
     // given would be chosen by both.)
     const similarSongs = async (read: Read, seedId: string): Promise<FoliumSourceSong[]> => {
-        const answer = await neteaseApi.getSimilarSongs(Number(seedId));
-        const found: FoliumSourceSong[] = rowsOf(answer.songs).map(normalize.song);
+        const answer = asNeteaseRecord(await neteaseApi.getSimilarSongs(Number(seedId)));
+        const found: FoliumSourceSong[] = rowsOf(answer?.songs).map(raw => normalize.song(raw));
         const met = new Set([seedId]);
         const songs = found.filter(song => {
             const id = song.id;
@@ -439,13 +447,15 @@ export const createNeteaseExplore = (normalize: NeteaseExploreNormalizers): Foli
         (await Promise.all(takeSeeds(read, SIMILAR_A_PAGE).map(seed => similarShelf(read, seed)))).filter(present)
     );
     const newPart = async (read: Read): Promise<FoliumSourceExploreSection[]> => (await arrivedOf('the new songs and albums', [
-        neteaseApi.getNewSongs().then((answer: any) => listShelf(read, NEW_SONGS_ID, neteaseTextKey('explore.newSongs'), rowsOf(answer?.songs).map(songItem))),
+        neteaseApi.getNewSongs().then((answer) => listShelf(read, NEW_SONGS_ID, neteaseTextKey('explore.newSongs'), rowsOf(asNeteaseRecord(answer)?.songs).map(songItem))),
         pagedShelf(read, NEW_ALBUMS, neteaseTextKey('explore.newAlbums')),
     ])).filter(present);
     const chartsPart = async (read: Read): Promise<FoliumSourceExploreSection[]> => {
         const charts = await chartsOf(read);
-        const official = charts.filter(chart => chart.ToplistType);
-        const shelves = (official.length > 0 ? official : charts).slice(0, SONG_CHARTS).map(chart => pagedShelf(read, `${CHART}${chart.id}`, String(chart.name)));
+        const official = charts.filter(chart => Boolean(chart.ToplistType));
+        const shelves = (official.length > 0 ? official : charts)
+            .slice(0, SONG_CHARTS)
+            .map(chart => pagedShelf(read, `${CHART}${readNeteaseText(chart.id)}`, readNeteaseText(chart.name)));
         return (await arrivedOf('the songs of the charts', shelves)).filter(present);
     };
     const playlistsPart = async (read: Read): Promise<FoliumSourceExploreSection[]> => [await pagedShelf(read, HOT_PLAYLISTS, neteaseTextKey('explore.hotPlaylists'))].filter(present);
@@ -472,11 +482,15 @@ export const createNeteaseExplore = (normalize: NeteaseExploreNormalizers): Foli
         }
         hadAccount = signedIn;
         const read = newRead(++reads, memory);
-        const [home, charts, daily, lists] = await arrivedOf<any>('the first page', [
+        const [homeRaw, chartsRaw, dailyRaw, listsRaw] = await arrivedOf<unknown>('the first page', [
             neteaseApi.getHomeBlocks(),
             chartsOf(read),
             ...(signedIn ? [neteaseApi.getDailyRecommendedSongs(), neteaseApi.getDailyRecommendedPlaylists()] : []),
         ]);
+        const home = asNeteaseRecord(homeRaw);
+        const charts = asNeteaseRecords(chartsRaw);
+        const daily = asNeteaseRecord(dailyRaw);
+        const lists = asNeteaseRecord(listsRaw);
         const { shelves, leftOut } = shelvesOf(blocksIn(home), read);
         // A shelf of this page hands out one batch of its block, as a list read whole does.
         const blocks = shelves.map(shelf => ({ ...shelf, ...handOut(read, shelf.id, shelf.items) }));
@@ -486,16 +500,16 @@ export const createNeteaseExplore = (normalize: NeteaseExploreNormalizers): Foli
             listShelf(read, DAILY_SONGS_ID, neteaseTextKey('explore.dailySongs'), dailySongs),
             ...blocks,
             listShelf(read, DAILY_PLAYLISTS_ID, neteaseTextKey('explore.dailyPlaylists'), rowsOf(lists?.recommend).map(playlistItem)),
-            listShelf(read, CHARTS_ID, neteaseTextKey('explore.charts'), (charts ?? []).map(chartItem)),
+            listShelf(read, CHARTS_ID, neteaseTextKey('explore.charts'), charts.map(chartItem)),
         ].filter(present);
         // (A song of the account's cloud drive is none NetEase lists songs like.)
         const played = listened.filter(song => song.variant !== 'cloud');
         addSeeds(read, [...played.map(song => ({ id: song.id, name: song.title })), ...songsOf(dailySongs), ...songsOf(shelves.flatMap(shelf => shelf.items))]);
         page = read;
         const account = signedIn
-            ? `signed in: ${dailySongs.length} daily songs (code ${daily?.code ?? 'none'}), ${rowsOf(lists?.recommend).length} daily playlists (code ${lists?.code ?? 'none'})`
+            ? `signed in: ${dailySongs.length} daily songs (code ${readNeteaseText(daily?.code) || 'none'}), ${rowsOf(lists?.recommend).length} daily playlists (code ${readNeteaseText(lists?.code) || 'none'})`
             : 'a guest: the daily songs and playlists are not asked for';
-        console.log(`[Netease] Explore page: ${sections.length} shelves, ${countOf(sections)} entries; ${account}; ${blocks.length} of ${blocksIn(home).length} home blocks (code ${home?.code ?? 'none'})${leftOut.length > 0 ? `, left out: ${leftOut.join(', ')}` : ''}; ${(charts ?? []).length} charts; further home blocks: ${read.homeCursor ? 'yes' : 'no'}`);
+        console.log(`[Netease] Explore page: ${sections.length} shelves, ${countOf(sections)} entries; ${account}; ${blocks.length} of ${blocksIn(home).length} home blocks (code ${readNeteaseText(home?.code) || 'none'})${leftOut.length > 0 ? `, left out: ${leftOut.join(', ')}` : ''}; ${charts.length} charts; further home blocks: ${read.homeCursor ? 'yes' : 'no'}`);
         // (`refreshReadsAnew`: see the file comment.)
         return { sections, nextCursor: stamp(read, read.homeCursor ? `${HOME_PAGE}1` : `${PART}0`), refreshReadsAnew: true };
     };
@@ -509,7 +523,7 @@ export const createNeteaseExplore = (normalize: NeteaseExploreNormalizers): Foli
         while (read.homeCursor) {
             const asked = read.homeCursor;
             try {
-                const answer = await neteaseApi.getHomeBlocks(asked);
+                const answer = asNeteaseRecord(await neteaseApi.getHomeBlocks(asked));
                 if (read !== page) return { sections: [] };
                 const { shelves, leftOut } = shelvesOf(blocksIn(answer), read);
                 const next = cursorIn(answer);
@@ -518,7 +532,7 @@ export const createNeteaseExplore = (normalize: NeteaseExploreNormalizers): Foli
                 read.homeCursor = next !== asked && read.homePages < MAX_HOME_PAGES ? next : undefined;
                 addSeeds(read, songsOf(shelves.flatMap(shelf => shelf.items)));
                 const sections = shelves.map(shelf => ({ ...shelf, ...handOut(read, shelf.id, shelf.items) }));
-                console.log(`[Netease] Explore page (further home blocks, page ${read.homePages}): ${sections.length} of ${blocksIn(answer).length} blocks (code ${answer?.code ?? 'none'}), ${countOf(sections)} entries${leftOut.length > 0 ? `, left out: ${leftOut.join(', ')}` : ''}`);
+                console.log(`[Netease] Explore page (further home blocks, page ${read.homePages}): ${sections.length} of ${blocksIn(answer).length} blocks (code ${readNeteaseText(answer?.code) || 'none'}), ${countOf(sections)} entries${leftOut.length > 0 ? `, left out: ${leftOut.join(', ')}` : ''}`);
                 if (sections.length > 0) return { sections, nextCursor: stamp(read, read.homeCursor ? `${HOME_PAGE}${read.homePages + 1}` : `${PART}0`) };
             } catch (error) {
                 console.warn(`[Netease] Explore page: the further home blocks could not be read (${wordsOf(error)}); the page goes on without them`);

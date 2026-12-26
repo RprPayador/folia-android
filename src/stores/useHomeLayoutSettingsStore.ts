@@ -5,30 +5,29 @@
 
 import { create } from 'zustand';
 import i18n from '../i18n/config';
-import { getStoredBoolean, setStoredBoolean } from './storagePrimitives';
+import { getStoredBoolean, readStoredString, setStoredBoolean, setStoredString } from './storagePrimitives';
 import { useHomeCardPositionStore } from './useHomeCardPositionStore';
 import { setStatusMessage } from './useStatusMessageStore';
 
-const readStoredHomeLayoutStyle = (): 'carousel' | 'grid' => {
-    if (typeof window === 'undefined') {
-        return 'grid';
-    }
+const HOME_LAYOUT_STYLE_KEY = 'home_layout_style';
+const GRID3D_CARD_STYLE_KEY = 'grid3d_card_style';
+const SHOW_HOME_TAB_PLAYLIST_KEY = 'show_home_tab_playlist';
+const SHOW_HOME_TAB_RADIO_KEY = 'show_home_tab_radio';
+const SHOW_HOME_TAB_ALBUMS_KEY = 'show_home_tab_albums';
+const SHOW_HOME_TAB_LOCAL_KEY = 'show_home_tab_local';
+const SHOW_HOME_TAB_EXPLORE_KEY = 'show_home_tab_explore';
 
-    const saved = localStorage.getItem('home_layout_style');
+const readStoredHomeLayoutStyle = (): 'carousel' | 'grid' => {
+    const saved = readStoredString(HOME_LAYOUT_STYLE_KEY);
     if (saved === 'carousel' || saved === 'desktop') {
-        localStorage.setItem('home_layout_style', 'grid');
+        setStoredString(HOME_LAYOUT_STYLE_KEY, 'grid');
     }
     return 'grid';
 };
 
-const readStoredGrid3dCardStyle = (): 'image' | 'card' => {
-    if (typeof window === 'undefined') {
-        return 'card';
-    }
-
-    const saved = localStorage.getItem('grid3d_card_style');
-    return saved === 'image' ? 'image' : 'card';
-};
+const readStoredGrid3dCardStyle = (): 'image' | 'card' => (
+    readStoredString(GRID3D_CARD_STYLE_KEY) === 'image' ? 'image' : 'card'
+);
 
 export type HomeLayoutSettingsState = {
     rememberHomeCardPosition: boolean;
@@ -63,7 +62,7 @@ export const useHomeLayoutSettingsStore = create<HomeLayoutSettingsState>((set, 
     grid3dCardStyle: readStoredGrid3dCardStyle(),
     handleSetGrid3dCardStyle: (style) => {
         set({ grid3dCardStyle: style });
-        if (typeof window !== 'undefined') localStorage.setItem('grid3d_card_style', style);
+        setStoredString(GRID3D_CARD_STYLE_KEY, style);
         setStatusMessage({
             type: 'info',
             text: i18n.t('notifications.' + (style === 'image' ? 'cardStyleImage' : 'cardStyleCard')),
@@ -71,15 +70,13 @@ export const useHomeLayoutSettingsStore = create<HomeLayoutSettingsState>((set, 
     },
     homeLayoutStyle: readStoredHomeLayoutStyle(),
     showHomeTabFolia: getStoredBoolean('show_home_tab_folia', true),
-    showHomeTabPlaylist: getStoredBoolean('show_home_tab_playlist', true),
-    showHomeTabRadio: getStoredBoolean('show_home_tab_radio', true),
-    showHomeTabAlbums: getStoredBoolean('show_home_tab_albums', true),
-    showHomeTabLocal: getStoredBoolean('show_home_tab_local', true),
-    showHomeTabExplore: getStoredBoolean('show_home_tab_explore', true),
+    showHomeTabPlaylist: getStoredBoolean(SHOW_HOME_TAB_PLAYLIST_KEY, true),
+    showHomeTabRadio: getStoredBoolean(SHOW_HOME_TAB_RADIO_KEY, true),
+    showHomeTabAlbums: getStoredBoolean(SHOW_HOME_TAB_ALBUMS_KEY, true),
+    showHomeTabLocal: getStoredBoolean(SHOW_HOME_TAB_LOCAL_KEY, true),
+    showHomeTabExplore: getStoredBoolean(SHOW_HOME_TAB_EXPLORE_KEY, true),
     handleSetHomeLayoutStyle: () => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('home_layout_style', 'grid');
-        }
+        setStoredString(HOME_LAYOUT_STYLE_KEY, 'grid');
         set({ homeLayoutStyle: 'grid' });
         setStatusMessage({
             type: 'info',
@@ -92,23 +89,23 @@ export const useHomeLayoutSettingsStore = create<HomeLayoutSettingsState>((set, 
     },
     handleToggleHomeTabPlaylist: (show) => {
         set({ showHomeTabPlaylist: show });
-        if (typeof window !== 'undefined') localStorage.setItem('show_home_tab_playlist', show.toString());
+        setStoredBoolean(SHOW_HOME_TAB_PLAYLIST_KEY, show);
     },
     handleToggleHomeTabRadio: (show) => {
         set({ showHomeTabRadio: show });
-        if (typeof window !== 'undefined') localStorage.setItem('show_home_tab_radio', show.toString());
+        setStoredBoolean(SHOW_HOME_TAB_RADIO_KEY, show);
     },
     handleToggleHomeTabAlbums: (show) => {
         set({ showHomeTabAlbums: show });
-        if (typeof window !== 'undefined') localStorage.setItem('show_home_tab_albums', show.toString());
+        setStoredBoolean(SHOW_HOME_TAB_ALBUMS_KEY, show);
     },
     handleToggleHomeTabLocal: (show) => {
         set({ showHomeTabLocal: show });
-        if (typeof window !== 'undefined') localStorage.setItem('show_home_tab_local', show.toString());
+        setStoredBoolean(SHOW_HOME_TAB_LOCAL_KEY, show);
     },
     handleToggleHomeTabExplore: (show) => {
         set({ showHomeTabExplore: show });
-        if (typeof window !== 'undefined') localStorage.setItem('show_home_tab_explore', show.toString());
+        setStoredBoolean(SHOW_HOME_TAB_EXPLORE_KEY, show);
     },
 }));
 

@@ -929,6 +929,7 @@ export default {
     "added_to_play_queue": "已添加到播放队列",
     "matchingLyricsAndCover": "正在匹配歌词和封面...",
     "localSongNotInLibrary": "上次播放的本地歌曲已不在曲库中",
+    "localLibraryReadFailed": "本地曲库读取失败，请稍后刷新重试",
     "localFileReauthorize": "本地歌曲文件需要重新授权访问，请从本地音乐列表重新选择播放",
     "localFilePlaybackError": "无法播放本地文件（文件可能已移动或权限丢失）",
     "localFileAccessError": "无法访问文件，请重新导入文件夹",
@@ -5761,6 +5762,14 @@ export default {
     "usingServerPreset": "正在使用服务器预置的账号",
     "restoreServerPreset": "恢复使用服务器预置",
     "restoreServerPresetFailed": "无法获取服务器预置，请稍后再试。",
+    "errorAuthInvalidCredentials": "用户名或密码错误",
+    "errorAuthTokenUnsupported": "服务器不支持 Token 认证",
+    "errorAuthForbidden": "当前 Navidrome 账号无访问权限",
+    "errorAuthFailed": "Navidrome 认证失败，请在设置中重新登录",
+    "errorHttpStatus": "服务器返回异常状态 HTTP {{status}}",
+    "errorNetwork": "无法连接 Navidrome 服务器（网络异常或超时）",
+    "errorProtocol": "Navidrome 服务返回错误：{{detail}}",
+    "loadFailed": "加载 Navidrome 曲库失败",
   },
   "hifi": {
     "settings": {

@@ -1943,4 +1943,77 @@ class AndroidSourceProxyTest {
             sharedWebViewIoPool.shutdownNow()
         }
     }
+
+    @Test
+    fun execute_fallsBackSafelyWhenAuthCallbacksThrowAndHandlesMalformedRedirect() {
+        val (secretStore, _) = createStore()
+        secretStore.saveCookie("soundcloud", "oauth_token=super-secret-token-value")
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                if (url.contains("malformed-redirect")) {
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(302)
+                        .message("Found")
+                        .header("Location", "http://[invalid-ipv6")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(401)
+                        .message("Unauthorized")
+                        .body("unauthorized".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+            }
+            .build()
+
+        val proxy = AndroidSourceHttpProxy(
+            secretStore = secretStore,
+            baseClient = client,
+            authCookieResolver = { _, _ -> throw IllegalStateException("resolver exploded oauth_token=super-secret-token-value") },
+            oauthTokenRefresher = { _, _ -> throw IllegalStateException("refresher exploded OAuth super-secret-token-value") },
+        )
+
+        val authFallbackRes = proxy.execute(
+            SourceProxyRequest(
+                sourceId = "soundcloud",
+                method = "GET",
+                url = "https://api-v2.soundcloud.com/me",
+                includeAuth = true,
+            ),
+        )
+        assertFalse(authFallbackRes.ok)
+        assertEquals(401, authFallbackRes.status)
+
+        val redirectRes = proxy.execute(
+            SourceProxyRequest(
+                sourceId = "soundcloud",
+                method = "GET",
+                url = "https://api-v2.soundcloud.com/malformed-redirect",
+                includeAuth = false,
+            ),
+        )
+        assertFalse(redirectRes.ok)
+        assertEquals("disallowed-redirect", redirectRes.errorCode)
+    }
+
+    @Test
+    fun boundedProxyInputStream_stillInvokesOnCloseWhenResourceCloseThrows() {
+        var onCloseCalls = 0
+        val stream = BoundedProxyInputStream(
+            delegate = java.io.ByteArrayInputStream(byteArrayOf(1, 2, 3)),
+            resource = java.io.Closeable { throw java.io.IOException("Simulated close failure") },
+            maxBytes = 16L,
+            onClose = { onCloseCalls += 1 },
+        )
+
+        assertEquals(3, stream.readBytes().size)
+        stream.close()
+        assertEquals(1, onCloseCalls)
+    }
 }

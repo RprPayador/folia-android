@@ -353,7 +353,7 @@ export default function App() {
         if (!config) return;
 
         try {
-            const songs = await navidromeApi.getStarred2(config) ?? [];
+            const songs = await navidromeApi.getStarred2(config);
             setStarredNavidromeSongIds(new Set(songs.map(song => song.id)));
         } catch (error) {
             console.warn('[App] Failed to load Navidrome favorites:', error);

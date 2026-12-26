@@ -187,6 +187,17 @@ describe('buildObsAppearanceFromShortcode', () => {
         const a = buildObsAppearanceFromShortcode(cfg, { isDaylight: false, transparent: false });
         expect(a.background.url).toBeUndefined();
     });
+
+    it('drops non-array font fallback families instead of passing them through (render crash guard)', () => {
+        const cfg = JSON.stringify({
+            visualizerMode: 'monet',
+            lyricsFontFallbackFamilies: 'not-an-array',
+            subtitleFontFallbackFamilies: 123,
+        });
+        const a = buildObsAppearanceFromShortcode(cfg, { isDaylight: false, transparent: false });
+        expect(a.lyricsFontFallbackFamilies).toBeUndefined();
+        expect(a.subtitleFontFallbackFamilies).toBeUndefined();
+    });
 });
 
 describe('parseObsWebParams', () => {

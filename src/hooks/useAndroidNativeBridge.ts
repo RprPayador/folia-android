@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
-import { PlayerState, type SongResult } from '../types';
+import { PlayerState, type SongResult, type UnifiedSong } from '../types';
 import type { AutomixDeckId } from '../services/automix/automixSession';
 import { omni } from '../services/onlineMusic/omni';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl, getSongDurationMs } from '../services/onlineMusic/songMetadata';
@@ -10,6 +10,7 @@ import {
     ANDROID_BACK_EVENT,
     ANDROID_BACKGROUND_EVENT,
     ANDROID_INSETS_CHANGED_EVENT,
+    ANDROID_LOCAL_MEDIA_PROXY_PATH,
     ANDROID_MEDIA_ACTION_EVENT,
     ANDROID_PENDING_SHARED_CONTENT_GLOBAL,
     ANDROID_SHARED_CONTENT_EVENT,
@@ -81,6 +82,53 @@ const isLocalAndroidCoverUrl = (rawUrl: string): boolean => (
     || rawUrl.startsWith('/__folia_local_media')
     || rawUrl.startsWith('blob:')
 );
+
+/**
+ * Determines whether playback of `song` at `audioSrc` requires network connectivity.
+ * Local SAF proxy paths (`/__folia_local_media`), `blob:` / `file:` / `content:` / `data:` URLs,
+ * and local library tracks return `false` so Android skips acquiring a WifiLock offline.
+ */
+export const resolveTrackRequiresNetwork = (
+    song: SongResult | null | undefined,
+    audioSrc?: string | null,
+): boolean => {
+    const unified = song as Partial<UnifiedSong> | null | undefined;
+    if (unified?.isLocal === true || unified?.sourceRef?.kind === 'local') {
+        return false;
+    }
+    const trimmedSrc = typeof audioSrc === 'string' ? audioSrc.trim() : '';
+    if (trimmedSrc) {
+        const lower = trimmedSrc.toLowerCase();
+        if (
+            trimmedSrc.includes(ANDROID_LOCAL_MEDIA_PROXY_PATH)
+            || lower.startsWith('blob:')
+            || lower.startsWith('file:')
+            || lower.startsWith('content:')
+            || lower.startsWith('data:')
+        ) {
+            return false;
+        }
+    }
+    return true;
+};
+
+/** Builds a stable media identifier for native recent-playback persistence and MediaBrowser browsing. */
+export const resolveSongMediaId = (song: SongResult | null | undefined): string => {
+    if (!song) return '';
+    const unified = song as Partial<UnifiedSong>;
+    const ref = unified.sourceRef;
+    if (ref?.kind === 'online' && ref.providerId && ref.mediaId) {
+        return `${ref.providerId}:${ref.mediaId}`;
+    }
+    if (ref?.kind === 'local' && ref.mediaId) {
+        return `local:${ref.mediaId}`;
+    }
+    if (typeof song.id === 'string' || typeof song.id === 'number') {
+        const raw = String(song.id).trim();
+        if (raw) return raw;
+    }
+    return song.name.trim();
+};
 
 const encodeBytesToBase64 = (bytes: Uint8Array): string => {
     let binary = '';
@@ -393,9 +441,13 @@ export const useAndroidNativeBridge = ({
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
     const isSearchOpen = useSearchNavigationStore(state => state.isSearchOpen);
-    // Treat `isLoadingToPlay` as actively playing so track handoffs never drop foreground ongoing status or locks.
+    // Split buffering (`isLoadingToPlay` while not yet PLAYING) from active playback so native
+    // PlaybackStateCompat reports STATE_BUFFERING at 0.0x speed while still keeping foreground/lock protection.
     const isLoadingToPlay = usePlaybackStore(state => state.isLoadingToPlay);
-    const effectiveIsPlaying = playerState === PlayerState.PLAYING || isLoadingToPlay;
+    const storeAudioSrc = usePlaybackStore(state => state.audioSrc);
+    const isPlaying = playerState === PlayerState.PLAYING;
+    const isBuffering = isLoadingToPlay && !isPlaying;
+    const effectiveIsPlaying = isPlaying || isBuffering;
     const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCommandPaletteOpen
         || isCookieDialogOpen || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen || isSearchOpen;
     const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen, isSearchOpen });
@@ -932,7 +984,8 @@ export const useAndroidNativeBridge = ({
         const plugin = getAndroidNativePlugin();
         if (!plugin) return undefined;
 
-        const dismissalController = dismissalControllerRef.current!;
+        const dismissalController = dismissalControllerRef.current;
+        if (!dismissalController) return undefined;
         if (!currentSong) {
             dismissalController.syncWithPlayback({ hasSong: false, effectiveIsPlaying: false });
             pushMediaStateRef.current = null;
@@ -989,12 +1042,18 @@ export const useAndroidNativeBridge = ({
                     : Math.max(0, Math.round(fallbackDurMs)));
             const rawPosMs = Number.isFinite(posSec) && posSec > 0 ? Math.round(posSec * 1000) : 0;
             const safePosMs = safeDurMs > 0 ? Math.min(rawPosMs, safeDurMs) : rawPosMs;
+            const activeAudioSrc = audioRef?.current?.currentSrc || audioRef?.current?.src || storeAudioSrc;
+            const requiresNetwork = resolveTrackRequiresNetwork(currentSong, activeAudioSrc);
+            const mediaId = resolveSongMediaId(currentSong);
             const payload: AndroidMediaStatePayload = {
                 title: currentSong.name || 'Folia',
                 artist: getSongArtistLabel(currentSong) || unknownArtistLabel,
                 album: getSongAlbumLabel(currentSong) || '',
                 coverUrl: resolvedCoverUrl,
-                isPlaying: effectiveIsPlaying,
+                isPlaying,
+                isBuffering,
+                requiresNetwork,
+                mediaId,
                 durationMs: safeDurMs,
                 positionMs: safePosMs,
             };
@@ -1066,5 +1125,5 @@ export const useAndroidNativeBridge = ({
                 stopPositionSyncTimerRef.current = null;
             }
         };
-    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, getDisplayAudioElement, isShowingTail, unknownArtistLabel]);
+    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, getDisplayAudioElement, isBuffering, isPlaying, isShowingTail, storeAudioSrc, unknownArtistLabel]);
 };

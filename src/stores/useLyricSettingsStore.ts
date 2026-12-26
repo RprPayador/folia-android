@@ -14,7 +14,7 @@ import { getLyricProviderPreferenceLabel } from '../utils/lyrics/lyricSourceLabe
 import { normalizeLocalLyricFormatOrder, type LocalLyricFileFormat } from '../utils/lyrics/localLyricFormatOrder';
 import { DEFAULT_PREFERRED_LYRIC_SOURCE, migratePreferredLyricSource } from '../utils/lyrics/sourcePriority';
 import { DEFAULT_LYRIC_STAFF_ABSORB_MODE, DEFAULT_LYRIC_STAFF_MIN_DWELL_SECONDS, DEFAULT_LYRIC_STAFF_POLICY, LYRIC_STAFF_MIN_DWELL_RANGE, type LyricStaffAbsorbMode, type LyricStaffPolicy } from '../utils/lyrics/staffCreditsPolicy';
-import { getStoredBoolean, getStoredString, removeStoredKey, setStoredBoolean, setStoredString } from './storagePrimitives';
+import { getStoredBoolean, getStoredString, readStoredString, removeStoredKey, setStoredBoolean, setStoredString } from './storagePrimitives';
 import { setStatusMessage } from './useStatusMessageStore';
 
 export const GLOBAL_LYRIC_TIMELINE_OFFSET_STORAGE_KEY = 'global_lyric_timeline_offset_ms';
@@ -31,31 +31,26 @@ export const clampGlobalLyricTimelineOffsetMs = (value: number): number => {
     return Math.round(Math.min(GLOBAL_LYRIC_TIMELINE_OFFSET_LIMIT_MS, Math.max(-GLOBAL_LYRIC_TIMELINE_OFFSET_LIMIT_MS, value)));
 };
 
-const readStoredGlobalLyricTimelineOffsetMs = (): number => {
-    if (typeof window === 'undefined') {
-        return 0;
-    }
-
-    return clampGlobalLyricTimelineOffsetMs(Number(localStorage.getItem(GLOBAL_LYRIC_TIMELINE_OFFSET_STORAGE_KEY)));
-};
+const readStoredGlobalLyricTimelineOffsetMs = (): number => (
+    clampGlobalLyricTimelineOffsetMs(Number(readStoredString(GLOBAL_LYRIC_TIMELINE_OFFSET_STORAGE_KEY)))
+);
 
 const PREFERRED_LYRIC_SOURCE_STORAGE_KEY_V2 = 'preferred_alternative_lyric_source_v2';
+const LEGACY_PREFERRED_LYRIC_SOURCE_STORAGE_KEY = 'preferred_alternative_lyric_source';
 
 export const LOCAL_LYRICS_PRIORITY_STORAGE_KEY = 'local_lyrics_priority';
 
-export const readStoredLocalLyricsPriority = (): LocalLyricsPriority => {
-    if (typeof window === 'undefined') return 'local';
-    return localStorage.getItem(LOCAL_LYRICS_PRIORITY_STORAGE_KEY) === 'online' ? 'online' : 'local';
-};
+export const readStoredLocalLyricsPriority = (): LocalLyricsPriority => (
+    readStoredString(LOCAL_LYRICS_PRIORITY_STORAGE_KEY) === 'online' ? 'online' : 'local'
+);
 
 export const LOCAL_LYRIC_FORMAT_ORDER_STORAGE_KEY = 'local_lyric_format_order';
 
 // Only read at import time: the winning sidecar file is chosen during a scan, so a change applies
 // on the next resync of the local folders.
 const readStoredLocalLyricFormatOrder = (): LocalLyricFileFormat[] => {
-    if (typeof window === 'undefined') return normalizeLocalLyricFormatOrder(null);
     try {
-        return normalizeLocalLyricFormatOrder(JSON.parse(localStorage.getItem(LOCAL_LYRIC_FORMAT_ORDER_STORAGE_KEY) || 'null'));
+        return normalizeLocalLyricFormatOrder(JSON.parse(readStoredString(LOCAL_LYRIC_FORMAT_ORDER_STORAGE_KEY) || 'null'));
     } catch {
         return normalizeLocalLyricFormatOrder(null);
     }
@@ -63,11 +58,11 @@ const readStoredLocalLyricFormatOrder = (): LocalLyricFileFormat[] => {
 
 const readStoredPreferredAlternativeLyricSource = (): LyricProviderSource => {
     if (typeof window === 'undefined') return DEFAULT_PREFERRED_LYRIC_SOURCE;
-    const versioned = localStorage.getItem(PREFERRED_LYRIC_SOURCE_STORAGE_KEY_V2);
-    const legacy = localStorage.getItem('preferred_alternative_lyric_source');
+    const versioned = readStoredString(PREFERRED_LYRIC_SOURCE_STORAGE_KEY_V2);
+    const legacy = readStoredString(LEGACY_PREFERRED_LYRIC_SOURCE_STORAGE_KEY);
     const migrated = migratePreferredLyricSource(versioned, legacy);
     if (versioned !== migrated) {
-        localStorage.setItem(PREFERRED_LYRIC_SOURCE_STORAGE_KEY_V2, migrated);
+        setStoredString(PREFERRED_LYRIC_SOURCE_STORAGE_KEY_V2, migrated);
     }
     return migrated;
 };
@@ -86,27 +81,24 @@ const readStoredLyricLineRules = (): LyricLineRule[] => {
     }
 
     return readLyricLineRules({
-        rules: localStorage.getItem(LYRIC_LINE_RULES_KEY),
-        pattern: localStorage.getItem(LEGACY_LYRIC_FILTER_PATTERN_KEY),
-        enabled: localStorage.getItem(LEGACY_LYRIC_FILTER_ENABLED_KEY),
+        rules: readStoredString(LYRIC_LINE_RULES_KEY),
+        pattern: readStoredString(LEGACY_LYRIC_FILTER_PATTERN_KEY),
+        enabled: readStoredString(LEGACY_LYRIC_FILTER_ENABLED_KEY),
     });
 };
 
-const readStoredLyricStaffPolicy = (): LyricStaffPolicy => {
-    if (typeof window === 'undefined') {
-        return DEFAULT_LYRIC_STAFF_POLICY;
-    }
+const LYRIC_STAFF_POLICY_KEY = 'lyrics_staff_policy';
+const LYRIC_STAFF_MIN_DWELL_KEY = 'lyrics_staff_min_dwell';
+const LYRIC_STAFF_ABSORB_MODE_KEY = 'lyrics_staff_absorb_mode';
+const LYRIC_STAFF_PATTERN_KEY = 'lyrics_staff_pattern';
 
-    const saved = localStorage.getItem('lyrics_staff_policy');
+const readStoredLyricStaffPolicy = (): LyricStaffPolicy => {
+    const saved = readStoredString(LYRIC_STAFF_POLICY_KEY);
     return saved === 'keep' || saved === 'hide' || saved === 'smart' ? saved : DEFAULT_LYRIC_STAFF_POLICY;
 };
 
 const readStoredLyricStaffMinDwellSeconds = (): number => {
-    if (typeof window === 'undefined') {
-        return DEFAULT_LYRIC_STAFF_MIN_DWELL_SECONDS;
-    }
-
-    const parsed = Number.parseFloat(localStorage.getItem('lyrics_staff_min_dwell') || '');
+    const parsed = Number.parseFloat(readStoredString(LYRIC_STAFF_MIN_DWELL_KEY) || '');
     if (!Number.isFinite(parsed)) {
         return DEFAULT_LYRIC_STAFF_MIN_DWELL_SECONDS;
     }
@@ -115,11 +107,7 @@ const readStoredLyricStaffMinDwellSeconds = (): number => {
 };
 
 const readStoredLyricStaffAbsorbMode = (): LyricStaffAbsorbMode => {
-    if (typeof window === 'undefined') {
-        return DEFAULT_LYRIC_STAFF_ABSORB_MODE;
-    }
-
-    const saved = localStorage.getItem('lyrics_staff_absorb_mode');
+    const saved = readStoredString(LYRIC_STAFF_ABSORB_MODE_KEY);
     return saved === 'before' || saved === 'both' || saved === 'off' ? saved : DEFAULT_LYRIC_STAFF_ABSORB_MODE;
 };
 
@@ -167,7 +155,7 @@ export const useLyricSettingsStore = create<LyricSettingsState>((set, get) => ({
     lyricStaffPolicy: readStoredLyricStaffPolicy(),
     lyricStaffMinDwellSeconds: readStoredLyricStaffMinDwellSeconds(),
     lyricStaffAbsorbMode: readStoredLyricStaffAbsorbMode(),
-    lyricStaffPattern: getStoredString('lyrics_staff_pattern', ''),
+    lyricStaffPattern: getStoredString(LYRIC_STAFF_PATTERN_KEY, ''),
     // Off by default: every song it runs on is a paid model request.
     autoAiLyricSegmentation: getStoredBoolean(AUTO_AI_LYRIC_SEGMENTATION_KEY, false),
     handleToggleAutoUseBestLyric: (enable) => {
@@ -179,9 +167,7 @@ export const useLyricSettingsStore = create<LyricSettingsState>((set, get) => ({
         });
     },
     handleSetPreferredAlternativeLyricSource: (source) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(PREFERRED_LYRIC_SOURCE_STORAGE_KEY_V2, source);
-        }
+        setStoredString(PREFERRED_LYRIC_SOURCE_STORAGE_KEY_V2, source);
         set({ preferredAlternativeLyricSource: source });
         setStatusMessage({
             type: 'info',
@@ -197,28 +183,22 @@ export const useLyricSettingsStore = create<LyricSettingsState>((set, get) => ({
         });
     },
     handleSetLocalLyricsPriority: (priority) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(LOCAL_LYRICS_PRIORITY_STORAGE_KEY, priority);
-        }
+        setStoredString(LOCAL_LYRICS_PRIORITY_STORAGE_KEY, priority);
         set({ localLyricsPriority: priority });
     },
     handleSetLocalLyricFormatOrder: (order) => {
         const next = normalizeLocalLyricFormatOrder(order);
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(LOCAL_LYRIC_FORMAT_ORDER_STORAGE_KEY, JSON.stringify(next));
-        }
+        setStoredString(LOCAL_LYRIC_FORMAT_ORDER_STORAGE_KEY, JSON.stringify(next));
         set({ localLyricFormatOrder: next });
     },
     handleSetGlobalLyricTimelineOffsetMs: (offsetMs) => {
         const nextOffsetMs = clampGlobalLyricTimelineOffsetMs(offsetMs);
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(GLOBAL_LYRIC_TIMELINE_OFFSET_STORAGE_KEY, String(nextOffsetMs));
-        }
+        setStoredString(GLOBAL_LYRIC_TIMELINE_OFFSET_STORAGE_KEY, String(nextOffsetMs));
         set({ globalLyricTimelineOffsetMs: nextOffsetMs });
     },
     handleSetLyricLineRules: (rules) => {
         set({ lyricLineRules: rules });
-        setStoredString(LYRIC_LINE_RULES_KEY, storedLyricLineRules(rules, typeof window === 'undefined' ? null : localStorage.getItem(LYRIC_LINE_RULES_KEY)));
+        setStoredString(LYRIC_LINE_RULES_KEY, storedLyricLineRules(rules, readStoredString(LYRIC_LINE_RULES_KEY)));
         const legacy = legacyLyricFilterSetting(rules);
         if (legacy) {
             setStoredString(LEGACY_LYRIC_FILTER_PATTERN_KEY, legacy.pattern);
@@ -230,12 +210,7 @@ export const useLyricSettingsStore = create<LyricSettingsState>((set, get) => ({
     },
     handleSetLyricStaffPolicy: (policy) => {
         set({ lyricStaffPolicy: policy });
-
-        if (typeof window === 'undefined') {
-            return;
-        }
-
-        localStorage.setItem('lyrics_staff_policy', policy);
+        setStoredString(LYRIC_STAFF_POLICY_KEY, policy);
     },
     handleSetLyricStaffMinDwellSeconds: (seconds) => {
         const next = Number.isFinite(seconds)
@@ -243,34 +218,20 @@ export const useLyricSettingsStore = create<LyricSettingsState>((set, get) => ({
             : DEFAULT_LYRIC_STAFF_MIN_DWELL_SECONDS;
 
         set({ lyricStaffMinDwellSeconds: next });
-
-        if (typeof window === 'undefined') {
-            return;
-        }
-
-        localStorage.setItem('lyrics_staff_min_dwell', String(next));
+        setStoredString(LYRIC_STAFF_MIN_DWELL_KEY, String(next));
     },
     handleSetLyricStaffAbsorbMode: (mode) => {
         set({ lyricStaffAbsorbMode: mode });
-
-        if (typeof window === 'undefined') {
-            return;
-        }
-
-        localStorage.setItem('lyrics_staff_absorb_mode', mode);
+        setStoredString(LYRIC_STAFF_ABSORB_MODE_KEY, mode);
     },
     handleSetLyricStaffPattern: (pattern) => {
         const next = pattern.trim();
         set({ lyricStaffPattern: next });
 
-        if (typeof window === 'undefined') {
-            return;
-        }
-
         if (next) {
-            localStorage.setItem('lyrics_staff_pattern', next);
+            setStoredString(LYRIC_STAFF_PATTERN_KEY, next);
         } else {
-            localStorage.removeItem('lyrics_staff_pattern');
+            removeStoredKey(LYRIC_STAFF_PATTERN_KEY);
         }
     },
     handleToggleAutoAiLyricSegmentation: (enable) => {

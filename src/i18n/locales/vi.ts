@@ -929,6 +929,7 @@ export default {
     "added_to_play_queue": "Đã thêm vào hàng đợi phát",
     "matchingLyricsAndCover": "Đang khớp lời và bìa...",
     "localSongNotInLibrary": "Bài hát nội bộ phát trước đó không còn trong thư viện",
+    "localLibraryReadFailed": "Không thể đọc thư viện nhạc nội bộ. Vui lòng thử làm mới lại sau.",
     "localFileReauthorize": "Tệp nhạc nội bộ cần cấp quyền lại. Hãy chọn lại từ danh sách nhạc nội bộ.",
     "localFilePlaybackError": "Không thể phát tệp nội bộ (tệp có thể đã bị di chuyển hoặc mất quyền)",
     "localFileAccessError": "Không thể truy cập tệp. Hãy nhập lại thư mục",
@@ -5763,6 +5764,14 @@ export default {
     "usingServerPreset": "Dùng tài khoản đặt sẵn của máy chủ",
     "restoreServerPreset": "Dùng đặt sẵn của máy chủ",
     "restoreServerPresetFailed": "Không thể kết nối cấu hình máy chủ sẵn có. Thử lại sau.",
+    "errorAuthInvalidCredentials": "Tên người dùng hoặc mật khẩu không đúng",
+    "errorAuthTokenUnsupported": "Máy chủ không hỗ trợ xác thực bằng token",
+    "errorAuthForbidden": "Tài khoản Navidrome này không có quyền truy cập",
+    "errorAuthFailed": "Xác thực Navidrome thất bại. Vui lòng đăng nhập lại trong Cài đặt.",
+    "errorHttpStatus": "Máy chủ trả về mã lỗi HTTP {{status}}",
+    "errorNetwork": "Không thể kết nối tới máy chủ Navidrome (lỗi mạng hoặc quá thời gian)",
+    "errorProtocol": "Lỗi máy chủ Navidrome: {{detail}}",
+    "loadFailed": "Không thể tải thư viện Navidrome",
   },
   "hifi": {
     "settings": {

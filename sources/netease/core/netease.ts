@@ -63,11 +63,47 @@ let songCopyrightRecommendationApiSupported: boolean | null = null;
 
 /** What the main entry answers to `status` and `restart`: the embedded API's state (main/neteaseBackend.cjs). */
 /**
- * A JSON answer of the API: an object whose fields are whatever the route sends. Typed as an object (not `any`) so that
- * what reads it says which field it reads; a field's value is still the route's own.
+ * A JSON answer of the API: an object whose fields are whatever the route sends. Narrowed to
+ * `Record<string, unknown>` so callers explicitly guard fields at runtime instead of propagating `any`.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the API's answers have no schema of their own
-export type NeteaseAnswer = { [field: string]: any };
+export type NeteaseAnswer = Record<string, unknown>;
+
+export const asNeteaseRecord = (value: unknown): NeteaseAnswer | null => (
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? value as NeteaseAnswer
+        : null
+);
+
+export const asNeteaseRecords = (value: unknown): NeteaseAnswer[] => (
+    Array.isArray(value)
+        ? value.map(asNeteaseRecord).filter((item): item is NeteaseAnswer => item !== null)
+        : []
+);
+
+export const readNeteaseString = (value: unknown): string => (
+    typeof value === 'string' ? value : ''
+);
+
+export const readNeteaseText = (value: unknown): string => {
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+    return '';
+};
+
+export const readNeteaseNumber = (value: unknown): number | undefined => {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+    if (typeof value === 'string' && value.trim() !== '') {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? parsed : undefined;
+    }
+    return undefined;
+};
+
+const toThrownError = (error: unknown): Error => (
+    error instanceof Error
+        ? error
+        : new Error(typeof error === 'string' ? error : 'Unknown NetEase error', { cause: error })
+);
 
 export interface NeteaseBackendStatus {
     status: 'idle' | 'starting' | 'running' | 'error' | (string & {});
@@ -306,14 +342,15 @@ const fetchWithCreds = async (endpoint: string, options: RequestInit = {}, limit
             if (!anonCookie && !endpoint.startsWith('/register/anonimous')) {
                 try {
                     // The registration is part of the request it is made for: it gets the same limit.
-                    const register = (signal?: AbortSignal) => fetch(`${base}/register/anonimous?timestamp=${Date.now()}`, signal ? { signal } : undefined).then(r => r.json());
+                    const register = (signal?: AbortSignal): Promise<unknown> => fetch(`${base}/register/anonimous?timestamp=${Date.now()}`, signal ? { signal } : undefined).then(r => r.json());
                     const anonRes = await (limit === 'online' ? withOnlineRequestLimit(register, NETEASE_ONLINE_REQUEST_LIMIT_MS) : register());
-                    if (anonRes && typeof anonRes.cookie === 'string' && anonRes.cookie) {
-                        anonCookie = anonRes.cookie;
+                    const anonRecord = asNeteaseRecord(anonRes);
+                    if (typeof anonRecord?.cookie === 'string' && anonRecord.cookie) {
+                        anonCookie = anonRecord.cookie;
                         setAnonymousCookie(anonCookie);
                     }
                 } catch (e) {
-                    console.warn('Failed to fetch anonymous cookie', e);
+                    console.warn('[Netease] Failed to fetch anonymous cookie', e);
                 }
             }
             cookieToUse = anonCookie;
@@ -345,22 +382,24 @@ const fetchWithCreds = async (endpoint: string, options: RequestInit = {}, limit
         // An error comes as JSON with a code like any answer; a body that is not JSON is told of with its
         // HTTP status and how it starts, not as a SyntaxError that says nothing of where it came from.
         const text = await res.text();
-        let body: NeteaseAnswer;
+        let parsed: unknown;
         try {
-            body = JSON.parse(text) as NeteaseAnswer;
+            parsed = JSON.parse(text);
         } catch {
             throw Object.assign(
                 new Error(`NetEase API ${target} returned HTTP ${res.status} without a JSON body: ${text.slice(0, 200) || '(empty)'}`),
                 { httpStatus: res.status },
             );
         }
-        if (limit === 'sign-in' && !res.ok) throw new NeteaseLoginHttpError(res.status, body);
-        if (!res.ok && typeof body === 'object' && body !== null) errorStatuses.set(body, res.status);
+        if (limit === 'sign-in' && !res.ok) throw new NeteaseLoginHttpError(res.status, parsed);
+        const body = asNeteaseRecord(parsed) ?? {};
+        if (!res.ok) errorStatuses.set(body, res.status);
         return body;
     };
     const data = await (limit === 'sign-in' ? withLoginRequestLimit(send) : limit === 'online' ? withOnlineRequestLimit(send, NETEASE_ONLINE_REQUEST_LIMIT_MS) : send());
 
-    if (!storedCookie && cookieToUse && (data?.code === 301 || data?.code === 401 || data?.code === 403)) {
+    const dataCode = readNeteaseNumber(data.code);
+    if (!storedCookie && cookieToUse && (dataCode === 301 || dataCode === 401 || dataCode === 403)) {
         setAnonymousCookie(null);
     }
 
@@ -387,26 +426,29 @@ const toHttps = (url?: unknown) => {
     return url.replace(/^http:/, 'https:');
 };
 
-const normalizeArtistName = (value: any): string => {
+const normalizeArtistName = (value: unknown): string => {
     if (typeof value === 'string') return value;
-    if (value && typeof value.name === 'string') return value.name;
-    return '';
+    const record = asNeteaseRecord(value);
+    return typeof record?.name === 'string' ? record.name : '';
 };
 
-const normalizeArtists = (source: any): { id: number; name: string }[] => {
+const normalizeArtists = (source: unknown): { id: number; name: string }[] => {
     if (!source) return [];
     if (Array.isArray(source)) {
         return source
-            .map((artist: NeteaseAnswer | null) => ({
-                id: Number(artist?.id ?? 0),
-                name: normalizeArtistName(artist),
-            }))
+            .map((artist) => {
+                const record = asNeteaseRecord(artist);
+                return {
+                    id: readNeteaseNumber(record?.id) ?? 0,
+                    name: normalizeArtistName(artist),
+                };
+            })
             .filter((artist) => artist.name);
     }
 
     if (typeof source === 'string') {
         return source
-            .split(/[\/,]/)
+            .split(/[/,]/)
             .map((name) => name.trim())
             .filter(Boolean)
             .map((name) => ({ id: 0, name }));
@@ -415,36 +457,42 @@ const normalizeArtists = (source: any): { id: number; name: string }[] => {
     return [];
 };
 
-const getCloudCoverFallback = (raw: NeteaseAnswer | null | undefined) =>
-    raw?.simpleSong?.al?.picUrl ||
-  raw?.simpleSong?.album?.coverUrl ||
-  raw?.simpleSong?.album?.picUrl ||
-  raw?.al?.picUrl ||
-  raw?.album?.coverUrl ||
-  raw?.album?.picUrl ||
-  raw?.cover;
+const getCloudCoverFallback = (raw: NeteaseAnswer | null | undefined): unknown => {
+    const simpleSong = asNeteaseRecord(raw?.simpleSong);
+    const simpleAl = asNeteaseRecord(simpleSong?.al);
+    const simpleAlbum = asNeteaseRecord(simpleSong?.album);
+    const al = asNeteaseRecord(raw?.al);
+    const album = asNeteaseRecord(raw?.album);
+    return simpleAl?.picUrl
+        || simpleAlbum?.coverUrl
+        || simpleAlbum?.picUrl
+        || al?.picUrl
+        || album?.coverUrl
+        || album?.picUrl
+        || raw?.cover;
+};
 
 const normalizeSongPrivilege = (value: unknown): NeteaseSongPrivilege | undefined => {
-    const raw = value as NeteaseAnswer | null | undefined;
-    if (!raw || typeof raw !== 'object') {
+    const raw = asNeteaseRecord(value);
+    if (!raw) {
         return undefined;
     }
 
     return {
-        id: typeof raw.id === 'number' ? raw.id : undefined,
-        fee: typeof raw.fee === 'number' ? raw.fee : undefined,
-        payed: typeof raw.payed === 'number' ? raw.payed : undefined,
-        st: typeof raw.st === 'number' ? raw.st : undefined,
-        pl: typeof raw.pl === 'number' ? raw.pl : undefined,
-        dl: typeof raw.dl === 'number' ? raw.dl : undefined,
-        flag: typeof raw.flag === 'number' ? raw.flag : undefined,
+        id: readNeteaseNumber(raw.id),
+        fee: readNeteaseNumber(raw.fee),
+        payed: readNeteaseNumber(raw.payed),
+        st: readNeteaseNumber(raw.st),
+        pl: readNeteaseNumber(raw.pl),
+        dl: readNeteaseNumber(raw.dl),
+        flag: readNeteaseNumber(raw.flag),
         cs: typeof raw.cs === 'boolean' ? raw.cs : undefined,
     };
 };
 
 const normalizeNoCopyrightRecommendation = (value: unknown): NeteaseNoCopyrightRecommendation | null => {
-    const raw = value as NeteaseAnswer | null | undefined;
-    if (!raw || typeof raw !== 'object') {
+    const raw = asNeteaseRecord(value);
+    if (!raw) {
         return null;
     }
 
@@ -470,14 +518,14 @@ const applyPrivilegeToSong = (song: NeteaseSong, privilege?: NeteaseSongPrivileg
 
 const mergeSongsWithPrivileges = (songs: unknown, privileges: unknown): NeteaseSong[] => {
     const normalizedSongs = Array.isArray(songs)
-        ? songs.map((song: any) => normalizeSongResult(song))
+        ? songs.map((song) => normalizeSongResult(song))
         : [];
 
     if (!Array.isArray(privileges) || privileges.length === 0 || normalizedSongs.length === 0) {
         return normalizedSongs;
     }
 
-    const normalizedPrivileges = privileges.map((privilege: any) => normalizeSongPrivilege(privilege));
+    const normalizedPrivileges = privileges.map((privilege) => normalizeSongPrivilege(privilege));
     const privilegeById = new Map<number, NeteaseSongPrivilege>();
 
     normalizedPrivileges.forEach((privilege) => {
@@ -504,42 +552,49 @@ const mergeSongsWithPrivileges = (songs: unknown, privileges: unknown): NeteaseS
 };
 
 const normalizeSongResult = (value: unknown): NeteaseSong => {
-    const raw = value as NeteaseAnswer | null | undefined;
-    const base = (raw?.simpleSong || raw) as NeteaseAnswer | null | undefined;
-    const tValue = Number(base?.t ?? raw?.t ?? 0) as 0 | 1 | 2;
+    const raw = asNeteaseRecord(value);
+    const base = asNeteaseRecord(raw?.simpleSong) ?? raw;
+    const rawT = readNeteaseNumber(base?.t ?? raw?.t) ?? 0;
+    const tValue: 0 | 1 | 2 = rawT === 1 || rawT === 2 ? rawT : 0;
     const sourceType: NeteaseSong['sourceType'] = tValue === 1 || tValue === 2 ? 'cloud' : 'netease';
 
     const artists = normalizeArtists(
-        base?.ar ||
-    base?.artists
+        base?.ar
+        || base?.artists
     );
+
+    const baseAl = asNeteaseRecord(base?.al);
+    const baseAlbum = asNeteaseRecord(base?.album);
+    const rawAl = asNeteaseRecord(raw?.al);
+    const rawAlbum = asNeteaseRecord(raw?.album);
 
     const albumName =
-        base?.al?.name ||
-    base?.album?.name ||
-    'Unknown Album';
+        readNeteaseString(baseAl?.name)
+        || readNeteaseString(baseAlbum?.name)
+        || 'Unknown Album';
 
-    const albumId = Number(
-        base?.al?.id ??
-    base?.album?.id ??
-    raw?.al?.id ??
-    raw?.album?.id ??
-    0
-    );
+    const albumId = readNeteaseNumber(
+        baseAl?.id
+        ?? baseAlbum?.id
+        ?? rawAl?.id
+        ?? rawAlbum?.id
+    ) ?? 0;
 
     const picUrl = toHttps(getCloudCoverFallback(raw));
-    const duration = Number(
-        base?.durationMs ??
-    base?.dt ??
-    base?.duration ??
-    raw?.duration ??
-    raw?.songLength ??
-    0
-    );
+    const duration = readNeteaseNumber(
+        base?.durationMs
+        ?? base?.dt
+        ?? base?.duration
+        ?? raw?.duration
+        ?? raw?.songLength
+    ) ?? 0;
+
+    const feeValue = readNeteaseNumber(base?.fee ?? raw?.fee);
+    const resourceStateRaw = base?.resourceState ?? raw?.resourceState;
 
     return {
-        id: Number(base?.id ?? raw?.id ?? 0),
-        name: base?.name || raw?.songName || raw?.fileName || 'Unknown Song',
+        id: readNeteaseNumber(base?.id ?? raw?.id) ?? 0,
+        name: readNeteaseString(base?.name) || readNeteaseString(raw?.songName) || readNeteaseString(raw?.fileName) || 'Unknown Song',
         artists,
         album: {
             id: albumId,
@@ -547,15 +602,13 @@ const normalizeSongResult = (value: unknown): NeteaseSong => {
             coverUrl: picUrl || undefined,
         },
         durationMs: duration,
-        aliases: Array.isArray(base?.alia) ? base.alia : [],
-        translatedNames: Array.isArray(base?.tns) ? base.tns : [],
+        aliases: Array.isArray(base?.alia) ? base.alia.filter((item): item is string => typeof item === 'string') : [],
+        translatedNames: Array.isArray(base?.tns) ? base.tns.filter((item): item is string => typeof item === 'string') : [],
         t: tValue,
         sourceType,
-        fee: typeof (base?.fee ?? raw?.fee) === 'number' ? Number(base?.fee ?? raw?.fee) : undefined,
+        fee: feeValue,
         noCopyrightRcmd: normalizeNoCopyrightRecommendation(base?.noCopyrightRcmd ?? raw?.noCopyrightRcmd),
-        resourceState: typeof (base?.resourceState ?? raw?.resourceState) === 'boolean'
-            ? Boolean(base?.resourceState ?? raw?.resourceState)
-            : undefined,
+        resourceState: typeof resourceStateRaw === 'boolean' ? resourceStateRaw : undefined,
         privilege: normalizeSongPrivilege(base?.privilege ?? raw?.privilege),
     };
 };
@@ -639,58 +692,66 @@ const getReplacementSongFromDetailResponse = (
     response: NeteaseAnswer | null | undefined,
     replacementSongId: number
 ): NeteaseSong | null => {
-    const songs = (Array.isArray(response?.songs) ? response.songs : []) as NeteaseSong[];
-    const replacementSong = songs.find(candidate => candidate.id === replacementSongId) || songs[0];
+    const songs: NeteaseSong[] = Array.isArray(response?.songs) ? response.songs as NeteaseSong[] : [];
+    if (songs.length === 0) {
+        return null;
+    }
+    const replacementSong = songs.find(candidate => candidate.id === replacementSongId) ?? songs[0];
 
-    if (!replacementSong || isSongMarkedUnavailable(replacementSong)) {
+    if (isSongMarkedUnavailable(replacementSong)) {
         return null;
     }
 
     return replacementSong;
 };
 
-const normalizeUnavailableSongReplacement = (response: any): UnavailableSongReplacement | null => {
-    if (response?.code !== 200) {
+const normalizeUnavailableSongReplacement = (response: unknown): UnavailableSongReplacement | null => {
+    const record = asNeteaseRecord(response);
+    if (readNeteaseNumber(record?.code) !== 200) {
         return null;
     }
 
-    const rawReplacementSong = response?.data?.rcmd;
-    if (!rawReplacementSong || typeof rawReplacementSong !== 'object') {
+    const data = asNeteaseRecord(record?.data);
+    const rawReplacementSong = asNeteaseRecord(data?.rcmd);
+    if (!rawReplacementSong) {
         return null;
     }
 
     const replacementSong = applyPrivilegeToSong(
         normalizeSongResult(rawReplacementSong),
-        normalizeSongPrivilege(response?.data?.sp)
+        normalizeSongPrivilege(data?.sp)
     );
 
     if (!replacementSong.id || isSongMarkedUnavailable(replacementSong)) {
         return null;
     }
 
-    const typeDesc = typeof response?.data?.originSong?.noCopyrightRcmd?.typeDesc === 'string'
-        ? response.data.originSong.noCopyrightRcmd.typeDesc
+    const originSong = asNeteaseRecord(data?.originSong);
+    const originRcmd = asNeteaseRecord(originSong?.noCopyrightRcmd);
+    const typeDesc = typeof originRcmd?.typeDesc === 'string'
+        ? originRcmd.typeDesc
         : undefined;
 
     return {
         replacementSong,
         replacementSongId: replacementSong.id,
-        typeDesc: typeDesc as string | undefined,
+        typeDesc,
     };
 };
 
-const getSongDetail = async (ids: number[] | number) => {
+const getSongDetail = async (ids: number[] | number): Promise<NeteaseAnswer & { songs: NeteaseSong[] }> => {
     const idParam = Array.isArray(ids) ? ids.join(',') : String(ids);
     const res = await fetchWithCreds(`/song/detail?ids=${idParam}`);
-    res.songs = mergeSongsWithPrivileges(res.songs, res.privileges);
-    return res;
+    const songs = mergeSongsWithPrivileges(res.songs, res.privileges);
+    res.songs = songs;
+    return Object.assign(res, { songs });
 };
 
 // The local backend's answer where one of its modules threw without a body (server.js): `{ code: 404,
 // msg: 'Not Found', data: null }`. Not NetEase's word.
 export const isNeteaseRouteMissingResponse = (raw: unknown): boolean => {
-    const answer = raw as { code?: unknown; msg?: unknown; data?: unknown } | null;
-    return Number(answer?.code) === 404 && answer?.msg === 'Not Found' && answer?.data === null;
+    const answer = asNeteaseRecord(raw);
+    return readNeteaseNumber(answer?.code) === 404 && answer?.msg === 'Not Found' && answer.data === null;
 };
 
 // Only a missing route means this API build has no such lookup (`routeMissing`). It is missing in two
@@ -700,7 +761,7 @@ export const isNeteaseRouteMissingResponse = (raw: unknown): boolean => {
 const getSongCopyrightRecommendation = async (
     songId: number
 ): Promise<{ replacement: UnavailableSongReplacement | null; routeMissing: boolean }> => {
-    let result: any;
+    let result: NeteaseAnswer;
     try {
         result = await fetchWithCreds(`/song/copyright/rcmd?songid=${songId}`);
     } catch (error) {
@@ -713,9 +774,9 @@ const getSongCopyrightRecommendation = async (
         return { replacement: null, routeMissing: true };
     }
     if (httpErrorStatusOf(result) === 502) {
-        const said = result?.msg || result?.message;
+        const said = readNeteaseText(result.msg) || readNeteaseText(result.message);
         throw neteaseError('network', 'The NetEase API could not reach NetEase for the replacement', {
-            code: Number(result?.code), ...(said ? { message: String(said) } : {}), httpStatus: 502,
+            code: Number(result.code), ...(said ? { message: said } : {}), httpStatus: 502,
         });
     }
 
@@ -754,7 +815,7 @@ const getUnavailableSongReplacement = async (
 
     if (songCopyrightRecommendationApiSupported === false) {
         if (detailError) {
-            throw detailError;
+            throw toThrownError(detailError);
         }
         return null;
     }
@@ -779,11 +840,11 @@ const getUnavailableSongReplacement = async (
     }
 
     if (detailError) {
-        throw detailError;
+        throw toThrownError(detailError);
     }
 
     if (recommendationError) {
-        throw recommendationError;
+        throw toThrownError(recommendationError);
     }
 
     return null;
@@ -802,16 +863,18 @@ export const getOnlineSongCacheKey = (
     return `${kind}_${song.id}`;
 };
 
-const getProcessedLyricPayload = (response: any) => {
-    if (!response) return { type: 'netease' as const };
-    if (response.lrc || response.yrc || response.tlyric || response.ytlrc || response.romalrc || response.yromalrc) {
-        return { type: 'netease' as const, ...response };
+const getProcessedLyricPayload = (response: unknown): NeteaseAnswer & { type: 'netease' } => {
+    const raw = asNeteaseRecord(response);
+    if (!raw) return { type: 'netease' as const };
+    if (raw.lrc || raw.yrc || raw.tlyric || raw.ytlrc || raw.romalrc || raw.yromalrc) {
+        return { ...raw, type: 'netease' as const };
     }
-    if (response.data && (response.data.lrc || response.data.yrc || response.data.tlyric || response.data.ytlrc || response.data.romalrc || response.data.yromalrc)) {
-        return { type: 'netease' as const, ...response.data };
+    const data = asNeteaseRecord(raw.data);
+    if (data && (data.lrc || data.yrc || data.tlyric || data.ytlrc || data.romalrc || data.yromalrc)) {
+        return { ...data, type: 'netease' as const };
     }
 
-    const lyricText = response.lyric || response.data?.lyric || response.data?.lrc || response.data?.lyrics;
+    const lyricText = raw.lyric || data?.lyric || data?.lrc || data?.lyrics;
     if (typeof lyricText === 'string') {
         return {
             type: 'netease' as const,
@@ -819,7 +882,7 @@ const getProcessedLyricPayload = (response: any) => {
         };
     }
 
-    return { type: 'netease' as const, ...response };
+    return { ...raw, type: 'netease' as const };
 };
 
 export const neteaseApi = {
@@ -844,18 +907,20 @@ export const neteaseApi = {
 
     getLoginStatus: async () => {
         const res = await fetchWithCreds(`/login/status`);
-        if (res.data?.profile) {
-            res.data.profile.avatarUrl = toHttps(res.data.profile.avatarUrl);
-            res.data.profile.backgroundUrl = toHttps(res.data.profile.backgroundUrl);
+        const profile = asNeteaseRecord(asNeteaseRecord(res.data)?.profile);
+        if (profile) {
+            profile.avatarUrl = toHttps(profile.avatarUrl);
+            profile.backgroundUrl = toHttps(profile.backgroundUrl);
         }
         return res;
     },
 
     getUserAccount: async () => {
         const res = await fetchWithCreds(`/user/account`);
-        if (res.profile) {
-            res.profile.avatarUrl = toHttps(res.profile.avatarUrl);
-            res.profile.backgroundUrl = toHttps(res.profile.backgroundUrl);
+        const profile = asNeteaseRecord(res.profile);
+        if (profile) {
+            profile.avatarUrl = toHttps(profile.avatarUrl);
+            profile.backgroundUrl = toHttps(profile.backgroundUrl);
         }
         return res;
     },
@@ -885,10 +950,11 @@ export const neteaseApi = {
                     { httpStatus: res.status },
                 );
             }
-            if (!res.ok && typeof parsed === 'object' && parsed !== null) {
-                errorStatuses.set(parsed, res.status);
+            const body = asNeteaseRecord(parsed) ?? {};
+            if (!res.ok) {
+                errorStatuses.set(body, res.status);
             }
-            return parsed as NeteaseAnswer;
+            return body;
         };
         const statusJson = await fetchVerifyJson('/login/status');
         const accountJson = await fetchVerifyJson('/user/account');
@@ -932,11 +998,10 @@ export const neteaseApi = {
 
     getUserPlaylists: async (uid: number, limit = 50, offset = 0) => {
         const res = await fetchWithCreds(`/user/playlist?uid=${uid}&limit=${limit}&offset=${offset}`);
-        if (res.playlist) {
-            res.playlist.forEach((p: any) => {
-                p.coverImgUrl = toHttps(p.coverImgUrl);
-                if (p.creator) p.creator.avatarUrl = toHttps(p.creator.avatarUrl);
-            });
+        for (const p of asNeteaseRecords(res.playlist)) {
+            p.coverImgUrl = toHttps(p.coverImgUrl);
+            const creator = asNeteaseRecord(p.creator);
+            if (creator) creator.avatarUrl = toHttps(creator.avatarUrl);
         }
         return res;
     },
@@ -950,11 +1015,13 @@ export const neteaseApi = {
 
     getPlaylistDetail: async (id: number) => {
         const res = await fetchWithCreds(`/playlist/detail?id=${id}`);
-        if (res.playlist) {
-            res.playlist.coverImgUrl = toHttps(res.playlist.coverImgUrl);
-            if (res.playlist.creator) res.playlist.creator.avatarUrl = toHttps(res.playlist.creator.avatarUrl);
-            if (res.playlist.tracks) {
-                res.playlist.tracks = mergeSongsWithPrivileges(res.playlist.tracks, res.privileges);
+        const playlist = asNeteaseRecord(res.playlist);
+        if (playlist) {
+            playlist.coverImgUrl = toHttps(playlist.coverImgUrl);
+            const creator = asNeteaseRecord(playlist.creator);
+            if (creator) creator.avatarUrl = toHttps(creator.avatarUrl);
+            if (playlist.tracks) {
+                playlist.tracks = mergeSongsWithPrivileges(playlist.tracks, res.privileges);
             }
         }
         return res;
@@ -967,8 +1034,9 @@ export const neteaseApi = {
 
     getAlbum: async (id: number) => {
         const res = await fetchWithCreds(`/album?id=${id}`, {}, 'online');
-        if (res.album) {
-            res.album.picUrl = toHttps(res.album.picUrl);
+        const album = asNeteaseRecord(res.album);
+        if (album) {
+            album.picUrl = toHttps(album.picUrl);
         }
         if (res.songs) {
             res.songs = mergeSongsWithPrivileges(res.songs, res.privileges);
@@ -982,11 +1050,9 @@ export const neteaseApi = {
 
     getFavoriteAlbums: async (limit = 25, offset = 0) => {
         const res = await fetchWithCreds(`/album/sublist?limit=${limit}&offset=${offset}`);
-        if (res.data) {
-            res.data.forEach((a: any) => {
-                a.picUrl = toHttps(a.picUrl);
-                // Map artist info if needed, ensuring picUrl is https
-            });
+        for (const a of asNeteaseRecords(res.data)) {
+            a.picUrl = toHttps(a.picUrl);
+            // Map artist info if needed, ensuring picUrl is https
         }
         return res;
     },
@@ -994,41 +1060,40 @@ export const neteaseApi = {
     // --- Artist Data ---
     getArtistDetail: async (id: number) => {
         const res = await fetchWithCreds(`/artist/detail?id=${id}`);
-        if (res.data && res.data.artist) {
-            res.data.artist.cover = toHttps(res.data.artist.cover);
-            res.data.artist.avatar = toHttps(res.data.artist.avatar);
+        const artist = asNeteaseRecord(asNeteaseRecord(res.data)?.artist);
+        if (artist) {
+            artist.cover = toHttps(artist.cover);
+            artist.avatar = toHttps(artist.avatar);
         }
         return res;
     },
 
     getArtistAlbums: async (id: number, limit = 30, offset = 0) => {
         const res = await fetchWithCreds(`/artist/album?id=${id}&limit=${limit}&offset=${offset}`);
-        if (res.hotAlbums) {
-            res.hotAlbums.forEach((a: any) => {
-                a.picUrl = toHttps(a.picUrl);
-            });
+        for (const a of asNeteaseRecords(res.hotAlbums)) {
+            a.picUrl = toHttps(a.picUrl);
         }
         return res;
     },
 
-    getAllArtistAlbums: async (id: number) => {
+    getAllArtistAlbums: async (id: number): Promise<NeteaseAnswer[]> => {
         const limit = 50;
-        const albums: any[] = [];
+        const albums: NeteaseAnswer[] = [];
         const seenIds = new Set<string>();
 
         // Follow the API's `more` flag while guarding against malformed repeated pages.
         for (let page = 0; page < 200; page++) {
             const res = await neteaseApi.getArtistAlbums(id, limit, page * limit);
-            const pageAlbums = Array.isArray(res?.hotAlbums) ? res.hotAlbums : [];
+            const pageAlbums = asNeteaseRecords(res.hotAlbums);
             let added = 0;
             for (const album of pageAlbums) {
-                const key = String(album?.id ?? `${page}:${added}`);
+                const key = readNeteaseText(album.id) || `${page}:${added}`;
                 if (seenIds.has(key)) continue;
                 seenIds.add(key);
                 albums.push(album);
                 added++;
             }
-            if (!res?.more || pageAlbums.length === 0 || added === 0) break;
+            if (!res.more || pageAlbums.length === 0 || added === 0) break;
         }
 
         return albums;
@@ -1073,33 +1138,39 @@ export const neteaseApi = {
         return fetchWithCreds(`/user/record?uid=${uid}&type=${type}`);
     },
 
-    getUserCloud: async (limit = 200, offset = 0): Promise<NeteaseAnswer> => {
+    getUserCloud: async (limit = 200, offset = 0): Promise<NeteaseAnswer & { songs: NeteaseSong[] }> => {
         const res = await fetchWithCreds(`/user/cloud?limit=${limit}&offset=${offset}`);
-        const normalizedSongs = (res.data || []).map((item: any) => normalizeSongResult({
-            ...item,
-            t: item?.t ?? 1,
-            simpleSong: item?.simpleSong
-                ? { ...item.simpleSong, t: item.simpleSong.t ?? item?.t ?? 1 }
-                : item.simpleSong,
-        }));
+        const normalizedSongs = asNeteaseRecords(res.data).map((item) => {
+            const simpleSong = asNeteaseRecord(item.simpleSong);
+            return normalizeSongResult({
+                ...item,
+                t: item.t ?? 1,
+                simpleSong: simpleSong
+                    ? { ...simpleSong, t: simpleSong.t ?? item.t ?? 1 }
+                    : item.simpleSong,
+            });
+        });
         return {
             ...res,
             songs: normalizedSongs,
         };
     },
 
-    getUserCloudDetail: async (ids: number[] | number) => {
+    getUserCloudDetail: async (ids: number[] | number): Promise<NeteaseAnswer & { songs: NeteaseSong[] }> => {
         const idParam = Array.isArray(ids) ? ids.join(',') : String(ids);
         const res = await fetchWithCreds(`/user/cloud/detail?id=${idParam}`);
         return {
             ...res,
-            songs: (res.data || []).map((item: any) => normalizeSongResult({
-                ...item,
-                t: item?.t ?? 1,
-                simpleSong: item?.simpleSong
-                    ? { ...item.simpleSong, t: item.simpleSong.t ?? item?.t ?? 1 }
-                    : item.simpleSong,
-            })),
+            songs: asNeteaseRecords(res.data).map((item) => {
+                const simpleSong = asNeteaseRecord(item.simpleSong);
+                return normalizeSongResult({
+                    ...item,
+                    t: item.t ?? 1,
+                    simpleSong: simpleSong
+                        ? { ...simpleSong, t: simpleSong.t ?? item.t ?? 1 }
+                        : item.simpleSong,
+                });
+            }),
         };
     },
 
@@ -1112,8 +1183,9 @@ export const neteaseApi = {
     cloudSearch: async (keywords: string, limit = 30, offset = 0, type: 1 | 10 | 1000 = 1) => {
         const typeParam = type === 1 ? '' : `&type=${type}`;
         const res = await fetchWithCreds(`/cloudsearch?keywords=${encodeURIComponent(keywords)}&limit=${limit}&offset=${offset}${typeParam}`);
-        if (res.result && type === 1) {
-            res.result.songs = mergeSongsWithPrivileges(res.result.songs, res.result.privileges ?? res.privileges);
+        const result = asNeteaseRecord(res.result);
+        if (result && type === 1) {
+            result.songs = mergeSongsWithPrivileges(result.songs, result.privileges ?? res.privileges);
         }
         return res;
     },
@@ -1135,28 +1207,30 @@ export const neteaseApi = {
         }
 
         const params = new URLSearchParams({ mode });
-        if (mode === 'SCENE_RCMD' && options?.submode) {
+        if (mode === 'SCENE_RCMD' && options.submode) {
             params.set('submode', options.submode);
         }
 
         try {
             const res = await fetchWithCreds(`/personal/fm/mode?${params.toString()}&timestamp=${Date.now()}`);
-            if (Array.isArray(res?.data) && res.data.length > 0) {
+            if (Array.isArray(res.data) && res.data.length > 0) {
                 return res;
             }
-            console.warn('[Netease] personal fm mode unsupported, falling back', { mode, code: res?.code });
+            console.warn('[Netease] personal fm mode unsupported, falling back', { mode, code: res.code });
         } catch (error) {
             console.warn('[Netease] personal fm mode request failed, falling back', { mode, ...errorFields(error) });
         }
         return fetchDefaultFm();
     },
 
-    getDailyRecommendedSongs: async (afresh = false) => {
+    getDailyRecommendedSongs: async (afresh = false): Promise<NeteaseAnswer & { songs: NeteaseSong[] }> => {
         const res = await fetchWithCreds(`/recommend/songs?afresh=${afresh}&timestamp=${Date.now()}`);
-        const rawSongs = res.data?.dailySongs || res.data?.songs || res.recommendData?.dailySongs || res.songs || [];
+        const data = asNeteaseRecord(res.data);
+        const recommendData = asNeteaseRecord(res.recommendData);
+        const rawSongs = data?.dailySongs || data?.songs || recommendData?.dailySongs || res.songs || [];
         return {
             ...res,
-            songs: mergeSongsWithPrivileges(rawSongs, res.data?.privileges || res.privileges),
+            songs: mergeSongsWithPrivileges(rawSongs, data?.privileges || res.privileges),
         };
     },
 
@@ -1170,23 +1244,26 @@ export const neteaseApi = {
 
     getDailyRecommendationHistoryDates: async (): Promise<NeteaseAnswer> => {
         const res = await fetchWithCreds(`/history/recommend/songs?timestamp=${Date.now()}`);
-        const rawDates = res.data?.dates || res.dates || res.data || [];
+        const data = asNeteaseRecord(res.data);
+        const rawDates = data?.dates || res.dates || res.data || [];
         return {
             ...res,
             dates: Array.isArray(rawDates)
                 ? rawDates
-                    .map((item: unknown) => typeof item === 'string' ? item : (item as { date?: string })?.date)
+                    .map((item: unknown) => typeof item === 'string' ? item : asNeteaseRecord(item)?.date)
                     .filter((date: unknown): date is string => typeof date === 'string' && date.length > 0)
                 : [],
         };
     },
 
-    getDailyRecommendationHistoryDetail: async (date: string): Promise<NeteaseAnswer> => {
+    getDailyRecommendationHistoryDetail: async (date: string): Promise<NeteaseAnswer & { songs: NeteaseSong[] }> => {
         const res = await fetchWithCreds(`/history/recommend/songs/detail?date=${encodeURIComponent(date)}&timestamp=${Date.now()}`);
-        const rawSongs = res.data?.dailySongs || res.data?.songs || res.recommendData?.dailySongs || res.songs || [];
+        const data = asNeteaseRecord(res.data);
+        const recommendData = asNeteaseRecord(res.recommendData);
+        const rawSongs = data?.dailySongs || data?.songs || recommendData?.dailySongs || res.songs || [];
         return {
             ...res,
-            songs: mergeSongsWithPrivileges(rawSongs, res.data?.privileges || res.privileges),
+            songs: mergeSongsWithPrivileges(rawSongs, data?.privileges || res.privileges),
         };
     },
 
@@ -1197,11 +1274,12 @@ export const neteaseApi = {
     // privilege inside; a pick naming a tag of another group is answered saveSuccess as well.)
     getDailyStyleConfigs: async () => fetchWithCreds(`/recommend/category/configs?timestamp=${Date.now()}`),
 
-    getDailyStyleSongs: async (): Promise<NeteaseAnswer> => {
+    getDailyStyleSongs: async (): Promise<NeteaseAnswer & { songs: NeteaseSong[] }> => {
         const res = await fetchWithCreds(`/recommend/category/songs?timestamp=${Date.now()}`);
+        const data = asNeteaseRecord(res.data);
         return {
             ...res,
-            songs: mergeSongsWithPrivileges(res.data?.dailySongs || [], res.data?.privileges),
+            songs: mergeSongsWithPrivileges(data?.dailySongs || [], data?.privileges),
         };
     },
 
@@ -1230,76 +1308,72 @@ export const neteaseApi = {
         const params = new URLSearchParams({ refresh: String(!cursor), timestamp: String(Date.now()) });
         if (cursor) params.set('cursor', cursor);
         const res = await fetchWithCreds(`/homepage/block/page?${params.toString()}`);
-        (Array.isArray(res.data?.blocks) ? res.data.blocks : []).forEach((block: any) => {
-            (block?.creatives || []).forEach((creative: any) => {
-                (creative?.resources || []).forEach((resource: any) => {
-                    if (resource?.uiElement?.image) {
-                        resource.uiElement.image.imageUrl = toHttps(resource.uiElement.image.imageUrl);
+        const data = asNeteaseRecord(res.data);
+        for (const block of asNeteaseRecords(data?.blocks)) {
+            for (const creative of asNeteaseRecords(block.creatives)) {
+                for (const resource of asNeteaseRecords(creative.resources)) {
+                    const image = asNeteaseRecord(asNeteaseRecord(resource.uiElement)?.image);
+                    if (image) {
+                        image.imageUrl = toHttps(image.imageUrl);
                     }
-                });
-            });
-        });
+                }
+            }
+        }
         return res;
     },
 
     getDailyRecommendedPlaylists: async () => {
         const res = await fetchWithCreds(`/recommend/resource?timestamp=${Date.now()}`);
-        if (Array.isArray(res.recommend)) {
-            res.recommend.forEach((p: any) => {
-                p.picUrl = toHttps(p.picUrl);
-                if (p.creator) p.creator.avatarUrl = toHttps(p.creator.avatarUrl);
-            });
+        for (const p of asNeteaseRecords(res.recommend)) {
+            p.picUrl = toHttps(p.picUrl);
+            const creator = asNeteaseRecord(p.creator);
+            if (creator) creator.avatarUrl = toHttps(creator.avatarUrl);
         }
         return res;
     },
 
     getToplists: async () => {
         const res = await fetchWithCreds(`/toplist`);
-        if (Array.isArray(res.list)) {
-            res.list.forEach((p: any) => {
-                p.coverImgUrl = toHttps(p.coverImgUrl);
-            });
+        for (const p of asNeteaseRecords(res.list)) {
+            p.coverImgUrl = toHttps(p.coverImgUrl);
         }
         return res;
     },
 
     // 新歌速递: 100 songs in one answer, each in the old song format with its privilege inside it.
-    getNewSongs: async (areaId = 0) => {
+    getNewSongs: async (areaId = 0): Promise<NeteaseAnswer & { songs: NeteaseSong[] }> => {
         const res = await fetchWithCreds(`/top/song?type=${areaId}`);
         return {
             ...res,
-            songs: (Array.isArray(res.data) ? res.data : []).map((song: any) => normalizeSongResult(song)),
+            songs: (Array.isArray(res.data) ? res.data : []).map((song) => normalizeSongResult(song)),
         };
     },
 
     getNewAlbums: async (limit = 30, offset = 0) => {
         const res = await fetchWithCreds(`/album/new?limit=${limit}&offset=${offset}`);
-        if (Array.isArray(res.albums)) {
-            res.albums.forEach((a: any) => {
-                a.picUrl = toHttps(a.picUrl);
-            });
+        for (const a of asNeteaseRecords(res.albums)) {
+            a.picUrl = toHttps(a.picUrl);
         }
         return res;
     },
 
     getHotPlaylists: async (limit = 30, offset = 0) => {
         const res = await fetchWithCreds(`/top/playlist?order=hot&limit=${limit}&offset=${offset}`);
-        if (Array.isArray(res.playlists)) {
-            res.playlists.forEach((p: any) => {
-                p.coverImgUrl = toHttps(p.coverImgUrl);
-                if (p.creator) p.creator.avatarUrl = toHttps(p.creator.avatarUrl);
-            });
+        for (const p of asNeteaseRecords(res.playlists)) {
+            p.coverImgUrl = toHttps(p.coverImgUrl);
+            const creator = asNeteaseRecord(p.creator);
+            if (creator) creator.avatarUrl = toHttps(creator.avatarUrl);
         }
         return res;
     },
 
     // No `limit` and no `offset`: the answer is the same 5 songs whatever is asked for (measured as
     // a guest, 2026-10-08 with limit=50 and 2026-10-09 with offset=5).
-    getSimilarSongs: async (id: number) => {
+    getSimilarSongs: async (id: number): Promise<NeteaseAnswer & { songs: NeteaseSong[] }> => {
         const res = await fetchWithCreds(`/simi/song?id=${id}`);
         return {
             ...res,
-            songs: (Array.isArray(res.songs) ? res.songs : []).map((song: any) => normalizeSongResult(song)),
+            songs: (Array.isArray(res.songs) ? res.songs : []).map((song) => normalizeSongResult(song)),
         };
     },
 

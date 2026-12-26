@@ -697,4 +697,29 @@ describe('restorePlaybackSourceForSong while another platform is signed out of',
 
         expect(persistLastPlaybackCache).toHaveBeenCalledWith(localSong, [localSong]);
     });
+
+    it('a local file: reports status.localLibraryReadFailed instead of status.localSongNotInLibrary when getLocalSongs throws', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const dbFailure = new Error('IndexedDB transaction aborted');
+        playbackState.currentSong = localSong;
+        playbackState.playQueue = [localSong];
+        askForSong(localSong);
+        vi.mocked(getLocalSongs).mockRejectedValueOnce(dbFailure);
+
+        const { result } = restoreOf(localSong, undefined, [localSong]);
+        await expect(result).resolves.toBe('failed');
+
+        expect(errorSpy).toHaveBeenCalledWith(
+            '[restorePlaybackSourceForSong] Failed to read local library while restoring local song',
+            dbFailure,
+        );
+        expect(setStatusMsgMock).toHaveBeenCalledWith({
+            type: 'info',
+            text: 'status.localLibraryReadFailed',
+        });
+        expect(setStatusMsgMock).not.toHaveBeenCalledWith({
+            type: 'info',
+            text: 'status.localSongNotInLibrary',
+        });
+    });
 });
