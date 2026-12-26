@@ -2842,9 +2842,6 @@
     "dedicatus/restricted-apis": {
       "count": 1
     },
-    "dedicatus/stale-after-await": {
-      "count": 1
-    },
     "no-useless-assignment": {
       "count": 2
     },
