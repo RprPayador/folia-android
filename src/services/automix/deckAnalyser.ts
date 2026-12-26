@@ -58,6 +58,8 @@ export interface DeckAnalyser {
     nextBeatIn: (contextTime: number) => number | null;
     /** Forgets everything. Called when the deck starts a different track. */
     reset: () => void;
+    /** Disconnects this tap's Web Audio nodes so turning Automix off releases the branch. */
+    dispose?: () => void;
 }
 
 export const createDeckAnalyser = (
@@ -111,11 +113,23 @@ export const createDeckAnalyser = (
     let peakDb = SILENCE_DB;
     let cachedTempo: TempoEstimate | null = null;
     let cachedAt = -Infinity;
+    let disposed = false;
+
+    const safeDisconnect = (from: AudioNode, to?: AudioNode) => {
+        if (typeof from.disconnect !== 'function') return;
+        try {
+            if (to) from.disconnect(to);
+            else from.disconnect();
+        } catch {
+            // Node may already be disconnected.
+        }
+    };
 
     // Measured rather than assumed: the sampler is a timer, so its real period drifts with load.
     const hopSec = () => (frames > 1 ? (lastTickTime - firstTickTime) / (frames - 1) : 0);
 
     const tick = (contextTime: number) => {
+        if (disposed) return;
         node.getFloatTimeDomainData(samples);
         node.getFloatFrequencyData(spectrum);
 
@@ -170,6 +184,15 @@ export const createDeckAnalyser = (
             peakDb = SILENCE_DB;
             cachedTempo = null;
             cachedAt = -Infinity;
+        },
+        dispose: () => {
+            if (disposed) return;
+            disposed = true;
+            safeDisconnect(input, shelf);
+            safeDisconnect(shelf);
+            safeDisconnect(rumble);
+            safeDisconnect(node);
+            safeDisconnect(silent);
         },
     };
 };

@@ -1,4 +1,4 @@
-import { connectAudioEqualizerGraph } from './audioEqualizerGraph';
+import { connectAudioEqualizerGraph, type AudioEqualizerGraph } from './audioEqualizerGraph';
 import { createAudioEffectChain, type AudioEffectChain } from './audioEffects/effectChain';
 import type { AudioEqualizerSettings } from '../utils/audioEqualizer';
 
@@ -31,6 +31,7 @@ export type PlaybackGraph = {
      */
     fadeNode: GainNode;
     effectChain: AudioEffectChain;
+    equalizerGraph: AudioEqualizerGraph;
     /** False when a deck was missing, so automix will stay idle. Audio still flows. */
     decksConnected: boolean;
 };
@@ -50,7 +51,7 @@ export const buildPlaybackGraph = ({
 
     // Keeps a stable seam between the equalizer bands and the effect chain.
     const equalizerOutput = context.createGain();
-    connectAudioEqualizerGraph({
+    const equalizerGraph = connectAudioEqualizerGraph({
         context,
         input: mixNode,
         output: equalizerOutput,
@@ -109,5 +110,5 @@ export const buildPlaybackGraph = ({
         + ` noise ${settings.effects.noise}, crush ${settings.effects.crush}, punch ${settings.effects.punch})`,
     );
 
-    return { gainNode, fadeNode, effectChain, decksConnected };
+    return { gainNode, fadeNode, effectChain, equalizerGraph, decksConnected };
 };

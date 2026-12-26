@@ -17,14 +17,30 @@ const resolveFilterFrequency = (context: AudioContext, frequency: number) => (
     Math.min(frequency, context.sampleRate * 0.475)
 );
 
-// Creates one stable ten-filter chain for the lifetime of the MediaElementAudioSourceNode.
+export type AudioEqualizerGraph = {
+    apply: (settings: AudioEqualizerSettings, timeConstant?: number) => void;
+    isBypassed: () => boolean;
+    dispose: () => void;
+};
+
+const safeDisconnect = (from: AudioNode, to?: AudioNode) => {
+    if (typeof from.disconnect !== 'function') return;
+    try {
+        if (to) from.disconnect(to);
+        else from.disconnect();
+    } catch {
+        // Node may already be disconnected or torn down with the audio context.
+    }
+};
+
+// Creates the ten-band filter chain with a true bypass path so disabled EQ does not process audio.
 export const connectAudioEqualizerGraph = ({
     context,
     input,
     output,
     nodesRef,
     settings,
-}: ConnectAudioEqualizerGraphParams) => {
+}: ConnectAudioEqualizerGraphParams): AudioEqualizerGraph => {
     const nodes = AUDIO_EQUALIZER_BANDS.map((band, index) => {
         const filter = context.createBiquadFilter();
         filter.type = audioEqualizerBandShape(index);
@@ -34,11 +50,78 @@ export const connectAudioEqualizerGraph = ({
         return filter;
     });
 
-    nodes.reduce<AudioNode>((previousNode, filter) => {
-        previousNode.connect(filter);
-        return filter;
-    }, input).connect(output);
     nodesRef.current = nodes;
+    let chainLinked = false;
+    let active = false;
+    let bypassedConnected = false;
+    let disposed = false;
+
+    const ensureChainLinked = () => {
+        if (chainLinked || nodes.length === 0) return;
+        for (let index = 0; index < nodes.length - 1; index += 1) {
+            nodes[index].connect(nodes[index + 1]);
+        }
+        chainLinked = true;
+    };
+
+    const engage = () => {
+        if (active || nodes.length === 0) return;
+        ensureChainLinked();
+        input.connect(nodes[0]);
+        nodes[nodes.length - 1].connect(output);
+        if (bypassedConnected) {
+            safeDisconnect(input, output);
+            bypassedConnected = false;
+        }
+        active = true;
+    };
+
+    const bypass = () => {
+        if (!bypassedConnected) {
+            input.connect(output);
+            bypassedConnected = true;
+        }
+        if (active && nodes.length > 0) {
+            safeDisconnect(input, nodes[0]);
+            safeDisconnect(nodes[nodes.length - 1], output);
+            active = false;
+        }
+    };
+
+    if (settings.enabled) {
+        engage();
+    } else {
+        bypass();
+    }
+
+    return {
+        apply: (nextSettings, timeConstant) => {
+            if (disposed) return;
+            if (nextSettings.enabled) {
+                applyAudioEqualizerSettings(context, nodes, nextSettings, timeConstant);
+                engage();
+            } else {
+                bypass();
+                applyAudioEqualizerSettings(context, nodes, nextSettings, timeConstant);
+            }
+        },
+        isBypassed: () => !active,
+        dispose: () => {
+            if (disposed) return;
+            disposed = true;
+            if (bypassedConnected) {
+                safeDisconnect(input, output);
+                bypassedConnected = false;
+            }
+            if (active && nodes.length > 0) {
+                safeDisconnect(input, nodes[0]);
+                safeDisconnect(nodes[nodes.length - 1], output);
+                active = false;
+            }
+            nodes.forEach((node) => safeDisconnect(node));
+            chainLinked = false;
+        },
+    };
 };
 
 /** The time constant of a change that is not a mod's: a slider commit, a preset, the switch. */

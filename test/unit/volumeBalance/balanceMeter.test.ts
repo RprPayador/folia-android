@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createBalanceMeter, onPlayWrapped } from '@/services/volumeBalance/balanceMeter';
 import { whyNotWholePlay } from '@/services/volumeBalance/balanceRules';
 
@@ -7,7 +7,7 @@ import { whyNotWholePlay } from '@/services/volumeBalance/balanceRules';
 
 const RATE = 8000;
 
-const fakeNode = () => ({ connect: (next?: unknown) => next, gain: { value: 1 } });
+const fakeNode = () => ({ connect: (next?: unknown) => next, disconnect: vi.fn(), gain: { value: 1 } });
 const fakeContext = () => ({
     sampleRate: RATE,
     createGain: fakeNode,
@@ -102,5 +102,76 @@ describe('volume balance meter', () => {
         run(5);
         expect(meter.play()).toMatchObject({ broken: null, fromSec: 0 });
         expect(meter.heardSec()).toBeCloseTo(5, 6);
+    });
+
+    it('drops background backlog on resetCursor without calling getFloatTimeDomainData and preserves steps/heard', () => {
+        const readCalls = vi.fn();
+        const context = {
+            sampleRate: 48_000,
+            currentTime: 0,
+            createGain: fakeNode,
+            createChannelSplitter: fakeNode,
+            createAnalyser: () => ({
+                ...fakeNode(),
+                fftSize: 0,
+                smoothingTimeConstant: 0,
+                getFloatTimeDomainData: (buffer: Float32Array) => {
+                    readCalls();
+                    buffer.forEach((_, index) => { buffer[index] = 0.1 * Math.sin(index * Math.PI / 16); });
+                },
+            }),
+        } as unknown as AudioContext;
+        const element = fakeElement(180);
+        const node = fakeNode() as unknown as AudioNode;
+        const meter = createBalanceMeter(context, node, node, element as unknown as HTMLAudioElement);
+
+        // Build up 1s of metered audio in foreground.
+        meter.tick(0);
+        for (let step = 1; step <= 40; step += 1) {
+            const t = step * 0.025;
+            element.currentTime = t;
+            meter.tick(t);
+        }
+        const beforePlay = meter.play()!;
+        expect(beforePlay.heardSec).toBeCloseTo(1.0, 2);
+        expect(beforePlay.broken).toBeNull();
+
+        // Simulate 60s background stall; resetCursor aligns cursor without reading analyser buffers.
+        readCalls.mockClear();
+        element.currentTime = 61.0;
+        (context as unknown as { currentTime: number }).currentTime = 61.0;
+        meter.resetCursor?.(61.0);
+        expect(readCalls).not.toHaveBeenCalled();
+
+        // First foreground tick 25ms later processes only 25ms (1200 samples < 16384), no 'gap' burst,
+        // and preserves previously accumulated heard time and steps.
+        element.currentTime = 61.025;
+        meter.tick(61.025);
+        expect(readCalls).toHaveBeenCalledTimes(2); // L + R once
+        const afterPlay = meter.play()!;
+        expect(afterPlay.broken).toBeNull();
+        expect(afterPlay.heardSec).toBeCloseTo(1.025, 2);
+        expect(afterPlay.loudness).not.toBeNull();
+    });
+
+    it('disconnects nodes and removes element listeners idempotently on dispose', () => {
+        const removeEventListener = vi.fn();
+        const element = {
+            ...fakeElement(60),
+            removeEventListener,
+        };
+        const source = fakeNode() as unknown as AudioNode;
+        const sink = fakeNode() as unknown as AudioNode;
+        const meter = createBalanceMeter(fakeContext(), source, sink, element as unknown as HTMLAudioElement);
+
+        meter.dispose?.();
+        meter.dispose?.();
+        expect(removeEventListener).toHaveBeenCalledTimes(2);
+        expect(source.disconnect).toHaveBeenCalledTimes(1);
+
+        // Subsequent tick after dispose is a safe no-op.
+        element.currentTime = 5;
+        meter.tick(5);
+        expect(meter.heardSec()).toBe(0);
     });
 });

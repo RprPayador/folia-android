@@ -23,6 +23,10 @@ export interface AutomixToneStack {
     mid: BiquadFilterNode;
     /** High shelf at TONE_EDGE_HZ[1]. The outgoing track loses this on its way out. */
     high: BiquadFilterNode;
+    /** Engages or bypasses the 3-band biquad chain on this deck's signal path. */
+    setBypassed?: (bypassed: boolean) => void;
+    /** True when the 3-band biquad stack is bypassed and trim feeds fade directly. */
+    isBypassed?: () => boolean;
 }
 
 /** A short delay the outgoing track can be thrown into so a cut scatters instead of stopping. */
@@ -109,6 +113,16 @@ const THROW_OPEN_SEC = 0.15;
  * shelf or bell at 0dB reduces to unity, not an approximation of it - which matters because this chain
  * carries every second of playback, not only the transitions.
  */
+const safeDisconnect = (from: AudioNode, to?: AudioNode) => {
+    if (typeof from.disconnect !== 'function') return;
+    try {
+        if (to) from.disconnect(to);
+        else from.disconnect();
+    } catch {
+        // Node may already be disconnected.
+    }
+};
+
 export const connectAutomixDeck = (
     context: AudioContext,
     element: HTMLAudioElement,
@@ -128,15 +142,15 @@ export const connectAutomixDeck = (
         if (q !== undefined) filter.Q.value = q;
         return filter;
     };
-    const tone: AutomixToneStack = {
-        low: band('lowshelf', TONE_EDGE_HZ[0]),
-        mid: band('peaking', TONE_MID_HZ, MID_BELL_Q),
-        high: band('highshelf', TONE_EDGE_HZ[1]),
-    };
+    const low = band('lowshelf', TONE_EDGE_HZ[0]);
+    const mid = band('peaking', TONE_MID_HZ, MID_BELL_Q);
+    const high = band('highshelf', TONE_EDGE_HZ[1]);
 
-    source.connect(replayGain).connect(trim)
-        .connect(tone.low).connect(tone.mid).connect(tone.high)
-        .connect(fade).connect(output);
+    // At rest the 3 tone filters are bypassed so steady-state playback avoids 3 BiquadFilterNodes per deck.
+    source.connect(replayGain);
+    replayGain.connect(trim);
+    trim.connect(fade);
+    fade.connect(output);
 
     const send = context.createGain();
     send.gain.value = 0;
@@ -145,6 +159,47 @@ export const connectAutomixDeck = (
     const feedback = context.createGain();
     feedback.gain.value = THROW_FEEDBACK;
 
+    let automixReady = false;
+    let balanceReady = false;
+    let toneBypassed = true;
+    let toneLinked = false;
+
+    const setToneBypassed = (bypassed: boolean) => {
+        if (bypassed === toneBypassed) return;
+        if (!bypassed) {
+            if (!toneLinked) {
+                low.connect(mid);
+                mid.connect(high);
+                toneLinked = true;
+            }
+            trim.connect(low);
+            high.connect(fade);
+            if (automixReady) {
+                high.connect(send);
+                safeDisconnect(trim, send);
+            }
+            safeDisconnect(trim, fade);
+            toneBypassed = false;
+            return;
+        }
+        trim.connect(fade);
+        if (automixReady) {
+            trim.connect(send);
+            safeDisconnect(high, send);
+        }
+        safeDisconnect(trim, low);
+        safeDisconnect(high, fade);
+        toneBypassed = true;
+    };
+
+    const tone: AutomixToneStack = {
+        low,
+        mid,
+        high,
+        setBypassed: setToneBypassed,
+        isBypassed: () => toneBypassed,
+    };
+
     const idleAnalyser: DeckAnalyser = {
         tick: () => { },
         loudnessDb: () => null,
@@ -152,6 +207,7 @@ export const connectAutomixDeck = (
         tempo: () => null,
         nextBeatIn: () => null,
         reset: () => { },
+        dispose: () => { },
     };
     const idleBalanceMeter: BalanceMeter = {
         tick: () => { },
@@ -160,6 +216,8 @@ export const connectAutomixDeck = (
         wraps: () => 0,
         liveLoudness: () => null,
         play: () => null,
+        resetCursor: () => { },
+        dispose: () => { },
     };
 
     const chain: ConnectedAutomixDeckChain = {
@@ -175,21 +233,34 @@ export const connectAutomixDeck = (
         configure: () => { },
     };
 
-    let automixReady = false;
-    let balanceReady = false;
     chain.configure = (features) => {
         if (features.automix && !automixReady) {
             automixReady = true;
-            tone.high.connect(send);
+            (toneBypassed ? trim : tone.high).connect(send);
             send.connect(delay);
             delay.connect(output);
             delay.connect(feedback);
             feedback.connect(delay);
             chain.analyser = createDeckAnalyser(context, replayGain, output);
+        } else if (!features.automix && automixReady) {
+            automixReady = false;
+            safeDisconnect(trim, send);
+            safeDisconnect(tone.high, send);
+            safeDisconnect(send);
+            safeDisconnect(delay);
+            safeDisconnect(feedback);
+            send.gain.value = 0;
+            chain.analyser.dispose?.();
+            chain.analyser = idleAnalyser;
+            setToneBypassed(true);
         }
         if (features.balance && !balanceReady) {
             balanceReady = true;
             chain.balanceMeter = createBalanceMeter(context, source, output, element);
+        } else if (!features.balance && balanceReady) {
+            balanceReady = false;
+            chain.balanceMeter.dispose?.();
+            chain.balanceMeter = idleBalanceMeter;
         }
     };
     chain.configure(initialFeatures);
@@ -241,6 +312,7 @@ export const resetTone = (context: AudioContext, tone: AutomixToneStack, seconds
         filter.gain.setValueAtTime(filter.gain.value, now);
         filter.gain.linearRampToValueAtTime(0, now + span);
     });
+    tone.setBypassed?.(true);
 };
 
 /** Shuts the throw off. The delay line's own feedback lets whatever is in it ring out. */
@@ -298,6 +370,12 @@ export const scheduleBandBlend = (
                 filter.gain.linearRampToValueAtTime(0, resetAt + TONE_RESET_SEC);
             }),
         );
+        const needsTone = request.swapBass
+            || request.sweepOut
+            || request.tiltDb[0] !== 0
+            || request.tiltDb[1] !== 0;
+        outgoing.setBypassed?.(!needsTone);
+        incoming.setBypassed?.(!needsTone);
         return true;
     } catch (error) {
         // Band shaping is an improvement on a crossfade, not a precondition for one. Both stacks go

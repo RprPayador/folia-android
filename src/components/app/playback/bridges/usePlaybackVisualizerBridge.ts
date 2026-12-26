@@ -278,7 +278,7 @@ export function usePlaybackVisualizerBridge({
     const idleSettledRef = useRef(false);
     const wakeLoopRef = useRef<(() => void) | null>(null);
 
-    const shouldRunFrameLoop = useCallback((): boolean => {
+    const isStageClockActive = useCallback((): boolean => {
         const store = usePlaybackStore.getState();
         const {
             isNowPlayingStageActive: currentNowPlayingStageActive,
@@ -286,6 +286,14 @@ export function usePlaybackVisualizerBridge({
             stageActiveEntryKind: currentStageActiveEntryKind,
             stageLyricsSession: currentStageLyricsSession,
         } = loopStateRef.current;
+
+        return currentNowPlayingStageActive
+            || currentPlayerCapStageActive
+            || (store.activePlaybackContext === 'stage' && currentStageActiveEntryKind === 'lyrics' && Boolean(currentStageLyricsSession));
+    }, []);
+
+    const shouldRunFrameLoop = useCallback((): boolean => {
+        const store = usePlaybackStore.getState();
 
         const currentHifiActive = store.playbackRoute === 'hifi';
         const currentExternalRouteActive = store.playbackRoute === 'external';
@@ -298,17 +306,14 @@ export function usePlaybackVisualizerBridge({
         const hasActiveTransition = isTransitionAudible()
             || Boolean(displayElement)
             || store.transitionDisplay !== null;
-        const isStageClockActive = currentNowPlayingStageActive
-            || currentPlayerCapStageActive
-            || (store.activePlaybackContext === 'stage' && currentStageActiveEntryKind === 'lyrics' && Boolean(currentStageLyricsSession));
 
         return isActuallyPlaying
             || store.playerState === PlayerState.PLAYING
             || hasActiveTransition
             || currentHifiActive
             || currentExternalActive
-            || isStageClockActive;
-    }, [audioRef, getDisplayElement, isTransitionAudible]);
+            || isStageClockActive();
+    }, [audioRef, getDisplayElement, isStageClockActive, isTransitionAudible]);
 
     // Writes a single stable resting frame when entering idle so downstream springs settle cleanly and stop recalculating.
     const settleIdleSignals = useCallback(() => {
@@ -580,14 +585,18 @@ export function usePlaybackVisualizerBridge({
 
         const schedule = () => {
             if (isScheduled) return;
-            isScheduled = true;
             if (isBackgroundLyricHeld()) {
+                // Only keep the 250ms background timer for Stage synthetic clocks that rely on
+                // end-of-track detection; regular audio/external/HiFi routes stay quiet until foreground.
+                if (!isStageClockActive()) return;
+                isScheduled = true;
                 heldTimer = window.setTimeout(() => {
                     heldTimer = undefined;
                     isScheduled = false;
                     tick();
                 }, HELD_TICK_MS);
             } else {
+                isScheduled = true;
                 animationFrameRef.current = requestAnimationFrame(() => {
                     animationFrameRef.current = 0;
                     isScheduled = false;
@@ -600,6 +609,10 @@ export function usePlaybackVisualizerBridge({
             if (!shouldRunFrameLoop()) {
                 cancel();
                 settleIdleSignals();
+                return;
+            }
+            if (isBackgroundLyricHeld() && !isStageClockActive()) {
+                cancel();
                 return;
             }
             updateLoop();
@@ -657,7 +670,7 @@ export function usePlaybackVisualizerBridge({
             cancel();
             setHeldLyricTime(null);
         };
-    }, [animationFrameRef, audioRef, getDisplayElement, settleIdleSignals, shouldRunFrameLoop, updateLoop]);
+    }, [animationFrameRef, audioRef, getDisplayElement, isStageClockActive, settleIdleSignals, shouldRunFrameLoop, updateLoop]);
 
     useEffect(() => {
         wakeLoopRef.current?.();
