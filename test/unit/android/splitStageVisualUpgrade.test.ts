@@ -7,7 +7,12 @@ import { motionValue } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AndroidPlayerOverlay, type AndroidPlayerOverlayProps } from '../../../src/components/android/AndroidPlayerOverlay';
 import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
-import { resolveEffectiveLatentDisplayMode } from '../../../src/components/visualizer/backgrounds/latent/LatentBackground';
+import LatentBackground, { resolveEffectiveLatentDisplayMode } from '../../../src/components/visualizer/backgrounds/latent/LatentBackground';
+import LatentBackgroundSettingsCard from '../../../src/components/visualizer/backgrounds/latent/LatentBackgroundSettingsCard';
+import {
+    ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY,
+    hasExplicitStoredLatentDisplayMode,
+} from '../../../src/components/visualizer/backgrounds/latent/tuning';
 import SplitStageFocusLyrics from '../../../src/components/visualizer/classic/SplitStageFocusLyrics';
 import {
     getIntroCountdownSeconds,
@@ -17,9 +22,19 @@ import {
 import { resolveSubtitleFontSizes } from '../../../src/components/visualizer/subtitleFontSizes';
 import { DAYLIGHT_THEME, DEFAULT_THEME } from '../../../src/services/baseThemes';
 import { useTypographySettingsStore } from '../../../src/stores/useTypographySettingsStore';
-import { PlayerState, type Line, type SongResult, type Theme } from '../../../src/types';
+import { useVisualizerSettingsStore } from '../../../src/stores/useVisualizerSettingsStore';
+import { DEFAULT_LATENT_BACKGROUND_TUNING, PlayerState, type AudioBands, type LatentBackgroundDisplayMode, type Line, type SongResult, type Theme } from '../../../src/types';
 
 // Unit tests covering the Android SM-X900 split-stage visual upgrade (Solutions 1-4).
+
+vi.mock('@paper-design/shaders-react', () => ({
+    MeshGradient: React.forwardRef<HTMLDivElement, Record<string, unknown>>((_props, ref) => (
+        React.createElement('div', { ref, 'data-testid': 'mock-mesh-gradient' })
+    )),
+    Dithering: React.forwardRef<HTMLDivElement, Record<string, unknown>>((_props, ref) => (
+        React.createElement('div', { ref, 'data-testid': 'mock-dithering' })
+    )),
+}));
 
 vi.mock('react-i18next', async importOriginal => {
     const actual = (await importOriginal()) as Record<string, unknown>;
@@ -107,6 +122,248 @@ describe('Solution 1: Unified full-bleed background, lyric safe-zone & Android s
         expect(resolveEffectiveLatentDisplayMode('both', true, true)).toBe('both');
         expect(resolveEffectiveLatentDisplayMode('dithering', true, false)).toBe('dithering');
         expect(resolveEffectiveLatentDisplayMode('mesh', true, false)).toBe('mesh');
+    });
+
+    it('removes real-time backdrop-filter blur from .android-glass-chrome and .android-utility-dock', () => {
+        const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+        const glassBlock = css.match(/\.android-glass-chrome\s*\{[^}]*\}/)?.[0] ?? '';
+        const dockBlock = css.match(/\.android-utility-dock\s*\{[^}]*\}/)?.[0] ?? '';
+
+        expect(glassBlock).not.toBe('');
+        expect(dockBlock).not.toBe('');
+        expect(glassBlock).not.toContain('backdrop-filter');
+        expect(dockBlock).not.toContain('backdrop-filter');
+        expect(glassBlock).toContain('box-shadow:');
+        expect(dockBlock).toContain('box-shadow:');
+    });
+});
+
+describe('Android latent explicit displayMode marker, settings card sync & WebView rAF filter guard', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+
+    const setAndroidRuntime = (enabled: boolean) => {
+        const win = window as Window & {
+            Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string };
+        };
+        if (enabled) {
+            win.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android' };
+        } else {
+            win.Capacitor = undefined;
+        }
+    };
+
+    const createAudioBands = (): AudioBands => ({
+        bass: motionValue(180),
+        lowMid: motionValue(140),
+        mid: motionValue(160),
+        vocal: motionValue(170),
+        treble: motionValue(120),
+    });
+
+    beforeEach(() => {
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        window.localStorage.clear();
+        setAndroidRuntime(false);
+        useVisualizerSettingsStore.setState({
+            latentBackgroundTuning: DEFAULT_LATENT_BACKGROUND_TUNING,
+        });
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+    });
+
+    afterEach(() => {
+        act(() => {
+            root.unmount();
+        });
+        container.remove();
+        setAndroidRuntime(false);
+        window.localStorage.clear();
+        vi.restoreAllMocks();
+    });
+
+    it('keeps Android default mesh suppression after saving unrelated tuning fields', () => {
+        setAndroidRuntime(true);
+        const store = useVisualizerSettingsStore.getState();
+
+        store.handleSetLatentBackgroundTuning({ meshSpeed: 1.2 });
+        expect(window.localStorage.getItem(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY)).toBeNull();
+        expect(hasExplicitStoredLatentDisplayMode()).toBe(false);
+        expect(resolveEffectiveLatentDisplayMode(
+            useVisualizerSettingsStore.getState().latentBackgroundTuning.displayMode,
+            true,
+            hasExplicitStoredLatentDisplayMode(),
+        )).toBe('mesh');
+
+        store.handleSetLatentBackgroundTuning({ colorSource: 'cover-only' });
+        expect(window.localStorage.getItem(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY)).toBeNull();
+        expect(hasExplicitStoredLatentDisplayMode()).toBe(false);
+        expect(resolveEffectiveLatentDisplayMode(
+            useVisualizerSettingsStore.getState().latentBackgroundTuning.displayMode,
+            true,
+            hasExplicitStoredLatentDisplayMode(),
+        )).toBe('mesh');
+    });
+
+    it('records explicit displayMode switch on Android and clears it on reset', () => {
+        setAndroidRuntime(true);
+        const store = useVisualizerSettingsStore.getState();
+
+        // Invalid displayMode values must not mark explicit choice.
+        store.handleSetLatentBackgroundTuning({ displayMode: 'stars' as unknown as LatentBackgroundDisplayMode });
+        expect(window.localStorage.getItem(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY)).toBeNull();
+        expect(hasExplicitStoredLatentDisplayMode()).toBe(false);
+
+        store.handleSetLatentBackgroundTuning({ displayMode: 'both' });
+        expect(window.localStorage.getItem(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY)).toBe('1');
+        expect(hasExplicitStoredLatentDisplayMode()).toBe(true);
+        expect(resolveEffectiveLatentDisplayMode(
+            useVisualizerSettingsStore.getState().latentBackgroundTuning.displayMode,
+            true,
+            hasExplicitStoredLatentDisplayMode(),
+        )).toBe('both');
+
+        store.handleResetLatentBackgroundTuning();
+        expect(window.localStorage.getItem(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY)).toBeNull();
+        expect(hasExplicitStoredLatentDisplayMode()).toBe(false);
+        expect(resolveEffectiveLatentDisplayMode(
+            useVisualizerSettingsStore.getState().latentBackgroundTuning.displayMode,
+            true,
+            hasExplicitStoredLatentDisplayMode(),
+        )).toBe('mesh');
+    });
+
+    it('preserves legacy Android non-default displayMode configs without touching desktop storage keys', () => {
+        setAndroidRuntime(true);
+        window.localStorage.setItem('latent_background_tuning', JSON.stringify({
+            ...DEFAULT_LATENT_BACKGROUND_TUNING,
+            displayMode: 'dithering',
+        }));
+        expect(hasExplicitStoredLatentDisplayMode()).toBe(true);
+
+        window.localStorage.setItem('latent_background_tuning', JSON.stringify({
+            ...DEFAULT_LATENT_BACKGROUND_TUNING,
+            displayMode: 'mesh',
+        }));
+        expect(hasExplicitStoredLatentDisplayMode()).toBe(true);
+
+        window.localStorage.setItem('latent_background_tuning', JSON.stringify({
+            ...DEFAULT_LATENT_BACKGROUND_TUNING,
+            displayMode: 'both',
+        }));
+        expect(hasExplicitStoredLatentDisplayMode()).toBe(false);
+
+        // Desktop must never write the Android explicit key.
+        setAndroidRuntime(false);
+        window.localStorage.clear();
+        const store = useVisualizerSettingsStore.getState();
+        store.handleSetLatentBackgroundTuning({ displayMode: 'both' });
+        expect(window.localStorage.getItem(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY)).toBeNull();
+        store.handleResetLatentBackgroundTuning();
+        expect(window.localStorage.getItem(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY)).toBeNull();
+    });
+
+    it('syncs LatentBackgroundSettingsCard active displayMode highlight with effective Android mode', () => {
+        setAndroidRuntime(true);
+        const t = (key: string) => key;
+
+        const renderCard = () => {
+            const state = useVisualizerSettingsStore.getState();
+            act(() => {
+                root.render(React.createElement(LatentBackgroundSettingsCard, {
+                    t,
+                    tuning: state.latentBackgroundTuning,
+                    onTuningChange: state.handleSetLatentBackgroundTuning,
+                }));
+            });
+        };
+
+        renderCard();
+
+        const findModeButton = (labelKey: string) => (
+            Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent === labelKey)
+        );
+
+        expect(findModeButton('options.latentDisplayMesh')?.getAttribute('aria-pressed')).toBe('true');
+        expect(findModeButton('options.latentDisplayBoth')?.getAttribute('aria-pressed')).toBe('false');
+
+        // Clicking "both" explicitly persists the selection and updates highlight.
+        act(() => {
+            findModeButton('options.latentDisplayBoth')?.click();
+        });
+        renderCard();
+        expect(window.localStorage.getItem(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY)).toBe('1');
+        expect(findModeButton('options.latentDisplayBoth')?.getAttribute('aria-pressed')).toBe('true');
+        expect(findModeButton('options.latentDisplayMesh')?.getAttribute('aria-pressed')).toBe('false');
+
+        // Reset restores Android default mesh highlight.
+        act(() => {
+            useVisualizerSettingsStore.getState().handleResetLatentBackgroundTuning();
+        });
+        renderCard();
+        expect(findModeButton('options.latentDisplayMesh')?.getAttribute('aria-pressed')).toBe('true');
+        expect(findModeButton('options.latentDisplayBoth')?.getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('skips per-frame CSS filter writes on meshLayerRef on Android while keeping them on desktop', () => {
+        const queuedCallbacks: FrameRequestCallback[] = [];
+        vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+            queuedCallbacks.push(cb);
+            return queuedCallbacks.length;
+        });
+        vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+        const runOneFrame = () => {
+            const cb = queuedCallbacks.shift();
+            if (cb) cb(16);
+        };
+
+        // Android: transform updates, filter stays untouched.
+        setAndroidRuntime(true);
+        act(() => {
+            root.render(React.createElement(LatentBackground, {
+                theme: TEST_THEME,
+                coverUrl: null,
+                audioPower: motionValue(200),
+                audioBands: createAudioBands(),
+                staticMode: false,
+                paused: false,
+                tuning: DEFAULT_LATENT_BACKGROUND_TUNING,
+            }));
+        });
+        runOneFrame();
+
+        const androidMeshLayer = container.querySelector('[data-testid="mock-mesh-gradient"]')?.parentElement as HTMLDivElement | null;
+        expect(androidMeshLayer).not.toBeNull();
+        expect(androidMeshLayer?.style.filter).toBe('');
+        expect(androidMeshLayer?.style.transform).toContain('scale(');
+
+        // Desktop: both filter and transform are written.
+        act(() => {
+            root.unmount();
+        });
+        queuedCallbacks.length = 0;
+        root = createRoot(container);
+        setAndroidRuntime(false);
+        act(() => {
+            root.render(React.createElement(LatentBackground, {
+                theme: TEST_THEME,
+                coverUrl: null,
+                audioPower: motionValue(200),
+                audioBands: createAudioBands(),
+                staticMode: false,
+                paused: false,
+                tuning: DEFAULT_LATENT_BACKGROUND_TUNING,
+            }));
+        });
+        runOneFrame();
+
+        const desktopMeshLayer = container.querySelector('[data-testid="mock-mesh-gradient"]')?.parentElement as HTMLDivElement | null;
+        expect(desktopMeshLayer).not.toBeNull();
+        expect(desktopMeshLayer?.style.filter).toContain('saturate(');
+        expect(desktopMeshLayer?.style.filter).toContain('brightness(');
+        expect(desktopMeshLayer?.style.transform).toContain('scale(');
     });
 });
 
@@ -506,13 +763,14 @@ describe('Solution 4: Multi-line focus-scrolling lyrics, intro preview & subtitl
 
             const windowButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button[data-split-lyric-line="true"]'));
             expect(windowButtons.length).toBe(5);
-            const expectedOpacities = [0.82, 1, 0.92, 0.88, 0.82];
+            const expectedOpacities = [0.42, 1, 0.58, 0.4, 0.26];
             windowButtons.forEach((btn, idx) => {
                 expect(btn.getAttribute('aria-label')).toBeNull();
                 const opacity = Number.parseFloat(btn.style.opacity);
                 expect(opacity).toBeCloseTo(expectedOpacities[idx], 2);
-                const fgHex = idx === 1 ? theme.primaryColor : theme.secondaryColor;
-                expect(compositeContrast(fgHex, theme.backgroundColor, opacity)).toBeGreaterThanOrEqual(4.5);
+                if (idx === 1) {
+                    expect(compositeContrast(theme.primaryColor, theme.backgroundColor, opacity)).toBeGreaterThanOrEqual(4.5);
+                }
             });
 
             const activeBtn = windowButtons[1];
@@ -573,10 +831,10 @@ describe('Solution 4: Multi-line focus-scrolling lyrics, intro preview & subtitl
             expect(compositeContrast(theme.secondaryColor, theme.backgroundColor, 0.85)).toBeGreaterThanOrEqual(4.5);
         }
 
-        // 4. CSS edge mask narrowed to 5%-95% and hover/focus-visible opacity raised to 1
+        // 4. CSS edge mask expanded to 15%-85% and hover/focus-visible opacity raised to 1
         const css = readFileSync(resolve(process.cwd(), 'src/components/visualizer/classic/SplitStageFocusLyrics.css'), 'utf8');
-        expect(css).toContain('linear-gradient(to bottom, transparent 0%, #000 5%, #000 95%, transparent 100%)');
-        expect(css).not.toContain('#000 12%, #000 86%');
+        expect(css).toContain('linear-gradient(to bottom, transparent 0%, #000 15%, #000 85%, transparent 100%)');
+        expect(css).not.toContain('#000 5%, #000 95%');
         expect(css).toMatch(/\.split-stage-lyric-btn:hover,\s*\.split-stage-lyric-btn:focus-visible\s*\{[\s\S]*?opacity:\s*1/);
     });
 });

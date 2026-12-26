@@ -180,6 +180,8 @@ export class MetaphorRuntime {
     private width = 0;
     private height = 0;
     private pixelRatio = 1;
+    /** Horizontal left safe-area inset ratio (0..0.48) used in Android split-landscape. */
+    private safeInsetLeft = 0;
     /** 摆线稿时用的宽高比。 */
     private layoutAspect = 1.6;
     private raf = 0;
@@ -381,6 +383,14 @@ export class MetaphorRuntime {
     setPlayback(paused: boolean, staticMode: boolean) {
         this.paused = paused;
         this.staticMode = staticMode;
+        this.requestFrame();
+    }
+
+    /** Offsets perspective camera framing into the right safe zone during Android split-landscape. */
+    setSafeInsetLeft(inset: number) {
+        const clamped = Math.min(0.48, Math.max(0, Number.isFinite(inset) ? inset : 0));
+        if (Math.abs(clamped - this.safeInsetLeft) < 1e-4) return;
+        this.safeInsetLeft = clamped;
         this.requestFrame();
     }
 
@@ -696,6 +706,18 @@ export class MetaphorRuntime {
         // 永远正对画面：只有平移、远近和绕视线的滚转
         this.camera.position.set(pose.x, pose.y, pose.distance);
         this.camera.rotation.set(0, 0, pose.roll);
+        if (this.safeInsetLeft > 0 && this.width > 0 && this.height > 0) {
+            this.camera.setViewOffset(
+                this.width,
+                this.height,
+                -this.width * (this.safeInsetLeft / 2),
+                0,
+                this.width,
+                this.height,
+            );
+        } else {
+            this.camera.clearViewOffset();
+        }
         this.camera.updateProjectionMatrix();
     }
 
@@ -717,7 +739,7 @@ export class MetaphorRuntime {
         const cueTime = resolveMetaphorCueTime(cue, safeTime);
         const shot = findMetaphorShot(cue, cueTime);
         const fx = resolveMetaphorTransitionFx(this.program, cueIndex, safeTime, this.fx);
-        const aspect = this.width / this.height;
+        const aspect = (this.width * (1 - this.safeInsetLeft)) / Math.max(1, this.height);
         this.aim(still
             ? resolveMetaphorStillPose(set.layout, aspect)
             : resolveMetaphorPose({ shot, layout: set.layout, time: cueTime, aspect, motion: tuning.cameraMotion }));

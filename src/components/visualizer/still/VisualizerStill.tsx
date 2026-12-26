@@ -41,6 +41,7 @@ const VisualizerStill: React.FC<VisualizerSharedProps> = ({
                 isDaylight,
             }}
             renderBackground={false}
+            disableSplitIntroPreview
             className="visualizer-still"
         >
             <div
@@ -48,7 +49,10 @@ const VisualizerStill: React.FC<VisualizerSharedProps> = ({
             />
 
             {showText && (
-                <div className="absolute inset-0 z-0 flex flex-col items-center justify-center pointer-events-none px-12 pb-16 gap-8">
+                <div
+                    data-visualizer-safe-area="true"
+                    className="absolute inset-0 z-0 flex flex-col items-center justify-center pointer-events-none px-12 pb-16 gap-8"
+                >
                     {[-1, 0, 1].map((offset) => {
                         const lineIndex = effectiveIndex + offset;
                         const line = lines[lineIndex];

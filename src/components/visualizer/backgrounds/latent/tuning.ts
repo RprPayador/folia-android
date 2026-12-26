@@ -1,4 +1,6 @@
 import { DEFAULT_LATENT_BACKGROUND_TUNING, type LatentBackgroundColorSource, type LatentBackgroundDisplayMode, type LatentBackgroundTuning } from '../../../../types';
+import { readStoredString, removeStoredKey, setStoredString } from '../../../../stores/storagePrimitives';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
 import { defineBackgroundTuning, type StoredTuningFields } from '../../tuningDefinition';
 
 // src/components/visualizer/backgrounds/latent/tuning.ts
@@ -18,8 +20,12 @@ declare module '../../tuningDefinition' {
     interface VisualizerTuningSettings extends StoredTuningFields<'latentBackgroundTuning', 'handleSetLatentBackgroundTuning', 'handleResetLatentBackgroundTuning', LatentBackgroundTuning> {}
 }
 
-const resolveLatentDisplayMode = (value: unknown): LatentBackgroundDisplayMode => (
+const isValidLatentDisplayMode = (value: unknown): value is LatentBackgroundDisplayMode => (
     value === 'dithering' || value === 'mesh' || value === 'both'
+);
+
+const resolveLatentDisplayMode = (value: unknown): LatentBackgroundDisplayMode => (
+    isValidLatentDisplayMode(value)
         ? value
         : DEFAULT_LATENT_BACKGROUND_TUNING.displayMode
 );
@@ -58,15 +64,34 @@ export const resolveStoredLatentBackgroundTuning = (
 });
 
 const LATENT_BACKGROUND_STORAGE_KEY = 'latent_background_tuning';
+export const ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY = 'android_latent_display_mode_explicit';
+
+const markAndroidExplicitLatentDisplayMode = (): void => {
+    if (!isAndroidApp()) return;
+    setStoredString(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY, '1');
+};
+
+const clearAndroidExplicitLatentDisplayMode = (): void => {
+    if (!isAndroidApp()) return;
+    removeStoredKey(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY);
+};
 
 /** Returns true when the user has explicitly persisted a `displayMode` choice in localStorage. */
 export const hasExplicitStoredLatentDisplayMode = (): boolean => {
-    if (typeof window === 'undefined') return false;
     try {
-        const raw = window.localStorage.getItem(LATENT_BACKGROUND_STORAGE_KEY);
+        if (isAndroidApp()) {
+            if (readStoredString(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY) === '1') {
+                return true;
+            }
+            const raw = readStoredString(LATENT_BACKGROUND_STORAGE_KEY);
+            if (!raw) return false;
+            const parsed = JSON.parse(raw) as Partial<LatentBackgroundTuning> | null;
+            return parsed?.displayMode === 'dithering' || parsed?.displayMode === 'mesh';
+        }
+        const raw = readStoredString(LATENT_BACKGROUND_STORAGE_KEY);
         if (!raw) return false;
         const parsed = JSON.parse(raw) as Partial<LatentBackgroundTuning> | null;
-        return parsed?.displayMode === 'dithering' || parsed?.displayMode === 'mesh' || parsed?.displayMode === 'both';
+        return isValidLatentDisplayMode(parsed?.displayMode);
     } catch {
         return false;
     }
@@ -81,7 +106,16 @@ export default defineBackgroundTuning<LatentBackgroundTuning>({
     storage: {
         key: LATENT_BACKGROUND_STORAGE_KEY,
         read: resolveStoredLatentBackgroundTuning,
-        merge: (held, patch) => resolveStoredLatentBackgroundTuning({ ...held, ...patch }),
+        merge: (held, patch) => {
+            if (isAndroidApp() && isValidLatentDisplayMode(patch.displayMode)) {
+                markAndroidExplicitLatentDisplayMode();
+            }
+            return resolveStoredLatentBackgroundTuning({ ...held, ...patch });
+        },
+        reset: (_held, defaults) => {
+            clearAndroidExplicitLatentDisplayMode();
+            return defaults;
+        },
         resetNotice: 'notifications.latentBgReset',
     },
 });
