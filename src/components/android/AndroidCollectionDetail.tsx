@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { List, type RowComponentProps } from 'react-window';
+import { List, useListRef, type RowComponentProps } from 'react-window';
 import { ArrowLeft, Disc3, Loader2, Music2, Play, RefreshCw } from 'lucide-react';
 import type { LocalSong, SongResult } from '../../types';
 import type { OmniCollection, ProviderCollection } from '../../types/onlineMusic';
@@ -37,6 +37,7 @@ interface AndroidCollectionDetailProps {
     localSongs?: readonly LocalSong[];
     currentTrack?: SongResult | null;
     isSplitPane: boolean;
+    isInteractive?: boolean;
     onPlaySong: (song: SongResult, playlistCtx?: SongResult[]) => void;
     onClose: () => void;
 }
@@ -287,6 +288,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     localSongs = [],
     currentTrack,
     isSplitPane,
+    isInteractive = true,
     onPlaySong,
     onClose,
 }) => {
@@ -300,10 +302,12 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const [nextOffset, setNextOffset] = useState(0);
     const [isStickyTitleVisible, setIsStickyTitleVisible] = useState(false);
     const panelRef = useRef<HTMLElement | null>(null);
+    const listRef = useListRef(null);
+    const scrollTopRef = useRef(0);
     const requestGenRef = useRef(0);
 
     useDialogA11y({
-        isOpen: !isSplitPane,
+        isOpen: !isSplitPane && isInteractive,
         panelRef,
         onClose,
     });
@@ -321,6 +325,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
 
     const loadInitial = useCallback(async () => {
         const gen = ++requestGenRef.current;
+        scrollTopRef.current = 0;
         setIsLoading(true);
         setHasError(false);
         setLoadMoreError(false);
@@ -542,9 +547,24 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         + (hasMore ? (loadMoreError ? FOOTER_LOAD_MORE_ERROR_EXTRA : FOOTER_LOAD_MORE_EXTRA) : 0)
         + (Number.isFinite(safeBottomPx) && safeBottomPx > 0 ? Math.ceil(safeBottomPx) : 0);
     const handleDetailScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
-        const shouldShow = event.currentTarget.scrollTop >= stickyTitleThreshold;
+        const nextScrollTop = event.currentTarget.scrollTop;
+        scrollTopRef.current = nextScrollTop;
+        const shouldShow = nextScrollTop >= stickyTitleThreshold;
         setIsStickyTitleVisible(prev => (prev === shouldShow ? prev : shouldShow));
     }, [stickyTitleThreshold]);
+
+    // Preserve virtualized list scroll offset and sticky-title state if switching between split pane and fullscreen causes a layout reflow.
+    useLayoutEffect(() => {
+        const listEl = listRef.current?.element;
+        const savedScrollTop = scrollTopRef.current;
+        if (!listEl || savedScrollTop <= 0) return;
+        if (listEl.scrollTop === 0) {
+            listEl.scrollTop = savedScrollTop;
+        }
+        const effectiveScrollTop = listEl.scrollTop > 0 ? listEl.scrollTop : savedScrollTop;
+        const shouldShow = effectiveScrollTop >= stickyTitleThreshold;
+        setIsStickyTitleVisible(prev => (prev === shouldShow ? prev : shouldShow));
+    }, [isSplitPane, listRef, stickyTitleThreshold]);
     const getRowHeight = useCallback((index: number) => {
         if (index === 0) return heroHeight;
         if (index <= tracks.length) return TRACK_ROW_HEIGHT;
@@ -679,6 +699,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
             ) : (
                 <div className="relative min-h-0 flex-1 overflow-hidden">
                     <List
+                        listRef={listRef}
                         className="android-scroll"
                         rowCount={tracks.length + 2}
                         rowHeight={getRowHeight}

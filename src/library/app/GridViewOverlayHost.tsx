@@ -118,6 +118,8 @@ type GridViewOverlayHostProps = {
     onPopCollectionTo: (depth: number) => void;
     onBackCollection: () => void;
     isInteractive?: boolean;
+    /** Android 触控首页自身承担首页画面，仅在有全局集合打开时才挂载 suite 的常驻 stage（如 BravaisStage），避免在首页拦截指针事件。 */
+    mountStageOnlyWhenOpen?: boolean;
     children: (
         openGridView: (collection: GridViewCollectionDescriptor) => void,
         isHomeGridInteractive: boolean,
@@ -211,6 +213,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
     onPopCollectionTo,
     onBackCollection,
     isInteractive = true,
+    mountStageOnlyWhenOpen = false,
     children,
 }) => {
     countRender('GridViewOverlayHost');
@@ -232,7 +235,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
     const activeTransitions = backdrop.enabled ? transitionOwner.transitions : undefined;
     // 生效 suite 的 stage（B1；grid / TUI 没有，未知 id 回退 grid 也没有）。当前层由带 stage 的 suite 渲染时，
     // 画面归 stage：不垫背景板、不藏首页。当前层回退到 grid 时与没有 stage 一样。
-    const stage = resolveLibraryStage(suiteId);
+    const stage = mountStageOnlyWhenOpen && !selectedCollection ? null : resolveLibraryStage(suiteId);
     const layerPresentation = resolveLibraryLayerPresentation({
         hasOpenLayer: Boolean(selectedCollection),
         stageSuiteId: stage?.suiteId ?? null,

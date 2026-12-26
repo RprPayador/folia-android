@@ -251,17 +251,8 @@ describe('Android search pipeline regression tests', () => {
         expect(matchesLocalSongArtist(songWithBoth, '   ')).toBe(false);
     });
 
-    it('keeps SearchWorkspace at z-[140] on Android Touch Home even if collection navigation stack is non-empty', () => {
-        // Android Touch Home: never yields to GridViewOverlayHost stack
-        expect(shouldSearchYieldToCollection(true, true, false)).toBe(false);
-        expect(shouldSearchYieldToCollection(false, true, false)).toBe(false);
-
-        // Android Classic Grid: yields when collection stack is non-empty
-        expect(shouldSearchYieldToCollection(true, true, true)).toBe(true);
-        expect(shouldSearchYieldToCollection(false, true, true)).toBe(false);
-
-        // Desktop / Web: yields when collection stack is non-empty
-        expect(shouldSearchYieldToCollection(true, false, false)).toBe(true);
-        expect(shouldSearchYieldToCollection(false, false, false)).toBe(false);
+    it('yields SearchWorkspace z-index to GridViewOverlayHost whenever collection stack is non-empty', () => {
+        expect(shouldSearchYieldToCollection(true)).toBe(true);
+        expect(shouldSearchYieldToCollection(false)).toBe(false);
     });
 });

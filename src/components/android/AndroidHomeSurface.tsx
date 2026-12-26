@@ -91,6 +91,7 @@ interface AndroidHomeSurfaceProps {
     onOpenLattice?: () => void;
     onRefreshUser: () => void;
     onOpenSettings?: (initialTab?: 'help' | 'options') => void;
+    isInteractive?: boolean;
 }
 
 const useActionsSnapshot = (actions: LibraryHomeResources['actions']) => (
@@ -222,6 +223,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     onOpenLattice,
     onRefreshUser,
     onOpenSettings,
+    isInteractive = true,
 }) => {
     const { t } = useTranslation();
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
@@ -487,7 +489,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     }, [setMobileStreamingMenuOpen]);
 
     useDialogA11y({
-        isOpen: isMobileStreamingDrawerOpen,
+        isOpen: isMobileStreamingDrawerOpen && isInteractive,
         panelRef: mobileStreamingPanelRef,
         onClose: handleCloseMobileStreamingMenu,
     });
@@ -852,6 +854,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             {useLeftRail && (
                 <aside
                     data-testid="android-left-rail"
+                    inert={isFullscreenCollectionOpen || undefined}
                     className="android-rail android-rail-scroll relative z-50 flex shrink-0 flex-col items-stretch justify-between overflow-y-auto"
                     style={{
                         width: `calc(${LEFT_RAIL_WIDTH_PX}px + var(--folia-safe-left))`,
@@ -1221,39 +1224,29 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     )}
                 </main>
 
-                {/* Tab S8 Ultra Landscape Split Detail Pane */}
-                {useSplitPane && selectedCollection && (
+                {/* Single collection detail slot: switches between right split pane and fullscreen sheet via container styles to preserve instance, loaded pages, and scroll position across viewport breakpoints. */}
+                {selectedCollection && (
                     <div
-                        className="w-[436px] shrink-0"
-                        style={{ paddingTop: 'var(--folia-safe-top)', paddingRight: 'var(--folia-safe-right)' }}
+                        data-testid="android-collection-detail-slot"
+                        data-layout-mode={useSplitPane ? 'split' : 'fullscreen'}
+                        className={useSplitPane ? 'w-[436px] shrink-0' : 'fixed inset-0 z-[60]'}
+                        style={useSplitPane
+                            ? { paddingTop: 'var(--folia-safe-top)', paddingRight: 'var(--folia-safe-right)' }
+                            : undefined}
                     >
                         <AndroidCollectionDetail
                             collection={selectedCollection}
                             providerId={selectedCollection.providerId || primaryProviderId}
                             localSongs={localSongs}
                             currentTrack={currentTrack}
-                            isSplitPane
+                            isSplitPane={useSplitPane}
+                            isInteractive={isInteractive}
                             onPlaySong={onPlaySong}
                             onClose={handleCloseDetail}
                         />
                     </div>
                 )}
             </div>
-
-            {/* Phone Portrait Full-Screen Collection Sheet */}
-            {!useSplitPane && selectedCollection && (
-                <div className="fixed inset-0 z-50">
-                    <AndroidCollectionDetail
-                        collection={selectedCollection}
-                        providerId={selectedCollection.providerId || primaryProviderId}
-                        localSongs={localSongs}
-                        currentTrack={currentTrack}
-                        isSplitPane={false}
-                        onPlaySong={onPlaySong}
-                        onClose={handleCloseDetail}
-                    />
-                </div>
-            )}
 
             {/* Phone Portrait Bottom Navigation Bar */}
             {!useLeftRail && (

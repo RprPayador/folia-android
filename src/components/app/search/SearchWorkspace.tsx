@@ -16,8 +16,7 @@ import SearchResultsList from './SearchResultsList';
 import SearchComposition from './SearchComposition';
 import SearchTabs, { useSearchSourceLabel } from './SearchTabs';
 import { useCollectionNavigationStore } from '../../../stores/useCollectionNavigationStore';
-import { isAndroidApp, supportsScratchpad } from '../../../utils/androidRuntime';
-import { useAndroidUiStore } from '../../android/androidUiStore';
+import { supportsScratchpad } from '../../../utils/androidRuntime';
 import { useSearchSources } from './searchSources';
 import { collectToScratchpad } from '../../../stores/useScratchpadStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../../stores/useAddToPlaylistStore';
@@ -32,12 +31,10 @@ import './search.css';
 // 单曲行尾悬停出现的「加入速记簿」「收藏到歌单」直接交给速记簿与应用的歌单选择器（与资料库卡片上的同一对），
 // 速记簿里这一组的出处是「搜索「词」」。
 
-/** Android Touch Home never mounts GridViewOverlayHost, so Search must not drop behind Home for its stack. */
+/** Both Android Touch Home and Classic Grid mount GridViewOverlayHost, so Search yields whenever a collection is open. */
 export const shouldSearchYieldToCollection = (
     hasCollectionInStack: boolean,
-    isAndroid: boolean,
-    useClassicGrid: boolean,
-): boolean => (isAndroid && !useClassicGrid ? false : hasCollectionInStack);
+): boolean => hasCollectionInStack;
 
 type SearchWorkspaceProps = {
     theme: Theme;
@@ -131,8 +128,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
     const { sources, activeProviderId } = useSearchSources(hasLocalSongs);
     const kinds = useMemo(() => getSearchKinds(searchSourceTab), [searchSourceTab]);
     const hasCollectionInStack = useCollectionNavigationStore(state => Boolean(state.snapshot?.stack.length));
-    const useClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
-    const hasCollection = shouldSearchYieldToCollection(hasCollectionInStack, isAndroidApp(), useClassicGrid);
+    const hasCollection = shouldSearchYieldToCollection(hasCollectionInStack);
     const getSourceLabel = useSearchSourceLabel();
     const scratchpadSupported = supportsScratchpad();
     const collectTrack = useCallback((track: UnifiedSong) => {
