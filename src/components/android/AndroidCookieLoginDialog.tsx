@@ -62,6 +62,8 @@ interface AndroidCookieLoginDialogProps {
     isWebLoginBusy?: boolean;
     initialBrowserRecovery?: AndroidBrowserRecoveryState | null;
     onClearBrowserRecovery?: () => void;
+    initialLoginError?: string | null;
+    onClearLoginError?: () => void;
 }
 
 export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> = ({
@@ -74,6 +76,8 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     isWebLoginBusy = false,
     initialBrowserRecovery = null,
     onClearBrowserRecovery,
+    initialLoginError = null,
+    onClearLoginError,
 }) => {
     const { t } = useTranslation();
     const [cookieInput, setCookieInput] = useState('');
@@ -131,6 +135,12 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     }, [isOpen, initialBrowserRecovery]);
 
     useEffect(() => {
+        if (isOpen && initialLoginError) {
+            setOauthError(initialLoginError);
+        }
+    }, [isOpen, initialLoginError]);
+
+    useEffect(() => {
         if (isOpen && (browserRecovery || verifyLinkError || clipboardFeedback)) {
             setFallbackExpanded(true);
         }
@@ -145,11 +155,12 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
             setRecoveryCopyFeedback(null);
             setOauthError(null);
             onClearBrowserRecovery?.();
+            onClearLoginError?.();
             onClose();
         };
         window.addEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
         return () => window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
-    }, [isOpen, onClearBrowserRecovery, onClose, providerId]);
+    }, [isOpen, onClearBrowserRecovery, onClearLoginError, onClose, providerId]);
 
     if (!isOpen || typeof document === 'undefined') return null;
 
@@ -191,6 +202,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         setRecoveryCopyFeedback(null);
         setOauthError(null);
         onClearBrowserRecovery?.();
+        onClearLoginError?.();
         try {
             const launch = await openExternalSourceLoginDetailed(providerId);
             if (!launch.launched) {
@@ -220,6 +232,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         setRecoveryCopyFeedback(null);
         setOauthError(null);
         onClearBrowserRecovery?.();
+        onClearLoginError?.();
         if (!isSoundCloud) {
             onClose();
             void onTriggerWebLogin?.(providerId);
@@ -260,6 +273,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         setRecoveryCopyFeedback(null);
         setOauthError(null);
         onClearBrowserRecovery?.();
+        onClearLoginError?.();
         onClose();
         void onTriggerWebLogin?.(providerId, { preferEmbeddedWebView: true });
     };
@@ -312,6 +326,8 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
             return;
         }
         setVerifyLinkError(false);
+        setOauthError(null);
+        onClearLoginError?.();
         onClose();
         void onTriggerWebLogin?.(providerId, parsedVerifyUrl);
     };

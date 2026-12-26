@@ -2,6 +2,8 @@ import type {
     FoliumSourceCollection,
     FoliumSourceDef,
     FoliumSourceExploreSection,
+    FoliumSourceLoginCase,
+    FoliumSourceLoginFailure,
     FoliumSourceLoginState,
     FoliumSourcePage,
     FoliumSourceSong,
@@ -21,6 +23,7 @@ import {
     soundcloudTranslate,
     type SoundCloudProxyResponse,
     type SoundCloudTransport,
+    type SoundCloudWebLoginResult,
 } from './soundcloudEnv';
 import {
     curateSoundCloudSelectionSections,
@@ -56,6 +59,61 @@ const TRACK_HYDRATE_CONCURRENCY = 4;
 const MAX_MIXED_SELECTION_PAGES = 3;
 const MAX_SYSTEM_PLAYLIST_CACHE = 120;
 const MAX_PLAYLIST_CACHE = 64;
+
+const SENSITIVE_LOGIN_ERROR_PATTERN = /\b(oauth_token|access_token|refresh_token|set-cookie|authorization)\b|bearer\s+\S+|(?:^|[;\s])(?:cookie|identity|token)\s*=/i;
+
+const sanitizeWebLoginErrorMessage = (raw: string | null | undefined): string | undefined => {
+    if (typeof raw !== 'string') return undefined;
+    const collapsed = raw.replace(/\s+/g, ' ').trim();
+    if (!collapsed || SENSITIVE_LOGIN_ERROR_PATTERN.test(collapsed)) return undefined;
+    return collapsed.length > 200 ? `${collapsed.slice(0, 197)}...` : collapsed;
+};
+
+const mapSoundCloudWebLoginCase = (
+    result: SoundCloudWebLoginResult,
+    code: string | undefined,
+): FoliumSourceLoginCase => {
+    if (result.status === 'authenticated' && !result.hasCookie) {
+        return 'browser-unread';
+    }
+    if (!code) return 'unknown';
+    switch (code) {
+        case 'no_browser_available':
+            return 'no-browser';
+        case 'browser_not_opened':
+            return 'browser-not-opened';
+        case 'token_exchange_failed':
+        case 'network':
+        case 'network_error':
+        case 'timeout':
+        case 'unreachable':
+            return 'unreachable';
+        case 'not_configured':
+        case 'not_authorized':
+        case 'access_denied':
+            return 'not-authorized';
+        default:
+            return 'unknown';
+    }
+};
+
+const buildSoundCloudWebLoginFailure = (
+    result: SoundCloudWebLoginResult,
+): { message: string; failure: FoliumSourceLoginFailure } => {
+    const code = typeof result.errorCode === 'string' && result.errorCode.trim()
+        ? result.errorCode.trim()
+        : undefined;
+    const safeMessage = sanitizeWebLoginErrorMessage(result.errorMessage);
+    const failure: FoliumSourceLoginFailure = {
+        case: mapSoundCloudWebLoginCase(result, code),
+        ...(code ? { code } : {}),
+        ...(safeMessage ? { message: safeMessage } : {}),
+    };
+    return {
+        message: safeMessage ?? 'SoundCloud web login did not complete',
+        failure,
+    };
+};
 
 interface LoginSessionRecord {
     state: FoliumSourceLoginState;
@@ -1071,7 +1129,8 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 } else if (result.status === 'cancelled') {
                     loginSessions.set(key, { state: { state: 'expired', failure: { case: 'browser-closed-early' } } });
                 } else {
-                    loginSessions.set(key, { state: { state: 'error', message: 'SoundCloud web login did not complete' } });
+                    const { message, failure } = buildSoundCloudWebLoginFailure(result);
+                    loginSessions.set(key, { state: { state: 'error', message, failure } });
                 }
             },
 

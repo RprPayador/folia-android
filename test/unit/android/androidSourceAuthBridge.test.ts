@@ -640,4 +640,57 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         expect(cookieErrorEl?.className).toContain('android-warning-banner');
         expect(dialogRoot?.innerHTML ?? '').not.toMatch(/text-amber-(100|200|300|400)/);
     });
+
+    it('renders initialLoginError in the oauth error banner and clears it on retry or ANDROID_SOURCE_AUTH_REFRESHED_EVENT without duplicating alerts', async () => {
+        const onClose = vi.fn();
+        const onClearLoginError = vi.fn();
+        const onTriggerWebLogin = vi.fn().mockResolvedValueOnce({
+            sourceId: 'soundcloud',
+            status: 'failed' as const,
+            hasCookie: false,
+            updatedAt: null,
+            errorCode: 'token_exchange_failed',
+            url: null,
+        });
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: fakeAccount,
+                    isDaylight: false,
+                    onClose,
+                    onTriggerWebLogin,
+                    initialLoginError: i18n.t('android.cookieDialog.oauthTokenExchangeFailed', { provider: 'SoundCloud' }),
+                    onClearLoginError,
+                }),
+            );
+        });
+
+        const initialAlerts = document.body.querySelectorAll('[data-testid="android-dialog-oauth-error"]');
+        expect(initialAlerts).toHaveLength(1);
+        expect(initialAlerts[0]?.getAttribute('role')).toBe('alert');
+        expect(initialAlerts[0]?.textContent).toBe(
+            i18n.t('android.cookieDialog.oauthTokenExchangeFailed', { provider: 'SoundCloud' }),
+        );
+
+        // Retrying clears parent initialLoginError and keeps a single alert banner on repeat failure.
+        const primaryBtn = document.body.querySelector('[data-testid="android-dialog-weblogin-btn-soundcloud"]') as HTMLButtonElement | null;
+        await act(async () => {
+            primaryBtn?.click();
+            await Promise.resolve();
+        });
+        expect(onClearLoginError).toHaveBeenCalledTimes(1);
+        expect(document.body.querySelectorAll('[data-testid="android-dialog-oauth-error"]')).toHaveLength(1);
+
+        // Matching auth refresh event clears login error and closes the dialog.
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, {
+                detail: { sourceId: 'soundcloud', authenticated: true, seq: 105 },
+            }));
+        });
+        expect(onClearLoginError).toHaveBeenCalledTimes(2);
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
 });

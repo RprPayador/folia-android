@@ -35,6 +35,9 @@ export interface BandcampAuthStatus {
 
 export interface BandcampWebLoginResult extends BandcampAuthStatus {
     status: 'authenticated' | 'cancelled' | 'failed';
+    errorCode?: string | null;
+    errorMessage?: string | null;
+    url?: string | null;
 }
 
 export interface BandcampTransport {

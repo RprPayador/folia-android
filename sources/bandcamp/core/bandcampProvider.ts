@@ -3,13 +3,22 @@ import type {
     FoliumSourceDef,
     FoliumSourceExploreItem,
     FoliumSourceExploreSection,
+    FoliumSourceLoginCase,
+    FoliumSourceLoginFailure,
     FoliumSourceLoginState,
     FoliumSourcePage,
     FoliumSourceSong,
     FoliumSourceUser,
 } from '@folia/folium';
 import { bandcampCovers } from './bandcampCovers';
-import { bandcampEnv, bandcampError, bandcampTextKey, bandcampTranslate, type BandcampTransport } from './bandcampEnv';
+import {
+    bandcampEnv,
+    bandcampError,
+    bandcampTextKey,
+    bandcampTranslate,
+    type BandcampTransport,
+    type BandcampWebLoginResult,
+} from './bandcampEnv';
 import {
     formatBandcampPlainLyrics,
     isBandcampFastlyChallengeHtml,
@@ -42,6 +51,59 @@ const MAX_TRALBUM_CACHE = 64;
 const COLLECTION_CACHE_TTL_MS = 5 * 60 * 1000;
 const BANDCAMP_FAN_ITEMS_PAGE_SIZE = 100;
 const BANDCAMP_FAN_ITEMS_MAX_PAGES = 20;
+
+const SENSITIVE_LOGIN_ERROR_PATTERN = /\b(oauth_token|access_token|refresh_token|set-cookie|authorization)\b|bearer\s+\S+|(?:^|[;\s])(?:cookie|identity|token)\s*=/i;
+
+const sanitizeWebLoginErrorMessage = (raw: string | null | undefined): string | undefined => {
+    if (typeof raw !== 'string') return undefined;
+    const collapsed = raw.replace(/\s+/g, ' ').trim();
+    if (!collapsed || SENSITIVE_LOGIN_ERROR_PATTERN.test(collapsed)) return undefined;
+    return collapsed.length > 200 ? `${collapsed.slice(0, 197)}...` : collapsed;
+};
+
+const mapBandcampWebLoginCase = (
+    result: BandcampWebLoginResult,
+    code: string | undefined,
+): FoliumSourceLoginCase => {
+    if (result.status === 'authenticated' && !result.hasCookie) {
+        return 'browser-unread';
+    }
+    if (!code) return 'unknown';
+    switch (code) {
+        case 'no_browser_available':
+            return 'no-browser';
+        case 'browser_not_opened':
+            return 'browser-not-opened';
+        case 'network':
+        case 'network_error':
+        case 'timeout':
+        case 'unreachable':
+            return 'unreachable';
+        case 'not_authorized':
+        case 'access_denied':
+            return 'not-authorized';
+        default:
+            return 'unknown';
+    }
+};
+
+const buildBandcampWebLoginFailure = (
+    result: BandcampWebLoginResult,
+): { message: string; failure: FoliumSourceLoginFailure } => {
+    const code = typeof result.errorCode === 'string' && result.errorCode.trim()
+        ? result.errorCode.trim()
+        : undefined;
+    const safeMessage = sanitizeWebLoginErrorMessage(result.errorMessage);
+    const failure: FoliumSourceLoginFailure = {
+        case: mapBandcampWebLoginCase(result, code),
+        ...(code ? { code } : {}),
+        ...(safeMessage ? { message: safeMessage } : {}),
+    };
+    return {
+        message: safeMessage ?? 'Bandcamp web login did not complete',
+        failure,
+    };
+};
 
 interface LoginSessionRecord {
     state: FoliumSourceLoginState;
@@ -1181,7 +1243,8 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 } else if (result.status === 'cancelled') {
                     loginSessions.set(key, { state: { state: 'expired', failure: { case: 'browser-closed-early' } } });
                 } else {
-                    loginSessions.set(key, { state: { state: 'error', message: 'Bandcamp web login did not complete' } });
+                    const { message, failure } = buildBandcampWebLoginFailure(result);
+                    loginSessions.set(key, { state: { state: 'error', message, failure } });
                 }
             },
 

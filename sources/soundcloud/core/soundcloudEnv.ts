@@ -35,6 +35,9 @@ export interface SoundCloudAuthStatus {
 
 export interface SoundCloudWebLoginResult extends SoundCloudAuthStatus {
     status: 'authenticated' | 'cancelled' | 'failed';
+    errorCode?: string | null;
+    errorMessage?: string | null;
+    url?: string | null;
 }
 
 export interface SoundCloudTransport {
