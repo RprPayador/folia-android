@@ -74,7 +74,7 @@ const compactConnection = (entry) => ({
 
 // 列出每块网卡的名字与地址。Teredo、6to4、TUN 一类的代理网卡、有没有公网 IPv6，都是排查连接被重置时要先看的。
 const describeNetwork = (networkInterfaces) => {
-    let interfaces = {};
+    let interfaces;
     try {
         interfaces = networkInterfaces() || {};
     } catch (error) {

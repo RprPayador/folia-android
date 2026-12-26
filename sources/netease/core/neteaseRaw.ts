@@ -1,6 +1,6 @@
 import type { FoliumJsonValue as JsonValue, FoliumSourceRaw, FoliumSourceRawEndpoint } from '@folia/folium';
 import { isNeteaseError, neteaseEnv, neteaseError } from './neteaseEnv';
-import { httpErrorStatusOf, requestNeteaseRoute } from './netease';
+import { type NeteaseAnswer, httpErrorStatusOf, requestNeteaseRoute } from './netease';
 import { describeNeteaseFailure, neteaseAnswerError } from './neteaseFailure';
 
 // sources/netease/core/neteaseRaw.ts
@@ -163,7 +163,7 @@ const isPathValue = (value: JsonValue): boolean => (
 /* What is wrong with the values of `params` for `endpoint`, or null. Only the path parameters are looked at. */
 const checkParams = (endpoint: string, params: Record<string, JsonValue>): string | null => {
     const row = Object.hasOwn(NETEASE_RAW_ENDPOINTS, endpoint) ? NETEASE_RAW_ENDPOINTS[endpoint] : null;
-    const bad = row?.pathParams?.find((name) => params[name] !== undefined && params[name] !== null && !isPathValue(params[name]));
+    const bad = row?.pathParams?.find((name) => Object.hasOwn(params, name) && params[name] !== null && !isPathValue(params[name]));
     return bad === undefined ? null : `"${bad}" must be a non-negative integer (digits only)`;
 };
 
@@ -171,7 +171,7 @@ const checkParams = (endpoint: string, params: Record<string, JsonValue>): strin
 const RATE_LIMITED_CODE = 405;
 
 const request = async (endpoint: string, params: Record<string, JsonValue>, signal: AbortSignal): Promise<unknown> => {
-    let answer: any;
+    let answer: NeteaseAnswer;
     try {
         answer = await requestNeteaseRoute(neteaseRouteOf(endpoint), neteaseRawQuery(params), signal);
     } catch (error) {
@@ -181,7 +181,7 @@ const request = async (endpoint: string, params: Record<string, JsonValue>, sign
         const unconfigured = describeNeteaseFailure('collection', error)?.case === 'not-configured';
         throw neteaseError(unconfigured ? 'unsupported' : 'network', `NetEase raw request ${endpoint} failed`, error);
     }
-    const code = Number(answer?.code);
+    const code = Number(answer.code);
     if ([301, 401, 403].includes(code)) throw neteaseAnswerError(answer, endpoint);
     if (code === RATE_LIMITED_CODE || httpErrorStatusOf(answer) === 429) {
         throw neteaseEnv().error('unavailable', `NetEase refused ${endpoint}: too many requests`, { cause: { code }, httpStatus: 429 });

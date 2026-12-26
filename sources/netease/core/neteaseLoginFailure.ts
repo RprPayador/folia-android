@@ -1,5 +1,12 @@
 import type { FoliumSourceLoginFailure, FoliumSourceLoginStep } from '@folia/folium';
-import { NETEASE_API_OFFLINE, NeteaseLoginHttpError, isNeteaseApiUnavailable, isNeteaseNetworkFailure } from './netease';
+import {
+    NETEASE_API_OFFLINE,
+    NeteaseLoginHttpError,
+    asNeteaseRecord,
+    isNeteaseApiUnavailable,
+    isNeteaseNetworkFailure,
+    readNeteaseText,
+} from './netease';
 
 // sources/netease/core/neteaseLoginFailure.ts
 // 网易云登录失败时交给登录窗口的事实。网易云自己的错误是什么意思，只在这里说。
@@ -18,10 +25,12 @@ export const describeNeteaseLoginFailure = (_step: FoliumSourceLoginStep, error:
 };
 
 // checkQr 回了 800 到 803 之外的状态码：把网易云的码和原话交出去，有哪样交哪样。
-export const neteaseCheckFailure = (response: any): FoliumSourceLoginFailure => {
-    const message = response?.message || response?.msg;
+export const neteaseCheckFailure = (response: unknown): FoliumSourceLoginFailure => {
+    const raw = asNeteaseRecord(response);
+    const code = readNeteaseText(raw?.code);
+    const message = readNeteaseText(raw?.message) || readNeteaseText(raw?.msg);
     return {
-        ...(response?.code === undefined || response?.code === null ? {} : { code: String(response.code) }),
-        ...(message ? { message: String(message) } : {}),
+        ...(code ? { code } : {}),
+        ...(message ? { message } : {}),
     };
 };

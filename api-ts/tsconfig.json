@@ -6,7 +6,6 @@
     "moduleResolution": "Bundler",
     "types": ["node"],
     "skipLibCheck": true,
-    "noCheck": true,
     "rootDir": ".",
     "outDir": "../api"
   },

@@ -524,4 +524,57 @@ describe('NetEase explore page', () => {
         expect(api.getHomeBlocks).toHaveBeenCalledTimes(5);
         expect(further.nextCursor).toBeTruthy();
     });
+
+    it('tolerates malformed home blocks, non-array fields, and numeric string values without throwing', async () => {
+        api.getHomeBlocks.mockResolvedValue({
+            code: '200',
+            data: {
+                cursor: null,
+                hasMore: false,
+                blocks: [
+                    null,
+                    'not-a-block',
+                    { blockCode: LISTS, uiElement: null, creatives: 'not-an-array' },
+                    {
+                        blockCode: LISTS,
+                        uiElement: { subTitle: { title: '推荐歌单' } },
+                        creatives: [
+                            null,
+                            { resources: 'not-an-array' },
+                            {
+                                resources: [
+                                    null,
+                                    { resourceType: 'list', resourceId: 'bad-id', uiElement: null, resourceExtInfo: null },
+                                    {
+                                        uiElement: { mainTitle: { title: 'Valid List' }, image: image('valid-list') },
+                                        resourceType: 'list',
+                                        resourceId: '987654321',
+                                        resourceExtInfo: { playCount: '4200' },
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            },
+        });
+        api.getToplists.mockResolvedValue({ code: '200', list: 'not-an-array' });
+        const explore = newExplore();
+
+        const page = await explore.getFeed();
+        expect(idsOf(page.sections)).toEqual([`netease-block-${LISTS}`]);
+        expect(entryIds(page.sections[0].items)).toEqual([987654321]);
+    });
+
+    it('falls back gracefully when home payload data is null or non-object', async () => {
+        api.getHomeBlocks.mockResolvedValue({ code: 200, data: null });
+        api.getToplists.mockResolvedValue({ code: 200, list: [] });
+        api.getNewSongs.mockResolvedValue({ code: 200, data: 'invalid' });
+        api.getNewAlbums.mockResolvedValue({ code: 200, albums: null, total: '0' });
+        api.getHotPlaylists.mockResolvedValue({ code: 200, playlists: null, total: 0, more: false });
+        const explore = newExplore();
+
+        const page = await explore.getFeed();
+        expect(page.sections).toEqual([]);
+    });
 });

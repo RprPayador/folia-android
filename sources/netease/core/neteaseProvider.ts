@@ -13,8 +13,12 @@ import type {
 import { errorFields } from '@folia/folium-source-kit';
 import {
     NeteaseLoginHttpError,
+    asNeteaseRecord,
+    asNeteaseRecords,
     httpErrorStatusOf,
     neteaseApi,
+    readNeteaseNumber,
+    readNeteaseText,
     resolveNeteaseSongAvailability,
     type NeteaseAnswer,
     type NeteaseNoCopyrightRecommendation,
@@ -76,19 +80,22 @@ const toFiniteNumber = (value: unknown): number | undefined => {
 
 /** One group of the style recommendation's styles (`{ categoryId, categoryName, tagVOList }`); tags without an id are left out. */
 const normalizeDailyStyleGroup = (value: unknown): { id: string; name: string; tags: Array<{ id: string; name: string }> } => {
-    const raw = value as NeteaseAnswer | null | undefined;
+    const raw = asNeteaseRecord(value);
     return {
-        id: raw?.categoryId != null ? String(raw.categoryId) : '',
+        id: readNeteaseText(raw?.categoryId),
         name: typeof raw?.categoryName === 'string' ? raw.categoryName : '',
-        tags: (Array.isArray(raw?.tagVOList) ? raw.tagVOList : [])
-            .filter((tag: any) => tag?.tagId != null)
-            .map((tag: any) => ({ id: String(tag.tagId), name: typeof tag.tagName === 'string' ? tag.tagName : String(tag.tagId) })),
+        tags: asNeteaseRecords(raw?.tagVOList)
+            .filter((tag) => tag.tagId != null)
+            .map((tag) => {
+                const tagId = readNeteaseText(tag.tagId);
+                return { id: tagId, name: typeof tag.tagName === 'string' ? tag.tagName : tagId };
+            }),
     };
 };
 
 const optionalText = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
 /** A part of an answer as fields to read (none when it is no object). */
-const asAnswer = (value: unknown): NeteaseAnswer => (value && typeof value === 'object' ? value : {});
+const asAnswer = (value: unknown): NeteaseAnswer => asNeteaseRecord(value) ?? {};
 
 /** The dates of the daily recommendations' history, in `data.dates` or `dates`. */
 const datesIn = (response: unknown): unknown[] => {
@@ -98,13 +105,13 @@ const datesIn = (response: unknown): unknown[] => {
 };
 
 const normalizeUser = (value: unknown): FoliumSourceUser => {
-    const raw = value as NeteaseAnswer | null | undefined;
+    const raw = asNeteaseRecord(value);
     const vipType = toFiniteNumber(raw?.vipType);
     const avatarUrl = optionalText(raw?.avatarUrl);
     const backgroundUrl = optionalText(raw?.backgroundUrl);
     return {
-        id: String(raw?.userId ?? raw?.id ?? 0),
-        nickname: String(raw?.nickname || ''),
+        id: readNeteaseText(raw?.userId ?? raw?.id ?? 0) || '0',
+        nickname: readNeteaseText(raw?.nickname),
         ...(avatarUrl ? { avatarUrl } : {}),
         ...(backgroundUrl ? { backgroundUrl } : {}),
         ...(vipType === undefined ? {} : { vipType }),
@@ -118,14 +125,14 @@ const namedRef = (id: unknown, name: string): FoliumSourceNamedRef => {
 };
 
 const normalizeArtistSummary = (value: unknown): FoliumSourceNamedRef | null => {
-    const raw = value as NeteaseAnswer | null | undefined;
-    const name = String(raw?.name || '');
+    const raw = asNeteaseRecord(value);
+    const name = readNeteaseText(raw?.name);
     return name ? namedRef(raw?.id, name) : null;
 };
 
 const normalizeStringList = (value: unknown): string[] => (
     Array.isArray(value)
-        ? value.map(item => String(item || '')).filter(Boolean)
+        ? value.map(item => readNeteaseText(item)).filter(Boolean)
         : []
 );
 
@@ -137,14 +144,14 @@ const NETEASE_LIKED_PLAYLIST_SPECIAL_TYPE = 5;
  * 收藏的别人的「喜欢的音乐」也是 5，标成 isLiked 会让「从歌单移除」变成取消自己账号的喜欢，所以必须比对创建者。
  */
 const isOwnNeteaseLikedPlaylist = (value: unknown, userId: string): boolean => {
-    const raw = value as NeteaseAnswer | null | undefined;
-    if (Number(raw?.specialType) !== NETEASE_LIKED_PLAYLIST_SPECIAL_TYPE) return false;
-    const creatorId = raw?.creator?.userId ?? raw?.userId;
-    return creatorId !== undefined && creatorId !== null && String(creatorId) === userId;
+    const raw = asNeteaseRecord(value);
+    if (readNeteaseNumber(raw?.specialType) !== NETEASE_LIKED_PLAYLIST_SPECIAL_TYPE) return false;
+    const creatorId = asNeteaseRecord(raw?.creator)?.userId ?? raw?.userId;
+    return creatorId !== undefined && creatorId !== null && readNeteaseText(creatorId) === userId;
 };
 
 export const normalizeNeteaseCollection = (value: unknown, type = 'playlist'): FoliumSourceCollection => {
-    const raw = value as NeteaseAnswer | null | undefined;
+    const raw = asNeteaseRecord(value);
     const artists = (Array.isArray(raw?.artists)
         ? raw.artists
         : raw?.artist
@@ -168,8 +175,8 @@ export const normalizeNeteaseCollection = (value: unknown, type = 'playlist'): F
         : (typeof raw?.type === 'string' && raw.type) || (raw?.specialType === 'cloud' ? 'cloud' : type);
 
     return {
-        id: String(raw?.id ?? 0),
-        name: String(raw?.name || ''),
+        id: readNeteaseText(raw?.id ?? 0) || '0',
+        name: readNeteaseText(raw?.name),
         type: kind,
         ...(coverUrl ? { coverUrl } : {}),
         ...(description ? { description } : {}),
@@ -194,16 +201,16 @@ export const normalizeNeteaseCollection = (value: unknown, type = 'playlist'): F
 const NON_LATIN_LETTER = /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u;
 const LATIN_LETTER = /\p{Script=Latin}/u;
 const otherArtistNamesOf = (raw: unknown): string => {
-    const record = raw && typeof raw === 'object' ? raw as Record<string, any> : {};
-    const base = record.simpleSong && typeof record.simpleSong === 'object' ? record.simpleSong : record;
+    const record = asAnswer(raw);
+    const base = asNeteaseRecord(record.simpleSong) ?? record;
     const rawArtists = Array.isArray(base.ar) ? base.ar : (Array.isArray(base.artists) ? base.artists : []);
-    const names: Array<{ name: string; other?: string }> = (rawArtists as Array<NeteaseAnswer | null>).map((artist: NeteaseAnswer | null) => {
-        const name = String(artist?.name || '').trim();
+    const names: Array<{ name: string; other?: string }> = asNeteaseRecords(rawArtists).map((artist) => {
+        const name = readNeteaseText(artist.name).trim();
         if (!name) return { name };
         const wantsLatin = NON_LATIN_LETTER.test(name);
-        const other = [artist?.tns, artist?.alias]
-            .flatMap(list => Array.isArray(list) ? list : [])
-            .map(value => String(value ?? '').trim())
+        const other = [artist.tns, artist.alias]
+            .flatMap((list): unknown[] => (Array.isArray(list) ? list : []))
+            .map(value => readNeteaseText(value).trim())
             .find(value => value && value !== name && (wantsLatin
                 ? LATIN_LETTER.test(value) && !NON_LATIN_LETTER.test(value)
                 : NON_LATIN_LETTER.test(value)));
@@ -283,11 +290,11 @@ const readNeteaseListeningRank = async (userId: string, range: ListeningRankRang
     const { type, rows } = NETEASE_LISTENING_RANK[range];
     const response = await neteaseApi.getUserRecord(toNeteaseId(userId), type);
     if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the listening ranking');
-    const list = response?.[rows];
+    const list = asNeteaseRecord(response)?.[rows];
     if (!Array.isArray(list)) throw neteaseError('invalid-response', `NetEase returned no listening ranking (${rows})`);
-    return list
-        .filter((row: any) => row?.song && typeof row.song === 'object')
-        .map((row: any) => withListenCount(normalizeNeteaseSong(row.song), row.playCount));
+    return asNeteaseRecords(list)
+        .filter((row) => asNeteaseRecord(row.song) !== null)
+        .map((row) => withListenCount(normalizeNeteaseSong(row.song), row.playCount));
 };
 
 /**
@@ -319,9 +326,12 @@ const dropNeteaseSignIn = (): void => {
 let cookieAskedWith: string | null = null;
 
 // 扫码的请求没有得到预期的回答时，给日志和失败的那一行：返回码和后端的原话。
-const describeQrResponse = (response: any): string => (
-    `code ${response?.code ?? 'none'}: ${response?.message || response?.msg || 'no message'}`
-);
+const describeQrResponse = (response: unknown): string => {
+    const raw = asNeteaseRecord(response);
+    const code = readNeteaseText(raw?.code) || 'none';
+    const message = readNeteaseText(raw?.message) || readNeteaseText(raw?.msg) || 'no message';
+    return `code ${code}: ${message}`;
+};
 
 const yesNo = (value: boolean): string => (value ? 'yes' : 'no');
 
@@ -335,27 +345,33 @@ const noteLoginStatusCheck = (summary: string): void => {
 // 没问到谁登录着：本地后端连不上网易云时的 502、网易云的 5xx、风控的 -462，还有没有码的 HTTP 错误（比如远程 API 前面
 // 网关自己的回答）。这时抛 'unavailable' 的错（neteaseAnswerError）：宿主只把这次读记为失败，cookie 留着。
 // 当成没有人登录，会删掉一个还有效的登录。
-const throwIfLoginCheckRefused = (response: any, route: string): void => {
-    const code = Number(response?.code ?? response?.data?.code);
+const throwIfLoginCheckRefused = (response: unknown, route: string): void => {
+    const raw = asNeteaseRecord(response);
+    const code = Number(raw?.code ?? asNeteaseRecord(raw?.data)?.code);
     if ([301, 401, 403].includes(code) || (code === 200 && httpErrorStatusOf(response) === undefined)) return;
     noteLoginStatusCheck(`${route} code=${code} refused`);
     throw neteaseAnswerError(response, route);
 };
 
-const extractCloudLyricText = (response: any): string => (
-    response?.lrc || response?.data?.lrc || response?.lyric || response?.data?.lyric || ''
-);
+const extractCloudLyricText = (response: unknown): string => {
+    const raw = asNeteaseRecord(response);
+    const data = asNeteaseRecord(raw?.data);
+    return readNeteaseText(raw?.lrc || data?.lrc || raw?.lyric || data?.lyric);
+};
 
 type ChorusRange = { startTime: number; endTime: number };
 
 /** `/song/chorus`'s spans, in seconds; none for an answer that is no success. */
 export const parseNeteaseChorusRanges = (value: unknown): ChorusRange[] => {
-    const chorusRes = value as NeteaseAnswer | null | undefined;
-    if (!chorusRes || chorusRes.code !== 200) return [];
+    const chorusRes = asNeteaseRecord(value);
+    if (!chorusRes || readNeteaseNumber(chorusRes.code) !== 200) return [];
     const ranges: unknown = chorusRes.chorus || chorusRes.data || [];
     if (!Array.isArray(ranges) || ranges.length === 0) return [];
-    return ranges
-        .map((range: NeteaseAnswer) => ({ startTime: (range.startTime ?? 0) / 1000, endTime: (range.endTime ?? 0) / 1000 }))
+    return asNeteaseRecords(ranges)
+        .map((range) => ({
+            startTime: (readNeteaseNumber(range.startTime) ?? 0) / 1000,
+            endTime: (readNeteaseNumber(range.endTime) ?? 0) / 1000,
+        }))
         .filter(range => Number.isFinite(range.startTime) && Number.isFinite(range.endTime) && range.endTime > range.startTime);
 };
 
@@ -376,7 +392,7 @@ const getNeteaseChorusRanges = async (songId: string): Promise<ChorusRange[]> =>
             }
             return parseNeteaseChorusRanges(response);
         })
-        .catch((error) => {
+        .catch((error: unknown) => {
             // Do not poison the cache permanently on transient network/bridge errors.
             neteaseChorusRangesCache.delete(cacheKey);
             console.warn(`[NeteaseProvider] Failed to fetch chorus ranges for song ${songId}:`, errorFields(error));
@@ -408,7 +424,7 @@ const branchText = (branch: unknown): string => {
  * with its own `ytlrc` and `yromalrc` (without them it borrows the line-timed ones, as the host's reading did).
  */
 export const neteaseLyricsOf = (payload: unknown): FoliumSourceLyricsResult => {
-    const source = (payload ?? {}) as NeteaseAnswer;
+    const source = asAnswer(payload);
     const mainText = branchText(source.lrc);
     const lrc = asAnswer(source.lrc);
     const yrcText = branchText(source.yrc) || branchText(lrc.yrc);
@@ -495,18 +511,18 @@ const idOf = (value: string | { id: string }): string => (typeof value === 'obje
 /** The source (`netease`). */
 export const createNeteaseSource = (): FoliumSourceDef => {
     const getLikedSongIds = async (userId: string) => {
-        const response = await neteaseApi.getLikedSongs(toNeteaseId(userId));
+        const response = asNeteaseRecord(await neteaseApi.getLikedSongs(toNeteaseId(userId)));
         // The API layer hands error bodies back instead of throwing. Answering one with an empty
         // list would tell the caller the account likes nothing.
         const code = Number(response?.code);
         if ([301, 401, 403].includes(code)) {
             throw neteaseError('auth-required', 'NetEase rejected the liked-songs request: not signed in', { code });
         }
-        if (code !== 200 || !Array.isArray(response.ids)) {
-            throw neteaseError('unavailable', `NetEase returned no liked-songs list (code ${response.code})`, { code });
+        if (code !== 200 || !Array.isArray(response?.ids)) {
+            throw neteaseError('unavailable', `NetEase returned no liked-songs list (code ${readNeteaseText(response?.code) || 'undefined'})`, { code });
         }
         // One request brings the whole list.
-        return { ids: response.ids.map((id: unknown) => String(id)), whole: true };
+        return { ids: response.ids.map((id: unknown) => readNeteaseText(id)), whole: true };
     };
 
     return {
@@ -543,8 +559,8 @@ export const createNeteaseSource = (): FoliumSourceDef => {
             'songs@1': {
                 metadataMatch: true,
                 async getSong(id) {
-                    const response = await neteaseApi.getSongDetail(toNeteaseId(id));
-                    const raw = response?.songs?.[0];
+                    const response = asNeteaseRecord(await neteaseApi.getSongDetail(toNeteaseId(id)));
+                    const raw: unknown = Array.isArray(response?.songs) ? response.songs[0] : undefined;
                     return raw ? normalizeNeteaseSong(raw) : null;
                 },
                 // `/song/detail` takes many ids at once. Asked NETEASE_SONG_DETAIL_BATCH at a time, one
@@ -563,8 +579,8 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     for (let start = 0; start < asked.length; start += NETEASE_SONG_DETAIL_BATCH) {
                         const response = await neteaseApi.getSongDetail(asked.slice(start, start + NETEASE_SONG_DETAIL_BATCH));
                         if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the song details');
-                        for (const raw of response?.songs ?? []) {
-                            const songId = Number(raw?.id);
+                        for (const raw of asNeteaseRecords(asNeteaseRecord(response)?.songs)) {
+                            const songId = Number(raw.id);
                             if (Number.isFinite(songId)) found.set(songId, normalizeNeteaseSong(raw));
                         }
                     }
@@ -590,8 +606,9 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                 async getAudioSource(song, quality) {
                     const response = await neteaseApi.getSongUrl(toNeteaseId(song.id), mapQuality(quality));
                     if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the song URL');
-                    const raw = response?.data?.[0];
-                    const rawUrl = raw?.url;
+                    const dataList = asNeteaseRecord(response)?.data;
+                    const raw = Array.isArray(dataList) ? asNeteaseRecord(dataList[0]) : null;
+                    const rawUrl = readNeteaseText(raw?.url);
                     if (!rawUrl) throw neteaseNoUrlError(raw?.code, raw?.fee);
                     // 这个账号只能听一段试听（会员歌曲）：网易云给的是那一段的地址，freeTrialInfo 里是它在整首里的起止。
                     // 地址照给，标成试听：播放照放并提示，缓存不收它。
@@ -600,7 +617,7 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     const preview = typeof raw?.freeTrialInfo === 'object' && raw.freeTrialInfo !== null;
                     const trackGain = toFiniteNumber(raw?.gain);
                     return {
-                        url: String(rawUrl).replace(/^http:/, 'https:'),
+                        url: rawUrl.replace(/^http:/, 'https:'),
                         quality,
                         ...(preview ? { preview } : {}),
                         ...(trackGain === undefined ? {} : { replayGain: { trackGain } }),
@@ -630,7 +647,7 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     // `res.ok`, so a gateway error page or an API build without this route comes back as
                     // perfectly valid JSON with no `code` at all - and defaulting that to 200 would print
                     // "reported a play" for a play that no server ever accepted.
-                    const code = Number(response?.code);
+                    const code = Number(asNeteaseRecord(response)?.code);
                     if (!Number.isFinite(code)) {
                         throw neteaseError('unavailable', 'NetEase returned no status code for the listening report');
                     }
@@ -655,13 +672,7 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                 ...(isNeteaseDesktop() ? { localService: neteaseLocalService } : {}),
                 async getLoginStatus() {
                     cookieAskedWith = readNeteaseCookie() || null;
-                    const settleCall = <T>(call: () => Promise<T> | T): Promise<T> => {
-                        try {
-                            return Promise.resolve(call());
-                        } catch (error) {
-                            return Promise.reject(error);
-                        }
-                    };
+                    const settleCall = async <T>(call: () => Promise<T> | T): Promise<T> => call();
                     const [loginSettled, accountSettled] = await Promise.allSettled([
                         settleCall(() => neteaseApi.getLoginStatus()),
                         settleCall(() => neteaseApi.getUserAccount()),
@@ -669,10 +680,11 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     if (loginSettled.status === 'rejected') {
                         throw loginSettled.reason;
                     }
-                    const loginResponse = loginSettled.value;
-                    throwIfLoginCheckRefused(loginResponse, 'login/status');
-                    const loginProfile = loginResponse?.data?.profile;
-                    const loginCode = Number(loginResponse?.code ?? loginResponse?.data?.code);
+                    const loginResponse = asNeteaseRecord(loginSettled.value);
+                    throwIfLoginCheckRefused(loginSettled.value, 'login/status');
+                    const loginData = asNeteaseRecord(loginResponse?.data);
+                    const loginProfile = asNeteaseRecord(loginData?.profile);
+                    const loginCode = Number(loginResponse?.code ?? loginData?.code);
                     if (!loginProfile || [301, 401, 403].includes(loginCode)) {
                         noteLoginStatusCheck(`login/status code=${loginCode} profile=${yesNo(Boolean(loginProfile))}`);
                         return null;
@@ -681,13 +693,13 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     if (accountSettled.status === 'rejected') {
                         throw accountSettled.reason;
                     }
-                    const accountResponse = accountSettled.value;
-                    throwIfLoginCheckRefused(accountResponse, 'user/account');
-                    const accountCode = Number(accountResponse?.code ?? accountResponse?.data?.code);
-                    const accountProfile = accountResponse?.profile;
-                    const accountId = accountResponse?.account?.id ?? accountProfile?.userId;
-                    const loginId = loginProfile?.userId ?? loginProfile?.id;
-                    const sameUser = Boolean(accountId && loginId && String(accountId) === String(loginId));
+                    const accountResponse = asNeteaseRecord(accountSettled.value);
+                    throwIfLoginCheckRefused(accountSettled.value, 'user/account');
+                    const accountCode = Number(accountResponse?.code ?? asNeteaseRecord(accountResponse?.data)?.code);
+                    const accountProfile = asNeteaseRecord(accountResponse?.profile);
+                    const accountId = readNeteaseText(asNeteaseRecord(accountResponse?.account)?.id ?? accountProfile?.userId);
+                    const loginId = readNeteaseText(loginProfile.userId ?? loginProfile.id);
+                    const sameUser = Boolean(accountId && loginId && accountId === loginId);
                     if (!accountProfile || [301, 401, 403].includes(accountCode) || !sameUser) {
                         noteLoginStatusCheck(`user/account code=${accountCode} profile=${yesNo(Boolean(accountProfile))} same-user=${yesNo(sameUser)}`);
                         return null;
@@ -720,18 +732,18 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                 // 被拒绝，空图片会让登录窗口一直转圈。失败带着网易云的回答（cause），日志里看得到它回了什么。
                 async startLogin() {
                     const response = await neteaseApi.getQrKey();
-                    const key = response?.data?.unikey;
+                    const key = readNeteaseText(asNeteaseRecord(asNeteaseRecord(response)?.data)?.unikey);
                     if (!key) throw neteaseError('invalid-response', `NetEase gave no QR key: ${describeQrResponse(response)}`, response);
-                    return String(key);
+                    return key;
                 },
                 async createQr(key) {
                     const response = await neteaseApi.createQr(key);
-                    const image = String(response?.data?.qrimg || '');
+                    const image = readNeteaseText(asNeteaseRecord(asNeteaseRecord(response)?.data)?.qrimg);
                     if (image) return image;
                     throw neteaseError('invalid-response', `NetEase QR image request failed: ${describeQrResponse(response)}`, response);
                 },
                 async checkLogin(key) {
-                    let response: any;
+                    let response: NeteaseAnswer;
                     try {
                         response = await neteaseApi.checkQr(key);
                     } catch (error) {
@@ -747,13 +759,14 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                         }
                         throw error;
                     }
-                    switch (response?.code) {
+                    const record = asNeteaseRecord(response);
+                    switch (readNeteaseNumber(record?.code) ?? -1) {
                         case 800: return { state: 'expired' };
                         case 801: return { state: 'waiting' };
                         case 802: return { state: 'scanned' };
                         case 803:
-                            if (typeof response?.cookie === 'string' && response.cookie) {
-                                neteaseEnv().pageStore('netease').set('cookie', String(asAnswer(response).cookie));
+                            if (typeof record?.cookie === 'string' && record.cookie) {
+                                neteaseEnv().pageStore('netease').set('cookie', record.cookie);
                             }
                             return { state: 'confirmed' };
                         // 带上原始状态码：只剩 state 的话，日志里看不出网易云回的是哪一个码（风控的 8821 等）。
@@ -778,8 +791,8 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                                 const loginProfile = asAnswer(statusData.profile);
                                 const accountProfile = asAnswer(verified.account.profile);
                                 const accountMeta = asAnswer(verified.account.account);
-                                const loginId = String(loginProfile.userId ?? loginProfile.id ?? '');
-                                const accountId = String(accountMeta.id ?? accountProfile.userId ?? '');
+                                const loginId = readNeteaseText(loginProfile.userId ?? loginProfile.id);
+                                const accountId = readNeteaseText(accountMeta.id ?? accountProfile.userId);
                                 if (!loginId || !accountId || loginId !== accountId) {
                                     throw neteaseError('auth-required', 'NetEase rejected the provided cookie');
                                 }
@@ -799,9 +812,8 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     const response = await neteaseApi.getUserPlaylists(toNeteaseId(userId), limit, offset);
                     if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the user playlists');
                     // 只有用户歌单列表知道「这是谁的歌单」，「我喜欢的音乐」在这里标 isLiked；归一化结果带着它进缓存，回灌时照样保留。
-                    const items = collectionsIn(Array.isArray(response.playlist)
-                        ? response.playlist.map((item: NeteaseAnswer) => (isOwnNeteaseLikedPlaylist(item, userId) ? { ...item, isLiked: true } : item))
-                        : []);
+                    const items = collectionsIn(asNeteaseRecords(response.playlist)
+                        .map((item) => (isOwnNeteaseLikedPlaylist(item, userId) ? { ...item, isLiked: true } : item)));
                     // NetEase `/user/playlist` frequently returns `limit + 1` on offset 0 (prepending liked music)
                     // or fewer than `limit` when a private list is filtered out; honor `response.more` when present.
                     const hasMore = typeof response.more === 'boolean'
@@ -831,10 +843,11 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     return pageOf(items, offset, hasMore, total);
                 },
                 async getCloudCollection(user) {
-                    const response = await neteaseApi.getUserCloud(1, 0);
+                    const response = asNeteaseRecord(await neteaseApi.getUserCloud(1, 0));
                     const trackCount = Number(response?.count || 0);
                     if (trackCount <= 0) return null;
-                    const firstSong = response?.songs?.[0] ? normalizeNeteaseSong(response.songs[0]) : null;
+                    const songs = Array.isArray(response?.songs) ? response.songs : [];
+                    const firstSong = songs[0] ? normalizeNeteaseSong(songs[0]) : null;
                     // The entry is named in the app's language, as it is shown among the playlists.
                     return normalizeNeteaseCollection({
                         id: -100,
@@ -898,10 +911,11 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     // is there: it fails, rather than handing back the collection asked with, which an id alone
                     // makes nameless and a caller reads as no such album.
                     if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the album detail');
-                    const rawAlbum = response?.album;
+                    const rawAlbum = asNeteaseRecord(response)?.album;
                     if (!rawAlbum) return existingCollection || null;
 
-                    const normalized = normalizeNeteaseCollection({ ...asAnswer(rawAlbum), id: (asAnswer(rawAlbum).id as unknown) ?? id }, 'album');
+                    const albumFields = asAnswer(rawAlbum);
+                    const normalized = normalizeNeteaseCollection({ ...albumFields, id: albumFields.id ?? id }, 'album');
                     const keep = <K extends keyof FoliumSourceCollection>(key: K, value: FoliumSourceCollection[K] | undefined) => (
                         value === undefined || value === '' ? {} : { [key]: value }
                     );
@@ -927,7 +941,7 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     const response = await neteaseApi.getArtistSongs(toNeteaseId(id), limit, offset);
                     const items = songsIn(response.songs);
                     // /artist/songs answers the artist's whole song count: the "all songs" page syncs up to it.
-                    const total = Number(response?.total);
+                    const total = Number(asNeteaseRecord(response)?.total);
                     return pageOf(items, offset, Boolean(response.more), Number.isFinite(total) && total > 0 ? total : undefined);
                 },
                 async getArtistAlbums(id, limit, offset) {
@@ -939,11 +953,10 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     const response = await neteaseApi.getArtistDetail(toNeteaseId(id));
                     // As for the album: a refusal is a failure, not "no such artist".
                     if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the artist detail');
-                    const artist = response?.data?.artist;
+                    const artist = asNeteaseRecord(asNeteaseRecord(asNeteaseRecord(response)?.data)?.artist);
                     if (!artist) return null;
-                    const artistFields = asAnswer(artist);
-                    const coverUrl = optionalText(artistFields.cover || artistFields.picUrl);
-                    const transNames = normalizeStringList(artistFields.transNames);
+                    const coverUrl = optionalText(artist.cover || artist.picUrl);
+                    const transNames = normalizeStringList(artist.transNames);
                     const { aliases: _aliases, ...normalized } = normalizeNeteaseCollection(artist, 'artist');
                     return {
                         ...normalized,
@@ -959,9 +972,9 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     };
                 },
                 async getSubscriptionStatus(type, id) {
-                    const response = type === 'playlist'
+                    const response = asNeteaseRecord(type === 'playlist'
                         ? await neteaseApi.getPlaylistDetailDynamic(toNeteaseId(id))
-                        : await neteaseApi.getAlbumDetailDynamic(toNeteaseId(id));
+                        : await neteaseApi.getAlbumDetailDynamic(toNeteaseId(id)));
                     return type === 'playlist' ? Boolean(response?.subscribed) : Boolean(response?.isSub);
                 },
             },
@@ -1065,10 +1078,10 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     return songsIn(asAnswer(response.data).songs || response.songs);
                 },
                 async dislikeSong(id) {
-                    const response = await neteaseApi.dislikeDailyRecommendedSong(toNeteaseId(id));
+                    const response = asNeteaseRecord(await neteaseApi.dislikeDailyRecommendedSong(toNeteaseId(id)));
                     return {
-                        ...(response.song ? { replacement: normalizeNeteaseSong(response.song) } : {}),
-                        limitReached: Number(response?.code) === 432,
+                        ...(response?.song ? { replacement: normalizeNeteaseSong(response.song) } : {}),
+                        limitReached: readNeteaseNumber(response?.code) === 432,
                     };
                 },
                 async getDailyStyleGroups() {
@@ -1082,7 +1095,7 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                 async getDailyStyleSongs() {
                     const response = await neteaseApi.getDailyStyleSongs();
                     if (isRefusedNeteaseAnswer(response)) throw neteaseAnswerError(response, 'the daily style songs');
-                    const picked = normalizeDailyStyleGroup(response?.data?.tags);
+                    const picked = normalizeDailyStyleGroup(asNeteaseRecord(asNeteaseRecord(response)?.data)?.tags);
                     return {
                         songs: songsIn(response.songs),
                         selection: picked.id && picked.tags.length > 0
@@ -1092,7 +1105,7 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                 },
                 async setDailyStyle(selection) {
                     const response = await neteaseApi.setDailyStyle(Number(selection.groupId), selection.tagIds.map(Number));
-                    if (isRefusedNeteaseAnswer(response) || response?.data?.saveSuccess === false) {
+                    if (isRefusedNeteaseAnswer(response) || asNeteaseRecord(asNeteaseRecord(response)?.data)?.saveSuccess === false) {
                         throw neteaseAnswerError(response, 'the daily style');
                     }
                 },
@@ -1101,8 +1114,8 @@ export const createNeteaseSource = (): FoliumSourceDef => {
             'explore@1': createNeteaseExplore({ song: normalizeNeteaseSong, collection: normalizeNeteaseCollection }),
             'mutations@1': {
                 async likeSong(song, liked) {
-                    const response = await neteaseApi.likeSong(toNeteaseId(idOf(song)), liked);
-                    const code = Number(response?.body?.code ?? response?.code);
+                    const response = asNeteaseRecord(await neteaseApi.likeSong(toNeteaseId(idOf(song)), liked));
+                    const code = Number(asNeteaseRecord(response?.body)?.code ?? response?.code);
                     if ([301, 401, 403].includes(code)) {
                         throw neteaseError('auth-required', 'NetEase refused the like change: not signed in', { code });
                     }
@@ -1111,10 +1124,10 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     }
                 },
                 async updatePlaylistTracks(operation, playlist, tracks) {
-                    const response = await neteaseApi.updatePlaylistTracks(operation, toNeteaseId(idOf(playlist)), tracks.map(track => toNeteaseId(idOf(track))));
+                    const response = asNeteaseRecord(await neteaseApi.updatePlaylistTracks(operation, toNeteaseId(idOf(playlist)), tracks.map(track => toNeteaseId(idOf(track)))));
                     // The API answers a refusal (a song already in the playlist, not the owner's list, signed out) with
                     // HTTP 200 and NetEase's own body; a success comes wrapped as { status, body: { code } }.
-                    const code = Number(response?.body?.code ?? response?.code);
+                    const code = Number(asNeteaseRecord(response?.body)?.code ?? response?.code);
                     if ([301, 401, 403].includes(code)) {
                         throw neteaseError('auth-required', 'NetEase refused the playlist change: not signed in', { code });
                     }

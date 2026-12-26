@@ -1,7 +1,7 @@
 // @builtin-sources
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NeteaseLoginHttpError, neteaseApi } from '../../../sources/netease/core/netease';
-import { describeNeteaseFailure } from '../../../sources/netease/core/neteaseFailure';
+import { describeNeteaseFailure, isRefusedNeteaseAnswer, neteaseAnswerError } from '../../../sources/netease/core/neteaseFailure';
 import { NETEASE_SONG_DETAIL_BATCH } from '../../../sources/netease/core/neteaseProvider';
 import { lazyNetease } from '../helpers/neteaseSource';
 import type { UnifiedSong } from '@/types';
@@ -926,6 +926,64 @@ describe('neteaseProvider listening ranking', () => {
         expect(rest).toMatchObject({ hasMore: false, nextOffset: 3 });
 
         await expect(neteaseProvider.catalog!.getListeningRankTracks!('all', 2, 0, { ...entry, creator: undefined }))
+            .rejects.toMatchObject({ code: 'invalid-response' });
+    });
+});
+
+describe('neteaseProvider malformed upstream JSON handling', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('normalizes songs with numeric string ids/fees/durations and ignores non-object nested fields', () => {
+        const normalized = neteaseApi.normalizeSongResult({
+            id: '123456',
+            name: 'String Numeric Song',
+            fee: '8',
+            dt: '215000',
+            ar: [null, 999, { id: '77', name: 'Singer A' }],
+            al: { id: '88', name: 'Album A', picUrl: 'http://p3.music.126.net/cover.jpg' },
+            privilege: { st: '0', pl: '320000', fee: '8' },
+        });
+
+        expect(normalized.id).toBe(123456);
+        expect(normalized.fee).toBe(8);
+        expect(normalized.durationMs).toBe(215000);
+        expect(normalized.artists).toEqual([{ id: 77, name: 'Singer A' }]);
+        expect(normalized.album).toEqual({
+            id: 88,
+            name: 'Album A',
+            coverUrl: 'https://p3.music.126.net/cover.jpg',
+        });
+        expect(normalized.privilege).toMatchObject({ st: 0, pl: 320000, fee: 8 });
+    });
+
+    it('rejects with not-playable instead of TypeError when getSongUrl returns malformed payloads', async () => {
+        vi.mocked(neteaseApi.getSongUrl).mockResolvedValue({ code: '200', data: 'not-an-array' });
+        await expect(neteaseProvider.playback!.getAudioSource(song, 'high'))
+            .rejects.toMatchObject({ code: 'not-playable' });
+
+        vi.mocked(neteaseApi.getSongUrl).mockResolvedValue({ code: 200, data: [null, { url: 12345 }] });
+        await expect(neteaseProvider.playback!.getAudioSource(song, 'high'))
+            .rejects.toMatchObject({ code: 'not-playable' });
+    });
+
+    it('handles numeric string error codes and non-object responses in neteaseFailure helpers', () => {
+        expect(isRefusedNeteaseAnswer({ code: '301', msg: '需要登录' })).toBe(true);
+        expect(isRefusedNeteaseAnswer({ code: '200' })).toBe(false);
+        expect(isRefusedNeteaseAnswer(null)).toBe(false);
+        expect(isRefusedNeteaseAnswer('unexpected-string')).toBe(false);
+
+        const authErr = neteaseAnswerError({ code: '301', msg: '需要登录' }, 'test-op');
+        expect(authErr).toMatchObject({ code: 'auth-required', cause: { code: 301, message: '需要登录' } });
+        expect(describeNeteaseFailure('audio', authErr)).toMatchObject({ code: '301', message: '需要登录' });
+
+        const malformedErr = neteaseAnswerError(null, 'test-op');
+        expect(malformedErr).toMatchObject({ code: 'unavailable' });
+    });
+
+    it('rejects with invalid-response when getUserRecord returns non-array data despite numeric string code 200', async () => {
+        const listener = { id: 7, nickname: 'Listener', avatarUrl: 'https://img.test/avatar.jpg' };
+        vi.mocked(neteaseApi.getUserRecord).mockResolvedValue({ code: '200', weekData: 'bad', allData: null });
+        await expect(neteaseProvider.library!.getListeningRankCollections!(listener))
             .rejects.toMatchObject({ code: 'invalid-response' });
     });
 });

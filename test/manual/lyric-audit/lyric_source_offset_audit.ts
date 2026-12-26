@@ -712,15 +712,15 @@ export const runLyricSourceOffsetAudit = async (options: CliOptions): Promise<Ly
     ]);
 
     const detailResponse = await neteaseApi.getSongDetail(options.songId);
-    const song = detailResponse?.songs?.[0];
+    const song = detailResponse.songs[0];
     if (!song) {
         throw new Error(`Could not load song detail for ${options.songId}.`);
     }
 
     const title = song.name;
-    const artist = formatArtists(song.ar || song.artists);
-    const album = song.al?.name || song.album?.name || '';
-    const durationMs = song.dt || song.duration || 0;
+    const artist = formatArtists(song.artists);
+    const album = song.album.name || '';
+    const durationMs = song.durationMs || 0;
     const searchQuery = buildLyricSearchQuery(title, artist, album);
 
     const neteaseRaw = await neteaseApi.getLyric(options.songId);
@@ -740,7 +740,7 @@ export const runLyricSourceOffsetAudit = async (options: CliOptions): Promise<Ly
     const kugouResults = await searchKugouLyrics(searchQuery, 1, MAX_SEARCH_RESULTS);
 
     const targetSong = { title, artist, album, durationMs };
-    const decorateCandidate = (candidate: typeof song) => {
+    const decorateCandidate = (candidate: (typeof qqResults)[number]) => {
         const details = calculateMatchScoreDetails(targetSong, candidate);
         return {
             candidate,
@@ -807,9 +807,9 @@ export const runLyricSourceOffsetAudit = async (options: CliOptions): Promise<Ly
             candidate: {
                 id: qqPicked.candidate.id,
                 title: qqPicked.candidate.name,
-                artist: formatArtists(qqPicked.candidate.artists || qqPicked.candidate.ar),
-                album: qqPicked.candidate.album?.name || qqPicked.candidate.al?.name || '',
-                durationMs: qqPicked.candidate.duration || qqPicked.candidate.dt || 0,
+                artist: formatArtists(qqPicked.candidate.artists),
+                album: qqPicked.candidate.album?.name || '',
+                durationMs: qqPicked.candidate.durationMs || 0,
                 score: qqPicked.details.score,
                 titleMatched: qqPicked.details.titleMatched,
                 artistMatched: qqPicked.details.artistMatched,
@@ -832,9 +832,9 @@ export const runLyricSourceOffsetAudit = async (options: CliOptions): Promise<Ly
             candidate: {
                 id: kugouPicked.candidate.id,
                 title: kugouPicked.candidate.name,
-                artist: formatArtists(kugouPicked.candidate.artists || kugouPicked.candidate.ar),
-                album: kugouPicked.candidate.album?.name || kugouPicked.candidate.al?.name || '',
-                durationMs: kugouPicked.candidate.duration || kugouPicked.candidate.dt || 0,
+                artist: formatArtists(kugouPicked.candidate.artists),
+                album: kugouPicked.candidate.album?.name || '',
+                durationMs: kugouPicked.candidate.durationMs || 0,
                 score: kugouPicked.details.score,
                 titleMatched: kugouPicked.details.titleMatched,
                 artistMatched: kugouPicked.details.artistMatched,
