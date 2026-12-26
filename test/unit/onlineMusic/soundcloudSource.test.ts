@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FoliumSourceErrorCode } from '../../../src/mods/folium/sources/contract';
+import { describeAuthContract, expectFoliumSourceError } from './sourceContractHelpers';
 import {
     SOUNDCLOUD_LIKES_COLLECTION_ID,
     buildSoundCloudSystemPlaylistId,
@@ -1829,5 +1830,340 @@ describe('SoundCloud playlist caching, inflight coalescing, and parallel batch h
         const err = await auth?.getLoginStatus().catch((e: unknown) => e) as { code?: string };
         expect(err?.code).toBe('network');
         expect(clearAuth).not.toHaveBeenCalled();
+    });
+});
+
+describeAuthContract('SoundCloud', ({ verifyCookie = true, webLoginResult }) => {
+    resetSoundCloudClientIdCache();
+    const saveCookie = vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() }));
+    const clearAuth = vi.fn(async () => ({ hasCookie: false, updatedAt: null }));
+    const transport: SoundCloudTransport = {
+        request: vi.fn(async (input: SoundCloudProxyRequest): Promise<SoundCloudProxyResponse> => {
+            if (input.url === 'https://soundcloud.com/') {
+                return okText('<script src="https://a-v2.sndcdn.com/assets/auth-contract.js"></script>');
+            }
+            if (input.url.includes('a-v2.sndcdn.com/assets/auth-contract.js')) {
+                return okText('client_id:"AuthContractClientId1234567890ab"');
+            }
+            if (input.url.includes('/me')) {
+                return verifyCookie
+                    ? okJson({ id: 7001, username: 'Listener' })
+                    : { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
+            }
+            return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+        }),
+        getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+        saveCookie,
+        clearAuth,
+        openWebLogin: vi.fn(async () => webLoginResult ?? { status: 'cancelled' as const, hasCookie: false, updatedAt: null }),
+    };
+
+    const source = createSource(createMockEnv(transport));
+    const auth = source.capabilities['auth@1'];
+    if (!auth) {
+        throw new Error('SoundCloud source must expose auth@1 capability');
+    }
+
+    return {
+        auth,
+        saveCookie,
+        clearAuth,
+        cleanup: () => {
+            disposeSource();
+            resetSoundCloudClientIdCache();
+        },
+    };
+});
+
+describe('SoundCloud playback error grading, HLS fragment marker, and library/likes pagination boundaries', () => {
+    beforeEach(() => {
+        resetSoundCloudClientIdCache();
+    });
+
+    afterEach(() => {
+        disposeSource();
+        resetSoundCloudClientIdCache();
+    });
+
+    const createClientIdResponder = () => (input: SoundCloudProxyRequest): SoundCloudProxyResponse | null => {
+        if (input.url === 'https://soundcloud.com/') {
+            return okText('<script src="https://a-v2.sndcdn.com/assets/edge-test.js"></script>');
+        }
+        if (input.url.includes('a-v2.sndcdn.com/assets/edge-test.js')) {
+            return okText('client_id:"EdgeBoundaryClientId1234567890ab"');
+        }
+        return null;
+    };
+
+    it('throws region-restricted for BLOCK policy and not-playable for other policies when no candidate transcodings exist', async () => {
+        const respondClientId = createClientIdResponder();
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                const cidRes = respondClientId(input);
+                if (cidRes) return cidRes;
+                if (input.url.includes('/tracks/300001')) {
+                    return okJson(makeTrack({ id: 300001, policy: 'BLOCK', media: { transcodings: [] } }));
+                }
+                if (input.url.includes('/tracks/300002')) {
+                    return okJson(makeTrack({ id: 300002, policy: 'ALLOW', media: { transcodings: [] } }));
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const playback = source.capabilities['playback.audio@1'];
+        expect(playback).toBeDefined();
+        if (!playback) return;
+
+        await expectFoliumSourceError(
+            () => playback.getAudioSource({ id: 'sc:t:300001', title: 'Blocked Track', artists: [], data: { trackId: '300001' } }, 'standard'),
+            'region-restricted',
+        );
+        await expectFoliumSourceError(
+            () => playback.getAudioSource({ id: 'sc:t:300002', title: 'Empty Media Track', artists: [], data: { trackId: '300002' } }, 'standard'),
+            'not-playable',
+        );
+    });
+
+    it('grades transcoding resolution failures in priority order: auth-required > network > invalid-response', async () => {
+        const respondClientId = createClientIdResponder();
+        let mode: 'auth-over-network' | 'network-over-invalid' | 'invalid-only' = 'auth-over-network';
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                const cidRes = respondClientId(input);
+                if (cidRes) return cidRes;
+                if (input.url.includes('/tracks/300010')) {
+                    return okJson(makeTrack({ id: 300010 }));
+                }
+                if (input.url.includes('/prog/progressive')) {
+                    if (mode === 'auth-over-network') {
+                        return { ok: false, status: 403, statusText: 'Forbidden', bodyText: '' };
+                    }
+                    if (mode === 'network-over-invalid') {
+                        return { ok: false, status: 503, statusText: 'Service Unavailable', bodyText: '' };
+                    }
+                    return okJson({ url: '' });
+                }
+                if (input.url.includes('/hls-mp3/hls')) {
+                    if (mode === 'auth-over-network') {
+                        return { ok: false, status: 502, statusText: 'Bad Gateway', bodyText: '' };
+                    }
+                    return okJson({ no_url: true });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const playback = source.capabilities['playback.audio@1'];
+        expect(playback).toBeDefined();
+        if (!playback) return;
+
+        const song = { id: 'sc:t:300010', title: 'Priority Test', artists: [], data: { trackId: '300010' } };
+
+        mode = 'auth-over-network';
+        await expectFoliumSourceError(() => playback.getAudioSource(song, 'standard'), 'auth-required', 403);
+
+        mode = 'network-over-invalid';
+        await expectFoliumSourceError(() => playback.getAudioSource(song, 'standard'), 'network', 503);
+
+        mode = 'invalid-only';
+        await expectFoliumSourceError(() => playback.getAudioSource(song, 'standard'), 'invalid-response');
+    });
+
+    it('appends #folia_hls=1 to HLS playback URLs omitting .m3u8 and preserves existing .m3u8 URLs', async () => {
+        const respondClientId = createClientIdResponder();
+        let returnM3u8Suffix = false;
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                const cidRes = respondClientId(input);
+                if (cidRes) return cidRes;
+                if (input.url.includes('/tracks/300020')) {
+                    return okJson(makeTrack({
+                        id: 300020,
+                        media: {
+                            transcodings: [
+                                {
+                                    url: 'https://api-v2.soundcloud.com/media/soundcloud:tracks:300020/hls-only/hls',
+                                    format: { protocol: 'hls', mime_type: 'audio/mpeg' },
+                                    snipped: false,
+                                },
+                            ],
+                        },
+                    }));
+                }
+                if (input.url.includes('/hls-only/hls')) {
+                    return okJson({
+                        url: returnM3u8Suffix
+                            ? 'https://cf-hls-media.sndcdn.com/playlist/300020.m3u8?Policy=abc'
+                            : 'https://cf-hls-media.sndcdn.com/media/300020/stream?Policy=abc',
+                    });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const playback = source.capabilities['playback.audio@1'];
+        expect(playback).toBeDefined();
+        if (!playback) return;
+
+        const song = { id: 'sc:t:300020', title: 'HLS Marker Track', artists: [], data: { trackId: '300020' } };
+
+        returnM3u8Suffix = false;
+        const unmarked = await playback.getAudioSource(song, 'standard');
+        expect(unmarked?.url).toBe('https://cf-hls-media.sndcdn.com/media/300020/stream?Policy=abc#folia_hls=1');
+
+        returnM3u8Suffix = true;
+        const alreadyM3u8 = await playback.getAudioSource(song, 'standard');
+        expect(alreadyM3u8?.url).toBe('https://cf-hls-media.sndcdn.com/playlist/300020.m3u8?Policy=abc');
+    });
+
+    it('handles /me/library/all and track_likes 401/403 as auth-required and degrades non-auth failures to empty lists', async () => {
+        const respondClientId = createClientIdResponder();
+        let libraryStatus = 401;
+        let likesStatus = 403;
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                const cidRes = respondClientId(input);
+                if (cidRes) return cidRes;
+                if (input.url.includes('/me/library/all')) {
+                    return { ok: false, status: libraryStatus, statusText: 'Error', bodyText: '' };
+                }
+                if (input.url.includes('/users/7001/track_likes')) {
+                    return { ok: false, status: likesStatus, statusText: 'Error', bodyText: '' };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const library = source.capabilities['library@1'];
+        const catalog = source.capabilities['catalog@1'];
+        expect(library?.getUserAlbums).toBeDefined();
+        expect(catalog?.getPlaylistTracks).toBeDefined();
+        if (!library?.getUserAlbums || !catalog?.getPlaylistTracks) return;
+
+        // 401/403 throws auth-required
+        libraryStatus = 401;
+        await expectFoliumSourceError(() => library.getUserAlbums?.('7001', 20, 0) ?? Promise.resolve(), 'auth-required', 401);
+
+        likesStatus = 403;
+        await expectFoliumSourceError(
+            () => catalog.getPlaylistTracks?.(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0, {
+                id: SOUNDCLOUD_LIKES_COLLECTION_ID,
+                type: 'playlist',
+                name: 'Likes',
+                data: { collectionKind: 'likes', userId: '7001' },
+            }) ?? Promise.resolve(),
+            'auth-required',
+            403,
+        );
+
+        // Non-auth 500 degrades to empty lists
+        libraryStatus = 500;
+        const degradedAlbums = await library.getUserAlbums('7001', 20, 0);
+        expect(degradedAlbums.items).toEqual([]);
+
+        likesStatus = 500;
+        const degradedLikes = await catalog.getPlaylistTracks(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0, {
+            id: SOUNDCLOUD_LIKES_COLLECTION_ID,
+            type: 'playlist',
+            name: 'Likes',
+            data: { collectionKind: 'likes', userId: '7001' },
+        });
+        expect(degradedLikes.items).toEqual([]);
+        expect(degradedLikes.hasMore).toBe(false);
+    });
+
+    it('caps track_likes next_href pagination at 4 follow-up pages and clears nextHref while preserving loaded tracks on mid-pagination failure', async () => {
+        const respondClientId = createClientIdResponder();
+        let likesRequests = 0;
+        let failAtPage: number | null = null;
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                const cidRes = respondClientId(input);
+                if (cidRes) return cidRes;
+                if (input.url.includes('/users/7001/track_likes')) {
+                    likesRequests += 1;
+                    const pageNo = likesRequests;
+                    if (failAtPage !== null && pageNo === failAtPage) {
+                        return { ok: false, status: 500, statusText: 'Internal Server Error', bodyText: '' };
+                    }
+                    return okJson({
+                        collection: [
+                            { track: makeTrack({ id: 400000 + pageNo * 2 - 1, title: `Like P${pageNo}-A` }) },
+                            { track: makeTrack({ id: 400000 + pageNo * 2, title: `Like P${pageNo}-B` }) },
+                        ],
+                        next_href: `https://api-v2.soundcloud.com/users/7001/track_likes?offset=page-${pageNo + 1}&linked_partitioning=1`,
+                    });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => ({ hasCookie: false, updatedAt: null })),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const likesCollection = {
+            id: SOUNDCLOUD_LIKES_COLLECTION_ID,
+            type: 'playlist' as const,
+            name: 'Likes',
+            data: { collectionKind: 'likes', userId: '7001' },
+        };
+
+        // Case 1: initial page + at most 4 nextHref follow-up pages = 5 requests total (10 tracks) even when requesting 50.
+        const source1 = createSource(createMockEnv(transport));
+        const catalog1 = source1.capabilities['catalog@1'];
+        expect(catalog1?.getPlaylistTracks).toBeDefined();
+        if (!catalog1?.getPlaylistTracks) return;
+
+        const cappedPage = await catalog1.getPlaylistTracks(SOUNDCLOUD_LIKES_COLLECTION_ID, 50, 0, likesCollection);
+        expect(likesRequests).toBe(5);
+        expect(cappedPage.items).toHaveLength(10);
+        expect(cappedPage.hasMore).toBe(true);
+
+        // Case 2: mid-pagination failure on page 3 clears nextHref and keeps the 4 tracks from pages 1-2.
+        disposeSource();
+        resetSoundCloudClientIdCache();
+        likesRequests = 0;
+        failAtPage = 3;
+
+        const source2 = createSource(createMockEnv(transport));
+        const catalog2 = source2.capabilities['catalog@1'];
+        expect(catalog2?.getPlaylistTracks).toBeDefined();
+        if (!catalog2?.getPlaylistTracks) return;
+
+        const partialPage = await catalog2.getPlaylistTracks(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0, likesCollection);
+        expect(likesRequests).toBe(3);
+        expect(partialPage.items).toHaveLength(4);
+        expect(partialPage.hasMore).toBe(false);
+
+        // Because nextHref was cleared, a follow-up call hits cache with zero extra requests.
+        const cachedAfterPartial = await catalog2.getPlaylistTracks(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0, likesCollection);
+        expect(likesRequests).toBe(3);
+        expect(cachedAfterPartial.items).toHaveLength(4);
     });
 });
