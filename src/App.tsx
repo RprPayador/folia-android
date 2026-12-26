@@ -1417,6 +1417,7 @@ export default function App() {
         isNowPlayingStageActive,
         audioRef,
         audioContextRef,
+        shouldAutoPlayRef: shouldAutoPlay,
         stageLyricsClockRef,
         setupAudioAnalyzer,
         syncOutputGain,

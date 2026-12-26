@@ -11,6 +11,7 @@ import { buildCanonicalLocalSongIdIndex } from '../../../../services/foliaPlayli
 import { applyLocalLibraryEntityDisplay, buildLocalQueue, buildNavidromeQueue, buildUnifiedLocalSong, buildUnifiedNavidromeSong, resolveLocalSongMetadata } from '../../../../services/playbackAdapters';
 import { getPrefetchedData, prefetchNearbySongs } from '../../../../services/prefetchService';
 import { retireBlobUrl } from '../../../../services/playbackBlobUrls';
+import { captureTransportIntentMark, wasExplicitlyPausedSince } from '../../../../services/playbackFade';
 import type { ThemeCacheSongKey } from '../../../../services/themeCache';
 import { hasRenderableLyrics } from '../../../../utils/appPlaybackHelpers';
 import {
@@ -673,6 +674,7 @@ export function useLibraryPlaybackController({
 
     const onPlayLocalSong = useCallback(async (localSong: LocalSong, queue: LocalSong[] = [], options: PlaybackNavigationOptions = {}) => {
         const stillWanted = startPlay();
+        const transportIntentAtStart = captureTransportIntentMark();
         const providerDropsAtStart = providerDropsSoFar();
         const queueRewritten = queueRewrittenFor(options);
         const start = playStartOf(options);
@@ -721,7 +723,8 @@ export function useLibraryPlaybackController({
             retireBlobUrl(null);
         }
 
-        shouldAutoPlayRef.current = start.autoplay;
+        const shouldAutoPlay = start.autoplay && !wasExplicitlyPausedSince(transportIntentAtStart);
+        shouldAutoPlayRef.current = shouldAutoPlay;
         askForSong(initialMeta.unifiedSong);
         // A new song starts at its beginning: a time to resume at was left for another song. A play
         // asked to start further in leaves its own for the deck's loadedmetadata; mpv loads there itself.
@@ -773,7 +776,7 @@ export function useLibraryPlaybackController({
         if (options.shouldNavigateToPlayer ?? true) {
             navigateToPlaybackView();
         }
-        settlePlayerStateForStart(start.autoplay);
+        settlePlayerStateForStart(shouldAutoPlay);
         if (shouldReportShiftedLyricFile(preparedLocalSong, initialMeta.lyricsSource)) {
             setStatusMsg({
                 type: 'info',
@@ -867,6 +870,7 @@ export function useLibraryPlaybackController({
         options: PlaybackNavigationOptions = {},
     ) => {
         const stillWanted = startPlay();
+        const transportIntentAtStart = captureTransportIntentMark();
         const providerDropsAtStart = providerDropsSoFar();
         const queueRewritten = queueRewrittenFor(options);
         const start = playStartOf(options);
@@ -1058,7 +1062,8 @@ export function useLibraryPlaybackController({
             // The HiFi route looks for no copy the browser can play: mpv decodes every format itself.
             const recoveredRepresentation = onHifi ? null : audio.recoveredCopy(unifiedSong);
 
-            shouldAutoPlayRef.current = start.autoplay;
+            const shouldAutoPlay = start.autoplay && !wasExplicitlyPausedSince(transportIntentAtStart);
+            shouldAutoPlayRef.current = shouldAutoPlay;
             askForSong(unifiedSong);
             // A new song starts at its beginning: a time to resume at was left for another song. A play
             // asked to start further in leaves its own for the deck's loadedmetadata; mpv loads there itself.
@@ -1104,7 +1109,7 @@ export function useLibraryPlaybackController({
             if (shouldNavigateToPlayer) {
                 navigateToPlaybackView();
             }
-            settlePlayerStateForStart(start.autoplay);
+            settlePlayerStateForStart(shouldAutoPlay);
             if (!start.quiet) setStatusMsg({ type: 'success', text: t('status.navidromeSongLoaded')});
             void restoreCachedThemeForSong(unifiedSong).catch((error) => {
                 console.warn('Theme load error', error);
