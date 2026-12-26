@@ -28,6 +28,85 @@ import { readFumeAudioLevels, type FumeStageDriver, type FumeStageScene } from '
 /** A snapshot unused this long is released; it is cheap to draw again. */
 const SNAPSHOT_IDLE_MS = 15_000;
 
+export interface FumeSafeAreaFrame {
+    safeInsetLeft: number;
+    safeLeftPx: number;
+    safeClipWidth: number;
+    safeWidth: number;
+    articleCenterX: number;
+    edgeFadePx: number;
+}
+
+/** Computes the right safe-area clip bounds, article center X, and soft horizontal edge fade width. */
+export const resolveFumeSafeAreaFrame = (
+    viewport: { width: number; height: number },
+    rawSafeInsetLeft = 0,
+): FumeSafeAreaFrame => {
+    const safeInsetLeft = Number.isFinite(rawSafeInsetLeft) ? clamp(rawSafeInsetLeft, 0, 0.65) : 0;
+    const viewportWidth = Math.max(viewport.width, 0);
+    if (safeInsetLeft <= 0) {
+        return {
+            safeInsetLeft: 0,
+            safeLeftPx: 0,
+            safeClipWidth: viewportWidth,
+            safeWidth: viewportWidth,
+            articleCenterX: viewportWidth * 0.5,
+            edgeFadePx: 0,
+        };
+    }
+
+    const safeLeftPx = viewportWidth * safeInsetLeft;
+    const safeClipWidth = Math.max(0, viewportWidth - safeLeftPx);
+    const safeWidth = Math.max(320, safeClipWidth);
+    const articleCenterX = safeLeftPx + safeClipWidth * 0.5;
+    const edgeFadePx = safeClipWidth > 0 ? clamp(safeClipWidth * 0.075, 24, 64) : 0;
+
+    return {
+        safeInsetLeft,
+        safeLeftPx,
+        safeClipWidth,
+        safeWidth,
+        articleCenterX,
+        edgeFadePx,
+    };
+};
+
+/** Softly fades the left and right margins of the offscreen article layer inside the split-stage safe area. */
+export const applyFumeSafeAreaEdgeFade = (
+    articleContext: CanvasRenderingContext2D,
+    safeLeftPx: number,
+    safeClipWidth: number,
+    height: number,
+    edgeFadePx: number,
+    dpr: number,
+) => {
+    if (safeClipWidth <= 0 || height <= 0 || edgeFadePx <= 0) {
+        return;
+    }
+
+    const fadeRatio = clamp(edgeFadePx / Math.max(safeClipWidth, 1), 0, 0.45);
+    if (fadeRatio <= 0) {
+        return;
+    }
+
+    articleContext.save();
+    articleContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+    articleContext.globalCompositeOperation = 'destination-in';
+    const maskGradient = articleContext.createLinearGradient(
+        safeLeftPx,
+        0,
+        safeLeftPx + safeClipWidth,
+        0,
+    );
+    maskGradient.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    maskGradient.addColorStop(fadeRatio, 'rgba(0, 0, 0, 1)');
+    maskGradient.addColorStop(1 - fadeRatio, 'rgba(0, 0, 0, 1)');
+    maskGradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    articleContext.fillStyle = maskGradient;
+    articleContext.fillRect(safeLeftPx, 0, safeClipWidth, height);
+    articleContext.restore();
+};
+
 export const useFumeCanvasStage = (
     canvasRef: RefObject<HTMLCanvasElement | null>,
     scene: FumeStageScene,
@@ -37,11 +116,17 @@ export const useFumeCanvasStage = (
 ) => {
     const staticBlockSnapshotCacheRef = useRef<Map<string, { snapshot: StaticBlockSnapshot; lastUsed: number }>>(new Map());
     const liveRasterRef = useRef<FumeLiveRaster | null>(null);
+    const articleLayerCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const { article, theme } = scene;
 
     useEffect(() => () => {
         liveRasterRef.current?.clear();
         releaseSnapshots(staticBlockSnapshotCacheRef.current, Number.POSITIVE_INFINITY);
+        if (articleLayerCanvasRef.current) {
+            articleLayerCanvasRef.current.width = 0;
+            articleLayerCanvasRef.current.height = 0;
+            articleLayerCanvasRef.current = null;
+        }
     }, []);
 
     useEffect(() => {
@@ -73,7 +158,6 @@ export const useFumeCanvasStage = (
             cameraTrackingMode, glowIntensity, backgroundObjectOpacity, showPrintStamp, textHoldRatio, showText, staticMode,
             safeInsetLeft: rawSafeInsetLeft = 0,
         } = scene;
-        const safeInsetLeft = clamp(rawSafeInsetLeft, 0, 0.65);
         const { currentTime, cameraState } = driver;
         liveRasterRef.current ??= new FumeLiveRaster();
         const liveRaster = liveRasterRef.current;
@@ -124,16 +208,21 @@ export const useFumeCanvasStage = (
             const time = currentTime.get();
             const viewportCenterX = viewport.width * 0.5;
             const viewportCenterY = viewport.height * 0.5;
-            const safeLeftPx = viewport.width * safeInsetLeft;
-            const safeWidth = Math.max(320, viewport.width - safeLeftPx);
-            const articleCenterX = safeInsetLeft > 0 ? safeLeftPx + safeWidth * 0.5 : viewportCenterX;
+            const {
+                safeInsetLeft,
+                safeLeftPx,
+                safeClipWidth,
+                safeWidth,
+                articleCenterX,
+                edgeFadePx,
+            } = resolveFumeSafeAreaFrame(viewport, rawSafeInsetLeft);
             const articleViewport = safeInsetLeft > 0 ? { width: safeWidth, height: viewport.height } : viewport;
             const fumeBackgroundAudioLevels = readFumeAudioLevels(driver);
 
             if (!article) {
                 if (!staticMode) {
                     context.save();
-                    context.translate(viewportCenterX, viewportCenterY);
+                    context.translate(articleCenterX, viewportCenterY);
                     context.translate(-backgroundScene.width * 0.5, -backgroundScene.height * 0.5);
                     drawFumeBackground({
                         context,
@@ -186,7 +275,7 @@ export const useFumeCanvasStage = (
                 } = resolveFumeBackgroundView(backgroundScene, camera, viewport);
 
                 context.save();
-                context.translate(viewportCenterX, viewportCenterY);
+                context.translate(articleCenterX, viewportCenterY);
                 context.scale(backgroundScale, backgroundScale);
                 context.translate(-backgroundCameraX, -backgroundCameraY);
                 drawFumeBackground({
@@ -206,11 +295,6 @@ export const useFumeCanvasStage = (
                 });
                 context.restore();
             }
-
-            context.save();
-            context.translate(articleCenterX, viewportCenterY);
-            context.scale(screenScale, screenScale);
-            context.translate(-camera.x, -camera.y);
 
             const { activeGlowBoost, passedGlowBase } = resolveFumeGlowBases(theme.animationIntensity, glowIntensity);
             const liveParams: FumeLiveBlockParams = { time, theme, glowIntensity, activeGlowBoost, passedGlowBase, showPrintStamp };
@@ -237,7 +321,10 @@ export const useFumeCanvasStage = (
                 },
             };
 
-            if (showText) {
+            const drawArticleBlocks = (targetContext: CanvasRenderingContext2D) => {
+                if (!showText) {
+                    return;
+                }
                 for (const block of article.blocks) {
                     if (!isFumeBlockOnScreen(block, camera, articleViewport)) {
                         continue;
@@ -263,8 +350,8 @@ export const useFumeCanvasStage = (
 
                     if (layers) {
                         for (const { snapshot, alpha } of layers) {
-                            context.globalAlpha = alpha;
-                            context.drawImage(
+                            targetContext.globalAlpha = alpha;
+                            targetContext.drawImage(
                                 snapshot.canvas,
                                 block.x - snapshot.padding,
                                 block.y - snapshot.padding,
@@ -272,19 +359,71 @@ export const useFumeCanvasStage = (
                                 block.height + snapshot.padding * 2,
                             );
                         }
-                        context.globalAlpha = 1;
+                        targetContext.globalAlpha = 1;
                         continue;
                     }
 
                     if (!rasterLive) {
-                        drawFumeLiveBlock(context, block, timing, liveParams);
+                        drawFumeLiveBlock(targetContext, block, timing, liveParams);
                         continue;
                     }
                     const image = liveRaster.draw(block, timing, liveParams, liveFrame, now);
                     if (image) {
-                        context.drawImage(image.canvas, 0, 0, image.width, image.height, image.x, image.y, image.worldWidth, image.worldHeight);
+                        targetContext.drawImage(image.canvas, 0, 0, image.width, image.height, image.x, image.y, image.worldWidth, image.worldHeight);
                     }
                 }
+            };
+
+            context.save();
+            if (safeInsetLeft > 0) {
+                context.beginPath();
+                context.rect(safeLeftPx, 0, safeClipWidth, currentHeight);
+                context.clip();
+
+                let articleCanvas = articleLayerCanvasRef.current;
+                if (!articleCanvas) {
+                    articleCanvas = document.createElement('canvas');
+                    articleLayerCanvasRef.current = articleCanvas;
+                }
+                if (articleCanvas.width !== canvas.width || articleCanvas.height !== canvas.height) {
+                    articleCanvas.width = canvas.width;
+                    articleCanvas.height = canvas.height;
+                }
+                const articleContext = articleCanvas.getContext('2d');
+                if (articleContext && showText) {
+                    articleContext.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
+                    articleContext.clearRect(0, 0, currentWidth, currentHeight);
+                    articleContext.save();
+                    articleContext.translate(articleCenterX, viewportCenterY);
+                    articleContext.scale(screenScale, screenScale);
+                    articleContext.translate(-camera.x, -camera.y);
+                    drawArticleBlocks(articleContext);
+                    articleContext.restore();
+                    applyFumeSafeAreaEdgeFade(
+                        articleContext,
+                        safeLeftPx,
+                        safeClipWidth,
+                        currentHeight,
+                        edgeFadePx,
+                        currentDpr,
+                    );
+                    context.drawImage(articleCanvas, 0, 0, currentWidth, currentHeight);
+                } else {
+                    context.translate(articleCenterX, viewportCenterY);
+                    context.scale(screenScale, screenScale);
+                    context.translate(-camera.x, -camera.y);
+                    drawArticleBlocks(context);
+                }
+            } else {
+                if (articleLayerCanvasRef.current) {
+                    articleLayerCanvasRef.current.width = 0;
+                    articleLayerCanvasRef.current.height = 0;
+                    articleLayerCanvasRef.current = null;
+                }
+                context.translate(articleCenterX, viewportCenterY);
+                context.scale(screenScale, screenScale);
+                context.translate(-camera.x, -camera.y);
+                drawArticleBlocks(context);
             }
             context.restore();
             liveRaster.sweep(now);
