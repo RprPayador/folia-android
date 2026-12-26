@@ -163,7 +163,12 @@ export const createLyricWindow = (pixi: PixiModule, options: LyricWindowOptions)
     const { metas, lineOf } = lines;
     const geometry = createWindowGeometry({ options, lineCount, band, columnCap, maxWidthOf, nextAlpha, lineOf });
     const { lineTransform, glyphLocal, activeRange } = geometry;
-    const protection = createWindowProtection({ lines: options.lines, heroPx, lineOf });
+    const protection = createWindowProtection({
+        lines: options.lines,
+        heroPx,
+        lineOf,
+        aspect: options.width / Math.max(height, 1),
+    });
     const frameTransforms: LineTransform[] = new Array<LineTransform>(lineCount);
 
     /**

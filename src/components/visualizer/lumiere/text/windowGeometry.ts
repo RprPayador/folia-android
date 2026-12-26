@@ -127,11 +127,16 @@ export const createWindowGeometry = ({
             const room = sign < 0 ? centerY - currentHalf - gap - band.top : band.bottom - (centerY + currentHalf + gap);
             const flow = view.flow[baseOrient];
             const budget = baseOrient === 1 ? columnCap : maxWidthOf(kind);
-            /** 在缩放 s、折法 w 下这一行整块（含落点的倾斜）的高度（高度单位）。 */
+            /** 在缩放 s、折法 w 下这一行整块（含落点的倾斜）的宽高（高度单位）。 */
             const tilt = Math.abs(base.rotation) + 0.03;
-            const heightOf = (w: 0 | 1, s: number) => (
-                ((flow[w].inkHeight * Math.cos(tilt) + flow[w].inkWidth * Math.sin(tilt)) / height) * s * fitScale(flow[w].along, budget, s)
-            );
+            const boxOf = (targetFlow: readonly [LineVariant, LineVariant], targetBudget: number, targetTilt: number, w: 0 | 1, s: number) => {
+                const fittedScale = s * fitScale(targetFlow[w].along, targetBudget, s);
+                return {
+                    width: ((targetFlow[w].inkWidth * Math.cos(targetTilt) + targetFlow[w].inkHeight * Math.sin(targetTilt)) / height) * fittedScale,
+                    height: ((targetFlow[w].inkHeight * Math.cos(targetTilt) + targetFlow[w].inkWidth * Math.sin(targetTilt)) / height) * fittedScale,
+                };
+            };
+            const heightOf = (w: 0 | 1, s: number) => boxOf(flow, budget, tilt, w, s).height;
             let scale = base.scale;
             let w: 0 | 1 = settle(index, kind, baseOrient, scale).wrap ? 1 : 0;
             if (baseOrient === 1 && room > 0) {
@@ -140,11 +145,51 @@ export const createWindowGeometry = ({
                 if (tall > room) scale = Math.max(base.scale * 0.5, scale * (room / tall));
             }
             wrap = w;
-            const clearance = currentHalf + gap + heightOf(w, scale) / 2;
-            const dy = sign * Math.max(Math.abs(base.dy), clearance);
+            const box = boxOf(flow, budget, tilt, w, scale);
+            const clearance = currentHalf + gap + box.height / 2;
+            let dy = sign * Math.max(Math.abs(base.dy), clearance);
             // 竖着的邻行折成两列时更宽，沿原来的方向再推开多出来的那一半。
             const wider = baseOrient === 1 ? Math.max(0, acrossOf(index, kind, 1, scale) - fontH * scale) / 2 : 0;
-            slot = { ...base, scale, dy, dx: base.dx + Math.sign(base.dx) * wider };
+            const rawCenterX = region.cx + shift.x + base.dx + Math.sign(base.dx) * wider;
+            let centerX = clampInto(rawCenterX, box.width, band.left, band.right);
+            // ±2 邻行与同侧 ±1 邻行互斥净空：避免窄画幅下多条邻行落入重叠包围盒。
+            if (Math.abs(clamped) === 2) {
+                const nearIndex = current + sign;
+                if (nearIndex >= 0 && nearIndex < lineCount && nearIndex !== index) {
+                    const nearSlot = slotOf(nearIndex, current, kind);
+                    const nearOrient = nearSlot.orient >= 0.5 ? 1 : 0;
+                    const nearFlow = lineOf(nearIndex).flow[nearOrient];
+                    const nearBudget = nearOrient === 1 ? columnCap : maxWidthOf(kind);
+                    const nearWrap: 0 | 1 = nearSlot.wrap >= 0.5 ? 1 : 0;
+                    const nearBox = boxOf(nearFlow, nearBudget, Math.abs(nearSlot.rotation) + 0.03, nearWrap, nearSlot.scale);
+                    const nearCenterX = clampInto(region.cx + nearSlot.dx, nearBox.width, band.left, band.right);
+                    const nearCenterY = region.cy + nearSlot.dy;
+                    const neighborGap = fontH * CROSSED_CLEARANCE * 0.7;
+                    const minDistX = (box.width + nearBox.width) / 2 + neighborGap;
+                    const minDistY = (box.height + nearBox.height) / 2 + neighborGap;
+                    const myCenterY = centerY + dy;
+                    if (Math.abs(centerX - nearCenterX) < minDistX && Math.abs(myCenterY - nearCenterY) < minDistY) {
+                        const leftCandidate = nearCenterX - minDistX;
+                        const rightCandidate = nearCenterX + minDistX;
+                        const minX = band.left + box.width / 2;
+                        const maxX = band.right - box.width / 2;
+                        const canLeft = leftCandidate >= minX;
+                        const canRight = rightCandidate <= maxX;
+                        if (canLeft || canRight) {
+                            if (canLeft && canRight) {
+                                centerX = Math.abs(leftCandidate - centerX) <= Math.abs(rightCandidate - centerX) ? leftCandidate : rightCandidate;
+                            } else {
+                                centerX = canLeft ? leftCandidate : rightCandidate;
+                            }
+                        } else {
+                            const targetY = sign < 0 ? nearCenterY - minDistY : nearCenterY + minDistY;
+                            const pushedDy = targetY - centerY;
+                            dy = sign < 0 ? Math.min(dy, pushedDy) : Math.max(dy, pushedDy);
+                        }
+                    }
+                }
+            }
+            slot = { ...base, scale, dy, dx: centerX - region.cx - shift.x };
         } else {
             const orient = kind === 'vertical' ? 1 : 0;
             slot = fixedSlot(kind === 'crossed' ? 'horizontal' : kind, clamped, region, fontH, nextAlpha, (offset, scale) => (
@@ -256,14 +301,16 @@ export const createWindowGeometry = ({
         const fitted = scale * lerp(fitH, fitV, o);
         // 错落只作用在固定槽位的邻行上（横排时横向、竖排时纵向），当前行居中。
         const jitter = jitterOn * view.jitter * region.w * clamp01((1 - scale) / 0.5);
-        // 固定槽位里每一行沿自己的方向不出画框（横排左右、竖排上下）：邻行排在垂直于行的方向上，挪了也压不到
-        // 当前行。纵横交错的邻行是自由落点，沿行挪可能挪进当前行里，保持原样（和错落一样只作用在固定槽位上）。
-        // 漂移不算在里面，照常漂。
+        // 固定槽位里每一行沿自己的方向不出画框（横排左右、竖排上下）；纵横交错的邻行已在上下与当前行错开，
+        // 水平方向同样钳进画框，防止窄画幅下宽文本向左右边缘溢出。漂移不算在里面，照常漂。
         const baseX = region.cx + dx + jitter * (1 - orient);
         const baseY = region.cy + dy + jitter * 0.5 * orient;
-        const alongH = (lerp(hSingle.inkWidth, hWrapped.inkWidth, w) / height) * fitted;
+        const inkW = (lerp(lerp(hSingle.inkWidth, hWrapped.inkWidth, w), lerp(vSingle.inkWidth, vWrapped.inkWidth, w), o) / height) * fitted;
+        const inkH = (lerp(lerp(hSingle.inkHeight, hWrapped.inkHeight, w), lerp(vSingle.inkHeight, vWrapped.inkHeight, w), o) / height) * fitted;
+        const extentX = inkW * Math.abs(Math.cos(rotation)) + inkH * Math.abs(Math.sin(rotation));
         const alongV = (lerp(vSingle.inkHeight, vWrapped.inkHeight, w) / height) * fitted;
-        const x = baseX + (clampInto(baseX, alongH, band.left, band.right) - baseX) * (1 - o) * jitterOn;
+        const clampXWeight = lerp(1, 1 - o, jitterOn);
+        const x = baseX + (clampInto(baseX, extentX, band.left, band.right) - baseX) * clampXWeight;
         const y = baseY + (clampInto(baseY, alongV, band.top, band.bottom) - baseY) * o * jitterOn;
         // 永不停止的漂移：以这一行开始唱的时刻为零点匀速漂（唱的时候正好在槽位上），再叠一点绕行、摆动与呼吸。
         // 让开当前行（lineClearance）：邻行朝当前行的那一份翻成背离；当前行不越漂越远，绕一个小圆，速度不变。

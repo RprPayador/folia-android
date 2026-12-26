@@ -44,10 +44,19 @@ export const heldDrift = (vx: number, vy: number, age: number, axis: 0 | 1) => {
     return axis === 0 ? along * ux - turn * uy : along * uy + turn * ux;
 };
 
-/** 保护框里非当前行的字最暗压到原来的多少。 */
+/** 保护框里非当前行的字最暗压到原来的多少（宽屏默认值）。 */
 export const PROTECT_FLOOR = 0.4;
+/** 窄画幅（如平板分屏 58% 安全区）下保护框里非当前行的残留亮度下限。 */
+export const NARROW_PROTECT_FLOOR = 0.18;
+/** 飞行交接期保留的最低保护强度（不再因 flying = 1 而完全撤除压暗）。 */
+export const FLIGHT_PROTECT_MIN = 0.45;
+/** 窄画幅下飞行交接期保留的最低保护强度。 */
+export const NARROW_FLIGHT_PROTECT_MIN = 0.65;
 /** 保护框外扩的渐变边宽（以当前行的字号为单位）。 */
 export const PROTECT_MARGIN = 0.5;
+/** 宽屏与窄画幅保护参数插值的宽高比边界。 */
+const NARROW_ASPECT = 1.0;
+const WIDE_ASPECT = 1.35;
 
 /** 一个当前行的保护框（逻辑像素）：中心、转角、半宽半高（墨迹框，已缩放）、渐变边宽、交接权重、属于哪一行。 */
 export interface ProtectBox {
@@ -88,5 +97,17 @@ export const protectionAt = (boxes: readonly ProtectBox[], count: number, line: 
     return Math.min(1, protect);
 };
 
+/** 按宽高比平滑解析保护框残留亮度下限：宽屏保持 PROTECT_FLOOR，窄画幅收紧至 NARROW_PROTECT_FLOOR。 */
+export const resolveProtectFloor = (aspect: number) => {
+    const k = smooth((aspect - NARROW_ASPECT) / (WIDE_ASPECT - NARROW_ASPECT));
+    return NARROW_PROTECT_FLOOR + (PROTECT_FLOOR - NARROW_PROTECT_FLOOR) * k;
+};
+
+/** 按宽高比平滑解析飞行交接期保留的最低保护强度：窄画幅更高，避免多行穿插时高亮叠压。 */
+export const resolveFlightProtectMin = (aspect: number) => {
+    const k = smooth((aspect - NARROW_ASPECT) / (WIDE_ASPECT - NARROW_ASPECT));
+    return NARROW_FLIGHT_PROTECT_MIN + (FLIGHT_PROTECT_MIN - NARROW_FLIGHT_PROTECT_MIN) * k;
+};
+
 /** 被保护程度 → 透明度倍率。 */
-export const protectedAlpha = (protect: number) => 1 - (1 - PROTECT_FLOOR) * protect;
+export const protectedAlpha = (protect: number, floor = PROTECT_FLOOR) => 1 - (1 - floor) * protect;
