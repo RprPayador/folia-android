@@ -296,8 +296,13 @@ async function getImportDirectoryHandle(expectedRootName?: string): Promise<File
     const availability = getLocalLibraryAvailability();
     if (!availability.supported) throw new Error(`Local library unavailable: ${availability.reason}`);
 
-    // @ts-ignore - showDirectoryPicker is not in all TypeScript definitions
-    return await window.showDirectoryPicker();
+    const picker = (window as Window & {
+        showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle>;
+    }).showDirectoryPicker;
+    if (typeof picker !== 'function') {
+        throw new Error('Local library unavailable: showDirectoryPicker is not supported');
+    }
+    return await picker.call(window);
 }
 
 async function findImportedRootForHandle(dirHandle: FileSystemDirectoryHandle): Promise<string | null> {
@@ -582,8 +587,10 @@ async function buildSnapshotTree(
     const childEntries: Array<FileSystemHandle> = [];
 
     try {
-        // @ts-ignore
-        for await (const entry of handle.values()) {
+        const iterableHandle = handle as FileSystemDirectoryHandle & {
+            values(): AsyncIterableIterator<FileSystemHandle>;
+        };
+        for await (const entry of iterableHandle.values()) {
             childEntries.push(entry);
         }
     } catch (error) {

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { UnifiedSong, ReplayGainMode } from '../../types';
+import { SongResult, UnifiedSong, ReplayGainMode } from '../../types';
 import { FileAudio, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getLyricProviderLabel } from '../../utils/lyrics/lyricSourceLabels';
@@ -16,7 +16,7 @@ import { EmptyState } from './shell/EmptyState';
 // what it shows for it.
 
 interface LocalTabProps {
-    currentSong: UnifiedSong;
+    currentSong: SongResult & Partial<Pick<UnifiedSong, 'isLocal' | 'localRef'>>;
     onMatchOnline: () => void;
     onUpdateLocalLyrics: (content: string, isTranslation: boolean, fileName?: string) => void;
     onChangeLyricsSource: (source: 'local' | 'embedded' | 'online') => void;

@@ -471,9 +471,8 @@ const UnifiedPanel: React.FC<UnifiedPanelProps> = ({
                     }}
                 />
             )}
-            {currentTab === 'local' && isLocal && (
+            {currentTab === 'local' && isLocal && currentSong && (
                 <LocalTab
-                    // @ts-ignore
                     currentSong={currentSong}
                     onMatchOnline={onMatchOnline}
                     onUpdateLocalLyrics={onUpdateLocalLyrics}

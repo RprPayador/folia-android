@@ -301,8 +301,12 @@ internal class RangeAwareProxyInputStream(
         } finally {
             try {
                 resource?.close()
-            } catch (_: Exception) {
+            } catch (err: Exception) {
                 // Best-effort OkHttp response close.
+                Log.w(
+                    "FoliaSourceHttpProxy",
+                    "[RangeAwareProxyInputStream] Failed to close upstream response (${err.javaClass.simpleName})",
+                )
             }
         }
     }
@@ -379,8 +383,12 @@ internal class BoundedProxyInputStream(
         } finally {
             try {
                 resource?.close()
-            } catch (_: Exception) {
+            } catch (err: Exception) {
                 // Best-effort OkHttp response close.
+                Log.w(
+                    "FoliaSourceHttpProxy",
+                    "[BoundedProxyInputStream] Failed to close upstream response (${err.javaClass.simpleName})",
+                )
             } finally {
                 onClose?.invoke()
             }
@@ -738,7 +746,9 @@ class AndroidSourceHttpProxy(
             val resolved = if (authCookieResolver != null) {
                 try {
                     authCookieResolver.invoke(policy.sourceId, null)
-                } catch (_: Exception) {
+                } catch (err: Exception) {
+                    val safeMsg = redactSecrets(err.message ?: err.javaClass.simpleName, savedCookie, policy.requiredCookieName)
+                    Log.w(TAG, "[execute] Proactive authCookieResolver failed source=${policy.sourceId}: $safeMsg")
                     null
                 }
             } else {
@@ -750,8 +760,10 @@ class AndroidSourceHttpProxy(
                 if (oauthTokenRefresher != null) {
                     try {
                         oauthTokenRefresher.invoke(policy.sourceId, null)
-                    } catch (_: Exception) {
+                    } catch (err: Exception) {
                         // Best-effort proactive refresh before issuing the request.
+                        val safeMsg = redactSecrets(err.message ?: err.javaClass.simpleName, savedCookie, policy.requiredCookieName)
+                        Log.w(TAG, "[execute] Proactive oauthTokenRefresher failed source=${policy.sourceId}: $safeMsg")
                     }
                 }
                 savedCookie = secretStore.readCookie(policy.sourceId)
@@ -844,7 +856,9 @@ class AndroidSourceHttpProxy(
                         val resolved = if (authCookieResolver != null) {
                             try {
                                 authCookieResolver.invoke(policy.sourceId, failedToken)
-                            } catch (_: Exception) {
+                            } catch (err: Exception) {
+                                val safeMsg = redactSecrets(err.message ?: err.javaClass.simpleName, savedCookie, policy.requiredCookieName)
+                                Log.w(TAG, "[execute] 401 authCookieResolver refresh failed source=${policy.sourceId}: $safeMsg")
                                 null
                             }
                         } else {
@@ -859,7 +873,9 @@ class AndroidSourceHttpProxy(
                         } else if (oauthTokenRefresher != null) {
                             val refreshed = try {
                                 oauthTokenRefresher.invoke(policy.sourceId, failedToken)
-                            } catch (_: Exception) {
+                            } catch (err: Exception) {
+                                val safeMsg = redactSecrets(err.message ?: err.javaClass.simpleName, savedCookie, policy.requiredCookieName)
+                                Log.w(TAG, "[execute] 401 oauthTokenRefresher refresh failed source=${policy.sourceId}: $safeMsg")
                                 false
                             }
                             if (refreshed) {
@@ -876,7 +892,8 @@ class AndroidSourceHttpProxy(
                             if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
                                 val resolved = try {
                                     uri.resolve(location)
-                                } catch (_: Exception) {
+                                } catch (err: Exception) {
+                                    Log.w(TAG, "[execute] Failed to resolve redirect Location source=${policy.sourceId} (${err.javaClass.simpleName})")
                                     null
                                 }
                                 if (resolved == null || resolved.scheme?.lowercase() != "https" || !policy.isHostAllowed(resolved.host ?: "")) {
@@ -1038,7 +1055,8 @@ class AndroidSourceHttpProxy(
                     if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
                         val resolved = try {
                             currentUri.resolve(location)
-                        } catch (_: Exception) {
+                        } catch (err: Exception) {
+                            Log.w(TAG, "[openCoverMedia] Failed to resolve redirect Location host=${currentUri.host} (${err.javaClass.simpleName})")
                             null
                         }
                         val allowed = resolved != null && if (artworkOnly) {
@@ -1110,8 +1128,9 @@ class AndroidSourceHttpProxy(
         } catch (err: Exception) {
             try {
                 activeResponse?.close()
-            } catch (_: Exception) {
+            } catch (closeErr: Exception) {
                 // Best-effort cleanup on unexpected proxy exception.
+                Log.w(TAG, "[openCoverMedia] Failed to close active response during cleanup (${closeErr.javaClass.simpleName})")
             }
             Log.w(TAG, "[openCoverMedia] Proxy exception host=${currentUri.host}: ${err.javaClass.simpleName}")
             SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
@@ -1188,7 +1207,8 @@ class AndroidSourceHttpProxy(
                     if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
                         val resolved = try {
                             currentUri.resolve(location)
-                        } catch (_: Exception) {
+                        } catch (err: Exception) {
+                            Log.w(TAG, "[openStreamMedia] Failed to resolve redirect Location host=${currentUri.host} (${err.javaClass.simpleName})")
                             null
                         }
                         if (resolved == null || !registry.isMediaUrlAllowed(resolved.toString())) {
@@ -1335,7 +1355,8 @@ class AndroidSourceHttpProxy(
                         if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
                             val resolved = try {
                                 currentUri.resolve(location)
-                            } catch (_: Exception) {
+                            } catch (err: Exception) {
+                                Log.w(TAG, "[fetchBinaryResource] Failed to resolve redirect Location host=${currentUri.host} (${err.javaClass.simpleName})")
                                 null
                             }
                             val allowed = resolved != null && if (artworkOnly) registry.isNeteaseArtwork(resolved)

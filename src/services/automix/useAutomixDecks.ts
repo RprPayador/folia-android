@@ -125,6 +125,26 @@ export interface DeckSrcInput {
  * deck has to keep rendering what it was warmed with. Returning nothing there would blank the src of the
  * deck that is about to play.
  */
+export const resumeStalledDeck = (
+    element: Pick<HTMLAudioElement, 'play' | 'currentTime' | 'readyState' | 'ended'>,
+    deck: AutomixDeckId,
+): Promise<void> => {
+    // currentTime tells the two failures apart, and they have different causes: zero
+    // means nothing ever pressed play on this deck, non-zero means it DID play and
+    // something paused it again. Without it this line just says "it was silent".
+    console.log(
+        '[Automix] the deck holding the next track was never started, starting it',
+        { deck, at: element.currentTime, readyState: element.readyState, ended: element.ended },
+    );
+    return Promise.resolve(element.play()).catch((error: unknown) => {
+        console.warn(
+            '[Automix] stall check failed to start deck',
+            { deck, at: element.currentTime, readyState: element.readyState, ended: element.ended },
+            error,
+        );
+    });
+};
+
 export const resolveDeckSrc = ({
     deck, activeDeck, audioSrc, tailSrc, warmSrc,
 }: DeckSrcInput): string | undefined => {
@@ -353,14 +373,7 @@ export function useAutomixDecks({
             const element = elementsRef.current[deck];
             if (element?.src) {
                 if (!element.paused) return;
-                // currentTime tells the two failures apart, and they have different causes: zero
-                // means nothing ever pressed play on this deck, non-zero means it DID play and
-                // something paused it again. Without it this line just says "it was silent".
-                console.log(
-                    '[Automix] the deck holding the next track was never started, starting it',
-                    { deck, at: element.currentTime, readyState: element.readyState, ended: element.ended },
-                );
-                void element.play().catch(() => { });
+                void resumeStalledDeck(element, deck);
                 return;
             }
             // No source yet: the next track is still resolving. Keep looking rather than

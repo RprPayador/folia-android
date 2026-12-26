@@ -1984,4 +1984,41 @@ class MediaPlaybackServicePolicyTest {
         assertFalse(controller.isRenewalScheduled)
         assertTrue(scheduler.scheduled.isEmpty())
     }
+
+    @Test
+    fun wakeLockController_survivesAcquireAndReleaseExceptions() {
+        val throwingHandle = object : WakeLockHandle {
+            override var isHeld: Boolean = true
+            override fun acquire(timeoutMs: Long) {
+                throw SecurityException("Simulated OEM wake lock acquire denial")
+            }
+
+            override fun release() {
+                throw RuntimeException("Simulated OEM wake lock release failure")
+            }
+        }
+        val scheduledTasks = mutableListOf<Runnable>()
+        val scheduler = object : WakeLockScheduler {
+            override fun schedule(delayMs: Long, task: Runnable) {
+                scheduledTasks.add(task)
+            }
+
+            override fun cancel(task: Runnable) {
+                scheduledTasks.remove(task)
+            }
+        }
+        val controller = PlaybackWakeLockController(
+            handle = throwingHandle,
+            scheduler = scheduler,
+            nowElapsedMs = { 10_000L },
+            shouldKeepRenewing = { true },
+        )
+
+        controller.acquireForPlayback()
+        assertTrue(controller.isRenewalScheduled)
+        controller.release()
+        assertFalse(controller.isRenewalScheduled)
+        assertTrue(scheduledTasks.isEmpty())
+        assertNull(MediaPlaybackService.decodeInlineArtworkDataUrl("data:image/png;base64,!!!invalid-base64!!!"))
+    }
 }

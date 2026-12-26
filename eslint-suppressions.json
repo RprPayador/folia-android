@@ -97,14 +97,6 @@
       "count": 1
     }
   },
-  "benchmark_chorus.js": {
-    "@stylistic/quotes": {
-      "count": 2
-    },
-    "no-useless-assignment": {
-      "count": 1
-    }
-  },
   "build/afterPack.cjs": {
     "@stylistic/indent": {
       "count": 73
@@ -2198,9 +2190,6 @@
     }
   },
   "src/components/UnifiedPanel.tsx": {
-    "@typescript-eslint/ban-ts-comment": {
-      "count": 1
-    },
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     },
@@ -9655,9 +9644,6 @@
     "@typescript-eslint/await-thenable": {
       "count": 1
     },
-    "@typescript-eslint/ban-ts-comment": {
-      "count": 2
-    },
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     },
@@ -9669,12 +9655,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 9
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 4
