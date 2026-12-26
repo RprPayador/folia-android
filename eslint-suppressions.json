@@ -2799,7 +2799,7 @@
       "count": 3
     },
     "dedicatus/log-module-prefix": {
-      "count": 17
+      "count": 16
     },
     "prefer-const": {
       "count": 1
@@ -7373,11 +7373,6 @@
       "count": 2
     }
   },
-  "src/hooks/useStartupExperienceGate.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
-    }
-  },
   "src/hooks/useThemeController.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
@@ -9513,7 +9508,7 @@
       "count": 1
     },
     "dedicatus/log-module-prefix": {
-      "count": 14
+      "count": 13
     }
   },
   "src/services/dbTypes.ts": {
@@ -10198,11 +10193,6 @@
       "count": 1
     }
   },
-  "src/stores/useAudioSettingsStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 17
-    }
-  },
   "src/stores/useAutomixSettingsStore.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
@@ -10237,9 +10227,6 @@
   "src/stores/useHomeLayoutSettingsStore.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 10
     }
   },
   "src/stores/useInteractionSettingsStore.ts": {
@@ -10274,9 +10261,6 @@
   "src/stores/useLyricSettingsStore.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 22
     }
   },
   "src/stores/useMotionSettingsStore.ts": {
@@ -10287,9 +10271,6 @@
   "src/stores/useOnlineProviderAccountStore.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 6
     }
   },
   "src/stores/usePersonalFmModeStore.ts": {
@@ -10353,9 +10334,6 @@
   "src/stores/useSettingsModalStore.ts": {
     "@typescript-eslint/switch-exhaustiveness-check": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/stores/useSleepTimerStore.ts": {

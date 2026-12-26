@@ -56,5 +56,15 @@ export const loadLocalLibraryDirectoryTrees = async (songs?: LocalSong[]): Promi
         Object.keys(handles).map(rootPath => getLocalLibrarySnapshot(rootPath)),
     )).filter((snapshot): snapshot is LocalLibrarySnapshot => Boolean(snapshot));
 
-    return buildLocalLibraryDirectoryTrees(snapshots, songs ?? await getLocalSongs());
+    let resolvedSongs = songs;
+    if (!resolvedSongs) {
+        try {
+            resolvedSongs = await getLocalSongs();
+        } catch (error) {
+            console.error('[LocalLibrary] Failed to load local songs for directory tree:', error);
+            resolvedSongs = [];
+        }
+    }
+
+    return buildLocalLibraryDirectoryTrees(snapshots, resolvedSongs);
 };

@@ -29,7 +29,15 @@ export interface WebSource {
 export const WEB_SOURCES: readonly WebSource[] = webSources;
 
 /** Registers the web build's platforms; hands back the ids it registered. */
-export const registerWebSources = (): OnlineProviderId[] => WEB_SOURCES.map((source) => {
-    source.register();
-    return source.id;
-});
+export const registerWebSources = (): OnlineProviderId[] => {
+    const registered: OnlineProviderId[] = [];
+    for (const source of WEB_SOURCES) {
+        try {
+            source.register();
+            registered.push(source.id);
+        } catch (error) {
+            console.warn(`[OnlineMusic] Failed to register web source "${source.id}":`, error);
+        }
+    }
+    return registered;
+};

@@ -304,7 +304,7 @@ export function useLibraryPlaybackController({
             const songs = await getLocalSongs();
             setLocalSongs(songs);
         } catch (error) {
-            console.error('Failed to load local songs:', error);
+            console.error('[LocalLibrary] Failed to load local songs:', error);
         }
     }, []);
 
@@ -329,11 +329,18 @@ export function useLibraryPlaybackController({
     const loadFoliaPlaylists = useCallback(() => useFoliaPlaylistsStore.getState().refresh(), []);
 
     const onRefreshLocalSongs = useCallback(async () => {
-        const [songs, catalog] = await Promise.all([
-            getLocalSongs(),
-            getLocalLibraryCatalogSnapshot(),
-            loadFoliaPlaylists(),
-        ]);
+        let songs: LocalSong[];
+        let catalog: Awaited<ReturnType<typeof getLocalLibraryCatalogSnapshot>>;
+        try {
+            [songs, catalog] = await Promise.all([
+                getLocalSongs(),
+                getLocalLibraryCatalogSnapshot(),
+                loadFoliaPlaylists(),
+            ]);
+        } catch (error) {
+            console.error('[LocalLibrary] Failed to refresh local songs; keeping current library and queue intact', error);
+            return;
+        }
         setLocalSongs(songs);
         const songsById = new Map(songs.map(song => [song.id, song]));
         const rebuild = (snapshot: SongResult): SongResult | null => {
@@ -373,7 +380,7 @@ export function useLibraryPlaybackController({
         setLyrics(resolvedLyrics.lyrics);
         setActiveLocalLyricsSource(resolvedLyrics.source);
         setCurrentLineIndex(-1);
-    }, [loadFoliaPlaylists, setCurrentSong, setIsLyricsLoading, setLyrics, setPlayQueue, shouldAutoPlayRef]);
+    }, [loadFoliaPlaylists, setIsLyricsLoading, setLyrics, shouldAutoPlayRef]);
 
     const favoritePlaylist = useMemo(
         () => localPlaylists.find(playlist => playlist.isFavorite) ?? null,
@@ -1244,6 +1251,8 @@ export function useLibraryPlaybackController({
                     reloaded = true;
                 }
             }
+        } catch (error) {
+            console.error('[LocalLibrary] Failed to reload matched local song:', error);
         } finally {
             // One message is shown at a time, and reloading the song sets its own: what the match window
             // could not apply is said last, in place of the success, also when the reload fails.
@@ -1253,7 +1262,7 @@ export function useLibraryPlaybackController({
                 setStatusMsg({ type: 'success', text: t('status.matchSuccessful') || 'Match successful' });
             }
         }
-    }, [closeLyricMatchOf, loadLocalSongs, localSongs, onPlayLocalSong, setStatusMsg]);
+    }, [closeLyricMatchOf, loadLocalSongs, localSongs, onPlayLocalSong, t]);
 
     // The match window switched the instrumental mark: it closes, and the records and the lyrics shown are
     // refreshed (onRefreshLocalSongs changes them where they are), without playing the song again.
@@ -1439,7 +1448,13 @@ export function useLibraryPlaybackController({
         if (isLocalPlaybackSong(currentSong)) {
             const currentLocalData = resolveLocalSongRecord(currentSong);
             if (currentLocalData && currentLocalData.id === song.id) {
-                const updatedSongs = await getLocalSongs();
+                let updatedSongs: LocalSong[];
+                try {
+                    updatedSongs = await getLocalSongs();
+                } catch (error) {
+                    console.error('[LocalLibrary] Failed to reload local songs after home match:', error);
+                    return;
+                }
                 const updatedSong = updatedSongs.find(item => item.id === song.id);
 
                 if (updatedSong) {

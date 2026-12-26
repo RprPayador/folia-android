@@ -1036,7 +1036,13 @@ export const releaseAndroidLocalRoot = async (rootFolderName: string): Promise<v
 /** Cleans up an unused Android SAF root record and its snapshot after songs are deleted. */
 export const cleanupAndroidLocalRootIfUnused = async (rootFolderName: string): Promise<void> => {
     if ((await getLocalLibrarySnapshot(rootFolderName))?.ignoredFolderPaths?.length) return;
-    const allSongs = await getLocalSongs();
+    let allSongs: LocalSong[];
+    try {
+        allSongs = await getLocalSongs();
+    } catch (error) {
+        console.warn(`[AndroidLocalMusic] Skipping SAF root cleanup for "${rootFolderName}" because local songs could not be read:`, error);
+        return;
+    }
     const stillUsed = allSongs.some(song => getRootFolderNameFromSong(song) === rootFolderName);
     if (!stillUsed) {
         await Promise.all([

@@ -11,6 +11,7 @@ import i18n from '../i18n/config';
 import { normalizePinnedCommandIds, readPinnedCommandIds, writePinnedCommandIds, type PinnedCommandIds } from './pinnedCommandPreferences';
 import { applyAppLanguagePreference, readStoredAppLanguagePreference, type AppLanguagePreference } from '../i18n/config';
 import { setStatusMessage } from './useStatusMessageStore';
+import { readStoredString, setStoredString } from './storagePrimitives';
 import type { SettingsAnchorId } from '../utils/settingsAnchorModel';
 
 export type SettingsModalInitialTab = 'help' | 'options';
@@ -79,12 +80,10 @@ export const useSettingsModalStore = create<SettingsModalUiState>((set, get) => 
         initialVisualizerSection: null,
         initialAnchor: null,
     },
-    lastSeenGuideVersion: typeof window !== 'undefined' ? localStorage.getItem(LAST_SEEN_GUIDE_VERSION_STORAGE_KEY) : null,
+    lastSeenGuideVersion: readStoredString(LAST_SEEN_GUIDE_VERSION_STORAGE_KEY),
     isUserGuideModalOpen: false,
     setLastSeenGuideVersion: (version) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(LAST_SEEN_GUIDE_VERSION_STORAGE_KEY, version);
-        }
+        setStoredString(LAST_SEEN_GUIDE_VERSION_STORAGE_KEY, version);
         set({ lastSeenGuideVersion: version });
     },
     setIsUserGuideModalOpen: (isOpen) => set({ isUserGuideModalOpen: isOpen }),
