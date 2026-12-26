@@ -39,7 +39,7 @@ type UsePlaybackTransportControllerParams = {
     audioRef: RefObject<HTMLAudioElement | null>;
     audioContextRef: MutableRefObject<AudioContext | null>;
     /** Autoplay intent shared with the queue and audio bridges; cleared immediately on pause. */
-    shouldAutoPlayRef?: MutableRefObject<boolean>;
+    shouldAutoPlayRef?: RefObject<boolean>;
     stageLyricsClockRef: MutableRefObject<{
         startTimeSec: number;
         endTimeSec: number;
