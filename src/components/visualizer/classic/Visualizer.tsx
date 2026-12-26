@@ -372,14 +372,13 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
 
     return (
         <VisualizerShell
-            ref={shellRef}
             theme={theme}
             audioPower={audioPower}
             audioBands={audioBands}
             sharedProps={props}
             disableSplitIntroPreview={useSplitFocusList}
         >
-            <div data-visualizer-safe-area="true" className="absolute inset-0 flex flex-col items-center justify-center">
+            <div ref={shellRef} data-visualizer-safe-area="true" className="absolute inset-0 flex flex-col items-center justify-center">
             <AnimatePresence mode="wait" initial={false}>
                 {useSplitFocusList ? (
                     <motion.div
