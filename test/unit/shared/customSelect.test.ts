@@ -19,6 +19,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CustomSelect } from '@/components/shared/CustomSelect';
 import type { CustomSelectOption } from '@/components/shared/CustomSelectMenu';
 import { stepCustomSelectIndex } from '@/components/shared/useCustomSelectNavigation';
+import { registerAndroidBackHandler, runAndroidBackHandlers } from '@/utils/androidRuntime';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -34,11 +35,24 @@ const windowListeners: Array<(event: KeyboardEvent) => void> = [];
 /** jsdom 不实现元素滚动；用例按需装上替身，结束后还原。 */
 const scrollStubs: Array<() => void> = [];
 
+const setNativeAndroid = (enabled: boolean) => {
+    const win = window as unknown as { Capacitor?: unknown };
+    if (enabled) {
+        win.Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+        };
+    } else {
+        delete win.Capacitor;
+    }
+};
+
 afterEach(() => {
     act(() => root?.unmount());
     root = null;
     windowListeners.splice(0).forEach(listener => window.removeEventListener('keydown', listener));
     scrollStubs.splice(0).forEach(restore => restore());
+    setNativeAndroid(false);
     document.body.replaceChildren();
 });
 
@@ -531,6 +545,78 @@ describe('CustomSelect', () => {
         expect(compact.trigger.style.border).toBe('1px solid red');
         act(() => compact.trigger.click());
         expect(compact.trigger.style.boxShadow).toContain('0 0 0 1px');
+    });
+
+    it('intercepts Android Back while open so only the menu closes before passing Back to outer handlers', () => {
+        setNativeAndroid(true);
+        const outerBack = vi.fn(() => true);
+        const unregisterOuter = registerAndroidBackHandler(outerBack);
+        try {
+            const { trigger } = renderSelect();
+            mouseClick(trigger);
+            expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+            let handled = false;
+            act(() => {
+                handled = runAndroidBackHandlers();
+            });
+            expect(handled).toBe(true);
+            expect(trigger.getAttribute('aria-expanded')).toBe('false');
+            expect(outerBack).not.toHaveBeenCalled();
+
+            act(() => {
+                handled = runAndroidBackHandlers();
+            });
+            expect(handled).toBe(true);
+            expect(outerBack).toHaveBeenCalledTimes(1);
+        } finally {
+            unregisterOuter();
+        }
+    });
+
+    it('unregisters the Android Back handler when closed, disabled, or unmounted, and no-ops outside Android', () => {
+        setNativeAndroid(true);
+        const outerBack = vi.fn(() => true);
+        const unregisterOuter = registerAndroidBackHandler(outerBack);
+        try {
+            const { trigger, render } = renderSelect();
+
+            // Opening then closing manually unregisters the handler.
+            mouseClick(trigger);
+            expect(trigger.getAttribute('aria-expanded')).toBe('true');
+            mouseClick(trigger);
+            expect(trigger.getAttribute('aria-expanded')).toBe('false');
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(outerBack).toHaveBeenCalledTimes(1);
+
+            // Disabling while open closes the menu and unregisters the handler.
+            mouseClick(trigger);
+            expect(trigger.getAttribute('aria-expanded')).toBe('true');
+            render({ disabled: true });
+            expect(trigger.getAttribute('aria-expanded')).toBe('false');
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(outerBack).toHaveBeenCalledTimes(2);
+
+            // Unmounting while open unregisters the handler.
+            render({ disabled: false });
+            mouseClick(trigger);
+            expect(trigger.getAttribute('aria-expanded')).toBe('true');
+            act(() => root!.unmount());
+            root = null;
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(outerBack).toHaveBeenCalledTimes(3);
+
+            // Outside Android runtime, opening does not register a back handler.
+            setNativeAndroid(false);
+            const nonAndroid = renderSelect();
+            mouseClick(nonAndroid.trigger);
+            expect(nonAndroid.trigger.getAttribute('aria-expanded')).toBe('true');
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(outerBack).toHaveBeenCalledTimes(4);
+            expect(nonAndroid.trigger.getAttribute('aria-expanded')).toBe('true');
+        } finally {
+            unregisterOuter();
+        }
     });
 });
 
