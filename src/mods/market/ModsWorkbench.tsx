@@ -7,7 +7,7 @@ import { DEFAULT_THEME } from '@/services/baseThemes';
 import type { MenuItem } from '../../components/modal/settings/kit';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useDesktopSettingsStore } from '../../stores/useDesktopSettingsStore';
-import { openOutsideLink, opensThroughDesktopApp } from '../../utils/system/outsideLink';
+import { openOutsideLink, opensThroughNativeHost } from '../../utils/system/outsideLink';
 import { FOLIUM_MARKET_ORIGIN } from '../folium/shared';
 import { useModsStore } from '../useModsStore';
 import { useModCosts } from '../manager/modCost';
@@ -52,11 +52,13 @@ export type ModOps = {
 // Answers that are the user's own choice in a native dialog, and stay silent.
 const DECLINED = new Set(['enable-declined', 'uninstall-declined', 'range-override-declined', 'community-declined']);
 
-/** On desktop a plain link would open inside the app window; hand it to the system browser instead. */
+/** On desktop or native Android, hand external links to the host browser instead of WebView navigation. */
 const openLinkExternally = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    if (!opensThroughDesktopApp()) return;
+    if (!opensThroughNativeHost()) return;
     event.preventDefault();
-    void openOutsideLink(event.currentTarget.href);
+    void openOutsideLink(event.currentTarget.href).catch((error: unknown) => {
+        console.warn('[ModsWorkbench] Failed to open external link:', error);
+    });
 };
 
 type ModsWorkbenchProps = {
@@ -209,7 +211,7 @@ export const ModsWorkbench: React.FC<ModsWorkbenchProps> = ({ classes, isDayligh
         { id: 'reload', label: t('mods.view.reloadMods'), icon: Power, onSelect: () => { void reloadAll(); } },
         { id: 'select', label: selectionMode ? t('mods.selectionCancel') : t('mods.selectionMode'), icon: CheckSquare, onSelect: () => toggleSelectionMode() },
         { id: 'autoCheck', label: t('mods.view.autoCheck'), chosen: autoCheck, onSelect: () => useModMarketStore.getState().setAutoCheck(!autoCheck) },
-        { id: 'site', label: t('mods.view.openSite'), icon: ExternalLink, onSelect: () => { void openOutsideLink(MOD_MARKET_URL); } },
+        { id: 'site', label: t('mods.view.openSite'), icon: ExternalLink, onSelect: () => { void openOutsideLink(MOD_MARKET_URL).catch((error: unknown) => { console.warn('[ModsWorkbench] Failed to open market site:', error); }); } },
     ];
 
     function toggleSelectionMode() {

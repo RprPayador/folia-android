@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { openOutsideLink, opensThroughDesktopApp } from '../../utils/system/outsideLink';
+import { openOutsideLink, opensThroughNativeHost } from '../../utils/system/outsideLink';
 import { parseReadme, type ReadmeBlock, type ReadmeInline } from './readmeMarkdown';
 
 // src/mods/market/ReadmeView.tsx
@@ -7,9 +7,11 @@ import { parseReadme, type ReadmeBlock, type ReadmeInline } from './readmeMarkdo
 // innerHTML). Links open in the system browser; images come only from the market site.
 
 const openLink = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    if (!opensThroughDesktopApp()) return;
+    if (!opensThroughNativeHost()) return;
     event.preventDefault();
-    void openOutsideLink(event.currentTarget.href);
+    void openOutsideLink(event.currentTarget.href).catch((error: unknown) => {
+        console.warn('[ModReadmeView] Failed to open external link:', error);
+    });
 };
 
 const Inline: React.FC<{ nodes: ReadmeInline[] }> = ({ nodes }) => (

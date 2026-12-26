@@ -1639,6 +1639,7 @@ describe('Bandcamp tralbum page caching and inflight coalescing', () => {
 
     it('declares showsKeptAccountAtStart and clears persisted credentials via transport.clearAuth() on signInRanOut', async () => {
         let hasCookie = true;
+        const initialUpdatedAt = 1_760_000_000_000;
         const clearAuth = vi.fn(async () => {
             hasCookie = false;
             return { hasCookie: false, updatedAt: null };
@@ -1652,7 +1653,7 @@ describe('Bandcamp tralbum page caching and inflight coalescing', () => {
                     collection_summary: { fan_id: 4242, username: 'foliafan', name: 'Folia Fan' },
                 }),
             })),
-            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? Date.now() : null })),
+            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? initialUpdatedAt : null })),
             saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
             clearAuth,
             openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie, updatedAt: null })),
@@ -1670,6 +1671,38 @@ describe('Bandcamp tralbum page caching and inflight coalescing', () => {
             expect(clearAuth).toHaveBeenCalledTimes(1);
             expect(hasCookie).toBe(false);
             expect(await auth?.getLoginStatus()).toBeNull();
+        } finally {
+            disposeSource();
+        }
+    });
+
+    it('skips transport.clearAuth() in signInRanOut when a concurrent re-login updated credentials during getLoginStatus', async () => {
+        let updatedAt: number | null = 1_760_000_000_000;
+        const clearAuth = vi.fn(async () => ({ hasCookie: false, updatedAt: null }));
+        const transport: BandcampTransport = {
+            request: vi.fn(async () => {
+                // Concurrent re-login replaces credentials while getLoginStatus is in flight.
+                updatedAt = 1_760_000_005_000;
+                return {
+                    ok: false,
+                    status: 401,
+                    statusText: 'Unauthorized',
+                    bodyText: '',
+                };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt })),
+            clearAuth,
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: true, updatedAt })),
+        };
+
+        try {
+            const def = createSource(createTestEnv(transport));
+            const auth = def.capabilities['auth@1'];
+            expect(await auth?.getLoginStatus()).toBeNull();
+
+            await auth?.signInRanOut?.();
+            expect(clearAuth).not.toHaveBeenCalled();
         } finally {
             disposeSource();
         }

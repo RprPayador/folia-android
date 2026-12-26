@@ -3,7 +3,7 @@ import { ArrowLeft, Bug, Code2, Download, ExternalLink, FlaskConical, MoreHorizo
 import { useTranslation } from 'react-i18next';
 import type { Theme } from '@/types';
 import { Button, Menu, Tabs, type MenuItem } from '../../components/modal/settings/kit';
-import { openOutsideLink, opensThroughDesktopApp } from '../../utils/system/outsideLink';
+import { openOutsideLink, opensThroughNativeHost } from '../../utils/system/outsideLink';
 import type { ModMarketCategory, ModMarketProgress } from '../types';
 import type { ModCost } from '../manager/modCost';
 import type { ModManagerClasses } from '../manager/modManagerClasses';
@@ -30,9 +30,11 @@ const NO_CATEGORIES: readonly ModMarketCategory[] = [];
 type Tab = 'readme' | 'settings' | 'permissions' | 'runtime' | 'version';
 
 const openLink = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    if (!opensThroughDesktopApp()) return;
+    if (!opensThroughNativeHost()) return;
     event.preventDefault();
-    void openOutsideLink(event.currentTarget.href);
+    void openOutsideLink(event.currentTarget.href).catch((error: unknown) => {
+        console.warn('[ModDetailPane] Failed to open external link:', error);
+    });
 };
 
 const HeaderLink: React.FC<{ href: string; icon: LucideIcon; children: React.ReactNode; strong?: boolean }> = ({ href, icon: Icon, children, strong }) => (
@@ -123,14 +125,14 @@ export const ModDetailPane: React.FC<ModDetailPaneProps> = ({ item, narrow, cost
     const menuItems: MenuItem[] = [
         ...(mod ? [{ id: 'toggle', label: modOn ? t('mods.view.disable') : t('mods.view.enable'), onSelect: () => ops.toggle(mod.id, !modOn) }] : []),
         ...(mod?.rangeOverridden ? [{ id: 'revoke', label: t('mods.view.revokeForced'), onSelect: () => ops.revokeRange(mod.id) }] : []),
-        ...(feedback.url ? [{ id: 'feedback', label: t('mods.view.reportIssue'), icon: Bug, onSelect: () => { void openOutsideLink(feedback.url as string); } }] : []),
+        ...(feedback.url ? [{ id: 'feedback', label: t('mods.view.reportIssue'), icon: Bug, onSelect: () => { void openOutsideLink(feedback.url as string).catch((error: unknown) => { console.warn('[ModDetailPane] Failed to open feedback URL:', error); }); } }] : []),
         { id: 'directory', label: t('mods.openDirectory'), onSelect: () => ops.openDirectory() },
         ...(canUninstall(item) && mod ? [{ id: 'uninstall', label: t('mods.view.uninstall'), onSelect: () => ops.uninstall(mod.id) }] : []),
     ];
 
     const primary = (() => {
         switch (action.kind) {
-            case 'open': return <Button variant="primary" icon={ExternalLink} onClick={() => { void openOutsideLink(action.url); }}>{t('mods.view.openRepository')}</Button>;
+            case 'open': return <Button variant="primary" icon={ExternalLink} onClick={() => { void openOutsideLink(action.url).catch((error: unknown) => { console.warn('[ModDetailPane] Failed to open repository URL:', error); }); }}>{t('mods.view.openRepository')}</Button>;
             case 'busy': return <Button variant="primary" icon={Download} disabled onClick={() => {}}>{t(`mods.view.phase.${progress?.phase ?? 'download'}`)}</Button>;
             case 'install': return <Button variant="primary" icon={Download} onClick={() => ops.install(item.id)}>{t('mods.view.install')}</Button>;
             case 'update': return <Button variant="primary" icon={RefreshCw} onClick={() => ops.install(item.id)}>{t('mods.view.updateTo', { version: market?.version ?? '' })}</Button>;
