@@ -86,6 +86,8 @@ interface ProviderRecFeedState {
         items: StreamingCardItem[];
         songs: StreamingSongItem[];
         moreCursor?: string;
+        reachedEnd?: boolean;
+        moreError?: boolean;
     }>;
     loadingMoreSectionId?: string | null;
 }
@@ -607,7 +609,18 @@ export const useAndroidStreamingFeeds = ({
         setRecStates(prev => {
             const cur = prev[providerId];
             if (!cur) return prev;
-            return { ...prev, [providerId]: { ...cur, loadingMoreSectionId: normalizedSectionId } };
+            return {
+                ...prev,
+                [providerId]: {
+                    ...cur,
+                    loadingMoreSectionId: normalizedSectionId,
+                    recommendedSections: cur.recommendedSections.map(sec => (
+                        sec.id === normalizedSectionId && sec.moreError
+                            ? { ...sec, moreError: false }
+                            : sec
+                    )),
+                },
+            };
         });
         try {
             const page = await omni.getProviderExploreSectionItems(providerId, cursor);
@@ -621,16 +634,20 @@ export const useAndroidStreamingFeeds = ({
                     [providerId]: {
                         ...cur,
                         loadingMoreSectionId: null,
-                        recommendedSections: cur.recommendedSections.map(sec => (
-                            sec.id === normalizedSectionId && sec.moreCursor === cursor
-                                ? {
-                                    ...sec,
-                                    items: [...sec.items, ...appended.items],
-                                    songs: [...sec.songs, ...appended.songs],
-                                    moreCursor: sec.id === DISCOVER_SECTION && page.moreCursor === cursor ? undefined : page.moreCursor,
-                                }
-                                : sec
-                        )),
+                        recommendedSections: cur.recommendedSections.map(sec => {
+                            if (sec.id !== normalizedSectionId || sec.moreCursor !== cursor) return sec;
+                            const nextCursor = sec.id === DISCOVER_SECTION && page.moreCursor === cursor
+                                ? undefined
+                                : page.moreCursor;
+                            return {
+                                ...sec,
+                                items: [...sec.items, ...appended.items],
+                                songs: [...sec.songs, ...appended.songs],
+                                moreCursor: nextCursor,
+                                reachedEnd: !nextCursor,
+                                moreError: false,
+                            };
+                        }),
                     },
                 };
             });
@@ -640,7 +657,18 @@ export const useAndroidStreamingFeeds = ({
             setRecStates(prev => {
                 const cur = prev[providerId];
                 if (!cur) return prev;
-                return { ...prev, [providerId]: { ...cur, loadingMoreSectionId: null } };
+                return {
+                    ...prev,
+                    [providerId]: {
+                        ...cur,
+                        loadingMoreSectionId: null,
+                        recommendedSections: cur.recommendedSections.map(sec => (
+                            sec.id === normalizedSectionId
+                                ? { ...sec, moreError: true }
+                                : sec
+                        )),
+                    },
+                };
             });
         }
     }, [selectedProviders]);
@@ -910,7 +938,7 @@ export const useAndroidStreamingFeeds = ({
                     items: sec.items,
                     songs: sec.songs,
                     hasMore: Boolean(sec.moreCursor),
-                    ...(sec.moreCursor ? { paginationKind: 'explore' as const } : {}),
+                    ...(sec.moreCursor || sec.reachedEnd || sec.moreError ? { paginationKind: 'explore' as const } : {}),
                     isLoading: state?.status === 'loading' && sec.items.length === 0 && sec.songs.length === 0,
                     needsSignIn: false,
                     signedIn: Boolean(provider.user),
@@ -918,6 +946,8 @@ export const useAndroidStreamingFeeds = ({
                     moreCursor: sec.moreCursor,
                     isLoadingMore: state?.loadingMoreSectionId === sec.id,
                     isRefreshing: Boolean(refreshingProviders[provider.providerId]),
+                    reachedEnd: sec.reachedEnd,
+                    moreError: sec.moreError,
                 });
             }
         }

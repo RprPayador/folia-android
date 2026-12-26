@@ -71,6 +71,13 @@ export const isBandcampMusicFeedSection = (section: Pick<StreamingSectionBlock, 
     section.id.endsWith(`:${MUSIC_FEED_SECTION}`)
 );
 
+/** Returns true when a section paginates strictly via the manual Load More button rather than auto-loading on scroll. */
+export const isManualPaginationSection = (
+    section: Pick<StreamingSectionBlock, 'id' | 'paginationKind'>,
+): boolean => (
+    isBandcampMusicFeedSection(section) || section.paginationKind === 'explore'
+);
+
 /** Returns true when a section renders as a collapsible music subsection inside a provider accordion group. */
 export const isMusicSubsection = (section: Pick<StreamingSectionBlock, 'id'>): boolean => (
     isBandcampMusicFeedSection(section) || section.id.endsWith(`:${DISCOVER_SECTION}`)

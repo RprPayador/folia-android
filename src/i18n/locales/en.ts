@@ -7723,6 +7723,7 @@ export default {
       "signOut": "Sign out",
       "loadMore": "Load More",
       "loadMoreProgress": "Load More ({{loaded}} / {{total}} loaded)",
+      "exploreEnd": "No more items to load.",
       "viewAllCount": "All {{count}}",
       "carouselBack": "Back",
       "accordionCollapsedHint": "Tap any section bar above to expand",

@@ -26,6 +26,7 @@ import {
     formatFeedDuration,
     formatProviderAccordionHeading,
     isBandcampMusicFeedSection,
+    isManualPaginationSection,
     isMusicSubsection,
     resolveSectionDisplayCount,
     resolveStreamingProviderAvatarSrc,
@@ -92,7 +93,7 @@ interface SectionPaginationFooterProps {
     onLoadMoreSection: (section: StreamingSectionBlock) => void;
 }
 
-/** Auto-loads the next page when scrolled near the bottom and provides a manual button (strictly manual for Bandcamp Music Feed). */
+/** Auto-loads the next page when scrolled near the bottom and provides a manual button (strictly manual for Music Feed and explore sections). */
 export const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = ({
     section,
     scrollRootRef,
@@ -100,7 +101,7 @@ export const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = (
 }) => {
     const { t } = useTranslation();
     const sentinelRef = useRef<HTMLDivElement | null>(null);
-    const isManualOnly = isBandcampMusicFeedSection(section);
+    const isManualOnly = isManualPaginationSection(section);
     const hasMore = Boolean(section.hasMore || section.moreCursor) && !section.moreError;
     const displayTotal = resolveSectionDisplayCount(section);
     const loadedCount = section.items.length;
@@ -133,7 +134,13 @@ export const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = (
                     <button
                         type="button"
                         data-testid="android-feed-more-retry-btn"
-                        onClick={() => { void retryMusicFeed(); }}
+                        onClick={() => {
+                            if (isBandcampMusicFeedSection(section)) {
+                                void retryMusicFeed();
+                            } else {
+                                onLoadMoreSection(section);
+                            }
+                        }}
                         className="android-chrome-button"
                     >
                         <RefreshCw size={14} />
@@ -143,9 +150,12 @@ export const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = (
             );
         }
         if (section.reachedEnd && !section.error) {
+            const endMessageKey = isBandcampMusicFeedSection(section)
+                ? 'android.streaming.batch.end'
+                : 'android.streaming.exploreEnd';
             return (
                 <div className="flex flex-col items-center pt-5 pb-1">
-                    <div role="status" className="android-body-text">{t('android.streaming.batch.end')}</div>
+                    <div role="status" className="android-body-text">{t(endMessageKey)}</div>
                 </div>
             );
         }

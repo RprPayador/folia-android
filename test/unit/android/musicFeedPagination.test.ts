@@ -3,8 +3,13 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderCollection } from '../../../src/types/onlineMusic';
-import { AndroidStreamingSectionList } from '../../../src/components/android/AndroidStreamingSectionList';
-import type { StreamingCardItem, StreamingSectionBlock } from '../../../src/components/android/useAndroidStreamingFeeds';
+import {
+    AndroidStreamingSectionList,
+    isBandcampMusicFeedSection,
+    isManualPaginationSection,
+    isProviderFeedSection,
+} from '../../../src/components/android/AndroidStreamingSectionList';
+import type { StreamingCardItem, StreamingSectionBlock, StreamingSongItem } from '../../../src/components/android/useAndroidStreamingFeeds';
 import * as bandcampMusicFeed from '../../../src/components/android/useBandcampMusicFeed';
 
 // Component unit tests verifying strict manual pagination, top refresh semantics,
@@ -75,6 +80,59 @@ const makeDiscoverSection = (overrides: Partial<StreamingSectionBlock> = {}): St
     ...overrides,
 });
 
+const makeSoundCloudFeedSection = (overrides: Partial<StreamingSectionBlock> = {}): StreamingSectionBlock => {
+    const songs: StreamingSongItem[] = Array.from({ length: 3 }, (_, i) => ({
+        song: {
+            id: `sc:t:${i + 1}`,
+            source: 'online',
+            providerId: 'soundcloud',
+            sourceRef: { kind: 'online', providerId: 'soundcloud', mediaId: `sc:t:${i + 1}` },
+            name: `SoundCloud Track ${i + 1}`,
+            artists: [{ id: `sc-artist-${i + 1}`, name: `SC Artist ${i + 1}` }],
+            album: { id: `sc-album-${i + 1}`, name: `SC Album ${i + 1}` },
+            durationMs: 185_000,
+        },
+        subtitle: `SC Artist ${i + 1} posted`,
+    }));
+    return {
+        id: 'rec:soundcloud:soundcloud-feed',
+        providerId: 'soundcloud',
+        providerLabel: 'SoundCloud',
+        providerMark: { color: '#ff5500', letter: 'S' },
+        title: 'Feed',
+        items: [],
+        songs,
+        hasMore: true,
+        moreCursor: 'sc:feed:page-2',
+        paginationKind: 'explore',
+        isLoading: false,
+        isRefreshing: false,
+        isLoadingMore: false,
+        needsSignIn: false,
+        signedIn: true,
+        error: false,
+        ...overrides,
+    };
+};
+
+const makeAlbumsSection = (overrides: Partial<StreamingSectionBlock> = {}): StreamingSectionBlock => ({
+    id: 'albums:bandcamp',
+    providerId: 'bandcamp',
+    providerLabel: 'Bandcamp',
+    providerMark: { color: '#1da0c3', letter: 'B' },
+    title: 'Saved Albums',
+    items: Array.from({ length: 4 }, (_, i) => makeCardItem(200 + i)),
+    hasMore: true,
+    paginationKind: 'albums',
+    isLoading: false,
+    isRefreshing: false,
+    isLoadingMore: false,
+    needsSignIn: false,
+    signedIn: true,
+    error: false,
+    ...overrides,
+});
+
 describe('Bandcamp Music Feed manual pagination in AndroidStreamingSectionList', () => {
     let container: HTMLDivElement;
     let root: Root;
@@ -102,6 +160,7 @@ describe('Bandcamp Music Feed manual pagination in AndroidStreamingSectionList',
         props: Partial<React.ComponentProps<typeof AndroidStreamingSectionList>> = {},
     ) => {
         const onLoadMoreExplore = vi.fn();
+        const onLoadMoreAlbums = vi.fn();
         const onRefreshProvider = vi.fn();
         act(() => {
             root.render(
@@ -122,11 +181,12 @@ describe('Bandcamp Music Feed manual pagination in AndroidStreamingSectionList',
                     onRefresh: vi.fn(),
                     onRefreshProvider,
                     onLoadMoreExplore,
+                    onLoadMoreAlbums,
                     ...props,
                 }),
             );
         });
-        return { onLoadMoreExplore, onRefreshProvider };
+        return { onLoadMoreExplore, onLoadMoreAlbums, onRefreshProvider };
     };
 
     beforeEach(() => {
@@ -198,38 +258,121 @@ describe('Bandcamp Music Feed manual pagination in AndroidStreamingSectionList',
         vi.unstubAllGlobals();
     });
 
-    it('never auto-loads Music Feed via IntersectionObserver, while Discover still auto-paginates', () => {
+    it('classifies Music Feed and all explore sections as manual pagination while preserving feed helper contracts', () => {
+        expect(isManualPaginationSection({ id: 'rec:bandcamp:bandcamp-music-feed', paginationKind: 'explore' })).toBe(true);
+        expect(isManualPaginationSection({ id: 'rec:bandcamp:bandcamp-music-feed' })).toBe(true);
+        expect(isManualPaginationSection({ id: 'rec:bandcamp:bandcamp-discover', paginationKind: 'explore' })).toBe(true);
+        expect(isManualPaginationSection({ id: 'rec:soundcloud:soundcloud-feed', paginationKind: 'explore' })).toBe(true);
+        expect(isManualPaginationSection({ id: 'rec:soundcloud:sc-sel-mix', paginationKind: 'explore' })).toBe(true);
+        expect(isManualPaginationSection({ id: 'albums:bandcamp', paginationKind: 'albums' })).toBe(false);
+
+        expect(isBandcampMusicFeedSection({ id: 'rec:bandcamp:bandcamp-music-feed' })).toBe(true);
+        expect(isBandcampMusicFeedSection({ id: 'rec:bandcamp:bandcamp-discover' })).toBe(false);
+        expect(isProviderFeedSection({ id: 'rec:bandcamp:bandcamp-discover' })).toBe(false);
+        expect(isProviderFeedSection({ id: 'rec:bandcamp:bandcamp-music-feed' })).toBe(true);
+        expect(isProviderFeedSection({ id: 'rec:soundcloud:soundcloud-feed' })).toBe(true);
+    });
+
+    it('never auto-loads Music Feed, Bandcamp Discover, or SoundCloud Feed via IntersectionObserver; only explicit clicks paginate', () => {
         const loadMoreSpy = vi.spyOn(bandcampMusicFeed, 'loadMoreMusicFeed').mockResolvedValue(undefined);
         const musicFeed = makeMusicFeedSection();
         const discover = makeDiscoverSection();
-        const { onLoadMoreExplore } = renderList([musicFeed, discover]);
+        const soundCloudFeed = makeSoundCloudFeedSection();
+        const { onLoadMoreExplore } = renderList([musicFeed, discover, soundCloudFeed]);
 
-        // Only Discover should register an IntersectionObserver; Music Feed must not.
-        expect(observers).toHaveLength(1);
-        const feedSection = container.querySelector(
-            `[data-testid="android-accordion-subsection-${musicFeed.id}"]`,
-        );
-        expect(feedSection).not.toBeNull();
-        const observedElements = observers.flatMap(obs => Array.from(obs.elements));
-        expect(observedElements.every(el => !feedSection!.contains(el))).toBe(true);
+        // Neither Music Feed nor Discover nor SoundCloud Feed may mount an IntersectionObserver.
+        expect(observers).toHaveLength(0);
 
-        // Simulating IntersectionObserver entering viewport must NOT call loadMoreMusicFeed,
-        // but must still trigger Discover auto-pagination.
         act(() => {
             triggerAllIntersections();
         });
         expect(loadMoreSpy).not.toHaveBeenCalled();
+        expect(onLoadMoreExplore).not.toHaveBeenCalled();
+
+        // Clicking Music Feed's Load More triggers loadMoreMusicFeed.
+        const feedSection = container.querySelector(
+            `[data-testid="android-accordion-subsection-${musicFeed.id}"]`,
+        );
+        expect(feedSection).not.toBeNull();
+        const feedLoadMoreBtn = feedSection!.querySelector<HTMLButtonElement>('[data-testid="android-load-more-btn"]');
+        expect(feedLoadMoreBtn).not.toBeNull();
+        expect(feedLoadMoreBtn!.disabled).toBe(false);
+        act(() => {
+            feedLoadMoreBtn!.click();
+        });
+        expect(loadMoreSpy).toHaveBeenCalledTimes(1);
+
+        // Clicking Discover's Load More triggers onLoadMoreExplore with its cursor.
+        const discoverSection = container.querySelector(
+            `[data-testid="android-accordion-subsection-${discover.id}"]`,
+        );
+        expect(discoverSection).not.toBeNull();
+        const discoverLoadMoreBtn = discoverSection!.querySelector<HTMLButtonElement>('[data-testid="android-load-more-btn"]');
+        expect(discoverLoadMoreBtn).not.toBeNull();
+        expect(discoverLoadMoreBtn!.disabled).toBe(false);
+        act(() => {
+            discoverLoadMoreBtn!.click();
+        });
         expect(onLoadMoreExplore).toHaveBeenCalledTimes(1);
         expect(onLoadMoreExplore).toHaveBeenCalledWith('bandcamp', discover.id, 'disc:next');
 
-        // Explicitly clicking Music Feed's bottom button triggers loadMoreMusicFeed.
-        const loadMoreBtn = feedSection!.querySelector<HTMLButtonElement>('[data-testid="android-load-more-btn"]');
-        expect(loadMoreBtn).not.toBeNull();
-        expect(loadMoreBtn!.disabled).toBe(false);
+        // Expand SoundCloud accordion and verify FeedSongList footer also mounts 0 observers and loads on click.
+        const scHeader = container.querySelector<HTMLButtonElement>('[data-testid="android-accordion-header-soundcloud"]');
+        expect(scHeader).not.toBeNull();
         act(() => {
-            loadMoreBtn!.click();
+            scHeader!.click();
         });
-        expect(loadMoreSpy).toHaveBeenCalledTimes(1);
+        expect(observers).toHaveLength(0);
+        const scLoadMoreBtn = container.querySelector<HTMLButtonElement>(
+            `[data-testid="android-load-more-btn"][data-section-id="${soundCloudFeed.id}"]`,
+        );
+        expect(scLoadMoreBtn).not.toBeNull();
+        act(() => {
+            scLoadMoreBtn!.click();
+        });
+        expect(onLoadMoreExplore).toHaveBeenCalledTimes(2);
+        expect(onLoadMoreExplore).toHaveBeenLastCalledWith('soundcloud', soundCloudFeed.id, 'sc:feed:page-2');
+    });
+
+    it('keeps auto-pagination enabled for non-explore albums sections', () => {
+        const albums = makeAlbumsSection();
+        const { onLoadMoreAlbums } = renderList([albums, makeAlbumsSection({ id: 'albums:soundcloud', providerId: 'soundcloud' })]);
+
+        expect(observers).toHaveLength(1);
+        act(() => {
+            triggerAllIntersections();
+        });
+        expect(onLoadMoreAlbums).toHaveBeenCalledTimes(1);
+        expect(onLoadMoreAlbums).toHaveBeenCalledWith('bandcamp');
+    });
+
+    it('renders Discover reachedEnd status and routes Discover moreError retry to onLoadMoreExplore without calling retryMusicFeed', () => {
+        const retrySpy = vi.spyOn(bandcampMusicFeed, 'retryMusicFeed').mockResolvedValue(undefined);
+        const discover = makeDiscoverSection({ hasMore: false, moreCursor: undefined, reachedEnd: true });
+        renderList([makeMusicFeedSection(), discover]);
+
+        const discoverSection = container.querySelector(
+            `[data-testid="android-accordion-subsection-${discover.id}"]`,
+        )!;
+        const status = discoverSection.querySelector('[role="status"]');
+        expect(status).not.toBeNull();
+        expect(status!.textContent).toBe('No more items to load.');
+        expect(discoverSection.querySelector('[data-testid="android-load-more-btn"]')).toBeNull();
+
+        // When moreError is active on Discover, retry must invoke onLoadMoreExplore rather than retryMusicFeed.
+        const { onLoadMoreExplore } = renderList([
+            makeMusicFeedSection(),
+            makeDiscoverSection({ hasMore: true, moreCursor: 'disc:retry-2', moreError: true }),
+        ]);
+        expect(discoverSection.querySelector('[data-testid="android-load-more-btn"]')).toBeNull();
+        const retryBtn = discoverSection.querySelector<HTMLButtonElement>('[data-testid="android-feed-more-retry-btn"]');
+        expect(retryBtn).not.toBeNull();
+        act(() => {
+            retryBtn!.click();
+        });
+        expect(retrySpy).not.toHaveBeenCalled();
+        expect(onLoadMoreExplore).toHaveBeenCalledTimes(1);
+        expect(onLoadMoreExplore).toHaveBeenCalledWith('bandcamp', discover.id, 'disc:retry-2');
     });
 
     it('disables the manual load-more button with spinner while loading more to block duplicate requests', () => {
@@ -334,5 +477,62 @@ describe('Bandcamp Music Feed manual pagination in AndroidStreamingSectionList',
         expect(cards.length).toBeGreaterThan(0);
         const lastCard = cards[cards.length - 1];
         expect(Boolean(lastCard.compareDocumentPosition(status!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    });
+
+    it('skips virtualized auto-pagination for Discover in single and carousel-expanded modes, and supports manual load, retry, and reachedEnd', () => {
+        const retrySpy = vi.spyOn(bandcampMusicFeed, 'retryMusicFeed').mockResolvedValue(undefined);
+        const discover = makeDiscoverSection({ hasMore: true, moreCursor: 'disc:v1' });
+
+        // 1. Single virtualized mode (carousel layout with a single section enters single mode).
+        const singleRender = renderList([discover], { layoutMode: 'carousel' });
+        expect(singleRender.onLoadMoreExplore).not.toHaveBeenCalled();
+        const singleBtn = container.querySelector<HTMLButtonElement>('[data-testid="android-load-more-btn"]');
+        expect(singleBtn).not.toBeNull();
+        act(() => {
+            singleBtn!.click();
+        });
+        expect(singleRender.onLoadMoreExplore).toHaveBeenCalledTimes(1);
+        expect(singleRender.onLoadMoreExplore).toHaveBeenCalledWith('bandcamp', discover.id, 'disc:v1');
+
+        // 2. Carousel-expanded virtualized mode: no auto-load, retry routes to onLoadMoreExplore, reachedEnd shows explore copy.
+        const expandedRender = renderList([makeMusicFeedSection(), discover], {
+            layoutMode: 'carousel',
+            expandedCarouselSectionId: discover.id,
+        });
+        expect(expandedRender.onLoadMoreExplore).not.toHaveBeenCalled();
+        const expandedBtn = container.querySelector<HTMLButtonElement>('[data-testid="android-load-more-btn"]');
+        expect(expandedBtn).not.toBeNull();
+        act(() => {
+            expandedBtn!.click();
+        });
+        expect(expandedRender.onLoadMoreExplore).toHaveBeenCalledTimes(1);
+        expect(expandedRender.onLoadMoreExplore).toHaveBeenCalledWith('bandcamp', discover.id, 'disc:v1');
+
+        const retryRender = renderList(
+            [makeMusicFeedSection(), makeDiscoverSection({ hasMore: true, moreCursor: 'disc:v2', moreError: true })],
+            {
+                layoutMode: 'carousel',
+                expandedCarouselSectionId: discover.id,
+            },
+        );
+        const retryBtn = container.querySelector<HTMLButtonElement>('[data-testid="android-feed-more-retry-btn"]');
+        expect(retryBtn).not.toBeNull();
+        act(() => {
+            retryBtn!.click();
+        });
+        expect(retrySpy).not.toHaveBeenCalled();
+        expect(retryRender.onLoadMoreExplore).toHaveBeenCalledTimes(1);
+        expect(retryRender.onLoadMoreExplore).toHaveBeenCalledWith('bandcamp', discover.id, 'disc:v2');
+
+        renderList(
+            [makeMusicFeedSection(), makeDiscoverSection({ hasMore: false, moreCursor: undefined, reachedEnd: true })],
+            {
+                layoutMode: 'carousel',
+                expandedCarouselSectionId: discover.id,
+            },
+        );
+        const status = container.querySelector('[role="status"]');
+        expect(status).not.toBeNull();
+        expect(status!.textContent).toBe('No more items to load.');
     });
 });

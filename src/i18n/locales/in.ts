@@ -7721,6 +7721,7 @@ export default {
       "signOut": "Keluar",
       "loadMore": "Muat Lebih Banyak",
       "loadMoreProgress": "Muat Lebih Banyak ({{loaded}} / {{total}} dimuat)",
+      "exploreEnd": "Tidak ada lagi konten untuk dimuat.",
       "viewAllCount": "Semua {{count}}",
       "carouselBack": "Kembali",
       "accordionCollapsedHint": "Ketuk bilah bagian di atas untuk membuka",
