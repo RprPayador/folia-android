@@ -15,6 +15,7 @@ export default defineConfig({
       name: 'render-probe',
       testDir: './test/ui',
       testMatch: '**/*.probe.ts',
+      testIgnore: ['android/**'],
     use: {
       ...baseConfig.use,
       ...(process.env.FOLIA_PROBE_BASE_URL ? {

@@ -56,6 +56,7 @@ export default defineConfig({
     {
       name: 'e2e',
       testDir: './test/ui',
+      testIgnore: ['android/**'],
     },
     {
       // 组件测试走 @playwright/test 内置的 mount fixture。它会导航到 baseURL，所以 baseURL
