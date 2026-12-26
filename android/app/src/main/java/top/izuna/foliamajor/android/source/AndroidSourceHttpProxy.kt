@@ -413,6 +413,7 @@ class AndroidSourceHttpProxy(
     private val streamRedirectHopTimeoutMs: Long = DEFAULT_STREAM_REDIRECT_HOP_TIMEOUT_MS,
     private val streamNegotiationDeadlineMs: Long = DEFAULT_STREAM_NEGOTIATION_DEADLINE_MS,
     private val requestTag: Any? = null,
+    private val isNetworkOnline: () -> Boolean = { true },
 ) {
     private val coverSemaphore = Semaphore(maxConcurrentCoverFetches.coerceAtLeast(1), true)
 
@@ -1037,16 +1038,50 @@ class AndroidSourceHttpProxy(
         var permitTransferred = false
         var activeResponse: Response? = null
 
+        fun tryOpenStaleCachedCover(uri: URI): Response? {
+            if (effectiveClient.cache == null) return null
+            val staleCacheControl = okhttp3.CacheControl.Builder()
+                .onlyIfCached()
+                .maxStale(Int.MAX_VALUE, TimeUnit.SECONDS)
+                .build()
+            val cacheReq = buildMediaRequestBuilder(
+                uri,
+                acceptHeader = "image/*,*/*;q=0.8",
+                rangeHeader = null,
+                isHead = isHead,
+            ).cacheControl(staleCacheControl).build()
+            return try {
+                val cached = effectiveClient.newCall(cacheReq).execute()
+                if (cached.isSuccessful || cached.code == 206) {
+                    cached
+                } else {
+                    cached.close()
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         return try {
             var hops = 0
             while (hops <= MAX_REDIRECTS) {
-                val reqBuilder = buildMediaRequestBuilder(
-                    currentUri,
-                    acceptHeader = "image/*,*/*;q=0.8",
-                    rangeHeader = null,
-                    isHead = isHead,
-                )
-                val res = effectiveClient.newCall(reqBuilder.build()).execute()
+                val res = if (!isNetworkOnline()) {
+                    tryOpenStaleCachedCover(currentUri)
+                        ?: return SourceStreamResponse(false, 504, "text/plain", ByteArrayInputStream(ByteArray(0)))
+                } else {
+                    val reqBuilder = buildMediaRequestBuilder(
+                        currentUri,
+                        acceptHeader = "image/*,*/*;q=0.8",
+                        rangeHeader = null,
+                        isHead = isHead,
+                    )
+                    try {
+                        effectiveClient.newCall(reqBuilder.build()).execute()
+                    } catch (ioErr: java.io.IOException) {
+                        tryOpenStaleCachedCover(currentUri) ?: throw ioErr
+                    }
+                }
                 activeResponse = res
                 if (res.code in setOf(301, 302, 303, 307, 308)) {
                     val location = res.header("Location")?.trim()

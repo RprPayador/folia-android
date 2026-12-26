@@ -103,12 +103,12 @@ class AndroidSourceSecretStore(
         val cleanId = sourceId.trim()
         require(isValidSourceId(cleanId)) { "Unsupported source id: $sourceId" }
         return synchronized(storeLock) {
-            storage.remove(cookiePrefKey(cleanId))
-            storage.remove(updatedPrefKey(cleanId))
-            storage.remove(oauthMetaPrefKey(cleanId))
             cookieCache[cleanId] = CacheEntry(null)
             updatedAtCache[cleanId] = CacheEntry(null)
             oauthMetaCache[cleanId] = CacheEntry(null)
+            storage.remove(cookiePrefKey(cleanId))
+            storage.remove(updatedPrefKey(cleanId))
+            storage.remove(oauthMetaPrefKey(cleanId))
             SourceCredentialStatus(sourceId = cleanId, hasCookie = false, updatedAt = null)
         }
     }
@@ -119,8 +119,8 @@ class AndroidSourceSecretStore(
         val cleanRefresh = refreshToken?.trim()?.takeIf { it.isNotEmpty() }
         synchronized(storeLock) {
             if (cleanRefresh == null && expiresAtMs == null) {
-                storage.remove(oauthMetaPrefKey(cleanId))
                 oauthMetaCache[cleanId] = CacheEntry(null)
+                storage.remove(oauthMetaPrefKey(cleanId))
                 return
             }
             val payload = org.json.JSONObject().apply {
@@ -172,8 +172,8 @@ class AndroidSourceSecretStore(
         val cleanId = sourceId.trim()
         if (!isValidSourceId(cleanId)) return
         synchronized(storeLock) {
-            storage.remove(oauthMetaPrefKey(cleanId))
             oauthMetaCache[cleanId] = CacheEntry(null)
+            storage.remove(oauthMetaPrefKey(cleanId))
         }
     }
 

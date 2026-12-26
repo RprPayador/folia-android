@@ -7,11 +7,13 @@ import { omni } from '../services/onlineMusic/omni';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl, getSongDurationMs } from '../services/onlineMusic/songMetadata';
 import { getSizedCoverUrl } from '../utils/coverUrl';
 import {
+    ANDROID_AUDIO_INTERRUPTION_EVENT,
     ANDROID_BACK_EVENT,
     ANDROID_BACKGROUND_EVENT,
     ANDROID_INSETS_CHANGED_EVENT,
     ANDROID_LOCAL_MEDIA_PROXY_PATH,
     ANDROID_MEDIA_ACTION_EVENT,
+    ANDROID_NETWORK_CHANGED_EVENT,
     ANDROID_PENDING_SHARED_CONTENT_GLOBAL,
     ANDROID_SHARED_CONTENT_EVENT,
     ANDROID_SOURCE_AUTH_CHANGED_EVENT,
@@ -19,13 +21,20 @@ import {
     getAndroidNativePlugin,
     isAndroidApp,
     runAndroidBackHandlers,
+    type AndroidAudioInterruptionEvent,
     type AndroidMediaActionEvent,
     type AndroidMediaStatePayload,
+    type AndroidNetworkStateEvent,
     type AndroidPluginListenerHandle,
     type AndroidSharedContentEvent,
     type AndroidSourceAuthChangedEvent,
     type AndroidSystemBarsState,
 } from '../utils/androidRuntime';
+import {
+    consumeTransientInterruptionResume,
+    recordAndroidAudioInterruption,
+} from '../services/androidAudioInterruption';
+import { recordAndroidNetworkState } from '../services/androidNetworkState';
 import {
     OUTSIDE_LINK_FAILURE_EVENT,
     type OutsideLinkFailureDetail,
@@ -535,6 +544,24 @@ export const useAndroidNativeBridge = ({
                 .catch((error: unknown) => console.warn('[AndroidBridge] Failed to read installed app info', error));
         }
 
+        if (typeof plugin.getAudioInterruptionState === 'function') {
+            void plugin.getAudioInterruptionState()
+                .then(state => {
+                    if (disposed) return;
+                    recordAndroidAudioInterruption(state);
+                })
+                .catch((error: unknown) => console.warn('[AndroidBridge] Failed to read audio interruption state', error));
+        }
+
+        if (typeof plugin.getNetworkState === 'function') {
+            void plugin.getNetworkState()
+                .then(state => {
+                    if (disposed) return;
+                    recordAndroidNetworkState(state);
+                })
+                .catch((error: unknown) => console.warn('[AndroidBridge] Failed to read network state', error));
+        }
+
         // Live system-bar changes arrive on two channels: the Capacitor plugin event and a plain browser
         // event the native shell dispatches itself. Both carry the same snapshot; the mirrored writes
         // are idempotent, so whichever lands first wins and the second is a no-op.
@@ -659,8 +686,38 @@ export const useAndroidNativeBridge = ({
             }
         };
 
+        const handleAudioInterruption = (event: AndroidAudioInterruptionEvent | null | undefined) => {
+            if (disposed || !event) return;
+            if (!recordAndroidAudioInterruption(event)) return;
+            const live = callbacksRef.current;
+            if (event.phase === 'noisy' || event.kind === 'becoming_noisy') {
+                live.onPause();
+                return;
+            }
+            if (event.phase === 'ended' && !event.active && consumeTransientInterruptionResume()) {
+                void Promise.resolve(live.onPlay()).catch((error: unknown) => {
+                    logPlaybackFailure({
+                        stage: 'native-action',
+                        song: live.currentSong,
+                        error,
+                    });
+                });
+            }
+        };
+
+        const handleNetworkStateChanged = (event: AndroidNetworkStateEvent | null | undefined) => {
+            if (disposed || !event) return;
+            recordAndroidNetworkState(event);
+        };
+
         const onBrowserMediaAction = (event: Event) => {
             handleMediaAction((event as CustomEvent<AndroidMediaActionEvent>).detail);
+        };
+        const onBrowserAudioInterruption = (event: Event) => {
+            handleAudioInterruption((event as CustomEvent<AndroidAudioInterruptionEvent>).detail);
+        };
+        const onBrowserNetworkChanged = (event: Event) => {
+            handleNetworkStateChanged((event as CustomEvent<AndroidNetworkStateEvent>).detail);
         };
         const onBrowserBackgroundChanged = (event: Event) => {
             const detail = (event as CustomEvent<{ background?: boolean } | null>).detail;
@@ -669,6 +726,8 @@ export const useAndroidNativeBridge = ({
             }
         };
         window.addEventListener(ANDROID_MEDIA_ACTION_EVENT, onBrowserMediaAction);
+        window.addEventListener(ANDROID_AUDIO_INTERRUPTION_EVENT, onBrowserAudioInterruption);
+        window.addEventListener(ANDROID_NETWORK_CHANGED_EVENT, onBrowserNetworkChanged);
         window.addEventListener(ANDROID_BACKGROUND_EVENT, onBrowserBackgroundChanged);
 
         const registerListeners = async () => {
@@ -678,6 +737,20 @@ export const useAndroidNativeBridge = ({
                     void mediaHandle.remove();
                 } else {
                     handles.push(mediaHandle);
+                }
+
+                const interruptionHandle = await plugin.addListener('audioInterruption', handleAudioInterruption);
+                if (disposed) {
+                    void interruptionHandle.remove();
+                } else {
+                    handles.push(interruptionHandle);
+                }
+
+                const networkHandle = await plugin.addListener('networkStateChanged', handleNetworkStateChanged);
+                if (disposed) {
+                    void networkHandle.remove();
+                } else {
+                    handles.push(networkHandle);
                 }
 
                 const bgHandle = await plugin.addListener('appBackgroundChanged', event => {
@@ -707,6 +780,8 @@ export const useAndroidNativeBridge = ({
             dismissalControllerRef.current?.dispose();
             window.removeEventListener(ANDROID_INSETS_CHANGED_EVENT, onBrowserInsetsChanged);
             window.removeEventListener(ANDROID_MEDIA_ACTION_EVENT, onBrowserMediaAction);
+            window.removeEventListener(ANDROID_AUDIO_INTERRUPTION_EVENT, onBrowserAudioInterruption);
+            window.removeEventListener(ANDROID_NETWORK_CHANGED_EVENT, onBrowserNetworkChanged);
             window.removeEventListener(ANDROID_BACKGROUND_EVENT, onBrowserBackgroundChanged);
             for (const handle of handles) {
                 void handle.remove();

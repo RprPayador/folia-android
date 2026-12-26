@@ -126,6 +126,11 @@ import type { WindowPlaybackHandoffRestoreStatus } from './components/app/playba
 import { useMediaSessionBridge } from './hooks/useMediaSessionBridge';
 import { useAndroidNativeBridge } from './hooks/useAndroidNativeBridge';
 import { getElectronBridge, isAndroidRuntime as detectAndroidRuntime, isElectronRuntime } from './platform/runtime';
+import {
+    clearTransientInterruptionResume,
+    isExternalTransientInterruptionActive,
+    markTransientInterruptionPause,
+} from './services/androidAudioInterruption';
 import { useDisplaySleepStore } from './stores/useDisplaySleepStore';
 import { supportsPonder, supportsScratchpad } from './utils/androidRuntime';
 import { useAndroidUiStore } from './components/android/androidUiStore';
@@ -2508,6 +2513,7 @@ export default function App() {
                 if (isHifiRoute()) return;
                 if (!automix.isActiveDeck(e.currentTarget)) return;
                 shouldAutoPlay.current = false;
+                clearTransientInterruptionResume();
                 if (!isShowingTail) currentTime.set(e.currentTarget.currentTime);
                 setupAudioAnalyzer();
                 playbackAutoSkipCountRef.current = 0;
@@ -2536,6 +2542,9 @@ export default function App() {
                 if (e.currentTarget.error) return;
                 shouldAutoPlay.current = false;
                 if (!e.currentTarget.ended) {
+                    if (isExternalTransientInterruptionActive()) {
+                        markTransientInterruptionPause();
+                    }
                     setPlayerState(PlayerState.PAUSED);
                 }
             }}

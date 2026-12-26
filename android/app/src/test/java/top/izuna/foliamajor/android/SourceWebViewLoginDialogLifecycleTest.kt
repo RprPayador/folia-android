@@ -1569,6 +1569,7 @@ class SourceWebViewLoginDialogLifecycleTest {
 
             allowSaveFinishLatch.countDown()
             assertTrue("Rollback did not clear cookie after concurrent cancel", rollbackCompletedLatch.await(5, TimeUnit.SECONDS))
+            bgExecutor.submit {}.get(5, TimeUnit.SECONDS)
 
             while (mainQueue.isNotEmpty()) {
                 mainQueue.removeAt(0).run()

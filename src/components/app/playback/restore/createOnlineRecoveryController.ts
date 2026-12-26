@@ -15,6 +15,7 @@ import { reloadAudioSrc, setCurrentSong, setPlayQueue, usePlaybackStore } from '
 import { askedSongKeyRef, startOfAskedSong } from '../currentSong';
 import { loadOnlineSongAudio } from '../source/songAudioSource';
 import { onlineFailureOf, type OnlineFailure } from '../../../../services/onlineMusic/failure/onlineFailureCase';
+import { isNetworkDefinitelyOffline } from '../../../../services/androidNetworkState';
 
 // src/components/app/playback/restore/createOnlineRecoveryController.ts
 
@@ -51,7 +52,14 @@ type RecoveryControllerParams = {
     persistLastPlaybackCache: (song: SongResult | null, queue: SongResult[]) => Promise<void>;
     onlineAudioUrlTtlMs: number;
     onlineAudioUrlRefreshBufferMs: number;
+    autoRetryDelaysMs?: readonly number[];
+    retrySleep?: (ms: number) => Promise<void>;
 };
+
+const DEFAULT_RECOVERY_RETRY_DELAYS_MS: readonly number[] = [800, 1600];
+const defaultRetrySleep = (ms: number): Promise<void> => new Promise(resolve => {
+    setTimeout(resolve, ms);
+});
 
 const PROXY_TARGET_URL_PARAMS = new Set(['url', 'target', 'src']);
 const EPHEMERAL_PROXY_QUERY_PARAMS = new Set([
@@ -181,6 +189,8 @@ export const createOnlineRecoveryController = ({
     persistLastPlaybackCache,
     onlineAudioUrlTtlMs,
     onlineAudioUrlRefreshBufferMs,
+    autoRetryDelaysMs = DEFAULT_RECOVERY_RETRY_DELAYS_MS,
+    retrySleep = defaultRetrySleep,
 }: RecoveryControllerParams) => {
     const shouldRefreshCurrentOnlineAudioSource = () => {
         if (!currentSong || isLocalPlaybackSong(currentSong) || isNavidromePlaybackSong(currentSong) || isStagePlaybackSong(currentSong)) {
@@ -236,7 +246,27 @@ export const createOnlineRecoveryController = ({
             }
 
             try {
-                const audioResult = await loadOnlineSongAudio(song, audioQuality, null, { bypassMediaCache });
+                const isStillCurrent = () => (
+                    askedSongKeyRef.current === songKey
+                    && startOfAskedSong() === start
+                    && Boolean(audioRef.current)
+                );
+                let audioResult = await loadOnlineSongAudio(song, audioQuality, null, { bypassMediaCache });
+                for (const delayMs of autoRetryDelaysMs) {
+                    if (
+                        audioResult.kind !== 'unavailable'
+                        || audioResult.failure.case !== 'unreachable'
+                        || !isStillCurrent()
+                        || isNetworkDefinitelyOffline()
+                    ) {
+                        break;
+                    }
+                    await retrySleep(delayMs);
+                    if (!isStillCurrent() || isNetworkDefinitelyOffline()) {
+                        break;
+                    }
+                    audioResult = await loadOnlineSongAudio(song, audioQuality, null, { bypassMediaCache });
+                }
                 if (askedSongKeyRef.current !== songKey || startOfAskedSong() !== start || !audioRef.current) {
                     if (audioResult.kind === 'ok' && audioResult.blobUrl) {
                         URL.revokeObjectURL(audioResult.blobUrl);

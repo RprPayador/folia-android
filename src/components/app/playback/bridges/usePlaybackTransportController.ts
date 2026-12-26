@@ -16,6 +16,7 @@ import { hifiTransport, isHifiRoute } from '../../../../services/hifi/hifiPlayba
 import { resumeHifiPlayback } from '../../../hifi/hifiRouteTransport';
 import { isExternalRoute, pauseExternalPlayback, resumeExternalPlayback } from '../../../../services/onlineMusic/externalPlayback';
 import { isCapacitorNativeAndroid } from '../../../../utils/androidRuntime';
+import { clearTransientInterruptionResume } from '../../../../services/androidAudioInterruption';
 import { hasActiveHlsBinding, isHlsAudioUrl } from '../../../../services/hlsAudioPlayback';
 import {
     hasMediaElementSource,
@@ -120,6 +121,7 @@ export function usePlaybackTransportController({
         const revision = ++transportRevision.current;
         wantsPlayback.current = true;
         noteExplicitResumeIntent();
+        clearTransientInterruptionResume();
 
         // mpv plays this song: no AudioContext, fade or analyser on that route. A replay after the
         // queue ended (mpv was stopped) goes through playSong, which writes the state itself.
@@ -461,6 +463,10 @@ export function usePlaybackTransportController({
         }
 
         if (settlePause()) {
+            clearTransientInterruptionResume();
+            setPlayerState(PlayerState.PAUSED);
+        } else {
+            clearTransientInterruptionResume();
             setPlayerState(PlayerState.PAUSED);
         }
     }, [activePlaybackContext, audioRef, audioSrc, currentTime, duration, getSyntheticStageLyricsTime, getTargetPlaybackVolume, isNowPlayingStageActive, isTransitionAudible, pauseDuringTransition, setPlayerState, shouldAutoPlayRef, stageActiveEntryKind, stageLyricsClockRef, syncOutputGain, syncStageLyricsClock]);
