@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { PlayerState, type SongResult, type UnifiedSong } from '../types';
+import type { AutomixDeckId } from '../services/automix/automixSession';
 import { omni } from '../services/onlineMusic/omni';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl, getSongDurationMs } from '../services/onlineMusic/songMetadata';
 import { getSizedCoverUrl } from '../utils/coverUrl';
@@ -50,6 +51,9 @@ export interface UseAndroidNativeBridgeOptions {
     duration: number;
     currentTime: MotionValue<number>;
     audioRef?: RefObject<HTMLAudioElement | null>;
+    getDisplayAudioElement?: () => HTMLAudioElement | null;
+    activeDeck?: AutomixDeckId;
+    isShowingTail?: boolean;
     unknownArtistLabel: string;
     currentView: 'home' | 'player' | 'lattice';
     isDaylight: boolean;
@@ -407,6 +411,9 @@ export const useAndroidNativeBridge = ({
     duration,
     currentTime,
     audioRef,
+    getDisplayAudioElement,
+    activeDeck,
+    isShowingTail,
     unknownArtistLabel,
     currentView,
     isDaylight,
@@ -1013,9 +1020,10 @@ export const useAndroidNativeBridge = ({
 
         const pushState = (overridePositionSec?: number) => {
             if (dismissalController.getState() !== 'none') return;
+            const displayAudioEl = getDisplayAudioElement?.() ?? audioRef?.current;
             const signalPos = currentTime.get();
-            const audioPos = audioRef?.current?.currentTime;
-            const audioDur = audioRef?.current?.duration;
+            const audioPos = displayAudioEl?.currentTime;
+            const audioDur = displayAudioEl?.duration;
             const posSec = typeof overridePositionSec === 'number' && Number.isFinite(overridePositionSec)
                 ? overridePositionSec
                 : (Number.isFinite(signalPos) && signalPos > 0)
@@ -1070,24 +1078,24 @@ export const useAndroidNativeBridge = ({
             });
         }
 
-        const audioEl = audioRef?.current;
+        const displayAudioEl = getDisplayAudioElement?.() ?? audioRef?.current;
         const handleAudioSeeked = () => {
-            if (!audioEl || dismissalController.getState() !== 'none') return;
-            const nextPos = audioEl.currentTime;
+            if (!displayAudioEl || dismissalController.getState() !== 'none') return;
+            const nextPos = displayAudioEl.currentTime;
             if (Number.isFinite(nextPos)) {
                 pushState(Math.max(0, nextPos));
             }
         };
         const handleAudioDurationReady = () => {
-            if (!audioEl || dismissalController.getState() !== 'none') return;
-            if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
+            if (!displayAudioEl || dismissalController.getState() !== 'none') return;
+            if (Number.isFinite(displayAudioEl.duration) && displayAudioEl.duration > 0) {
                 pushState();
             }
         };
-        if (audioEl && typeof audioEl.addEventListener === 'function') {
-            audioEl.addEventListener('seeked', handleAudioSeeked);
-            audioEl.addEventListener('loadedmetadata', handleAudioDurationReady);
-            audioEl.addEventListener('durationchange', handleAudioDurationReady);
+        if (displayAudioEl && typeof displayAudioEl.addEventListener === 'function') {
+            displayAudioEl.addEventListener('seeked', handleAudioSeeked);
+            displayAudioEl.addEventListener('loadedmetadata', handleAudioDurationReady);
+            displayAudioEl.addEventListener('durationchange', handleAudioDurationReady);
         }
 
         let timer: number | null = null;
@@ -1105,10 +1113,10 @@ export const useAndroidNativeBridge = ({
         return () => {
             cancelled = true;
             stopTimer();
-            if (audioEl && typeof audioEl.removeEventListener === 'function') {
-                audioEl.removeEventListener('seeked', handleAudioSeeked);
-                audioEl.removeEventListener('loadedmetadata', handleAudioDurationReady);
-                audioEl.removeEventListener('durationchange', handleAudioDurationReady);
+            if (displayAudioEl && typeof displayAudioEl.removeEventListener === 'function') {
+                displayAudioEl.removeEventListener('seeked', handleAudioSeeked);
+                displayAudioEl.removeEventListener('loadedmetadata', handleAudioDurationReady);
+                displayAudioEl.removeEventListener('durationchange', handleAudioDurationReady);
             }
             if (pushMediaStateRef.current === pushState) {
                 pushMediaStateRef.current = null;
@@ -1117,5 +1125,5 @@ export const useAndroidNativeBridge = ({
                 stopPositionSyncTimerRef.current = null;
             }
         };
-    }, [audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, isBuffering, isPlaying, storeAudioSrc, unknownArtistLabel]);
+    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, getDisplayAudioElement, isBuffering, isPlaying, isShowingTail, storeAudioSrc, unknownArtistLabel]);
 };

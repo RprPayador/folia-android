@@ -1157,9 +1157,10 @@ export function usePlaybackQueueController({
             }
         };
 
+        const isCurrentLyricsRequest = () => askedSongKeyRef.current === songKey && startOfAskedSong() === askedStart;
         const lyricAbortController = new AbortController();
         const syncLyricAbort = () => {
-            if (askedSongKeyRef.current !== songKey || startOfAskedSong() !== askedStart) {
+            if (!isCurrentLyricsRequest()) {
                 lyricAbortController.abort();
             }
         };
@@ -1168,7 +1169,7 @@ export function usePlaybackQueueController({
         try {
             await loadOnlineSongLyrics(song, prefetched, userId, {
                 initialOnlineLyricsState: onlineLyricsState,
-                isCurrent: () => askedSongKeyRef.current === songKey,
+                isCurrent: isCurrentLyricsRequest,
                 signal: lyricAbortController.signal,
                 onLyrics: resolvedLyrics => setLyrics(resolvedLyrics),
                 onPureMusicChange: isPureMusic => {
@@ -1198,16 +1199,23 @@ export function usePlaybackQueueController({
                     schedulePrefetch();
                 },
             });
-            if (askedSongKeyRef.current !== songKey || startOfAskedSong() !== askedStart) cancelStatusLoading(loadingMessage);
-            // The load has ended; a song still asked for that it left without lyrics may get some from a mod
-            // (not an item of a kind with no lyrics, plan §4.4).
-            if (askedSongKeyRef.current === songKey && itemTraits(song).lyrics !== 'none') supplyLyricsAfterEmptyLoad();
+            if (!isCurrentLyricsRequest()) {
+                cancelStatusLoading(loadingMessage);
+            } else if (itemTraits(song).lyrics !== 'none') {
+                // The load has ended; a song still asked for that it left without lyrics may get some from a mod
+                // (not an item of a kind with no lyrics, plan §4.4).
+                supplyLyricsAfterEmptyLoad();
+            }
         } catch (error) {
+            if (!isCurrentLyricsRequest()) {
+                cancelStatusLoading(loadingMessage);
+                return;
+            }
             console.warn('[App] Lyric fetch failed', error);
             failStatusLoading(loadingMessage, t('status.bestLyricsMatchFailed'));
             setLyrics(null);
             setIsLyricsLoading(false);
-            if (askedSongKeyRef.current === songKey) supplyLyricsAfterEmptyLoad();
+            if (itemTraits(song).lyrics !== 'none') supplyLyricsAfterEmptyLoad();
         } finally {
             unsubscribeAskedSong();
         }

@@ -1289,3 +1289,229 @@ describe('Android background audio transport and autoplay continuity', () => {
         expect(deck.paused).toBe(false);
     });
 });
+
+describe('useAndroidNativeBridge display-deck alignment and unified seek delegation', () => {
+    const createDeckElement = (currentTime: number, duration: number) => {
+        const listeners = new Map<string, Set<() => void>>();
+        return {
+            currentTime,
+            duration,
+            addEventListener: vi.fn((event: string, fn: () => void) => {
+                if (!listeners.has(event)) listeners.set(event, new Set());
+                listeners.get(event)!.add(fn);
+            }),
+            removeEventListener: vi.fn((event: string, fn: () => void) => {
+                listeners.get(event)?.delete(fn);
+            }),
+            dispatch(event: string) {
+                for (const fn of Array.from(listeners.get(event) ?? [])) fn();
+            },
+            listenerCount(event: string) {
+                return listeners.get(event)?.size ?? 0;
+            },
+        };
+    };
+
+    const installPlugin = () => {
+        const listeners: Record<string, ((event: unknown) => void)[]> = {};
+        const plugin = {
+            updateMediaState: vi.fn(() => Promise.resolve()),
+            clearMediaState: vi.fn(() => Promise.resolve()),
+            moveTaskToBack: vi.fn(() => Promise.resolve()),
+            getSafeAreaInsets: vi.fn(() => Promise.resolve({
+                top: 0, right: 0, bottom: 0, left: 0,
+                immersive: false, statusBarVisible: true, navigationBarVisible: true,
+            })),
+            setImmersiveMode: vi.fn(() => Promise.resolve({
+                top: 0, right: 0, bottom: 0, left: 0,
+                immersive: false, statusBarVisible: true, navigationBarVisible: true,
+            })),
+            getImmersiveMode: vi.fn(() => Promise.resolve({
+                immersive: false, statusBarVisible: true, navigationBarVisible: true,
+            })),
+            setKeepScreenOn: vi.fn(() => Promise.resolve()),
+            setSystemBarAppearance: vi.fn(() => Promise.resolve()),
+            addListener: vi.fn(async (eventName: string, listener: (event: unknown) => void) => {
+                listeners[eventName] ??= [];
+                listeners[eventName].push(listener);
+                return { remove: vi.fn(() => Promise.resolve()) };
+            }),
+        };
+        (window as unknown as { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: { FoliaAndroid: plugin },
+        };
+        return { plugin, listeners };
+    };
+
+    it('reads fallback duration and position from getDisplayAudioElement (tail deck) during Automix blend instead of activeDeck audioRef', async () => {
+        const { plugin } = installPlugin();
+        const tailDeck = createDeckElement(145, 240);
+        const incomingDeck = createDeckElement(2, 190);
+        const audioRef = { current: incomingDeck as unknown as HTMLAudioElement };
+        const timeSignal = motionValue(0);
+
+        function Probe() {
+            useAndroidNativeBridge({
+                currentSong: { ...sampleSong, durationMs: 0 },
+                cachedCoverUrl: null,
+                playerState: PlayerState.PLAYING,
+                duration: 0,
+                currentTime: timeSignal,
+                audioRef,
+                getDisplayAudioElement: () => tailDeck as unknown as HTMLAudioElement,
+                activeDeck: 'B',
+                isShowingTail: true,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+            await Promise.resolve();
+        });
+
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            durationMs: 240000,
+            positionMs: 145000,
+        }));
+    });
+
+    it('rebinds seeked/loadedmetadata/durationchange listeners to the new display deck when activeDeck or isShowingTail changes', async () => {
+        const { plugin } = installPlugin();
+        const deckA = createDeckElement(60, 200);
+        const deckB = createDeckElement(10, 300);
+        const audioRef = { current: deckA as unknown as HTMLAudioElement };
+        const timeSignal = motionValue(0);
+
+        let displayedDeck = deckA;
+        const getDisplayAudioElement = () => displayedDeck as unknown as HTMLAudioElement;
+
+        function Probe({ activeDeck, isShowingTail }: { activeDeck: 'A' | 'B'; isShowingTail: boolean }) {
+            useAndroidNativeBridge({
+                currentSong: { ...sampleSong, durationMs: 0 },
+                cachedCoverUrl: null,
+                playerState: PlayerState.PLAYING,
+                duration: 0,
+                currentTime: timeSignal,
+                audioRef,
+                getDisplayAudioElement,
+                activeDeck,
+                isShowingTail,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { activeDeck: 'A', isShowingTail: false }));
+            await Promise.resolve();
+        });
+
+        expect(deckA.listenerCount('seeked')).toBe(1);
+        expect(deckA.listenerCount('loadedmetadata')).toBe(1);
+        expect(deckA.listenerCount('durationchange')).toBe(1);
+        expect(deckB.listenerCount('seeked')).toBe(0);
+
+        // Switch display deck to deckB via activeDeck/isShowingTail change.
+        displayedDeck = deckB;
+        audioRef.current = deckB as unknown as HTMLAudioElement;
+        await act(async () => {
+            root!.render(React.createElement(Probe, { activeDeck: 'B', isShowingTail: false }));
+            await Promise.resolve();
+        });
+
+        expect(deckA.listenerCount('seeked')).toBe(0);
+        expect(deckA.listenerCount('loadedmetadata')).toBe(0);
+        expect(deckA.listenerCount('durationchange')).toBe(0);
+        expect(deckB.listenerCount('seeked')).toBe(1);
+        expect(deckB.listenerCount('loadedmetadata')).toBe(1);
+        expect(deckB.listenerCount('durationchange')).toBe(1);
+
+        plugin.updateMediaState.mockClear();
+        deckB.currentTime = 42;
+        deckB.dispatch('seeked');
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            durationMs: 300000,
+            positionMs: 42000,
+        }));
+    });
+
+    it('delegates native seekTo to unified seek handler covering blend cancellation, pause-fade cancellation, and external route clamping', async () => {
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const { plugin, listeners } = installPlugin();
+        const tailDeck = createDeckElement(120, 226);
+        const timeSignal = motionValue(120);
+        const seekMainAudio = vi.fn((clampedSec: number) => {
+            tailDeck.currentTime = clampedSec;
+            timeSignal.set(clampedSec);
+        });
+
+        function Probe() {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PLAYING,
+                duration: 226,
+                currentTime: timeSignal,
+                getDisplayAudioElement: () => tailDeck as unknown as HTMLAudioElement,
+                activeDeck: 'B',
+                isShowingTail: true,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: timeSec => {
+                    const clamped = Math.min(Math.max(0, timeSec), 226);
+                    seekMainAudio(clamped);
+                },
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+            await Promise.resolve();
+        });
+
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            listeners.mediaAction?.[0]?.({ action: 'seekTo', positionMs: 300000, seq: 99 });
+            await Promise.resolve();
+        });
+
+        expect(seekMainAudio).toHaveBeenCalledWith(226);
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            durationMs: 226000,
+            positionMs: 226000,
+        }));
+    });
+});

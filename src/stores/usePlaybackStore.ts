@@ -38,6 +38,8 @@ type PlaybackStoreState = {
     // ---- raw ----
     currentSong: SongResult | null;
     audioSrc: string | null;
+    /** Monotonic generation bumped only when a caller explicitly requests reloading the active audio source (even for the same URL). */
+    reloadToken: number;
     lyrics: LyricData | null;
     activeLocalLyricsSource: ActiveLocalLyricsSource | null;
     cachedCoverUrl: string | null;
@@ -88,6 +90,7 @@ type PlaybackStoreState = {
 
     setCurrentSong: SetState<SongResult | null>;
     setAudioSrc: SetState<string | null>;
+    reloadAudioSrc: (next: string | null) => void;
     setLyricsState: SetState<LyricData | null>;
     setActiveLocalLyricsSource: SetState<ActiveLocalLyricsSource | null>;
     setCachedCoverUrl: SetState<string | null>;
@@ -125,6 +128,7 @@ const readStoredReplayGainMode = (): ReplayGainMode => {
 export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     currentSong: null,
     audioSrc: null,
+    reloadToken: 0,
     lyrics: null,
     activeLocalLyricsSource: null,
     cachedCoverUrl: null,
@@ -155,6 +159,12 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
         const resolved = resolve(next, prev);
         if (Object.is(resolved, prev)) return;
         set({ audioSrc: resolved });
+    },
+    reloadAudioSrc: (next) => {
+        set(state => ({
+            audioSrc: next,
+            reloadToken: state.reloadToken + 1,
+        }));
     },
     // Plain setter: the extension transform (Folium `lyrics.transform`) runs in the lyrics
     // pipeline (createLyricsSetter), so functional updates here never re-transform.
@@ -275,6 +285,7 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
 
 export const setCurrentSong: SetState<SongResult | null> = (next) => usePlaybackStore.getState().setCurrentSong(next);
 export const setAudioSrc: SetState<string | null> = (next) => usePlaybackStore.getState().setAudioSrc(next);
+export const reloadAudioSrc = (next: string | null) => usePlaybackStore.getState().reloadAudioSrc(next);
 export const setLyricsState: SetState<LyricData | null> = (next) => usePlaybackStore.getState().setLyricsState(next);
 export const setActiveLocalLyricsSource: SetState<ActiveLocalLyricsSource | null> = (next) => usePlaybackStore.getState().setActiveLocalLyricsSource(next);
 export const setCachedCoverUrl: SetState<string | null> = (next) => usePlaybackStore.getState().setCachedCoverUrl(next);

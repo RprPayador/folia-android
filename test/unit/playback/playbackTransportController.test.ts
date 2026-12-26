@@ -259,6 +259,55 @@ describe('transport failure reasons', () => {
         );
         warnSpy.mockRestore();
     });
+    it('forces online recovery when user clicks play on an errored <audio> element', async () => {
+        const host = mount();
+        (host.audio as unknown as { error: { code: number; message: string } | null }).error = {
+            code: 2,
+            message: 'MEDIA_ERR_NETWORK',
+        };
+        host.recover.mockResolvedValueOnce({ recovered: true });
+
+        await act(async () => { await host.actions().resumePlayback(); });
+
+        expect(host.audio.play).not.toHaveBeenCalled();
+        expect(host.recover).toHaveBeenCalledWith(expect.objectContaining({
+            failedSrc: 'fixture.mp3',
+            autoplay: true,
+            force: true,
+        }));
+    });
+    it('forces online recovery when user clicks play on an HLS track whose HLS binding was torn down', async () => {
+        const hlsUrl = 'https://cf-hls-media.sndcdn.com/playlist/42/playlist.m3u8';
+        usePlaybackStore.setState({
+            audioSrc: hlsUrl,
+            playerState: PlayerState.PAUSED,
+        });
+        const host = mount();
+        host.audio.currentSrc = '';
+        host.recover.mockResolvedValueOnce({ recovered: true });
+
+        await act(async () => { await host.actions().resumePlayback(); });
+
+        expect(host.audio.play).not.toHaveBeenCalled();
+        expect(host.recover).toHaveBeenCalledWith(expect.objectContaining({
+            failedSrc: hlsUrl,
+            autoplay: true,
+            force: true,
+        }));
+    });
+    it('passes force: true to recoverOnlinePlaybackSource when manual play() rejects with a non-AbortError media error', async () => {
+        const playError = new DOMException('The element has no supported sources.', 'NotSupportedError');
+        const host = mount({ audioPlay: Promise.reject(playError) });
+        host.recover.mockResolvedValueOnce({ recovered: true });
+
+        await act(async () => { await host.actions().resumePlayback(); });
+
+        expect(host.recover).toHaveBeenCalledWith(expect.objectContaining({
+            failedSrc: 'fixture.mp3',
+            autoplay: true,
+            force: true,
+        }));
+    });
 });
 describe('transport on the HiFi route', () => {
     // mpv has the song: the deck has no source, and the AudioContext, the fade and the analyser stay out of it.

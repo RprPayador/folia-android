@@ -94,12 +94,14 @@ export function usePlaybackAudioBridge({
     // Read here rather than passed in: all store fields or i18n.
     const { t } = useTranslation();
     const audioSrc = usePlaybackStore(state => state.audioSrc);
+    const reloadToken = usePlaybackStore(state => state.reloadToken);
     const currentSong = usePlaybackStore(state => state.currentSong);
     const playerState = usePlaybackStore(state => state.playerState);
     const replayGainMode = usePlaybackStore(state => state.replayGainMode);
     const enableMediaCache = useAudioSettingsStore(state => state.enableMediaCache);
 
     const previousAudioSrcRef = useRef<string | null>(null);
+    const previousReloadTokenRef = useRef<number>(reloadToken);
     const playAttemptIdRef = useRef(0);
     const bgPauseGuardCleanupRef = useRef<(() => void) | null>(null);
     const latestSongRef = useRef(currentSong);
@@ -355,14 +357,17 @@ export function usePlaybackAudioBridge({
         const audioElement = audioRef.current;
         if (!audioElement) {
             previousAudioSrcRef.current = audioSrc;
+            previousReloadTokenRef.current = reloadToken;
             return;
         }
 
-        if (previousAudioSrcRef.current !== audioSrc) {
+        const srcChanged = previousAudioSrcRef.current !== audioSrc;
+        const reloadRequested = previousReloadTokenRef.current !== reloadToken;
+        if (srcChanged || reloadRequested) {
             playAttemptIdRef.current += 1;
             bgPauseGuardCleanupRef.current?.();
             bgPauseGuardCleanupRef.current = null;
-            if (audioSrc && previousAudioSrcRef.current && !isHlsAudioUrl(audioSrc)) {
+            if (audioSrc && (previousAudioSrcRef.current || reloadRequested) && !isHlsAudioUrl(audioSrc)) {
                 // Mark as programmatic so the async DOM pause event from switching track src never
                 // cancels the new track's autoplay intent or flips playerState to PAUSED.
                 if (!audioElement.paused && !audioElement.ended) {
@@ -374,7 +379,8 @@ export function usePlaybackAudioBridge({
         }
 
         previousAudioSrcRef.current = audioSrc;
-    }, [audioRef, audioSrc]);
+        previousReloadTokenRef.current = reloadToken;
+    }, [audioRef, audioSrc, reloadToken]);
 
     useEffect(() => {
         if (audioSrc && audioRef.current) {
@@ -581,7 +587,7 @@ export function usePlaybackAudioBridge({
                 }
             }
         }
-    }, [audioRef, audioSrc, getTargetPlaybackVolume, hlsReadyRevision, isAutoplayHeld, isLyricsLoading, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldAutoPlayRef, suppressAutoplayRef, syncOutputGain, t]);
+    }, [audioRef, audioSrc, getTargetPlaybackVolume, hlsReadyRevision, isAutoplayHeld, isLyricsLoading, reloadToken, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldAutoPlayRef, suppressAutoplayRef, syncOutputGain, t]);
 
     // Tells this bridge that the active deck ALREADY holds `src` and is sounding it, so the next time
     // `audioSrc` settles on that value the reload effect above treats it as a no-op instead of calling

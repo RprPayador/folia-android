@@ -11,7 +11,7 @@ import {
     isStagePlaybackSong,
     replacePlaybackSongWhereQueued,
 } from '../../../../utils/appPlaybackGuards';
-import { setAudioSrc, setCurrentSong, setPlayQueue, usePlaybackStore } from '../../../../stores/usePlaybackStore';
+import { reloadAudioSrc, setCurrentSong, setPlayQueue, usePlaybackStore } from '../../../../stores/usePlaybackStore';
 import { askedSongKeyRef, startOfAskedSong } from '../currentSong';
 import { loadOnlineSongAudio } from '../source/songAudioSource';
 import { onlineFailureOf, type OnlineFailure } from '../../../../services/onlineMusic/failure/onlineFailureCase';
@@ -281,7 +281,7 @@ export const createOnlineRecoveryController = ({
                 // A fresh address must not undo a pause pressed while it was asked for.
                 shouldAutoPlayRef.current = autoplay && (shouldAutoplay?.() ?? true);
                 currentOnlineAudioUrlFetchedAtRef.current = audioResult.fetchedAt;
-                setAudioSrc(audioResult.audioSrc);
+                reloadAudioSrc(audioResult.audioSrc);
                 return { recovered: true };
             } catch (error) {
                 console.error('[App] Failed to recover online playback source', error);
