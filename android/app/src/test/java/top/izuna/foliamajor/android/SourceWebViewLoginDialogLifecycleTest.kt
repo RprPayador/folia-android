@@ -24,8 +24,11 @@ import top.izuna.foliamajor.android.source.RenderProcessGoneOutcome
 import top.izuna.foliamajor.android.source.RenderProcessGoneTarget
 import top.izuna.foliamajor.android.source.SourceProxyRegistry
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
+import java.util.ArrayDeque
 import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 
@@ -73,6 +76,48 @@ class SourceWebViewLoginDialogLifecycleTest {
     private fun createSecretStore(): AndroidSourceSecretStore {
         val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
         return AndroidSourceSecretStore(MapStorage(), InMemoryAesGcmCipher(keyGen.generateKey()))
+    }
+
+    private open class DirectTestExecutor : AbstractExecutorService() {
+        val submittedCount = AtomicInteger(0)
+        override fun shutdown() {}
+        override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
+        override fun isShutdown(): Boolean = false
+        override fun isTerminated(): Boolean = false
+        override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = true
+        override fun execute(command: Runnable) {
+            submittedCount.incrementAndGet()
+            command.run()
+        }
+    }
+
+    private class ToggleableRejectingExecutor(
+        var rejectSubmissions: Boolean = true,
+        var shutdownFlag: Boolean = false,
+    ) : DirectTestExecutor() {
+        override fun isShutdown(): Boolean = shutdownFlag
+        override fun isTerminated(): Boolean = shutdownFlag
+        override fun execute(command: Runnable) {
+            submittedCount.incrementAndGet()
+            if (rejectSubmissions) {
+                throw RejectedExecutionException("Simulated executor saturation/shutdown")
+            }
+            command.run()
+        }
+    }
+
+    private class ManualQueueExecutor : DirectTestExecutor() {
+        val queue = ArrayDeque<Runnable>()
+        override fun execute(command: Runnable) {
+            submittedCount.incrementAndGet()
+            queue.addLast(command)
+        }
+
+        fun drainAll() {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().run()
+            }
+        }
     }
 
     @After
@@ -657,5 +702,393 @@ class SourceWebViewLoginDialogLifecycleTest {
         )
         assertEquals(1, deadHostCount.get())
         assertEquals(false to true, deadHostResult)
+    }
+
+    @Test
+    fun persistCapturedCookieHandlesRejectedExecutionResetsFlagAndAllowsRetry() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val store = createSecretStore()
+        val host = FakeHostActivity()
+        val executor = ToggleableRejectingExecutor(rejectSubmissions = true)
+        val finishedCount = AtomicInteger(0)
+        var lastResult: Pair<Boolean, Boolean>? = null
+
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = executor,
+        ) { authenticated, cancelled ->
+            finishedCount.incrementAndGet()
+            lastResult = authenticated to cancelled
+        }
+        dialog.mainDispatcher = { runnable -> runnable.run() }
+
+        // First attempt hits RejectedExecutionException: must not crash, must reset persistingCookie and show error banner.
+        dialog.persistCapturedCookie("identity=secret_retry_token_999") {}
+
+        assertEquals(1, executor.submittedCount.get())
+        assertFalse("persistingCookie must reset after RejectedExecutionException", dialog.persistingCookie)
+        assertFalse("Dialog must remain open so user can retry or dismiss", dialog.isDestroyed)
+        assertEquals(0, finishedCount.get())
+        assertNull("Cookie must not be saved on rejected execution", store.readCookie(policy.sourceId))
+        assertNotNull("Inline error banner must be displayed on rejection", dialog.lastErrorBannerMessage)
+        assertFalse(
+            "Error banner must never leak cookie secret",
+            dialog.lastErrorBannerMessage.orEmpty().contains("secret_retry_token_999"),
+        )
+
+        // Once executor recovers, retry must succeed because persistingCookie was properly reset.
+        executor.rejectSubmissions = false
+        val flushed = AtomicBoolean(false)
+        dialog.persistCapturedCookie("identity=secret_retry_token_999") {
+            flushed.set(true)
+        }
+
+        assertTrue("Flush must run on retry", flushed.get())
+        assertEquals("identity=secret_retry_token_999", store.readCookie(policy.sourceId))
+        assertFalse("persistingCookie must reset after completion", dialog.persistingCookie)
+        assertTrue("Dialog must be marked destroyed after authenticated finish", dialog.isDestroyed)
+        assertEquals(1, finishedCount.get())
+        assertEquals(true to false, lastResult)
+    }
+
+    @Test
+    fun shutdownExecutorRejectsSafelyWithoutThrowingOrLockingState() {
+        val policy = SourceProxyRegistry().get("soundcloud")!!
+        val store = createSecretStore()
+        val host = FakeHostActivity()
+        val shutdownExecutor = ToggleableRejectingExecutor(rejectSubmissions = true, shutdownFlag = true)
+        val finishedCount = AtomicInteger(0)
+        var lastResult: Pair<Boolean, Boolean>? = null
+
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = shutdownExecutor,
+        ) { authenticated, cancelled ->
+            finishedCount.incrementAndGet()
+            lastResult = authenticated to cancelled
+        }
+        dialog.mainDispatcher = { runnable -> runnable.run() }
+
+        dialog.persistCapturedCookie("oauth_token=sc_secret_token_123456") {}
+
+        // Pre-check skips execute() when executor.isShutdown is already true.
+        assertEquals(0, shutdownExecutor.submittedCount.get())
+        assertFalse(dialog.persistingCookie)
+        assertFalse(dialog.isDestroyed)
+        assertEquals(0, finishedCount.get())
+        assertNotNull(dialog.lastErrorBannerMessage)
+
+        // Safe teardown via dismiss() after rejection.
+        dialog.dismiss()
+        assertTrue(dialog.isDestroyed)
+        assertFalse(dialog.persistingCookie)
+        assertEquals(1, finishedCount.get())
+        assertEquals(false to true, lastResult)
+    }
+
+    @Test
+    fun ioEntryPointsHandleRejectedExecutionGracefullyWithoutCrashing() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val store = createSecretStore()
+        val host = FakeHostActivity()
+        val rejectingExecutor = ToggleableRejectingExecutor(rejectSubmissions = true)
+        val finishedCount = AtomicInteger(0)
+        val readyCalls = AtomicInteger(0)
+        val flushCalls = AtomicInteger(0)
+
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = rejectingExecutor,
+        ) { _, _ ->
+            finishedCount.incrementAndGet()
+        }
+        dialog.mainDispatcher = { runnable -> runnable.run() }
+        dialog.cookieFlusher = { flushCalls.incrementAndGet() }
+
+        // scheduleInitialCookieClear falls back to onReady when IO submission is rejected while active.
+        val clearedSubmitted = dialog.scheduleInitialCookieClear(
+            clearCookies = { flushCalls.incrementAndGet() },
+            onReady = { readyCalls.incrementAndGet() },
+        )
+        assertFalse(clearedSubmitted)
+        assertEquals(0, flushCalls.get())
+        assertEquals(1, readyCalls.get())
+
+        // onHostResumed and handleManualRefreshAndCheck must not throw on RejectedExecutionException.
+        dialog.onHostResumed()
+        dialog.handleManualRefreshAndCheck()
+
+        assertEquals(0, flushCalls.get())
+        assertEquals(0, finishedCount.get())
+        assertFalse(dialog.isDestroyed)
+        assertFalse(dialog.persistingCookie)
+    }
+
+    @Test
+    fun destroyedDialogRejectsNewSubmissionsAcrossAllEntryPoints() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val store = createSecretStore()
+        val host = FakeHostActivity()
+        val executor = DirectTestExecutor()
+        val finishedCount = AtomicInteger(0)
+        val flushCalls = AtomicInteger(0)
+        val readyCalls = AtomicInteger(0)
+        val rejectedCalls = AtomicInteger(0)
+
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = executor,
+        ) { _, _ ->
+            finishedCount.incrementAndGet()
+        }
+        dialog.mainDispatcher = { runnable -> runnable.run() }
+        dialog.cookieFlusher = { flushCalls.incrementAndGet() }
+
+        dialog.dismiss()
+        assertTrue(dialog.isDestroyed)
+        assertEquals(1, finishedCount.get())
+
+        val accepted = dialog.submitIoTask(
+            taskName = "afterDestroy",
+            onRejected = { rejectedCalls.incrementAndGet() },
+        ) {
+            flushCalls.incrementAndGet()
+        }
+        assertFalse(accepted)
+        assertEquals(1, rejectedCalls.get())
+
+        dialog.persistCapturedCookie("identity=should_not_save_123456") {
+            flushCalls.incrementAndGet()
+        }
+        assertFalse(
+            dialog.scheduleInitialCookieClear(
+                clearCookies = { flushCalls.incrementAndGet() },
+                onReady = { readyCalls.incrementAndGet() },
+            ),
+        )
+        dialog.onHostResumed()
+        dialog.handleManualRefreshAndCheck()
+        assertFalse(dialog.loadVerificationUrl("https://bandcamp.com/login_verify?token=abc"))
+
+        assertEquals("Executor must not receive tasks after destroy", 0, executor.submittedCount.get())
+        assertEquals(0, flushCalls.get())
+        assertEquals(0, readyCalls.get())
+        assertNull(store.readCookie(policy.sourceId))
+        assertNull(dialog.lastErrorBannerMessage)
+        assertFalse(dialog.persistingCookie)
+        assertEquals("onFinished must still be called only once", 1, finishedCount.get())
+    }
+
+    @Test
+    fun queuedTasksAreSkippedAndFlagResetsWhenDialogDismissesBeforeExecution() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val store = createSecretStore()
+        val host = FakeHostActivity()
+        val queuedExecutor = ManualQueueExecutor()
+        val mainQueue = ArrayDeque<Runnable>()
+        val finishedCount = AtomicInteger(0)
+        var lastResult: Pair<Boolean, Boolean>? = null
+        val flushCalls = AtomicInteger(0)
+        val readyCalls = AtomicInteger(0)
+
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = queuedExecutor,
+        ) { authenticated, cancelled ->
+            finishedCount.incrementAndGet()
+            lastResult = authenticated to cancelled
+        }
+        dialog.mainDispatcher = { runnable -> mainQueue.addLast(runnable) }
+        dialog.cookieFlusher = { flushCalls.incrementAndGet() }
+
+        assertTrue(
+            dialog.scheduleInitialCookieClear(
+                clearCookies = { flushCalls.incrementAndGet() },
+                onReady = { readyCalls.incrementAndGet() },
+            ),
+        )
+        dialog.onHostResumed()
+        dialog.handleManualRefreshAndCheck()
+        dialog.persistCapturedCookie("identity=queued_secret_123456") {
+            flushCalls.incrementAndGet()
+        }
+
+        assertTrue("persistingCookie should be true while persist task is queued", dialog.persistingCookie)
+        assertEquals(4, queuedExecutor.queue.size)
+
+        // Dismiss dialog before any queued background task runs.
+        dialog.dismiss()
+        assertTrue(dialog.isDestroyed)
+        assertFalse("dismiss() must clear persistingCookie immediately", dialog.persistingCookie)
+        assertEquals(1, finishedCount.get())
+        assertEquals(false to true, lastResult)
+
+        // Drain all queued IO tasks and any queued main-thread callbacks.
+        queuedExecutor.drainAll()
+        while (mainQueue.isNotEmpty()) {
+            mainQueue.removeFirst().run()
+        }
+
+        assertEquals("No background flush should execute after destroy", 0, flushCalls.get())
+        assertEquals("No onReady UI callback should execute after destroy", 0, readyCalls.get())
+        assertNull("Cookie must not be persisted after destroy", store.readCookie(policy.sourceId))
+        assertNull("Error banner must not be updated after destroy", dialog.lastErrorBannerMessage)
+        assertFalse(dialog.persistingCookie)
+        assertEquals(1, finishedCount.get())
+        assertEquals(false to true, lastResult)
+    }
+
+    @Test
+    fun midFlightDestroyDuringFlushOrBeforeMainCallbackSuppressesLateCompletion() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+
+        // Case 1: Dialog dismissed while flushCookies() is running -> saveCookie() must be skipped.
+        val storeA = createSecretStore()
+        val hostA = FakeHostActivity()
+        val finishedA = AtomicInteger(0)
+        var resultA: Pair<Boolean, Boolean>? = null
+        val dialogA = SourceWebViewLoginDialog(
+            activity = hostA,
+            policy = policy,
+            secretStore = storeA,
+            ioExecutor = DirectTestExecutor(),
+        ) { authenticated, cancelled ->
+            finishedA.incrementAndGet()
+            resultA = authenticated to cancelled
+        }
+        dialogA.mainDispatcher = { runnable -> runnable.run() }
+
+        dialogA.persistCapturedCookie("identity=midflight_flush_123456") {
+            dialogA.dismiss()
+        }
+
+        assertTrue(dialogA.isDestroyed)
+        assertFalse(dialogA.persistingCookie)
+        assertNull("saveCookie must be skipped when destroyed during flush", storeA.readCookie(policy.sourceId))
+        assertEquals(1, finishedA.get())
+        assertEquals(false to true, resultA)
+
+        // Case 2: Dialog dismissed after saveCookie() completes but before main-thread finish(true, false) drains.
+        val storeB = createSecretStore()
+        val hostB = FakeHostActivity()
+        val mainQueueB = ArrayDeque<Runnable>()
+        val finishedB = AtomicInteger(0)
+        var resultB: Pair<Boolean, Boolean>? = null
+        val dialogB = SourceWebViewLoginDialog(
+            activity = hostB,
+            policy = policy,
+            secretStore = storeB,
+            ioExecutor = DirectTestExecutor(),
+        ) { authenticated, cancelled ->
+            finishedB.incrementAndGet()
+            resultB = authenticated to cancelled
+        }
+        dialogB.mainDispatcher = { runnable -> mainQueueB.addLast(runnable) }
+
+        dialogB.persistCapturedCookie("identity=midflight_main_123456") {}
+        assertEquals(1, mainQueueB.size)
+
+        dialogB.dismiss()
+        assertEquals(1, finishedB.get())
+        assertEquals(false to true, resultB)
+        assertFalse(dialogB.persistingCookie)
+
+        while (mainQueueB.isNotEmpty()) {
+            mainQueueB.removeFirst().run()
+        }
+
+        assertEquals("Late main callback must not invoke onFinished again", 1, finishedB.get())
+        assertEquals(false to true, resultB)
+        assertFalse(dialogB.persistingCookie)
+    }
+
+    @Test
+    fun deadHostActivityRejectsSubmissionAndSettlesOnResumeWithoutSubmittingIo() {
+        val policy = SourceProxyRegistry().get("soundcloud")!!
+        val store = createSecretStore()
+        val host = FakeHostActivity(destroyedState = true)
+        val executor = DirectTestExecutor()
+        val finishedCount = AtomicInteger(0)
+        var lastResult: Pair<Boolean, Boolean>? = null
+
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = executor,
+        ) { authenticated, cancelled ->
+            finishedCount.incrementAndGet()
+            lastResult = authenticated to cancelled
+        }
+        dialog.mainDispatcher = { runnable -> runnable.run() }
+
+        assertFalse(dialog.submitIoTask("deadHostTask") {})
+        assertEquals(0, executor.submittedCount.get())
+
+        dialog.onHostResumed()
+        assertEquals(0, executor.submittedCount.get())
+        assertTrue(dialog.isDestroyed)
+        assertEquals(1, finishedCount.get())
+        assertEquals(false to true, lastResult)
+    }
+
+    @Test
+    fun normalIoSubmissionAndCookiePersistenceFlowsSucceed() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val store = createSecretStore()
+        val host = FakeHostActivity()
+        val executor = DirectTestExecutor()
+        val finishedCount = AtomicInteger(0)
+        var lastResult: Pair<Boolean, Boolean>? = null
+        val events = mutableListOf<String>()
+
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = executor,
+        ) { authenticated, cancelled ->
+            finishedCount.incrementAndGet()
+            lastResult = authenticated to cancelled
+            events.add("finished:$authenticated:$cancelled")
+        }
+        dialog.mainDispatcher = { runnable -> runnable.run() }
+        dialog.cookieFlusher = { events.add("flush") }
+
+        assertTrue(
+            dialog.scheduleInitialCookieClear(
+                clearCookies = { events.add("clear") },
+                onReady = { events.add("ready") },
+            ),
+        )
+        dialog.onHostResumed()
+        dialog.handleManualRefreshAndCheck()
+        assertEquals(listOf("clear", "ready", "flush", "flush"), events)
+        assertFalse(dialog.isDestroyed)
+        assertFalse(dialog.persistingCookie)
+
+        dialog.persistCapturedCookie("identity=valid_session_cookie_999") {
+            events.add("persist_flush")
+        }
+
+        assertEquals("identity=valid_session_cookie_999", store.readCookie(policy.sourceId))
+        assertTrue(dialog.isDestroyed)
+        assertFalse(dialog.persistingCookie)
+        assertEquals(1, finishedCount.get())
+        assertEquals(true to false, lastResult)
+        assertEquals(
+            listOf("clear", "ready", "flush", "flush", "persist_flush", "finished:true:false"),
+            events,
+        )
     }
 }
