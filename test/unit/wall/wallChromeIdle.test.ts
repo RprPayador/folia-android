@@ -135,6 +135,75 @@ describe('useWallChromeIdle', () => {
         expect(idleState).toBe(true);
     });
 
+    it('wakes on pointerdown focus inside container without blocking idle countdown, while keydown Tab focus still pauses until blur', () => {
+        let idleState = false;
+
+        const FocusModalityConsumer = () => {
+            const boxRef = useRef<HTMLDivElement>(null);
+            idleState = useWallChromeIdle(true, 1000, { pauseOnFocusWithin: boxRef });
+            return createElement(
+                'div',
+                { ref: boxRef, 'data-testid': 'modality-box' },
+                createElement('button', { type: 'button', 'data-testid': 'modality-btn' }, 'Action'),
+                createElement('input', { type: 'range', 'data-testid': 'modality-range', min: 0, max: 100, defaultValue: 20 }),
+            );
+        };
+
+        act(() => root.render(createElement(FocusModalityConsumer)));
+        const btn = container.querySelector('[data-testid="modality-btn"]') as HTMLButtonElement;
+        const range = container.querySelector('[data-testid="modality-range"]') as HTMLInputElement;
+
+        // Goes idle first.
+        act(() => {
+            vi.advanceTimersByTime(1100);
+        });
+        expect(idleState).toBe(true);
+
+        // Pointer tap focusing button wakes HUD, then still transitions to idle after 1000ms.
+        act(() => {
+            window.dispatchEvent(new Event('pointerdown'));
+            btn.focus();
+            window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        });
+        expect(idleState).toBe(false);
+        expect(document.activeElement).toBe(btn);
+
+        act(() => {
+            vi.advanceTimersByTime(1100);
+        });
+        expect(idleState).toBe(true);
+
+        // Pointer tap focusing range input also wakes HUD without locking countdown.
+        act(() => {
+            window.dispatchEvent(new Event('pointerdown'));
+            range.focus();
+            window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        });
+        expect(idleState).toBe(false);
+        expect(document.activeElement).toBe(range);
+
+        act(() => {
+            vi.advanceTimersByTime(1100);
+        });
+        expect(idleState).toBe(true);
+
+        // Keyboard Tab focusing button pauses countdown indefinitely until blur/focusout.
+        act(() => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            btn.focus();
+            window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+            vi.advanceTimersByTime(3000);
+        });
+        expect(idleState).toBe(false);
+
+        act(() => {
+            btn.blur();
+            window.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+            vi.advanceTimersByTime(1100);
+        });
+        expect(idleState).toBe(true);
+    });
+
     it('applies inert and aria-hidden on WallBackButton after idle only on Android, never on desktop', () => {
         // Desktop mode: isAndroidApp() === false -> never sets inert even after idle.
         vi.spyOn(androidRuntime, 'isAndroidApp').mockReturnValue(false);

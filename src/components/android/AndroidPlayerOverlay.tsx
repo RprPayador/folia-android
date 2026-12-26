@@ -321,14 +321,33 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
 }) {
     const [displaySec, setDisplaySec] = useState(() => currentTime.get());
     const [scrubbingSec, setScrubbingSec] = useState<number | null>(null);
+    const inputRef = useRef<HTMLInputElement | null>(null);
     const lastClockSyncRef = useRef(0);
     const pendingKeySeekRef = useRef<number | null>(null);
     const keySeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const isPointerScrubbingRef = useRef(false);
+    const pointerScrubValueRef = useRef<number | null>(null);
+    const activePointerIdRef = useRef<number | null>(null);
+    const windowReleaseCleanupRef = useRef<(() => void) | null>(null);
 
     const clearKeySeekTimer = useCallback(() => {
         if (keySeekTimerRef.current !== null) {
             clearTimeout(keySeekTimerRef.current);
             keySeekTimerRef.current = null;
+        }
+    }, []);
+
+    const detachWindowPointerListeners = useCallback(() => {
+        if (windowReleaseCleanupRef.current) {
+            windowReleaseCleanupRef.current();
+            windowReleaseCleanupRef.current = null;
+        }
+    }, []);
+
+    const blurIfFocused = useCallback(() => {
+        const input = inputRef.current;
+        if (input && typeof document !== 'undefined' && document.activeElement === input) {
+            input.blur();
         }
     }, []);
 
@@ -345,7 +364,8 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
 
     useEffect(() => () => {
         clearKeySeekTimer();
-    }, [clearKeySeekTimer]);
+        detachWindowPointerListeners();
+    }, [clearKeySeekTimer, detachWindowPointerListeners]);
 
     const activeTimeSec = scrubbingSec ?? displaySec;
     const isScrubbing = scrubbingSec !== null;
@@ -353,12 +373,55 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
 
     const commitSeek = useCallback((value: number) => {
         clearKeySeekTimer();
+        detachWindowPointerListeners();
+        isPointerScrubbingRef.current = false;
+        pointerScrubValueRef.current = null;
+        activePointerIdRef.current = null;
         pendingKeySeekRef.current = null;
         setScrubbingSec(null);
         if (Number.isFinite(value)) {
             onSeek(Math.max(0, Math.min(safeDuration || value, value)));
         }
-    }, [clearKeySeekTimer, onSeek, safeDuration]);
+    }, [clearKeySeekTimer, detachWindowPointerListeners, onSeek, safeDuration]);
+
+    const finishPointerScrub = useCallback((explicitValue?: number) => {
+        if (!isPointerScrubbingRef.current) return;
+        const fallbackValue = pointerScrubValueRef.current ?? Number(inputRef.current?.value);
+        const nextValue = explicitValue !== undefined && Number.isFinite(explicitValue)
+            ? explicitValue
+            : fallbackValue;
+        commitSeek(nextValue);
+        blurIfFocused();
+    }, [blurIfFocused, commitSeek]);
+
+    const attachWindowPointerListeners = useCallback(() => {
+        if (windowReleaseCleanupRef.current || typeof window === 'undefined') return;
+        const handleWindowRelease = (event: PointerEvent) => {
+            if (
+                activePointerIdRef.current !== null
+                && typeof event.pointerId === 'number'
+                && event.pointerId !== activePointerIdRef.current
+            ) {
+                return;
+            }
+            finishPointerScrub();
+        };
+        window.addEventListener('pointerup', handleWindowRelease);
+        window.addEventListener('pointercancel', handleWindowRelease);
+        windowReleaseCleanupRef.current = () => {
+            window.removeEventListener('pointerup', handleWindowRelease);
+            window.removeEventListener('pointercancel', handleWindowRelease);
+        };
+    }, [finishPointerScrub]);
+
+    const startPointerScrub = useCallback((input: HTMLInputElement, pointerId?: number) => {
+        isPointerScrubbingRef.current = true;
+        pointerScrubValueRef.current = Number(input.value);
+        if (typeof pointerId === 'number') {
+            activePointerIdRef.current = pointerId;
+        }
+        attachWindowPointerListeners();
+    }, [attachWindowPointerListeners]);
 
     const flushPendingKeySeek = useCallback(() => {
         clearKeySeekTimer();
@@ -412,6 +475,7 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
                 style={{ '--android-scrubber-progress': `${progressPercent / 100}` } as React.CSSProperties}
             >
                 <input
+                    ref={inputRef}
                     type="range"
                     min={0}
                     max={Math.max(1, safeDuration)}
@@ -419,12 +483,35 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
                     value={Math.min(safeDuration, activeTimeSec)}
                     aria-label={seekLabel}
                     aria-valuetext={`${formatClock(activeTimeSec)} / ${formatClock(safeDuration)}`}
+                    onPointerDown={event => {
+                        startPointerScrub(event.currentTarget, event.pointerId);
+                        if (typeof event.currentTarget.setPointerCapture === 'function' && typeof event.pointerId === 'number') {
+                            try {
+                                event.currentTarget.setPointerCapture(event.pointerId);
+                            } catch {
+                                // Synthetic events or detached inputs may reject pointer capture.
+                            }
+                        }
+                    }}
+                    onTouchStart={event => {
+                        if (!isPointerScrubbingRef.current) {
+                            startPointerScrub(event.currentTarget);
+                        }
+                    }}
                     onChange={event => {
                         const val = Number(event.target.value);
+                        if (!isPointerScrubbingRef.current && pendingKeySeekRef.current === null) {
+                            commitSeek(val);
+                            return;
+                        }
+                        pointerScrubValueRef.current = val;
                         setScrubbingSec(val);
                     }}
-                    onPointerUp={event => commitSeek(Number((event.target as HTMLInputElement).value))}
-                    onPointerCancel={event => commitSeek(Number((event.target as HTMLInputElement).value))}
+                    onPointerUp={event => finishPointerScrub(Number(event.currentTarget.value))}
+                    onPointerCancel={event => finishPointerScrub(Number(event.currentTarget.value))}
+                    onLostPointerCapture={event => finishPointerScrub(Number(event.currentTarget.value))}
+                    onTouchEnd={event => finishPointerScrub(Number(event.currentTarget.value))}
+                    onTouchCancel={event => finishPointerScrub(Number(event.currentTarget.value))}
                     onKeyDown={handleKeyDown}
                     onKeyUp={event => {
                         if (isAndroidScrubberSeekKey(event.key)) {
@@ -434,7 +521,16 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
                     onBlur={() => {
                         if (pendingKeySeekRef.current !== null) {
                             flushPendingKeySeek();
+                            return;
                         }
+                        if (isPointerScrubbingRef.current) {
+                            finishPointerScrub();
+                            return;
+                        }
+                        detachWindowPointerListeners();
+                        pointerScrubValueRef.current = null;
+                        activePointerIdRef.current = null;
+                        setScrubbingSec(null);
                     }}
                     className="android-scrubber-input absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
                 />
@@ -697,7 +793,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         pauseOnFocusWithin: hudFocusTargets,
     });
     const hudVisible = !hudIdle;
-    const splitSecondaryDimmed = isSplitLandscape && hudIdle;
+    const splitIdleHidden = isSplitLandscape && !hudVisible;
 
     // Keep fullscreen HUD mounted briefly when switching back to split-landscape so header & footer fade out
     // smoothly over 220ms instead of vanishing on frame 0 while the left split panel slides in over 420ms.
@@ -1554,9 +1650,10 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             <aside
                 data-testid="android-split-stage-left"
                 data-compact-split={isCompactSplitHeight ? 'true' : 'false'}
-                data-split-idle={splitSecondaryDimmed ? 'true' : 'false'}
-                inert={!isSplitLandscape}
-                className={`android-surface-tokens android-split-panel${isDaylight ? ' is-daylight' : ''} fixed inset-y-0 left-0 z-10 flex w-[42%] flex-col overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}`}
+                data-split-idle={splitIdleHidden ? 'true' : 'false'}
+                inert={!isSplitLandscape || splitIdleHidden}
+                aria-hidden={!isSplitLandscape || splitIdleHidden ? true : undefined}
+                className={`android-surface-tokens android-split-panel${isDaylight ? ' is-daylight' : ''} fixed inset-y-0 left-0 z-10 flex w-[42%] flex-col overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}${splitIdleHidden ? ' is-idle-hidden' : ''}`}
                 style={{
                     paddingTop: isCompactSplitHeight
                         ? 'calc(var(--folia-safe-top) + 8px)'
@@ -1570,10 +1667,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                 <div
                     ref={splitTopBarRef}
                     data-testid="android-split-top-bar"
-                    data-idle-dimmed={splitSecondaryDimmed ? 'true' : 'false'}
-                    className={`android-split-secondary-chrome pointer-events-auto relative z-10 flex shrink-0 items-center justify-between gap-2${
-                        splitSecondaryDimmed ? ' is-idle-dimmed' : ''
-                    }`}
+                    className="pointer-events-auto relative z-10 flex shrink-0 items-center justify-between gap-2"
                 >
                     <button
                         type="button"
@@ -1656,10 +1750,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     <div
                         ref={splitActionBarRef}
                         data-testid="android-split-action-bar"
-                        data-idle-dimmed={splitSecondaryDimmed ? 'true' : 'false'}
-                        className={`android-split-secondary-chrome pointer-events-auto ${isCompactSplitHeight ? 'mt-2' : 'mt-4'} w-full max-w-[496px]${
-                            splitSecondaryDimmed ? ' is-idle-dimmed' : ''
-                        }`}
+                        className={`pointer-events-auto ${isCompactSplitHeight ? 'mt-2' : 'mt-4'} w-full max-w-[496px]`}
                     >
                         {renderActionBar('tablet', isSplitLandscape)}
                     </div>
