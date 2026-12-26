@@ -1,7 +1,6 @@
-import { getAvailableCommandPaletteCommands } from '../commandRegistry';
 import { getCommandFrequencyBonus } from '../commandFrequency';
 import { DEFAULT_LANDING_COMMAND_IDS } from '../commands';
-import type { CommandPaletteCommand, CommandPaletteContext, CommandPaletteMatch } from '../types';
+import type { CommandPaletteCommand, CommandPaletteMatch } from '../types';
 import { getCommandSearchIndex, type CommandSearchEntry } from './commandSearchIndex';
 import { scoreSubsequence } from './fuzzyScore';
 import { normalizeSearchText, splitWords } from './normalize';
@@ -236,13 +235,6 @@ export const rankCommands = (
 
     return matches.slice(0, MAX_COMMAND_MATCHES);
 };
-
-/** 公开入口，签名不变：先解出可用集，再排序。 */
-export const getCommandPaletteMatches = (
-    query: string,
-    context?: CommandPaletteContext,
-    recentCommandIds: string[] = [],
-): CommandPaletteMatch[] => rankCommands(query, getAvailableCommandPaletteCommands(context), recentCommandIds);
 
 /**
  * 不截断、不含模糊档的命中集合，按注册表顺序。

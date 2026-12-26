@@ -1,15 +1,17 @@
 import { ALL_COMMAND_PALETTE_COMMANDS } from './commands';
+import { registerAvailableCommandsReader } from './availableCommandsReader';
 import { matchesCommandPlatform, matchesCommandScope } from './availability';
 import { assertExecuteShortcutsArePrefixFree } from './executeShortcuts';
 import { getQueueSongMatches, getQueueSongMatchesFromEvaluation } from './queueSongMatches';
-import type { CommandPaletteCommand, CommandPaletteContext } from './types';
+import { matchCommandsExactly, rankCommands } from './search/rankCommands';
+import type { CommandPaletteCommand, CommandPaletteContext, CommandPaletteMatch } from './types';
 
 // src/components/command-palette/commandRegistry.ts
 // Public entry point for the command list. Definitions live in ./commands/<group>Commands.ts
 // and ranking lives in ./search/; this file only assembles and filters.
 
 export { getQueueSongMatches, getQueueSongMatchesFromEvaluation };
-export { getCommandPaletteMatches, matchCommandsExactly, rankCommands } from './search/rankCommands';
+export { matchCommandsExactly, rankCommands };
 
 export const COMMAND_PALETTE_COMMANDS: CommandPaletteCommand[] = ALL_COMMAND_PALETTE_COMMANDS;
 
@@ -110,3 +112,12 @@ export const getAvailableCommandPaletteCommands = (context?: CommandPaletteConte
         !command.hidden && isCommandPaletteCommandEnabled(command, context)
     ))
 );
+
+registerAvailableCommandsReader(getAvailableCommandPaletteCommands);
+
+/** 公开入口，签名不变：先解出可用集，再排序。 */
+export const getCommandPaletteMatches = (
+    query: string,
+    context?: CommandPaletteContext,
+    recentCommandIds: string[] = [],
+): CommandPaletteMatch[] => rankCommands(query, getAvailableCommandPaletteCommands(context), recentCommandIds);
