@@ -262,10 +262,12 @@ jobs:
         if: steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci
 
-      # android/capacitor-cordova-android-plugins 已被 gitignore，需先生成 cordova.variables.gradle。
+      # android/capacitor-cordova-android-plugins 已被 gitignore，需先生成 cordova.variables.gradle；
+      # Capacitor 8 的 `cap update android` 会校验 webDir (`dist/index.html`) 存在，这里生成最小占位文件以避免重复跑完整前端构建。
       - name: Update Capacitor Android plugins
         run: |
-          mkdir -p android/app/src/main/assets
+          mkdir -p dist android/app/src/main/assets
+          printf '<!doctype html><html></html>\n' > dist/index.html
           npx cap update android
 
       - name: Run Android native unit tests
