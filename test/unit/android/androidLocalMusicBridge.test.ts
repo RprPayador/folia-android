@@ -1,0 +1,996 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LocalLibrarySnapshot, LocalSong } from '@/types';
+import type {
+    AndroidLocalDirectoryPermissionResult,
+    AndroidLocalDirectoryPickResult,
+    AndroidLocalScanProgressEvent,
+    AndroidLocalScanRequest,
+    AndroidLocalScanResult,
+} from '@/utils/androidRuntime';
+import { ANDROID_LOCAL_SCAN_PROGRESS_EVENT, buildAndroidLocalMediaUrl } from '@/utils/androidRuntime';
+
+// Deterministic unit tests covering all exported functions and edge cases of src/services/androidLocalMusicBridge.ts.
+
+const dbState = vi.hoisted(() => ({
+    songs: new Map<string, LocalSong>(),
+    snapshots: new Map<string, LocalLibrarySnapshot>(),
+    cache: new Map<string, unknown>(),
+    getFromCacheError: null as Error | null,
+}));
+
+const dbMocks = vi.hoisted(() => ({
+    getLocalSongs: vi.fn(() => Promise.resolve(Array.from(dbState.songs.values()))),
+    saveLocalSong: vi.fn((song: LocalSong) => {
+        dbState.songs.set(song.id, song);
+        return Promise.resolve();
+    }),
+    saveLocalSongs: vi.fn((songs: LocalSong[]) => {
+        for (const song of songs) {
+            dbState.songs.set(song.id, song);
+        }
+        return Promise.resolve();
+    }),
+    deleteLocalSongs: vi.fn((ids: string[]) => {
+        for (const id of ids) {
+            dbState.songs.delete(id);
+        }
+        return Promise.resolve();
+    }),
+    getLocalLibrarySnapshot: vi.fn((root: string) => Promise.resolve(dbState.snapshots.get(root) ?? null)),
+    saveLocalLibrarySnapshot: vi.fn((snapshot: LocalLibrarySnapshot) => {
+        dbState.snapshots.set(snapshot.rootFolderName, snapshot);
+        return Promise.resolve();
+    }),
+    deleteLocalLibrarySnapshot: vi.fn((root: string) => {
+        dbState.snapshots.delete(root);
+        return Promise.resolve();
+    }),
+    getFromCache: vi.fn(<T,>(key: string): Promise<T | null> => {
+        if (dbState.getFromCacheError) {
+            return Promise.reject(dbState.getFromCacheError);
+        }
+        return Promise.resolve((dbState.cache.get(key) as T | undefined) ?? null);
+    }),
+    saveToCache: vi.fn((key: string, data: unknown) => {
+        dbState.cache.set(key, data);
+        return Promise.resolve();
+    }),
+}));
+
+vi.mock('@/services/db', () => dbMocks);
+
+const removeDeletedFromPlaylists = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock('@/services/foliaPlaylist/foliaPlaylistService', () => ({
+    removeDeletedLocalSongsFromFoliaPlaylists: removeDeletedFromPlaylists,
+}));
+
+const statusMessages = vi.hoisted(() => [] as Array<{ type: string; text: string }>);
+vi.mock('@/stores/useStatusMessageStore', () => ({
+    setStatusMessage: vi.fn((msg: { type: string; text: string }) => {
+        statusMessages.push(msg);
+    }),
+}));
+
+const prepareLocalCoverBlobMock = vi.hoisted(() => vi.fn(
+    (blob: Blob): Promise<{ assetId: string; blob: Blob } | null> => Promise.resolve({
+        assetId: `asset_${String(blob.size)}`,
+        blob,
+    }),
+));
+vi.mock('@/services/localCoverAssetService', () => ({
+    prepareLocalCoverBlob: prepareLocalCoverBlobMock,
+}));
+
+import {
+    cleanupAndroidLocalRootIfUnused,
+    ensureAndroidLocalSongCoverAsset,
+    fetchAndroidLocalSongBlob,
+    getAndroidLocalRoots,
+    importAndroidLocalFolder,
+    probeAndroidLocalRootAccess,
+    reauthorizeAndroidLocalRoot,
+    releaseAndroidLocalRoot,
+    resolveAndroidLocalAudioUrl,
+    resolveAndroidRootTreeUri,
+    type AndroidLocalImportHooks,
+} from '@/services/androidLocalMusicBridge';
+
+interface MockAndroidSafPlugin {
+    pickLocalDirectory?: () => Promise<AndroidLocalDirectoryPickResult>;
+    checkLocalDirectoryPermission?: (options: { treeUri: string }) => Promise<AndroidLocalDirectoryPermissionResult>;
+    releaseLocalDirectory?: (options: { treeUri: string }) => Promise<{ released: boolean }>;
+    scanLocalDirectory?: (options: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>;
+}
+
+const TREE_URI_A = 'content://com.android.externalstorage.documents/tree/primary%3AMusic';
+const TREE_URI_B = 'content://com.android.externalstorage.documents/tree/primary%3AAlbums';
+const DOC_URI_1 = `${TREE_URI_A}/document/primary%3AMusic%2FAlbum%2F01.flac`;
+const DOC_URI_2 = `${TREE_URI_A}/document/primary%3AMusic%2FAlbum%2F02.mp3`;
+
+const installAndroidPlugin = (plugin: MockAndroidSafPlugin | null) => {
+    (window as Window & { Capacitor?: unknown }).Capacitor = {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: plugin ? { FoliaAndroid: plugin } : {},
+    };
+};
+
+const clearAndroidPlugin = () => {
+    delete (window as Window & { Capacitor?: unknown }).Capacitor;
+};
+
+const createHooks = () => {
+    const progressEvents: AndroidLocalScanProgressEvent[] = [];
+    const notifyUpdated = vi.fn();
+    const notifyScanProgress = vi.fn((detail: AndroidLocalScanProgressEvent) => {
+        progressEvents.push(detail);
+    });
+    const createUnavailableError = vi.fn(
+        (rootFolderName: string, reason: 'unreadable' | 'empty') => new Error(`UNAVAILABLE:${rootFolderName}:${reason}`),
+    );
+    const createAccessLostError = vi.fn(
+        (rootFolderName: string) => new Error(`ACCESS_LOST:${rootFolderName}`),
+    );
+
+    const hooks: AndroidLocalImportHooks = {
+        embeddedMetadataVersion: 2,
+        extractMetadataFromFilename: (fileName: string) => {
+            const stem = fileName.replace(/\.[^.]+$/, '');
+            const parts = stem.split(' - ');
+            if (parts.length >= 2) {
+                return { artist: parts[0], title: parts.slice(1).join(' - ') };
+            }
+            return { title: stem };
+        },
+        notifyUpdated,
+        notifyScanProgress,
+        createUnavailableError,
+        createAccessLostError,
+    };
+
+    return {
+        hooks,
+        progressEvents,
+        notifyUpdated,
+        notifyScanProgress,
+        createUnavailableError,
+        createAccessLostError,
+    };
+};
+
+const makeSong = (overrides: Partial<LocalSong> = {}): LocalSong => {
+    const title = overrides.title ?? 'Existing Track';
+    return {
+        id: overrides.id ?? 'song_1',
+        fileName: overrides.fileName ?? '01.flac',
+        filePath: overrides.filePath ?? 'Music/Album/01.flac',
+        folderName: overrides.folderName ?? 'Music/Album',
+        title,
+        titleOrigin: overrides.titleOrigin ?? 'import',
+        importedMetadata: overrides.importedMetadata ?? {
+            title,
+            titleSource: 'embedded',
+            artistNames: [],
+        },
+        duration: overrides.duration ?? 180000,
+        fileSize: overrides.fileSize ?? 1024,
+        fileLastModified: overrides.fileLastModified ?? 1700000000000,
+        fileSignature: overrides.fileSignature ?? 'Music/Album/01.flac::1024::1700000000000',
+        mimeType: overrides.mimeType ?? 'audio/flac',
+        bitrate: overrides.bitrate ?? 850000,
+        addedAt: overrides.addedAt ?? 1600000000000,
+        embeddedMetadataVersion: overrides.embeddedMetadataVersion ?? 2,
+        ...overrides,
+    };
+};
+
+const makeResponse = (body: Uint8Array | string, ok = true, status = ok ? 200 : 404): Response => {
+    const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body;
+    const arrayBuffer = new Uint8Array(bytes).buffer;
+    return {
+        ok,
+        status,
+        arrayBuffer: () => Promise.resolve(arrayBuffer),
+        blob: () => Promise.resolve(new Blob([arrayBuffer])),
+    } as unknown as Response;
+};
+
+describe('androidLocalMusicBridge', () => {
+    const originalFetch = globalThis.fetch;
+
+    beforeEach(() => {
+        dbState.songs.clear();
+        dbState.snapshots.clear();
+        dbState.cache.clear();
+        dbState.getFromCacheError = null;
+        statusMessages.length = 0;
+        vi.clearAllMocks();
+        clearAndroidPlugin();
+        globalThis.fetch = originalFetch;
+    });
+
+    afterEach(() => {
+        clearAndroidPlugin();
+        globalThis.fetch = originalFetch;
+        vi.restoreAllMocks();
+    });
+
+    describe('getAndroidLocalRoots & resolveAndroidRootTreeUri', () => {
+        it('returns shallow copy of cached roots and falls back cleanly on null or cache errors', async () => {
+            expect(await getAndroidLocalRoots()).toEqual({});
+
+            dbState.cache.set('android_local_roots', {
+                Music: { treeUri: TREE_URI_A, displayName: 'Music', addedAt: 100 },
+            });
+            const roots = await getAndroidLocalRoots();
+            expect(roots.Music?.treeUri).toBe(TREE_URI_A);
+            roots.Music = { treeUri: 'mutated', displayName: 'Mutated', addedAt: 200 };
+            expect((await getAndroidLocalRoots()).Music?.treeUri).toBe(TREE_URI_A);
+
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            dbState.getFromCacheError = new Error('indexeddb unavailable');
+            expect(await getAndroidLocalRoots()).toEqual({});
+            expect(warnSpy).toHaveBeenCalledOnce();
+        });
+
+        it('resolves treeUri in priority order: cache -> snapshot -> existingSongs -> null', async () => {
+            const song = makeSong({
+                filePath: 'Music/Album/01.flac',
+                folderName: 'Music/Album',
+                androidTreeUri: 'content://from-song',
+            });
+            const snapshot: LocalLibrarySnapshot = {
+                rootFolderName: 'Music',
+                androidTreeUri: 'content://from-snapshot',
+                scannedAt: 1,
+                ignoredFolderPaths: [],
+                tree: { name: 'Music', relativePath: 'Music', hash: 'h', files: [], children: [] },
+            };
+
+            expect(await resolveAndroidRootTreeUri('Music', [song], null)).toBe('content://from-song');
+            expect(await resolveAndroidRootTreeUri('Music', [song], snapshot)).toBe('content://from-snapshot');
+
+            dbState.cache.set('android_local_roots', {
+                Music: { treeUri: TREE_URI_A, displayName: 'Music', addedAt: 1 },
+            });
+            expect(await resolveAndroidRootTreeUri('Music', [song], snapshot)).toBe(TREE_URI_A);
+            expect(await resolveAndroidRootTreeUri('Missing', [], null)).toBeNull();
+        });
+    });
+
+    describe('importAndroidLocalFolder', () => {
+        it('degrades cleanly with explicit errors outside Android or when plugin methods are missing', async () => {
+            const { hooks } = createHooks();
+
+            await expect(importAndroidLocalFolder(undefined, hooks))
+                .rejects.toThrow('Android SAF local library bridge is unavailable');
+
+            installAndroidPlugin({ pickLocalDirectory: vi.fn() });
+            await expect(importAndroidLocalFolder(undefined, hooks))
+                .rejects.toThrow('Android SAF local library bridge is unavailable');
+        });
+
+        it('handles pick cancellation, failed pick, non-persisted grant, and empty new folder', async () => {
+            const { hooks, notifyUpdated } = createHooks();
+
+            const pickMock = vi.fn<() => Promise<AndroidLocalDirectoryPickResult>>()
+                .mockResolvedValueOnce({ status: 'cancelled' })
+                .mockResolvedValueOnce({ status: 'failed', message: 'User denied SAF access' })
+                .mockResolvedValueOnce({ status: 'selected', treeUri: TREE_URI_A, displayName: 'Music', persisted: false })
+                .mockResolvedValueOnce({ status: 'selected', treeUri: TREE_URI_A, displayName: 'EmptyDir', persisted: true });
+
+            const scanMock = vi.fn<(req: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>>()
+                .mockResolvedValue({
+                    treeUri: TREE_URI_A,
+                    rootFolderName: 'EmptyDir',
+                    relevantFileCount: 0,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: [],
+                    files: [],
+                    audioTracks: [],
+                    lyrics: [],
+                    covers: [],
+                });
+
+            installAndroidPlugin({ pickLocalDirectory: pickMock, scanLocalDirectory: scanMock });
+
+            expect(await importAndroidLocalFolder(undefined, hooks)).toEqual([]);
+            await expect(importAndroidLocalFolder(undefined, hooks)).rejects.toThrow('User denied SAF access');
+            await expect(importAndroidLocalFolder(undefined, hooks))
+                .rejects.toThrow('Android folder permission could not be persisted');
+
+            expect(await importAndroidLocalFolder(undefined, hooks)).toEqual([]);
+            expect(statusMessages).toHaveLength(1);
+            expect(statusMessages[0]?.type).toBe('info');
+            expect(notifyUpdated).not.toHaveBeenCalled();
+        });
+
+        it('deduplicates colliding root names and reuses existing root name when same treeUri is picked', async () => {
+            const { hooks } = createHooks();
+            dbState.cache.set('android_local_roots', {
+                Music: { treeUri: TREE_URI_A, displayName: 'Music', addedAt: 10 },
+            });
+            dbState.songs.set('existing', makeSong({
+                id: 'existing',
+                filePath: 'Music (2)/01.flac',
+                folderName: 'Music (2)',
+            }));
+
+            const pickMock = vi.fn<() => Promise<AndroidLocalDirectoryPickResult>>()
+                .mockResolvedValueOnce({ status: 'selected', treeUri: TREE_URI_B, displayName: 'Music', persisted: true })
+                .mockResolvedValueOnce({ status: 'selected', treeUri: TREE_URI_A, displayName: 'Renamed', persisted: true });
+
+            const scanMock = vi.fn<(req: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>>()
+                .mockImplementation(req => Promise.resolve({
+                    treeUri: req.treeUri,
+                    rootFolderName: req.rootFolderName ?? 'Music',
+                    relevantFileCount: 1,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: [],
+                    files: [],
+                    audioTracks: [{
+                        documentUri: `${req.treeUri}/document/a`,
+                        fileName: '01.flac',
+                        folderName: req.rootFolderName ?? 'Music',
+                        relativePath: `${req.rootFolderName ?? 'Music'}/01.flac`,
+                        size: 500,
+                        lastModified: 1000,
+                        mimeType: 'audio/flac',
+                        reused: false,
+                        durationMs: 120000,
+                        bitrate: 320000,
+                        hasEmbeddedCover: false,
+                    }],
+                    lyrics: [],
+                    covers: [],
+                }));
+
+            installAndroidPlugin({ pickLocalDirectory: pickMock, scanLocalDirectory: scanMock });
+
+            await importAndroidLocalFolder(undefined, hooks);
+            expect(scanMock).toHaveBeenNthCalledWith(1, expect.objectContaining({
+                treeUri: TREE_URI_B,
+                rootFolderName: 'Music (3)',
+            }));
+
+            await importAndroidLocalFolder(undefined, hooks);
+            expect(scanMock).toHaveBeenNthCalledWith(2, expect.objectContaining({
+                treeUri: TREE_URI_A,
+                rootFolderName: 'Music',
+            }));
+        });
+
+        it('maps tracks, decodes BOM sidecar lyrics, prioritizes folder covers, and forwards scan progress', async () => {
+            const { hooks, progressEvents, notifyUpdated } = createHooks();
+            const lrcDocUri = `${TREE_URI_A}/document/01.lrc`;
+            const transDocUri = `${TREE_URI_A}/document/01.t.lrc`;
+            const pngCoverUri = `${TREE_URI_A}/document/cover.png`;
+            const jpgCoverUri = `${TREE_URI_A}/document/cover.jpg`;
+
+            // UTF-16LE BOM lyric + UTF-8 BOM translation lyric + cover blob
+            const utf16LeLyric = new Uint8Array([
+                0xFF, 0xFE,
+                0x5B, 0x00, 0x30, 0x00, 0x30, 0x00, 0x3A, 0x00, 0x30, 0x00, 0x31, 0x00, 0x5D, 0x00, 0x48, 0x00, 0x69, 0x00,
+            ]);
+            const utf8BomTrans = new Uint8Array([0xEF, 0xBB, 0xBF, ...new TextEncoder().encode('[00:01]你好')]);
+
+            const fetchMock = vi.fn((url: string | URL | Request) => {
+                const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+                if (rawUrl.includes(encodeURIComponent(lrcDocUri))) {
+                    return Promise.resolve(makeResponse(utf16LeLyric));
+                }
+                if (rawUrl.includes(encodeURIComponent(transDocUri))) {
+                    return Promise.resolve(makeResponse(utf8BomTrans));
+                }
+                if (rawUrl.includes(encodeURIComponent(pngCoverUri))) {
+                    return Promise.resolve(makeResponse(new Uint8Array([1, 2, 3, 4])));
+                }
+                return Promise.resolve(makeResponse('', false, 404));
+            });
+            globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+            const scanMock = vi.fn<(req: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>>()
+                .mockImplementation(() => {
+                    window.dispatchEvent(new CustomEvent<AndroidLocalScanProgressEvent>(
+                        ANDROID_LOCAL_SCAN_PROGRESS_EVENT,
+                        { detail: { active: true, folderName: 'Music', completedSongs: 1, totalSongs: 2 } },
+                    ));
+                    return Promise.resolve({
+                        treeUri: TREE_URI_A,
+                        rootFolderName: 'Music',
+                        relevantFileCount: 5,
+                        ignoreRuleCount: 0,
+                        unreadablePaths: [],
+                        files: [
+                            { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 2048, lastModified: 100, documentUri: DOC_URI_1, mimeType: 'audio/flac' },
+                            { name: 'Artist B - Fallback Title.mp3', relativePath: 'Music/Album/Artist B - Fallback Title.mp3', kind: 'audio', size: 1024, lastModified: 200, documentUri: DOC_URI_2, mimeType: '' },
+                            { name: '01.lrc', relativePath: 'Music/Album/01.lrc', kind: 'lyric', size: 20, lastModified: 100, documentUri: lrcDocUri, mimeType: 'text/plain' },
+                            { name: '01.t.lrc', relativePath: 'Music/Album/01.t.lrc', kind: 'translationLyric', size: 15, lastModified: 100, documentUri: transDocUri, mimeType: 'text/plain' },
+                            { name: 'cover.jpg', relativePath: 'Music/Album/cover.jpg', kind: 'cover', size: 10, lastModified: 100, documentUri: jpgCoverUri, mimeType: 'image/jpeg' },
+                            { name: 'cover.png', relativePath: 'Music/Album/cover.png', kind: 'cover', size: 12, lastModified: 100, documentUri: pngCoverUri, mimeType: 'image/png' },
+                        ],
+                        audioTracks: [
+                            {
+                                documentUri: DOC_URI_1,
+                                fileName: '01.flac',
+                                folderName: 'Music/Album',
+                                relativePath: 'Music/Album/01.flac',
+                                size: 2048,
+                                lastModified: 100,
+                                mimeType: 'audio/flac',
+                                reused: false,
+                                durationMs: 210000,
+                                bitrate: 900000,
+                                title: 'Tag Title',
+                                albumArtist: 'Album Artist Only',
+                                album: 'Album One',
+                                trackNumber: 1,
+                                discNumber: 1,
+                                hasEmbeddedCover: true,
+                            },
+                            {
+                                documentUri: DOC_URI_2,
+                                fileName: 'Artist B - Fallback Title.mp3',
+                                folderName: 'Music/Album',
+                                relativePath: 'Music/Album/Artist B - Fallback Title.mp3',
+                                size: 1024,
+                                lastModified: 200,
+                                mimeType: '',
+                                reused: false,
+                                durationMs: 0,
+                                bitrate: 0,
+                                hasEmbeddedCover: false,
+                            },
+                        ],
+                        lyrics: [
+                            { name: '01.lrc', relativePath: 'Music/Album/01.lrc', kind: 'lyric', size: 20, lastModified: 100, documentUri: lrcDocUri },
+                            { name: '01.t.lrc', relativePath: 'Music/Album/01.t.lrc', kind: 'translationLyric', size: 15, lastModified: 100, documentUri: transDocUri },
+                        ],
+                        covers: [
+                            { name: 'cover.jpg', relativePath: 'Music/Album/cover.jpg', folderName: 'Music/Album', size: 10, lastModified: 100, documentUri: jpgCoverUri, mimeType: 'image/jpeg' },
+                            { name: 'cover.png', relativePath: 'Music/Album/cover.png', folderName: 'Music/Album', size: 12, lastModified: 100, documentUri: pngCoverUri, mimeType: 'image/png' },
+                        ],
+                    });
+                });
+
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(() => Promise.resolve({
+                    status: 'selected' as const,
+                    treeUri: TREE_URI_A,
+                    displayName: 'Music',
+                    persisted: true,
+                })),
+                scanLocalDirectory: scanMock,
+            });
+
+            const songs = await importAndroidLocalFolder(undefined, hooks);
+            expect(songs).toHaveLength(2);
+            expect(notifyUpdated).toHaveBeenCalledOnce();
+
+            // Progress lifecycle: active=true -> forwarded progress -> active=false
+            expect(progressEvents[0]?.active).toBe(true);
+            expect(progressEvents[1]).toEqual({ active: true, folderName: 'Music', completedSongs: 1, totalSongs: 2 });
+            expect(progressEvents.at(-1)?.active).toBe(false);
+
+            // First track: albumArtist fallback, cover.png prioritized over cover.jpg, decoded lyrics
+            expect(songs[0]).toMatchObject({
+                title: 'Tag Title',
+                mimeType: 'audio/flac',
+                localCoverSource: 'folder',
+                localCoverAssetId: 'asset_4',
+                hasLocalLyrics: true,
+                localLyricsContent: '[00:01]Hi',
+                localLyricsOrigin: 'sidecar',
+                hasLocalTranslationLyrics: true,
+                localTranslationLyricsContent: '[00:01]你好',
+                localTranslationLyricsOrigin: 'sidecar',
+            });
+            expect(songs[0]?.importedMetadata.artistNames).toEqual(['Album Artist Only']);
+
+            // Second track: filename fallback + default mimeType audio/*
+            expect(songs[1]).toMatchObject({
+                title: 'Fallback Title',
+                mimeType: 'audio/*',
+                localCoverSource: 'folder',
+                localCoverAssetId: 'asset_4',
+            });
+            expect(songs[1]?.importedMetadata.artistNames).toEqual(['Artist B']);
+
+            // Folder cover fetched only once despite 2 tracks in the same folder
+            const coverFetchCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('kind=cover'));
+            expect(coverFetchCalls).toHaveLength(1);
+        });
+
+        it('handles rescan access-lost, empty-error vs ignore-rules, unreadable branch grafting, upload lyrics retention, and batching', async () => {
+            const { hooks, progressEvents } = createHooks();
+
+            // 1. Missing treeUri on rescan triggers createAccessLostError
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(),
+                scanLocalDirectory: vi.fn(),
+            });
+            await expect(importAndroidLocalFolder('Music', hooks)).rejects.toThrow('ACCESS_LOST:Music');
+
+            // 2. Revoked permission triggers createAccessLostError
+            dbState.cache.set('android_local_roots', {
+                Music: { treeUri: TREE_URI_A, displayName: 'Music', addedAt: 10 },
+            });
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(),
+                checkLocalDirectoryPermission: vi.fn(() => Promise.resolve({ granted: true, readable: false, displayName: 'Music' })),
+                scanLocalDirectory: vi.fn(),
+            });
+            await expect(importAndroidLocalFolder('Music', hooks)).rejects.toThrow('ACCESS_LOST:Music');
+
+            // 3. Previously populated folder returning 0 files and 0 ignore rules triggers createUnavailableError('empty')
+            const keptSong = makeSong({
+                id: 's_reused',
+                filePath: 'Music/Album/01.flac',
+                folderName: 'Music/Album',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: DOC_URI_1,
+                localLyricsOrigin: 'upload',
+                localLyricsContent: '[00:00]Uploaded',
+                localLyricsFormat: 'ttml',
+                localTranslationLyricsOrigin: 'upload',
+                localTranslationLyricsContent: '[00:00]Uploaded Trans',
+                localCoverSource: 'embedded',
+                localCoverAssetId: 'emb_asset_1',
+            });
+            const unreadableSong = makeSong({
+                id: 's_unreadable',
+                filePath: 'Music/Broken/02.flac',
+                folderName: 'Music/Broken',
+                androidTreeUri: TREE_URI_A,
+            });
+            const deletedSong = makeSong({
+                id: 's_deleted',
+                filePath: 'Music/Album/removed.mp3',
+                folderName: 'Music/Album',
+                androidTreeUri: TREE_URI_A,
+            });
+            dbState.songs.set(keptSong.id, keptSong);
+            dbState.songs.set(unreadableSong.id, unreadableSong);
+            dbState.songs.set(deletedSong.id, deletedSong);
+
+            dbState.snapshots.set('Music', {
+                rootFolderName: 'Music',
+                androidTreeUri: TREE_URI_A,
+                scannedAt: 10,
+                ignoredFolderPaths: [],
+                tree: {
+                    name: 'Music',
+                    relativePath: 'Music',
+                    hash: 'old',
+                    files: [],
+                    children: [
+                        {
+                            name: 'Broken',
+                            relativePath: 'Music/Broken',
+                            hash: 'broken_hash',
+                            files: [{
+                                name: '02.flac',
+                                relativePath: 'Music/Broken/02.flac',
+                                kind: 'audio',
+                                size: 1024,
+                                lastModified: 1700000000000,
+                                signature: 'Music/Broken/02.flac::1024::1700000000000',
+                            }],
+                            children: [],
+                        },
+                    ],
+                },
+            });
+
+            const scanMock = vi.fn<(req: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>>()
+                .mockResolvedValueOnce({
+                    treeUri: TREE_URI_A,
+                    rootFolderName: 'Music',
+                    relevantFileCount: 0,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: [],
+                    files: [],
+                    audioTracks: [],
+                    lyrics: [],
+                    covers: [],
+                })
+                .mockRejectedValueOnce(new Error('native scan boom'))
+                .mockResolvedValueOnce({
+                    treeUri: TREE_URI_A,
+                    rootFolderName: 'Music',
+                    relevantFileCount: 1,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: ['Music/Broken'],
+                    files: [
+                        { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 1024, lastModified: 1700000000000, documentUri: DOC_URI_1, mimeType: 'audio/flac' },
+                    ],
+                    audioTracks: [
+                        {
+                            documentUri: DOC_URI_1,
+                            fileName: '01.flac',
+                            folderName: 'Music/Album',
+                            relativePath: 'Music/Album/01.flac',
+                            size: 1024,
+                            lastModified: 1700000000000,
+                            mimeType: 'audio/flac',
+                            reused: true,
+                            durationMs: 0,
+                            bitrate: 0,
+                            hasEmbeddedCover: true,
+                        },
+                    ],
+                    lyrics: [],
+                    covers: [],
+                });
+
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(),
+                checkLocalDirectoryPermission: vi.fn(() => Promise.resolve({ granted: true, readable: true, displayName: 'Music' })),
+                scanLocalDirectory: scanMock,
+            });
+
+            await expect(importAndroidLocalFolder('Music', hooks)).rejects.toThrow('UNAVAILABLE:Music:empty');
+
+            // Scan exception must still reset progress active=false via finally
+            progressEvents.length = 0;
+            await expect(importAndroidLocalFolder('Music', hooks)).rejects.toThrow('native scan boom');
+            expect(progressEvents.at(-1)?.active).toBe(false);
+
+            // Playlist removal error is swallowed gracefully
+            removeDeletedFromPlaylists.mockRejectedValueOnce(new Error('playlist store busy'));
+            vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+            const rescanned = await importAndroidLocalFolder('Music', hooks);
+            expect(rescanned.map(s => s.id).sort()).toEqual(['s_reused', 's_unreadable']);
+            expect(dbMocks.deleteLocalSongs).toHaveBeenCalledWith(['s_deleted']);
+
+            const updatedKept = rescanned.find(s => s.id === 's_reused');
+            expect(updatedKept).toMatchObject({
+                localLyricsOrigin: 'upload',
+                localLyricsContent: '[00:00]Uploaded',
+                localTranslationLyricsOrigin: 'upload',
+                localTranslationLyricsContent: '[00:00]Uploaded Trans',
+                localCoverSource: 'embedded',
+                localCoverAssetId: 'emb_asset_1',
+            });
+        });
+
+        it('batches saveLocalSongs calls in chunks of 200 tracks', async () => {
+            const { hooks } = createHooks();
+            const tracks = Array.from({ length: 205 }, (_, idx) => ({
+                documentUri: `${TREE_URI_A}/document/${String(idx)}`,
+                fileName: `track_${String(idx)}.mp3`,
+                folderName: 'Music',
+                relativePath: `Music/track_${String(idx)}.mp3`,
+                size: 100 + idx,
+                lastModified: 1000,
+                mimeType: 'audio/mpeg',
+                reused: false,
+                durationMs: 10000,
+                bitrate: 128000,
+                hasEmbeddedCover: false,
+            }));
+
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(() => Promise.resolve({
+                    status: 'selected' as const,
+                    treeUri: TREE_URI_A,
+                    displayName: 'Music',
+                    persisted: true,
+                })),
+                scanLocalDirectory: vi.fn(() => Promise.resolve({
+                    treeUri: TREE_URI_A,
+                    rootFolderName: 'Music',
+                    relevantFileCount: 205,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: [],
+                    files: [],
+                    audioTracks: tracks,
+                    lyrics: [],
+                    covers: [],
+                })),
+            });
+
+            const imported = await importAndroidLocalFolder(undefined, hooks);
+            expect(imported).toHaveLength(205);
+            expect(dbMocks.saveLocalSongs).toHaveBeenCalledTimes(2);
+            expect(dbMocks.saveLocalSongs.mock.calls[0]?.[0]).toHaveLength(200);
+            expect(dbMocks.saveLocalSongs.mock.calls[1]?.[0]).toHaveLength(5);
+        });
+    });
+
+    describe('resolveAndroidLocalAudioUrl & fetchAndroidLocalSongBlob', () => {
+        it('returns null when URIs are missing, handles permission revoked/error, and resolves URL without plugin', async () => {
+            expect(await resolveAndroidLocalAudioUrl(makeSong())).toBeNull();
+
+            const song = makeSong({ androidTreeUri: TREE_URI_A, androidDocumentUri: DOC_URI_1 });
+            // Outside Android (no plugin), skips permission check and builds proxy URL directly
+            expect(await resolveAndroidLocalAudioUrl(song))
+                .toBe(buildAndroidLocalMediaUrl(TREE_URI_A, DOC_URI_1, 'audio'));
+
+            // Permission revoked sets error status message and returns null
+            installAndroidPlugin({
+                checkLocalDirectoryPermission: vi.fn(() => Promise.resolve({ granted: false, readable: false, displayName: 'Music' })),
+            });
+            expect(await resolveAndroidLocalAudioUrl(song)).toBeNull();
+            expect(statusMessages).toHaveLength(1);
+            expect(statusMessages[0]?.type).toBe('error');
+
+            // Permission check throws -> warns and returns null
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            installAndroidPlugin({
+                checkLocalDirectoryPermission: vi.fn(() => Promise.reject(new Error('binder dead'))),
+            });
+            expect(await resolveAndroidLocalAudioUrl(song)).toBeNull();
+            expect(warnSpy).toHaveBeenCalledOnce();
+        });
+
+        it('fetches audio blob on 200 OK and returns null on HTTP failure or network exception', async () => {
+            const song = makeSong({ androidTreeUri: TREE_URI_A, androidDocumentUri: DOC_URI_1 });
+            installAndroidPlugin({
+                checkLocalDirectoryPermission: vi.fn(() => Promise.resolve({ granted: true, readable: true, displayName: 'Music' })),
+            });
+
+            globalThis.fetch = vi.fn(() => Promise.resolve(makeResponse(new Uint8Array([9, 8, 7])))) as unknown as typeof fetch;
+            const blob = await fetchAndroidLocalSongBlob(song);
+            expect(blob).not.toBeNull();
+            expect(blob?.size).toBe(3);
+
+            globalThis.fetch = vi.fn(() => Promise.resolve(makeResponse('', false, 403))) as unknown as typeof fetch;
+            expect(await fetchAndroidLocalSongBlob(song)).toBeNull();
+
+            vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            globalThis.fetch = vi.fn(() => Promise.reject(new Error('network error'))) as unknown as typeof fetch;
+            expect(await fetchAndroidLocalSongBlob(song)).toBeNull();
+        });
+    });
+
+    describe('ensureAndroidLocalSongCoverAsset', () => {
+        it('lazily fetches embedded cover, caches missing revision, and retries when file revision changes', async () => {
+            const noCoverSong = makeSong({
+                id: 'cover_none',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: DOC_URI_1,
+                androidHasEmbeddedCover: false,
+            });
+            expect(await ensureAndroidLocalSongCoverAsset(noCoverSong)).toBe(noCoverSong);
+
+            const song = makeSong({
+                id: 'cover_lazy_1',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: DOC_URI_1,
+                androidHasEmbeddedCover: true,
+                fileSize: 500,
+                fileLastModified: 1000,
+            });
+
+            const fetchMock = vi.fn()
+                .mockResolvedValueOnce(makeResponse('', false, 404))
+                .mockResolvedValueOnce(makeResponse(new Uint8Array([1, 2, 3, 4, 5])));
+            globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+            // First call gets 404 -> cached as missing for revision 500:1000
+            const afterMiss = await ensureAndroidLocalSongCoverAsset(song);
+            expect(afterMiss.localCoverAssetId).toBeUndefined();
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+
+            // Second call with same revision skips network fetch
+            await ensureAndroidLocalSongCoverAsset(song);
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+
+            // Updating fileLastModified invalidates missing cache and succeeds
+            song.fileLastModified = 2000;
+            const updated = await ensureAndroidLocalSongCoverAsset(song);
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+            expect(updated.localCoverSource).toBe('embedded');
+            expect(updated.localCoverAssetId).toBe('asset_5');
+            expect(dbMocks.saveLocalSong).toHaveBeenCalledWith(expect.objectContaining({
+                id: 'cover_lazy_1',
+                localCoverSource: 'embedded',
+                localCoverAssetId: 'asset_5',
+            }));
+        });
+    });
+
+    describe('probeAndroidLocalRootAccess', () => {
+        it('classifies roots into ok, dead (non-Android / revoked / error), and missing', async () => {
+            dbState.cache.set('android_local_roots', {
+                RootOk: { treeUri: TREE_URI_A, displayName: 'RootOk', addedAt: 1 },
+                RootDead: { treeUri: TREE_URI_B, displayName: 'RootDead', addedAt: 2 },
+            });
+            const songs = [
+                makeSong({ id: '1', filePath: 'RootOk/a.mp3', folderName: 'RootOk' }),
+                makeSong({ id: '2', filePath: 'RootOk/b.mp3', folderName: 'RootOk' }),
+                makeSong({ id: '3', filePath: 'RootDead/c.mp3', folderName: 'RootDead' }),
+                makeSong({ id: '4', filePath: 'RootErr/d.mp3', folderName: 'RootErr', androidTreeUri: 'content://err' }),
+                makeSong({ id: '5', filePath: 'RootMissing/e.mp3', folderName: 'RootMissing' }),
+            ];
+
+            // Non-Android environment: roots with treeUri report dead, without treeUri report missing
+            const nonAndroidProbe = await probeAndroidLocalRootAccess(songs);
+            expect(nonAndroidProbe).toEqual([
+                { rootFolderName: 'RootOk', songCount: 2, access: 'dead' },
+                { rootFolderName: 'RootDead', songCount: 1, access: 'dead' },
+                { rootFolderName: 'RootErr', songCount: 1, access: 'dead' },
+                { rootFolderName: 'RootMissing', songCount: 1, access: 'missing' },
+            ]);
+
+            vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            installAndroidPlugin({
+                checkLocalDirectoryPermission: vi.fn(({ treeUri }: { treeUri: string }) => {
+                    if (treeUri === TREE_URI_A) {
+                        return Promise.resolve({ granted: true, readable: true, displayName: 'RootOk' });
+                    }
+                    if (treeUri === TREE_URI_B) {
+                        return Promise.resolve({ granted: true, readable: false, displayName: 'RootDead' });
+                    }
+                    return Promise.reject(new Error('probe error'));
+                }),
+            });
+
+            const androidProbe = await probeAndroidLocalRootAccess(songs);
+            expect(androidProbe).toEqual([
+                { rootFolderName: 'RootOk', songCount: 2, access: 'ok' },
+                { rootFolderName: 'RootDead', songCount: 1, access: 'dead' },
+                { rootFolderName: 'RootErr', songCount: 1, access: 'dead' },
+                { rootFolderName: 'RootMissing', songCount: 1, access: 'missing' },
+            ]);
+        });
+    });
+
+    describe('reauthorizeAndroidLocalRoot, releaseAndroidLocalRoot & cleanupAndroidLocalRootIfUnused', () => {
+        it('returns failed outside Android, handles cancelled/unpersisted/mismatch, and releases unreferenced URIs on restore', async () => {
+            const { hooks } = createHooks();
+            expect(await reauthorizeAndroidLocalRoot('Music', hooks)).toBe('failed');
+
+            dbState.cache.set('android_local_roots', {
+                Music: { treeUri: TREE_URI_A, displayName: 'Music', addedAt: 1 },
+            });
+            dbState.songs.set('s1', makeSong({ id: 's1', filePath: 'Music/01.flac', folderName: 'Music' }));
+            dbState.songs.set('s2', makeSong({ id: 's2', filePath: 'Music/02.flac', folderName: 'Music' }));
+
+            const releaseMock = vi.fn(() => Promise.resolve({ released: true }));
+            const pickMock = vi.fn<() => Promise<AndroidLocalDirectoryPickResult>>()
+                .mockResolvedValueOnce({ status: 'cancelled' })
+                .mockResolvedValueOnce({ status: 'selected', treeUri: TREE_URI_B, persisted: false })
+                .mockResolvedValueOnce({ status: 'selected', treeUri: 'content://wrong-tree', displayName: 'Wrong', persisted: true })
+                .mockResolvedValueOnce({ status: 'selected', treeUri: TREE_URI_B, displayName: 'Music', persisted: true });
+
+            const scanMock = vi.fn<(req: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>>()
+                // Mismatch: 0 matching songs out of 2 existing (>50% removed)
+                .mockResolvedValueOnce({
+                    treeUri: 'content://wrong-tree',
+                    rootFolderName: 'Music',
+                    relevantFileCount: 1,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: [],
+                    files: [],
+                    audioTracks: [{
+                        documentUri: 'content://wrong-tree/document/other',
+                        fileName: 'other.mp3',
+                        folderName: 'Music',
+                        relativePath: 'Music/other.mp3',
+                        size: 100,
+                        lastModified: 1,
+                        mimeType: 'audio/mpeg',
+                        reused: false,
+                        durationMs: 1000,
+                        bitrate: 128000,
+                        hasEmbeddedCover: false,
+                    }],
+                    lyrics: [],
+                    covers: [],
+                })
+                // Restored: both songs present under new treeUri
+                .mockResolvedValueOnce({
+                    treeUri: TREE_URI_B,
+                    rootFolderName: 'Music',
+                    relevantFileCount: 2,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: [],
+                    files: [],
+                    audioTracks: [
+                        {
+                            documentUri: `${TREE_URI_B}/document/01`,
+                            fileName: '01.flac',
+                            folderName: 'Music',
+                            relativePath: 'Music/01.flac',
+                            size: 1024,
+                            lastModified: 1700000000000,
+                            mimeType: 'audio/flac',
+                            reused: false,
+                            durationMs: 180000,
+                            bitrate: 850000,
+                            hasEmbeddedCover: false,
+                        },
+                        {
+                            documentUri: `${TREE_URI_B}/document/02`,
+                            fileName: '02.flac',
+                            folderName: 'Music',
+                            relativePath: 'Music/02.flac',
+                            size: 1024,
+                            lastModified: 1700000000000,
+                            mimeType: 'audio/flac',
+                            reused: false,
+                            durationMs: 180000,
+                            bitrate: 850000,
+                            hasEmbeddedCover: false,
+                        },
+                    ],
+                    lyrics: [],
+                    covers: [],
+                });
+
+            installAndroidPlugin({
+                pickLocalDirectory: pickMock,
+                scanLocalDirectory: scanMock,
+                releaseLocalDirectory: releaseMock,
+            });
+
+            expect(await reauthorizeAndroidLocalRoot('Music', hooks)).toBe('cancelled');
+            expect(await reauthorizeAndroidLocalRoot('Music', hooks)).toBe('failed');
+            expect(await reauthorizeAndroidLocalRoot('Music', hooks)).toBe('mismatch');
+            expect(releaseMock).toHaveBeenCalledWith({ treeUri: 'content://wrong-tree' });
+
+            expect(await reauthorizeAndroidLocalRoot('Music', hooks)).toBe('restored');
+            expect(releaseMock).toHaveBeenCalledWith({ treeUri: TREE_URI_A });
+        });
+
+        it('protects shared treeUri grants on release and respects ignoredFolderPaths/remaining songs during cleanup', async () => {
+            const releaseMock = vi.fn(() => Promise.resolve({ released: true }));
+            installAndroidPlugin({ releaseLocalDirectory: releaseMock });
+
+            dbState.cache.set('android_local_roots', {
+                RootA: { treeUri: TREE_URI_A, displayName: 'RootA', addedAt: 1 },
+                RootB: { treeUri: TREE_URI_A, displayName: 'RootB', addedAt: 2 },
+            });
+
+            // Releasing RootA must NOT release OS grant while RootB still references TREE_URI_A
+            await releaseAndroidLocalRoot('RootA');
+            expect(releaseMock).not.toHaveBeenCalled();
+
+            // Releasing RootB now releases TREE_URI_A
+            await releaseAndroidLocalRoot('RootB');
+            expect(releaseMock).toHaveBeenCalledWith({ treeUri: TREE_URI_A });
+
+            // Releasing unknown root is a no-op
+            await releaseAndroidLocalRoot('DoesNotExist');
+            expect(releaseMock).toHaveBeenCalledTimes(1);
+
+            // cleanupAndroidLocalRootIfUnused skips when ignoredFolderPaths exist
+            dbState.cache.set('android_local_roots', {
+                Music: { treeUri: TREE_URI_B, displayName: 'Music', addedAt: 3 },
+            });
+            dbState.snapshots.set('Music', {
+                rootFolderName: 'Music',
+                androidTreeUri: TREE_URI_B,
+                scannedAt: 1,
+                ignoredFolderPaths: ['Music/Podcasts'],
+                tree: { name: 'Music', relativePath: 'Music', hash: 'h', files: [], children: [] },
+            });
+            await cleanupAndroidLocalRootIfUnused('Music');
+            expect(dbMocks.deleteLocalLibrarySnapshot).not.toHaveBeenCalled();
+
+            // Still skips when songs remain
+            dbState.snapshots.set('Music', {
+                rootFolderName: 'Music',
+                androidTreeUri: TREE_URI_B,
+                scannedAt: 1,
+                ignoredFolderPaths: [],
+                tree: { name: 'Music', relativePath: 'Music', hash: 'h', files: [], children: [] },
+            });
+            dbState.songs.set('keep', makeSong({ id: 'keep', filePath: 'Music/a.mp3', folderName: 'Music' }));
+            await cleanupAndroidLocalRootIfUnused('Music');
+            expect(dbMocks.deleteLocalLibrarySnapshot).not.toHaveBeenCalled();
+
+            // Cleans up root and snapshot once unused (and tolerates releaseLocalDirectory error)
+            dbState.songs.clear();
+            releaseMock.mockRejectedValueOnce(new Error('release error'));
+            vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            await cleanupAndroidLocalRootIfUnused('Music');
+            expect(dbMocks.deleteLocalLibrarySnapshot).toHaveBeenCalledWith('Music');
+            expect((await getAndroidLocalRoots()).Music).toBeUndefined();
+        });
+    });
+});
