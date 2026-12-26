@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.webkit.WebSettings
@@ -187,10 +188,17 @@ class MainActivity : BridgeActivity() {
     @Suppress("DEPRECATION")
     private fun configureEdgeToEdge() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        if (EdgeToEdgeWindowPolicy.shouldSetLegacyTransparentSystemBarColors(Build.VERSION.SDK_INT)) {
             window.statusBarColor = Color.TRANSPARENT
             window.navigationBarColor = Color.TRANSPARENT
         }
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            EdgeToEdgeWindowPolicy.shouldDisableNavigationBarContrastEnforcement(Build.VERSION.SDK_INT)
+        ) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        applyNativeSurfaceBackground()
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             isAppearanceLightStatusBars = lightSystemBarsRequested
@@ -230,6 +238,7 @@ class MainActivity : BridgeActivity() {
                 density = resources.displayMetrics.density,
                 statusBarVisible = statusBarVisible,
                 navigationBarVisible = navigationBarVisible,
+                isInMultiWindowMode = isInMultiWindowMode,
             )
             if (
                 view.paddingLeft != 0 ||
@@ -261,6 +270,21 @@ class MainActivity : BridgeActivity() {
         ViewCompat.requestApplyInsets(root)
     }
 
+    private fun resolveEffectiveImmersive(multiWindowMode: Boolean = isInMultiWindowMode): Boolean =
+        SystemBarsState.resolveEffectiveImmersive(
+            immersiveRequested = immersiveRequested,
+            isInMultiWindowMode = multiWindowMode,
+        )
+
+    private fun applyNativeSurfaceBackground(light: Boolean = lightSystemBarsRequested) {
+        val surfaceColor = EdgeToEdgeWindowPolicy.resolveSurfaceBackgroundColorInt(light)
+        val currentBackground = window.decorView.background as? ColorDrawable
+        if (currentBackground?.color != surfaceColor) {
+            window.setBackgroundDrawable(ColorDrawable(surfaceColor))
+        }
+        bridge?.webView?.setBackgroundColor(surfaceColor)
+    }
+
     /**
      * Toggles true Android immersive fullscreen mode by hiding or restoring both
      * status and navigation bars with transient swipe reveal behavior.
@@ -268,34 +292,51 @@ class MainActivity : BridgeActivity() {
     fun setImmersiveMode(enabled: Boolean, onApplied: ((SystemBarsState) -> Unit)? = null) {
         immersiveRequested = enabled
         runOnUiThread {
-            applyImmersiveToWindow(enabled)
+            val multiWindowMode = isInMultiWindowMode
+            val effectiveImmersive = resolveEffectiveImmersive(multiWindowMode)
+            applyImmersiveToWindow(effectiveImmersive)
             val root = window.decorView
             val rootInsets = ViewCompat.getRootWindowInsets(root)
             val next = if (rootInsets != null) {
-                val insetMask = if (enabled) {
-                    WindowInsetsCompat.Type.displayCutout()
-                } else {
-                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                val insetMask = when (
+                    SystemBarsState.resolveSafeAreaInsetSource(
+                        immersiveRequested = enabled,
+                        isInMultiWindowMode = multiWindowMode,
+                    )
+                ) {
+                    SafeAreaInsetSource.DISPLAY_CUTOUT_ONLY -> WindowInsetsCompat.Type.displayCutout()
+                    SafeAreaInsetSource.SYSTEM_BARS_AND_CUTOUT ->
+                        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
                 }
                 val activeInsets = rootInsets.getInsets(insetMask)
                 val imeVisible = rootInsets.isVisible(WindowInsetsCompat.Type.ime())
+                val statusBarVisible = if (effectiveImmersive) {
+                    false
+                } else {
+                    rootInsets.isVisible(WindowInsetsCompat.Type.statusBars())
+                }
+                val navigationBarVisible = if (effectiveImmersive) {
+                    false
+                } else {
+                    rootInsets.isVisible(WindowInsetsCompat.Type.navigationBars())
+                }
                 SystemBarsState.fromPixels(
                     topPx = activeInsets.top,
                     rightPx = activeInsets.right,
                     bottomPx = activeInsets.bottom,
                     leftPx = activeInsets.left,
                     density = resources.displayMetrics.density,
-                    immersive = enabled,
-                    statusBarVisible = !enabled && rootInsets.isVisible(WindowInsetsCompat.Type.statusBars()),
-                    navigationBarVisible = !enabled && rootInsets.isVisible(WindowInsetsCompat.Type.navigationBars()),
+                    immersive = effectiveImmersive,
+                    statusBarVisible = statusBarVisible,
+                    navigationBarVisible = navigationBarVisible,
                     imeVisible = imeVisible,
                 )
             } else {
                 currentSystemBarsState.copy(
-                    insets = if (enabled) SafeInsetsDp(0, 0, 0, 0) else currentSystemBarsState.insets,
-                    immersive = enabled,
-                    statusBarVisible = !enabled,
-                    navigationBarVisible = !enabled,
+                    insets = if (effectiveImmersive) SafeInsetsDp(0, 0, 0, 0) else currentSystemBarsState.insets,
+                    immersive = effectiveImmersive,
+                    statusBarVisible = !effectiveImmersive,
+                    navigationBarVisible = !effectiveImmersive,
                 )
             }
             if (systemBarsTracker.update(next)) {
@@ -321,6 +362,7 @@ class MainActivity : BridgeActivity() {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.isAppearanceLightStatusBars = light
         controller.isAppearanceLightNavigationBars = light
+        applyNativeSurfaceBackground(light)
     }
 
     private fun applyImmersiveToWindow(enabled: Boolean) {
@@ -349,7 +391,7 @@ class MainActivity : BridgeActivity() {
 
     private fun configureWebView() {
         val webView = bridge?.webView ?: return
-        webView.setBackgroundColor(Color.parseColor("#09090b"))
+        applyNativeSurfaceBackground()
         webView.overScrollMode = android.view.View.OVER_SCROLL_NEVER
         webView.settings.apply {
             mediaPlaybackRequiresUserGesture = false
@@ -443,21 +485,29 @@ class MainActivity : BridgeActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val reapply = Runnable {
-            if (immersiveRequested) {
-                applyImmersiveToWindow(true)
-            } else {
-                applySystemBarAppearanceToWindow()
-            }
+            applyImmersiveToWindow(resolveEffectiveImmersive())
+            applyNativeSurfaceBackground()
             ViewCompat.requestApplyInsets(window.decorView)
         }
         reapply.run()
         window.decorView.post(reapply)
     }
 
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        val reapply = { multiWindow: Boolean ->
+            applyImmersiveToWindow(resolveEffectiveImmersive(multiWindow))
+            applyNativeSurfaceBackground()
+            ViewCompat.requestApplyInsets(window.decorView)
+        }
+        reapply(isInMultiWindowMode)
+        window.decorView.post { reapply(this.isInMultiWindowMode) }
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            if (immersiveRequested) {
+            if (resolveEffectiveImmersive()) {
                 applyImmersiveToWindow(true)
             } else {
                 applySystemBarAppearanceToWindow()
@@ -500,7 +550,7 @@ class MainActivity : BridgeActivity() {
         super.onStart()
         bridge?.webView?.resumeTimers()
         FoliaAndroidPlugin.activeInstance?.emitBackgroundState(false)
-        if (immersiveRequested) {
+        if (resolveEffectiveImmersive()) {
             applyImmersiveToWindow(true)
         } else {
             applySystemBarAppearanceToWindow()

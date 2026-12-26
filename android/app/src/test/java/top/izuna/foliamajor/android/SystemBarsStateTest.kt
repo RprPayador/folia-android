@@ -153,4 +153,88 @@ class SystemBarsStateTest {
         val restoredScript = SystemBarsState.buildWebSyncScript(restored)
         assertTrue(restoredScript.contains("['--android-safe-bottom', '24px']"))
     }
+
+    @Test
+    fun multiWindowDowngradesEffectiveImmersiveAndPreservesSystemBarsAndCaptionBarInsets() {
+        assertTrue(SystemBarsState.resolveEffectiveImmersive(immersiveRequested = true, isInMultiWindowMode = false))
+        assertFalse(SystemBarsState.resolveEffectiveImmersive(immersiveRequested = true, isInMultiWindowMode = true))
+        assertFalse(SystemBarsState.resolveEffectiveImmersive(immersiveRequested = false, isInMultiWindowMode = false))
+        assertFalse(SystemBarsState.resolveEffectiveImmersive(immersiveRequested = false, isInMultiWindowMode = true))
+
+        assertEquals(
+            SafeAreaInsetSource.DISPLAY_CUTOUT_ONLY,
+            SystemBarsState.resolveSafeAreaInsetSource(immersiveRequested = true, isInMultiWindowMode = false),
+        )
+        assertEquals(
+            SafeAreaInsetSource.SYSTEM_BARS_AND_CUTOUT,
+            SystemBarsState.resolveSafeAreaInsetSource(immersiveRequested = true, isInMultiWindowMode = true),
+        )
+        assertEquals(
+            SafeAreaInsetSource.SYSTEM_BARS_AND_CUTOUT,
+            SystemBarsState.resolveSafeAreaInsetSource(immersiveRequested = false, isInMultiWindowMode = false),
+        )
+        assertEquals(
+            SafeAreaInsetSource.SYSTEM_BARS_AND_CUTOUT,
+            SystemBarsState.resolveSafeAreaInsetSource(immersiveRequested = false, isInMultiWindowMode = true),
+        )
+
+        val tracker = SystemBarsStateTracker()
+
+        // 自由窗口 / 分屏模式下：前端请求沉浸式，但生效沉浸态强制降级为 false，保留顶部 captionBar 与底部导航栏安全区。
+        val multiWindowEffective = SystemBarsState.resolveEffectiveImmersive(
+            immersiveRequested = true,
+            isInMultiWindowMode = true,
+        )
+        assertFalse(multiWindowEffective)
+        val multiWindowState = SystemBarsState.fromPixels(
+            topPx = 84, // captionBar + status bar
+            rightPx = 0,
+            bottomPx = 72, // navigation bar
+            leftPx = 0,
+            density = 2f,
+            immersive = multiWindowEffective,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+        )
+        assertEquals(SafeInsetsDp(top = 42, right = 0, bottom = 36, left = 0), multiWindowState.insets)
+        assertFalse(multiWindowState.immersive)
+        assertTrue(multiWindowState.statusBarVisible)
+        assertTrue(multiWindowState.navigationBarVisible)
+        assertTrue(tracker.update(multiWindowState))
+        assertFalse(tracker.update(multiWindowState))
+
+        val multiWindowScript = SystemBarsState.buildWebSyncScript(multiWindowState)
+        assertTrue(multiWindowScript.contains("['--android-safe-top', '42px']"))
+        assertTrue(multiWindowScript.contains("['--android-safe-bottom', '36px']"))
+        assertTrue(multiWindowScript.contains("var immersiveAttr = 'false';"))
+        assertTrue(multiWindowScript.contains("immersive: false"))
+        assertTrue(multiWindowScript.contains("statusBarVisible: true"))
+        assertTrue(multiWindowScript.contains("navigationBarVisible: true"))
+
+        // 退出多窗口恢复全屏时，按既有 immersiveRequested = true 自动恢复全屏沉浸态并仅保留 cutout。
+        val fullscreenEffective = SystemBarsState.resolveEffectiveImmersive(
+            immersiveRequested = true,
+            isInMultiWindowMode = false,
+        )
+        assertTrue(fullscreenEffective)
+        val fullscreenState = SystemBarsState.fromPixels(
+            topPx = 44, // displayCutout only
+            rightPx = 0,
+            bottomPx = 0,
+            leftPx = 0,
+            density = 2f,
+            immersive = fullscreenEffective,
+            statusBarVisible = false,
+            navigationBarVisible = false,
+        )
+        assertEquals(SafeInsetsDp(top = 22, right = 0, bottom = 0, left = 0), fullscreenState.insets)
+        assertTrue(fullscreenState.immersive)
+        assertTrue(tracker.update(fullscreenState))
+
+        val fullscreenScript = SystemBarsState.buildWebSyncScript(fullscreenState)
+        assertTrue(fullscreenScript.contains("['--android-safe-top', '22px']"))
+        assertTrue(fullscreenScript.contains("['--android-safe-bottom', '0px']"))
+        assertTrue(fullscreenScript.contains("var immersiveAttr = 'true';"))
+        assertTrue(fullscreenScript.contains("immersive: true"))
+    }
 }

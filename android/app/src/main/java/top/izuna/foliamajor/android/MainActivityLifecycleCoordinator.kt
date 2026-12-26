@@ -191,9 +191,21 @@ internal object MainActivityEdgeToEdgePolicy {
         density: Float,
         statusBarVisible: Boolean,
         navigationBarVisible: Boolean,
+        isInMultiWindowMode: Boolean = false,
     ): EdgeToEdgeDispatchPlan {
+        val effectiveImmersive = SystemBarsState.resolveEffectiveImmersive(
+            immersiveRequested = immersive,
+            isInMultiWindowMode = isInMultiWindowMode,
+        )
+        val insetSource = SystemBarsState.resolveSafeAreaInsetSource(
+            immersiveRequested = immersive,
+            isInMultiWindowMode = isInMultiWindowMode,
+        )
         val decorBottomPaddingPx = if (imeVisible) imeBottomPx.coerceAtLeast(0) else 0
-        val activeInsets = if (immersive) displayCutout else systemBarsAndCutout
+        val activeInsets = when (insetSource) {
+            SafeAreaInsetSource.DISPLAY_CUTOUT_ONLY -> displayCutout
+            SafeAreaInsetSource.SYSTEM_BARS_AND_CUTOUT -> systemBarsAndCutout
+        }
         val forwardedInsets = if (imeVisible && activeInsets.bottom != 0) {
             activeInsets.copy(bottom = 0)
         } else {
@@ -205,7 +217,7 @@ internal object MainActivityEdgeToEdgePolicy {
             bottomPx = activeInsets.bottom,
             leftPx = activeInsets.left,
             density = density,
-            immersive = immersive,
+            immersive = effectiveImmersive,
             statusBarVisible = statusBarVisible,
             navigationBarVisible = navigationBarVisible,
             imeVisible = imeVisible,
