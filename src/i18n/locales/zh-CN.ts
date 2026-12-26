@@ -7721,6 +7721,7 @@ export default {
       "signOut": "退出",
       "loadMore": "加载更多",
       "loadMoreProgress": "加载更多（已加载 {{loaded}} / {{total}}）",
+      "exploreEnd": "已显示全部内容。",
       "viewAllCount": "全部 {{count}}",
       "carouselBack": "返回",
       "accordionCollapsedHint": "点击上方任意分区横栏即可展开浏览",

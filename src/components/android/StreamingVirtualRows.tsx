@@ -389,7 +389,10 @@ export function StreamingVirtualListRow({
                 </div>
             );
 
-        case 'status-end':
+        case 'status-end': {
+            const endMessageKey = isBandcampMusicFeedSection(row.section)
+                ? 'android.streaming.batch.end'
+                : 'android.streaming.exploreEnd';
             return (
                 <div style={rowStyle} data-section-id={row.section.id}>
                     <MeasuredVariableRow
@@ -397,10 +400,11 @@ export function StreamingVirtualListRow({
                         onMeasureRowHeight={onMeasureRowHeight}
                         className="flex items-center py-1"
                     >
-                        <div role="status" className="android-body-text">{t('android.streaming.batch.end')}</div>
+                        <div role="status" className="android-body-text">{t(endMessageKey)}</div>
                     </MeasuredVariableRow>
                 </div>
             );
+        }
 
         case 'track-row': {
             const isActive = currentTrackKey !== null && getPlaybackSongKey(row.item.song) === currentTrackKey;
@@ -458,7 +462,13 @@ export function StreamingVirtualListRow({
                                 <button
                                     type="button"
                                     data-testid="android-feed-more-retry-btn"
-                                    onClick={() => { void retryMusicFeed(); }}
+                                    onClick={() => {
+                                        if (isBandcampMusicFeedSection(row.section)) {
+                                            void retryMusicFeed();
+                                        } else {
+                                            onLoadMoreSection(row.section);
+                                        }
+                                    }}
                                     className="android-chrome-button"
                                 >
                                     <RefreshCw size={14} />

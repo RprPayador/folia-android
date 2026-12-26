@@ -35,6 +35,7 @@ import {
     formatStreamingSubSectionTitle,
     groupStreamingSectionsByProvider,
     isBandcampMusicFeedSection,
+    isManualPaginationSection,
     isMusicSubsection,
     isProviderFeedSection,
     PAGINATION_LOOKAHEAD_ROWS,
@@ -70,6 +71,7 @@ export {
     formatStreamingSubSectionTitle,
     groupStreamingSectionsByProvider,
     isBandcampMusicFeedSection,
+    isManualPaginationSection,
     isProviderFeedSection,
     resolveAccordionExpandedId,
     resolveExpandedCarouselSection,
@@ -619,7 +621,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             if (row.kind !== 'pagination-footer') continue;
             const section = row.section;
             if (triggered.has(section.id)) continue;
-            if (isBandcampMusicFeedSection(section)) continue;
+            if (isManualPaginationSection(section)) continue;
             if (section.isLoadingMore || section.isLoading || section.moreError) continue;
             if (!section.hasMore && !section.moreCursor) continue;
             triggered.add(section.id);

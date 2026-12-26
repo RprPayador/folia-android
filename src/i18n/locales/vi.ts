@@ -7723,6 +7723,7 @@ export default {
       "signOut": "Đăng xuất",
       "loadMore": "Tải thêm",
       "loadMoreProgress": "Tải thêm (đã tải {{loaded}} / {{total}})",
+      "exploreEnd": "Đã hiển thị toàn bộ nội dung.",
       "viewAllCount": "Tất cả {{count}}",
       "carouselBack": "Quay lại",
       "accordionCollapsedHint": "Chạm vào thanh mục phía trên để mở rộng",

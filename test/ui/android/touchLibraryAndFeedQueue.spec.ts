@@ -383,4 +383,115 @@ test.describe('android-touch: touch library layout matrix & feed queue', () => {
         await expect(feed.getByRole('alert')).toHaveCount(0);
         await expect(feedCount).toHaveText('29');
     });
+
+    test('phone portrait 390x844: Bandcamp Discover manual Load More pagination, error retry, and end status', async ({ page }) => {
+        await page.setViewportSize(ANDROID_VIEWPORTS.phonePortrait);
+        await setupAndroidSession(page, {
+            language: 'en',
+            daylight: true,
+            bandcampSignedIn: true,
+            soundcloudSignedIn: true,
+            feedQueueMode: true,
+        });
+
+        const discoverCursors: string[] = [];
+        let failNextDiscoverPage = true;
+        const makeDiscoverResults = (start: number, count: number) => Array.from({ length: count }, (_, idx) => {
+            const num = start + idx;
+            return {
+                id: 77000 + num,
+                result_type: 'a',
+                title: `Discover Album · ${num + 1}`,
+                album_artist: `Discover Artist ${num + 1}`,
+                band_genre_name: 'ambient',
+                band_location: 'Tokyo',
+                item_url: `https://discoverlabel.bandcamp.com/album/discover-${num}`,
+                art_url: `https://f4.bcbits.com/__android_test_cover__/bc_${num % 3}.svg`,
+                track_count: 6,
+            };
+        });
+
+        await page.route('**/__folia_source_proxy/bandcamp', async route => {
+            const req = route.request().postDataJSON() as { url: string; body?: string };
+            if (req.url.includes('/api/discover/1/discover_web')) {
+                const payload = JSON.parse(req.body ?? '{}') as { cursor?: string };
+                const cursor = payload.cursor ?? '*';
+                discoverCursors.push(cursor);
+                if (cursor === '*') {
+                    return route.fulfill({
+                        status: 200,
+                        contentType: 'application/json',
+                        body: JSON.stringify({
+                            cursor: 'disc-page-2',
+                            result_count: 18,
+                            results: makeDiscoverResults(0, 12),
+                        }),
+                    });
+                }
+                if (cursor === 'disc-page-2') {
+                    if (failNextDiscoverPage) {
+                        failNextDiscoverPage = false;
+                        return route.fulfill({ status: 503, body: 'offline' });
+                    }
+                    return route.fulfill({
+                        status: 200,
+                        contentType: 'application/json',
+                        body: JSON.stringify({
+                            cursor: 'disc-page-3',
+                            result_count: 18,
+                            results: makeDiscoverResults(12, 6),
+                        }),
+                    });
+                }
+                return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                        cursor: '',
+                        result_count: 18,
+                        results: [],
+                    }),
+                });
+            }
+            if (req.url.includes('/api/discover/3/') || req.url.includes('/api/hub/')) {
+                return route.fulfill({ status: 503, body: 'offline' });
+            }
+            return route.fallback();
+        });
+
+        await waitForAndroidHome(page);
+        await page.getByTestId('android-tab-recommended').first().click();
+        await ensureAccordionExpanded(page, 'bandcamp');
+
+        const discover = page.getByTestId('android-accordion-subsection-rec:bandcamp:bandcamp-discover');
+        const discoverCount = discover.getByTestId('android-subsection-count');
+        const loadMoreBtn = discover.getByTestId('android-load-more-btn');
+
+        await expect(discoverCount).toHaveText('12');
+        expect(discoverCursors).toEqual(['*']);
+
+        // Scrolling to Discover's Load More button MUST NOT auto-trigger the next page fetch.
+        await loadMoreBtn.scrollIntoViewIfNeeded();
+        await expect(loadMoreBtn).toBeVisible();
+        await page.waitForTimeout(300);
+        expect(discoverCursors).toEqual(['*']);
+
+        // First click fails with 503 -> shows alert while keeping initial 12 items, then retry recovers to 18 items.
+        await loadMoreBtn.click();
+        await expect.poll(() => discoverCursors).toEqual(['*', 'disc-page-2']);
+        await expect(discover.getByRole('alert')).toBeVisible();
+        await expect(discoverCount).toHaveText('12');
+
+        await discover.getByTestId('android-feed-more-retry-btn').click();
+        await expect.poll(() => discoverCursors).toEqual(['*', 'disc-page-2', 'disc-page-2']);
+        await expect(discover.getByRole('alert')).toHaveCount(0);
+        await expect(discoverCount).toHaveText('18');
+
+        // Next click loads the final empty page -> Load More disappears and end status renders.
+        await loadMoreBtn.scrollIntoViewIfNeeded();
+        await loadMoreBtn.click();
+        await expect.poll(() => discoverCursors).toEqual(['*', 'disc-page-2', 'disc-page-2', 'disc-page-3']);
+        await expect(loadMoreBtn).toHaveCount(0);
+        await expect(discover.getByRole('status')).toContainText('No more items to load.');
+    });
 });
