@@ -1,6 +1,6 @@
 // Copyright (c) 2026 chthollyphile
 import type { MotionValue } from 'framer-motion';
-import type { Filter } from 'pixi.js';
+import type { Container, Filter, Graphics } from 'pixi.js';
 import type { AudioBands, LumiereTuning, LyricRenderScale, Theme } from '../../../types';
 import { PixiSceneCache } from '../pixiSceneCache';
 import { loadPixi } from '../pixi/loadPixi';
@@ -114,6 +114,10 @@ export class LumierePixiRuntime {
 
     /** 暗场底：在所有场景与片尾卡之下，不随段落转场变（见 lumiereDarkField.ts）。 */
     private darkField!: LumiereDarkFieldLayer;
+    /** 安全区内容容器：统一包裹 sceneLayer 与 credits.holder，分屏时挂接安全区矩形遮罩。 */
+    private safeContentLayer!: Container;
+    private safeAreaMask: Graphics | null = null;
+    private safeMaskRect: { left: number; width: number; height: number } | null = null;
     private sceneLayer!: import('pixi.js').Container;
     private overlayLayer!: import('pixi.js').Container;
     private credits!: LumiereCreditsLayer;
@@ -167,12 +171,14 @@ export class LumierePixiRuntime {
         runtime.passthrough = new pixi.AlphaFilter({ alpha: 1, antialias: 'inherit' });
         runtime.quality.passthrough = runtime.passthrough;
         runtime.darkField = new LumiereDarkFieldLayer(pixi);
+        runtime.safeContentLayer = new pixi.Container();
         runtime.sceneLayer = new pixi.Container();
         // 交叉渐变时两个段落场景叠放，按段落顺序排。
         runtime.sceneLayer.sortableChildren = true;
         runtime.overlayLayer = new pixi.Container();
         runtime.credits = new LumiereCreditsLayer(pixi, runtime.sprites);
-        app.stage.addChild(runtime.darkField.view, runtime.sceneLayer, runtime.credits.holder, runtime.overlayLayer);
+        runtime.safeContentLayer.addChild(runtime.sceneLayer, runtime.credits.holder);
+        app.stage.addChild(runtime.darkField.view, runtime.safeContentLayer, runtime.overlayLayer);
 
         if (options.signal?.aborted) {
             runtime.destroy();
@@ -221,6 +227,7 @@ export class LumierePixiRuntime {
         this.renderResolution = resolution;
         this.app.renderer.resize(width, height, resolution);
         this.refreshQuality();
+        this.syncSafeAreaMask();
         this.drawOverlay();
         if (immediate) this.rebuildDue = true;
         else this.scheduleRebuild();
@@ -254,14 +261,44 @@ export class LumierePixiRuntime {
     private drawOverlay() {
         // 画框是自建 context 的 Graphics，带 context: true 才会连 GPU 批数据一起放掉（见 lineArt 的 destroy）。
         this.overlayLayer.removeChildren().forEach(child => child.destroy({ children: true, context: true }));
+        const safe = this.safeArea();
+        this.overlayLayer.x = safe.left;
         // 仅显示歌词文字时画框也是装饰，不画。
         if (!this.options.tuning.overlayFrame || this.options.tuning.textOnly || this.width === 0) return;
         this.overlayLayer.addChild(buildLumiereOverlay(this.pixi, {
-            width: this.width,
+            width: safe.width,
             height: this.height,
             theme: this.options.song.theme,
             themeColorMix: this.options.tuning.themeColorMix,
         }));
+    }
+
+    /** 同步安全区内容容器的位置与矩形遮罩：分屏时裁切 x < safe.left 的空心字碎片与 overscan，全屏时彻底移除遮罩。 */
+    private syncSafeAreaMask() {
+        const safe = this.safeArea();
+        this.safeContentLayer.x = safe.left;
+        if (this.width === 0 || safe.left <= 0) {
+            this.safeContentLayer.mask = null;
+            if (this.safeAreaMask) {
+                this.safeAreaMask.parent?.removeChild(this.safeAreaMask);
+                this.safeAreaMask.destroy({ context: true });
+                this.safeAreaMask = null;
+            }
+            this.safeMaskRect = null;
+            return;
+        }
+        if (!this.safeAreaMask) {
+            this.safeAreaMask = new this.pixi.Graphics();
+            this.app.stage.addChild(this.safeAreaMask);
+        }
+        const rect = this.safeMaskRect;
+        if (!rect || rect.left !== safe.left || rect.width !== safe.width || rect.height !== this.height) {
+            this.safeAreaMask.clear().rect(safe.left, 0, safe.width, this.height).fill({ color: 0xffffff });
+            this.safeMaskRect = { left: safe.left, width: safe.width, height: this.height };
+        }
+        if (this.safeContentLayer.mask !== this.safeAreaMask) {
+            this.safeContentLayer.mask = this.safeAreaMask;
+        }
     }
 
     private safeArea() {
@@ -343,8 +380,7 @@ export class LumierePixiRuntime {
         }
 
         const safe = this.safeArea();
-        this.sceneLayer.x = safe.left;
-        this.credits.holder.x = safe.left;
+        this.safeContentLayer.x = safe.left;
         const lyricAlpha = creditsFrame.active ? creditsFrame.lyricAlpha : 1;
         const lyricBlur = creditsFrame.active ? creditsFrame.lyricBlur : 0;
         const blurResolution = this.renderResolution * 0.5;
@@ -425,6 +461,7 @@ export class LumierePixiRuntime {
             this.clearScenes();
         }
         this.credits.invalidate();
+        this.syncSafeAreaMask();
         if (themeChanged) this.drawOverlay();
     }
 
@@ -434,6 +471,7 @@ export class LumierePixiRuntime {
         const previousTuning = this.options.tuning;
         this.options.tuning = tuning;
         this.applySceneTuning();
+        this.syncSafeAreaMask();
         if (
             previousTuning.overlayFrame !== tuning.overlayFrame
             || previousTuning.textOnly !== tuning.textOnly
@@ -442,12 +480,16 @@ export class LumierePixiRuntime {
         if (this.options.paused) this.renderOnce();
     }
 
-    /** 就地更新分屏左侧安全区比例：保持暗场底与画框全幅，场景与片尾卡重建到右侧安全区。 */
+    /** 就地更新分屏左侧安全区比例：保持暗场底全幅，画框、场景与片尾卡对齐并遮罩至右侧安全区。 */
     setSafeInsetLeft(safeInsetLeft: number) {
         const next = Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0;
         if (this.destroyed || (this.options.safeInsetLeft ?? 0) === next) return;
         this.options.safeInsetLeft = next;
         this.rebuildDue = true;
+        if (this.width > 0) {
+            this.syncSafeAreaMask();
+            this.drawOverlay();
+        }
         if (this.options.paused) this.renderOnce();
     }
 
@@ -523,6 +565,13 @@ export class LumierePixiRuntime {
         this.sceneCache.destroyAll();
         this.credits?.destroy();
         this.darkField?.destroy();
+        this.safeContentLayer.mask = null;
+        if (this.safeAreaMask) {
+            this.safeAreaMask.parent?.removeChild(this.safeAreaMask);
+            this.safeAreaMask.destroy({ context: true });
+            this.safeAreaMask = null;
+        }
+        this.safeMaskRect = null;
         this.overlayLayer?.removeChildren().forEach(child => child.destroy({ children: true, context: true }));
         // 光点纹理与直通 filter 由运行时持有，场景与片尾卡都已销毁，这里最后释放。
         this.sprites?.destroy();
