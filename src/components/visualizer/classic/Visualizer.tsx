@@ -106,6 +106,7 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
         recentCompletedLine,
         nextLines,
         introPreviewLines,
+        introCountdownSeconds,
     } = useVisualizerRuntime({
         currentTime,
         currentLineIndex,
@@ -363,7 +364,9 @@ const Visualizer: React.FC<VisualizerProps> = (props) => {
                     currentTime={currentTime}
                     lines={lines}
                     activeLine={activeLine}
+                    recentCompletedLine={recentCompletedLine}
                     introPreviewLines={introPreviewLines}
+                    introCountdownSeconds={introCountdownSeconds}
                     theme={theme}
                     subtitleTheme={subtitleTheme}
                     isDaylight={isDaylight}

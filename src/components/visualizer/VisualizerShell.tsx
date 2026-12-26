@@ -75,11 +75,21 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
     const showStageLayers = !isInBackdrop && !sharedProps?.isPreviewMode && !resolvedStaticMode;
     const splitIntroDisabled = disableSplitIntroPreview || Boolean(sharedProps?.isPreviewMode) || resolvedStaticMode;
     const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(splitIntroDisabled);
-    const canRenderSplitIntro = isAndroidSplitStage
+    const splitIntroProps = isAndroidSplitStage
         && !splitIntroDisabled
         && sharedProps?.currentTime !== undefined
-        && sharedProps?.currentLineIndex !== undefined
-        && Array.isArray(sharedProps?.lines);
+        && sharedProps.currentLineIndex !== undefined
+        && Array.isArray(sharedProps.lines)
+        ? {
+            currentTime: sharedProps.currentTime,
+            currentLineIndex: sharedProps.currentLineIndex,
+            lines: sharedProps.lines,
+            showText: sharedProps.showText,
+            lyricsFontScale: sharedProps.lyricsFontScale,
+            onLyricLineSeek: sharedProps.onLyricLineSeek,
+        }
+        : null;
+    const canRenderSplitIntro = splitIntroProps !== null;
     const [splitIntroActive, setSplitIntroActive] = useState(false);
     useEffect(() => {
         if (!canRenderSplitIntro) {
@@ -171,16 +181,16 @@ const VisualizerShell = forwardRef<HTMLDivElement, VisualizerShellProps>(({
                 pointer that the shell's box lets through. */}
             {isInBackdrop ? <div style={{ display: 'contents', pointerEvents: 'auto' }}>{children}</div> : children}
 
-            {canRenderSplitIntro && sharedProps?.currentTime && sharedProps.currentLineIndex !== undefined && sharedProps.lines && (
+            {splitIntroProps && (
                 <SplitStageIntroPreviewOverlay
-                    currentTime={sharedProps.currentTime}
-                    currentLineIndex={sharedProps.currentLineIndex}
-                    lines={sharedProps.lines}
+                    currentTime={splitIntroProps.currentTime}
+                    currentLineIndex={splitIntroProps.currentLineIndex}
+                    lines={splitIntroProps.lines}
                     theme={theme}
                     isDaylight={resolvedIsDaylight}
-                    showText={sharedProps.showText}
-                    lyricsFontScale={sharedProps.lyricsFontScale}
-                    onLyricLineSeek={sharedProps.onLyricLineSeek}
+                    showText={splitIntroProps.showText}
+                    lyricsFontScale={splitIntroProps.lyricsFontScale}
+                    onLyricLineSeek={splitIntroProps.onLyricLineSeek}
                     onActiveChange={setSplitIntroActive}
                 />
             )}

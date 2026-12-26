@@ -26,11 +26,13 @@ type GlobalLyricOffsetRulerProps = {
     limitMs: number;
     ariaLabel: string;
     onChange: (nextMs: number) => void;
+    compact?: boolean;
 };
 
 const TICK_HEIGHT: Record<TickKind, number> = { minor: 8, major: 16, label: 22 };
 /** 标签行距刻度带顶端的固定距离，跟最长的那根刻度线留出间隙 */
 const LABEL_TOP_PX = TICK_HEIGHT.label + 12;
+const COMPACT_LABEL_TOP_PX = TICK_HEIGHT.label + 10;
 
 const formatTickLabel = (ms: number) => (ms > 0 ? `+${ms}` : `${ms}`);
 
@@ -47,6 +49,7 @@ const GlobalLyricOffsetRuler: React.FC<GlobalLyricOffsetRulerProps> = ({
     limitMs,
     ariaLabel,
     onChange,
+    compact = false,
 }) => {
     const trackRef = useRef<HTMLDivElement>(null);
     const dragRef = useRef<{ pointerId: number; startX: number; startValueMs: number; } | null>(null);
@@ -156,6 +159,9 @@ const GlobalLyricOffsetRuler: React.FC<GlobalLyricOffsetRulerProps> = ({
         return kind === 'minor' ? 'var(--st-line2)' : 'var(--st-t3)';
     };
 
+    const labelTopPx = compact ? COMPACT_LABEL_TOP_PX : LABEL_TOP_PX;
+    const railTopClass = compact ? 'top-2' : 'top-3';
+
     return (
         <div
             ref={trackRef}
@@ -171,7 +177,7 @@ const GlobalLyricOffsetRuler: React.FC<GlobalLyricOffsetRulerProps> = ({
             onPointerUp={endDrag}
             onPointerCancel={endDrag}
             onKeyDown={handleKeyDown}
-            className="relative h-[68px] w-full cursor-ew-resize touch-none select-none rounded-lg"
+            className={`relative ${compact ? 'h-[56px]' : 'h-[68px]'} w-full cursor-ew-resize touch-none select-none rounded-lg`}
         >
             <div
                 className="absolute inset-0 overflow-hidden"
@@ -179,11 +185,11 @@ const GlobalLyricOffsetRuler: React.FC<GlobalLyricOffsetRulerProps> = ({
             >
                 {/* 刻度基线：让整条尺读起来是一把尺，而不是一排孤立的短线 */}
                 <div
-                    className="absolute inset-x-0 top-3 h-px"
+                    className={`absolute inset-x-0 ${railTopClass} h-px`}
                     style={{ backgroundColor: tickColor('minor', 1) }}
                 />
                 <div
-                    className={`absolute inset-x-0 top-3${isDragging ? '' : ' st-t-fast transition-transform'}`}
+                    className={`absolute inset-x-0 ${railTopClass}${isDragging ? '' : ' st-t-fast transition-transform'}`}
                     style={{ transform: `translate3d(${-valueMs * PX_PER_MS}px, 0, 0)` }}
                 >
                     {ticks.map(({ ms, kind }) => (
@@ -204,7 +210,7 @@ const GlobalLyricOffsetRuler: React.FC<GlobalLyricOffsetRulerProps> = ({
                             {kind === 'label' && (
                                 <div
                                     className="absolute left-0 -translate-x-1/2 font-mono text-[10px] tabular-nums whitespace-nowrap"
-                                    style={{ top: LABEL_TOP_PX, color: tickColor(kind, ms) }}
+                                    style={{ top: labelTopPx, color: tickColor(kind, ms) }}
                                 >
                                     {ms === 0 ? '0' : formatTickLabel(ms)}
                                 </div>

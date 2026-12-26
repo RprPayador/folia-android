@@ -75,28 +75,39 @@ const pageCandidates = (home: BravaisHomeSeam, pageTools: readonly BravaisHomeTo
 ];
 
 /** 本页一组的布局：几列、最多几格（候选里能提出来的数与上限取小）。首页窄缝的高度阶梯按它算本页占几行（useBravaisSeamTabsFit）。 */
-export const homePageLayout = (home: BravaisHomeSeam, compact: boolean) => {
-    const promotable = pageCandidates(home, splitHomeTools(home.tools).page).filter(entry => entry.priority !== undefined).length;
+export const homePageLayout = (home: BravaisHomeSeam, compact: boolean, options?: { compactDock?: boolean }) => {
     const columns = compact ? 1 : 2;
+    if (options?.compactDock) return { columns, cells: 0 };
+    const promotable = pageCandidates(home, splitHomeTools(home.tools).page).filter(entry => entry.priority !== undefined).length;
     return { columns, cells: Math.min(promotable, compact ? PAGE_CELLS.compact : PAGE_CELLS.wide) };
 };
 
 /** 工具格里固定的三格（加「⋯」共四格），按这个顺序；舞台（有时）单独一行排在最前。 */
 const DOCK_TOOLS: readonly BravaisHomeToolId[] = ['stage', 'search', 'settings', 'queue'];
+/** 手机横屏矮视口紧凑模式：常驻工具格精简为「搜索」（配合「⋯」共两格），其余常驻项收入「⋯」菜单。 */
+const COMPACT_DOCK_TOOLS: readonly BravaisHomeToolId[] = ['search'];
+const COMPACT_DOCK_DEMOTED: readonly BravaisHomeToolId[] = ['stage', 'settings', 'queue'];
 /** 「⋯」里分隔线之后的 app 级入口。 */
 const APP_TOOLS: ReadonlySet<BravaisHomeToolId> = new Set(['player']);
 
 /** 把工具分成工具格里的（固定顺序）、「⋯」里本页签的、「⋯」里 app 级的（后两组保持原顺序）。 */
-export const splitHomeTools = (tools: readonly BravaisHomeTool[]) => ({
-    dock: DOCK_TOOLS.flatMap(id => tools.filter(tool => tool.id === id)),
-    page: tools.filter(tool => !DOCK_TOOLS.includes(tool.id) && !APP_TOOLS.has(tool.id)),
-    app: tools.filter(tool => APP_TOOLS.has(tool.id)),
-});
+export const splitHomeTools = (tools: readonly BravaisHomeTool[], options?: { compactDock?: boolean }) => {
+    const compactDock = Boolean(options?.compactDock);
+    const dockIds = compactDock ? COMPACT_DOCK_TOOLS : DOCK_TOOLS;
+    const demotedApp = compactDock ? COMPACT_DOCK_DEMOTED.flatMap(id => tools.filter(tool => tool.id === id)) : [];
+    return {
+        dock: dockIds.flatMap(id => tools.filter(tool => tool.id === id)),
+        page: tools.filter(tool => !DOCK_TOOLS.includes(tool.id) && !APP_TOOLS.has(tool.id)),
+        app: [...demotedApp, ...tools.filter(tool => APP_TOOLS.has(tool.id))],
+    };
+};
 
 const BravaisSeamHomeTools: React.FC<{
     home: BravaisHomeSeam;
     compact: boolean;
     onExpand: () => void;
+    /** Android 手机横屏矮视口：底部工具格精简为「搜索」与「⋯」，其余项收入菜单。 */
+    compactDock?: boolean;
     /** 中段放不下、挪进菜单的直达入口（在中段时为 null）。 */
     menuShortcuts?: readonly BravaisHomeShortcut[] | null;
     onOpenShortcut?: (shortcut: BravaisHomeShortcut) => void;
@@ -104,14 +115,14 @@ const BravaisSeamHomeTools: React.FC<{
     menuEntries?: readonly BravaisHomeEntry[] | null;
     /** 本页一组最多画几格（竖的窄缝按高度阶梯、横条按宽度阶梯给；不给时画满上限）。 */
     pageLimit?: number;
-}> = ({ home, compact, onExpand, menuShortcuts, onOpenShortcut, menuEntries, pageLimit: limit }) => {
+}> = ({ home, compact, onExpand, compactDock = false, menuShortcuts, onOpenShortcut, menuEntries, pageLimit: limit }) => {
     const menuOpen = useBravaisHomeUiStore(state => state.popover === 'menu');
     const dockRef = useRef<HTMLDivElement>(null);
     const moreRef = useRef<HTMLButtonElement>(null);
     const request = useBravaisHomeUiStore(state => state.openRequest);
-    const { dock, page: pageTools, app } = splitHomeTools(home.tools);
+    const { dock, page: pageTools, app } = splitHomeTools(home.tools, { compactDock });
     const notice = dock.find(tool => tool.badge);
-    const layout = homePageLayout(home, compact);
+    const layout = homePageLayout(home, compact, { compactDock });
     const pageLimit = limit === undefined ? layout.cells : Math.min(layout.cells, limit);
     const { promoted: pageCells, rest } = pickQuickCells(pageCandidates(home, pageTools), pageLimit);
     const page = rest.flatMap(entry => ('tool' in entry ? [entry.tool] : []));

@@ -331,6 +331,10 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(css).toContain('.lattice-back.is-idle:not(:focus-visible):not(:focus-within)');
         expect(css).toContain('.lattice-tools.is-idle:not(.is-open):not(:focus-within) > :not(.lattice-tools-stack)');
         expect(css).toContain('.lattice-poster-controls.is-idle:not(:focus-visible):not(:focus-within)');
+        expect(css).toContain('.android-split-panel.is-daylight .android-hud-pill-btn');
+        expect(css).toContain('.android-scrubber-root.is-daylight .android-scrubber-bubble');
+        expect(css).toContain('--android-player-cover-shadow:');
+        expect(css).toContain('.android-dock-item');
     });
 
     it('binds standard action aria-labels (player.pause / player.play) on AndroidPlayerOverlay play/pause button', async () => {

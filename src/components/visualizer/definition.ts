@@ -309,7 +309,7 @@ export const isVisualizerSelfBackdrop = (
         return true;
     }
     if (entry.showsBackground) {
-        return entry.showsBackground(tunings ?? {}) === false;
+        return !entry.showsBackground(tunings ?? {});
     }
     return false;
 };

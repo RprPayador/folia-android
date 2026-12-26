@@ -193,7 +193,7 @@ export const useVisualizerContainerSize = (
         }
 
         const resizeObserver = new ResizeObserver(entries => {
-            const entry = entries[entries.length - 1];
+            const entry = entries.at(-1);
             const rectWidth = entry ? Math.round(entry.contentRect.width) : 0;
             const rectHeight = entry ? Math.round(entry.contentRect.height) : 0;
             const width = rectWidth > 0 ? rectWidth : Math.round(node.clientWidth);
