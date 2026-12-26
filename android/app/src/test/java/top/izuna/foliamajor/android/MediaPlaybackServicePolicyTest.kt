@@ -9,6 +9,7 @@ import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
+import androidx.media.session.MediaButtonReceiver
 import okhttp3.Call
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -27,6 +28,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.izuna.foliamajor.android.media.MediaKeyPress
 import top.izuna.foliamajor.android.media.MediaNotificationVisualKey
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
@@ -223,10 +225,14 @@ class MediaPlaybackServicePolicyTest {
         var onStopSelfCallback: (() -> Unit)? = null
         var customCallFactory: Call.Factory? = null
         var onDecodeBytes: ((ByteArray) -> Bitmap?)? = null
+        var mediaKeyPressResolver: ((Intent?) -> MediaKeyPress?)? = null
 
         override fun artworkCallFactory(): Call.Factory = customCallFactory ?: super.artworkCallFactory()
 
         override fun decodeSampledArtwork(bytes: ByteArray): Bitmap? = onDecodeBytes?.invoke(bytes) ?: super.decodeSampledArtwork(bytes)
+
+        override fun extractMediaKeyPress(intent: Intent?): MediaKeyPress? =
+            mediaKeyPressResolver?.invoke(intent) ?: super.extractMediaKeyPress(intent)
 
         override fun registerNoisyReceiver() {}
 
@@ -1563,8 +1569,14 @@ class MediaPlaybackServicePolicyTest {
             assertNull(MediaPlaybackService.decodeInlineArtworkDataUrl(oversized))
 
             val decodedBitmap = allocateStubBitmap()
+            val decodeThreadName = java.util.concurrent.atomic.AtomicReference<String?>()
+            val decodeFinished = CountDownLatch(1)
             val service = TestMediaPlaybackService().apply {
-                onDecodeBytes = { decodedBitmap }
+                onDecodeBytes = {
+                    decodeThreadName.set(Thread.currentThread().name)
+                    decodeFinished.countDown()
+                    decodedBitmap
+                }
             }
             service.applyStateUpdate(
                 MediaPlaybackStateSnapshot(
@@ -1577,13 +1589,241 @@ class MediaPlaybackServicePolicyTest {
                     positionMs = 0L,
                 ),
             )
+            // Initial notification posts immediately without blocking main thread on inline decode.
+            assertEquals(1, service.startForegroundCount)
+            assertTrue("Inline artwork decode must complete on background thread", decodeFinished.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                "Expected decode on folia-media-artwork worker, was ${decodeThreadName.get()}",
+                decodeThreadName.get().orEmpty().startsWith("folia-media-artwork-"),
+            )
+            val deadlineMs = System.currentTimeMillis() + 3_000L
+            while (service.postedRunnables.isEmpty() && System.currentTimeMillis() < deadlineMs) {
+                Thread.sleep(10L)
+            }
+            assertFalse("Expected main-thread artwork update runnable", service.postedRunnables.isEmpty())
+            service.postedRunnables.toList().forEach { it.run() }
             assertEquals(decodedBitmap, service.currentArtwork)
             assertTrue(service.buildMediaMetadataSpec().hasArtwork)
             assertTrue(service.setMetadataCount > 0)
-            assertEquals(1, service.startForegroundCount)
         } finally {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun inlineArtworkAsyncDecodeDropsStaleTrackAndStoppedServiceResults() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+
+            val track1Bytes = byteArrayOf(1, 2, 3, 4)
+            val track2Bytes = byteArrayOf(5, 6, 7, 8)
+            val track1Url = "data:image/jpeg;base64,${Base64Compat.encodeToString(track1Bytes)}"
+            val track2Url = "data:image/jpeg;base64,${Base64Compat.encodeToString(track2Bytes)}"
+            val bitmap1 = allocateStubBitmap()
+            val bitmap2 = allocateStubBitmap()
+
+            val track1DecodeStarted = CountDownLatch(1)
+            val allowTrack1DecodeFinish = CountDownLatch(1)
+            val track2Decoded = CountDownLatch(1)
+            val service = TestMediaPlaybackService().apply {
+                onDecodeBytes = { bytes ->
+                    if (bytes.contentEquals(track1Bytes)) {
+                        track1DecodeStarted.countDown()
+                        allowTrack1DecodeFinish.await(2, TimeUnit.SECONDS)
+                        bitmap1
+                    } else {
+                        track2Decoded.countDown()
+                        bitmap2
+                    }
+                }
+            }
+
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot("Track 1", "A", "Alb", track1Url, true, 120_000L, 0L),
+            )
+            assertTrue(track1DecodeStarted.await(5, TimeUnit.SECONDS))
+
+            // Rapidly switch to Track 2 while Track 1 is still decoding.
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot("Track 2", "A", "Alb", track2Url, true, 120_000L, 0L),
+            )
+            allowTrack1DecodeFinish.countDown()
+            assertTrue(track2Decoded.await(5, TimeUnit.SECONDS))
+
+            val deadlineMs = System.currentTimeMillis() + 3_000L
+            while (service.postedRunnables.isEmpty() && System.currentTimeMillis() < deadlineMs) {
+                Thread.sleep(10L)
+            }
+            service.postedRunnables.toList().forEach { it.run() }
+            assertEquals("Stale Track 1 artwork must not overwrite Track 2", bitmap2, service.currentArtwork)
+
+            // Stopping the service discards late decode results.
+            val track3Bytes = byteArrayOf(9, 10, 11, 12)
+            val track3Url = "data:image/png;base64,${Base64Compat.encodeToString(track3Bytes)}"
+            val track3Started = CountDownLatch(1)
+            val allowTrack3Finish = CountDownLatch(1)
+            val service2 = TestMediaPlaybackService().apply {
+                onDecodeBytes = {
+                    track3Started.countDown()
+                    allowTrack3Finish.await(2, TimeUnit.SECONDS)
+                    bitmap1
+                }
+            }
+            service2.applyStateUpdate(
+                MediaPlaybackStateSnapshot("Track 3", "A", "Alb", track3Url, true, 120_000L, 0L),
+            )
+            assertTrue(track3Started.await(5, TimeUnit.SECONDS))
+            service2.initiateStop(satisfyPendingForeground = true)
+            allowTrack3Finish.countDown()
+            Thread.sleep(50L)
+            service2.postedRunnables.toList().forEach { it.run() }
+            assertNull("Stopped service must never apply late inline artwork", service2.currentArtwork)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    private fun fakeIntent(
+        action: String?,
+        booleans: Map<String, Boolean> = emptyMap(),
+        strings: Map<String, String> = emptyMap(),
+        longs: Map<String, Long> = emptyMap(),
+    ): Intent = object : Intent() {
+        override fun getAction(): String? = action
+        override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean =
+            if (name != null && booleans.containsKey(name)) booleans.getValue(name) else defaultValue
+        override fun getStringExtra(name: String?): String? =
+            if (name != null) strings[name] else null
+        override fun getLongExtra(name: String?, defaultValue: Long): Long =
+            if (name != null && longs.containsKey(name)) longs.getValue(name) else defaultValue
+    }
+
+    @Test
+    fun onStartCommandSatisfiesForegroundContractAcrossStopFinalizedNullUnknownAndMediaButtonUpPaths() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        val previousListener = MediaPlaybackService.actionListener
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.actionListener = { _, _ -> }
+
+            // 1) stopFinalized == true followed by another startForegroundService(ACTION_UPDATE)
+            val finalizedService = TestMediaPlaybackService()
+            MediaPlaybackService.pendingForegroundStart = false
+            finalizedService.initiateStop(satisfyPendingForeground = true)
+            assertEquals(1, finalizedService.stopSelfCount)
+            assertEquals(0, finalizedService.startForegroundCount)
+
+            val lateUpdateIntent = fakeIntent(
+                action = MediaPlaybackService.ACTION_UPDATE,
+                booleans = mapOf(
+                    MediaPlaybackService.EXTRA_STARTED_FOREGROUND to true,
+                    MediaPlaybackService.EXTRA_IS_PLAYING to true,
+                ),
+                strings = mapOf(MediaPlaybackService.EXTRA_TITLE to "Late Track"),
+            )
+            finalizedService.onStartCommand(lateUpdateIntent, 0, 2)
+            assertFalse("pendingForegroundStart must be cleared after stopFinalized race", MediaPlaybackService.pendingForegroundStart)
+            assertEquals("Must still call startForeground even after stopFinalized", 1, finalizedService.startForegroundCount)
+            assertEquals("Must stopForeground after satisfying contract", 1, finalizedService.stopForegroundCount)
+            assertEquals("Must call stopSelf again after satisfying late foreground start", 2, finalizedService.stopSelfCount)
+
+            // 2) Null intent with pendingForegroundStart == true
+            val nullIntentService = TestMediaPlaybackService()
+            MediaPlaybackService.pendingForegroundStart = true
+            nullIntentService.onStartCommand(null, 0, 3)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertEquals(1, nullIntentService.startForegroundCount)
+            assertTrue(nullIntentService.isForeground)
+
+            // 3) Unknown action with EXTRA_STARTED_FOREGROUND == true
+            val unknownActionService = TestMediaPlaybackService()
+            MediaPlaybackService.pendingForegroundStart = false
+            val unknownIntent = fakeIntent(
+                action = "top.izuna.foliamajor.android.action.UNKNOWN",
+                booleans = mapOf(MediaPlaybackService.EXTRA_STARTED_FOREGROUND to true),
+            )
+            unknownActionService.onStartCommand(unknownIntent, 0, 4)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertEquals(1, unknownActionService.startForegroundCount)
+            assertTrue(unknownActionService.isForeground)
+
+            // 4) ACTION_MEDIA_BUTTON with KeyEvent.ACTION_UP while not foreground (no actionListener -> satisfy + stop)
+            MediaPlaybackService.actionListener = null
+            val mediaUpNoListenerService = TestMediaPlaybackService().apply {
+                mediaKeyPressResolver = { MediaKeyPress(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY) }
+            }
+            MediaPlaybackService.pendingForegroundStart = false
+            val mediaUpIntent = fakeIntent(action = Intent.ACTION_MEDIA_BUTTON)
+            mediaUpNoListenerService.onStartCommand(mediaUpIntent, 0, 5)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertEquals(1, mediaUpNoListenerService.startForegroundCount)
+            assertEquals(1, mediaUpNoListenerService.stopForegroundCount)
+            assertEquals(1, mediaUpNoListenerService.stopSelfCount)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.actionListener = previousListener
+        }
+    }
+
+    @Test
+    fun mediaButtonReceiverComponentManifestAndOnStartCommandDispatchWorkTogether() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        val previousListener = MediaPlaybackService.actionListener
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+
+            // 1) Verify AndroidManifest.xml registers MediaButtonReceiver, service filter, and configChanges
+            val manifestFile = listOf(
+                File("src/main/AndroidManifest.xml"),
+                File("app/src/main/AndroidManifest.xml"),
+                File("android/app/src/main/AndroidManifest.xml"),
+            ).first { it.exists() }
+            val manifestXml = manifestFile.readText(StandardCharsets.UTF_8)
+            assertTrue(
+                "AndroidManifest.xml must declare androidx.media.session.MediaButtonReceiver",
+                manifestXml.contains("""android:name="androidx.media.session.MediaButtonReceiver""""),
+            )
+            assertTrue(
+                "AndroidManifest.xml must declare android.intent.action.MEDIA_BUTTON",
+                manifestXml.contains("""android:name="android.intent.action.MEDIA_BUTTON""""),
+            )
+            for (configFlag in listOf("fontScale", "layoutDirection", "mcc", "mnc")) {
+                assertTrue(
+                    "MainActivity android:configChanges must include $configFlag",
+                    manifestXml.contains(configFlag),
+                )
+            }
+
+            // 2) Verify MediaPlaybackService binds MediaButtonReceiver component class
+            val service = TestMediaPlaybackService()
+            assertEquals(MediaButtonReceiver::class.java, service.mediaButtonReceiverClass())
+            assertNotNull(service.createMediaButtonReceiverComponent())
+
+            // 3) Verify onStartCommand dispatches ACTION_MEDIA_BUTTON ACTION_DOWN events to actionListener
+            val dispatched = mutableListOf<String>()
+            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
+
+            val playIntent = fakeIntent(action = Intent.ACTION_MEDIA_BUTTON)
+            service.mediaKeyPressResolver = { MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY) }
+            service.onStartCommand(playIntent, 0, 1)
+            assertEquals(listOf("play"), dispatched)
+            assertTrue(service.isForeground)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+
+            val nextIntent = fakeIntent(action = Intent.ACTION_MEDIA_BUTTON)
+            service.mediaKeyPressResolver = { MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT) }
+            service.onStartCommand(nextIntent, 0, 2)
+            assertEquals(listOf("play", "next"), dispatched)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.actionListener = previousListener
         }
     }
 }
