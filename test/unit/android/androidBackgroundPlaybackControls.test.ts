@@ -801,16 +801,15 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
         await act(async () => {
             root!.render(React.createElement(Probe));
         });
-        await act(async () => {
-            await new Promise(resolve => setTimeout(resolve, 30));
-        });
 
-        expect(fetchSpy).toHaveBeenCalledWith(
-            expect.stringContaining('/__folia_cover/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'),
-        );
-        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
-            coverUrl: expect.stringMatching(/^data:image\/jpeg;base64,/),
-        }));
+        await vi.waitFor(() => {
+            expect(fetchSpy).toHaveBeenCalledWith(
+                expect.stringContaining('/__folia_cover/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'),
+            );
+            expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+                coverUrl: expect.stringMatching(/^data:image\/jpeg;base64,/),
+            }));
+        });
     });
 
     it('recovers from closing state via timeout fallback when pause transition is lost and handles duplicate/re-entrant close', async () => {

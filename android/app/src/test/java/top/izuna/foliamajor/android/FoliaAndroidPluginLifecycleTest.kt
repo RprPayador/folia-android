@@ -114,18 +114,19 @@ class FoliaAndroidPluginLifecycleTest {
         }
     }
 
-    private fun createSlowCipher(delayMs: Long): SecretCipher {
+    private fun createGatedCipher(
+        encryptEntered: CountDownLatch,
+        releaseEncrypt: CountDownLatch,
+    ): SecretCipher {
         val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
         val delegate = InMemoryAesGcmCipher(keyGen.generateKey())
         return object : SecretCipher {
             override fun encrypt(plaintext: String): String {
-                Thread.sleep(delayMs)
+                encryptEntered.countDown()
+                assertTrue("Encrypt gate was not released in time", releaseEncrypt.await(5, TimeUnit.SECONDS))
                 return delegate.encrypt(plaintext)
             }
-            override fun decrypt(payload: String): String? {
-                Thread.sleep(delayMs)
-                return delegate.decrypt(payload)
-            }
+            override fun decrypt(payload: String): String? = delegate.decrypt(payload)
         }
     }
 
@@ -169,18 +170,31 @@ class FoliaAndroidPluginLifecycleTest {
         val plugin = FoliaAndroidPlugin()
         val aiStorage = MapStorage()
         val sourceStorage = MapStorage()
-        plugin.aiSecretStoreOverride = AndroidKeystoreSecretStore(aiStorage, createSlowCipher(120L))
-        plugin.sourceSecretStoreOverride = AndroidSourceSecretStore(sourceStorage, createSlowCipher(120L))
+        val aiEncryptEntered = CountDownLatch(1)
+        val releaseAiEncrypt = CountDownLatch(1)
+        val sourceEncryptEntered = CountDownLatch(1)
+        val releaseSourceEncrypt = CountDownLatch(1)
+        val packageInfoEntered = CountDownLatch(1)
+        val releasePackageInfo = CountDownLatch(1)
+        plugin.aiSecretStoreOverride = AndroidKeystoreSecretStore(
+            aiStorage,
+            createGatedCipher(aiEncryptEntered, releaseAiEncrypt),
+        )
+        plugin.sourceSecretStoreOverride = AndroidSourceSecretStore(
+            sourceStorage,
+            createGatedCipher(sourceEncryptEntered, releaseSourceEncrypt),
+        )
         plugin.packageNameOverride = "top.izuna.foliamajor.android"
         plugin.packageInfoOverride = {
-            Thread.sleep(100L)
+            packageInfoEntered.countDown()
+            assertTrue("PackageInfo gate was not released in time", releasePackageInfo.await(5, TimeUnit.SECONDS))
             PackageInfo().apply {
                 versionName = "1.2.3-test"
             }
         }
 
         try {
-            // 1. saveAiApiKey returns immediately on caller thread despite 120ms Keystore encrypt delay.
+            // 1. saveAiApiKey returns on caller thread while Keystore encrypt is still gated on pluginIoExecutor.
             val saveCall = CapturingPluginCall(
                 "saveAiApiKey",
                 JSObject().apply {
@@ -189,10 +203,10 @@ class FoliaAndroidPluginLifecycleTest {
                     put("endpointUrl", "https://api.openai.com/v1")
                 },
             )
-            val t0 = System.nanoTime()
             plugin.saveAiApiKey(saveCall)
-            val saveElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
-            assertTrue("saveAiApiKey must return off-thread immediately, took ${saveElapsedMs}ms", saveElapsedMs < 50L)
+            assertEquals("saveAiApiKey must return before gated encrypt completes", 0, saveCall.resolveCount.get())
+            assertTrue("saveAiApiKey must reach Keystore encrypt on worker thread", aiEncryptEntered.await(5, TimeUnit.SECONDS))
+            releaseAiEncrypt.countDown()
             assertTrue(saveCall.resolvedLatch.await(5, TimeUnit.SECONDS))
             assertTrue(saveCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
             assertTrue(saveCall.resolvedData.get()?.getBoolean(AndroidKeystoreSecretStore.KEY_OPENAI) == true)
@@ -212,10 +226,10 @@ class FoliaAndroidPluginLifecycleTest {
                     put("cookie", "identity=bc_async_test")
                 },
             )
-            val t1 = System.nanoTime()
             plugin.saveSourceCookie(saveCookieCall)
-            val cookieElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t1)
-            assertTrue("saveSourceCookie must return off-thread immediately, took ${cookieElapsedMs}ms", cookieElapsedMs < 50L)
+            assertEquals("saveSourceCookie must return before gated encrypt completes", 0, saveCookieCall.resolveCount.get())
+            assertTrue("saveSourceCookie must reach Keystore encrypt on worker thread", sourceEncryptEntered.await(5, TimeUnit.SECONDS))
+            releaseSourceEncrypt.countDown()
             assertTrue(saveCookieCall.resolvedLatch.await(5, TimeUnit.SECONDS))
             assertTrue(saveCookieCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
             assertTrue(saveCookieCall.resolvedData.get()?.getBoolean("hasCookie") == true)
@@ -229,16 +243,19 @@ class FoliaAndroidPluginLifecycleTest {
             assertTrue(sourceStatusCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
             assertTrue(sourceStatusCall.resolvedData.get()?.getBoolean("hasCookie") == true)
 
-            // 4. getAppInfo returns immediately despite slow PackageManager IPC.
+            // 4. getAppInfo returns on caller thread while PackageManager IPC is still gated.
             val appInfoCall = CapturingPluginCall("getAppInfo")
-            val t2 = System.nanoTime()
             plugin.getAppInfo(appInfoCall)
-            val appInfoElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t2)
-            assertTrue("getAppInfo must return off-thread immediately, took ${appInfoElapsedMs}ms", appInfoElapsedMs < 50L)
+            assertEquals("getAppInfo must return before gated PackageManager IPC completes", 0, appInfoCall.resolveCount.get())
+            assertTrue("getAppInfo must reach PackageManager IPC on worker thread", packageInfoEntered.await(5, TimeUnit.SECONDS))
+            releasePackageInfo.countDown()
             assertTrue(appInfoCall.resolvedLatch.await(5, TimeUnit.SECONDS))
             assertTrue(appInfoCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
             assertEquals("1.2.3-test", appInfoCall.resolvedData.get()?.getString("versionName"))
         } finally {
+            releaseAiEncrypt.countDown()
+            releaseSourceEncrypt.countDown()
+            releasePackageInfo.countDown()
             invokeHandleOnDestroy(plugin)
         }
     }

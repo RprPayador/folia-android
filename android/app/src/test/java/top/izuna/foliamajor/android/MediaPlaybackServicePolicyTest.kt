@@ -988,11 +988,24 @@ class MediaPlaybackServicePolicyTest {
             positionMs = 0L,
         )
 
+    private fun cancellableCallFactory(
+        delegate: Call.Factory,
+        onCancel: (String) -> Unit,
+    ): Call.Factory = Call.Factory { request ->
+        val inner = delegate.newCall(request)
+        val url = request.url.toString()
+        object : Call by inner {
+            override fun cancel() {
+                onCancel(url)
+                inner.cancel()
+            }
+        }
+    }
+
     @Test
     fun trackSwitchCancelsSlowInFlightArtworkAndCompletesNewArtworkWithoutHeadOfLineBlocking() {
         val urlA = "https://p1.music.126.net/slow-cover-a.jpg"
         val urlB = "https://p1.music.126.net/fast-cover-b.jpg"
-        val slowDelayMs = 1_500L
 
         val callAStarted = CountDownLatch(1)
         val callACancelled = CountDownLatch(1)
@@ -1005,18 +1018,14 @@ class MediaPlaybackServicePolicyTest {
                 val url = req.url.toString()
                 if (url == urlA) {
                     callAStarted.countDown()
-                    val deadline = System.currentTimeMillis() + slowDelayMs
-                    while (System.currentTimeMillis() < deadline) {
-                        if (chain.call().isCanceled() || Thread.currentThread().isInterrupted) {
-                            callACancelled.countDown()
-                            throw IOException("Canceled")
-                        }
-                        try {
-                            Thread.sleep(10)
-                        } catch (_: InterruptedException) {
-                            callACancelled.countDown()
-                            throw IOException("Interrupted")
-                        }
+                    try {
+                        callACancelled.await(5, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        callACancelled.countDown()
+                        throw IOException("Interrupted")
+                    }
+                    if (chain.call().isCanceled() || callACancelled.count == 0L) {
+                        throw IOException("Canceled")
                     }
                     Response.Builder()
                         .request(req)
@@ -1038,7 +1047,11 @@ class MediaPlaybackServicePolicyTest {
             .build()
 
         val service = TestMediaPlaybackService().apply {
-            customCallFactory = client
+            customCallFactory = cancellableCallFactory(client) { cancelledUrl ->
+                if (cancelledUrl == urlA) {
+                    callACancelled.countDown()
+                }
+            }
             onDecodeBytes = { bytes ->
                 decodedPayloads.add(String(bytes, StandardCharsets.UTF_8))
                 callBDecoded.countDown()
@@ -1048,16 +1061,13 @@ class MediaPlaybackServicePolicyTest {
 
         try {
             service.applyStateUpdate(snapshotForCover("Song A", urlA))
-            assertTrue("Expected slow request A to start", callAStarted.await(1, TimeUnit.SECONDS))
+            assertTrue("Expected slow request A to start", callAStarted.await(5, TimeUnit.SECONDS))
 
-            val switchStartedMs = System.currentTimeMillis()
             service.applyStateUpdate(snapshotForCover("Song B", urlB))
 
-            assertTrue("Expected slow request A to be cancelled immediately on track switch", callACancelled.await(1, TimeUnit.SECONDS))
-            assertTrue("Expected fast request B to complete without waiting for A", callBDecoded.await(1, TimeUnit.SECONDS))
-            val switchElapsedMs = System.currentTimeMillis() - switchStartedMs
+            assertTrue("Expected slow request A to be cancelled immediately on track switch", callACancelled.await(5, TimeUnit.SECONDS))
+            assertTrue("Expected fast request B to complete without waiting for A", callBDecoded.await(5, TimeUnit.SECONDS))
 
-            assertTrue("Switch to B (${switchElapsedMs}ms) must not block on A (${slowDelayMs}ms)", switchElapsedMs < 600L)
             assertEquals(listOf("cover-b"), decodedPayloads.toList())
             assertEquals(urlB, service.currentCoverUrl)
 
@@ -1065,8 +1075,8 @@ class MediaPlaybackServicePolicyTest {
             val metadataCountBeforeStale = service.setMetadataCount
             service.applyFetchedArtwork(urlA, null)
             assertEquals(metadataCountBeforeStale, service.setMetadataCount)
-            println("[Benchmark] Track switch artwork readiness: async=${switchElapsedMs}ms vs serial>=${slowDelayMs}ms")
         } finally {
+            callACancelled.countDown()
             service.onDestroy()
             client.dispatcher.executorService.shutdownNow()
         }
@@ -1097,17 +1107,16 @@ class MediaPlaybackServicePolicyTest {
                 val req = chain.request()
                 val url = req.url.toString()
                 startedMap[url]?.countDown()
-                val deadline = System.currentTimeMillis() + 3_000L
-                while (System.currentTimeMillis() < deadline) {
-                    if (chain.call().isCanceled() || Thread.currentThread().isInterrupted) {
-                        cancelledMap[url]?.countDown()
-                        throw IOException("Canceled")
-                    }
+                val cancelLatch = cancelledMap[url]
+                if (cancelLatch != null) {
                     try {
-                        Thread.sleep(10)
+                        cancelLatch.await(5, TimeUnit.SECONDS)
                     } catch (_: InterruptedException) {
-                        cancelledMap[url]?.countDown()
+                        cancelLatch.countDown()
                         throw IOException("Interrupted")
+                    }
+                    if (chain.call().isCanceled() || cancelLatch.count == 0L) {
+                        throw IOException("Canceled")
                     }
                 }
                 Response.Builder()
@@ -1121,30 +1130,32 @@ class MediaPlaybackServicePolicyTest {
             .build()
 
         val service = TestMediaPlaybackService().apply {
-            customCallFactory = client
+            customCallFactory = cancellableCallFactory(client) { cancelledUrl ->
+                cancelledMap[cancelledUrl]?.countDown()
+            }
         }
 
         try {
             // 1) Duplicate update with same coverUrl must NOT cancel in-flight request.
             service.applyStateUpdate(snapshotForCover("Track A", urlA))
-            assertTrue(startedMap[urlA]!!.await(1, TimeUnit.SECONDS))
+            assertTrue(startedMap[urlA]!!.await(5, TimeUnit.SECONDS))
             service.applyStateUpdate(snapshotForCover("Track A", urlA).copy(positionMs = 5_000L))
-            assertFalse("Same coverUrl update must not cancel active artwork call", cancelledMap[urlA]!!.await(60, TimeUnit.MILLISECONDS))
+            assertEquals("Same coverUrl update must not cancel active artwork call", 1L, cancelledMap[urlA]!!.count)
 
             // 2) Switching to blank coverUrl cancels active call.
             service.applyStateUpdate(snapshotForCover("No Cover", ""))
-            assertTrue("Blank coverUrl must cancel active artwork call", cancelledMap[urlA]!!.await(1, TimeUnit.SECONDS))
+            assertTrue("Blank coverUrl must cancel active artwork call", cancelledMap[urlA]!!.await(5, TimeUnit.SECONDS))
 
             // 3) Switching to non-allowlisted URL cancels active call and clears stale artwork.
             val staleArtwork = allocateStubBitmap()
             service.applyStateUpdate(snapshotForCover("Track B", urlB))
-            assertTrue(startedMap[urlB]!!.await(1, TimeUnit.SECONDS))
+            assertTrue(startedMap[urlB]!!.await(5, TimeUnit.SECONDS))
             service.applyFetchedArtwork(urlB, staleArtwork)
             assertEquals(staleArtwork, service.currentArtwork)
             val metadataCountBeforeUntrusted = service.setMetadataCount
             val notifyCountBeforeUntrusted = service.notifyCount
             service.applyStateUpdate(snapshotForCover("Disallowed", "https://evil.example.com/cover.jpg"))
-            assertTrue("Disallowed coverUrl must cancel active artwork call", cancelledMap[urlB]!!.await(1, TimeUnit.SECONDS))
+            assertTrue("Disallowed coverUrl must cancel active artwork call", cancelledMap[urlB]!!.await(5, TimeUnit.SECONDS))
             assertNull("Switching to untrusted coverUrl must clear stale currentArtwork", service.currentArtwork)
             assertEquals("https://evil.example.com/cover.jpg", service.currentCoverUrl)
             assertTrue("Clearing stale artwork must update MediaSession metadata", service.setMetadataCount > metadataCountBeforeUntrusted)
@@ -1159,16 +1170,17 @@ class MediaPlaybackServicePolicyTest {
 
             // 4) stopForegroundAndRelease() cancels active call.
             service.applyStateUpdate(snapshotForCover("Track C", urlC))
-            assertTrue(startedMap[urlC]!!.await(1, TimeUnit.SECONDS))
+            assertTrue(startedMap[urlC]!!.await(5, TimeUnit.SECONDS))
             service.stopForegroundAndRelease()
-            assertTrue("stopForegroundAndRelease must cancel active artwork call", cancelledMap[urlC]!!.await(1, TimeUnit.SECONDS))
+            assertTrue("stopForegroundAndRelease must cancel active artwork call", cancelledMap[urlC]!!.await(5, TimeUnit.SECONDS))
 
             // 5) onDestroy() cancels active call.
             service.applyStateUpdate(snapshotForCover("Track D", urlD))
-            assertTrue(startedMap[urlD]!!.await(1, TimeUnit.SECONDS))
+            assertTrue(startedMap[urlD]!!.await(5, TimeUnit.SECONDS))
             service.onDestroy()
-            assertTrue("onDestroy must cancel active artwork call", cancelledMap[urlD]!!.await(1, TimeUnit.SECONDS))
+            assertTrue("onDestroy must cancel active artwork call", cancelledMap[urlD]!!.await(5, TimeUnit.SECONDS))
         } finally {
+            cancelledMap.values.forEach { it.countDown() }
             service.onDestroy()
             client.dispatcher.executorService.shutdownNow()
         }

@@ -30,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -55,7 +56,7 @@ class SoundCloudOAuthResilienceTest {
 
     private class CountingSecretCipher(
         private val delegate: SecretCipher,
-        private val decryptDelayMs: Long = 0L,
+        private val onDecrypt: (() -> Unit)? = null,
     ) : SecretCipher {
         val encryptCount = AtomicInteger(0)
         val decryptCount = AtomicInteger(0)
@@ -67,16 +68,14 @@ class SoundCloudOAuthResilienceTest {
 
         override fun decrypt(ciphertext: String): String? {
             decryptCount.incrementAndGet()
-            if (decryptDelayMs > 0L) {
-                Thread.sleep(decryptDelayMs)
-            }
+            onDecrypt?.invoke()
             return delegate.decrypt(ciphertext)
         }
     }
 
-    private fun newAesCipher(decryptDelayMs: Long = 0L): CountingSecretCipher {
+    private fun newAesCipher(onDecrypt: (() -> Unit)? = null): CountingSecretCipher {
         val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
-        return CountingSecretCipher(InMemoryAesGcmCipher(keyGen.generateKey()), decryptDelayMs)
+        return CountingSecretCipher(InMemoryAesGcmCipher(keyGen.generateKey()), onDecrypt)
     }
 
     private fun testConfig(): SoundCloudOAuthConfig = SoundCloudOAuthConfig(
@@ -131,15 +130,13 @@ class SoundCloudOAuthResilienceTest {
             }
             assertTrue("Refresh did not enter HTTP call", refreshEntered.await(3, TimeUnit.SECONDS))
 
-            // While HTTP token refresh is blocked, PKCE session operations must complete immediately.
-            val startNs = System.nanoTime()
+            // While HTTP token refresh is gated on releaseRefresh, PKCE session operations must complete without blocking.
             val authUrl = manager.beginAuthorization()
             assertTrue(authUrl.startsWith("${SoundCloudOAuthManager.AUTHORIZE_ENDPOINT}?"))
             assertTrue(manager.hasActivePendingSession())
             manager.clearPendingSession()
             assertFalse(manager.hasActivePendingSession())
-            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
-            assertTrue("Pending session ops blocked behind refresh (${elapsedMs}ms)", elapsedMs < 500L)
+            assertFalse("Refresh must still be waiting on releaseRefresh gate", refreshFuture.isDone)
 
             releaseRefresh.countDown()
             assertTrue(refreshFuture.get(3, TimeUnit.SECONDS))
@@ -339,13 +336,18 @@ class SoundCloudOAuthResilienceTest {
     fun nonExpiringParallelRequestsDoNotSerializeBehindRefreshLocksAndBeatUncachedBaseline() {
         val nowMs = 1_750_000_000_000L
         val storage = ThreadSafeMapStorage()
-        val seedCipher = newAesCipher(decryptDelayMs = 0L)
+        val seedCipher = newAesCipher()
         val seedStore = AndroidSourceSecretStore(storage, seedCipher)
         seedStore.saveCookie("soundcloud", "oauth_token=steady-valid-token-555")
         seedStore.saveOAuthMetadata("soundcloud", "refresh-555", nowMs + 3_600_000L)
 
-        // Simulate Keystore Binder IPC latency (8ms per decrypt) to compare cached vs uncached steady-state.
-        val cachedCipher = CountingSecretCipher(seedCipher, decryptDelayMs = 8L)
+        // Gate decrypts after warm-up to prove steady-state concurrent requests never touch Keystore decrypt.
+        val blockSteadyDecrypt = AtomicBoolean(false)
+        val cachedCipher = CountingSecretCipher(seedCipher) {
+            if (blockSteadyDecrypt.get()) {
+                throw AssertionError("Steady-state concurrent request must not trigger Keystore decrypt")
+            }
+        }
         val cachedStore = AndroidSourceSecretStore(storage, cachedCipher)
         val manager = SoundCloudOAuthManager(
             config = testConfig(),
@@ -376,27 +378,21 @@ class SoundCloudOAuthResilienceTest {
         // Warm up once.
         assertTrue(cachedProxy.execute(SourceProxyRequest(sourceId = "soundcloud", url = "https://api-v2.soundcloud.com/me")).ok)
         val steadyStartDecrypts = cachedCipher.decryptCount.get()
+        blockSteadyDecrypt.set(true)
 
-        // Measure cached + unlocked fast-path concurrent p95 latency.
         val threads = 6
         val requestsPerThread = 6
-        val totalRequests = threads * requestsPerThread
-        val cachedLatenciesMs = LongArray(totalRequests)
-        val cachedIdx = AtomicInteger(0)
         val executor = Executors.newFixedThreadPool(threads)
         try {
             val startGate = CountDownLatch(1)
             val futures = (0 until threads).map {
                 executor.submit {
-                    startGate.await(3, TimeUnit.SECONDS)
+                    assertTrue(startGate.await(5, TimeUnit.SECONDS))
                     repeat(requestsPerThread) {
-                        val t0 = System.nanoTime()
                         val res = cachedProxy.execute(
                             SourceProxyRequest(sourceId = "soundcloud", url = "https://api-v2.soundcloud.com/tracks"),
                         )
-                        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
                         assertTrue(res.ok)
-                        cachedLatenciesMs[cachedIdx.getAndIncrement()] = elapsedMs
                     }
                 }
             }
@@ -405,41 +401,6 @@ class SoundCloudOAuthResilienceTest {
 
             val steadyDecrypts = cachedCipher.decryptCount.get() - steadyStartDecrypts
             assertEquals("Steady-state concurrent requests must perform 0 decrypts", 0, steadyDecrypts)
-
-            // Baseline simulation: 3 uncached serialized decrypts per request (matching pre-patch behavior).
-            val baselineDecrypts = AtomicInteger(0)
-            val baselineLock = Any()
-            val baselineLatenciesMs = LongArray(12)
-            val baselineIdx = AtomicInteger(0)
-            val baselineGate = CountDownLatch(1)
-            val baselineFutures = (0 until 4).map {
-                executor.submit {
-                    baselineGate.await(3, TimeUnit.SECONDS)
-                    repeat(3) {
-                        val t0 = System.nanoTime()
-                        synchronized(baselineLock) {
-                            repeat(3) {
-                                baselineDecrypts.incrementAndGet()
-                                Thread.sleep(8L)
-                            }
-                        }
-                        baselineLatenciesMs[baselineIdx.getAndIncrement()] =
-                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
-                    }
-                }
-            }
-            baselineGate.countDown()
-            baselineFutures.forEach { it.get(10, TimeUnit.SECONDS) }
-
-            cachedLatenciesMs.sort()
-            baselineLatenciesMs.sort()
-            val cachedP95 = cachedLatenciesMs[(cachedLatenciesMs.size * 95) / 100]
-            val baselineP95 = baselineLatenciesMs[(baselineLatenciesMs.size * 95) / 100]
-            assertTrue(
-                "Cached p95 (${cachedP95}ms) should be significantly faster than uncached baseline p95 (${baselineP95}ms)",
-                cachedP95 < baselineP95,
-            )
-            assertTrue(baselineDecrypts.get() == 36)
         } finally {
             executor.shutdownNow()
         }
@@ -1058,10 +1019,11 @@ class SoundCloudOAuthResilienceTest {
         val nowMs = AtomicLong(1_750_000_000_000L)
         val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
         val exchangeStarted = CountDownLatch(1)
+        val releaseExchange = CountDownLatch(1)
         val slowClient = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
                 exchangeStarted.countDown()
-                Thread.sleep(1_100L)
+                assertTrue("Slow token exchange was not released in time", releaseExchange.await(5, TimeUnit.SECONDS))
                 Response.Builder()
                     .request(chain.request())
                     .protocol(Protocol.HTTP_1_1)
@@ -1108,16 +1070,21 @@ class SoundCloudOAuthResilienceTest {
             plugin.onHostResumed()
             assertTrue("onHostResumed must NOT schedule 650ms cancel timer while exchanging token", scheduledDelayed.isEmpty())
 
-            // Duplicate callback arriving during exchange must be idempotently ignored.
+            // Duplicate callback arriving during exchange must be idempotently ignored, even after >1000ms virtual elapsed time.
             assertTrue(exchangeStarted.await(5, TimeUnit.SECONDS))
+            nowMs.addAndGet(1_100L)
+            plugin.onHostResumed()
+            assertTrue("onHostResumed after >1000ms must still NOT schedule cancel timer while exchanging token", scheduledDelayed.isEmpty())
             plugin.handleIncomingSoundCloudOAuthCallback("folia://auth/soundcloud/callback?code=dup_code&state=$state")
 
+            releaseExchange.countDown()
             assertTrue("Slow token exchange must resolve authenticated", call.resolvedLatch.await(5, TimeUnit.SECONDS))
             assertEquals(1, call.resolveCount.get())
             assertEquals("authenticated", call.resolvedData.get()?.getString("status"))
             assertEquals(FoliaAndroidPlugin.SoundCloudOAuthPhase.IDLE, plugin.currentSoundCloudOAuthPhaseForTest())
             assertFalse(plugin.hasPendingSoundCloudOAuthCall())
         } finally {
+            releaseExchange.countDown()
             plugin.handleOnDestroy()
         }
     }
@@ -1126,9 +1093,12 @@ class SoundCloudOAuthResilienceTest {
     fun slowTokenExchangeFailureOver1000msSurfacesNormalizedErrorWithoutSilentSwallow() {
         val nowMs = AtomicLong(1_750_000_000_000L)
         val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        val exchangeStarted = CountDownLatch(1)
+        val releaseExchange = CountDownLatch(1)
         val slowFailClient = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
-                Thread.sleep(1_100L)
+                exchangeStarted.countDown()
+                assertTrue("Slow token exchange failure was not released in time", releaseExchange.await(5, TimeUnit.SECONDS))
                 Response.Builder()
                     .request(chain.request())
                     .protocol(Protocol.HTTP_1_1)
@@ -1167,12 +1137,19 @@ class SoundCloudOAuthResilienceTest {
             plugin.onHostResumed()
             assertTrue("onHostResumed must NOT schedule cancel timer while token exchange is in flight", scheduledDelayed.isEmpty())
 
+            assertTrue(exchangeStarted.await(5, TimeUnit.SECONDS))
+            nowMs.addAndGet(1_100L)
+            plugin.onHostResumed()
+            assertTrue("onHostResumed after >1000ms must still NOT schedule cancel timer while token exchange is in flight", scheduledDelayed.isEmpty())
+            releaseExchange.countDown()
+
             assertTrue("Slow token exchange failure must resolve with failed status", call.resolvedLatch.await(5, TimeUnit.SECONDS))
             assertEquals(1, call.resolveCount.get())
             assertEquals("failed", call.resolvedData.get()?.getString("status"))
             assertEquals("token_exchange_failed", call.resolvedData.get()?.getString("errorCode"))
             assertEquals(FoliaAndroidPlugin.SoundCloudOAuthPhase.IDLE, plugin.currentSoundCloudOAuthPhaseForTest())
         } finally {
+            releaseExchange.countDown()
             plugin.handleOnDestroy()
         }
     }

@@ -50,6 +50,7 @@ class NeteaseBridge(
     private val xeapiCooldownMs: Long = DEFAULT_XEAPI_COOLDOWN_MS,
     private val songUrlHedgeDelayMs: Long = DEFAULT_SONG_URL_HEDGE_DELAY_MS,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val monotonicNanos: () -> Long = { System.nanoTime() },
     private val requestTag: Any? = null,
 ) {
     companion object {
@@ -369,7 +370,7 @@ class NeteaseBridge(
     }
 
     private fun remainingDeadlineMs(deadlineNanos: Long): Long =
-        TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+        TimeUnit.NANOSECONDS.toMillis(deadlineNanos - monotonicNanos())
 
     private fun computeEffectiveTimeoutMs(timeoutMs: Long?, deadlineNanos: Long?): Long? {
         if (deadlineNanos == null) return timeoutMs
@@ -837,7 +838,7 @@ class NeteaseBridge(
             appendJsonArray(mergedSongs, chunkJson.optJSONArray("songs"))
             appendJsonArray(mergedPrivileges, chunkJson.optJSONArray("privileges"))
         } else {
-            val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(playlistChunkDeadlineMs)
+            val deadlineNanos = monotonicNanos() + TimeUnit.MILLISECONDS.toNanos(playlistChunkDeadlineMs)
             val firstError = AtomicReference<BridgeResponse?>(null)
             val futures = ArrayList<Future<JSONObject?>?>(chunks.size)
             val cookiesSnapshot = LinkedHashMap(cookies)
@@ -999,7 +1000,7 @@ class NeteaseBridge(
         val signedIn = !cookies["MUSIC_U"].isNullOrBlank()
         val accountFp = NeteaseBridgeCache.accountFingerprint(cookies)
         val levels = fallbackLevelsFor(requestedLevel)
-        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(songUrlDeadlineMs)
+        val deadlineNanos = monotonicNanos() + TimeUnit.MILLISECONDS.toNanos(songUrlDeadlineMs)
 
         var firstResponse: BridgeResponse? = null
         var bestTrialResponse: BridgeResponse? = null

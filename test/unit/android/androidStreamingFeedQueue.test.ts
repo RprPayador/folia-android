@@ -285,23 +285,56 @@ describe('Bandcamp Music Feed queue (one song per album)', () => {
     it('caps how many albums are resolved at once', async () => {
         let inFlight = 0;
         let peak = 0;
+        const startedIds: string[] = [];
+        const resolvers = new Map<string, () => void>();
         const deps = {
             getSongDetail: async (id: string | number) => {
+                const key = String(id);
+                startedIds.push(key);
                 inFlight += 1;
                 peak = Math.max(peak, inFlight);
-                await new Promise(resolve => setTimeout(resolve, 5));
+                await new Promise<void>(resolve => {
+                    resolvers.set(key, resolve);
+                });
                 inFlight -= 1;
-                return song(String(id), `Song ${String(id)}`);
+                return song(key, `Song ${key}`);
             },
             getAlbumTracks: async () => ({ items: [], hasMore: false, nextOffset: 0 }),
         };
-        const queue = await collectBandcampFeedQueue(
+        const queuePromise = collectBandcampFeedQueue(
             Array.from({ length: 9 }, (_, index) => album(`al-${index}`, `bc:t:${index}`)),
             deps,
             4,
         );
+
+        await vi.waitFor(() => {
+            expect(resolvers.size).toBe(4);
+        });
+        expect(inFlight).toBe(4);
+        expect(peak).toBe(4);
+        expect(startedIds).toEqual(['bc:t:0', 'bc:t:1', 'bc:t:2', 'bc:t:3']);
+
+        for (const batch of [
+            ['bc:t:3', 'bc:t:1', 'bc:t:2', 'bc:t:0'],
+            ['bc:t:7', 'bc:t:5', 'bc:t:6', 'bc:t:4'],
+            ['bc:t:8'],
+        ]) {
+            await vi.waitFor(() => {
+                for (const id of batch) {
+                    expect(resolvers.has(id)).toBe(true);
+                }
+            });
+            expect(inFlight).toBeLessThanOrEqual(4);
+            for (const id of batch) {
+                const resolve = resolvers.get(id);
+                resolvers.delete(id);
+                if (resolve) resolve();
+            }
+        }
+
+        const queue = await queuePromise;
         expect(queue).toHaveLength(9);
-        expect(peak).toBeLessThanOrEqual(4);
+        expect(peak).toBe(4);
         expect(queue.map(item => item.id)).toEqual(
             Array.from({ length: 9 }, (_, index) => `bc:t:${index}`),
         );
