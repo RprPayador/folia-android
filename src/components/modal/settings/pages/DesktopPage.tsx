@@ -4,40 +4,24 @@ import { useShallow } from 'zustand/react/shallow';
 import { useDesktopSettingsStore } from '../../../../stores/useDesktopSettingsStore';
 import { usePlayerChromeSettingsStore } from '../../../../stores/usePlayerChromeSettingsStore';
 import { UI_ZOOM_STEPS, readUiZoomStep } from '../../../../utils/uiZoom';
-import { Group, Reveal, Row, Select, Toggle, Segmented, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
+import { Group, Reveal, Row, Select, Toggle, Segmented } from '../kit';
 import { WallpaperDisplayRow } from './desktop/WallpaperDisplayRow';
-import { hasWallpaperDisplayChoice } from './desktop/wallpaperDisplays';
+import { DESKTOP_OPTION_MAP, DESKTOP_PAGE_OPTIONS, DESKTOP_WINDOW_GROUP } from './electronOnlyPageOptions';
 
 // src/components/modal/settings/pages/DesktopPage.tsx
 // The 桌面 page (desktop app only): the main window's page zoom (界面缩放, #1264), what it does with
 // the tray, the taskbar and its fullscreen button, and the wallpaper mode. The Remote Control window has a page of its own (RemotePage).
 
-const WINDOW: SettingsGroupDef = { id: 'desktopTrayBehavior', titleKey: 'options.desktopTrayBehavior', electronOnly: true };
-
-const O = {
-    uiZoom: option(WINDOW, 'uiZoom', 'options.uiZoom'),
-    uiZoomStep: option(WINDOW, 'uiZoomStep', 'options.uiZoomStep'),
-    minimizeToTray: option(WINDOW, 'minimizeToTray', 'options.minimizeToTray'),
-    closeToTray: option(WINDOW, 'closeToTray', 'options.closeToTray'),
-    hideTaskbarIcon: option(WINDOW, 'hideTaskbarIcon', 'options.hideTaskbarIcon'),
-    titlebarSide: option(WINDOW, 'titlebarSide', 'options.titlebarSide'),
-    hideFullscreenButton: option(WINDOW, 'hideFullscreenButton', 'options.hideFullscreenButton'),
-    nativeMacFullscreen: option(WINDOW, 'useNativeMacFullscreenButton', 'options.useNativeMacFullscreenButton'),
-    nativeMacTrafficLights: option(WINDOW, 'useNativeMacTrafficLights', 'options.useNativeMacTrafficLights'),
-    wallpaperMode: option(WINDOW, 'wallpaperMode', 'options.wallpaperMode'),
-    // Drawn only with more than one display connected, where wallpaper mode can use any of them.
-    wallpaperDisplay: option(WINDOW, 'wallpaperDisplay', 'options.wallpaperDisplay', { available: hasWallpaperDisplayChoice }),
-    wallpaperDock: option(WINDOW, 'wallpaperMacAutohideDock', 'options.wallpaperMacAutohideDock'),
-};
+const WINDOW = DESKTOP_WINDOW_GROUP;
+const O = DESKTOP_OPTION_MAP;
 
 const PLATFORM = typeof window === 'undefined' ? undefined : window.electron?.platform;
 const IS_MAC = PLATFORM === 'darwin';
 const HAS_WALLPAPER_MODE = IS_MAC || PLATFORM === 'win32' || PLATFORM === 'linux';
 const UI_ZOOM_CHOICES = UI_ZOOM_STEPS.map(step => ({ value: String(step), label: `${step}%` }));
-const MAC_ONLY: SettingsOptionDef[] = [O.nativeMacFullscreen, O.nativeMacTrafficLights, O.wallpaperDock];
 
 // The search lists the two macOS rows only on macOS.
-export const OPTIONS: SettingsOptionDef[] = Object.values(O).filter(row => IS_MAC || !MAC_ONLY.includes(row));
+export const OPTIONS = DESKTOP_PAGE_OPTIONS;
 
 const DesktopPage: React.FC = () => {
     const { t } = useTranslation();

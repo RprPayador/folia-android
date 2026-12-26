@@ -2,7 +2,8 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useModMarketStore } from '../../../../mods/market/useModMarketStore';
 import { useDesktopSettingsStore } from '../../../../stores/useDesktopSettingsStore';
-import { Group, Row, Toggle, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
+import { Group, Row, Toggle } from '../kit';
+import { MODS_MANAGER_GROUP, MODS_OPTION_MAP, MODS_PAGE_OPTIONS, MODS_SYSTEM_GROUP } from './electronOnlyPageOptions';
 import { useSettingsPage } from './settingsPageContext';
 
 // src/components/modal/settings/pages/ModsPage.tsx
@@ -11,16 +12,11 @@ import { useSettingsPage } from './settingsPageContext';
 // and the mod market in one, after VS Code's extensions view (src/mods/market/ModsWindow.tsx). The window has
 // the room the page does not; the command palette's mods surface shows the same view.
 
-const SYSTEM: SettingsGroupDef = { id: 'modSystem', titleKey: 'options.enableModSystem', electronOnly: true };
-const MANAGER: SettingsGroupDef = { id: 'modList', titleKey: 'mods.title', electronOnly: true };
+const SYSTEM = MODS_SYSTEM_GROUP;
+const MANAGER = MODS_MANAGER_GROUP;
+const O = MODS_OPTION_MAP;
 
-const O = {
-    enabled: option(SYSTEM, 'enableModSystem', 'options.enableModSystem'),
-    community: option(SYSTEM, 'enableCommunityMods', 'options.enableCommunityMods'),
-    market: option(MANAGER, 'modMarket', 'mods.market'),
-};
-
-export const OPTIONS: SettingsOptionDef[] = Object.values(O);
+export const OPTIONS = MODS_PAGE_OPTIONS;
 
 const ModsPage: React.FC = () => {
     const { t } = useTranslation();
