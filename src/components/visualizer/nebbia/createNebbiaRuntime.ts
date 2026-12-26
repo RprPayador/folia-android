@@ -74,6 +74,7 @@ export class NebbiaRuntime {
     private theme: Theme;
     private tuning: NebbiaTuning;
     private fontScale = 1;
+    private safeInsetLeft = 0;
     /** 分辨率倍数（#929）：外壳从全局挡位和 tuning.render 合出来，预览时是 1。 */
     private renderScale: LyricRenderScale;
     private showText = true;
@@ -178,6 +179,14 @@ export class NebbiaRuntime {
         this.requestFrame();
     }
 
+    /** Restricts lyric writing coordinates to the right safe zone when Nebbia draws its own full-bleed backdrop in split-landscape. */
+    setSafeInsetLeft(inset: number) {
+        const clamped = Math.min(0.48, Math.max(0, Number.isFinite(inset) ? inset : 0));
+        if (Math.abs(clamped - this.safeInsetLeft) < 1e-4) return;
+        this.safeInsetLeft = clamped;
+        if (this.W > 0) this.rebuild();
+    }
+
     /** 补画一帧（暂停时拖进度）；在跑循环时什么都不做。 */
     requestFrame() {
         if (!this.raf && !this.dead) this.raf = requestAnimationFrame(this.frame);
@@ -271,7 +280,7 @@ export class NebbiaRuntime {
         void loadLucideIcons([...doodles, ...collectEmojiIcons(lines)]).catch(() => undefined).then(() => {
             if (token !== this.buildToken || this.dead || !this.W) return;
             const source = this.showText ? appendNebbiaCredits(buildNebbiaLines(lines, seed, this.tuning.doodle, doodles), this.tuning.credits ? title : null, artist) : [];
-            this.laid = buildNebbiaScene(source, this.glyphs, this.tuning, { W: this.W, H: this.H, fontScale: this.fontScale }, seed);
+            this.laid = buildNebbiaScene(source, this.glyphs, this.tuning, { W: this.W, H: this.H, fontScale: this.fontScale, safeInsetLeft: this.safeInsetLeft }, seed);
             this.hits = new NebbiaHits(hashVisualizerSeed(String(seed)));
             this.words = source.map(l => l.words);
             this.rebuildHits();

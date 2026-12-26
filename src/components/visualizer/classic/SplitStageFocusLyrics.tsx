@@ -7,7 +7,10 @@ import { resolveLyricTextDirection } from '../../../utils/lyrics/textDirection';
 import { resolveLyricAlternateText } from '../../../utils/lyrics/alternateText';
 import { colorWithAlpha } from '../../../utils/colorMix';
 import { hasReadableLyricText } from '../runtime';
+import { IntroBreathingDots } from '../SplitStageIntroPreviewOverlay';
 import './SplitStageFocusLyrics.css';
+
+export { IntroBreathingDots };
 
 // src/components/visualizer/classic/SplitStageFocusLyrics.tsx
 // Multi-line focus-scrolling lyric stage for Android tablet landscape split-stage, with structured intro preview.
@@ -32,26 +35,6 @@ export interface SplitStageFocusLyricsProps {
     subtitleContentMode?: SubtitleContentMode;
     onLyricLineSeek?: (lyricTimeSec: number) => void;
 }
-
-/** Three-dot breathing countdown indicator shown during song intros and long interludes. */
-export const IntroBreathingDots: React.FC<{
-    color: string;
-    centered?: boolean;
-}> = ({ color, centered = false }) => (
-    <div
-        data-testid="split-stage-intro-countdown"
-        aria-hidden="true"
-        className={`flex items-center gap-2.5 ${centered ? 'justify-center' : 'justify-start'}`}
-    >
-        {[0, 1, 2].map(dotIndex => (
-            <span
-                key={dotIndex}
-                className="split-stage-intro-dot h-2.5 w-2.5 rounded-full"
-                style={{ backgroundColor: color }}
-            />
-        ))}
-    </div>
-);
 
 /** Single word inside the active focus line driven directly by the currentTime MotionValue (zero React frame updates). */
 const FocusActiveWord: React.FC<{

@@ -4,6 +4,7 @@ import type { Line } from '../../../types';
 import { resolveThemeFontStack, resolveThemeFontWeight } from '../../../utils/fontStacks';
 import { getLineRenderEndTime } from '../../../utils/lyrics/renderHints';
 import type { VisualizerSharedProps } from '../definition';
+import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
 import { useVisualizerRuntime } from '../runtime';
 import { useVisualizerSongCommit } from '../songHandover';
 import { ARRIVING_MARK } from '../preview/frozenPicture';
@@ -45,6 +46,9 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
     const renderQuality = useLyricRenderQuality(nebbiaTuning.render);
     const renderScale = isPreviewMode ? 1 : renderQuality.scale;
     const seeThrough = nebbiaSeesThrough(nebbiaTuning, props.background, props.isPreviewMode);
+    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
+    // When seeThrough is true, Nebbia uses the shared backdrop so [data-visualizer-style] is already framed to the right 58%.
+    const safeInsetLeft = seeThrough ? 0 : resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
     // 透出后面时（播放页透明）窗外不画，但选了水族箱时水珠里折射的还是水族箱（水母照样游，车不颠）；选了共用背景就折射街景
     const scene = nebbiaTuning.behind === 'aquarium' ? 'aquarium' : 'night';
     const glass = nebbiaTuning.glass;
@@ -57,8 +61,8 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
         [committedLines, committed.seed, songTitle, songArtist],
     );
 
-    const latest = useRef({ theme, tuning: nebbiaTuning, renderScale, song, lyricsFontScale, showText, isDaylight, paused, staticMode, firstFrameDrawn });
-    latest.current = { theme, tuning: nebbiaTuning, renderScale, song, lyricsFontScale, showText, isDaylight, paused, staticMode, firstFrameDrawn };
+    const latest = useRef({ theme, tuning: nebbiaTuning, renderScale, song, lyricsFontScale, showText, isDaylight, paused, staticMode, firstFrameDrawn, safeInsetLeft });
+    latest.current = { theme, tuning: nebbiaTuning, renderScale, song, lyricsFontScale, showText, isDaylight, paused, staticMode, firstFrameDrawn, safeInsetLeft };
 
     useEffect(() => {
         const host = hostRef.current;
@@ -81,6 +85,7 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
             runtime.setShowText(l.showText);
             runtime.setDaylight(l.isDaylight);
             runtime.setPlayback(l.paused, l.staticMode);
+            runtime.setSafeInsetLeft(l.safeInsetLeft);
             runtime.setSong(l.song);
         } catch (error) {
             console.warn('[Nebbia] runtime failed to start', error);
@@ -105,6 +110,7 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
     useEffect(() => { runtimeRef.current?.setShowText(showText); }, [showText]);
     useEffect(() => { runtimeRef.current?.setDaylight(isDaylight); }, [isDaylight]);
     useEffect(() => { runtimeRef.current?.setPlayback(paused, staticMode); }, [paused, staticMode]);
+    useEffect(() => { runtimeRef.current?.setSafeInsetLeft(safeInsetLeft); }, [safeInsetLeft]);
     // 暂停时循环停着，拖动进度要手动补一帧
     useEffect(() => currentTime.on('change', () => {
         if (paused) runtimeRef.current?.requestFrame();
@@ -121,6 +127,7 @@ const VisualizerNebbia: React.FC<Props> = (props) => {
                 <div ref={hostRef} className="absolute inset-0" aria-hidden="true" {...(drawn ? {} : { [ARRIVING_MARK]: '' })} />
                 {failed && (
                     <div
+                        data-visualizer-safe-area="true"
                         className="absolute inset-0 flex items-center justify-center px-10 text-center"
                         style={{
                             color: theme.primaryColor,

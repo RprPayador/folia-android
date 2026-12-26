@@ -5,6 +5,7 @@ import { DEFAULT_CAPPELLA_TUNING, type CappellaTuning } from '../../../types';
 import { getLineRenderEndTime } from '../../../utils/lyrics/renderHints';
 import { shouldPreheatLine, useVisualizerRuntime } from '../runtime';
 import { type VisualizerSharedProps } from '../definition';
+import { useVisualizerContainerSize } from '../splitStageLayout';
 import VisualizerShell from '../VisualizerShell';
 import VisualizerSubtitleOverlay from '../VisualizerSubtitleOverlay';
 import { builtinEmoImages } from './emoImages';
@@ -47,11 +48,8 @@ const VisualizerCappella: React.FC<VisualizerCappellaProps> = (props) => {
         isPreviewMode = false,
     } = props;
     const { t } = useTranslation();
-    const [viewportSize, setViewportSize] = useState(() => (
-        typeof window === 'undefined'
-            ? { width: 1280, height: 900 }
-            : { width: window.innerWidth, height: window.innerHeight }
-    ));
+    const shellRef = useRef<HTMLDivElement | null>(null);
+    const viewportSize = useVisualizerContainerSize(shellRef, { fallbackWidth: 1280, fallbackHeight: 900 });
     const bubbleMetricsCacheRef = useRef(new Map<string, PreparedBubbleMetrics>());
     const [visibleLineIndex, setVisibleLineIndex] = useState(() => getVisibleLineIndexAtTime(lines, currentTime.get()));
     const visibleLineIndexRef = useRef(visibleLineIndex);
@@ -121,18 +119,6 @@ const VisualizerCappella: React.FC<VisualizerCappellaProps> = (props) => {
     });
 
     useEffect(() => {
-        const handleResize = () => {
-            setViewportSize({
-                width: window.innerWidth,
-                height: window.innerHeight,
-            });
-        };
-
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, []);
-
-    useEffect(() => {
         const nextVisibleLineIndex = getVisibleLineIndexAtTime(lines, currentTime.get());
 
         visibleLineIndexRef.current = nextVisibleLineIndex;
@@ -164,6 +150,7 @@ const VisualizerCappella: React.FC<VisualizerCappellaProps> = (props) => {
 
     return (
         <VisualizerShell
+            ref={shellRef}
             theme={theme}
             audioPower={audioPower}
             audioBands={audioBands}

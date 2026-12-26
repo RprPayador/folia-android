@@ -86,6 +86,8 @@ export class MachiCamera {
     /** 构图点投影的半宽、半高（缩放 1 时）。 */
     private fitHalf = { width: 9, height: 7 };
     private aspect = 16 / 9;
+    /** Horizontal left safe-area inset ratio (0..0.48) used in Android split-landscape to center framing in the right column. */
+    private safeInsetLeft = 0;
     /** 自定义视角（相对默认构图）；null 是默认视角。 */
     private custom: MachiCameraView | null = null;
     private interacting = false;
@@ -192,7 +194,8 @@ export class MachiCamera {
      */
     private applyFrustum() {
         const usable = 1 - MARGIN * 2 - SUBTITLE_RESERVE;
-        const halfHeight = Math.max(this.fitHalf.height, this.fitHalf.width / this.aspect) / usable;
+        const safeAspect = Math.max(0.25, this.aspect * (1 - this.safeInsetLeft));
+        const halfHeight = Math.max(this.fitHalf.height, this.fitHalf.width / safeAspect) / usable;
         this.halfHeight = halfHeight;
         const overflow = Math.max(0, this.fitHalf.height / usable - halfHeight / this.framing.view.zoom);
         const view = this.view();
@@ -200,12 +203,20 @@ export class MachiCamera {
         this.base.copy(this.fitCenter).addScaledVector(this.fitUp, overflow * (CROP_FROM_BOTTOM - 0.5) * 2);
         this.place(view, this.base.clone().add(pan));
         const shift = halfHeight * SUBTITLE_RESERVE;
-        this.camera.left = -halfHeight * this.aspect;
-        this.camera.right = halfHeight * this.aspect;
+        const halfWidth = halfHeight * this.aspect;
+        this.camera.left = -halfWidth * (1 + this.safeInsetLeft);
+        this.camera.right = halfWidth * (1 - this.safeInsetLeft);
         this.camera.top = halfHeight - shift;
         this.camera.bottom = -halfHeight - shift;
         this.camera.updateProjectionMatrix();
         this.needsRender = true;
+    }
+
+    setSafeInsetLeft(inset: number) {
+        const clamped = clamp(Number.isFinite(inset) ? inset : 0, 0, 0.48);
+        if (Math.abs(clamped - this.safeInsetLeft) < 1e-4) return;
+        this.safeInsetLeft = clamped;
+        this.applyFrustum();
     }
 
     setAspect(width: number, height: number) {

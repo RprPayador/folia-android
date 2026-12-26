@@ -280,3 +280,36 @@ export interface VisualizerEntryModule {
 }
 
 export const defineVisualizer = (entry: VisualizerRegistryEntry) => entry;
+
+/** Left inset ratio reserved for the Android tablet split-landscape cover & controls column. */
+export const ANDROID_SPLIT_STAGE_INSET_LEFT_RATIO = 0.42;
+
+/** CSS custom property exposing the Android split-stage left inset to visualizer layers. */
+export const ANDROID_SPLIT_STAGE_INSET_LEFT_CSS_VAR = '--folia-split-stage-inset-left';
+
+/** Duration in ms of the Android split-stage <-> fullscreen layout transition in android.css. */
+export const ANDROID_SPLIT_STAGE_TRANSITION_MS = 420;
+
+export interface SplitStageLayoutInfo {
+    isSplitLandscape: boolean;
+    insetLeftRatio: number;
+    selfBackdrop: boolean;
+}
+
+/**
+ * Returns true when a visualizer renders its own full-bleed backdrop instead of using the shared
+ * VisualizerBackdrop background layer (either statically via `background: false` or dynamically via
+ * `showsBackground(tunings) === false`, e.g. Nebbia in rain-window / aquarium mode).
+ */
+export const isVisualizerSelfBackdrop = (
+    entry: Pick<VisualizerRegistryEntry, 'background' | 'showsBackground'>,
+    tunings?: VisualizerTuningBundle,
+): boolean => {
+    if (entry.background === false) {
+        return true;
+    }
+    if (entry.showsBackground) {
+        return entry.showsBackground(tunings ?? {}) === false;
+    }
+    return false;
+};
