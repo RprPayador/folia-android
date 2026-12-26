@@ -167,7 +167,8 @@ export const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = (
         : t('android.streaming.loadMore');
 
     return (
-        <div className="flex flex-col items-center pt-5 pb-1">
+        /* 主人已定稿 2A，禁止改版：通栏细线文字收口行 */
+        <div className="w-full pt-3 pb-1">
             {!isManualOnly && <div ref={sentinelRef} aria-hidden="true" className="h-1 w-full" />}
             <button
                 type="button"
@@ -175,10 +176,12 @@ export const SectionPaginationFooter: React.FC<SectionPaginationFooterProps> = (
                 data-section-id={section.id}
                 disabled={section.isLoadingMore}
                 onClick={() => onLoadMoreSection(section)}
-                className="android-chrome-button is-outlined tabular-nums"
+                className="android-load-more-rule tabular-nums"
             >
-                {section.isLoadingMore && <Loader2 size={15} className="animate-spin" />}
-                <span>{buttonLabel}</span>
+                <span className="android-load-more-rule-label">
+                    {section.isLoadingMore && <Loader2 size={14} className="animate-spin" />}
+                    <span>{buttonLabel}</span>
+                </span>
             </button>
         </div>
     );

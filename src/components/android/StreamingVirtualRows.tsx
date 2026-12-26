@@ -124,7 +124,7 @@ export const buildSectionContentVirtualRows = (
             rows.push({
                 kind: 'pagination-footer',
                 section,
-                height: section.moreError ? 104 : 64,
+                height: section.moreError ? 104 : 56,
                 measureKey: `${section.id}:pagination-footer:${section.moreError ? 'error' : 'more'}`,
             });
         } else if (section.reachedEnd && !hasFailure) {
@@ -151,7 +151,7 @@ export const buildSectionContentVirtualRows = (
                 rows.push({
                     kind: 'pagination-footer',
                     section,
-                    height: section.moreError ? 104 : 64,
+                    height: section.moreError ? 104 : 56,
                     measureKey: `${section.id}:pagination-footer:${section.moreError ? 'error' : 'more'}`,
                 });
             } else if (section.reachedEnd && !hasFailure) {
@@ -485,11 +485,12 @@ export function StreamingVirtualListRow({
                 ? t('android.streaming.loadMoreProgress', { loaded: loadedCount, total: displayTotal })
                 : t('android.streaming.loadMore');
             return (
+                /* 主人已定稿 2A，禁止改版：通栏细线文字收口行 */
                 <div style={rowStyle} data-section-id={row.section.id}>
                     <MeasuredVariableRow
                         measureKey={row.measureKey}
                         onMeasureRowHeight={onMeasureRowHeight}
-                        className="flex flex-col items-center justify-center py-2.5"
+                        className="w-full py-1.5"
                     >
                         <button
                             type="button"
@@ -497,10 +498,12 @@ export function StreamingVirtualListRow({
                             data-section-id={row.section.id}
                             disabled={row.section.isLoadingMore}
                             onClick={() => onLoadMoreSection(row.section)}
-                            className="android-chrome-button is-outlined tabular-nums"
+                            className="android-load-more-rule tabular-nums"
                         >
-                            {row.section.isLoadingMore && <Loader2 size={15} className="animate-spin" />}
-                            <span>{buttonLabel}</span>
+                            <span className="android-load-more-rule-label">
+                                {row.section.isLoadingMore && <Loader2 size={14} className="animate-spin" />}
+                                <span>{buttonLabel}</span>
+                            </span>
                         </button>
                     </MeasuredVariableRow>
                 </div>

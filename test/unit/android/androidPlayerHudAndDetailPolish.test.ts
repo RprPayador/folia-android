@@ -10,6 +10,7 @@ import type { ProviderCollection } from '../../../src/types/onlineMusic';
 import { AndroidPlayerOverlay, AndroidScrubber } from '../../../src/components/android/AndroidPlayerOverlay';
 import { AndroidCollectionDetail } from '../../../src/components/android/AndroidCollectionDetail';
 import { AndroidStreamingSectionList } from '../../../src/components/android/AndroidStreamingSectionList';
+import { StreamingVirtualListRow, buildSectionContentVirtualRows } from '../../../src/components/android/StreamingVirtualRows';
 import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
 import type { StreamingCardItem, StreamingSectionBlock } from '../../../src/components/android/useAndroidStreamingFeeds';
 import * as bandcampMusicFeed from '../../../src/components/android/useBandcampMusicFeed';
@@ -315,7 +316,8 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         expect(detailSrc).toContain('var(--folia-safe-bottom');
     });
 
-    it('applies outlined button styling to Bandcamp manual load-more buttons while preserving strict manual semantics', () => {
+    // 主人已定稿 2A，禁止改版：Music Feed / Discover 加载更多必须为通栏细线文字收口行
+    it('applies 2A full-width hairline load-more rule in accordion and virtual rows while preserving strict manual semantics', () => {
         const cardItem: StreamingCardItem = {
             collection: {
                 id: 'bc:a:1',
@@ -377,14 +379,55 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
 
         const loadMoreBtn = container.querySelector('[data-testid="android-load-more-btn"]') as HTMLButtonElement;
         expect(loadMoreBtn).not.toBeNull();
-        expect(loadMoreBtn.className).toContain('android-chrome-button');
-        expect(loadMoreBtn.className).toContain('is-outlined');
+        expect(loadMoreBtn.className).toContain('android-load-more-rule');
+        expect(loadMoreBtn.className).not.toContain('is-outlined');
+        expect(loadMoreBtn.className).not.toContain('android-chrome-button');
+
+        // Verify virtual list pagination-footer row also renders 2A full-width hairline rule
+        const virtualRows = buildSectionContentVirtualRows(section, 2, 360, false);
+        const footerIndex = virtualRows.findIndex(r => r.kind === 'pagination-footer');
+        expect(footerIndex).toBeGreaterThanOrEqual(0);
+
+        act(() => {
+            root.render(
+                React.createElement(StreamingVirtualListRow, {
+                    index: footerIndex,
+                    style: {},
+                    ariaAttributes: { 'aria-posinset': footerIndex + 1, 'aria-setsize': virtualRows.length, role: 'listitem' },
+                    rows: virtualRows,
+                    currentTrackKey: null,
+                    selectedCollection: null,
+                    onPlaySectionSong: vi.fn(),
+                    onSelectCollection: vi.fn(),
+                    onLoadMoreSection: vi.fn(),
+                    onMeasureRowHeight: vi.fn(),
+                    renderSectionHead: () => null,
+                    onTriggerWebLogin: vi.fn(),
+                    onTriggerQrLogin: vi.fn(),
+                    onTriggerCookieLogin: vi.fn(),
+                    onRefresh: vi.fn(),
+                    onRefreshProvider: vi.fn(),
+                }),
+            );
+        });
+
+        const virtualLoadMoreBtn = container.querySelector('[data-testid="android-load-more-btn"]') as HTMLButtonElement;
+        expect(virtualLoadMoreBtn).not.toBeNull();
+        expect(virtualLoadMoreBtn.className).toContain('android-load-more-rule');
+        expect(virtualLoadMoreBtn.className).not.toContain('is-outlined');
+        expect(virtualLoadMoreBtn.className).not.toContain('android-chrome-button');
 
         const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
         expect(css).toContain('.android-scrubber-input {\n    touch-action: none;');
-        expect(css).toContain('.android-chrome-button.is-outlined {');
-        expect(css).toContain('border: 1px solid var(--android-rule);');
-        expect(css).toContain('background: var(--android-fill-soft);');
+
+        const ruleBlock = css.match(/\.android-load-more-rule\s*\{[^}]*\}/)?.[0] ?? '';
+        const rulePseudoBlock = css.match(/\.android-load-more-rule::before,\s*\.android-load-more-rule::after\s*\{[^}]*\}/)?.[0] ?? '';
+        expect(ruleBlock).toContain('width: 100%;');
+        expect(ruleBlock).toContain('min-height: 44px;');
+        expect(ruleBlock).toContain('background: transparent;');
+        expect(ruleBlock).toContain('border: none;');
+        expect(rulePseudoBlock).toContain('height: 1px;');
+        expect(rulePseudoBlock).toContain('background: var(--android-hairline);');
     });
 
     it('applies top and right safe-area insets directly on split-pane AndroidCollectionDetail surface and renders aligned detail header', async () => {

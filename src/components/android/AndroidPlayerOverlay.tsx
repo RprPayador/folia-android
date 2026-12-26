@@ -1149,13 +1149,14 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             );
         }
 
-        // Tablet fullscreen and tablet split-stage use a single-row equal-width translucent glass dock.
+        // Tablet fullscreen and tablet split-stage use a single-row equal-width frameless transparent dock (1A).
         const dockItemBase = 'flex min-h-[48px] min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10.5px] font-medium leading-tight transition-colors active:scale-95';
         const dockItemNeutral = 'android-dock-item';
         const dockItemActive = 'android-dock-item is-active';
         const stageToggleLabel = isSplitLandscape ? t('android.actions.fullscreenLyrics') : t('android.actions.splitStage');
 
         return (
+            /* 主人已定稿 1A，禁止改版：无底框透明图文工具栏 */
             <div
                 data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
                 className="android-utility-dock grid w-full grid-flow-col auto-cols-fr items-center gap-1 rounded-2xl p-1"

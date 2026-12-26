@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isAndroidShortLandscapeSeam } from '@/library/suites/bravais/BravaisSeamHome';
 import BravaisSeamHomeTools from '@/library/suites/bravais/BravaisSeamHomeTools';
@@ -150,5 +152,47 @@ describe('Lattice back button label resolution & locales', () => {
         act(() => {
             root.unmount();
         });
+    });
+});
+
+// 主人已定稿 A 轻透圆角底块，禁止改回贴边白杠
+describe('Android Bravais seam active highlight contract (3A)', () => {
+    it('locks 3A translucent rounded highlight block for dark and daylight modes and bans flush-left 3px white bar', () => {
+        const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+        const seamStart = css.indexOf("html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs .bravais-seam-home-tab {");
+        const seamEnd = css.indexOf('/* 手机端横条来源图标按钮', seamStart);
+        expect(seamStart).toBeGreaterThan(-1);
+        expect(seamEnd).toBeGreaterThan(seamStart);
+
+        const seamSection = css.slice(seamStart, seamEnd);
+
+        // 正向断言：一级页签与二级分类圆角 10px、≥44px 热区、暗色与日间轻透半透明底块
+        const tabBlock = seamSection.match(/\.bravais-seam-tabs\s+\.bravais-seam-home-tab\s*\{[^}]*\}/)?.[0] ?? '';
+        const sectionBlock = seamSection.match(/\.bravais-seam-home\s+\.bravais-seam-section\s*\{[^}]*\}/)?.[0] ?? '';
+        const tabActiveBlock = seamSection.match(/\.bravais-seam-tabs\s+\.bravais-seam-home-tab\.is-active\s*\{[^}]*\}/)?.[0] ?? '';
+        const sectionActiveBlock = seamSection.match(/\.bravais-seam-home\s+\.bravais-seam-section\.is-active\s*\{[^}]*\}/)?.[0] ?? '';
+        const daylightActiveBlock = seamSection.match(/\.bravais-root\.is-daylight[\s\S]*?\.bravais-seam-section\.is-active\s*\{[^}]*\}/)?.[0] ?? '';
+
+        expect(tabBlock).toContain('border-radius: 10px;');
+        expect(tabBlock).toContain('min-width: 44px;');
+        expect(tabBlock).toContain('min-height: 44px;');
+
+        expect(sectionBlock).toContain('border-radius: 10px;');
+        expect(sectionBlock).toContain('min-width: 44px;');
+        expect(sectionBlock).toContain('min-height: 44px;');
+
+        expect(tabActiveBlock).toContain('background: rgba(255, 255, 255, 0.11);');
+        expect(sectionActiveBlock).toContain('background: rgba(255, 255, 255, 0.11);');
+        expect(daylightActiveBlock).toContain('background: rgba(28, 25, 23, 0.10);');
+
+        // 显式禁用 ::before 伪元素与动画，并保护触屏 :hover 重置不覆盖 .is-active
+        expect(seamSection).toMatch(/\.bravais-seam-home-tab::before[\s\S]*?content:\s*none;[\s\S]*?display:\s*none;/);
+        expect(seamSection).toMatch(/\.bravais-seam-section\.is-active::before\s*\{[^}]*content:\s*none;[^}]*display:\s*none;/);
+        expect(seamSection).toContain(':hover:not(:disabled):not(.is-active)');
+        expect(seamSection).toContain('button.bravais-seam-section:hover:not(.is-active)');
+
+        // 反向断言：禁止改回左缘 3px 贴边白杠
+        expect(seamSection).not.toContain('border-radius: 0 999px 999px 0');
+        expect(seamSection).not.toContain('width: 3px');
     });
 });

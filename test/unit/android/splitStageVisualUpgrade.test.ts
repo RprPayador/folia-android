@@ -133,17 +133,28 @@ describe('Solution 1: Unified full-bleed background, lyric safe-zone & Android s
         expect(resolveEffectiveLatentDisplayMode('mesh', true, false)).toBe('mesh');
     });
 
-    it('removes real-time backdrop-filter blur from .android-glass-chrome and .android-utility-dock', () => {
+    // 主人已定稿 1A，禁止改版：播放页底部工具栏必须为无底框透明图文
+    it('removes real-time backdrop-filter blur from .android-glass-chrome and locks 1A frameless transparent .android-utility-dock', () => {
         const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
         const glassBlock = css.match(/\.android-glass-chrome\s*\{[^}]*\}/)?.[0] ?? '';
         const dockBlock = css.match(/\.android-utility-dock\s*\{[^}]*\}/)?.[0] ?? '';
+        const dockItemBlock = css.match(/\.android-dock-item\s*\{[^}]*\}/)?.[0] ?? '';
+        const daylightDockItemBlock = css.match(/\.android-fullscreen-hud\.is-daylight\s+\.android-dock-item,\s*\.android-split-panel\.is-daylight\s+\.android-dock-item\s*\{[^}]*\}/)?.[0] ?? '';
 
         expect(glassBlock).not.toBe('');
         expect(dockBlock).not.toBe('');
         expect(glassBlock).not.toContain('backdrop-filter');
-        expect(dockBlock).not.toContain('backdrop-filter');
         expect(glassBlock).toContain('box-shadow:');
-        expect(dockBlock).toContain('box-shadow:');
+
+        expect(dockBlock).toContain('background: transparent;');
+        expect(dockBlock).toContain('border: none;');
+        expect(dockBlock).toContain('box-shadow: none;');
+        expect(dockBlock).not.toContain('backdrop-filter');
+        expect(dockBlock).not.toContain('linear-gradient');
+        expect(dockBlock).not.toMatch(/background:\s*rgba?\(/);
+
+        expect(dockItemBlock).toContain('text-shadow: var(--android-split-text-shadow);');
+        expect(daylightDockItemBlock).toContain('text-shadow: var(--android-split-text-shadow);');
     });
 });
 

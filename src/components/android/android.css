@@ -166,9 +166,6 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
     --android-glass-bg-active: linear-gradient(180deg, rgba(44, 49, 68, 0.84) 0%, rgba(24, 28, 42, 0.76) 100%);
     --android-glass-border: rgba(255, 255, 255, 0.18);
     --android-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 6px 18px -8px rgba(4, 6, 14, 0.55);
-    --android-dock-bg: linear-gradient(180deg, rgba(22, 25, 38, 0.76) 0%, rgba(12, 14, 24, 0.68) 100%);
-    --android-dock-border: rgba(255, 255, 255, 0.15);
-    --android-dock-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 10px 24px -10px rgba(4, 6, 14, 0.58);
     --android-player-cover-border: rgba(255, 255, 255, 0.15);
     --android-player-cover-bg: #18181b;
     --android-player-cover-shadow: 0 28px 60px -16px rgba(6, 8, 18, 0.68), 0 12px 24px -8px rgba(6, 8, 18, 0.42);
@@ -187,9 +184,6 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
     --android-glass-bg-active: linear-gradient(180deg, rgba(235, 231, 224, 0.90) 0%, rgba(224, 220, 212, 0.84) 100%);
     --android-glass-border: rgba(24, 24, 27, 0.14);
     --android-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 6px 16px -8px rgba(24, 24, 27, 0.18);
-    --android-dock-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.82) 0%, rgba(244, 241, 236, 0.74) 100%);
-    --android-dock-border: rgba(24, 24, 27, 0.12);
-    --android-dock-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 10px 22px -10px rgba(24, 24, 27, 0.16);
     --android-player-cover-border: rgba(24, 24, 27, 0.12);
     --android-player-cover-bg: #e4e4e7;
     --android-player-cover-shadow: 0 24px 52px -16px rgba(24, 24, 27, 0.24), 0 10px 22px -8px rgba(24, 24, 27, 0.14);
@@ -204,7 +198,6 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
         --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #f7f4ee) 52%, transparent);
         --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #f7f4ee) 92%, transparent);
         --android-glass-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 18%, transparent);
-        --android-dock-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 15%, transparent);
         --android-player-cover-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 15%, transparent);
         --android-player-cover-bg: color-mix(in srgb, var(--bg-color, #070707) 88%, var(--text-primary, #f7f4ee));
     }
@@ -215,7 +208,6 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
         --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #1c1917) 52%, transparent);
         --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #1c1917) 88%, transparent);
         --android-glass-border: color-mix(in srgb, var(--text-primary, #1c1917) 14%, transparent);
-        --android-dock-border: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
         --android-player-cover-border: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
         --android-player-cover-bg: color-mix(in srgb, var(--bg-color, #f5f5f4) 88%, var(--text-primary, #1c1917));
     }
@@ -241,10 +233,11 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
     background: var(--android-glass-bg-active);
 }
 
+/* 主人已定稿 1A，禁止改版：无底框透明图文工具栏，禁止容器背景色、实底胶囊、厚边框或 backdrop-filter */
 .android-utility-dock {
-    background: var(--android-dock-bg);
-    border: 1px solid var(--android-dock-border);
-    box-shadow: var(--android-dock-shadow);
+    background: transparent;
+    border: none;
+    box-shadow: none;
 }
 
 .android-cover-frame {
@@ -955,8 +948,8 @@ html[data-android-app='true'] .lattice-poster.is-expanded:not(.is-collection) .l
 /* ---------- Bravais 手机来源图标与平板侧栏对齐 / 选中态 ----------
    1. 手机端横条（BravaisSeamHomeRow）：来源页签改为三个清晰图标（Folia / 云 / 本地库），
       收紧窄屏内边距与间距，保证 360px / 390px 竖屏三枚图标完整可见、不裁切不溢出。
-   2. 平板端竖向侧栏（BravaisSeamHome）：来源文字与推荐/分区入口对齐到同一纵向轴线与左缘白条，
-      统一字号与间距；选中态只保留左侧白条与前景强调，去掉亮色圆角方块/胶囊高亮与触屏粘滞悬停底。 */
+   2. 平板端竖向侧栏（BravaisSeamHome）：主人已定稿 A 轻透圆角底块，禁止改回贴边白杠；
+      来源页签与二级分类统一居中排版与 ≥44px 热区，四周留均匀呼吸间距，使用圆角 10px 轻透底块标识选中态。 */
 html[data-android-app='true'] .bravais-seam-home {
     padding-top: calc(var(--folia-safe-top, 0px) + 16px);
 }
@@ -1110,45 +1103,39 @@ html[data-android-app='true'] .bravais-seam-home .bravais-seam-shortcut {
     touch-action: manipulation;
 }
 
+/* 主人已定稿 A 轻透圆角底块，禁止改回贴边白杠 */
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs .bravais-seam-home-tab {
     display: flex;
-    width: 100%;
+    width: auto;
     min-width: 44px;
     min-height: 44px;
+    margin-inline: 2px;
     box-sizing: border-box;
     align-items: center;
     justify-content: center;
-    padding: 9px 0;
+    padding: 9px 6px;
     border: 0;
-    border-radius: 0;
+    border-radius: 10px;
     font-size: 13px;
     font-weight: 500;
     line-height: 1.2;
     letter-spacing: 0.14em;
     background: transparent;
     touch-action: manipulation;
+    transition: background-color 180ms ease, color 180ms ease;
 }
 
-html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs .bravais-seam-home-tab::before {
-    inset: auto;
-    top: 7px;
-    bottom: 7px;
-    left: 0;
-    width: 3px;
-    border-radius: 0 999px 999px 0;
-    background: var(--text-primary, #ffffff);
-    opacity: 0;
-    transition: opacity 180ms ease;
+html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs .bravais-seam-home-tab::before,
+html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs .bravais-seam-home-tab.is-active::before {
+    content: none;
+    display: none;
+    animation: none;
 }
 
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs .bravais-seam-home-tab.is-active {
     color: var(--text-primary, #ffffff);
     font-weight: 700;
-    background: transparent;
-}
-
-html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs .bravais-seam-home-tab.is-active::before {
-    opacity: 1;
+    background: rgba(255, 255, 255, 0.11);
 }
 
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs.is-icon-tabs .bravais-seam-home-tab {
@@ -1160,18 +1147,20 @@ html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs.is-icon-tabs
 }
 
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-section {
-    width: 100%;
+    width: auto;
     min-width: 44px;
     min-height: 44px;
+    margin-inline: 2px;
     box-sizing: border-box;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding: 9px 0;
+    padding: 9px 6px;
     border: 0;
-    border-radius: 0;
+    border-radius: 10px;
     background: transparent;
     touch-action: manipulation;
+    transition: background-color 180ms ease, color 180ms ease;
 }
 
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-section svg {
@@ -1188,22 +1177,27 @@ html[data-android-app='true'] .bravais-seam-home .bravais-seam-section .is-label
 
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-section.is-active {
     color: var(--text-primary, #ffffff);
-    background: transparent;
+    background: rgba(255, 255, 255, 0.11);
 }
 
+html[data-android-app='true'] .bravais-seam-home .bravais-seam-section::before,
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-section.is-active::before {
-    top: 7px;
-    bottom: 7px;
-    left: 0;
-    width: 3px;
-    border-radius: 0 999px 999px 0;
-    background: var(--text-primary, #ffffff);
+    content: none;
+    display: none;
+    animation: none;
 }
 
-/* 触屏上禁用亮色圆角悬停框，避免松手后粘滞成亮色方块。 */
-html[data-android-app='true'] .bravais-seam-tabs button:hover:not(:disabled),
-html[data-android-app='true'] .bravais-seam-home button.bravais-seam-section:hover,
-html[data-android-app='true'] .bravais-seam-home-row button.bravais-seam-section:hover {
+/* 日间模式（WebView 110 兼容直接 rgba 轻透底块）：主人已定稿 A 轻透圆角底块，禁止改回贴边白杠 */
+html[data-android-app='true'] .bravais-root.is-daylight .bravais-seam-home .bravais-seam-tabs .bravais-seam-home-tab.is-active,
+html[data-android-app='true'] .bravais-root.is-daylight .bravais-seam-home .bravais-seam-section.is-active {
+    color: var(--text-primary, #1c1917);
+    background: rgba(28, 25, 23, 0.10);
+}
+
+/* 触屏上禁用亮色圆角悬停框，避免松手后粘滞成亮色方块，同时保护 .is-active 轻透圆角底块不被覆盖。 */
+html[data-android-app='true'] .bravais-seam-tabs button:hover:not(:disabled):not(.is-active),
+html[data-android-app='true'] .bravais-seam-home button.bravais-seam-section:hover:not(.is-active),
+html[data-android-app='true'] .bravais-seam-home-row button.bravais-seam-section:hover:not(.is-active) {
     border-color: transparent;
     background: transparent;
 }
@@ -1969,6 +1963,70 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
 }
 .android-chrome-button:disabled { opacity: 0.35; cursor: default; }
 .android-chrome-button:focus-visible { outline: 2px solid var(--android-accent); outline-offset: 2px; }
+
+/* 主人已定稿 2A，禁止改版：Music Feed / Discover 通栏细线文字收口行 */
+.android-load-more-rule {
+    width: 100%;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--android-ink-soft);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    line-height: 1.2;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: color 160ms ease, opacity 140ms ease, transform 140ms ease;
+}
+
+.android-load-more-rule::before,
+.android-load-more-rule::after {
+    content: '';
+    flex: 1 1 0;
+    height: 1px;
+    background: var(--android-hairline);
+    transition: background-color 160ms ease;
+}
+
+.android-load-more-rule-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.android-load-more-rule:hover:not(:disabled) {
+    color: var(--android-ink);
+}
+
+.android-load-more-rule:hover:not(:disabled)::before,
+.android-load-more-rule:hover:not(:disabled)::after {
+    background: var(--android-rule);
+}
+
+.android-load-more-rule:active:not(:disabled) {
+    opacity: 0.72;
+    transform: scale(0.985);
+}
+
+.android-load-more-rule:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.android-load-more-rule:focus-visible {
+    outline: 2px solid var(--android-focus-ring, var(--android-accent));
+    outline-offset: 2px;
+    border-radius: 6px;
+}
 
 .android-touch-home .android-eyebrow {
     color: var(--android-ink-soft);
@@ -3315,20 +3373,22 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     color: #fef3c7;
 }
 
+/* 主人已定稿 1A，禁止改版：透明悬浮图文项双主题可读性与克制微反馈 */
 .android-dock-item {
-    color: rgb(255 255 255 / 80%);
+    color: rgb(255 255 255 / 84%);
+    text-shadow: var(--android-split-text-shadow);
 }
 
 .android-dock-item:hover {
-    background: rgb(255 255 255 / 8%);
+    background: rgb(255 255 255 / 7%);
 }
 
 .android-dock-item:active {
-    background: rgb(255 255 255 / 15%);
+    background: rgb(255 255 255 / 14%);
 }
 
 .android-dock-item.is-active {
-    background: rgb(251 191 36 / 18%);
+    background: rgb(251 191 36 / 14%);
     color: #fde68a;
 }
 
@@ -3394,21 +3454,22 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
 .android-fullscreen-hud.is-daylight .android-dock-item,
 .android-split-panel.is-daylight .android-dock-item {
     color: var(--android-ink, #1c1917);
+    text-shadow: var(--android-split-text-shadow);
 }
 
 .android-fullscreen-hud.is-daylight .android-dock-item:hover,
 .android-split-panel.is-daylight .android-dock-item:hover {
-    background: var(--android-fill-cover, rgb(28 25 23 / 6%));
+    background: rgb(28 25 23 / 6%);
 }
 
 .android-fullscreen-hud.is-daylight .android-dock-item:active,
 .android-split-panel.is-daylight .android-dock-item:active {
-    background: var(--android-fill-active, rgb(28 25 23 / 12%));
+    background: rgb(28 25 23 / 12%);
 }
 
 .android-fullscreen-hud.is-daylight .android-dock-item.is-active,
 .android-split-panel.is-daylight .android-dock-item.is-active {
-    background: var(--android-warning-bg, rgb(180 83 9 / 14%));
+    background: var(--android-warning-bg, rgb(180 83 9 / 12%));
     color: var(--android-warning-ink, #92400e);
 }
 
@@ -3565,15 +3626,15 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     }
 
     .android-dock-item {
-        color: color-mix(in srgb, var(--text-primary, #f7f4ee) 80%, transparent);
+        color: color-mix(in srgb, var(--text-primary, #f7f4ee) 84%, transparent);
     }
 
     .android-dock-item:hover {
-        background: var(--android-fill-soft, color-mix(in srgb, var(--text-primary, #f7f4ee) 8%, transparent));
+        background: color-mix(in srgb, var(--text-primary, #f7f4ee) 7%, transparent);
     }
 
     .android-dock-item:active {
-        background: var(--android-fill-active, color-mix(in srgb, var(--text-primary, #f7f4ee) 15%, transparent));
+        background: color-mix(in srgb, var(--text-primary, #f7f4ee) 14%, transparent);
     }
 
     .android-fullscreen-hud.is-daylight .android-hud-transport-btn,
@@ -3621,17 +3682,17 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
 
     .android-fullscreen-hud.is-daylight .android-dock-item,
     .android-split-panel.is-daylight .android-dock-item {
-        color: color-mix(in srgb, var(--text-primary, #1c1917) 85%, transparent);
+        color: color-mix(in srgb, var(--text-primary, #1c1917) 88%, transparent);
     }
 
     .android-fullscreen-hud.is-daylight .android-dock-item:hover,
     .android-split-panel.is-daylight .android-dock-item:hover {
-        background: var(--android-fill-cover, color-mix(in srgb, var(--text-primary, #1c1917) 6%, transparent));
+        background: color-mix(in srgb, var(--text-primary, #1c1917) 6%, transparent);
     }
 
     .android-fullscreen-hud.is-daylight .android-dock-item:active,
     .android-split-panel.is-daylight .android-dock-item:active {
-        background: var(--android-fill-active, color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent));
+        background: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
     }
 }
 
