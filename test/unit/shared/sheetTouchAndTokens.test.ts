@@ -9,7 +9,6 @@ import TextInputDialog from '../../../src/components/shared/TextInputDialog';
 import PlaylistSelectionDialog from '../../../src/components/shared/PlaylistSelectionDialog';
 import { AndroidReleaseNotesContent } from '../../../src/components/android/AndroidReleaseNotesContent';
 import LegacyModelsPrompt from '../../../src/components/modal/LegacyModelsPrompt';
-import DeleteFolderConfirmModal from '../../../src/components/modal/DeleteFolderConfirmModal';
 import UnavailableReplacementDialog from '../../../src/components/modal/UnavailableReplacementDialog';
 import { settingsTokens } from '../../../src/components/modal/settings/kit/kitTheme';
 import { getContrastRatio } from '../../../src/utils/themeColorMath';
@@ -215,29 +214,6 @@ describe('Semantic token migration for hardcoded modals', () => {
         const errBg = daylightTokens['--st-err'];
         expect(getContrastRatio(errBg, winBg)).toBeGreaterThanOrEqual(3.0);
         expect(getContrastRatio('#ffffff', errBg)).toBeGreaterThanOrEqual(4.5);
-    });
-
-    it('migrates DeleteFolderConfirmModal to --st-* tokens without hardcoded zinc/blue/red classes', async () => {
-        await render(React.createElement(DeleteFolderConfirmModal, {
-            isOpen: true,
-            folderName: 'Music',
-            songCount: 12,
-            onConfirm: () => {},
-            onCancel: () => {},
-            isDaylight: true,
-        }));
-
-        const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-        const html = dialog?.innerHTML ?? '';
-        expect(html).toContain('var(--st-err)');
-        expect(html).toContain('var(--st-t1)');
-        expect(html).toContain('var(--st-t2)');
-        expect(html).toContain('var(--st-fill)');
-        expect(html).toContain('var(--st-line)');
-        expect(html).toContain('var(--st-accent)');
-        expect(html).not.toContain('text-zinc-');
-        expect(html).not.toContain('bg-blue-500');
-        expect(html).not.toContain('text-red-500');
     });
 
     it('migrates UnavailableReplacementDialog to --st-* tokens without hardcoded border-black/8 or text-zinc-*', async () => {

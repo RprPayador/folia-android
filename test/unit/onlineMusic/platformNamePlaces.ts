@@ -43,7 +43,6 @@ export const PLATFORM_NAME_PLACES: Record<string, PlatformNamePlace> = {
     'electron/tempDirEnvironment.cjs': { n: { netease: 1 }, kind: 'doc' },
     'packages/folium-source-kit/src/krcDecrypt.ts': { n: { kugou: 2 }, kind: 'doc', why: 'the KRC lyric format, named for the platform that made it; the host decodes local .krc files with it too (Folium 2.0 kit, 2026-11-14, S4)' },
     'src/App.tsx': { n: { netease: 2, kugou: 1 }, kind: 'question', why: 'comments about the account and covers; the hook that handed out one platform\'s account (useNeteaseLibrary) is gone (Folium 2.0 S1)' },
-    'src/components/Carousel3D.tsx': { n: { netease: 2 }, kind: 'doc' },
     'src/components/app/home/explore/recentPlays.ts': { n: { ytm: 1 }, kind: 'doc' },
     'src/components/app/home/gridViewCollectionAdapters.ts': { n: { netease: 1 }, kind: 'doc' },
     'src/components/app/playback/createLyricsSetter.ts': { n: { netease: 13, qq: 1 }, kind: 'lyric', why: 'the stored lyric source id and the chorus ranges that source gives' },

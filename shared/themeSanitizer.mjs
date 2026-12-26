@@ -1,136 +1,164 @@
 // shared/themeSanitizer.mjs
-// Runtime theme sanitizer shared by ESM serverless handlers.
+// Runtime theme sanitizer shared by browser, API handlers, and workers.
 
 const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
+/**
+ * @typedef {{ word: string, color: string }} ThemeWordColor
+ * @typedef {{
+ *     name: string,
+ *     description?: string,
+ *     backgroundColor: string,
+ *     primaryColor: string,
+ *     accentColor: string,
+ *     secondaryColor: string,
+ *     fontStyle: 'sans' | 'serif' | 'mono',
+ *     animationIntensity: 'calm' | 'normal' | 'chaotic',
+ *     wordColors?: ThemeWordColor[],
+ *     lyricsIcons?: string[],
+ *     provider?: string,
+ * }} SanitizerTheme
+ * @typedef {{ light: SanitizerTheme, dark: SanitizerTheme }} SanitizerDualTheme
+ */
+
+/** @type {SanitizerTheme} */
 const FALLBACK_LIGHT_THEME = {
-  name: 'AI Light',
-  backgroundColor: '#ffffff',
-  primaryColor: '#111827',
-  accentColor: '#2563eb',
-  secondaryColor: '#475569',
-  fontStyle: 'sans',
-  animationIntensity: 'normal',
-  wordColors: [],
-  lyricsIcons: [],
-  provider: 'AI',
+    name: 'AI Light',
+    backgroundColor: '#ffffff',
+    primaryColor: '#111827',
+    accentColor: '#2563eb',
+    secondaryColor: '#475569',
+    fontStyle: 'sans',
+    animationIntensity: 'normal',
+    wordColors: [],
+    lyricsIcons: [],
+    provider: 'AI',
 };
 
+/** @type {SanitizerTheme} */
 const FALLBACK_DARK_THEME = {
-  name: 'AI Dark',
-  backgroundColor: '#0f172a',
-  primaryColor: '#f8fafc',
-  accentColor: '#7dd3fc',
-  secondaryColor: '#cbd5e1',
-  fontStyle: 'sans',
-  animationIntensity: 'normal',
-  wordColors: [],
-  lyricsIcons: [],
-  provider: 'AI',
+    name: 'AI Dark',
+    backgroundColor: '#0f172a',
+    primaryColor: '#f8fafc',
+    accentColor: '#7dd3fc',
+    secondaryColor: '#cbd5e1',
+    fontStyle: 'sans',
+    animationIntensity: 'normal',
+    wordColors: [],
+    lyricsIcons: [],
+    provider: 'AI',
 };
 
+/** @type {SanitizerDualTheme} */
 export const FALLBACK_AI_DUAL_THEME = {
-  light: FALLBACK_LIGHT_THEME,
-  dark: FALLBACK_DARK_THEME,
+    light: FALLBACK_LIGHT_THEME,
+    dark: FALLBACK_DARK_THEME,
 };
 
 const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 const normalizeHexColorCandidate = (value) => {
-  if (typeof value !== 'string') {
-    return null;
-  }
+    if (typeof value !== 'string') {
+        return null;
+    }
 
-  const trimmed = value.trim();
-  if (!HEX_COLOR_PATTERN.test(trimmed)) {
-    return null;
-  }
+    const trimmed = value.trim();
+    if (!HEX_COLOR_PATTERN.test(trimmed)) {
+        return null;
+    }
 
-  const hex = trimmed.slice(1).toLowerCase();
-  if (hex.length === 3) {
-    return `#${hex.split('').map((char) => `${char}${char}`).join('')}`;
-  }
+    const hex = trimmed.slice(1).toLowerCase();
+    if (hex.length === 3) {
+        return `#${hex.split('').map((char) => `${char}${char}`).join('')}`;
+    }
 
-  return `#${hex}`;
+    return `#${hex}`;
 };
 
+/** Whether `value` is a hex color a theme takes (`#rgb` or `#rrggbb`). */
+export const isThemeHexColor = (value) => normalizeHexColorCandidate(value) !== null;
+
 export const normalizeThemeHexColor = (value, fallback, hardFallback = '#ffffff') => (
-  normalizeHexColorCandidate(value)
-  ?? normalizeHexColorCandidate(fallback)
-  ?? hardFallback
+    normalizeHexColorCandidate(value)
+    ?? normalizeHexColorCandidate(fallback)
+    ?? hardFallback
 );
 
 const normalizeFontStyle = (value, fallback) => (
-  value === 'serif' || value === 'mono' || value === 'sans' ? value : fallback
+    value === 'serif' || value === 'mono' || value === 'sans' ? value : fallback
 );
 
 const normalizeAnimationIntensity = (value, fallback) => (
-  value === 'calm' || value === 'chaotic' || value === 'normal' ? value : fallback
+    value === 'calm' || value === 'chaotic' || value === 'normal' ? value : fallback
 );
 
 const normalizeWordColors = (value, fallbackColor) => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  return value.flatMap((entry) => {
-    if (!isRecord(entry)) {
-      return [];
+    if (!Array.isArray(value)) {
+        return [];
     }
 
-    const word = typeof entry.word === 'string' ? entry.word.trim() : '';
-    if (!word) {
-      return [];
-    }
+    return value.flatMap((entry) => {
+        if (!isRecord(entry)) {
+            return [];
+        }
 
-    const color = normalizeThemeHexColor(entry.color, fallbackColor);
+        const word = typeof entry.word === 'string' ? entry.word.trim() : '';
+        if (!word) {
+            return [];
+        }
 
-    return [{ word, color }];
-  });
+        const color = normalizeThemeHexColor(entry.color, fallbackColor);
+
+        return [{ word, color }];
+    });
 };
 
 const normalizeLyricsIcons = (value) => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
+    if (!Array.isArray(value)) {
+        return [];
+    }
 
-  return value
-    .filter((icon) => typeof icon === 'string')
-    .map((icon) => icon.trim())
-    .filter(Boolean)
-    .slice(0, 12);
+    return value
+        .filter((icon) => typeof icon === 'string')
+        .map((icon) => icon.trim())
+        .filter(Boolean)
+        .slice(0, 12);
 };
 
 export const sanitizeTheme = (value, fallbackTheme) => {
-  const source = isRecord(value) ? value : {};
-  const accentColor = normalizeThemeHexColor(source.accentColor, fallbackTheme.accentColor);
+    const source = isRecord(value) ? value : {};
+    const accentColor = normalizeThemeHexColor(source.accentColor, fallbackTheme.accentColor);
 
-  return {
-    ...fallbackTheme,
-    name: typeof source.name === 'string' && source.name.trim()
-      ? source.name.trim()
-      : fallbackTheme.name,
-    description: typeof source.description === 'string'
-      ? source.description.trim()
-      : fallbackTheme.description,
-    backgroundColor: normalizeThemeHexColor(source.backgroundColor, fallbackTheme.backgroundColor),
-    primaryColor: normalizeThemeHexColor(source.primaryColor, fallbackTheme.primaryColor),
-    accentColor,
-    secondaryColor: normalizeThemeHexColor(source.secondaryColor, fallbackTheme.secondaryColor),
-    fontStyle: normalizeFontStyle(source.fontStyle, fallbackTheme.fontStyle),
-    animationIntensity: normalizeAnimationIntensity(source.animationIntensity, fallbackTheme.animationIntensity),
-    wordColors: normalizeWordColors(source.wordColors, accentColor),
-    lyricsIcons: normalizeLyricsIcons(source.lyricsIcons),
-    provider: typeof source.provider === 'string' && source.provider.trim()
-      ? source.provider.trim()
-      : fallbackTheme.provider,
-  };
+    return {
+        ...fallbackTheme,
+        name: typeof source.name === 'string' && source.name.trim()
+            ? source.name.trim()
+            : fallbackTheme.name,
+        description: typeof source.description === 'string'
+            ? source.description.trim()
+            : fallbackTheme.description,
+        backgroundColor: normalizeThemeHexColor(source.backgroundColor, fallbackTheme.backgroundColor),
+        primaryColor: normalizeThemeHexColor(source.primaryColor, fallbackTheme.primaryColor),
+        accentColor,
+        secondaryColor: normalizeThemeHexColor(source.secondaryColor, fallbackTheme.secondaryColor),
+        fontStyle: normalizeFontStyle(source.fontStyle, fallbackTheme.fontStyle),
+        animationIntensity: normalizeAnimationIntensity(source.animationIntensity, fallbackTheme.animationIntensity),
+        wordColors: source.wordColors === undefined
+            ? fallbackTheme.wordColors
+            : normalizeWordColors(source.wordColors, accentColor),
+        lyricsIcons: source.lyricsIcons === undefined
+            ? fallbackTheme.lyricsIcons
+            : normalizeLyricsIcons(source.lyricsIcons),
+        provider: typeof source.provider === 'string' && source.provider.trim()
+            ? source.provider.trim()
+            : fallbackTheme.provider,
+    };
 };
 
 export const sanitizeDualTheme = (value, fallbackTheme = FALLBACK_AI_DUAL_THEME) => {
-  const source = isRecord(value) ? value : {};
-  return {
-    light: sanitizeTheme(source.light, fallbackTheme.light),
-    dark: sanitizeTheme(source.dark, fallbackTheme.dark),
-  };
+    const source = isRecord(value) ? value : {};
+    return {
+        light: sanitizeTheme(source.light, fallbackTheme.light),
+        dark: sanitizeTheme(source.dark, fallbackTheme.dark),
+    };
 };
