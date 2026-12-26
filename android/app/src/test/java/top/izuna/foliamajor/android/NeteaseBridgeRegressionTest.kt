@@ -400,28 +400,31 @@ class NeteaseBridgeRegressionTest {
         }
         val bridge = NeteaseBridge(httpClient = client, keyRefreshWaitTimeoutMs = 3_000L)
         val pool = Executors.newFixedThreadPool(4)
+        val allWorkersSubmitted = CountDownLatch(4)
         try {
             val futures = (1..4).map { idx ->
                 pool.submit<NeteaseBridge.BridgeResponse> {
+                    allWorkersSubmitted.countDown()
                     bridge.handleRequest("/song/url/v1", "id=$idx&level=standard")
                 }
             }
-            assertTrue("Leader should enter key exchange", leaderEntered.await(2, TimeUnit.SECONDS))
-            Thread.sleep(60)
+            assertTrue("Expected all 4 workers to start", allWorkersSubmitted.await(5, TimeUnit.SECONDS))
+            assertTrue("Leader should enter key exchange", leaderEntered.await(5, TimeUnit.SECONDS))
             releaseKeyExchange.countDown()
 
             for (f in futures) {
-                val res = f.get(3, TimeUnit.SECONDS)
+                val res = f.get(5, TimeUnit.SECONDS)
                 assertEquals(200, res.statusCode)
                 assertTrue(res.bodyJson.contains("full.mp3"))
             }
             assertEquals("Single-flight key refresh must issue only 1 upstream key exchange", 1, keyHits.get())
         } finally {
+            releaseKeyExchange.countDown()
             pool.shutdownNow()
             bridge.close()
         }
 
-        // Bounded wait timeout: waiting caller times out quickly and falls back to EAPI without hanging behind slow leader.
+        // Bounded wait timeout: waiting caller times out and falls back to EAPI without hanging behind slow leader.
         val slowLeaderStarted = CountDownLatch(1)
         val slowRelease = CountDownLatch(1)
         val eapiFallbackHits = AtomicInteger(0)
@@ -429,7 +432,7 @@ class NeteaseBridgeRegressionTest {
             when {
                 url.contains("/api/bsr/sk/get") -> {
                     slowLeaderStarted.countDown()
-                    slowRelease.await(3, TimeUnit.SECONDS)
+                    slowRelease.await(5, TimeUnit.SECONDS)
                     200 to keyResponseJson
                 }
                 url.contains("/eapi/song/enhance/player/url/v1") -> {
@@ -439,24 +442,22 @@ class NeteaseBridgeRegressionTest {
                 else -> 200 to """{"code":200}"""
             }
         }
-        val boundedBridge = NeteaseBridge(httpClient = slowClient, keyRefreshWaitTimeoutMs = 150L, songUrlDeadlineMs = 2_000L)
+        val boundedBridge = NeteaseBridge(httpClient = slowClient, keyRefreshWaitTimeoutMs = 50L, songUrlDeadlineMs = 2_000L)
         val pool2 = Executors.newFixedThreadPool(2)
         try {
             val leaderFuture = pool2.submit<NeteaseBridge.BridgeResponse> {
                 boundedBridge.handleRequest("/song/url/v1", "id=9&level=standard")
             }
-            assertTrue(slowLeaderStarted.await(2, TimeUnit.SECONDS))
+            assertTrue(slowLeaderStarted.await(5, TimeUnit.SECONDS))
 
-            val startedMs = System.currentTimeMillis()
             val waiterRes = boundedBridge.handleRequest("/song/url/v1", "id=9&level=standard")
-            val elapsedMs = System.currentTimeMillis() - startedMs
             assertEquals(200, waiterRes.statusCode)
             assertTrue(waiterRes.bodyJson.contains("eapi-ok.mp3"))
-            assertTrue("Waiter should time out quickly and degrade to EAPI (took ${elapsedMs}ms)", elapsedMs < 1_000L)
+            assertFalse("Waiter must fall back to EAPI while slow leader is still blocked", leaderFuture.isDone)
             assertTrue(eapiFallbackHits.get() >= 1)
 
             slowRelease.countDown()
-            leaderFuture.get(3, TimeUnit.SECONDS)
+            leaderFuture.get(5, TimeUnit.SECONDS)
         } finally {
             slowRelease.countDown()
             pool2.shutdownNow()
@@ -468,8 +469,22 @@ class NeteaseBridgeRegressionTest {
     fun playlistTrackAllParallelizes1000TracksPreservesOrderCancelsOnErrorAndMeasuresSpeedup() {
         val totalTracks = 1000
         val allThreeDispatched = CountDownLatch(3)
+        val laterChunksFinished = CountDownLatch(2)
         val songDetailHits = AtomicInteger(0)
-        val chunkDelayMs = 80L
+
+        fun decryptSongDetailIds(req: okhttp3.Request): JSONArray {
+            val buf = okio.Buffer()
+            req.body?.writeTo(buf)
+            val form = buf.readUtf8()
+            val paramsHex = form.substringAfter("params=").substringBefore('&')
+            val eapiKey = "e82ckenh8dichen8".toByteArray(StandardCharsets.UTF_8)
+            val dec = Cipher.getInstance("AES/ECB/PKCS5Padding").apply {
+                init(Cipher.DECRYPT_MODE, SecretKeySpec(eapiKey, "AES"))
+            }
+            val plain = String(dec.doFinal(NeteaseCrypto.hexToBytes(paramsHex)), StandardCharsets.UTF_8)
+            val payloadJson = JSONObject(plain.split("-36cd479b6b5-")[1])
+            return JSONArray(payloadJson.getString("c"))
+        }
 
         val client = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
@@ -488,26 +503,21 @@ class NeteaseBridgeRegressionTest {
                     }
                     url.contains("/song/detail") -> {
                         // Decrypt EAPI params to identify exact requested track IDs so we can verify ordering
-                        val buf = okio.Buffer()
-                        req.body?.writeTo(buf)
-                        val form = buf.readUtf8()
-                        val paramsHex = form.substringAfter("params=").substringBefore('&')
-                        val eapiKey = "e82ckenh8dichen8".toByteArray(StandardCharsets.UTF_8)
-                        val dec = Cipher.getInstance("AES/ECB/PKCS5Padding").apply {
-                            init(Cipher.DECRYPT_MODE, SecretKeySpec(eapiKey, "AES"))
-                        }
-                        val plain = String(dec.doFinal(NeteaseCrypto.hexToBytes(paramsHex)), StandardCharsets.UTF_8)
-                        val payloadJson = JSONObject(plain.split("-36cd479b6b5-")[1])
-                        val cArr = JSONArray(payloadJson.getString("c"))
+                        val cArr = decryptSongDetailIds(req)
 
                         songDetailHits.incrementAndGet()
                         allThreeDispatched.countDown()
                         // All 3 chunks must arrive concurrently on the bounded worker pool!
-                        assertTrue("Expected all 3 song/detail chunks to run concurrently", allThreeDispatched.await(2, TimeUnit.SECONDS))
+                        assertTrue("Expected all 3 song/detail chunks to run concurrently", allThreeDispatched.await(5, TimeUnit.SECONDS))
 
-                        // Delay earlier chunk slightly more than later chunk to prove exact order preservation
+                        // Hold chunk 0 until chunks 1 & 2 finish to deterministically prove out-of-order completion preserves order.
                         val firstId = cArr.getJSONObject(0).getLong("id")
-                        Thread.sleep(if (firstId == 1L) chunkDelayMs + 20L else chunkDelayMs)
+                        if (firstId == 1L) {
+                            assertTrue(
+                                "Expected later chunks to finish before releasing chunk 0",
+                                laterChunksFinished.await(5, TimeUnit.SECONDS),
+                            )
+                        }
 
                         val songs = JSONArray()
                         val privileges = JSONArray()
@@ -515,6 +525,9 @@ class NeteaseBridgeRegressionTest {
                             val id = cArr.getJSONObject(i).getLong("id")
                             songs.put(JSONObject().put("id", id).put("name", "Track $id"))
                             privileges.put(JSONObject().put("id", id).put("fee", 0))
+                        }
+                        if (firstId != 1L) {
+                            laterChunksFinished.countDown()
                         }
                         JSONObject()
                             .put("code", 200)
@@ -536,10 +549,7 @@ class NeteaseBridgeRegressionTest {
 
         val bridge = NeteaseBridge(httpClient = client)
         try {
-            val startedMs = System.currentTimeMillis()
             val res = bridge.handleRequest("/playlist/track/all", "id=1000&limit=1000&offset=0&cookie=MUSIC_U%3DuserA")
-            val parallelElapsedMs = System.currentTimeMillis() - startedMs
-            val sequentialBaselineMs = chunkDelayMs * 3
 
             assertEquals(200, res.statusCode)
             assertEquals(3, songDetailHits.get())
@@ -551,53 +561,69 @@ class NeteaseBridgeRegressionTest {
             assertEquals(1000, json.getInt("total"))
             assertFalse(json.getBoolean("hasMore"))
             assertEquals(1000, json.getInt("nextOffset"))
-            // Exact original chunk order preserved even though chunk 0 finished last
+            // Exact original chunk order preserved even though chunk 0 finished strictly after chunks 1 & 2
             assertEquals(1L, songs.getJSONObject(0).getLong("id"))
             assertEquals(400L, songs.getJSONObject(399).getLong("id"))
             assertEquals(401L, songs.getJSONObject(400).getLong("id"))
             assertEquals(801L, songs.getJSONObject(800).getLong("id"))
             assertEquals(1000L, songs.getJSONObject(999).getLong("id"))
             assertEquals(1000L, privileges.getJSONObject(999).getLong("id"))
-            assertTrue(
-                "Parallel 3-chunk hydration (${parallelElapsedMs}ms) should beat sequential baseline (${sequentialBaselineMs}ms)",
-                parallelElapsedMs < sequentialBaselineMs + 100L,
-            )
-            println("[Benchmark] 1000-track playlist hydration: parallel=${parallelElapsedMs}ms vs sequential>=${sequentialBaselineMs}ms")
         } finally {
+            repeat(3) { allThreeDispatched.countDown() }
+            repeat(2) { laterChunksFinished.countDown() }
             bridge.close()
         }
 
-        // Error in one chunk cancels remaining futures and returns the error response.
-        val errCounter = AtomicInteger(0)
-        val errClient = mockClient { url, _, _ ->
-            when {
-                url.contains("/playlist/detail") -> {
-                    val trackIds = JSONArray()
-                    for (i in 1..900) trackIds.put(JSONObject().put("id", i.toLong()))
-                    200 to JSONObject().put("code", 200).put("playlist", JSONObject().put("trackIds", trackIds)).toString()
-                }
-                url.contains("/song/detail") -> {
-                    val hit = errCounter.incrementAndGet()
-                    if (hit == 1) {
-                        500 to """{"code":500,"msg":"chunk boom"}"""
-                    } else {
-                        try {
-                            Thread.sleep(2_000)
-                        } catch (_: InterruptedException) {
-                            // Expected cancellation
-                        }
-                        200 to """{"code":200,"songs":[],"privileges":[]}"""
+        // Error in chunk 0 cancels remaining in-flight futures and returns the error response.
+        val siblingEntered = CountDownLatch(1)
+        val releaseSiblings = CountDownLatch(1)
+        val siblingInterrupted = CountDownLatch(1)
+        val errClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                val (code, body) = when {
+                    url.contains("/playlist/detail") -> {
+                        val trackIds = JSONArray()
+                        for (i in 1..900) trackIds.put(JSONObject().put("id", i.toLong()))
+                        200 to JSONObject().put("code", 200).put("playlist", JSONObject().put("trackIds", trackIds)).toString()
                     }
+                    url.contains("/song/detail") -> {
+                        val firstId = decryptSongDetailIds(req).getJSONObject(0).getLong("id")
+                        if (firstId == 1L) {
+                            assertTrue("Expected sibling chunk to be in-flight before chunk 0 fails", siblingEntered.await(5, TimeUnit.SECONDS))
+                            500 to """{"code":500,"msg":"chunk boom"}"""
+                        } else {
+                            siblingEntered.countDown()
+                            try {
+                                releaseSiblings.await(5, TimeUnit.SECONDS)
+                            } catch (_: InterruptedException) {
+                                siblingInterrupted.countDown()
+                                throw IOException("Interrupted")
+                            }
+                            200 to """{"code":200,"songs":[],"privileges":[]}"""
+                        }
+                    }
+                    else -> 200 to """{"code":200}"""
                 }
-                else -> 200 to """{"code":200}"""
-            }
-        }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message(if (code == 200) "OK" else "ERR")
+                    .body(body.toResponseBody(jsonMediaType))
+                    .build()
+            })
+            .build()
         val errBridge = NeteaseBridge(httpClient = errClient)
         try {
             val errRes = errBridge.handleRequest("/playlist/track/all", "id=2000&limit=900&offset=0&cookie=MUSIC_U%3DuserA")
             assertEquals(500, errRes.statusCode)
             assertEquals(500, JSONObject(errRes.bodyJson).getInt("code"))
+            assertTrue("Sibling chunk must be interrupted when chunk 0 fails", siblingInterrupted.await(5, TimeUnit.SECONDS))
         } finally {
+            siblingEntered.countDown()
+            releaseSiblings.countDown()
             errBridge.close()
         }
     }
@@ -607,19 +633,16 @@ class NeteaseBridgeRegressionTest {
         val keyResponseJson = buildEncryptedXeapiKeyResponse("v-trial-1")
         val xeapiHits = AtomicInteger(0)
         val eapiHits = AtomicInteger(0)
-        val perCallDelayMs = 25L
 
         val trialClient = mockClient { url, _, _ ->
             when {
                 url.contains("/api/bsr/sk/get") -> 200 to keyResponseJson
                 url.contains("/xeapi/song/enhance/player/url/v1") -> {
                     xeapiHits.incrementAndGet()
-                    Thread.sleep(perCallDelayMs)
                     200 to """{"code":200,"data":[{"id":77,"url":"http://m8.music.126.net/trial.mp3","code":200,"freeTrialInfo":{"start":0,"end":30}}]}"""
                 }
                 url.contains("/eapi/song/enhance/player/url/v1") -> {
                     eapiHits.incrementAndGet()
-                    Thread.sleep(perCallDelayMs)
                     200 to """{"code":200,"data":[{"id":77,"url":"http://m8.music.126.net/trial.mp3","code":200,"freeTrialInfo":{"start":0,"end":30}}]}"""
                 }
                 else -> 200 to """{"code":200}"""
@@ -628,15 +651,12 @@ class NeteaseBridgeRegressionTest {
 
         val trialBridge = NeteaseBridge(httpClient = trialClient)
         try {
-            val startedMs = System.currentTimeMillis()
             val res = trialBridge.handleRequest("/song/url/v1", "id=77&level=jymaster&https=true&cookie=MUSIC_U%3Dvip_free_user")
-            val elapsedMs = System.currentTimeMillis() - startedMs
 
             assertEquals(200, res.statusCode)
             assertTrue(res.bodyJson.contains("https://m8.music.126.net/trial.mp3"))
             assertEquals("XEAPI should be probed once before short-circuit", 1, xeapiHits.get())
             assertEquals("EAPI should be probed once to confirm trial restriction", 1, eapiHits.get())
-            println("[Benchmark] Restricted jymaster URL resolution: calls=${xeapiHits.get() + eapiHits.get()} (was 10), elapsed=${elapsedMs}ms (10-call baseline>=${perCallDelayMs * 10}ms)")
         } finally {
             trialBridge.close()
         }
@@ -682,26 +702,28 @@ class NeteaseBridgeRegressionTest {
             xeapiErrorBridge.close()
         }
 
-        // Total deadline bounds fallback loop so slow upstream cannot stall for 5 tiers.
+        // Total deadline bounds fallback loop so slow upstream cannot stall for 5 tiers (driven by virtual monotonic clock).
         val slowProbeHits = AtomicInteger(0)
+        val nowNanos = AtomicLong(1_000_000_000L)
         val slowDeadlineClient = mockClient { url, _, _ ->
             when {
                 url.contains("/api/bsr/sk/get") -> 500 to """{"code":500}"""
                 url.contains("/eapi/song/enhance/player/url/v1") -> {
                     slowProbeHits.incrementAndGet()
-                    Thread.sleep(90)
+                    nowNanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(90L))
                     200 to """{"code":200,"data":[{"id":99,"url":null,"code":404}]}"""
                 }
                 else -> 200 to """{"code":200}"""
             }
         }
-        val deadlineBridge = NeteaseBridge(httpClient = slowDeadlineClient, songUrlDeadlineMs = 150L)
+        val deadlineBridge = NeteaseBridge(
+            httpClient = slowDeadlineClient,
+            songUrlDeadlineMs = 150L,
+            monotonicNanos = { nowNanos.get() },
+        )
         try {
-            val startedMs = System.currentTimeMillis()
             deadlineBridge.handleRequest("/song/url/v1", "id=99&level=jymaster&cookie=MUSIC_U%3DuserA")
-            val elapsedMs = System.currentTimeMillis() - startedMs
-            assertTrue("Expected fallback loop to stop before all 5 tiers (hits=${slowProbeHits.get()})", slowProbeHits.get() <= 2)
-            assertTrue("Expected bounded deadline execution, got ${elapsedMs}ms", elapsedMs < 500L)
+            assertEquals("Expected fallback loop to stop after 2 tiers once 150ms deadline is exhausted", 2, slowProbeHits.get())
         } finally {
             deadlineBridge.close()
         }
@@ -713,22 +735,23 @@ class NeteaseBridgeRegressionTest {
         val keyHits = AtomicInteger(0)
         val xeapiHits = AtomicInteger(0)
         val eapiHits = AtomicInteger(0)
+        val nowNanos = AtomicLong(1_000_000_000L)
 
         val slow460Client = mockClient { url, _, _ ->
             when {
                 url.contains("/api/bsr/sk/get") -> {
                     keyHits.incrementAndGet()
-                    Thread.sleep(60)
+                    nowNanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(60L))
                     200 to keyResponseJson
                 }
                 url.contains("/xeapi/song/enhance/player/url/v1") -> {
                     xeapiHits.incrementAndGet()
-                    Thread.sleep(75)
+                    nowNanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(75L))
                     200 to """{"code":-460,"msg":"cheating"}"""
                 }
                 url.contains("/eapi/song/enhance/player/url/v1") -> {
                     eapiHits.incrementAndGet()
-                    Thread.sleep(75)
+                    nowNanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(75L))
                     200 to """{"code":200,"data":[{"id":100,"url":null,"code":404}]}"""
                 }
                 else -> 200 to """{"code":200}"""
@@ -736,21 +759,19 @@ class NeteaseBridgeRegressionTest {
         }
 
         // Total budget 170ms: initial key (60ms) + first XEAPI -460 (75ms) = 135ms, forced key refresh (60ms)
-        // exhausts budget so recursive XEAPI retry and lower tiers must not stack additional timeouts.
+        // exhausts budget (195ms >= 170ms) so recursive XEAPI retry and lower tiers must not run.
         val bridge = NeteaseBridge(
             httpClient = slow460Client,
             songUrlDeadlineMs = 170L,
             songUrlHedgeDelayMs = 10_000L,
+            monotonicNanos = { nowNanos.get() },
         )
         try {
-            val startedMs = System.currentTimeMillis()
             bridge.handleRequest("/song/url/v1", "id=100&level=jymaster&cookie=MUSIC_U%3DuserA")
-            val elapsedMs = System.currentTimeMillis() - startedMs
 
             assertEquals("Recursive XEAPI retry must be skipped once shared deadline is exhausted", 1, xeapiHits.get())
             assertTrue("Key exchange should run at most twice (initial + forced refresh), got ${keyHits.get()}", keyHits.get() <= 2)
             assertEquals("EAPI should not run after deadline exhaustion", 0, eapiHits.get())
-            assertTrue("Total elapsed (${elapsedMs}ms) must remain tightly bounded by songUrlDeadlineMs", elapsedMs < 450L)
         } finally {
             bridge.close()
         }
