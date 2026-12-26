@@ -481,10 +481,28 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
     });
 
     it('exposes aria-haspopup="dialog" and reactive aria-expanded on queue, style, and quality triggers across all 3 layouts', async () => {
+        let nextRafId = 1;
+        const rafQueue = new Map<number, FrameRequestCallback>();
+        vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+            const id = nextRafId++;
+            rafQueue.set(id, cb);
+            return id;
+        });
+        vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id: number) => {
+            rafQueue.delete(id);
+        });
+        const flushAnimationFrames = () => {
+            const pending = Array.from(rafQueue.entries());
+            rafQueue.clear();
+            for (const [, cb] of pending) {
+                cb(16);
+            }
+        };
         const setViewport = (width: number, height: number) => {
             Object.defineProperty(window, 'innerWidth', { value: width, configurable: true, writable: true });
             Object.defineProperty(window, 'innerHeight', { value: height, configurable: true, writable: true });
             window.dispatchEvent(new Event('resize'));
+            flushAnimationFrames();
         };
         const song = makeSong('track-dialog-triggers', 'Dialog Triggers');
         const currentTime = motionValue(0);
