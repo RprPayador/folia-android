@@ -48,7 +48,13 @@ import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class DetectedVerificationLink(
     val sourceId: String,
@@ -153,9 +159,17 @@ class SourceWebViewLoginDialog(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     internal var mainDispatcher: (Runnable) -> Unit = { mainHandler.post(it) }
+    internal var cookieFlusher: () -> Unit = { CookieManager.getInstance().flush() }
     internal var lastErrorBannerMessage: String? = null
-    internal var persistingCookie = false
-        private set
+    private val destroyedState = AtomicBoolean(false)
+    private val persistingCookieState = AtomicBoolean(false)
+
+    internal val isDestroyed: Boolean
+        get() = destroyedState.get()
+
+    internal val persistingCookie: Boolean
+        get() = persistingCookieState.get()
+
     private var dialog: ComponentDialog? = null
     private var pasteLinkDialog: AlertDialog? = null
     private var hostLifecycleObserver: DefaultLifecycleObserver? = null
@@ -172,7 +186,6 @@ class SourceWebViewLoginDialog(
     private var errorBannerText: TextView? = null
     private var errorEmailFallbackBtn: TextView? = null
 
-    private var settled = false
     private var mainRenderProcessGoneCount = 0
     private var pollRunnable: Runnable? = null
     private var soundCloudUpsellWatchdog: Runnable? = null
@@ -188,6 +201,47 @@ class SourceWebViewLoginDialog(
     fun isAttachedTo(host: Activity): Boolean = activity === host
 
     fun isHostAlive(): Boolean = !activity.isFinishing && !activity.isDestroyed
+
+    internal fun isActiveForWork(): Boolean = !isDestroyed && isHostAlive()
+
+    private fun dispatchToMain(action: () -> Unit) {
+        mainDispatcher(Runnable { action() })
+    }
+
+    /**
+     * Submits a background IO task to [ioExecutor] with lifecycle and rejection protection:
+     * - Refuses submission when the dialog is destroyed, the host Activity is dead, or [ioExecutor] is shut down.
+     * - Catches [RejectedExecutionException] so pool saturation or shutdown never crashes the app.
+     * - Re-checks active state when the queued task begins running, invoking [onRejected] instead of [task]
+     *   if teardown happened while the task was waiting in the queue.
+     */
+    internal fun submitIoTask(
+        taskName: String,
+        onRejected: (() -> Unit)? = null,
+        task: () -> Unit,
+    ): Boolean {
+        if (!isActiveForWork() || ioExecutor.isShutdown) {
+            onRejected?.invoke()
+            return false
+        }
+        return try {
+            ioExecutor.execute {
+                if (!isActiveForWork()) {
+                    onRejected?.invoke()
+                    return@execute
+                }
+                task()
+            }
+            true
+        } catch (err: RejectedExecutionException) {
+            Log.w(
+                TAG,
+                "[SourceWebViewLoginDialog] Rejected IO task=$taskName for ${policy.sourceId}: ${err.javaClass.simpleName}",
+            )
+            onRejected?.invoke()
+            false
+        }
+    }
 
     fun dismiss() {
         finish(authenticated = false, cancelled = true)
@@ -250,7 +304,7 @@ class SourceWebViewLoginDialog(
 
     @SuppressLint("SetJavaScriptEnabled")
     fun show() {
-        if (settled || !isHostAlive()) {
+        if (!isActiveForWork()) {
             finish(authenticated = false, cancelled = true)
             return
         }
@@ -259,12 +313,17 @@ class SourceWebViewLoginDialog(
             override fun onWindowFocusChanged(hasFocus: Boolean) {
                 super.onWindowFocusChanged(hasFocus)
                 if (hasFocus) {
-                    if (!settled && isHostAlive()) {
+                    if (isActiveForWork()) {
                         onHostResumed()
                     }
                 } else {
                     lastPausedAtMs = System.currentTimeMillis()
                 }
+            }
+
+            override fun onDetachedFromWindow() {
+                super.onDetachedFromWindow()
+                finish(authenticated = false, cancelled = true)
             }
         }
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -618,19 +677,53 @@ class SourceWebViewLoginDialog(
         dlg.show()
         ViewCompat.requestApplyInsets(root)
         if (clearExistingCookies) {
-            ioExecutor.execute {
-                clearAuthSessionCookies(policy)
-                mainHandler.post {
-                    if (settled || webView !== wv) return@post
+            scheduleInitialCookieClear(
+                clearCookies = { clearAuthSessionCookies(policy) },
+                onReady = {
+                    if (webView !== wv) return@scheduleInitialCookieClear
                     wv.loadUrl(startUrl, buildLoginRequestHeaders())
                     startPolling()
-                }
-            }
+                },
+            )
         } else {
             wv.loadUrl(startUrl, buildLoginRequestHeaders())
             startPolling()
         }
         inspectClipboardForVerificationLink()
+    }
+
+    internal fun scheduleInitialCookieClear(
+        clearCookies: () -> Unit = { clearAuthSessionCookies(policy) },
+        onReady: () -> Unit,
+    ): Boolean {
+        val deliverReady = {
+            dispatchToMain {
+                if (isActiveForWork()) {
+                    onReady()
+                } else if (!isDestroyed) {
+                    finish(authenticated = false, cancelled = true)
+                }
+            }
+        }
+        return submitIoTask(
+            taskName = "clearAuthSessionCookies",
+            onRejected = {
+                if (isActiveForWork()) {
+                    deliverReady()
+                } else if (!isDestroyed) {
+                    dispatchToMain {
+                        if (!isDestroyed) {
+                            finish(authenticated = false, cancelled = true)
+                        }
+                    }
+                }
+            },
+        ) {
+            clearCookies()
+            if (isActiveForWork()) {
+                deliverReady()
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -679,7 +772,7 @@ class SourceWebViewLoginDialog(
                 isUserGesture: Boolean,
                 resultMsg: Message?,
             ): Boolean {
-                if (settled || !isHostAlive()) return false
+                if (!isActiveForWork()) return false
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 Log.d(TAG, "[SourceWebViewLoginDialog] Opening OAuth popup window for ${policy.sourceId}")
                 // Replace any stale popup before mounting the new OAuth child WebView.
@@ -864,7 +957,7 @@ class SourceWebViewLoginDialog(
             "[SourceWebViewLoginDialog] Render process gone for source=${policy.sourceId} " +
                 "target=$target didCrash=$didCrash priorityAtExit=$priorityAtExit",
         )
-        val mainGoneCountAfterEvent = if (target == RenderProcessGoneTarget.MAIN && !settled && isHostAlive()) {
+        val mainGoneCountAfterEvent = if (target == RenderProcessGoneTarget.MAIN && isActiveForWork()) {
             mainRenderProcessGoneCount += 1
             mainRenderProcessGoneCount
         } else {
@@ -872,7 +965,7 @@ class SourceWebViewLoginDialog(
         }
         val outcome = resolveRenderProcessGoneOutcome(
             target = target,
-            settled = settled,
+            settled = isDestroyed,
             hostAlive = isHostAlive(),
             mainGoneCountAfterEvent = mainGoneCountAfterEvent,
         )
@@ -911,7 +1004,7 @@ class SourceWebViewLoginDialog(
                 if (target == RenderProcessGoneTarget.MAIN) {
                     destroyWebView()
                 }
-                if (!settled && !isHostAlive()) {
+                if (!isDestroyed && !isHostAlive()) {
                     finish(authenticated = false, cancelled = true)
                 }
             }
@@ -923,7 +1016,7 @@ class SourceWebViewLoginDialog(
     }
 
     private fun recreateMainWebView(targetUrl: String): Boolean {
-        if (settled || !isHostAlive()) return false
+        if (!isActiveForWork()) return false
         val container = webContainer ?: return false
         cancelSoundCloudUpsellWatchdog()
         destroyPopupWebView()
@@ -981,8 +1074,9 @@ class SourceWebViewLoginDialog(
     }
 
     private fun showInlineErrorBanner(message: String, showEmailFallbackAction: Boolean = false) {
-        mainDispatcher(Runnable {
-            if (settled) return@Runnable
+        if (!isActiveForWork()) return
+        dispatchToMain {
+            if (!isActiveForWork()) return@dispatchToMain
             lastErrorBannerMessage = message
             errorBannerText?.text = message
             errorEmailFallbackBtn?.visibility = if (showEmailFallbackAction && popupWebView != null) {
@@ -991,7 +1085,7 @@ class SourceWebViewLoginDialog(
                 View.GONE
             }
             errorBanner?.visibility = View.VISIBLE
-        })
+        }
     }
 
     private fun showGoogleWebViewBlockedBanner() {
@@ -1005,10 +1099,11 @@ class SourceWebViewLoginDialog(
     }
 
     private fun probeGoogleWebViewBlock(view: WebView) {
+        if (!isActiveForWork()) return
         view.evaluateJavascript(
             "(function(){return ((document.body&&document.body.innerText)||'').slice(0,1200);})();",
         ) { raw ->
-            if (settled) return@evaluateJavascript
+            if (!isActiveForWork()) return@evaluateJavascript
             if (isGoogleWebViewBlockedText(raw)) {
                 showGoogleWebViewBlockedBanner()
             }
@@ -1017,8 +1112,9 @@ class SourceWebViewLoginDialog(
 
     private fun scheduleGoogleWebViewBlockCheck(view: WebView, url: String) {
         cancelGoogleBlockCheck()
+        if (!isActiveForWork()) return
         val task = Runnable {
-            if (settled) return@Runnable
+            if (!isActiveForWork()) return@Runnable
             if (view !== popupWebView && view !== webView) return@Runnable
             if (isGoogleOAuthBlockedUrl(view.url ?: url)) {
                 showGoogleWebViewBlockedBanner()
@@ -1037,32 +1133,43 @@ class SourceWebViewLoginDialog(
 
     /** Called by MainActivity.onResume / dialog focus regain after returning from Mail or external browser. */
     fun onHostResumed() {
-        if (settled) return
+        if (isDestroyed) return
         if (!isHostAlive()) {
-            mainHandler.post {
-                if (!settled) {
+            dispatchToMain {
+                if (!isDestroyed) {
                     finish(authenticated = false, cancelled = true)
                 }
             }
             return
         }
-        ioExecutor.execute {
-            if (settled) return@execute
+        submitIoTask(
+            taskName = "onHostResumedFlush",
+            onRejected = {
+                if (!isDestroyed && !isHostAlive()) {
+                    dispatchToMain {
+                        if (!isDestroyed) {
+                            finish(authenticated = false, cancelled = true)
+                        }
+                    }
+                }
+            },
+        ) {
             try {
-                CookieManager.getInstance().flush()
+                cookieFlusher()
             } catch (_: Exception) {
                 // Best-effort cookie flush off the main thread.
             }
-            mainHandler.post {
-                if (settled) return@post
+            if (isDestroyed) return@submitIoTask
+            dispatchToMain {
+                if (isDestroyed) return@dispatchToMain
                 if (!isHostAlive()) {
                     finish(authenticated = false, cancelled = true)
-                    return@post
+                    return@dispatchToMain
                 }
                 val active = popupWebView ?: webView
                 val currentUrl = active?.url.orEmpty()
                 checkCookiesAndMaybeFinish(currentUrl)
-                if (settled || persistingCookie) return@post
+                if (isDestroyed || persistingCookie) return@dispatchToMain
 
                 inspectClipboardForVerificationLink()
 
@@ -1070,7 +1177,7 @@ class SourceWebViewLoginDialog(
                     if (webContainer != null && !recreateMainWebView(policy.loginUrl)) {
                         finish(authenticated = false, cancelled = false)
                     }
-                    return@post
+                    return@dispatchToMain
                 }
 
                 val elapsedMs = if (lastPausedAtMs > 0L) System.currentTimeMillis() - lastPausedAtMs else 0L
@@ -1083,10 +1190,16 @@ class SourceWebViewLoginDialog(
 
     /** Loads a validated verification URL directly inside the active WebView so cookies land inside Folia. */
     fun loadVerificationUrl(rawUrl: String): Boolean {
+        if (!isActiveForWork()) return false
         val clean = rawUrl.trim()
         if (!isVerificationUrlForSource(policy.sourceId, clean)) return false
-        mainHandler.post {
-            if (settled) return@post
+        dispatchToMain {
+            if (!isActiveForWork()) {
+                if (!isDestroyed) {
+                    finish(authenticated = false, cancelled = true)
+                }
+                return@dispatchToMain
+            }
             errorBanner?.visibility = View.GONE
             clipboardBanner?.visibility = View.GONE
             destroyPopupWebView()
@@ -1101,7 +1214,7 @@ class SourceWebViewLoginDialog(
     }
 
     internal fun handleBackAction() {
-        if (settled) return
+        if (isDestroyed) return
         val popup = popupWebView
         val main = webView
         when (
@@ -1122,19 +1235,19 @@ class SourceWebViewLoginDialog(
         }
     }
 
-    private fun handleManualRefreshAndCheck() {
+    internal fun handleManualRefreshAndCheck() {
+        if (!isActiveForWork()) return
         errorBanner?.visibility = View.GONE
-        ioExecutor.execute {
-            try {
-                CookieManager.getInstance().flush()
-            } catch (_: Exception) {
-                // Best-effort flush before checking cookies.
-            }
-            mainHandler.post {
-                if (settled) return@post
+        val runPostFlushCheck = {
+            dispatchToMain {
+                if (isDestroyed) return@dispatchToMain
+                if (!isHostAlive()) {
+                    finish(authenticated = false, cancelled = true)
+                    return@dispatchToMain
+                }
                 val active = popupWebView ?: webView
                 checkCookiesAndMaybeFinish(active?.url.orEmpty())
-                if (!settled && !persistingCookie) {
+                if (!isDestroyed && !persistingCookie) {
                     if (active != null) {
                         active.reload()
                     } else if (webContainer != null && !recreateMainWebView(policy.loginUrl)) {
@@ -1142,6 +1255,28 @@ class SourceWebViewLoginDialog(
                     }
                 }
             }
+        }
+        submitIoTask(
+            taskName = "manualRefreshFlush",
+            onRejected = {
+                if (isActiveForWork()) {
+                    runPostFlushCheck()
+                } else if (!isDestroyed) {
+                    dispatchToMain {
+                        if (!isDestroyed) {
+                            finish(authenticated = false, cancelled = true)
+                        }
+                    }
+                }
+            },
+        ) {
+            try {
+                cookieFlusher()
+            } catch (_: Exception) {
+                // Best-effort flush before checking cookies.
+            }
+            if (isDestroyed) return@submitIoTask
+            runPostFlushCheck()
         }
     }
 
@@ -1192,7 +1327,7 @@ class SourceWebViewLoginDialog(
             return
         }
 
-        if (settled || !isHostAlive()) return
+        if (!isActiveForWork()) return
         dismissPasteLinkDialog()
 
         // Fallback modal input if clipboard is empty, Android restricted background read, or user wants to paste manually.
@@ -1236,11 +1371,16 @@ class SourceWebViewLoginDialog(
 
     private fun startPolling() {
         stopPolling()
+        if (!isActiveForWork()) return
         val task = object : Runnable {
             override fun run() {
-                if (settled) return
+                if (isDestroyed) return
+                if (!isHostAlive()) {
+                    finish(authenticated = false, cancelled = true)
+                    return
+                }
                 checkCookiesAndMaybeFinish(popupWebView?.url ?: webView?.url.orEmpty())
-                if (!settled) {
+                if (isActiveForWork()) {
                     mainHandler.postDelayed(this, 650L)
                 }
             }
@@ -1251,10 +1391,11 @@ class SourceWebViewLoginDialog(
 
     private fun scheduleSoundCloudUpsellWatchdog(view: WebView, loadedUrl: String) {
         cancelSoundCloudUpsellWatchdog()
+        if (!isActiveForWork()) return
         val task = Runnable {
-            if (settled || view !== webView) return@Runnable
+            if (!isActiveForWork() || view !== webView) return@Runnable
             view.evaluateJavascript(SOUNDCLOUD_UPSELL_DETECT_SCRIPT) { raw ->
-                if (settled || view !== webView) return@evaluateJavascript
+                if (!isActiveForWork() || view !== webView) return@evaluateJavascript
                 val result = raw?.trim()?.trim('"').orEmpty()
                 if (result == "upsell" || (isSoundCloudMobileHost(loadedUrl) && result != "ready")) {
                     if (!soundCloudDesktopFallbackAttempted) {
@@ -1291,8 +1432,12 @@ class SourceWebViewLoginDialog(
     }
 
     private fun checkCookiesAndMaybeFinish(currentUrl: String) {
-        if (settled || persistingCookie) return
-        val cookieManager = CookieManager.getInstance()
+        if (!isActiveForWork() || persistingCookie) return
+        val cookieManager = try {
+            CookieManager.getInstance()
+        } catch (_: Exception) {
+            null
+        } ?: return
         val candidateUrls = buildList {
             add(policy.loginCookieDomain)
             addAll(policy.additionalCookieDomains)
@@ -1314,44 +1459,67 @@ class SourceWebViewLoginDialog(
 
     internal fun persistCapturedCookie(
         rawCookie: String,
-        flushCookies: () -> Unit = { CookieManager.getInstance().flush() },
+        flushCookies: () -> Unit = cookieFlusher,
     ) {
-        if (settled || persistingCookie) return
-        persistingCookie = true
+        if (!isActiveForWork()) return
+        if (!persistingCookieState.compareAndSet(false, true)) return
         stopPolling()
-        ioExecutor.execute {
+        val handleFailure: (String?) -> Unit = { logReason ->
+            if (logReason != null) {
+                Log.w(
+                    TAG,
+                    "[SourceWebViewLoginDialog] Failed to persist cookie for ${policy.sourceId}: $logReason",
+                )
+            }
+            val message = localized(
+                "保存 ${policy.displayName} 登录凭证失败，请点「刷新检查」重试或关闭后重试。",
+                "Failed to save ${policy.displayName} credentials securely. Tap Check to retry or close and try again.",
+            )
+            persistingCookieState.set(false)
+            dispatchToMain {
+                persistingCookieState.set(false)
+                if (isActiveForWork()) {
+                    showInlineErrorBanner(message)
+                }
+            }
+        }
+        submitIoTask(
+            taskName = "persistCapturedCookie",
+            onRejected = {
+                persistingCookieState.set(false)
+                if (isActiveForWork()) {
+                    handleFailure(null)
+                }
+            },
+        ) {
             try {
                 try {
                     flushCookies()
                 } catch (_: Exception) {
                     // Best-effort cookie flush off the main thread.
                 }
+                if (!isActiveForWork()) {
+                    persistingCookieState.set(false)
+                    return@submitIoTask
+                }
                 secretStore.saveCookie(policy.sourceId, rawCookie)
-                mainDispatcher(Runnable {
-                    finish(authenticated = true, cancelled = false)
-                })
-            } catch (err: Exception) {
-                Log.w(
-                    TAG,
-                    "[SourceWebViewLoginDialog] Failed to persist cookie for ${policy.sourceId}: ${err.javaClass.simpleName}",
-                )
-                val message = localized(
-                    "保存 ${policy.displayName} 登录凭证失败，请点「刷新检查」重试或关闭后重试。",
-                    "Failed to save ${policy.displayName} credentials securely. Tap Check to retry or close and try again.",
-                )
-                mainDispatcher(Runnable {
-                    persistingCookie = false
-                    if (!settled) {
-                        showInlineErrorBanner(message)
+                dispatchToMain {
+                    persistingCookieState.set(false)
+                    if (isActiveForWork()) {
+                        finish(authenticated = true, cancelled = false)
+                    } else if (!isDestroyed) {
+                        finish(authenticated = false, cancelled = true)
                     }
-                })
+                }
+            } catch (err: Exception) {
+                handleFailure(err.javaClass.simpleName)
             }
         }
     }
 
     private fun finish(authenticated: Boolean, cancelled: Boolean) {
-        if (settled) return
-        settled = true
+        if (!destroyedState.compareAndSet(false, true)) return
+        persistingCookieState.set(false)
         detachHostLifecycleObserver()
         if (activeDialog === this) {
             activeDialog = null
@@ -1360,6 +1528,16 @@ class SourceWebViewLoginDialog(
         dismissPasteLinkDialog()
         destroyPopupWebView()
         destroyWebView()
+        webContainer = null
+        progressBar = null
+        backBtn = null
+        hintBanner = null
+        hintTextView = null
+        clipboardBanner = null
+        clipboardBannerText = null
+        errorBanner = null
+        errorBannerText = null
+        errorEmailFallbackBtn = null
         val currentDialog = dialog
         dialog = null
         try {
@@ -1491,9 +1669,26 @@ class SourceWebViewLoginDialog(
             return if (isAllowedCookieCaptureUrl(trimmed, policy)) trimmed else policy.loginUrl
         }
 
-        private val DEFAULT_IO_EXECUTOR: ExecutorService = Executors.newCachedThreadPool { runnable ->
-            Thread(runnable, "folia-source-login-io").apply { isDaemon = true }
+        private fun createBoundedLoginIoExecutor(): ThreadPoolExecutor {
+            val threadIndex = AtomicInteger(1)
+            return ThreadPoolExecutor(
+                1,
+                2,
+                30L,
+                TimeUnit.SECONDS,
+                LinkedBlockingQueue(16),
+                ThreadFactory { runnable ->
+                    Thread(runnable, "folia-source-login-io-${threadIndex.getAndIncrement()}").apply {
+                        isDaemon = true
+                    }
+                },
+                ThreadPoolExecutor.AbortPolicy(),
+            ).apply {
+                allowCoreThreadTimeOut(true)
+            }
         }
+
+        private val DEFAULT_IO_EXECUTOR: ExecutorService = createBoundedLoginIoExecutor()
 
         /**
          * Clean desktop Chrome User-Agent used for SoundCloud sign-in so `https://soundcloud.com/signin`
