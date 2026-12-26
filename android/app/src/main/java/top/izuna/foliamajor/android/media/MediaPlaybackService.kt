@@ -673,6 +673,18 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
 
         /**
+         * Read-only snapshot indicating whether an in-process playback session is currently playing
+         * or buffering (or starting into foreground for active playback).
+         */
+        fun isCurrentPlaybackActive(): Boolean {
+            val running = activeInstance
+            if (running != null && running.isAliveForUpdates()) {
+                return !dismissedByUser && running.isPlaybackActive
+            }
+            return !dismissedByUser && pendingForegroundStart
+        }
+
+        /**
          * Called from MainActivity.onStop before the Activity finishes leaving foreground so any
          * active playback session is guaranteed to hold foreground priority before backgrounding.
          */

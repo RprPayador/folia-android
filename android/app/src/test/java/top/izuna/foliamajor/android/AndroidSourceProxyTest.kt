@@ -2016,4 +2016,201 @@ class AndroidSourceProxyTest {
         stream.close()
         assertEquals(1, onCloseCalls)
     }
+
+    @Test
+    fun openStreamMediaDecouplesBodyReadTimeoutFromRedirectHopTimeoutAndSupportsUnboundedRead() {
+        val (store, _) = createStore()
+        val registry = SourceProxyRegistry()
+        val recordedHopTimeouts = ArrayList<Triple<Int, Int, Long>>()
+        val recordedSourceTimeouts = ArrayList<Timeout>()
+        val payload = ByteArray(1024) { idx -> (idx % 127).toByte() }
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                recordedHopTimeouts.add(
+                    Triple(
+                        chain.connectTimeoutMillis(),
+                        chain.readTimeoutMillis(),
+                        chain.call().timeout().timeoutNanos(),
+                    ),
+                )
+                if (req.url.encodedPath == "/stream/hop/mp3-128/1") {
+                    return@Interceptor Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(302)
+                        .message("Found")
+                        .header("Location", "https://popplers5.bandcamp.com/download/track/mp3-128/1")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+                val sourceTimeout = Timeout().timeout(chain.readTimeoutMillis().toLong(), TimeUnit.MILLISECONDS)
+                recordedSourceTimeouts.add(sourceTimeout)
+                val backing = Buffer().write(payload)
+                val customSource = object : Source {
+                    override fun read(sink: Buffer, byteCount: Long): Long = backing.read(sink, byteCount)
+                    override fun timeout(): Timeout = sourceTimeout
+                    override fun close() = backing.close()
+                }
+                val buffered = customSource.buffer()
+                val customBody = object : ResponseBody() {
+                    override fun contentType(): MediaType = "audio/mpeg".toMediaType()
+                    override fun contentLength(): Long = payload.size.toLong()
+                    override fun source(): BufferedSource = buffered
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "audio/mpeg")
+                    .header("Content-Length", payload.size.toString())
+                    .body(customBody)
+                    .build()
+            })
+            .build()
+
+        // 1. Default streamBodyReadTimeoutMs (60s) is decoupled from streamRedirectHopTimeoutMs (500ms).
+        val defaultProxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = registry,
+            baseClient = client,
+            streamRedirectHopTimeoutMs = 500L,
+            streamNegotiationDeadlineMs = 2_000L,
+        )
+        val resDefault = defaultProxy.openStreamMedia("https://t4.bcbits.com/stream/hop/mp3-128/1")
+        assertTrue(resDefault.ok)
+        assertEquals(200, resDefault.status)
+        assertEquals(2, recordedHopTimeouts.size)
+        for ((connectMs, readMs, callTimeoutNanos) in recordedHopTimeouts) {
+            assertTrue("Negotiation connectTimeout must stay within hop timeout ($connectMs)", connectMs in 1..500)
+            assertTrue("Negotiation readTimeout must stay within hop timeout ($readMs)", readMs in 1..500)
+            assertEquals("Streaming callTimeout must remain unbounded (0)", 0L, callTimeoutNanos)
+        }
+        assertEquals(
+            TimeUnit.MILLISECONDS.toNanos(AndroidSourceHttpProxy.DEFAULT_STREAM_BODY_READ_TIMEOUT_MS),
+            recordedSourceTimeouts.last().timeoutNanos(),
+        )
+        assertEquals(payload.size, resDefault.stream.use { it.readBytes() }.size)
+
+        // 2. streamBodyReadTimeoutMs = 0L disables body read timeout while keeping redirect hop timeout bounded.
+        val unboundedProxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = registry,
+            baseClient = client,
+            streamRedirectHopTimeoutMs = 500L,
+            streamNegotiationDeadlineMs = 2_000L,
+            streamBodyReadTimeoutMs = 0L,
+        )
+        val resUnbounded = unboundedProxy.openStreamMedia("https://popplers5.bandcamp.com/download/track/mp3-128/1")
+        assertTrue(resUnbounded.ok)
+        assertEquals(0L, recordedSourceTimeouts.last().timeoutNanos())
+        assertEquals(payload.size, resUnbounded.stream.use { it.readBytes() }.size)
+    }
+
+    @Test
+    fun openStreamMediaBuffersReadsPreserves206VirtualSkipAndClosesUpstreamAtomically() {
+        assertTrue(
+            "Stream read buffer must stay within 32-64 KiB",
+            AndroidSourceHttpProxy.STREAM_READ_BUFFER_BYTES in (32 * 1024)..(64 * 1024),
+        )
+
+        val (store, _) = createStore()
+        val registry = SourceProxyRegistry()
+        val payloadSize = 32 * 1024
+        val payload = ByteArray(payloadSize) { idx -> ((idx * 31) and 0xFF).toByte() }
+        val upstreamReadCalls = AtomicInteger(0)
+        val upstreamBodyClosedCount = AtomicInteger(0)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val backing = Buffer().write(payload)
+                val countingSource = object : Source {
+                    override fun read(sink: Buffer, byteCount: Long): Long {
+                        upstreamReadCalls.incrementAndGet()
+                        return backing.read(sink, byteCount)
+                    }
+
+                    override fun timeout(): Timeout = Timeout.NONE
+                    override fun close() {
+                        upstreamBodyClosedCount.incrementAndGet()
+                        backing.close()
+                    }
+                }
+                val buffered = countingSource.buffer()
+                val body = object : ResponseBody() {
+                    override fun contentType(): MediaType = "audio/mpeg".toMediaType()
+                    override fun contentLength(): Long = payload.size.toLong()
+                    override fun source(): BufferedSource = buffered
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(206)
+                    .message("Partial Content")
+                    .header("Content-Type", "audio/mpeg")
+                    .header("Content-Range", "bytes 245760-${245760 + payloadSize - 1}/4096000")
+                    .header("Content-Length", payload.size.toString())
+                    .header("Accept-Ranges", "bytes")
+                    .body(body)
+                    .build()
+            })
+            .build()
+
+        val proxy = AndroidSourceHttpProxy(store, registry, client)
+        val streamed = proxy.openStreamMedia(
+            "https://t4.bcbits.com/stream/buffered/mp3-128/1",
+            rangeHeader = "bytes=245760-${245760 + payloadSize - 1}",
+        )
+        assertTrue(streamed.ok)
+        assertEquals(206, streamed.status)
+
+        // Virtual 206 skip must NOT touch the underlying buffered source.
+        assertEquals(245760L, streamed.stream.skip(245760L))
+        assertEquals(0, upstreamReadCalls.get())
+
+        // 64 small 512-byte reads must be coalesced by the BufferedInputStream layer.
+        val collected = java.io.ByteArrayOutputStream(payloadSize)
+        val smallChunk = ByteArray(512)
+        while (true) {
+            val n = streamed.stream.read(smallChunk)
+            if (n <= 0) break
+            collected.write(smallChunk, 0, n)
+        }
+        assertTrue(collected.toByteArray().contentEquals(payload))
+        assertTrue(
+            "Expected BufferedInputStream to coalesce 64 small reads into <= 6 upstream reads, got ${upstreamReadCalls.get()}",
+            upstreamReadCalls.get() <= 6,
+        )
+
+        // Repeated close() calls must be atomic/idempotent and close upstream response cleanly.
+        streamed.stream.close()
+        streamed.stream.close()
+        assertTrue(upstreamBodyClosedCount.get() >= 1)
+
+        // RangeAwareProxyInputStream closes upstream resource atomically even if delegate.close() throws.
+        val resourceCloseCount = AtomicInteger(0)
+        val failingDelegate = object : java.io.InputStream() {
+            override fun read(): Int = -1
+            override fun close() {
+                throw IOException("Simulated buffered delegate close failure")
+            }
+        }
+        val rangeStream = top.izuna.foliamajor.android.source.RangeAwareProxyInputStream(
+            delegate = failingDelegate,
+            resource = Closeable { resourceCloseCount.incrementAndGet() },
+            preSkippedBytes = 1024L,
+        )
+        try {
+            rangeStream.close()
+            fail("Expected delegate IOException to propagate")
+        } catch (_: IOException) {
+            // expected
+        }
+        // Second close must be a no-op; resource was closed exactly once in finally.
+        rangeStream.close()
+        assertEquals(1, resourceCloseCount.get())
+    }
 }

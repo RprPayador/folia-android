@@ -9,6 +9,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody
 import top.izuna.foliamajor.android.FoliaHttpClients
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.Closeable
 import java.io.FilterInputStream
@@ -244,8 +245,7 @@ internal class RangeAwareProxyInputStream(
     private val resource: Closeable?,
     preSkippedBytes: Long = 0L,
 ) : FilterInputStream(delegate) {
-    @Volatile
-    private var closed = false
+    private val closed = AtomicBoolean(false)
     private var preSkippedRemaining: Long = preSkippedBytes.coerceAtLeast(0L)
     private var hasReadAnyByte = false
 
@@ -294,8 +294,7 @@ internal class RangeAwareProxyInputStream(
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
+        if (!closed.compareAndSet(false, true)) return
         try {
             super.close()
         } finally {
@@ -412,6 +411,7 @@ class AndroidSourceHttpProxy(
     private val coverAcquireTimeoutMs: Long = DEFAULT_COVER_ACQUIRE_TIMEOUT_MS,
     private val streamRedirectHopTimeoutMs: Long = DEFAULT_STREAM_REDIRECT_HOP_TIMEOUT_MS,
     private val streamNegotiationDeadlineMs: Long = DEFAULT_STREAM_NEGOTIATION_DEADLINE_MS,
+    private val streamBodyReadTimeoutMs: Long = DEFAULT_STREAM_BODY_READ_TIMEOUT_MS,
     private val requestTag: Any? = null,
     private val isNetworkOnline: () -> Boolean = { true },
 ) {
@@ -464,6 +464,8 @@ class AndroidSourceHttpProxy(
         internal const val DEFAULT_COVER_RETRY_AFTER_SECONDS = 1
         internal const val DEFAULT_STREAM_REDIRECT_HOP_TIMEOUT_MS = 10_000L
         internal const val DEFAULT_STREAM_NEGOTIATION_DEADLINE_MS = 20_000L
+        internal const val DEFAULT_STREAM_BODY_READ_TIMEOUT_MS = 60_000L
+        internal const val STREAM_READ_BUFFER_BYTES = 64 * 1024
         private val RASTER_CONTENT_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp")
         private val CONTENT_RANGE_START_REGEX = Regex("^bytes\\s+(\\d+)-", RegexOption.IGNORE_CASE)
         private val REQUEST_RANGE_START_REGEX = Regex("^bytes=(\\d+)-", RegexOption.IGNORE_CASE)
@@ -1280,7 +1282,12 @@ class AndroidSourceHttpProxy(
                     res.close()
                     ByteArrayInputStream(ByteArray(0))
                 } else {
-                    RangeAwareProxyInputStream(body.byteStream(), res, preSkippedBytes = preSkippedBytes)
+                    body.source().timeout().timeout(streamBodyReadTimeoutMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+                    RangeAwareProxyInputStream(
+                        BufferedInputStream(body.byteStream(), STREAM_READ_BUFFER_BYTES),
+                        res,
+                        preSkippedBytes = preSkippedBytes,
+                    )
                 }
                 return SourceStreamResponse(
                     ok = res.isSuccessful || res.code == 206,

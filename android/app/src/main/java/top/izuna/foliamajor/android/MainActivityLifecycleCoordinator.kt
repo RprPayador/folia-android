@@ -353,14 +353,40 @@ internal object MainActivityLifecycleCleanup {
     /** 等价于 `ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW`。 */
     const val TRIM_MEMORY_RUNNING_LOW = 10
 
-    fun shouldEvictIdleConnections(level: Int): Boolean = level >= TRIM_MEMORY_RUNNING_LOW
+    /** 等价于 `ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL`。 */
+    const val TRIM_MEMORY_RUNNING_CRITICAL = 15
+
+    /** 等价于 `ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN`。 */
+    const val TRIM_MEMORY_UI_HIDDEN = 20
+
+    /** 等价于 `ComponentCallbacks2.TRIM_MEMORY_BACKGROUND`。 */
+    const val TRIM_MEMORY_BACKGROUND = 40
+
+    /** 等价于 `ComponentCallbacks2.TRIM_MEMORY_MODERATE`。 */
+    const val TRIM_MEMORY_MODERATE = 60
+
+    /** 等价于 `ComponentCallbacks2.TRIM_MEMORY_COMPLETE`。 */
+    const val TRIM_MEMORY_COMPLETE = 80
+
+    fun shouldEvictIdleConnections(
+        level: Int,
+        isPlaybackActive: Boolean = false,
+    ): Boolean {
+        if (level == TRIM_MEMORY_UI_HIDDEN) return false
+        if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) {
+            return true
+        }
+        if (isPlaybackActive) return false
+        return level >= TRIM_MEMORY_RUNNING_LOW
+    }
 
     fun handleTrimMemory(
         level: Int,
+        isPlaybackActive: Boolean = false,
         executeAsync: (Runnable) -> Unit,
         evictIdleConnections: () -> Unit,
     ): Boolean {
-        if (!shouldEvictIdleConnections(level)) return false
+        if (!shouldEvictIdleConnections(level, isPlaybackActive = isPlaybackActive)) return false
         executeAsync(Runnable { evictIdleConnections() })
         return true
     }

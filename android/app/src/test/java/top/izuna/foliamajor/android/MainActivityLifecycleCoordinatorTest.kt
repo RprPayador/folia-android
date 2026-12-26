@@ -358,6 +358,41 @@ class MainActivityLifecycleCoordinatorTest {
         assertFalse(
             MainActivityLifecycleCleanup.handleTrimMemory(
                 level = MainActivityLifecycleCleanup.TRIM_MEMORY_RUNNING_LOW - 1,
+                isPlaybackActive = false,
+                executeAsync = { asyncTasks.add(it) },
+                evictIdleConnections = { evictCount.incrementAndGet() },
+            ),
+        )
+        // 普通切后台信号 TRIM_MEMORY_UI_HIDDEN (20) 无论是否播放均不驱逐空闲连接池。
+        assertFalse(
+            MainActivityLifecycleCleanup.handleTrimMemory(
+                level = MainActivityLifecycleCleanup.TRIM_MEMORY_UI_HIDDEN,
+                isPlaybackActive = false,
+                executeAsync = { asyncTasks.add(it) },
+                evictIdleConnections = { evictCount.incrementAndGet() },
+            ),
+        )
+        assertFalse(
+            MainActivityLifecycleCleanup.handleTrimMemory(
+                level = MainActivityLifecycleCleanup.TRIM_MEMORY_UI_HIDDEN,
+                isPlaybackActive = true,
+                executeAsync = { asyncTasks.add(it) },
+                evictIdleConnections = { evictCount.incrementAndGet() },
+            ),
+        )
+        // 活跃播放期间，非临界信号 TRIM_MEMORY_RUNNING_LOW (10) 与 TRIM_MEMORY_BACKGROUND (40) 不驱逐连接池。
+        assertFalse(
+            MainActivityLifecycleCleanup.handleTrimMemory(
+                level = MainActivityLifecycleCleanup.TRIM_MEMORY_RUNNING_LOW,
+                isPlaybackActive = true,
+                executeAsync = { asyncTasks.add(it) },
+                evictIdleConnections = { evictCount.incrementAndGet() },
+            ),
+        )
+        assertFalse(
+            MainActivityLifecycleCleanup.handleTrimMemory(
+                level = MainActivityLifecycleCleanup.TRIM_MEMORY_BACKGROUND,
+                isPlaybackActive = true,
                 executeAsync = { asyncTasks.add(it) },
                 evictIdleConnections = { evictCount.incrementAndGet() },
             ),
@@ -365,25 +400,52 @@ class MainActivityLifecycleCoordinatorTest {
         assertTrue(asyncTasks.isEmpty())
         assertEquals(0, evictCount.get())
 
-        // 等于与高于 TRIM_MEMORY_RUNNING_LOW 异步驱逐空闲连接。
+        // 非播放状态下，TRIM_MEMORY_RUNNING_LOW (10) 与 TRIM_MEMORY_BACKGROUND (40) 按策略异步驱逐。
         assertTrue(
             MainActivityLifecycleCleanup.handleTrimMemory(
                 level = MainActivityLifecycleCleanup.TRIM_MEMORY_RUNNING_LOW,
+                isPlaybackActive = false,
                 executeAsync = { asyncTasks.add(it) },
                 evictIdleConnections = { evictCount.incrementAndGet() },
             ),
         )
         assertTrue(
             MainActivityLifecycleCleanup.handleTrimMemory(
-                level = 80,
+                level = MainActivityLifecycleCleanup.TRIM_MEMORY_BACKGROUND,
+                isPlaybackActive = false,
                 executeAsync = { asyncTasks.add(it) },
                 evictIdleConnections = { evictCount.incrementAndGet() },
             ),
         )
-        assertEquals(2, asyncTasks.size)
+        // 真实内存压力级别（RUNNING_CRITICAL=15、MODERATE=60、COMPLETE=80）即使活跃播放也异步驱逐空闲连接。
+        assertTrue(
+            MainActivityLifecycleCleanup.handleTrimMemory(
+                level = MainActivityLifecycleCleanup.TRIM_MEMORY_RUNNING_CRITICAL,
+                isPlaybackActive = true,
+                executeAsync = { asyncTasks.add(it) },
+                evictIdleConnections = { evictCount.incrementAndGet() },
+            ),
+        )
+        assertTrue(
+            MainActivityLifecycleCleanup.handleTrimMemory(
+                level = MainActivityLifecycleCleanup.TRIM_MEMORY_MODERATE,
+                isPlaybackActive = true,
+                executeAsync = { asyncTasks.add(it) },
+                evictIdleConnections = { evictCount.incrementAndGet() },
+            ),
+        )
+        assertTrue(
+            MainActivityLifecycleCleanup.handleTrimMemory(
+                level = MainActivityLifecycleCleanup.TRIM_MEMORY_COMPLETE,
+                isPlaybackActive = true,
+                executeAsync = { asyncTasks.add(it) },
+                evictIdleConnections = { evictCount.incrementAndGet() },
+            ),
+        )
+        assertEquals(5, asyncTasks.size)
         assertEquals("Eviction must be dispatched asynchronously", 0, evictCount.get())
         asyncTasks.forEach { it.run() }
-        assertEquals(2, evictCount.get())
+        assertEquals(5, evictCount.get())
 
         // onDestroy 严格按顺序清理：取消请求 -> 关闭 neteaseBridge -> 销毁登录弹窗。
         val destroySteps = mutableListOf<String>()

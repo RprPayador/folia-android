@@ -2699,4 +2699,27 @@ class MediaPlaybackServicePolicyTest {
         assertTrue(scheduledTasks.isEmpty())
         assertNull(MediaPlaybackService.decodeInlineArtworkDataUrl("data:image/png;base64,!!!invalid-base64!!!"))
     }
+
+    @Test
+    fun isCurrentPlaybackActiveReflectsPendingForegroundAndDismissedState() {
+        val previousInstance = MediaPlaybackService.activeInstance
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        val previousDismissed = MediaPlaybackService.dismissedByUser
+        try {
+            MediaPlaybackService.activeInstance = null
+            MediaPlaybackService.dismissedByUser = false
+            MediaPlaybackService.pendingForegroundStart = false
+            assertFalse(MediaPlaybackService.isCurrentPlaybackActive())
+
+            MediaPlaybackService.pendingForegroundStart = true
+            assertTrue(MediaPlaybackService.isCurrentPlaybackActive())
+
+            MediaPlaybackService.dismissedByUser = true
+            assertFalse(MediaPlaybackService.isCurrentPlaybackActive())
+        } finally {
+            MediaPlaybackService.activeInstance = previousInstance
+            MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.dismissedByUser = previousDismissed
+        }
+    }
 }
