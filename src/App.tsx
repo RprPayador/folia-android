@@ -125,7 +125,9 @@ import { useLocalLibraryAutoScan } from './hooks/useLocalLibraryAutoScan';
 import type { WindowPlaybackHandoffRestoreStatus } from './components/app/playback/restore/useElectronWindowPlaybackHandoff';
 import { useMediaSessionBridge } from './hooks/useMediaSessionBridge';
 import { useAndroidNativeBridge } from './hooks/useAndroidNativeBridge';
-import { isAndroidApp, supportsPonder, supportsScratchpad } from './utils/androidRuntime';
+import { getElectronBridge, isAndroidRuntime as detectAndroidRuntime, isElectronRuntime } from './platform/runtime';
+import { useDisplaySleepStore } from './stores/useDisplaySleepStore';
+import { supportsPonder, supportsScratchpad } from './utils/androidRuntime';
 import { useAndroidUiStore } from './components/android/androidUiStore';
 import { closeLoginWindow, useLoginWindowStore } from './components/login/loginWindowStore';
 
@@ -286,8 +288,8 @@ export default function App() {
         setIsPlayerChromeHidden: state.setIsPlayerChromeHidden,
     })));
     const isDev = import.meta.env.DEV;
-    const isAndroidRuntime = isAndroidApp();
-    const isElectronWindow = Boolean((window as typeof window & { electron?: unknown; }).electron);
+    const isAndroidRuntime = detectAndroidRuntime();
+    const isElectronWindow = isElectronRuntime();
     const mountDesktopElectronHost = shouldMountDesktopElectronHost(isAndroidRuntime, isElectronWindow);
 
     // Player Data
@@ -440,8 +442,8 @@ export default function App() {
         isMuted,
         handleToggleLoopMode,
     } = useAudioSettingsStore(useShallow(selectAudioSettingsSnapshot));
+    const preventDisplaySleepDuringPlayback = useDisplaySleepStore(state => state.preventDisplaySleepDuringPlayback);
     const {
-        preventDisplaySleepDuringPlayback,
         wallpaperMode,
     } = useDesktopSettingsStore(useShallow(selectDesktopSettingsSnapshot));
     const {
@@ -1714,8 +1716,9 @@ export default function App() {
         activeProviderId,
     ), [activeProviderId, currentSong, searchSourceTab]);
     const toggleBrowserFullscreen = useCallback(async () => {
-        if (typeof window !== 'undefined' && window.electron?.toggleFullscreenWindow) {
-            return window.electron.toggleFullscreenWindow();
+        const electron = getElectronBridge();
+        if (electron?.toggleFullscreenWindow) {
+            return electron.toggleFullscreenWindow();
         }
 
         if (typeof document === 'undefined') {
@@ -1736,19 +1739,21 @@ export default function App() {
         }
     }, []);
     const toggleRemoteControlWindow = useCallback(async () => {
-        if (!window.electron?.toggleRemoteControl) {
+        const electron = getElectronBridge();
+        if (!electron?.toggleRemoteControl) {
             return false;
         }
 
-        return window.electron.toggleRemoteControl();
+        return electron.toggleRemoteControl();
     }, []);
     const toggleMainWindowAlwaysOnTop = useCallback(async () => {
-        if (!window.electron?.getMainWindowAlwaysOnTop || !window.electron?.setMainWindowAlwaysOnTop) {
+        const electron = getElectronBridge();
+        if (!electron?.getMainWindowAlwaysOnTop || !electron?.setMainWindowAlwaysOnTop) {
             return false;
         }
 
-        const enabled = await window.electron.getMainWindowAlwaysOnTop();
-        await window.electron.setMainWindowAlwaysOnTop(!enabled);
+        const enabled = await electron.getMainWindowAlwaysOnTop();
+        await electron.setMainWindowAlwaysOnTop(!enabled);
         return true;
     }, []);
     const handleSleepTimerExpireFallback = useCallback(() => {
@@ -2426,7 +2431,7 @@ export default function App() {
     const libraryOccludesPlayer = useLibraryPlayerOcclusionStore(selectLibraryOccludesPlayer);
     const hasLibraryOcclusionSettled = useLibraryOcclusionSettled(shouldRevealHomeSurface && libraryOccludesPlayer);
     const androidUseClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
-    const androidHomeOccludesPlayer = isAndroidApp() && !androidUseClassicGrid && currentView === 'home';
+    const androidHomeOccludesPlayer = isAndroidRuntime && !androidUseClassicGrid && currentView === 'home';
     const shouldMountVisualizer = !androidHomeOccludesPlayer && shouldMountPlayerVisualizer({
         currentView,
         // Around a wall, the visualizer is taken down and put back by wallLayer.ts's rule.
@@ -2436,7 +2441,7 @@ export default function App() {
         hasLibraryOcclusionSettled: hasLibraryOcclusionSettled || androidHomeOccludesPlayer,
         handoffKeepsVisualizer: wallHandoff.keepsVisualizer,
     });
-    audioAnalysisActiveRef.current = !isAndroidApp() || shouldMountVisualizer;
+    audioAnalysisActiveRef.current = !isAndroidRuntime || shouldMountVisualizer;
     // 首页墙透出来的 visualizer 加模糊（bravais「墙后的画面」，stage 报告；只在首页墙露着时）。
     const libraryBackdropBlur = useLibraryPlayerOcclusionStore(state => selectLibraryPlayerBackdrop(state).blur);
     const blursVisualizerBackdrop = resolveVisualizerBackdropBlur({ shouldRevealHomeSurface, backdropBlur: libraryBackdropBlur });
@@ -2753,9 +2758,10 @@ export default function App() {
                 if (!nextEnabled) {
                     setIsClickThroughToggleHotspotActive(false);
                 }
-                void window.electron?.setMainWindowClickThroughEnabled?.(nextEnabled);
+                const electron = getElectronBridge();
+                void electron?.setMainWindowClickThroughEnabled?.(nextEnabled);
                 if (!nextEnabled) {
-                    void window.electron?.setMainWindowClickThroughUnlockHover?.(false);
+                    void electron?.setMainWindowClickThroughUnlockHover?.(false);
                 }
             }}
             onClickThroughTransportAction={(action) => runTransportButtonAction({ ...transportCommandRefs, isNowPlayingControlDisabledRef, audioRef }, action)}
@@ -3043,7 +3049,7 @@ export default function App() {
             )}
 
             <AnimatePresence>
-                {isAndroidApp() && currentView === 'player' && (
+                {isAndroidRuntime && currentView === 'player' && (
                     <motion.div
                         key="android-player-overlay-shell"
                         data-testid="android-player-transition-shell"

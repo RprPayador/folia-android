@@ -34,7 +34,7 @@ import i18n from '../i18n/config';
 import { useAndroidUiStore } from '../components/android/androidUiStore';
 import { useAndroidVersionStore } from '../components/android/androidVersionStore';
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
-import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
+import { useDisplaySleepStore } from '../stores/useDisplaySleepStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useSearchNavigationStore } from '../stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
@@ -437,7 +437,7 @@ export const useAndroidNativeBridge = ({
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
     const isMobileStreamingMenuOpen = useAndroidUiStore(state => state.isMobileStreamingMenuOpen);
     const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
-    const preventDisplaySleepDuringPlayback = useDesktopSettingsStore(state => state.preventDisplaySleepDuringPlayback);
+    const preventDisplaySleepDuringPlayback = useDisplaySleepStore(state => state.preventDisplaySleepDuringPlayback);
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
     const isSearchOpen = useSearchNavigationStore(state => state.isSearchOpen);

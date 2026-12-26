@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { ANDROID_BACKGROUND_EVENT, isAndroidApp } from '../../../utils/androidRuntime';
+import { getElectronBridge, isAndroidRuntime } from '../../../platform/runtime';
+import { ANDROID_BACKGROUND_EVENT } from '../../../utils/androidRuntime';
 import { setLyricHoldReason } from './backgroundLyricHoldStore';
 
 // src/components/app/backgroundThrottling/useBackgroundLyricHold.ts
@@ -16,9 +17,9 @@ const isLyricHeld = (state: BackgroundThrottlingState, visibility: DocumentVisib
 
 export const useBackgroundLyricHold = () => {
     useEffect(() => {
-        const electron = window.electron;
+        const electron = getElectronBridge();
         if (!electron?.getBackgroundThrottlingState) {
-            if (!isAndroidApp()) {
+            if (!isAndroidRuntime()) {
                 return;
             }
             let nativeBackground = false;

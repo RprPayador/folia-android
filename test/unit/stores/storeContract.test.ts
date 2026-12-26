@@ -179,6 +179,10 @@ describe('store contract', () => {
             // settings modal store's own persistence module, not another store, kept beside it
             // in src/stores/. It imports no store besides storagePrimitives.
             useSettingsModalStore: ['pinnedCommandPreferences'],
+            // Display-sleep prevention is shared with Android and lives in the platform-agnostic
+            // useDisplaySleepStore; useDesktopSettingsStore keeps a backward-compatible mirror
+            // and forwards main-process snapshots one-way without a reverse edge.
+            useDesktopSettingsStore: ['useDisplaySleepStore'],
         };
         const INFRASTRUCTURE = new Set([
             'storagePrimitives', 'useStatusMessageStore', 'visualizerSettingsPersistence', 'motionSignals',

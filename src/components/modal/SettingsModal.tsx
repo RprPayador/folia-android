@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect, useMemo, useRef, startTransition } from 'react';
+import React, { lazy, Suspense, useCallback, useState, useEffect, useMemo, useRef, startTransition } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import type { MotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -23,10 +23,9 @@ import type { PlayerCapConnectionStatus } from '../../types/playerCap';
 import { PageHeader } from './settings/kit';
 import { SettingsKitThemeContext, settingsTokens } from './settings/kit/kitTheme';
 import { kitMotionTokens, useKitReducedMotion } from './settings/kit/motion';
-import { parseNumberText } from './settings/kit/numberText';
 import { SETTINGS_PAGES, SETTINGS_PAGE_OPTIONS } from './settings/pages';
 import HelpPage from './settings/pages/HelpPage';
-import { SettingsPageContext, type CacheCategory, type SettingsPageContextValue } from './settings/pages/settingsPageContext';
+import { SettingsPageContext, type CacheCategory, type ElectronSettingsState, type SettingsPageContextValue } from './settings/pages/settingsPageContext';
 import { AiHelpPromptModal } from './AiHelpPromptModal';
 import ReleaseNotesDialog from './ReleaseNotesDialog';
 import meowImageUrl from '../../../build/miao.png';
@@ -42,15 +41,19 @@ import { buildSettingsSearchEntries, searchSettings, type SettingsSearchEntry } 
 import { DEFAULT_SETTINGS_SECTION, getAvailableSettingsSectionIds, isSettingsSectionSubview, readLastSettingsSection, resolveInitialSettingsSection, sectionForSettingsSubview, writeLastSettingsSection } from './settings/navigation/settingsLastSection';
 import { useSettingsLanding, type SettingsLandingTarget } from './settings/navigation/useSettingsLanding';
 import { runsOnWindows } from '../../utils/platform';
-import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
-import { useDialogA11y } from '../shared/useDialogA11y';
+import { getElectronBridge, getRuntimePlatform, hasElectronMethod, isAndroidRuntime, isElectronRuntime } from '../../platform/runtime';
 import {
-    clearAndroidAiApiKey,
-    getAndroidAiCredentialStatus,
-    readAndroidAiSettings,
-    saveAndroidAiApiKey,
-    writeAndroidAiSettings,
-} from '../../services/androidAiClient';
+    clearManagedAiApiKey,
+    DEFAULT_MANAGED_AI_CREDENTIAL_STATUS,
+    DEFAULT_MANAGED_AI_SETTINGS,
+    loadManagedAiSettings,
+    saveManagedAiSettings,
+    usesManagedAiCredentials as isManagedAiPlatform,
+    type ManagedAiCredentialStatus,
+    type ManagedAiSettingsState,
+} from '../../platform/aiCredentials';
+import { registerAndroidBackHandler } from '../../utils/androidRuntime';
+import { useDialogA11y } from '../shared/useDialogA11y';
 import { openOutsideLink } from '../../utils/system/outsideLink';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useSettingsScrollSpy } from '../../hooks/useSettingsScrollSpy';
@@ -71,8 +74,6 @@ import { selectThemeSettingsSnapshot, useThemeSettingsStore } from '../../stores
 import { selectDesktopSettingsSnapshot, useDesktopSettingsStore } from '../../stores/useDesktopSettingsStore';
 import { useSettingsModalStore } from '../../stores/useSettingsModalStore';
 import { setNavidromeEnabledState, useLibraryStore } from '../../stores/useLibraryStore';
-
-const DEFAULT_OPENAI_TEMPERATURE = '0.7';
 
 interface SettingsModalProps {
     onClose: () => void;
@@ -142,9 +143,14 @@ const DEFAULT_UPDATE_CHANNEL: 'realeco' | 'limo' | 'cielo' | 'internal' = __APP_
             ? 'internal'
             : 'realeco';
 
-// Synchronous on purpose: the first render has to know which sections exist before the isElectron state below settles.
-const hasElectronBridge = () => typeof window !== 'undefined' && Boolean((window as any).electron);
-const hasAndroidRuntime = () => !hasElectronBridge() && isAndroidApp();
+type DesktopOnlySettingsState = Pick<
+    ElectronSettingsState,
+    | 'ENABLE_UPDATE_CHECK'
+    | 'ENABLE_AUTO_UPDATE'
+    | 'UPDATE_CHANNEL'
+    | 'STAGE_MODE_SOURCE'
+    | 'DISCORD_RICH_PRESENCE_ENABLED'
+>;
 
 const SettingsModal: React.FC<SettingsModalProps> = ({
     onClose,
@@ -307,6 +313,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         isLoadingMonetBackgroundImage,
         monetPortraitImage,
     } = useVisualizerAssetStore(useShallow(selectVisualizerAssetSnapshot));
+    const runtimePlatform = getRuntimePlatform();
+    const isElectron = runtimePlatform === 'electron';
+    const isAndroid = runtimePlatform === 'android';
+
     const resolvedToggleTransparentPlayerBackground = onToggleTransparentPlayerBackground ?? onToggleTransparentPlayerBackgroundFromStore;
     const setIsSubSettingsViewOpen = useSettingsModalStore(state => state.setIsSubSettingsViewOpen);
     // Help is a page of the same window, reached from the foot of the side list.
@@ -315,11 +325,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     // On Android, AI Services has its own dedicated sidebar entry, so a bare Settings open never
     // lands on a previously remembered 'ai' section instead of general Settings.
     const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSectionId>(() => {
-        const isAndroid = hasAndroidRuntime();
         const resolved = resolveInitialSettingsSection({
             initialSubview,
             hasInitialAnchor: initialAnchor !== null,
-            isElectron: hasElectronBridge(),
+            isElectron,
             isAndroid,
         });
         return isAndroid && !initialSubview && initialAnchor === null && resolved === 'ai'
@@ -340,7 +349,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         setSearchQuery('');
         setLandingTarget(null);
         setActiveSettingsSection(section);
-        writeLastSettingsSection(section, { isElectron: hasElectronBridge(), isAndroid: hasAndroidRuntime() });
+        writeLastSettingsSection(section, { isElectron, isAndroid });
     };
     const handleSelectHelp = () => {
         setActiveTab('help');
@@ -361,9 +370,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     // Matches the md: split of the window: under it the categories go into the drawer the menu
     // button opens, and only that bar (menu button + search) stays on top. On Android, short
     // landscape viewports (<500px tall, e.g. 844x390) also fall back to the single-column drawer.
-    const isAndroidLayout = hasAndroidRuntime();
     const isWideSettingsLayout = useMediaQuery(
-        isAndroidLayout ? '(min-width: 768px) and (min-height: 500px)' : '(min-width: 768px)',
+        isAndroid ? '(min-width: 768px) and (min-height: 500px)' : '(min-width: 768px)',
     );
     const settingsAnchorStore = useSettingsAnchorStore();
     const settingsAnchors = useSettingsAnchorList(settingsAnchorStore);
@@ -389,8 +397,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         setShowLyricFilterSettings(initialSubview === 'lyricFilter');
         setShowGlobalLyricOffset(initialSubview === 'globalLyricOffset');
 
-        const isAndroid = hasAndroidRuntime();
-        const availability = { isElectron: hasElectronBridge(), isAndroid };
+        const availability = { isElectron: isElectronRuntime(), isAndroid: isAndroidRuntime() };
         const availableSections = getAvailableSettingsSectionIds(availability);
         const targetSection = sectionForSettingsSubview(initialSubview);
         if (targetSection && availableSections.includes(targetSection)) {
@@ -399,10 +406,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             // 只有真正进入某个分区页才记忆；二级面板和调参台不算「进入」分区。
             // On Android, the dedicated AI Services sidebar button must not hijack the general Settings
             // button's last-section memory.
-            if (isSettingsSectionSubview(initialSubview) && !(isAndroid && targetSection === 'ai')) {
+            if (isSettingsSectionSubview(initialSubview) && !(availability.isAndroid && targetSection === 'ai')) {
                 writeLastSettingsSection(targetSection, availability);
             }
-        } else if (isAndroid) {
+        } else if (availability.isAndroid) {
             const remembered = readLastSettingsSection(availability);
             setActiveSettingsSection(remembered && remembered !== 'ai' ? remembered : DEFAULT_SETTINGS_SECTION);
         } else {
@@ -417,7 +424,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         if (!initialAnchor) {
             return;
         }
-        const availableSections = getAvailableSettingsSectionIds({ isElectron: hasElectronBridge(), isAndroid: hasAndroidRuntime() });
+        const availableSections = getAvailableSettingsSectionIds({ isElectron: isElectronRuntime(), isAndroid: isAndroidRuntime() });
         const section = sectionForSettingsSubview(settingsAnchorSubview(initialAnchor.id));
         if (section) {
             setActiveSettingsSection(availableSections.includes(section) ? section : DEFAULT_SETTINGS_SECTION);
@@ -440,52 +447,67 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const [mediaCount, setMediaCount] = useState(0);
     const [isCleaning, setIsCleaning] = useState<CacheCategory | null>(null);
 
-    // Electron Settings State
-    // Seeded synchronously so a remembered desktop/mods section has its title on the first frame; the effect below still confirms it.
-    const [isElectron, setIsElectron] = useState(hasElectronBridge);
-    const [electronSettings, setElectronSettings] = useState({
-        GEMINI_API_KEY: '',
-        // Blank: the default model, worked out when the request is made (nothing is written back).
-        GEMINI_API_MODEL: '',
-        AI_PROVIDER_PRESET: '',
-        OPENAI_API_KEY: '',
-        OPENAI_API_URL: '',
-        OPENAI_API_MODEL: '',
-        OPENAI_API_TEMPERATURE: DEFAULT_OPENAI_TEMPERATURE,
-        OPENAI_API_STREAM: false,
-        AI_PROVIDER: 'gemini',
-        USE_SYSTEM_PROXY_FOR_AI: false,
+    // Desktop-only Settings State (updates, Discord presence, Stage source, cache directory).
+    const [desktopSettings, setDesktopSettings] = useState<DesktopOnlySettingsState>({
         ENABLE_UPDATE_CHECK: true,
         ENABLE_AUTO_UPDATE: false,
         UPDATE_CHANNEL: DEFAULT_UPDATE_CHANNEL,
         STAGE_MODE_SOURCE: 'stage-api',
         DISCORD_RICH_PRESENCE_ENABLED: false,
     });
-    const [electronSettingsLoaded, setElectronSettingsLoaded] = useState(false);
-    // Keys stay in the main process; the renderer only knows which ones are saved, and the endpoint
+    // Cross-platform Managed AI Settings & Credential State (Electron IPC or Android Keystore/preview).
+    const [managedAiSettings, setManagedAiSettings] = useState<ManagedAiSettingsState>(() => ({
+        ...DEFAULT_MANAGED_AI_SETTINGS,
+    }));
+    const [managedAiSettingsLoaded, setManagedAiSettingsLoaded] = useState(false);
+    // Keys stay in the host credential store; the renderer only knows which ones are saved, and the endpoint
     // the OpenAI-compatible key is bound to. The GEMINI_API_KEY / OPENAI_API_KEY fields in
-    // electronSettings are drafts of a replacement key.
-    const [savedElectronAiCredentials, setSavedElectronAiCredentials] = useState({
-        AI_PROVIDER: 'gemini',
-        GEMINI_API_KEY: false,
-        OPENAI_API_KEY: false,
-        OPENAI_API_KEY_ENDPOINT: null as string | null,
-    });
+    // managedAiSettings are drafts of a replacement key.
+    const [savedManagedAiCredentials, setSavedManagedAiCredentials] = useState<ManagedAiCredentialStatus>(() => ({
+        ...DEFAULT_MANAGED_AI_CREDENTIAL_STATUS,
+    }));
     const [electronSaveStatus, setElectronSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
     const [updateStatus, setUpdateStatus] = useState<ElectronUpdateStatus | null>(null);
     const [discordPresenceStatus, setDiscordPresenceStatus] = useState<ElectronDiscordPresenceStatus | null>(null);
     const [cacheDirectory, setCacheDirectory] = useState<string>('');
     const [cacheDirectoryIsDefault, setCacheDirectoryIsDefault] = useState(true);
     const [cacheDirectoryStatus, setCacheDirectoryStatus] = useState<'idle' | 'choosing'>('idle');
-    const isElectronRuntime = typeof window !== 'undefined' && Boolean(window.electron);
-    const isAndroid = !isElectron && isAndroidApp();
-    const savedAiApiKey = savedElectronAiCredentials.AI_PROVIDER === 'openai'
-        ? savedElectronAiCredentials.OPENAI_API_KEY
-        : savedElectronAiCredentials.GEMINI_API_KEY;
-    const usesManagedAiCredentials = isElectronRuntime || isAndroid;
+    const combinedElectronSettings: ElectronSettingsState = useMemo(() => ({
+        ...managedAiSettings,
+        ...desktopSettings,
+    }), [managedAiSettings, desktopSettings]);
+    const latestCombinedSettingsRef = useRef<ElectronSettingsState>(combinedElectronSettings);
+    latestCombinedSettingsRef.current = combinedElectronSettings;
+    const setCombinedElectronSettings: React.Dispatch<React.SetStateAction<ElectronSettingsState>> = useCallback((action) => {
+        const next = typeof action === 'function' ? action(latestCombinedSettingsRef.current) : action;
+        latestCombinedSettingsRef.current = next;
+        setManagedAiSettings({
+            GEMINI_API_KEY: next.GEMINI_API_KEY,
+            GEMINI_API_MODEL: next.GEMINI_API_MODEL,
+            AI_PROVIDER_PRESET: next.AI_PROVIDER_PRESET,
+            OPENAI_API_KEY: next.OPENAI_API_KEY,
+            OPENAI_API_URL: next.OPENAI_API_URL,
+            OPENAI_API_MODEL: next.OPENAI_API_MODEL,
+            OPENAI_API_TEMPERATURE: next.OPENAI_API_TEMPERATURE,
+            OPENAI_API_STREAM: next.OPENAI_API_STREAM,
+            AI_PROVIDER: next.AI_PROVIDER,
+            USE_SYSTEM_PROXY_FOR_AI: next.USE_SYSTEM_PROXY_FOR_AI,
+        });
+        setDesktopSettings({
+            ENABLE_UPDATE_CHECK: next.ENABLE_UPDATE_CHECK,
+            ENABLE_AUTO_UPDATE: next.ENABLE_AUTO_UPDATE,
+            UPDATE_CHANNEL: next.UPDATE_CHANNEL,
+            STAGE_MODE_SOURCE: next.STAGE_MODE_SOURCE,
+            DISCORD_RICH_PRESENCE_ENABLED: next.DISCORD_RICH_PRESENCE_ENABLED,
+        });
+    }, []);
+    const savedAiApiKey = savedManagedAiCredentials.AI_PROVIDER === 'openai'
+        ? savedManagedAiCredentials.OPENAI_API_KEY
+        : savedManagedAiCredentials.GEMINI_API_KEY;
+    const usesManagedAiCredentials = isManagedAiPlatform();
     const aiApiKeyStatus: 'loading' | 'configured' | 'missing' = !usesManagedAiCredentials
         ? 'configured'
-        : !electronSettingsLoaded
+        : !managedAiSettingsLoaded
             ? 'loading'
             : savedAiApiKey
                 ? 'configured'
@@ -501,110 +523,112 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     // window again. Read together and applied as one transition, they render it once, between frames.
     // Together also because the key's status is read from the settings and their "loaded" at once.
     useEffect(() => {
-        const electron = (window as any).electron;
+        const electron = getElectronBridge();
+        let cancelled = false;
         if (!electron) {
-            if (!isAndroidApp()) {
-                return;
+            if (!isAndroidRuntime()) {
+                return undefined;
             }
-            let cancelled = false;
-            const stored = readAndroidAiSettings();
-            void getAndroidAiCredentialStatus()
-                .then((credentials) => {
+            void loadManagedAiSettings()
+                .then((snapshot) => {
                     if (cancelled) return;
                     startTransition(() => {
-                        setElectronSettings(prev => ({
-                            ...prev,
-                            ...stored,
-                            GEMINI_API_KEY: '',
-                            OPENAI_API_KEY: '',
-                            OPENAI_API_TEMPERATURE: String(stored.OPENAI_API_TEMPERATURE ?? '').trim() || DEFAULT_OPENAI_TEMPERATURE,
-                        }));
-                        setSavedElectronAiCredentials({
-                            AI_PROVIDER: stored.AI_PROVIDER === 'openai' ? 'openai' : 'gemini',
-                            GEMINI_API_KEY: credentials.GEMINI_API_KEY === true,
-                            OPENAI_API_KEY: credentials.OPENAI_API_KEY === true,
-                            OPENAI_API_KEY_ENDPOINT: typeof credentials.OPENAI_API_KEY_ENDPOINT === 'string'
-                                ? credentials.OPENAI_API_KEY_ENDPOINT
-                                : null,
-                        });
-                        setElectronSettingsLoaded(true);
+                        if (snapshot) {
+                            setManagedAiSettings(snapshot.settings);
+                            setSavedManagedAiCredentials(snapshot.credentials);
+                        }
+                        setManagedAiSettingsLoaded(true);
                     });
                 })
                 .catch((error: unknown) => {
                     console.warn('[Settings] Failed to read Android AI credentials', error);
                     if (!cancelled) {
-                        setElectronSettingsLoaded(true);
+                        setManagedAiSettingsLoaded(true);
                     }
                 });
             return () => {
                 cancelled = true;
             };
         }
-        setIsElectron(true);
+        const isCancelled = () => cancelled;
         void Promise.allSettled([
             electron.getSettings(),
             electron.getCacheDirectory(),
-            electron.getUpdateStatus?.(),
-            electron.getDiscordPresenceStatus?.(),
-        ]).then(([settingsAnswer, cacheDirectoryAnswer, updateAnswer, discordAnswer]) => {
-            const settings = settingsAnswer.status === 'fulfilled' ? settingsAnswer.value : null;
+            hasElectronMethod('getUpdateStatus') ? electron.getUpdateStatus() : Promise.resolve(null),
+            hasElectronMethod('getDiscordPresenceStatus') ? electron.getDiscordPresenceStatus() : Promise.resolve(null),
+        ]).then(async ([settingsAnswer, cacheDirectoryAnswer, updateAnswer, discordAnswer]) => {
+            if (isCancelled()) return;
+            const rawSettings: unknown = settingsAnswer.status === 'fulfilled' ? settingsAnswer.value : null;
+            const aiSnapshot = await loadManagedAiSettings(rawSettings);
+            if (isCancelled()) return;
             const cacheDirectoryResult: ElectronCacheDirectoryResult | null = cacheDirectoryAnswer.status === 'fulfilled' ? cacheDirectoryAnswer.value : null;
+            const rawRecord = rawSettings && typeof rawSettings === 'object' ? rawSettings as Record<string, unknown> : null;
             startTransition(() => {
-                if (settings) {
-                    const { AI_API_KEYS_CONFIGURED: configuredKeys, OPENAI_API_KEY_ENDPOINT: openaiKeyEndpoint, ...rest } = settings;
-                    setElectronSettings(prev => ({
-                        ...prev,
-                        ...rest,
-                        OPENAI_API_TEMPERATURE: String(rest.OPENAI_API_TEMPERATURE ?? '').trim() || DEFAULT_OPENAI_TEMPERATURE,
-                    }));
-                    setSavedElectronAiCredentials({
-                        AI_PROVIDER: settings.AI_PROVIDER === 'openai' ? 'openai' : 'gemini',
-                        GEMINI_API_KEY: configuredKeys?.GEMINI_API_KEY === true,
-                        OPENAI_API_KEY: configuredKeys?.OPENAI_API_KEY === true,
-                        OPENAI_API_KEY_ENDPOINT: typeof openaiKeyEndpoint === 'string' ? openaiKeyEndpoint : null,
-                    });
+                if (aiSnapshot) {
+                    setManagedAiSettings(aiSnapshot.settings);
+                    setSavedManagedAiCredentials(aiSnapshot.credentials);
                 }
-                setElectronSettingsLoaded(true);
+                if (rawRecord) {
+                    setDesktopSettings(prev => ({
+                        ENABLE_UPDATE_CHECK: typeof rawRecord.ENABLE_UPDATE_CHECK === 'boolean' ? rawRecord.ENABLE_UPDATE_CHECK : prev.ENABLE_UPDATE_CHECK,
+                        ENABLE_AUTO_UPDATE: typeof rawRecord.ENABLE_AUTO_UPDATE === 'boolean' ? rawRecord.ENABLE_AUTO_UPDATE : prev.ENABLE_AUTO_UPDATE,
+                        UPDATE_CHANNEL: rawRecord.UPDATE_CHANNEL === 'realeco'
+                            || rawRecord.UPDATE_CHANNEL === 'limo'
+                            || rawRecord.UPDATE_CHANNEL === 'cielo'
+                            || rawRecord.UPDATE_CHANNEL === 'internal'
+                            ? rawRecord.UPDATE_CHANNEL
+                            : prev.UPDATE_CHANNEL,
+                        STAGE_MODE_SOURCE: typeof rawRecord.STAGE_MODE_SOURCE === 'string' ? rawRecord.STAGE_MODE_SOURCE : prev.STAGE_MODE_SOURCE,
+                        DISCORD_RICH_PRESENCE_ENABLED: typeof rawRecord.DISCORD_RICH_PRESENCE_ENABLED === 'boolean' ? rawRecord.DISCORD_RICH_PRESENCE_ENABLED : prev.DISCORD_RICH_PRESENCE_ENABLED,
+                    }));
+                }
+                setManagedAiSettingsLoaded(true);
                 if (cacheDirectoryResult?.path) {
                     setCacheDirectory(cacheDirectoryResult.path);
                     setCacheDirectoryIsDefault(cacheDirectoryResult.isDefault);
                 }
-                if (electron.getUpdateStatus && updateAnswer.status === 'fulfilled') {
-                    setUpdateStatus(updateAnswer.value as ElectronUpdateStatus);
+                if (updateAnswer.status === 'fulfilled' && updateAnswer.value) {
+                    setUpdateStatus(updateAnswer.value);
                 }
-                if (electron.getDiscordPresenceStatus && discordAnswer.status === 'fulfilled') {
-                    setDiscordPresenceStatus(discordAnswer.value as ElectronDiscordPresenceStatus);
+                if (discordAnswer.status === 'fulfilled' && discordAnswer.value) {
+                    setDiscordPresenceStatus(discordAnswer.value);
                 }
             });
         });
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
     useEffect(() => {
-        if (!window.electron?.onUpdateStatusChanged) {
+        const electron = getElectronBridge();
+        if (!electron?.onUpdateStatusChanged) {
             return;
         }
 
-        return window.electron.onUpdateStatusChanged((status) => {
+        return electron.onUpdateStatusChanged((status) => {
             setUpdateStatus(status);
         });
     }, []);
 
     useEffect(() => {
-        if (!window.electron?.onDiscordPresenceStatusChanged) {
+        const electron = getElectronBridge();
+        if (!electron?.onDiscordPresenceStatusChanged) {
             return;
         }
 
-        return window.electron.onDiscordPresenceStatusChanged((status) => {
+        return electron.onDiscordPresenceStatusChanged((status) => {
             setDiscordPresenceStatus(status);
         });
     }, []);
 
     useEffect(() => {
-        if (!updateStatus?.availableVersion || updateStatus.updateSeen || !window.electron?.markUpdateSeen) {
+        const electron = getElectronBridge();
+        if (!updateStatus?.availableVersion || updateStatus.updateSeen || !electron?.markUpdateSeen) {
             return;
         }
 
-        window.electron.markUpdateSeen(updateStatus.availableVersion).then(setUpdateStatus).catch(() => {
+        electron.markUpdateSeen(updateStatus.availableVersion).then(setUpdateStatus).catch(() => {
             // Seeing the settings panel should never fail the panel itself.
         });
     }, [updateStatus?.availableVersion, updateStatus?.updateSeen]);
@@ -627,194 +651,119 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     };
 
     const saveElectronSettings = async () => {
-        if ((window as any).electron) {
-            // What is saved is the number that was typed, so "0,7" is kept as 0.7 and the main process
-            // reads it as that; anything that is not a number from 0 to 2 falls back to the default.
-            const configuredTemperature = parseNumberText(electronSettings.OPENAI_API_TEMPERATURE);
-            const temperature = configuredTemperature !== null && configuredTemperature >= 0 && configuredTemperature <= 2
-                ? String(configuredTemperature)
-                : DEFAULT_OPENAI_TEMPERATURE;
-            setElectronSaveStatus('saving');
-            setElectronSettings(prev => ({ ...prev, OPENAI_API_TEMPERATURE: temperature }));
-            // Only a newly typed key is sent; an empty field keeps the saved one (clearing is its own action).
-            const geminiKeyDraft = electronSettings.GEMINI_API_KEY.trim();
-            const openaiKeyDraft = electronSettings.OPENAI_API_KEY.trim();
-            const geminiModel = electronSettings.GEMINI_API_MODEL.trim();
-            const openaiModel = electronSettings.OPENAI_API_MODEL.trim();
-            if (geminiKeyDraft) {
-                await (window as any).electron.saveSettings('GEMINI_API_KEY', geminiKeyDraft);
+        if (!isElectron && !isAndroid) {
+            return;
+        }
+        setElectronSaveStatus('saving');
+        try {
+            const result = await saveManagedAiSettings(managedAiSettings, isElectron ? {
+                desktopExtraEntries: [
+                    ['ENABLE_UPDATE_CHECK', desktopSettings.ENABLE_UPDATE_CHECK],
+                    ['ENABLE_AUTO_UPDATE', desktopSettings.ENABLE_AUTO_UPDATE],
+                    ['UPDATE_CHANNEL', desktopSettings.UPDATE_CHANNEL],
+                    ['DISCORD_RICH_PRESENCE_ENABLED', desktopSettings.DISCORD_RICH_PRESENCE_ENABLED],
+                ],
+            } : undefined);
+            if (!result) {
+                setElectronSaveStatus('idle');
+                return;
             }
-            // URL before key: a new OpenAI-compatible key is bound to the URL saved at that moment.
-            await (window as any).electron.saveSettings('OPENAI_API_URL', electronSettings.OPENAI_API_URL);
-            if (openaiKeyDraft) {
-                await (window as any).electron.saveSettings('OPENAI_API_KEY', openaiKeyDraft);
-            }
-            await (window as any).electron.saveSettings('OPENAI_API_MODEL', openaiModel);
-            await (window as any).electron.saveSettings('OPENAI_API_TEMPERATURE', temperature);
-            await (window as any).electron.saveSettings('OPENAI_API_STREAM', electronSettings.OPENAI_API_STREAM === true);
-            await (window as any).electron.saveSettings('GEMINI_API_MODEL', geminiModel);
-            await (window as any).electron.saveSettings('AI_PROVIDER_PRESET', electronSettings.AI_PROVIDER_PRESET);
-            await (window as any).electron.saveSettings('AI_PROVIDER', electronSettings.AI_PROVIDER);
-            await (window as any).electron.saveSettings('USE_SYSTEM_PROXY_FOR_AI', electronSettings.USE_SYSTEM_PROXY_FOR_AI);
-            await (window as any).electron.saveSettings('ENABLE_UPDATE_CHECK', electronSettings.ENABLE_UPDATE_CHECK);
-            await (window as any).electron.saveSettings('ENABLE_AUTO_UPDATE', electronSettings.ENABLE_AUTO_UPDATE);
-            await (window as any).electron.saveSettings('UPDATE_CHANNEL', electronSettings.UPDATE_CHANNEL);
-            const savedSettings = await (window as any).electron.saveSettings('DISCORD_RICH_PRESENCE_ENABLED', electronSettings.DISCORD_RICH_PRESENCE_ENABLED);
-            const configuredKeys = savedSettings?.AI_API_KEYS_CONFIGURED;
-            setSavedElectronAiCredentials({
-                AI_PROVIDER: electronSettings.AI_PROVIDER === 'openai' ? 'openai' : 'gemini',
-                GEMINI_API_KEY: configuredKeys?.GEMINI_API_KEY === true,
-                OPENAI_API_KEY: configuredKeys?.OPENAI_API_KEY === true,
-                OPENAI_API_KEY_ENDPOINT: typeof savedSettings?.OPENAI_API_KEY_ENDPOINT === 'string'
-                    ? savedSettings.OPENAI_API_KEY_ENDPOINT
-                    : null,
-            });
+            setSavedManagedAiCredentials(result.credentials);
             // Drop the saved drafts so the field goes back to the "saved" placeholder; keep anything typed meanwhile.
-            setElectronSettings(prev => ({
+            setManagedAiSettings(prev => ({
                 ...prev,
-                GEMINI_API_KEY: prev.GEMINI_API_KEY.trim() === geminiKeyDraft ? '' : prev.GEMINI_API_KEY,
-                OPENAI_API_KEY: prev.OPENAI_API_KEY.trim() === openaiKeyDraft ? '' : prev.OPENAI_API_KEY,
+                OPENAI_API_TEMPERATURE: result.normalizedTemperature,
+                GEMINI_API_KEY: prev.GEMINI_API_KEY.trim() === result.clearedDrafts.geminiKeyDraft ? '' : prev.GEMINI_API_KEY,
+                OPENAI_API_KEY: prev.OPENAI_API_KEY.trim() === result.clearedDrafts.openaiKeyDraft ? '' : prev.OPENAI_API_KEY,
             }));
             setElectronSaveStatus('saved');
             setTimeout(() => setElectronSaveStatus('idle'), 2000);
-            return;
-        }
-
-        if (isAndroid) {
-            const configuredTemperature = parseNumberText(electronSettings.OPENAI_API_TEMPERATURE);
-            const temperature = configuredTemperature !== null && configuredTemperature >= 0 && configuredTemperature <= 2
-                ? String(configuredTemperature)
-                : DEFAULT_OPENAI_TEMPERATURE;
-            setElectronSaveStatus('saving');
-            setElectronSettings(prev => ({ ...prev, OPENAI_API_TEMPERATURE: temperature }));
-            const geminiKeyDraft = electronSettings.GEMINI_API_KEY.trim();
-            const openaiKeyDraft = electronSettings.OPENAI_API_KEY.trim();
-            const geminiModel = electronSettings.GEMINI_API_MODEL.trim();
-            const openaiModel = electronSettings.OPENAI_API_MODEL.trim();
-            try {
-                writeAndroidAiSettings({
-                    AI_PROVIDER: electronSettings.AI_PROVIDER === 'openai' ? 'openai' : 'gemini',
-                    AI_PROVIDER_PRESET: electronSettings.AI_PROVIDER_PRESET,
-                    GEMINI_API_MODEL: geminiModel,
-                    OPENAI_API_URL: electronSettings.OPENAI_API_URL,
-                    OPENAI_API_MODEL: openaiModel,
-                    OPENAI_API_TEMPERATURE: temperature,
-                    OPENAI_API_STREAM: electronSettings.OPENAI_API_STREAM === true,
-                });
-                let credentials = await getAndroidAiCredentialStatus();
-                if (geminiKeyDraft) {
-                    credentials = await saveAndroidAiApiKey('GEMINI_API_KEY', geminiKeyDraft);
-                }
-                if (openaiKeyDraft) {
-                    credentials = await saveAndroidAiApiKey('OPENAI_API_KEY', openaiKeyDraft, electronSettings.OPENAI_API_URL);
-                }
-                setSavedElectronAiCredentials({
-                    AI_PROVIDER: electronSettings.AI_PROVIDER === 'openai' ? 'openai' : 'gemini',
-                    GEMINI_API_KEY: credentials.GEMINI_API_KEY === true,
-                    OPENAI_API_KEY: credentials.OPENAI_API_KEY === true,
-                    OPENAI_API_KEY_ENDPOINT: typeof credentials.OPENAI_API_KEY_ENDPOINT === 'string'
-                        ? credentials.OPENAI_API_KEY_ENDPOINT
-                        : null,
-                });
-                setElectronSettings(prev => ({
-                    ...prev,
-                    GEMINI_API_KEY: prev.GEMINI_API_KEY.trim() === geminiKeyDraft ? '' : prev.GEMINI_API_KEY,
-                    OPENAI_API_KEY: prev.OPENAI_API_KEY.trim() === openaiKeyDraft ? '' : prev.OPENAI_API_KEY,
-                }));
-                setElectronSaveStatus('saved');
-                setTimeout(() => setElectronSaveStatus('idle'), 2000);
-            } catch (error) {
-                console.warn('[Settings] Failed to save Android AI settings', error);
-                setElectronSaveStatus('idle');
-            }
+        } catch (error) {
+            console.warn('[Settings] Failed to save managed AI settings', error);
+            setElectronSaveStatus('idle');
         }
     };
 
     const handleClearAiApiKey = async (key: 'GEMINI_API_KEY' | 'OPENAI_API_KEY') => {
-        if (window.electron?.saveSettings) {
-            const settings = await window.electron.saveSettings(key, '');
-            setSavedElectronAiCredentials(prev => ({
-                ...prev,
-                [key]: settings?.AI_API_KEYS_CONFIGURED?.[key] === true,
-                OPENAI_API_KEY_ENDPOINT: typeof settings?.OPENAI_API_KEY_ENDPOINT === 'string' ? settings.OPENAI_API_KEY_ENDPOINT : null,
-            }));
-            setElectronSettings(prev => ({ ...prev, [key]: '' }));
+        const credentials = await clearManagedAiApiKey(key, savedManagedAiCredentials.AI_PROVIDER);
+        if (!credentials) {
             return;
         }
-        if (isAndroid) {
-            const credentials = await clearAndroidAiApiKey(key);
-            setSavedElectronAiCredentials(prev => ({
-                ...prev,
-                [key]: credentials[key] === true,
-                OPENAI_API_KEY_ENDPOINT: typeof credentials.OPENAI_API_KEY_ENDPOINT === 'string'
-                    ? credentials.OPENAI_API_KEY_ENDPOINT
-                    : null,
-            }));
-            setElectronSettings(prev => ({ ...prev, [key]: '' }));
-        }
+        setSavedManagedAiCredentials(prev => ({
+            ...prev,
+            [key]: credentials[key],
+            OPENAI_API_KEY_ENDPOINT: credentials.OPENAI_API_KEY_ENDPOINT,
+        }));
+        setManagedAiSettings(prev => ({ ...prev, [key]: '' }));
     };
 
     const handleToggleDiscordPresence = async (enabled: boolean) => {
         const nextSettings = {
-            ...electronSettings,
+            ...desktopSettings,
             DISCORD_RICH_PRESENCE_ENABLED: enabled,
         };
-        setElectronSettings(nextSettings);
-        await window.electron?.saveSettings?.('DISCORD_RICH_PRESENCE_ENABLED', enabled);
-        const status = await window.electron?.getDiscordPresenceStatus?.();
+        setDesktopSettings(nextSettings);
+        const electron = getElectronBridge();
+        await electron?.saveSettings('DISCORD_RICH_PRESENCE_ENABLED', enabled);
+        const status = electron && hasElectronMethod('getDiscordPresenceStatus')
+            ? await electron.getDiscordPresenceStatus()
+            : null;
         if (status) {
             setDiscordPresenceStatus(status);
         }
     };
 
     const handleToggleUpdateCheck = async () => {
-        if (!window.electron?.saveSettings) {
+        const electron = getElectronBridge();
+        if (!electron) {
             return;
         }
 
-        const nextEnabled = !electronSettings.ENABLE_UPDATE_CHECK;
+        const nextEnabled = !desktopSettings.ENABLE_UPDATE_CHECK;
         const nextSettings = {
-            ...electronSettings,
+            ...desktopSettings,
             ENABLE_UPDATE_CHECK: nextEnabled,
-            ENABLE_AUTO_UPDATE: nextEnabled ? electronSettings.ENABLE_AUTO_UPDATE : false,
+            ENABLE_AUTO_UPDATE: nextEnabled ? desktopSettings.ENABLE_AUTO_UPDATE : false,
         };
 
-        setElectronSettings(nextSettings);
-        await window.electron.saveSettings('ENABLE_UPDATE_CHECK', nextSettings.ENABLE_UPDATE_CHECK);
+        setDesktopSettings(nextSettings);
+        await electron.saveSettings('ENABLE_UPDATE_CHECK', nextSettings.ENABLE_UPDATE_CHECK);
         if (!nextSettings.ENABLE_AUTO_UPDATE) {
-            await window.electron.saveSettings('ENABLE_AUTO_UPDATE', false);
+            await electron.saveSettings('ENABLE_AUTO_UPDATE', false);
         }
 
-        const status = await window.electron.getUpdateStatus?.();
+        const status = hasElectronMethod('getUpdateStatus') ? await electron.getUpdateStatus() : null;
         if (status) {
             setUpdateStatus(status);
         }
     };
 
     const handleToggleAutoUpdate = async () => {
-        if (!window.electron?.saveSettings || !electronSettings.ENABLE_UPDATE_CHECK || !updateStatus?.autoUpdateSupported) {
+        const electron = getElectronBridge();
+        if (!electron || !desktopSettings.ENABLE_UPDATE_CHECK || !updateStatus?.autoUpdateSupported) {
             return;
         }
 
-        const nextEnabled = !electronSettings.ENABLE_AUTO_UPDATE;
-        setElectronSettings({ ...electronSettings, ENABLE_AUTO_UPDATE: nextEnabled });
-        await window.electron.saveSettings('ENABLE_AUTO_UPDATE', nextEnabled);
+        const nextEnabled = !desktopSettings.ENABLE_AUTO_UPDATE;
+        setDesktopSettings({ ...desktopSettings, ENABLE_AUTO_UPDATE: nextEnabled });
+        await electron.saveSettings('ENABLE_AUTO_UPDATE', nextEnabled);
 
-        const status = await window.electron.getUpdateStatus?.();
+        const status = hasElectronMethod('getUpdateStatus') ? await electron.getUpdateStatus() : null;
         if (status) {
             setUpdateStatus(status);
         }
     };
 
     const handleUpdateChannelChange = async (channel: 'realeco' | 'limo' | 'cielo') => {
-        if (!window.electron?.saveSettings) {
+        const electron = getElectronBridge();
+        if (!electron) {
             return;
         }
 
-        setElectronSettings((current) => ({ ...current, UPDATE_CHANNEL: channel }));
-        await window.electron.saveSettings('UPDATE_CHANNEL', channel);
+        setDesktopSettings((current) => ({ ...current, UPDATE_CHANNEL: channel }));
+        await electron.saveSettings('UPDATE_CHANNEL', channel);
 
-        const status = await window.electron.getUpdateStatus?.();
+        const status = hasElectronMethod('getUpdateStatus') ? await electron.getUpdateStatus() : null;
         if (status) {
             setUpdateStatus(status);
         }
@@ -822,25 +771,30 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 
 
     const handleCheckForUpdates = async () => {
-        if (!window.electron?.checkForUpdates) {
+        const electron = getElectronBridge();
+        if (!electron || !hasElectronMethod('checkForUpdates')) {
             return;
         }
 
-        const status = await window.electron.checkForUpdates();
+        const status = await electron.checkForUpdates();
         setUpdateStatus(status);
     };
 
     const handleDownloadUpdate = async () => {
-        if (!window.electron?.downloadUpdate) {
+        const electron = getElectronBridge();
+        if (!electron || !hasElectronMethod('downloadUpdate')) {
             return;
         }
 
-        const status = await window.electron.downloadUpdate();
+        const status = await electron.downloadUpdate();
         setUpdateStatus(status);
     };
 
     const handleInstallUpdate = async () => {
-        await window.electron?.quitAndInstallUpdate?.();
+        const electron = getElectronBridge();
+        if (electron && hasElectronMethod('quitAndInstallUpdate')) {
+            await electron.quitAndInstallUpdate();
+        }
     };
 
     const handleOpenChinaDownload = () => openOutsideLink(QUARK_DOWNLOAD_URL);
@@ -1016,14 +970,15 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     };
 
     const handleChooseCacheDirectory = async () => {
-        if (!(window as any).electron) {
+        const electron = getElectronBridge();
+        if (!electron) {
             return;
         }
 
         setCacheDirectoryStatus('choosing');
         try {
-            const result = await (window as any).electron.chooseCacheDirectory();
-            if (result?.path) {
+            const result = await electron.chooseCacheDirectory();
+            if (result.path) {
                 setCacheDirectory(result.path);
                 setCacheDirectoryIsDefault(result.isDefault);
             }
@@ -1165,7 +1120,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         closeSubview();
     };
     const updateBadgeLabel = (() => {
-        if (!electronSettings.ENABLE_UPDATE_CHECK || updateStatus?.status === 'disabled') {
+        if (!desktopSettings.ENABLE_UPDATE_CHECK || updateStatus?.status === 'disabled') {
             return t('options.updateCheckDisabled') || 'Disabled';
         }
 
@@ -1192,13 +1147,13 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         return t('options.updateLatest') || 'Up to date';
     })();
     const canDownloadUpdate = Boolean(
-        electronSettings.ENABLE_UPDATE_CHECK &&
+        desktopSettings.ENABLE_UPDATE_CHECK &&
         updateStatus?.autoUpdateSupported &&
         updateStatus?.availableVersion &&
         updateStatus.status !== 'downloading' &&
         updateStatus.status !== 'downloaded'
     );
-    const canEnableAutoUpdate = Boolean(electronSettings.ENABLE_UPDATE_CHECK && updateStatus?.autoUpdateSupported);
+    const canEnableAutoUpdate = Boolean(desktopSettings.ENABLE_UPDATE_CHECK && updateStatus?.autoUpdateSupported);
 
     const settingsNavGroups = useMemo(
         () => buildSettingsNavGroups(t, { isElectron, isAndroid }),
@@ -1311,7 +1266,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                     testNavidromeConnection,
                 },
                 discord: {
-                    enabled: electronSettings.DISCORD_RICH_PRESENCE_ENABLED,
+                    enabled: desktopSettings.DISCORD_RICH_PRESENCE_ENABLED,
                     onToggle: handleToggleDiscordPresence,
                     status: discordPresenceStatus,
                 },
@@ -1349,7 +1304,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                     canDownloadUpdate,
                     canEnableAutoUpdate,
                     electronSaveStatus,
-                    electronSettings,
+                    electronSettings: combinedElectronSettings,
                     onCheckForUpdates: handleCheckForUpdates,
                     onClearAiApiKey: handleClearAiApiKey,
                     onDownloadUpdate: handleDownloadUpdate,
@@ -1361,11 +1316,11 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                     onToggleAutoUpdate: handleToggleAutoUpdate,
                     onToggleUpdateCheck: handleToggleUpdateCheck,
                     savedAiApiKeys: {
-                        GEMINI_API_KEY: savedElectronAiCredentials.GEMINI_API_KEY,
-                        OPENAI_API_KEY: savedElectronAiCredentials.OPENAI_API_KEY,
+                        GEMINI_API_KEY: savedManagedAiCredentials.GEMINI_API_KEY,
+                        OPENAI_API_KEY: savedManagedAiCredentials.OPENAI_API_KEY,
                     },
-                    savedOpenAIKeyEndpoint: savedElectronAiCredentials.OPENAI_API_KEY_ENDPOINT,
-                    setElectronSettings,
+                    savedOpenAIKeyEndpoint: savedManagedAiCredentials.OPENAI_API_KEY_ENDPOINT,
+                    setElectronSettings: setCombinedElectronSettings,
                     updateBadgeLabel,
                     updateStatus,
                 },

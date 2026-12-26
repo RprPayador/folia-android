@@ -8,7 +8,7 @@ import { announceTransition, type TransitionRenderer } from '../../../../service
 import { canAnalyseTracks } from '../../../../services/automix/transitionStrategy';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '../../../../stores/useAutomixSettingsStore';
-import { useDesktopSettingsStore } from '../../../../stores/useDesktopSettingsStore';
+import { useDisplaySleepStore } from '../../../../stores/useDisplaySleepStore';
 import { runsOnWindows } from '../../../../utils/platform';
 import { Button, Chips, Group, Reveal, Row, Segmented, Slider, Status, Toggle, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
 import AudioOutputDeviceRow from './AudioOutputDeviceRow';
@@ -86,8 +86,8 @@ const PlaybackPage: React.FC = () => {
         setAutoSkipUnplayable: state.handleToggleAutoSkipUnplayable,
         setShuffleRoundNoRepeat: state.handleToggleShuffleRoundNoRepeat,
     })));
-    const preventSleep = useDesktopSettingsStore(state => state.preventDisplaySleepDuringPlayback);
-    const setPreventSleep = useDesktopSettingsStore(state => state.handleTogglePreventDisplaySleepDuringPlayback);
+    const preventSleep = useDisplaySleepStore(state => state.preventDisplaySleepDuringPlayback);
+    const setPreventSleep = useDisplaySleepStore(state => state.handleTogglePreventDisplaySleepDuringPlayback);
 
     // Asked on every render, not kept: whether the models are on disk can change while the page is
     // open, and the subscription below only makes the page render again when it does.
