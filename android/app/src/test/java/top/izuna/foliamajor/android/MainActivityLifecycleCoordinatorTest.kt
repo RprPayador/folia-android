@@ -1,0 +1,377 @@
+package top.izuna.foliamajor.android
+
+// MainActivity 纯 Kotlin 生命周期协作者（冷启动待交接、Edge-to-Edge 安全区、返回键、内存回收与销毁清理）的 JVM 单元测试。
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import top.izuna.foliamajor.android.source.DetectedVerificationLink
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+class MainActivityLifecycleCoordinatorTest {
+
+    private val expectedRedirectUri = "folia://oauth/soundcloud/callback"
+
+    @Test
+    fun coldStartOAuthRedirectStagesWhenPluginNotReadyDeduplicatesAndSurvivesEarlyOnResume() {
+        val intentState = MainActivityIntentState()
+        val coordinator = MainActivityPendingHandoffCoordinator(intentState)
+        val clearedCount = AtomicInteger(0)
+        val deliveredOAuth = mutableListOf<String>()
+        val hostResumedCount = AtomicInteger(0)
+        val deliveredVerification = mutableListOf<DetectedVerificationLink>()
+        val callbackUrl = "$expectedRedirectUri?code=demo_code_1&state=demo_state_1"
+
+        // 插件未就绪时收到 OAuth 回调 -> 暂存并清理 Intent，不立即交付。
+        coordinator.handleIncomingOAuthRedirect(
+            action = MainActivityPendingHandoffCoordinator.ACTION_VIEW,
+            dataUrl = callbackUrl,
+            flags = 0,
+            expectedRedirectUri = expectedRedirectUri,
+            isPluginReady = false,
+            onClearConsumedIntent = { clearedCount.incrementAndGet() },
+            onDeliverImmediately = { deliveredOAuth.add(it) },
+        )
+        assertEquals(1, clearedCount.get())
+        assertTrue(deliveredOAuth.isEmpty())
+        assertTrue(coordinator.hasPendingOAuthCallback())
+
+        // 重复的相同 OAuth Intent 被去重，只清理 Intent 不重复入队。
+        coordinator.handleIncomingOAuthRedirect(
+            action = MainActivityPendingHandoffCoordinator.ACTION_VIEW,
+            dataUrl = callbackUrl,
+            flags = 0,
+            expectedRedirectUri = expectedRedirectUri,
+            isPluginReady = true,
+            onClearConsumedIntent = { clearedCount.incrementAndGet() },
+            onDeliverImmediately = { deliveredOAuth.add(it) },
+        )
+        assertEquals(2, clearedCount.get())
+        assertTrue(deliveredOAuth.isEmpty())
+
+        // onResume 期间若插件仍为空，不得过早消费待交接数据。
+        coordinator.dispatchOnResume(
+            pluginAvailable = false,
+            onDeliverOAuth = { deliveredOAuth.add(it) },
+            onHostResumed = { hostResumedCount.incrementAndGet() },
+            onDeliverVerification = { deliveredVerification.add(it) },
+            webViewPageLoaded = false,
+            onFlushSharedContent = {},
+        )
+        assertTrue("Pending OAuth callback must be preserved while plugin is unavailable", coordinator.hasPendingOAuthCallback())
+        assertTrue(deliveredOAuth.isEmpty())
+        assertEquals(0, hostResumedCount.get())
+
+        // 插件就绪后（例如 FoliaAndroidPlugin.load() 或后续 onResume）精确消费一次。
+        coordinator.dispatchOnResume(
+            pluginAvailable = true,
+            onDeliverOAuth = { deliveredOAuth.add(it) },
+            onHostResumed = { hostResumedCount.incrementAndGet() },
+            onDeliverVerification = { deliveredVerification.add(it) },
+            webViewPageLoaded = false,
+            onFlushSharedContent = {},
+        )
+        assertEquals(listOf(callbackUrl), deliveredOAuth)
+        assertFalse(coordinator.hasPendingOAuthCallback())
+        assertNull(coordinator.consumePendingOAuthCallbackUrl())
+        assertEquals("onHostResumed should not fire when pending OAuth was delivered", 0, hostResumedCount.get())
+
+        // 再次 onResume 时已无待交接 OAuth，正常通知 onHostResumed。
+        coordinator.dispatchOnResume(
+            pluginAvailable = true,
+            onDeliverOAuth = { deliveredOAuth.add(it) },
+            onHostResumed = { hostResumedCount.incrementAndGet() },
+            onDeliverVerification = { deliveredVerification.add(it) },
+            webViewPageLoaded = false,
+            onFlushSharedContent = {},
+        )
+        assertEquals(1, hostResumedCount.get())
+    }
+
+    @Test
+    fun oauthRedirectFiltersHistoryFlagAndUnmatchedUri() {
+        val intentState = MainActivityIntentState()
+        val coordinator = MainActivityPendingHandoffCoordinator(intentState)
+        val clearedCount = AtomicInteger(0)
+        val deliveredOAuth = mutableListOf<String>()
+
+        // FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY 必须被忽略。
+        coordinator.handleIncomingOAuthRedirect(
+            action = MainActivityPendingHandoffCoordinator.ACTION_VIEW,
+            dataUrl = "$expectedRedirectUri?code=hist_code&state=hist_state",
+            flags = MainActivityPendingHandoffCoordinator.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY,
+            expectedRedirectUri = expectedRedirectUri,
+            isPluginReady = true,
+            onClearConsumedIntent = { clearedCount.incrementAndGet() },
+            onDeliverImmediately = { deliveredOAuth.add(it) },
+        )
+        assertEquals(0, clearedCount.get())
+        assertTrue(deliveredOAuth.isEmpty())
+        assertFalse(coordinator.hasPendingOAuthCallback())
+
+        // 非匹配的 redirect URI 被忽略。
+        coordinator.handleIncomingOAuthRedirect(
+            action = MainActivityPendingHandoffCoordinator.ACTION_VIEW,
+            dataUrl = "https://example.com/other",
+            flags = 0,
+            expectedRedirectUri = expectedRedirectUri,
+            isPluginReady = true,
+            onClearConsumedIntent = { clearedCount.incrementAndGet() },
+            onDeliverImmediately = { deliveredOAuth.add(it) },
+        )
+        assertEquals(0, clearedCount.get())
+        assertTrue(deliveredOAuth.isEmpty())
+    }
+
+    @Test
+    fun shareVerificationLinkStagesWhenPluginNotReadyDeduplicatesAndFiltersHistory() {
+        val intentState = MainActivityIntentState()
+        val coordinator = MainActivityPendingHandoffCoordinator(intentState)
+        val seq = AtomicLong(0L)
+        val clearedCount = AtomicInteger(0)
+        val deliveredLinks = mutableListOf<DetectedVerificationLink>()
+        val verifyUrl = "https://bandcamp.com/login_verify?token=demo_verify_001"
+
+        // 历史恢复启动的分享 Intent 被忽略。
+        coordinator.handleIncomingShareIntent(
+            input = IncomingShareInput(
+                action = IncomingShareIntentResolver.ACTION_SEND,
+                mimeType = "text/plain",
+                flags = IncomingShareIntentResolver.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY,
+                extraText = "Verify: $verifyUrl",
+            ),
+            isPluginReady = false,
+            isWebViewLoaded = false,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = { clearedCount.incrementAndGet() },
+            onDeliverVerificationImmediately = { deliveredLinks.add(it) },
+            onFlushSharedContent = {},
+        )
+        assertEquals(0, clearedCount.get())
+        assertFalse(coordinator.hasPendingVerificationLink())
+
+        // 插件未就绪时收到验证链接 -> 暂存并清理 Intent。
+        coordinator.handleIncomingShareIntent(
+            input = IncomingShareInput(
+                action = IncomingShareIntentResolver.ACTION_SEND,
+                mimeType = "text/plain",
+                flags = 0,
+                extraText = "Verify: $verifyUrl",
+            ),
+            isPluginReady = false,
+            isWebViewLoaded = false,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = { clearedCount.incrementAndGet() },
+            onDeliverVerificationImmediately = { deliveredLinks.add(it) },
+            onFlushSharedContent = {},
+        )
+        assertEquals(1, clearedCount.get())
+        assertTrue(coordinator.hasPendingVerificationLink())
+        assertTrue(deliveredLinks.isEmpty())
+
+        // 重复的相同验证链接被去重。
+        coordinator.handleIncomingShareIntent(
+            input = IncomingShareInput(
+                action = IncomingShareIntentResolver.ACTION_SEND,
+                mimeType = "text/plain",
+                flags = 0,
+                extraText = "Verify: $verifyUrl",
+            ),
+            isPluginReady = true,
+            isWebViewLoaded = true,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = { clearedCount.incrementAndGet() },
+            onDeliverVerificationImmediately = { deliveredLinks.add(it) },
+            onFlushSharedContent = {},
+        )
+        assertEquals(2, clearedCount.get())
+        assertTrue(deliveredLinks.isEmpty())
+
+        // onResume 期间插件尚未就绪 -> 保留验证链接。
+        coordinator.dispatchOnResume(
+            pluginAvailable = false,
+            onDeliverOAuth = {},
+            onHostResumed = {},
+            onDeliverVerification = { deliveredLinks.add(it) },
+            webViewPageLoaded = false,
+            onFlushSharedContent = {},
+        )
+        assertTrue(coordinator.hasPendingVerificationLink())
+
+        // 插件主动消费（模拟 FoliaAndroidPlugin.load()）精确交付一次。
+        val consumed = coordinator.consumePendingVerificationLink()
+        assertEquals(DetectedVerificationLink("bandcamp", verifyUrl), consumed)
+        assertNull(coordinator.consumePendingVerificationLink())
+        assertFalse(coordinator.hasPendingVerificationLink())
+    }
+
+    @Test
+    fun sharedContentStagesUntilWebViewLoadedThenFlushesOnce() {
+        val intentState = MainActivityIntentState()
+        val coordinator = MainActivityPendingHandoffCoordinator(intentState)
+        val seq = AtomicLong(0L)
+        val flushed = mutableListOf<SharedContentPayload>()
+
+        coordinator.handleIncomingShareIntent(
+            input = IncomingShareInput(
+                action = IncomingShareIntentResolver.ACTION_SEND,
+                mimeType = "text/plain",
+                flags = 0,
+                extraText = "Check this track https://music.163.com/song?id=12345",
+            ),
+            isPluginReady = false,
+            isWebViewLoaded = false,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = {},
+            onDeliverVerificationImmediately = {},
+            onFlushSharedContent = { flushed.add(it) },
+        )
+        assertTrue(coordinator.hasPendingSharedContent())
+        assertTrue(flushed.isEmpty())
+
+        coordinator.dispatchOnResume(
+            pluginAvailable = false,
+            onDeliverOAuth = {},
+            onHostResumed = {},
+            onDeliverVerification = {},
+            webViewPageLoaded = true,
+            onFlushSharedContent = { flushed.add(it) },
+        )
+        assertEquals(1, flushed.size)
+        assertEquals("https://music.163.com/song?id=12345", flushed[0].url)
+        assertFalse(coordinator.hasPendingSharedContent())
+    }
+
+    @Test
+    fun edgeToEdgePolicyComputesNormalImmersiveAndImeSafeAreaForwarding() {
+        val sysAndCutout = EdgeInsetsPx(left = 0, top = 96, right = 0, bottom = 72)
+        val cutoutOnly = EdgeInsetsPx(left = 0, top = 66, right = 0, bottom = 0)
+
+        // 普通模式、无软键盘：decorView 底边距为 0，转发完整 systemBars + cutout。
+        val normal = MainActivityEdgeToEdgePolicy.compute(
+            immersive = false,
+            imeVisible = false,
+            imeBottomPx = 0,
+            systemBarsAndCutout = sysAndCutout,
+            displayCutout = cutoutOnly,
+            density = 3f,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+        )
+        assertEquals(0, normal.decorBottomPaddingPx)
+        assertEquals(sysAndCutout, normal.forwardedInsets)
+        assertEquals(SafeInsetsDp(top = 32, right = 0, bottom = 24, left = 0), normal.systemBarsState.insets)
+        assertFalse(normal.systemBarsState.immersive)
+
+        // 普通模式、软键盘弹出：decorView 应用 IME 底部 padding，转发底部安全区归零避免双重留白。
+        val normalWithIme = MainActivityEdgeToEdgePolicy.compute(
+            immersive = false,
+            imeVisible = true,
+            imeBottomPx = 840,
+            systemBarsAndCutout = sysAndCutout,
+            displayCutout = cutoutOnly,
+            density = 3f,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+        )
+        assertEquals(840, normalWithIme.decorBottomPaddingPx)
+        assertEquals(EdgeInsetsPx(left = 0, top = 96, right = 0, bottom = 0), normalWithIme.forwardedInsets)
+        assertEquals(SafeInsetsDp(top = 32, right = 0, bottom = 0, left = 0), normalWithIme.systemBarsState.insets)
+
+        // 沉浸式模式：仅转发物理刘海 cutout，忽略临时滑出的系统栏。
+        val immersive = MainActivityEdgeToEdgePolicy.compute(
+            immersive = true,
+            imeVisible = false,
+            imeBottomPx = 0,
+            systemBarsAndCutout = sysAndCutout,
+            displayCutout = cutoutOnly,
+            density = 3f,
+            statusBarVisible = false,
+            navigationBarVisible = false,
+        )
+        assertEquals(0, immersive.decorBottomPaddingPx)
+        assertEquals(cutoutOnly, immersive.forwardedInsets)
+        assertEquals(SafeInsetsDp(top = 22, right = 0, bottom = 0, left = 0), immersive.systemBarsState.insets)
+        assertTrue(immersive.systemBarsState.immersive)
+    }
+
+    @Test
+    fun backPolicyHandlesHandledUnhandledNullAndMissingWebView() {
+        assertTrue(MainActivityBackPolicy.BACK_DISPATCH_SCRIPT.contains("folia-android-back"))
+        assertEquals(
+            MainActivityBackDecision.HANDLED_BY_WEB,
+            MainActivityBackPolicy.resolveBackDecision(hasWebView = true, jsResult = "\"handled\""),
+        )
+        assertEquals(
+            MainActivityBackDecision.HANDLED_BY_WEB,
+            MainActivityBackPolicy.resolveBackDecision(hasWebView = true, jsResult = "handled"),
+        )
+        assertEquals(
+            MainActivityBackDecision.MOVE_TASK_TO_BACK,
+            MainActivityBackPolicy.resolveBackDecision(hasWebView = true, jsResult = "\"unhandled\""),
+        )
+        assertEquals(
+            MainActivityBackDecision.MOVE_TASK_TO_BACK,
+            MainActivityBackPolicy.resolveBackDecision(hasWebView = true, jsResult = "null"),
+        )
+        assertEquals(
+            MainActivityBackDecision.MOVE_TASK_TO_BACK,
+            MainActivityBackPolicy.resolveBackDecision(hasWebView = true, jsResult = null),
+        )
+        assertEquals(
+            MainActivityBackDecision.MOVE_TASK_TO_BACK,
+            MainActivityBackPolicy.resolveBackDecision(hasWebView = false, jsResult = "\"handled\""),
+        )
+    }
+
+    @Test
+    fun lifecycleCleanupRespectsTrimMemoryThresholdAndDestroyOrder() {
+        val asyncTasks = mutableListOf<Runnable>()
+        val evictCount = AtomicInteger(0)
+
+        // 低于 TRIM_MEMORY_RUNNING_LOW (10) 不驱逐。
+        assertFalse(
+            MainActivityLifecycleCleanup.handleTrimMemory(
+                level = MainActivityLifecycleCleanup.TRIM_MEMORY_RUNNING_LOW - 1,
+                executeAsync = { asyncTasks.add(it) },
+                evictIdleConnections = { evictCount.incrementAndGet() },
+            ),
+        )
+        assertTrue(asyncTasks.isEmpty())
+        assertEquals(0, evictCount.get())
+
+        // 等于与高于 TRIM_MEMORY_RUNNING_LOW 异步驱逐空闲连接。
+        assertTrue(
+            MainActivityLifecycleCleanup.handleTrimMemory(
+                level = MainActivityLifecycleCleanup.TRIM_MEMORY_RUNNING_LOW,
+                executeAsync = { asyncTasks.add(it) },
+                evictIdleConnections = { evictCount.incrementAndGet() },
+            ),
+        )
+        assertTrue(
+            MainActivityLifecycleCleanup.handleTrimMemory(
+                level = 80,
+                executeAsync = { asyncTasks.add(it) },
+                evictIdleConnections = { evictCount.incrementAndGet() },
+            ),
+        )
+        assertEquals(2, asyncTasks.size)
+        assertEquals("Eviction must be dispatched asynchronously", 0, evictCount.get())
+        asyncTasks.forEach { it.run() }
+        assertEquals(2, evictCount.get())
+
+        // onDestroy 严格按顺序清理：取消请求 -> 关闭 neteaseBridge -> 销毁登录弹窗。
+        val destroySteps = mutableListOf<String>()
+        MainActivityLifecycleCleanup.handleDestroy(
+            cancelScopedRequests = { destroySteps.add("cancel_http") },
+            closeNeteaseBridge = { destroySteps.add("close_netease_bridge") },
+            dismissLoginDialog = { destroySteps.add("dismiss_login_dialog") },
+        )
+        assertEquals(
+            listOf("cancel_http", "close_netease_bridge", "dismiss_login_dialog"),
+            destroySteps,
+        )
+    }
+}
