@@ -4,7 +4,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InteractiveSurface } from '../../../src/components/shared/InteractiveSurface';
 import SongCredits from '../../../src/components/panelTab/shell/SongCredits';
-import Carousel3D from '../../../src/components/Carousel3D';
 import { Grid3DSlider } from '../../../src/library/suites/grid/home/Grid3DSlider';
 import { PolaroidCardQuickActions } from '../../../src/library/suites/grid/shared/polaroidCardParts';
 import type { SongResult } from '../../../src/types';
@@ -245,53 +244,5 @@ describe('InteractiveSurface and native interactive controls', () => {
         });
         expect(onFocusedIndexChange).toHaveBeenCalledWith(1);
         expect((document.activeElement as HTMLElement | null)?.getAttribute('data-grid3d-index')).toBe('1');
-    });
-
-    it('blocks Carousel3D background arrow navigation while the map overlay is open and closes it on Escape', async () => {
-        const onFocusedIndexChange = vi.fn();
-
-        await act(async () => {
-            root.render(
-                React.createElement(Carousel3D, {
-                    items: [
-                        { id: '1', name: 'First' },
-                        { id: '2', name: 'Second' },
-                    ],
-                    onSelect: vi.fn(),
-                    onFocusedIndexChange,
-                }),
-            );
-        });
-
-        onFocusedIndexChange.mockClear();
-
-        const openMapButton = container.querySelector('button[aria-label="home.allAlbums"]') as HTMLButtonElement | null;
-        expect(openMapButton).not.toBeNull();
-
-        await act(async () => {
-            openMapButton?.click();
-        });
-        expect(container.querySelector('button[aria-label="ui.close"]')).not.toBeNull();
-
-        await act(async () => {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
-        });
-        expect(onFocusedIndexChange).not.toHaveBeenCalled();
-
-        await act(async () => {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-        });
-        expect(container.querySelector('button[aria-label="home.allAlbums"]')).not.toBeNull();
-
-        const firstCarouselCard = container.querySelector('button[data-carousel-item-index="0"]') as HTMLButtonElement | null;
-        expect(firstCarouselCard).not.toBeNull();
-        firstCarouselCard?.focus();
-
-        await act(async () => {
-            firstCarouselCard?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
-            await new Promise(resolve => requestAnimationFrame(resolve));
-        });
-        expect(onFocusedIndexChange).toHaveBeenCalledWith(1);
-        expect((document.activeElement as HTMLElement | null)?.getAttribute('data-carousel-item-index')).toBe('1');
     });
 });

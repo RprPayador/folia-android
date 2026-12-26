@@ -5,7 +5,6 @@ import { motionValue } from 'framer-motion';
 import type * as ReactI18next from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePlaybackAudioBridge } from '@/components/app/playback/bridges/usePlaybackAudioBridge';
-import { playAudioElementAfterSeek } from '@/components/app/playback/playAudioElementSafely';
 import { useAndroidNativeBridge } from '@/hooks/useAndroidNativeBridge';
 import { selectDisplayPlayerState, usePlaybackStore } from '@/stores/usePlaybackStore';
 import { useStatusMessageStore } from '@/stores/useStatusMessageStore';
@@ -226,79 +225,6 @@ describe('usePlaybackAudioBridge play/pause race and failure handling', () => {
             expect.stringContaining('[PlaybackFailure] stage=autoplay songId=25884677 code=NotSupportedError'),
             expect.objectContaining({ stage: 'autoplay', songId: '25884677', code: 'NotSupportedError' }),
             notSupported,
-        );
-    });
-});
-
-describe('playAudioElementAfterSeek', () => {
-    it('does not call play() or enter PLAYING when no audio source is present', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        const setState = vi.fn();
-        const setMsg = vi.fn();
-        const audio = {
-            paused: true,
-            ended: false,
-            currentSrc: '',
-            getAttribute: () => null,
-            play: vi.fn(() => Promise.resolve()),
-        } as unknown as HTMLAudioElement;
-
-        const started = await playAudioElementAfterSeek({
-            audioElement: audio,
-            audioRef: { current: audio },
-            audioSrc: null,
-            song: songA,
-            setPlayerState: setState,
-            setStatusMessage: setMsg,
-            t: key => key,
-        });
-
-        expect(started).toBe(false);
-        expect(audio.play).not.toHaveBeenCalled();
-        expect(setState).toHaveBeenCalledWith(PlayerState.PAUSED);
-        expect(setState).not.toHaveBeenCalledWith(PlayerState.PLAYING);
-        expect(setMsg).toHaveBeenCalledTimes(1);
-        const resolvedToast = (setMsg.mock.calls[0][0] as (prev: null) => unknown)(null);
-        expect(resolvedToast).toEqual({ type: 'error', text: 'status.noAudioSourceAvailable' });
-        expect(warnSpy).toHaveBeenCalledWith(
-            expect.stringContaining('[PlaybackFailure] stage=seek-play songId=25884677 code=NO_SOURCE'),
-            expect.objectContaining({ stage: 'seek-play', songId: '25884677', code: 'NO_SOURCE' }),
-        );
-    });
-
-    it('catches immediate browser-pause AbortError without unhandled rejection and keeps PAUSED', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        const setState = vi.fn();
-        const setMsg = vi.fn();
-        const abortError = new DOMException(
-            'The play() request was interrupted because a pause was requested by the browser.',
-            'AbortError',
-        );
-        const audio = {
-            paused: true,
-            ended: false,
-            currentSrc: 'https://cdn.example/a.mp3',
-            getAttribute: (name: string) => (name === 'src' ? 'https://cdn.example/a.mp3' : null),
-            play: vi.fn(() => Promise.reject(abortError)),
-        } as unknown as HTMLAudioElement;
-
-        const started = await playAudioElementAfterSeek({
-            audioElement: audio,
-            audioRef: { current: audio },
-            audioSrc: 'https://cdn.example/a.mp3',
-            song: songA,
-            setPlayerState: setState,
-            setStatusMessage: setMsg,
-            t: key => key,
-        });
-
-        expect(started).toBe(false);
-        expect(setState).toHaveBeenCalledWith(PlayerState.PAUSED);
-        expect(setState).not.toHaveBeenCalledWith(PlayerState.PLAYING);
-        expect(warnSpy).toHaveBeenCalledWith(
-            expect.stringContaining('[PlaybackFailure] stage=seek-play songId=25884677 code=AbortError'),
-            expect.objectContaining({ stage: 'seek-play', songId: '25884677', code: 'AbortError' }),
-            abortError,
         );
     });
 });

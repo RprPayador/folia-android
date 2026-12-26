@@ -1188,19 +1188,6 @@
       "count": 17
     }
   },
-  "shared/themeSanitizer.cjs": {
-    "@stylistic/indent": {
-      "count": 90
-    },
-    "@stylistic/quotes": {
-      "count": 1
-    }
-  },
-  "shared/themeSanitizer.mjs": {
-    "@stylistic/indent": {
-      "count": 86
-    }
-  },
   "skills/run-desktop/driver.mjs": {
     "@stylistic/indent": {
       "count": 248
@@ -2015,26 +2002,6 @@
     },
     "@stylistic/quotes": {
       "count": 1
-    }
-  },
-  "src/components/Carousel3D.tsx": {
-    "@stylistic/indent": {
-      "count": 1
-    },
-    "@stylistic/quotes": {
-      "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
     }
   },
   "src/components/DevDebugOverlay.tsx": {
@@ -3341,14 +3308,6 @@
   },
   "src/components/modal/UnavailableReplacementDialog.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
-  "src/components/modal/UserGuidePageContent.tsx": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
-    },
-    "dedicatus/ui-literal-text": {
       "count": 1
     }
   },
