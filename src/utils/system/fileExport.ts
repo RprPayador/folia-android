@@ -165,8 +165,6 @@ const exportBlobViaStagedLoopback = async (
     let sessionId: string | undefined;
     try {
         const session = await plugin.beginStagedExport({
-            fileName: safeFileName,
-            mimeType,
             expectedBytes: blob.size,
         });
         if (session.status === 'failed' || !session.sessionId || !session.uploadUrl || !session.token) {
