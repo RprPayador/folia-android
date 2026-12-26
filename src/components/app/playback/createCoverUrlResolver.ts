@@ -1,17 +1,4 @@
-import type { SongResult } from '../../../types';
-import { getSongCoverUrl } from '../../../services/onlineMusic/songMetadata';
-import { toSafeRemoteUrl } from '../../../utils/appPlaybackHelpers';
-
 // src/components/app/playback/createCoverUrlResolver.ts
+// 实现已迁至 src/utils/createCoverUrlResolver.ts，保留再导出以兼容现有组件入口引用。
 
-// Resolves the effective cover URL by preferring the cached cover over remote metadata.
-export const createCoverUrlResolver = (
-    cachedCoverUrl: string | null,
-    currentSong: SongResult | null,
-) => {
-    return () => {
-        if (cachedCoverUrl) return cachedCoverUrl;
-        const url = getSongCoverUrl(currentSong) || null;
-        return toSafeRemoteUrl(url) || null;
-    };
-};
+export { createCoverUrlResolver } from '../../../utils/createCoverUrlResolver';
