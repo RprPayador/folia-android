@@ -5,10 +5,14 @@ import android.content.ComponentName
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Process
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
+import androidx.media.MediaBrowserServiceCompat
 import androidx.media.session.MediaButtonReceiver
 import okhttp3.Call
 import okhttp3.Interceptor
@@ -28,13 +32,19 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.izuna.foliamajor.android.media.MediaBrowserAccessPolicy
+import top.izuna.foliamajor.android.media.MediaButtonClickStateMachine
 import top.izuna.foliamajor.android.media.MediaKeyPress
 import top.izuna.foliamajor.android.media.MediaNotificationVisualKey
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
+import top.izuna.foliamajor.android.media.PlaybackPowerLockPolicy
 import top.izuna.foliamajor.android.media.PlaybackWakeLockController
+import top.izuna.foliamajor.android.media.RecentPlaybackStorage
+import top.izuna.foliamajor.android.media.RecentPlaybackStore
 import top.izuna.foliamajor.android.media.WakeLockHandle
 import top.izuna.foliamajor.android.media.WakeLockScheduler
+import top.izuna.foliamajor.android.media.WifiLockHandle
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -207,16 +217,48 @@ class MediaPlaybackServicePolicyTest {
         }
     }
 
+    private class InMemoryRecentPlaybackStorage : RecentPlaybackStorage {
+        var raw: String? = null
+        override fun read(): String? = raw
+        override fun write(rawJson: String) {
+            raw = rawJson
+        }
+        override fun clear() {
+            raw = null
+        }
+    }
+
+    private class FakeWifiLockHandle : WifiLockHandle {
+        override var isHeld: Boolean = false
+        var acquireCount: Int = 0
+        var releaseCount: Int = 0
+
+        override fun acquire() {
+            isHeld = true
+            acquireCount++
+        }
+
+        override fun release() {
+            isHeld = false
+            releaseCount++
+        }
+    }
+
     private class TestMediaPlaybackService : MediaPlaybackService() {
+        data class DelayedTask(val runAtMs: Long, val task: Runnable)
+
         var onMainThread: Boolean = true
         var elapsedRealtimeMs: Long = 10_000L
+        var doubleTapTimeoutMs: Long = 300L
         val postedRunnables = mutableListOf<Runnable>()
+        val delayedTasks = mutableListOf<DelayedTask>()
         val events = mutableListOf<String>()
         val playbackStates = mutableListOf<PlaybackStateCompat>()
         val sessionActiveChanges = mutableListOf<Boolean>()
         var startForegroundFailure: Exception? = null
         var startForegroundCount: Int = 0
         var stopForegroundCount: Int = 0
+        var detachForegroundCount: Int = 0
         var notifyCount: Int = 0
         var cancelNotificationCount: Int = 0
         var stopSelfCount: Int = 0
@@ -225,10 +267,28 @@ class MediaPlaybackServicePolicyTest {
         var clearMainCallbacksCount: Int = 0
         var setMetadataCount: Int = 0
         var cancelArtworkRequestsCount: Int = 0
+        var dispatchMediaButtonIntentCount: Int = 0
         var onStopSelfCallback: (() -> Unit)? = null
         var customCallFactory: Call.Factory? = null
         var onDecodeBytes: ((ByteArray) -> Bitmap?)? = null
         var mediaKeyPressResolver: ((Intent?) -> MediaKeyPress?)? = null
+        var useRealLockPolicy: Boolean = false
+        var testWifiLockHandle: FakeWifiLockHandle? = null
+        var testRecentStore: RecentPlaybackStore? = null
+        var launchHostForResumeResult: Boolean = true
+        val launchedResumeMediaIds = mutableListOf<String?>()
+        var ownPackageNameOverride: String = "top.izuna.foliamajor.android"
+        var ownUidOverride: Int = 10_123
+        val platformSignaturePackages = mutableSetOf<String>()
+
+        fun runDueDelayedTasks(nowMs: Long = elapsedRealtimeMs) {
+            elapsedRealtimeMs = nowMs
+            while (true) {
+                val next = delayedTasks.filter { it.runAtMs <= elapsedRealtimeMs }.minByOrNull { it.runAtMs } ?: break
+                delayedTasks.remove(next)
+                next.task.run()
+            }
+        }
 
         override fun artworkCallFactory(): Call.Factory = customCallFactory ?: super.artworkCallFactory()
 
@@ -236,6 +296,30 @@ class MediaPlaybackServicePolicyTest {
 
         override fun extractMediaKeyPress(intent: Intent?): MediaKeyPress? =
             mediaKeyPressResolver?.invoke(intent) ?: super.extractMediaKeyPress(intent)
+
+        override fun mediaButtonDoubleTapTimeoutMs(): Long = doubleTapTimeoutMs
+
+        override fun dispatchMediaButtonIntent(intent: Intent): Boolean {
+            dispatchMediaButtonIntentCount++
+            return super.dispatchMediaButtonIntent(intent)
+        }
+
+        override fun wifiLockHandle(): WifiLockHandle? = testWifiLockHandle ?: super.wifiLockHandle()
+
+        override fun recentPlaybackStore(): RecentPlaybackStore? = testRecentStore
+
+        override fun ownPackageNameForBrowser(): String? = ownPackageNameOverride
+
+        override fun ownUidForBrowser(): Int = ownUidOverride
+
+        override fun hasPlatformSignatureForBrowser(clientPackageName: String): Boolean =
+            clientPackageName in platformSignaturePackages
+
+        override fun performLaunchHostForResume(mediaId: String?): Boolean {
+            launchedResumeMediaIds.add(mediaId)
+            events.add("launchHostForResume:$mediaId")
+            return launchHostForResumeResult
+        }
 
         override fun registerNoisyReceiver() {}
 
@@ -254,9 +338,18 @@ class MediaPlaybackServicePolicyTest {
             postedRunnables.add(runnable)
         }
 
+        override fun postDelayedOnMain(runnable: Runnable, delayMs: Long) {
+            delayedTasks.add(DelayedTask(elapsedRealtimeMs + delayMs, runnable))
+        }
+
+        override fun removeMainCallback(runnable: Runnable) {
+            delayedTasks.removeAll { it.task === runnable }
+        }
+
         override fun clearMainCallbacks() {
             clearMainCallbacksCount++
             postedRunnables.clear()
+            delayedTasks.clear()
             events.add("clearMainCallbacks")
         }
 
@@ -271,6 +364,11 @@ class MediaPlaybackServicePolicyTest {
         override fun performStopForeground() {
             stopForegroundCount++
             events.add("stopForeground")
+        }
+
+        override fun performDetachForeground() {
+            detachForegroundCount++
+            events.add("detachForeground")
         }
 
         override fun performNotify(notification: Notification) {
@@ -292,11 +390,17 @@ class MediaPlaybackServicePolicyTest {
         override fun acquireLocks() {
             acquireLocksCount++
             events.add("acquireLocks")
+            if (useRealLockPolicy) {
+                super.acquireLocks()
+            }
         }
 
         override fun releaseLocks() {
             releaseLocksCount++
             events.add("releaseLocks")
+            if (useRealLockPolicy) {
+                super.releaseLocks()
+            }
         }
 
         override fun performSetMetadata(metadata: MediaMetadataCompat) {
@@ -316,7 +420,7 @@ class MediaPlaybackServicePolicyTest {
     }
 
     @Test
-    fun manifestDeclaresStopWithTaskForMediaPlaybackService() {
+    fun manifestDeclaresExportedMediaBrowserServiceAndAndroidAutoMetadata() {
         val manifestFile = listOf(
             File("src/main/AndroidManifest.xml"),
             File("app/src/main/AndroidManifest.xml"),
@@ -324,15 +428,35 @@ class MediaPlaybackServicePolicyTest {
         ).firstOrNull { it.exists() }
         assertNotNull("Expected AndroidManifest.xml to exist", manifestFile)
         val content = manifestFile!!.readText()
-        val serviceBlock = Regex("<service[\\s\\S]*?/>")
+        val serviceBlock = Regex("<service[\\s\\S]*?</service>")
             .findAll(content)
             .map { it.value }
             .firstOrNull { it.contains(".media.MediaPlaybackService") }
         assertNotNull("Expected MediaPlaybackService declaration in AndroidManifest.xml", serviceBlock)
         assertTrue(
-            "Expected android:stopWithTask=\"true\" on MediaPlaybackService",
-            serviceBlock!!.contains("android:stopWithTask=\"true\""),
+            "Expected android:exported=\"true\" on MediaPlaybackService",
+            serviceBlock!!.contains("android:exported=\"true\""),
         )
+        assertTrue(
+            "Expected android:stopWithTask=\"false\" on MediaPlaybackService for EXTRA_RECENT resumption",
+            serviceBlock.contains("android:stopWithTask=\"false\""),
+        )
+        assertTrue(
+            "Expected android.media.browse.MediaBrowserService intent-filter",
+            serviceBlock.contains("android.media.browse.MediaBrowserService"),
+        )
+        assertTrue(
+            "Expected Android Auto com.google.android.gms.car.application metadata",
+            content.contains("com.google.android.gms.car.application") &&
+                content.contains("@xml/automotive_app_desc"),
+        )
+        val autoDescFile = listOf(
+            File("src/main/res/xml/automotive_app_desc.xml"),
+            File("app/src/main/res/xml/automotive_app_desc.xml"),
+            File("android/app/src/main/res/xml/automotive_app_desc.xml"),
+        ).firstOrNull { it.exists() }
+        assertNotNull("Expected res/xml/automotive_app_desc.xml to exist", autoDescFile)
+        assertTrue(autoDescFile!!.readText().contains("""<uses name="media""""))
     }
 
     @Test
@@ -1983,5 +2107,547 @@ class MediaPlaybackServicePolicyTest {
         assertTrue(handle.isHeld)
         assertFalse(controller.isRenewalScheduled)
         assertTrue(scheduler.scheduled.isEmpty())
+    }
+
+    // --- Pillar 1: Unified MediaButtonReceiver dispatch, multi-click state machine, and fast-forward/rewind ---
+
+    @Test
+    fun singleButtonMultiClickStateMachineHandlesSingleDoubleTripleWindowResetAndStopCleanup() {
+        var nowMs = 1_000L
+        val scheduler = FakeWakeLockScheduler { nowMs }
+        val actions = mutableListOf<String>()
+        val machine = MediaButtonClickStateMachine(
+            scheduler = scheduler,
+            nowElapsedMs = { nowMs },
+            doubleTapTimeoutMsProvider = { 300L },
+            onAction = { actions.add(it) },
+        )
+
+        // Single click -> toggle after 300ms window
+        machine.onSingleButtonDown()
+        assertTrue(actions.isEmpty())
+        nowMs += 300L
+        scheduler.runDueTasks(nowMs)
+        assertEquals(listOf("toggle"), actions)
+
+        // Double click within window -> next (no pause/play jitter)
+        nowMs += 500L
+        machine.onSingleButtonDown()
+        nowMs += 120L
+        machine.onSingleButtonDown()
+        assertEquals(listOf("toggle"), actions)
+        nowMs += 300L
+        scheduler.runDueTasks(nowMs)
+        assertEquals(listOf("toggle", "next"), actions)
+
+        // Triple click -> immediate previous & cancels pending task
+        nowMs += 500L
+        machine.onSingleButtonDown()
+        nowMs += 80L
+        machine.onSingleButtonDown()
+        nowMs += 80L
+        machine.onSingleButtonDown()
+        assertEquals(listOf("toggle", "next", "previous"), actions)
+        assertTrue(scheduler.scheduled.isEmpty())
+
+        // Window expiry resets tap counter cleanly
+        nowMs += 1_000L
+        machine.onSingleButtonDown()
+        nowMs += 400L
+        scheduler.runDueTasks(nowMs)
+        assertEquals(listOf("toggle", "next", "previous", "toggle"), actions)
+
+        // Cancel clears pending task so stopped service never fires stale taps
+        nowMs += 500L
+        machine.onSingleButtonDown()
+        machine.cancel()
+        nowMs += 500L
+        scheduler.runDueTasks(nowMs)
+        assertEquals(listOf("toggle", "next", "previous", "toggle"), actions)
+    }
+
+    @Test
+    fun mediaSessionCallbackSupportsFastForwardRewindSingleButtonMultiClickAndIgnoresLongPressRepeats() {
+        val previousListener = MediaPlaybackService.actionListener
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            val dispatched = mutableListOf<Pair<String, Long?>>()
+            MediaPlaybackService.actionListener = { action, pos -> dispatched.add(action to pos) }
+
+            assertTrue((MediaPlaybackService.SUPPORTED_PLAYBACK_ACTIONS and PlaybackStateCompat.ACTION_FAST_FORWARD) != 0L)
+            assertTrue((MediaPlaybackService.SUPPORTED_PLAYBACK_ACTIONS and PlaybackStateCompat.ACTION_REWIND) != 0L)
+
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 10_000L
+                doubleTapTimeoutMs = 300L
+            }
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Track",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 100_000L,
+                    positionMs = 5_000L,
+                ),
+            )
+            val callback = service.createMediaSessionCallback()
+
+            // Fast-forward after 2s of playback: 5_000 + 2_000 + 10_000 = 17_000
+            service.elapsedRealtimeMs = 12_000L
+            callback.onFastForward()
+            assertEquals(17_000L, service.positionMs)
+            assertEquals(17_000L, service.playbackStates.last().position)
+
+            // Rewind clamps at 0ms when stepping past beginning
+            service.elapsedRealtimeMs = 13_000L
+            callback.onRewind()
+            assertEquals(8_000L, service.positionMs)
+            callback.onRewind()
+            assertEquals(0L, service.positionMs)
+
+            // Fast-forward clamps at durationMs when stepping past end
+            service.positionMs = 95_000L
+            service.positionUpdatedAtElapsedMs = 13_000L
+            callback.onFastForward()
+            assertEquals(100_000L, service.positionMs)
+
+            assertEquals(
+                listOf(
+                    "seekTo" to 17_000L,
+                    "seekTo" to 8_000L,
+                    "seekTo" to 0L,
+                    "seekTo" to 100_000L,
+                ),
+                dispatched,
+            )
+
+            // Repeat presses (long press, repeatCount > 0) must not trigger multi-click next/previous
+            dispatched.clear()
+            val mediaBtnIntent = fakeIntent(action = Intent.ACTION_MEDIA_BUTTON)
+            service.mediaKeyPressResolver = { MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK, repeatCount = 0) }
+            service.onStartCommand(mediaBtnIntent, 0, 1)
+            assertEquals(1, service.dispatchMediaButtonIntentCount)
+
+            service.mediaKeyPressResolver = { MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK, repeatCount = 1) }
+            service.onStartCommand(mediaBtnIntent, 0, 2)
+            service.mediaKeyPressResolver = { MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK, repeatCount = 2) }
+            service.onStartCommand(mediaBtnIntent, 0, 3)
+
+            service.runDueDelayedTasks(service.elapsedRealtimeMs + 300L)
+            assertEquals(listOf("pause" to null), dispatched)
+
+            // Pending single-button clicks are cancelled on stopForegroundAndRelease()
+            dispatched.clear()
+            service.mediaKeyPressResolver = { MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, repeatCount = 0) }
+            service.onStartCommand(mediaBtnIntent, 0, 4)
+            service.stopForegroundAndRelease()
+            service.runDueDelayedTasks(service.elapsedRealtimeMs + 500L)
+            assertTrue(dispatched.isEmpty())
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    // --- Pillar 2: Ongoing visual key, transition grace expiry, and paused foreground detach ---
+
+    @Test
+    fun ongoingFlagChangeTriggersNotificationRepostAndTransitionGraceExpiryClearsOngoing() {
+        val previousListener = MediaPlaybackService.actionListener
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.actionListener = { _, _ -> }
+
+            val keyOngoing = MediaNotificationVisualKey(
+                title = "Song",
+                artist = "Artist",
+                album = "Album",
+                coverUrl = "",
+                artworkIdentity = 0,
+                isPlaying = false,
+                hasDuration = true,
+                ongoing = true,
+            )
+            val keyDismissible = keyOngoing.copy(ongoing = false)
+            assertTrue(
+                "Changing only ongoing from true to false must trigger notification repost",
+                MediaPlaybackService.shouldRepostNotification(true, keyOngoing, keyDismissible),
+            )
+
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 10_000L
+                isPlaying = false
+                isForeground = true
+            }
+            service.handleControlAction("next")
+            assertTrue(
+                "During 6s transition grace, ongoing must stay true",
+                service.buildNotificationLayoutSpec().ongoing,
+            )
+            service.publishNotification()
+            val notifyCountDuringGrace = service.notifyCount
+
+            // Advance 6 seconds: transition grace expiry callback clears ongoing and reposts notification.
+            service.runDueDelayedTasks(10_000L + MediaPlaybackService.TRANSITION_ONGOING_GRACE_MS)
+            assertFalse(
+                "After transition grace expires while paused, ongoing must become false",
+                service.buildNotificationLayoutSpec().ongoing,
+            )
+            assertTrue(
+                "Expiry callback must repost notification with ongoing=false",
+                service.notifyCount > notifyCountDuringGrace,
+            )
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun pausedForegroundDetachUsesStopForegroundDetachAndCancelsOrSafelyRepromotesOnResume() {
+        val previousListener = MediaPlaybackService.actionListener
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.actionListener = { _, _ -> }
+
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 20_000L
+            }
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Track",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 180_000L,
+                    positionMs = 10_000L,
+                ),
+            )
+            assertTrue(service.isForeground)
+            assertEquals(1, service.startForegroundCount)
+
+            // Pause then resume BEFORE grace expiry -> detach task is cancelled.
+            service.handleControlAction("pause")
+            service.runDueDelayedTasks(20_000L + 5_000L)
+            assertTrue(service.isForeground)
+            assertEquals(0, service.detachForegroundCount)
+            service.handleControlAction("play")
+            service.runDueDelayedTasks(20_000L + MediaPlaybackService.PAUSED_FOREGROUND_DETACH_GRACE_MS + 5_000L)
+            assertTrue(service.isForeground)
+            assertEquals(0, service.detachForegroundCount)
+
+            // Pause and let full grace expire -> calls STOP_FOREGROUND_DETACH (not REMOVE) and keeps notification.
+            val pauseAtMs = service.elapsedRealtimeMs
+            service.handleControlAction("pause")
+            service.runDueDelayedTasks(pauseAtMs + MediaPlaybackService.PAUSED_FOREGROUND_DETACH_GRACE_MS)
+            assertFalse(service.isForeground)
+            assertEquals(1, service.detachForegroundCount)
+            assertEquals(0, service.stopForegroundCount)
+            assertEquals(0, service.cancelNotificationCount)
+
+            // Resuming after detach re-promotes to foreground.
+            service.handleControlAction("play")
+            assertTrue(service.isForeground)
+            assertEquals(2, service.startForegroundCount)
+
+            // If Android 12+ blocks background re-promotion when pendingForegroundStart==false,
+            // fall back to NotificationManager.notify instead of killing active playback.
+            val pauseAgainMs = service.elapsedRealtimeMs
+            service.handleControlAction("pause")
+            service.runDueDelayedTasks(pauseAgainMs + MediaPlaybackService.PAUSED_FOREGROUND_DETACH_GRACE_MS)
+            assertFalse(service.isForeground)
+
+            service.startForegroundFailure = IllegalStateException("ForegroundServiceStartNotAllowedException")
+            val notifyBeforeFallback = service.notifyCount
+            service.handleControlAction("play")
+            assertTrue("Active playback must remain alive on background re-promotion fallback", service.isPlaying)
+            assertEquals(0, service.stopSelfCount)
+            assertTrue(service.notifyCount > notifyBeforeFallback)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    // --- Pillar 3: Heartbeat-driven sliding WakeLock lease & on-demand WifiLock ---
+
+    @Test
+    fun powerLockPolicySkipsWifiLockOfflineReleasesOnSwitchAndExpiresWakeLockWhenHeartbeatsStop() {
+        // Default requiresNetwork is true for backward compatibility
+        val defaultSnapshot = MediaPlaybackStateSnapshot("T", "A", "Alb", "", true, 100_000L, 0L)
+        assertTrue(defaultSnapshot.requiresNetwork)
+
+        // API 29..33 uses WIFI_MODE_FULL_HIGH_PERF; API 34+ uses WIFI_MODE_FULL_LOW_LATENCY
+        @Suppress("DEPRECATION")
+        assertEquals(WifiManager.WIFI_MODE_FULL_HIGH_PERF, PlaybackPowerLockPolicy.resolveWifiLockMode(Build.VERSION_CODES.Q))
+        @Suppress("DEPRECATION")
+        assertEquals(WifiManager.WIFI_MODE_FULL_HIGH_PERF, PlaybackPowerLockPolicy.resolveWifiLockMode(Build.VERSION_CODES.TIRAMISU))
+        assertEquals(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, PlaybackPowerLockPolicy.resolveWifiLockMode(Build.VERSION_CODES.UPSIDE_DOWN_CAKE))
+
+        // On-demand WifiLock integration in MediaPlaybackService
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            val fakeWifi = FakeWifiLockHandle()
+            val service = TestMediaPlaybackService().apply {
+                useRealLockPolicy = true
+                testWifiLockHandle = fakeWifi
+            }
+
+            // Local/offline playback -> never acquires WifiLock
+            service.applyStateUpdate(defaultSnapshot.copy(title = "Local Track", requiresNetwork = false))
+            assertFalse(fakeWifi.isHeld)
+            assertEquals(0, fakeWifi.acquireCount)
+
+            // Online stream -> acquires WifiLock
+            service.applyStateUpdate(defaultSnapshot.copy(title = "Online Track", requiresNetwork = true))
+            assertTrue(fakeWifi.isHeld)
+            assertEquals(1, fakeWifi.acquireCount)
+
+            // Switch back to local/offline -> immediately releases WifiLock
+            service.applyStateUpdate(defaultSnapshot.copy(title = "Local Track 2", requiresNetwork = false))
+            assertFalse(fakeWifi.isHeld)
+            assertEquals(1, fakeWifi.releaseCount)
+
+            // Frozen renderer (heartbeats stop): WakeLock stops renewing and expires within one lease window
+            var nowMs = 1_000L
+            val wakeHandle = FakeWakeLockHandle { nowMs }
+            val scheduler = FakeWakeLockScheduler { nowMs }
+            val controller = PlaybackWakeLockController(
+                handle = wakeHandle,
+                scheduler = scheduler,
+                nowElapsedMs = { nowMs },
+                shouldKeepRenewing = { true },
+            )
+            controller.acquireForPlayback()
+            assertTrue(wakeHandle.isHeld)
+            // Advance 25 minutes without any heartbeats -> must stop renewing and expire
+            nowMs += 25 * 60 * 1000L
+            scheduler.runDueTasks(nowMs)
+            assertFalse("WakeLock must auto-expire if renderer stops sending heartbeats", wakeHandle.isHeld)
+            assertFalse(controller.isRenewalScheduled)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    // --- Pillar 4: MediaBrowserServiceCompat, RecentPlaybackStore, cold-start resume, STATE_BUFFERING, full metadata ---
+
+    @Test
+    fun mediaBrowserServiceCompatEnforcesAllowlistServesRecentAndQueueAndPreservesSnapshotOnTaskRemoved() {
+        assertTrue(MediaBrowserServiceCompat::class.java.isAssignableFrom(MediaPlaybackService::class.java))
+
+        val storage = InMemoryRecentPlaybackStorage()
+        val noNetworkClient = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { throw java.io.IOException("No network in JVM unit test") }
+            .build()
+        val store = RecentPlaybackStore(storage)
+        val service = TestMediaPlaybackService().apply {
+            testRecentStore = store
+            customCallFactory = noNetworkClient
+            ownPackageNameOverride = "top.izuna.foliamajor.android"
+            ownUidOverride = 10_123
+            platformSignaturePackages.add("com.oem.system.media")
+        }
+
+        // Caller allowlist verification
+        assertNotNull(service.resolveBrowserRoot("com.android.systemui", 10_200, isRecentHint = true))
+        assertEquals(
+            MediaBrowserAccessPolicy.MEDIA_ROOT_RECENT,
+            service.resolveBrowserRoot("com.android.systemui", 10_200, isRecentHint = true)?.rootId,
+        )
+        assertEquals(
+            MediaBrowserAccessPolicy.MEDIA_ROOT_BROWSABLE,
+            service.resolveBrowserRoot("com.google.android.projection.gearhead", 10_201, isRecentHint = false)?.rootId,
+        )
+        assertNotNull(service.resolveBrowserRoot("com.android.bluetooth", 10_202, isRecentHint = false))
+        assertNotNull(service.resolveBrowserRoot("top.izuna.foliamajor.android", 10_123, isRecentHint = false))
+        assertNotNull(service.resolveBrowserRoot("com.oem.system.media", 10_203, isRecentHint = false))
+        assertNotNull(service.resolveBrowserRoot("any.system.uid", Process.SYSTEM_UID, isRecentHint = false))
+        assertNull(
+            "Untrusted third-party package must be rejected by onGetRoot",
+            service.resolveBrowserRoot("com.evil.scraper", 10_999, isRecentHint = false),
+        )
+
+        // State updates persist recent track and queue across onTaskRemoved
+        service.applyStateUpdate(
+            MediaPlaybackStateSnapshot(
+                title = "Track One",
+                artist = "Artist One",
+                album = "Album One",
+                coverUrl = "https://p1.music.126.net/one.jpg",
+                isPlaying = true,
+                durationMs = 200_000L,
+                positionMs = 30_000L,
+                mediaId = "netease:101",
+            ),
+        )
+        service.applyStateUpdate(
+            MediaPlaybackStateSnapshot(
+                title = "Track Two",
+                artist = "Artist Two",
+                album = "Album Two",
+                coverUrl = "https://p1.music.126.net/two.jpg",
+                isPlaying = true,
+                durationMs = 210_000L,
+                positionMs = 15_000L,
+                mediaId = "netease:202",
+            ),
+        )
+
+        // Task removal stops active foreground service but keeps persisted recent playback snapshot intact
+        service.onTaskRemoved(null)
+        assertFalse(service.isForeground)
+        assertEquals(1, service.stopSelfCount)
+
+        // Fresh service reading same storage still exposes EXTRA_RECENT & browsable queue
+        val coldService = TestMediaPlaybackService().apply {
+            testRecentStore = RecentPlaybackStore(storage)
+        }
+        val recentItems = coldService.buildBrowseChildrenSpecs(MediaBrowserAccessPolicy.MEDIA_ROOT_RECENT)
+        assertEquals(1, recentItems.size)
+        assertEquals("netease:202", recentItems[0].mediaId)
+        assertEquals("Track Two", recentItems[0].title)
+        assertEquals("Artist Two", recentItems[0].subtitle)
+        assertTrue(recentItems[0].playable)
+
+        val rootNodes = coldService.buildBrowseChildrenSpecs(MediaBrowserAccessPolicy.MEDIA_ROOT_BROWSABLE)
+        assertEquals(
+            listOf(MediaBrowserAccessPolicy.MEDIA_NODE_RECENT, MediaBrowserAccessPolicy.MEDIA_NODE_QUEUE),
+            rootNodes.map { it.mediaId },
+        )
+        val queueItems = coldService.buildBrowseChildrenSpecs(MediaBrowserAccessPolicy.MEDIA_NODE_QUEUE)
+        assertEquals(listOf("netease:202", "netease:101"), queueItems.map { it.mediaId })
+        assertEquals(2, coldService.buildBrowseChildren(MediaBrowserAccessPolicy.MEDIA_NODE_QUEUE).size)
+    }
+
+    @Test
+    fun coldStartResumeQueuesPendingCommandLaunchesHostFlushesOnAttachAndStopsOnTimeout() {
+        val previousListener = MediaPlaybackService.actionListener
+        val previousActive = MediaPlaybackService.activeInstance
+        val previousPendingResume = MediaPlaybackService.pendingResumeCommand
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.actionListener = null
+            MediaPlaybackService.pendingResumeCommand = null
+            MediaPlaybackService.pendingForegroundStart = false
+
+            val storage = InMemoryRecentPlaybackStorage()
+            val store = RecentPlaybackStore(storage)
+            store.recordState(
+                MediaPlaybackStateSnapshot(
+                    title = "Last Song",
+                    artist = "Last Artist",
+                    album = "Last Album",
+                    coverUrl = "",
+                    isPlaying = false,
+                    durationMs = 180_000L,
+                    positionMs = 40_000L,
+                    mediaId = "netease:555",
+                ),
+            )
+
+            // 1) Cold-start play queues command, launches host, and flushes when plugin attaches
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 1_000L
+                testRecentStore = store
+            }
+            MediaPlaybackService.activeInstance = service
+
+            service.handleControlAction("play")
+            assertNotNull(MediaPlaybackService.pendingResumeCommand)
+            assertEquals("netease:555", MediaPlaybackService.pendingResumeCommand?.mediaId)
+            assertEquals(listOf("netease:555"), service.launchedResumeMediaIds)
+            assertEquals(0, service.stopSelfCount)
+
+            val dispatched = mutableListOf<String>()
+            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
+            assertTrue(MediaPlaybackService.flushPendingResumeCommandIfNeeded())
+            assertNull(MediaPlaybackService.pendingResumeCommand)
+            assertEquals(listOf("play"), dispatched)
+
+            // 2) Cold-start onPlayFromMediaId without host attach times out and stops service safely
+            MediaPlaybackService.actionListener = null
+            val timeoutService = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 5_000L
+                testRecentStore = store
+            }
+            MediaPlaybackService.activeInstance = timeoutService
+            timeoutService.createMediaSessionCallback().onPlayFromMediaId("netease:777", null)
+            assertNotNull(MediaPlaybackService.pendingResumeCommand)
+            assertEquals("netease:777", MediaPlaybackService.pendingResumeCommand?.mediaId)
+
+            timeoutService.runDueDelayedTasks(5_000L + MediaPlaybackService.COLD_START_RESUME_TIMEOUT_MS)
+            assertNull(MediaPlaybackService.pendingResumeCommand)
+            assertEquals(1, timeoutService.stopSelfCount)
+        } finally {
+            MediaPlaybackService.pendingResumeCommand = previousPendingResume
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.activeInstance = previousActive
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.resetCloseDismissal()
+        }
+    }
+
+    @Test
+    fun bufferingStateReportsStateBufferingAtZeroSpeedWithFullDisplayMetadataAndOngoingProtection() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+
+            val artwork = allocateStubBitmap()
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 30_000L
+            }
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "晴天",
+                    artist = "周杰伦",
+                    album = "叶惠美",
+                    coverUrl = "",
+                    isPlaying = false,
+                    isBuffering = true,
+                    durationMs = 269_000L,
+                    positionMs = 12_000L,
+                    mediaId = "netease:186016",
+                ),
+            )
+            service.currentArtwork = artwork
+
+            val bufferingState = service.playbackStates.last()
+            assertEquals(PlaybackStateCompat.STATE_BUFFERING, bufferingState.state)
+            assertEquals(0.0f, bufferingState.playbackSpeed, 0.001f)
+            assertEquals(12_000L, bufferingState.position)
+            assertTrue("Buffering must keep foreground ongoing active", service.buildNotificationLayoutSpec().ongoing)
+            assertTrue("Buffering must promote service to foreground", service.isForeground)
+            assertEquals(1, service.acquireLocksCount)
+
+            val metadataSpec = service.buildMediaMetadataSpec()
+            assertEquals("netease:186016", metadataSpec.mediaId)
+            assertEquals("晴天", metadataSpec.displayTitle)
+            assertEquals("周杰伦", metadataSpec.displaySubtitle)
+            assertTrue(metadataSpec.hasArtwork)
+            assertTrue(metadataSpec.hasArt)
+            assertNotNull(service.buildMediaMetadata(metadataSpec, artwork))
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
     }
 }

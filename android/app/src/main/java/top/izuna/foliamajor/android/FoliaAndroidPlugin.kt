@@ -568,6 +568,7 @@ class FoliaAndroidPlugin : Plugin() {
         MediaPlaybackService.actionListener = { action, positionMs ->
             dispatchMediaAction(action, positionMs)
         }
+        MediaPlaybackService.flushPendingResumeCommandIfNeeded()
         (activity as? MainActivity)?.consumePendingOAuthCallbackUrl()?.let { pendingUrl ->
             handleIncomingSoundCloudOAuthCallback(pendingUrl)
         }
@@ -727,6 +728,9 @@ class FoliaAndroidPlugin : Plugin() {
         val album = call.getString("album") ?: ""
         val coverUrl = call.getString("coverUrl") ?: ""
         val isPlaying = call.getBoolean("isPlaying", false) ?: false
+        val isBuffering = call.getBoolean("isBuffering", false) ?: false
+        val requiresNetwork = call.getBoolean("requiresNetwork", true) ?: true
+        val mediaId = call.getString("mediaId") ?: ""
         val durationMs = (call.getDouble("durationMs") ?: 0.0).toLong().coerceAtLeast(0L)
         val positionMs = (call.getDouble("positionMs") ?: 0.0).toLong().coerceAtLeast(0L)
         val closeAckGeneration = (call.getDouble("closeAckGeneration") ?: 0.0).toLong().coerceAtLeast(0L)
@@ -740,12 +744,15 @@ class FoliaAndroidPlugin : Plugin() {
             durationMs = durationMs,
             positionMs = positionMs,
             closeAckGeneration = closeAckGeneration,
+            isBuffering = isBuffering,
+            requiresNetwork = requiresNetwork,
+            mediaId = mediaId,
         )
 
         val act = activity
         if (
             act is MainActivity &&
-            isPlaying &&
+            (isPlaying || isBuffering) &&
             !MediaPlaybackService.shouldSuppressStateUpdate(
                 MediaPlaybackService.dismissedByUser,
                 MediaPlaybackService.currentCloseGeneration(),

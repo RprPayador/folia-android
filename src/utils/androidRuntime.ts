@@ -94,6 +94,9 @@ export interface AndroidMediaStatePayload {
     album: string;
     coverUrl: string;
     isPlaying: boolean;
+    isBuffering?: boolean;
+    requiresNetwork?: boolean;
+    mediaId?: string;
     durationMs: number;
     positionMs: number;
     closeAckGeneration?: number;

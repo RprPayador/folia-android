@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     ANDROID_CLOSING_FALLBACK_TIMEOUT_MS,
     createAndroidDismissalController,
+    resolveTrackRequiresNetwork,
     useAndroidNativeBridge,
 } from '@/hooks/useAndroidNativeBridge';
 import { useMediaSessionBridge } from '@/hooks/useMediaSessionBridge';
@@ -402,7 +403,7 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
         });
     });
 
-    it('keeps native MediaPlaybackService isPlaying true while isLoadingToPlay bridges a track transition', async () => {
+    it('splits isBuffering from isPlaying while isLoadingToPlay bridges a track transition', async () => {
         const { plugin } = installNativePlugin();
         const timeSignal = motionValue(0);
         usePlaybackStore.setState({
@@ -410,11 +411,78 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
             isLoadingToPlay: true,
         });
 
+        function Probe({ state }: { state: PlayerState }) {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: state,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: PlayerState.IDLE }));
+            await Promise.resolve();
+        });
+
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            isPlaying: false,
+            isBuffering: true,
+            requiresNetwork: true,
+        }));
+
+        plugin.updateMediaState.mockClear();
+        usePlaybackStore.setState({
+            playerState: PlayerState.PLAYING,
+            isLoadingToPlay: false,
+        });
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: PlayerState.PLAYING }));
+            await Promise.resolve();
+        });
+
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            isPlaying: true,
+            isBuffering: false,
+            requiresNetwork: true,
+        }));
+    });
+
+    it('resolves requiresNetwork accurately for local SAF/blob/offline tracks vs online streams', async () => {
+        expect(resolveTrackRequiresNetwork(sampleSong, 'https://cdn.example/song.mp3')).toBe(true);
+        expect(resolveTrackRequiresNetwork(sampleSong, '/__folia_local_media?treeUri=a&documentUri=b')).toBe(false);
+        expect(resolveTrackRequiresNetwork(sampleSong, 'blob:https://localhost/1234-5678')).toBe(false);
+        expect(resolveTrackRequiresNetwork({
+            ...sampleSong,
+            sourceRef: { kind: 'local', mediaId: '/storage/emulated/0/Music/a.flac' },
+        }, '')).toBe(false);
+
+        const { plugin } = installNativePlugin();
+        const timeSignal = motionValue(0);
+        usePlaybackStore.setState({
+            audioSrc: '/__folia_local_media?treeUri=tree&documentUri=doc',
+            playerState: PlayerState.PLAYING,
+            isLoadingToPlay: false,
+        });
+
         function Probe() {
             useAndroidNativeBridge({
                 currentSong: sampleSong,
                 cachedCoverUrl: null,
-                playerState: PlayerState.IDLE,
+                playerState: PlayerState.PLAYING,
                 duration: 226,
                 currentTime: timeSignal,
                 unknownArtistLabel: 'Unknown',
@@ -439,6 +507,8 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
 
         expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
             isPlaying: true,
+            isBuffering: false,
+            requiresNetwork: false,
         }));
     });
 
