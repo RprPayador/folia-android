@@ -1078,9 +1078,14 @@ html[data-android-app='true'] .st-window .st-row {
     padding-bottom: 12px;
 }
 
-html[data-android-app='true'] .st-window .st-row button:not([role='switch']):not(.st-swatch):not(.st-focus-inside),
-html[data-android-app='true'] .st-window .st-row [role='combobox'],
+html[data-android-app='true'] .st-window .st-row button:not([role='switch']):not(.st-swatch):not(.st-focus-inside):not([data-control-remove]):not([data-control-tile]):not([data-control-slot]),
+html[data-android-app='true'] .st-window .st-row [role='combobox'] {
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
 html[data-android-app='true'] .st-window .st-btn {
+    min-width: 44px;
     min-height: 44px;
     touch-action: manipulation;
 }
@@ -1088,6 +1093,83 @@ html[data-android-app='true'] .st-window .st-btn {
 html[data-android-app='true'] .st-window .st-icon-btn {
     min-width: 44px;
     min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-segmented-option {
+    height: auto;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+/* 按钮浮岛移除角标：保持 16x16px 视觉圆点，外扩 44x44px 透明触控盒至浮岛顶部留白区，避免竖条拉伸遮挡图标。 */
+html[data-android-app='true'] .st-window [data-control-remove] {
+    left: -20px;
+    top: -24px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    background-color: transparent;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window [data-control-remove]::after {
+    content: none;
+}
+
+html[data-android-app='true'] .st-window [data-control-remove] .st-control-remove-dot {
+    width: 16px;
+    height: 16px;
+    background-color: var(--st-t3);
+    color: var(--st-card);
+}
+
+html[data-android-app='true'] .st-window [data-control-remove]:hover .st-control-remove-dot,
+html[data-android-app='true'] .st-window [data-control-remove]:active .st-control-remove-dot {
+    background-color: var(--st-t2);
+}
+
+/* 色相滑条与推荐色板：视觉保真（12px 色带与 26px 圆点）下外扩 44x44px 透明触控热区。 */
+html[data-android-app='true'] .st-window .st-color-hue {
+    height: 44px;
+    min-height: 44px;
+    margin-top: -10px;
+    margin-bottom: -10px;
+}
+
+html[data-android-app='true'] .st-window .st-swatch-grid {
+    grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+    gap: 4px;
+}
+
+html[data-android-app='true'] .st-window .st-swatch {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    justify-self: center;
+    background-color: transparent;
+    box-shadow: none;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-swatch .st-swatch-dot {
+    width: 26px;
+    height: 26px;
+    box-shadow: inset 0 0 0 1px var(--st-line2);
+}
+
+html[data-android-app='true'] .st-window .st-swatch[aria-pressed='true'] {
+    box-shadow: none;
+}
+
+html[data-android-app='true'] .st-window .st-swatch[aria-pressed='true'] .st-swatch-dot {
+    box-shadow:
+        inset 0 0 0 1px var(--st-line2),
+        0 0 0 2px var(--st-swatch-gap, var(--st-card)),
+        0 0 0 3.5px var(--st-t1);
 }
 
 /* 行内 Info 说明按钮与 Toggle 开关：保持原有 18px / 40x24px 视觉尺寸，外扩 44x44px 透明点击盒且不撑高行高。 */
@@ -1121,7 +1203,17 @@ html[data-android-app='true'] .st-window .st-row input[type='url'] {
 }
 
 html[data-android-app='true'] .st-window .st-tab-btn,
-html[data-android-app='true'] .st-window [role='tablist'] button,
+html[data-android-app='true'] .st-window [role='tablist'] button {
+    height: auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding-left: 8px;
+    padding-right: 8px;
+    text-align: center;
+    font-size: 14px;
+    touch-action: manipulation;
+}
+
 html[data-android-app='true'] .st-window header nav button,
 html[data-android-app='true'] .st-window .st-tabs-action,
 html[data-android-app='true'] .st-window .st-tabs-action button {
@@ -1156,7 +1248,11 @@ html[data-android-app='true'] .st-window .st-sheet-header-actions button {
 
 html[data-android-app='true'] .st-window.st-sheet [role='tablist'] button {
     height: auto;
+    min-width: 44px;
     min-height: 44px;
+    padding-left: 8px;
+    padding-right: 8px;
+    text-align: center;
     touch-action: manipulation;
 }
 
@@ -1179,8 +1275,9 @@ html[data-android-app='true'] .st-window.st-sheet .st-sheet-body label:has(> inp
     touch-action: manipulation;
 }
 
-html[data-android-app='true'] .st-window.st-sheet .st-sheet-body button:not(.st-row):not([role='switch']):not(.st-swatch) {
+html[data-android-app='true'] .st-window.st-sheet .st-sheet-body button:not(.st-row):not([role='switch']):not(.st-swatch):not([data-control-remove]):not([data-control-tile]):not([data-control-slot]) {
     height: auto;
+    min-width: 44px;
     min-height: 44px;
     touch-action: manipulation;
 }
@@ -1190,6 +1287,71 @@ html[data-android-app='true'] .st-window .st-playlist-picker-add {
 }
 
 @media (pointer: coarse) {
+    .st-window .st-btn,
+    .st-window .st-icon-btn {
+        min-width: 44px;
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+
+    .st-window .st-segmented-option {
+        height: auto;
+        min-width: 44px;
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+
+    .st-window .st-tab-btn,
+    .st-window [role='tablist'] button {
+        height: auto;
+        min-width: 44px;
+        min-height: 44px;
+        padding-left: 8px;
+        padding-right: 8px;
+        text-align: center;
+        touch-action: manipulation;
+    }
+
+    .st-window .st-color-hue {
+        height: 44px;
+        min-height: 44px;
+        margin-top: -10px;
+        margin-bottom: -10px;
+    }
+
+    .st-window .st-swatch-grid {
+        grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+        gap: 4px;
+    }
+
+    .st-window .st-swatch {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        justify-self: center;
+        background-color: transparent;
+        box-shadow: none;
+        touch-action: manipulation;
+    }
+
+    .st-window .st-swatch .st-swatch-dot {
+        width: 26px;
+        height: 26px;
+        box-shadow: inset 0 0 0 1px var(--st-line2);
+    }
+
+    .st-window .st-swatch[aria-pressed='true'] {
+        box-shadow: none;
+    }
+
+    .st-window .st-swatch[aria-pressed='true'] .st-swatch-dot {
+        box-shadow:
+            inset 0 0 0 1px var(--st-line2),
+            0 0 0 2px var(--st-swatch-gap, var(--st-card)),
+            0 0 0 3.5px var(--st-t1);
+    }
+
     .st-window .st-sheet-close {
         width: 44px;
         height: 44px;
@@ -1216,7 +1378,11 @@ html[data-android-app='true'] .st-window .st-playlist-picker-add {
 
     .st-window.st-sheet [role='tablist'] button {
         height: auto;
+        min-width: 44px;
         min-height: 44px;
+        padding-left: 8px;
+        padding-right: 8px;
+        text-align: center;
         touch-action: manipulation;
     }
 
@@ -1239,8 +1405,9 @@ html[data-android-app='true'] .st-window .st-playlist-picker-add {
         touch-action: manipulation;
     }
 
-    .st-window.st-sheet .st-sheet-body button:not(.st-row):not([role='switch']):not(.st-swatch) {
+    .st-window.st-sheet .st-sheet-body button:not(.st-row):not([role='switch']):not(.st-swatch):not([data-control-remove]):not([data-control-tile]):not([data-control-slot]) {
         height: auto;
+        min-width: 44px;
         min-height: 44px;
         touch-action: manipulation;
     }
