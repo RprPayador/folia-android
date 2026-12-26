@@ -9,6 +9,7 @@ import type {
     LocalSong,
 } from '../types';
 import {
+    ANDROID_EXTERNAL_AUDIO_TREE_URI,
     ANDROID_LOCAL_SCAN_PROGRESS_EVENT,
     buildAndroidLocalMediaUrl,
     getAndroidNativePlugin,
@@ -870,9 +871,12 @@ export const importAndroidLocalFolder = async (
     return result.songs;
 };
 
-/** Resolves a same-origin streaming URL for an Android SAF local song. */
+/** Resolves a same-origin streaming URL for an Android SAF local song or session-authorized external audio URI. */
 export const resolveAndroidLocalAudioUrl = async (song: LocalSong): Promise<string | null> => {
     if (!song.androidTreeUri || !song.androidDocumentUri) return null;
+    if (song.androidTreeUri === ANDROID_EXTERNAL_AUDIO_TREE_URI) {
+        return buildAndroidLocalMediaUrl(song.androidTreeUri, song.androidDocumentUri, 'audio');
+    }
     const plugin = getAndroidNativePlugin();
     if (plugin && typeof plugin.checkLocalDirectoryPermission === 'function') {
         try {
@@ -909,7 +913,12 @@ export const fetchAndroidLocalSongBlob = async (song: LocalSong): Promise<Blob |
 
 /** Lazily fetches embedded cover art for an Android SAF song via `/__folia_local_media?kind=embeddedCover`. */
 export const ensureAndroidLocalSongCoverAsset = async (song: LocalSong): Promise<LocalSong> => {
-    if (!song.androidTreeUri || !song.androidDocumentUri || !song.androidHasEmbeddedCover) {
+    if (
+        !song.androidTreeUri
+        || !song.androidDocumentUri
+        || !song.androidHasEmbeddedCover
+        || song.androidTreeUri === ANDROID_EXTERNAL_AUDIO_TREE_URI
+    ) {
         return song;
     }
     const revision = `${song.fileSize}:${song.fileLastModified ?? 0}`;

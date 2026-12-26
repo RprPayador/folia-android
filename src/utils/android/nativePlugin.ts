@@ -22,6 +22,14 @@ export const ANDROID_LOCAL_SCAN_PROGRESS_EVENT = 'folia-android-local-scan-progr
 export const ANDROID_SHARED_CONTENT_EVENT = 'folia-android-shared-content';
 /** Window global used to hand off a cold-start shared content payload before React mounts listeners. */
 export const ANDROID_PENDING_SHARED_CONTENT_GLOBAL = '__foliaPendingSharedContent';
+/** Browser-side twin of the plugin's `systemThemeChanged`: native uiMode or theme preference updates. */
+export const ANDROID_SYSTEM_THEME_CHANGED_EVENT = 'folia-android-system-theme-changed';
+/** Browser-side twin of the plugin's `externalIntent`: unified share, Deep Link, and external audio handoff. */
+export const ANDROID_EXTERNAL_INTENT_EVENT = 'folia-android-external-intent';
+/** Window global used to hand off a cold-start external intent payload before React mounts listeners. */
+export const ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL = '__foliaPendingExternalIntent';
+/** Sentinel treeUri shared with AndroidLocalMediaProxy for session-authorized ACTION_VIEW external audio URIs. */
+export const ANDROID_EXTERNAL_AUDIO_TREE_URI = 'folia-external-audio://session';
 /** Same-origin path intercepted by Android's native WebViewClient for SAF local media streaming. */
 export const ANDROID_LOCAL_MEDIA_PROXY_PATH = '/__folia_local_media';
 /** Canonical query parameter contract shared with AndroidLocalMediaProxy.kt. */
@@ -214,6 +222,42 @@ export interface AndroidSharedContentEvent {
     seq?: number;
 }
 
+export type AndroidNativeThemeMode = 'light' | 'dark' | 'system';
+
+export interface AndroidSystemThemeState {
+    mode: AndroidNativeThemeMode;
+    systemIsDaylight: boolean;
+    effectiveIsDaylight: boolean;
+    surfaceColorHex: string;
+    seq?: number;
+}
+
+export type AndroidExternalIntentKind = 'share' | 'deeplink' | 'audio' | 'unsupported';
+
+export interface AndroidExternalIntentEvent {
+    seq?: number;
+    kind: AndroidExternalIntentKind;
+    action?: string | null;
+    text?: string | null;
+    url?: string | null;
+    subject?: string | null;
+    queryHint?: string | null;
+    route?: string | null;
+    query?: string | null;
+    target?: string | null;
+    sourceId?: string | null;
+    trackId?: string | null;
+    audioUri?: string | null;
+    audioProxyUrl?: string | null;
+    mimeType?: string | null;
+    displayName?: string | null;
+    reason?: string | null;
+}
+
+export interface AndroidPendingExternalIntentResult {
+    intent: AndroidExternalIntentEvent | null;
+}
+
 export interface AndroidStorageInfo {
     cacheBytes: number;
     filesBytes: number;
@@ -390,6 +434,12 @@ export interface FoliaAndroidNativePlugin {
     getSafeAreaInsets(): Promise<AndroidSystemBarsState>;
     setKeepScreenOn(options: { enabled: boolean }): Promise<void>;
     setSystemBarAppearance(options: { light: boolean; immersive?: boolean }): Promise<AndroidSystemBarsState> | Promise<void>;
+    /** Reads the current Android native system theme snapshot (mode, uiMode daylight state, and surface color). */
+    getSystemTheme?: () => Promise<AndroidSystemThemeState>;
+    /** Persists and applies the user-selected native theme preference (`light` | `dark` | `system`). */
+    setNativeTheme?: (options: { mode: AndroidNativeThemeMode }) => Promise<AndroidSystemThemeState>;
+    /** Consumes and returns any cold-start pending external intent (share, Deep Link, or external audio). */
+    consumePendingExternalIntent?: () => Promise<AndroidPendingExternalIntentResult>;
     /** Hides (true) or restores (false) the system status and navigation bars. */
     setImmersiveMode(options: { enabled: boolean }): Promise<AndroidSystemBarsState>;
     getImmersiveMode(): Promise<AndroidImmersiveModeState>;
@@ -486,6 +536,14 @@ export interface FoliaAndroidNativePlugin {
     addListener(
         eventName: 'localLibraryScanProgress',
         listenerFunc: (event: AndroidLocalScanProgressEvent) => void,
+    ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
+    addListener(
+        eventName: 'systemThemeChanged',
+        listenerFunc: (event: AndroidSystemThemeState) => void,
+    ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
+    addListener(
+        eventName: 'externalIntent',
+        listenerFunc: (event: AndroidExternalIntentEvent) => void,
     ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
 }
 

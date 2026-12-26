@@ -2,7 +2,10 @@ import { vi } from 'vitest';
 import type {
     AndroidGestureExclusionRect,
     AndroidImmersiveModeState,
+    AndroidNativeThemeMode,
+    AndroidPendingExternalIntentResult,
     AndroidSystemBarsState,
+    AndroidSystemThemeState,
 } from '@/utils/androidRuntime';
 
 // Reusable controllable `FoliaAndroid` native plugin test double for Android bridge unit tests.
@@ -26,11 +29,15 @@ export const createDeferred = <T = void>(): DeferredHandle<T> => {
 export interface FakeFoliaAndroidPluginOptions {
     initialSafeAreaInsets?: Partial<AndroidSystemBarsState>;
     initialImmersiveState?: Partial<AndroidImmersiveModeState>;
+    initialSystemTheme?: Partial<AndroidSystemThemeState>;
     getSafeAreaInsets?: () => Promise<AndroidSystemBarsState>;
     getImmersiveMode?: () => Promise<AndroidImmersiveModeState>;
     setImmersiveMode?: (options: { enabled: boolean }) => Promise<AndroidSystemBarsState>;
     setKeepScreenOn?: (options: { enabled: boolean }) => Promise<void>;
     setSystemBarAppearance?: (options: { light: boolean }) => Promise<void>;
+    getSystemTheme?: () => Promise<AndroidSystemThemeState>;
+    setNativeTheme?: (options: { mode: AndroidNativeThemeMode }) => Promise<AndroidSystemThemeState>;
+    consumePendingExternalIntent?: () => Promise<AndroidPendingExternalIntentResult>;
     setBackInterceptionEnabled?: (options: { enabled: boolean }) => Promise<void>;
     setGestureExclusionRects?: (options: { rects: AndroidGestureExclusionRect[] }) => Promise<void>;
 }
@@ -51,6 +58,13 @@ const DEFAULT_IMMERSIVE_STATE: AndroidImmersiveModeState = {
     navigationBarVisible: true,
 };
 
+const DEFAULT_SYSTEM_THEME_STATE: AndroidSystemThemeState = {
+    mode: 'system',
+    systemIsDaylight: false,
+    effectiveIsDaylight: false,
+    surfaceColorHex: '#09090b',
+};
+
 export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOptions = {}) => {
     const listeners = new Map<string, Set<(event: unknown) => void>>();
     const removeSpies = new Map<string, ReturnType<typeof vi.fn>[]>();
@@ -61,6 +75,10 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
     const immersiveSnapshot: AndroidImmersiveModeState = {
         ...DEFAULT_IMMERSIVE_STATE,
         ...options.initialImmersiveState,
+    };
+    let systemThemeSnapshot: AndroidSystemThemeState = {
+        ...DEFAULT_SYSTEM_THEME_STATE,
+        ...options.initialSystemTheme,
     };
 
     const plugin = {
@@ -77,6 +95,22 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
         }))),
         setKeepScreenOn: vi.fn(options.setKeepScreenOn ?? (async () => undefined)),
         setSystemBarAppearance: vi.fn(options.setSystemBarAppearance ?? (async () => undefined)),
+        getSystemTheme: vi.fn(options.getSystemTheme ?? (async () => ({ ...systemThemeSnapshot }))),
+        setNativeTheme: vi.fn(options.setNativeTheme ?? (async ({ mode }: { mode: AndroidNativeThemeMode }) => {
+            const effectiveIsDaylight = mode === 'light'
+                ? true
+                : mode === 'dark'
+                    ? false
+                    : systemThemeSnapshot.systemIsDaylight;
+            systemThemeSnapshot = {
+                mode,
+                systemIsDaylight: systemThemeSnapshot.systemIsDaylight,
+                effectiveIsDaylight,
+                surfaceColorHex: effectiveIsDaylight ? '#ffffff' : '#09090b',
+            };
+            return { ...systemThemeSnapshot };
+        })),
+        consumePendingExternalIntent: vi.fn(options.consumePendingExternalIntent ?? (async () => ({ intent: null }))),
         setBackInterceptionEnabled: vi.fn(options.setBackInterceptionEnabled ?? (async () => undefined)),
         setGestureExclusionRects: vi.fn(options.setGestureExclusionRects ?? (async () => undefined)),
         addListener: vi.fn(async (eventName: string, listener: (event: unknown) => void) => {

@@ -7933,7 +7933,14 @@ export default {
       "externalBrowserUnavailableCopied": "Tidak dapat membuka browser eksternal; tautan disalin ke papan klip",
       "externalBrowserUnavailable": "Tidak dapat membuka browser eksternal; pastikan aplikasi browser terpasang",
       "sharedLinkReceived": "Tautan yang dibagikan diterima dan diisikan ke kolom pencarian",
-      "sharedTextReceived": "Teks yang dibagikan diterima dan diisikan ke kolom pencarian"
+      "sharedTextReceived": "Teks yang dibagikan diterima dan diisikan ke kolom pencarian",
+      "deepLinkSearchOpened": "Membuka pencarian dari tautan: {{query}}",
+      "deepLinkPlayOpened": "Melanjutkan pemutaran dari tautan",
+      "deepLinkPlayNoTrack": "Belum ada lagu yang dimuat untuk diputar",
+      "deepLinkViewOpened": "Membuka halaman dari tautan",
+      "externalAudioOpened": "Memutar audio eksternal: {{title}}",
+      "externalAudioOpenFailed": "Tidak dapat membuka file audio yang dipilih",
+      "externalIntentUnsupported": "Tautan atau konten yang dibagikan ini belum didukung"
     },
     "playback": {
       "keepScreenOnDesc": "Jaga layar Android tetap menyala selama pemutaran (terhubung dengan tombol Layar Tetap Aktif di pemutar)."

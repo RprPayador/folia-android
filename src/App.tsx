@@ -1490,7 +1490,11 @@ export default function App() {
         isDaylight,
         backgroundColor: appStyle['--bg-color'],
         onNavigateHome: navigateToHome,
+        onNavigateToPlayer: navigateToPlayer,
         onNavigateBackFromLattice: navigateBackFromLattice,
+        onPlayExternalAudio: async song => {
+            await onPlayLocalSong(song, [song], { shouldNavigateToPlayer: true });
+        },
         onCloseOverlay: () => {
             if (useLoginWindowStore.getState().isOpen) {
                 closeLoginWindow();

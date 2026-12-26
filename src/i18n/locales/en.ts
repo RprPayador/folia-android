@@ -7936,7 +7936,14 @@ export default {
       "externalBrowserUnavailableCopied": "Could not open an external browser; link copied to clipboard",
       "externalBrowserUnavailable": "Could not open an external browser; please check that a browser app is installed",
       "sharedLinkReceived": "Received shared link and filled search box",
-      "sharedTextReceived": "Received shared text and filled search box"
+      "sharedTextReceived": "Received shared text and filled search box",
+      "deepLinkSearchOpened": "Opened search from link: {{query}}",
+      "deepLinkPlayOpened": "Resumed playback from link",
+      "deepLinkPlayNoTrack": "No track is currently loaded to play",
+      "deepLinkViewOpened": "Opened view from link",
+      "externalAudioOpened": "Playing external audio: {{title}}",
+      "externalAudioOpenFailed": "Could not open the selected audio file",
+      "externalIntentUnsupported": "This link or shared content is not supported yet"
     },
     "playback": {
       "keepScreenOnDesc": "Keep the Android display awake while playing (shared with the Player's Keep Awake toggle)."

@@ -77,6 +77,8 @@ class FoliaAndroidPlugin : Plugin() {
         const val BACKGROUND_BROWSER_EVENT = "folia-android-background"
         const val SOURCE_AUTH_CHANGED_BROWSER_EVENT = "folia-android-source-auth-changed"
         const val LOCAL_SCAN_PROGRESS_BROWSER_EVENT = "folia-android-local-scan-progress"
+        const val SYSTEM_THEME_CHANGED_BROWSER_EVENT = SystemThemeStateTracker.WEB_EVENT_NAME
+        const val EXTERNAL_INTENT_BROWSER_EVENT = IncomingIntentParser.WEB_EVENT_NAME
 
         @Volatile
         var activeInstance: FoliaAndroidPlugin? = null
@@ -344,6 +346,9 @@ class FoliaAndroidPlugin : Plugin() {
     internal var setBackInterceptionEnabledOverride: ((Boolean) -> Unit)? = null
     internal var setGestureExclusionRectsOverride: ((List<CssExclusionRect>) -> Unit)? = null
     internal var webViewMemoryTrimOverride: (() -> Unit)? = null
+    internal var getSystemThemeOverride: (() -> SystemThemeSnapshot)? = null
+    internal var setNativeThemeOverride: ((String?) -> SystemThemeSnapshot)? = null
+    internal var consumePendingExternalIntentOverride: (() -> ExternalIntentPayload?)? = null
 
     private val aiSecretStore: AndroidKeystoreSecretStore by lazy {
         AndroidKeystoreSecretStore.create(context)
@@ -889,6 +894,82 @@ class FoliaAndroidPlugin : Plugin() {
         notifyListeners("safeAreaInsetsChanged", buildSystemBarsPayload(state), true)
     }
 
+    internal fun buildSystemThemePayload(snapshot: SystemThemeSnapshot): JSObject = JSObject().apply {
+        put("mode", snapshot.mode.wireValue)
+        put("systemIsDaylight", snapshot.systemIsDaylight)
+        put("effectiveIsDaylight", snapshot.effectiveIsDaylight)
+        put("surfaceColorHex", snapshot.surfaceColorHex)
+        put("seq", snapshot.seq)
+    }
+
+    internal fun emitSystemThemeChanged(snapshot: SystemThemeSnapshot) {
+        if (isDestroyed.get()) return
+        val payload = buildSystemThemePayload(snapshot)
+        val script = SystemThemeStateTracker.buildWebSyncScript(snapshot)
+        val deliver = Runnable {
+            if (isDestroyed.get()) return@Runnable
+            try {
+                bridge?.webView?.evaluateJavascript(script, null)
+            } catch (_: Exception) {
+                // Fall through to Capacitor plugin listener channel.
+            }
+            try {
+                notifyListeners("systemThemeChanged", payload, false)
+            } catch (_: Exception) {
+                // Ignore if bridge is tearing down.
+            }
+        }
+        if (isOnMainThread()) {
+            deliver.run()
+        } else {
+            mainHandler.post(deliver)
+        }
+    }
+
+    internal fun buildExternalIntentPayload(intent: ExternalIntentPayload): JSObject = JSObject().apply {
+        put("seq", intent.seq)
+        put("kind", intent.kind)
+        intent.action?.let { put("action", it) }
+        intent.text?.let { put("text", it) }
+        intent.url?.let { put("url", it) }
+        intent.subject?.let { put("subject", it) }
+        intent.queryHint?.let { put("queryHint", it) }
+        intent.route?.let { put("route", it) }
+        intent.query?.let { put("query", it) }
+        intent.target?.let { put("target", it) }
+        intent.sourceId?.let { put("sourceId", it) }
+        intent.trackId?.let { put("trackId", it) }
+        intent.audioUri?.let { put("audioUri", it) }
+        intent.audioProxyUrl?.let { put("audioProxyUrl", it) }
+        intent.mimeType?.let { put("mimeType", it) }
+        intent.displayName?.let { put("displayName", it) }
+        intent.reason?.let { put("reason", it) }
+    }
+
+    internal fun emitExternalIntent(intent: ExternalIntentPayload) {
+        if (isDestroyed.get()) return
+        val payload = buildExternalIntentPayload(intent)
+        val script = IncomingIntentParser.buildWebDispatchScript(intent)
+        val deliver = Runnable {
+            if (isDestroyed.get()) return@Runnable
+            try {
+                bridge?.webView?.evaluateJavascript(script, null)
+            } catch (_: Exception) {
+                // Fall through to Capacitor plugin listener channel.
+            }
+            try {
+                notifyListeners("externalIntent", payload, false)
+            } catch (_: Exception) {
+                // Ignore if bridge is tearing down.
+            }
+        }
+        if (isOnMainThread()) {
+            deliver.run()
+        } else {
+            mainHandler.post(deliver)
+        }
+    }
+
     private fun buildSystemBarsPayload(state: SystemBarsState): JSObject = JSObject().apply {
         put("top", state.top)
         put("right", state.right)
@@ -1098,6 +1179,46 @@ class FoliaAndroidPlugin : Plugin() {
             }
         }
         call.resolve()
+    }
+
+    @PluginMethod
+    fun getSystemTheme(call: PluginCall) {
+        val snapshot = getSystemThemeOverride?.invoke()
+            ?: (resolveActivity() as? MainActivity)?.getSystemThemeSnapshot()
+            ?: SystemThemeStateTracker.buildSnapshot(
+                mode = NativeThemeMode.SYSTEM,
+                systemIsDaylight = false,
+            )
+        call.resolve(buildSystemThemePayload(snapshot))
+    }
+
+    @PluginMethod
+    fun setNativeTheme(call: PluginCall) {
+        val rawMode = call.getString("mode") ?: NativeThemeMode.SYSTEM.wireValue
+        val snapshot = setNativeThemeOverride?.invoke(rawMode)
+            ?: (resolveActivity() as? MainActivity)?.setNativeThemeMode(rawMode)
+            ?: SystemThemeStateTracker.buildSnapshot(
+                mode = NativeThemeMode.fromWireValue(rawMode),
+                systemIsDaylight = false,
+            )
+        call.resolve(buildSystemThemePayload(snapshot))
+    }
+
+    @PluginMethod
+    fun consumePendingExternalIntent(call: PluginCall) {
+        val pending = if (consumePendingExternalIntentOverride != null) {
+            consumePendingExternalIntentOverride?.invoke()
+        } else {
+            (resolveActivity() as? MainActivity)?.consumePendingExternalIntent()
+        }
+        val result = JSObject().apply {
+            if (pending != null) {
+                put("intent", buildExternalIntentPayload(pending))
+            } else {
+                put("intent", JSONObject.NULL)
+            }
+        }
+        call.resolve(result)
     }
 
     @PluginMethod

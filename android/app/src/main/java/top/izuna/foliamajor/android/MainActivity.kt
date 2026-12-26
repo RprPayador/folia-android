@@ -14,11 +14,13 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -46,6 +48,8 @@ class MainActivity : BridgeActivity() {
 
     companion object {
         internal const val REQUEST_CODE_POST_NOTIFICATIONS = 4102
+        private const val PREFS_NATIVE_THEME = "folia_native_theme"
+        private const val KEY_NATIVE_THEME_MODE = "mode"
 
         internal fun shouldRepostNotificationOnPermissionChange(
             previouslyGranted: Boolean,
@@ -54,6 +58,7 @@ class MainActivity : BridgeActivity() {
     }
 
     private val systemBarsTracker = SystemBarsStateTracker()
+    private var systemThemeTracker = SystemThemeStateTracker()
 
     val currentSystemBarsState: SystemBarsState
         get() = systemBarsTracker.snapshot()
@@ -123,14 +128,22 @@ class MainActivity : BridgeActivity() {
         immersiveRequested = intentState.immersiveRequested
         notificationPermissionRequested = intentState.notificationPermissionRequested
         lastNotificationPermissionGranted = hasNotificationPermission()
-        systemBarsTracker.setLightSystemBars(intentState.lightSystemBarsRequested)
+        systemThemeTracker = SystemThemeStateTracker(
+            initialMode = readPersistedNativeThemeMode(),
+            initialUiMode = resources.configuration.uiMode,
+        )
+        val initialLightBars = if (savedInstanceState != null) {
+            intentState.lightSystemBarsRequested
+        } else {
+            systemThemeTracker.snapshot().effectiveIsDaylight
+        }
+        systemBarsTracker.setLightSystemBars(initialLightBars)
 
         configureEdgeToEdge()
         configureWebView()
         installBackHandler()
         registerNetworkCallback()
-        handleIncomingOAuthRedirect(intent)
-        handleIncomingShareIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -144,8 +157,7 @@ class MainActivity : BridgeActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingOAuthRedirect(intent)
-        handleIncomingShareIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     private fun clearConsumedIntent() {
@@ -154,50 +166,84 @@ class MainActivity : BridgeActivity() {
         })
     }
 
-    private fun handleIncomingOAuthRedirect(incoming: Intent?) {
-        if (incoming == null) return
-        val plugin = FoliaAndroidPlugin.activeInstance
-        pendingHandoff.handleIncomingOAuthRedirect(
-            action = incoming.action,
-            dataUrl = incoming.data?.toString(),
-            flags = incoming.flags,
-            expectedRedirectUri = BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI,
-            isPluginReady = plugin != null,
-            onClearConsumedIntent = ::clearConsumedIntent,
-            onDeliverImmediately = { rawUrl ->
-                plugin?.handleIncomingSoundCloudOAuthCallback(rawUrl)
-            },
-        )
-    }
-
-    internal fun consumePendingOAuthCallbackUrl(): String? =
-        pendingHandoff.consumePendingOAuthCallbackUrl()
-
-    private fun handleIncomingShareIntent(incoming: Intent?) {
+    private fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
         val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)
             ?: incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         val sharedSubject = incoming.getStringExtra(Intent.EXTRA_SUBJECT)
             ?: incoming.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
-        val input = IncomingShareInput(
+        val dataUri = incoming.data
+        val displayName = if (dataUri != null && dataUri.scheme.equals("content", ignoreCase = true)) {
+            queryContentDisplayName(dataUri)
+        } else {
+            null
+        }
+        val input = IncomingIntentInput(
             action = incoming.action,
+            dataUri = dataUri?.toString(),
             mimeType = incoming.type,
             flags = incoming.flags,
             extraText = sharedText,
             extraSubject = sharedSubject,
+            displayName = displayName,
+            expectedOAuthRedirectUri = BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI,
         )
         val plugin = FoliaAndroidPlugin.activeInstance
-        pendingHandoff.handleIncomingShareIntent(
+        pendingHandoff.handleIncomingIntent(
             input = input,
             isPluginReady = plugin != null,
             isWebViewLoaded = webViewPageLoaded && bridge?.webView != null,
             nextSeq = { shareContentSeq.incrementAndGet() },
             onClearConsumedIntent = ::clearConsumedIntent,
+            onDeliverOAuthImmediately = { rawUrl ->
+                plugin?.handleIncomingSoundCloudOAuthCallback(rawUrl)
+            },
             onDeliverVerificationImmediately = { detected ->
                 plugin?.handleIncomingVerificationLink(detected)
             },
-            onFlushSharedContent = ::dispatchSharedContentToWebView,
+            onAuthorizeExternalAudioUri = { uri ->
+                localMediaProxy.authorizeExternalAudioUri(uri)
+            },
+            onDeliverExternalIntentImmediately = ::dispatchExternalIntentToWebView,
         )
+    }
+
+    private fun queryContentDisplayName(uri: android.net.Uri): String? {
+        return try {
+            contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0 && !cursor.isNull(idx)) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun consumePendingOAuthCallbackUrl(): String? =
+        pendingHandoff.consumePendingOAuthCallbackUrl()
+
+    internal fun consumePendingExternalIntent(): ExternalIntentPayload? =
+        pendingHandoff.consumePendingExternalIntent()
+
+    private fun dispatchExternalIntentToWebView(payload: ExternalIntentPayload) {
+        val plugin = FoliaAndroidPlugin.activeInstance
+        if (plugin != null) {
+            plugin.emitExternalIntent(payload)
+            return
+        }
+        val webView = bridge?.webView ?: return
+        val js = IncomingIntentParser.buildWebDispatchScript(payload)
+        webView.post { webView.evaluateJavascript(js, null) }
     }
 
     private fun flushPendingSharedContentToWebView() {
@@ -205,6 +251,14 @@ class MainActivity : BridgeActivity() {
         val payload = pendingHandoff.consumePendingSharedContent() ?: return
         val js = IncomingShareIntentResolver.buildWebDispatchScript(payload)
         webView.post { webView.evaluateJavascript(js, null) }
+    }
+
+    private fun flushPendingExternalIntentToWebView() {
+        pendingHandoff.flushPendingExternalIntentIfReady(
+            isPluginReady = FoliaAndroidPlugin.activeInstance != null,
+            isWebViewLoaded = webViewPageLoaded && bridge?.webView != null,
+            onDeliver = ::dispatchExternalIntentToWebView,
+        )
     }
 
     private fun dispatchSharedContentToWebView(payload: SharedContentPayload) {
@@ -215,6 +269,58 @@ class MainActivity : BridgeActivity() {
 
     internal fun consumePendingVerificationLink(): DetectedVerificationLink? =
         pendingHandoff.consumePendingVerificationLink()
+
+    private fun readPersistedNativeThemeMode(): NativeThemeMode {
+        return try {
+            val prefs = getSharedPreferences(PREFS_NATIVE_THEME, Context.MODE_PRIVATE)
+            NativeThemeMode.fromWireValue(prefs.getString(KEY_NATIVE_THEME_MODE, null))
+        } catch (_: Exception) {
+            NativeThemeMode.SYSTEM
+        }
+    }
+
+    private fun persistNativeThemeMode(mode: NativeThemeMode) {
+        try {
+            getSharedPreferences(PREFS_NATIVE_THEME, Context.MODE_PRIVATE).edit {
+                putString(KEY_NATIVE_THEME_MODE, mode.wireValue)
+            }
+        } catch (_: Exception) {
+            // Ignore preference write failure.
+        }
+    }
+
+    internal fun getSystemThemeSnapshot(): SystemThemeSnapshot = systemThemeTracker.snapshot()
+
+    internal fun setNativeThemeMode(rawMode: String?): SystemThemeSnapshot {
+        val mode = NativeThemeMode.fromWireValue(rawMode)
+        persistNativeThemeMode(mode)
+        val changed = systemThemeTracker.setThemeMode(mode)
+        val snapshot = changed ?: systemThemeTracker.snapshot()
+        runOnUiThread {
+            applyNativeSurfaceBackground(snapshot.effectiveIsDaylight)
+        }
+        if (changed != null) {
+            dispatchSystemThemeChanged(changed)
+        }
+        return snapshot
+    }
+
+    private fun handleUiModeConfigurationChange(uiMode: Int) {
+        val next = systemThemeTracker.updateSystemUiMode(uiMode) ?: return
+        applyNativeSurfaceBackground(next.effectiveIsDaylight)
+        dispatchSystemThemeChanged(next)
+    }
+
+    private fun dispatchSystemThemeChanged(snapshot: SystemThemeSnapshot) {
+        val plugin = FoliaAndroidPlugin.activeInstance
+        if (plugin != null) {
+            plugin.emitSystemThemeChanged(snapshot)
+            return
+        }
+        val webView = bridge?.webView ?: return
+        val js = SystemThemeStateTracker.buildWebSyncScript(snapshot)
+        webView.post { webView.evaluateJavascript(js, null) }
+    }
 
     @Suppress("DEPRECATION")
     internal fun applyEdgeToEdgeWindowPolicy(targetWindow: android.view.Window?) {
@@ -322,7 +428,9 @@ class MainActivity : BridgeActivity() {
             isInMultiWindowMode = multiWindowMode,
         )
 
-    private fun applyNativeSurfaceBackground(light: Boolean = lightSystemBarsRequested) {
+    private fun resolveNativeSurfaceLight(): Boolean = systemThemeTracker.snapshot().effectiveIsDaylight
+
+    private fun applyNativeSurfaceBackground(light: Boolean = resolveNativeSurfaceLight()) {
         val surfaceColor = EdgeToEdgeWindowPolicy.resolveSurfaceBackgroundColorInt(light)
         val currentBackground = window.decorView.background as? ColorDrawable
         if (currentBackground?.color != surfaceColor) {
@@ -408,7 +516,7 @@ class MainActivity : BridgeActivity() {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.isAppearanceLightStatusBars = light
         controller.isAppearanceLightNavigationBars = light
-        applyNativeSurfaceBackground(light)
+        applyNativeSurfaceBackground()
     }
 
     private fun applyImmersiveToWindow(enabled: Boolean) {
@@ -472,6 +580,7 @@ class MainActivity : BridgeActivity() {
                 systemBarsTracker.markPageReloaded()
                 systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
                 flushPendingSharedContentToWebView()
+                flushPendingExternalIntentToWebView()
             },
         )
     }
@@ -637,6 +746,7 @@ class MainActivity : BridgeActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         clearGestureExclusionRects()
+        handleUiModeConfigurationChange(newConfig.uiMode)
         val reapply = Runnable {
             applyImmersiveToWindow(resolveEffectiveImmersive())
             applyNativeSurfaceBackground()
@@ -649,6 +759,7 @@ class MainActivity : BridgeActivity() {
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         clearGestureExclusionRects()
+        handleUiModeConfigurationChange(newConfig.uiMode)
         val reapply = { multiWindow: Boolean ->
             applyImmersiveToWindow(resolveEffectiveImmersive(multiWindow))
             applyNativeSurfaceBackground()
@@ -698,6 +809,7 @@ class MainActivity : BridgeActivity() {
             webViewPageLoaded = webViewPageLoaded && bridge?.webView != null,
             onFlushSharedContent = ::dispatchSharedContentToWebView,
         )
+        flushPendingExternalIntentToWebView()
     }
 
     override fun onStart() {
