@@ -25,7 +25,7 @@ import type { FumeStageDriver, FumeStageScene } from './fumeStage';
 import { useFumeCanvasStage } from './useFumeCanvasStage';
 import { useFirstFrameDrawn } from '../styleTransition/firstFrame';
 import { ARRIVING_MARK } from '../preview/frozenPicture';
-import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
+import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage, useVisualizerContainerSize } from '../splitStageLayout';
 
 // This mode is basically "turn the whole lyric into an article, then move a camera through it".
 // So the pipeline is much bigger than the others: prebuild the article layout, split it into blocks/render lines/graphemes,
@@ -53,6 +53,12 @@ const keepFumeLayout = (key: string, article: FumeArticleLayout | null) => {
 };
 
 const LAYOUT_REBUILD_DEBOUNCE_MS = 96;
+
+interface CommittedFumeLayout {
+    article: FumeArticleLayout | null;
+    safeInsetLeft: number;
+    articleViewport: ViewportSize;
+}
 
 const VisualizerFume: React.FC<VisualizerProps> = (props) => {
     const {
@@ -84,21 +90,28 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
     const cameraStateRef = useRef<FumeCameraState>(createFumeCameraState());
     const layoutBuildVersionRef = useRef(0);
     const hasResolvedArticleRef = useRef(false);
-    const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 });
-    const [article, setArticle] = useState<FumeArticleLayout | null>(null);
-    const [isLayoutPending, setIsLayoutPending] = useState(false);
-    const [hasPrintedContent, setHasPrintedContent] = useState(false);
-    const hasPrintedContentRef = useRef(false);
+    const viewport = useVisualizerContainerSize(viewportRef);
     const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
-    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
-    const articleViewport = useMemo<ViewportSize>(() => (
-        safeInsetLeft > 0
+    const targetSafeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
+    const targetArticleViewport = useMemo<ViewportSize>(() => (
+        targetSafeInsetLeft > 0
             ? {
-                width: Math.max(320, Math.round(viewport.width * (1 - safeInsetLeft))),
+                width: Math.max(320, Math.round(viewport.width * (1 - targetSafeInsetLeft))),
                 height: viewport.height,
             }
             : viewport
-    ), [safeInsetLeft, viewport]);
+    ), [targetSafeInsetLeft, viewport]);
+    const [committedLayout, setCommittedLayout] = useState<CommittedFumeLayout>({
+        article: null,
+        safeInsetLeft: targetSafeInsetLeft,
+        articleViewport: targetArticleViewport,
+    });
+    const article = committedLayout.article;
+    const committedSafeInsetLeft = article ? committedLayout.safeInsetLeft : targetSafeInsetLeft;
+    const committedArticleViewport = article ? committedLayout.articleViewport : targetArticleViewport;
+    const [isLayoutPending, setIsLayoutPending] = useState(false);
+    const [hasPrintedContent, setHasPrintedContent] = useState(false);
+    const hasPrintedContentRef = useRef(false);
     // The first layout of a song is the slow part of this style's start (about a second on a slow
     // machine, in slices): a style switch waits until the article is laid out and drawn, or there is
     // none to lay out.
@@ -107,28 +120,6 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
     useEffect(() => {
         currentLineIndexRef.current = currentLineIndex;
     }, [currentLineIndex]);
-
-    useEffect(() => {
-        const element = viewportRef.current;
-        if (!element) {
-            return;
-        }
-
-        const observer = new ResizeObserver(entries => {
-            const entry = entries[0];
-            if (!entry) return;
-            const nextWidth = entry.contentRect.width;
-            const nextHeight = entry.contentRect.height;
-            setViewport(previous => (
-                previous.width === nextWidth && previous.height === nextHeight
-                    ? previous
-                    : { width: nextWidth, height: nextHeight }
-            ));
-        });
-
-        observer.observe(element);
-        return () => observer.disconnect();
-    }, []);
 
     const runtime = useMemo(() => {
         const activeLine = lines[currentLineIndex] ?? null;
@@ -183,13 +174,19 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
 
         if (viewport.width <= 0 || viewport.height <= 0 || lines.length === 0) {
             hasResolvedArticleRef.current = false;
-            setArticle(null);
+            setCommittedLayout({
+                article: null,
+                safeInsetLeft: targetSafeInsetLeft,
+                articleViewport: targetArticleViewport,
+            });
             setIsLayoutPending(false);
             if (lines.length === 0) firstFrameDrawn();
             return;
         }
 
-        setIsLayoutPending(true);
+        if (!hasResolvedArticleRef.current) {
+            setIsLayoutPending(true);
+        }
 
         let rafId = 0;
         let timeoutId = 0;
@@ -202,7 +199,7 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
                     return;
                 }
 
-                const layoutCacheKey = buildLayoutCacheKey(lines, articleViewport, layoutTheme, lyricsFontScale, layoutFumeTuning);
+                const layoutCacheKey = buildLayoutCacheKey(lines, targetArticleViewport, layoutTheme, lyricsFontScale, layoutFumeTuning);
                 const applyArticle = (nextArticle: FumeArticleLayout | null) => {
                     if (layoutBuildVersionRef.current !== requestVersion) {
                         return;
@@ -210,7 +207,11 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
 
                     keepFumeLayout(layoutCacheKey, nextArticle);
                     hasResolvedArticleRef.current = nextArticle !== null;
-                    setArticle(nextArticle);
+                    setCommittedLayout({
+                        article: nextArticle,
+                        safeInsetLeft: targetSafeInsetLeft,
+                        articleViewport: targetArticleViewport,
+                    });
                     setIsLayoutPending(false);
                     if (!nextArticle) firstFrameDrawn();
                 };
@@ -220,7 +221,7 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
                 }
                 // Laying a whole song out is long work on a slow machine: done in slices, frames keep coming.
                 stopLayout = runLayoutInSlices(
-                    buildArticleLayout(lines, articleViewport, layoutTheme, lyricsFontScale, layoutFumeTuning),
+                    buildArticleLayout(lines, targetArticleViewport, layoutTheme, lyricsFontScale, layoutFumeTuning),
                     applyArticle,
                 );
             }, delay);
@@ -231,7 +232,7 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
             window.clearTimeout(timeoutId);
             stopLayout?.();
         };
-    }, [articleViewport, firstFrameDrawn, layoutFumeTuning, layoutTheme, lines, lyricsFontScale, viewport.height, viewport.width]);
+    }, [firstFrameDrawn, layoutFumeTuning, layoutTheme, lines, lyricsFontScale, targetArticleViewport, targetSafeInsetLeft, viewport.height, viewport.width]);
     const lastRenderableLine = useMemo(() => {
         for (let index = lines.length - 1; index >= 0; index -= 1) {
             const line = lines[index];
@@ -263,8 +264,8 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
         [article?.height, article?.paperBounds, article?.width, seed, theme.name, viewport],
     );
     const overviewCamera = useMemo(
-        () => (article ? resolveArticleOverviewCamera(article, articleViewport) : null),
-        [article, articleViewport],
+        () => (article ? resolveArticleOverviewCamera(article, committedArticleViewport) : null),
+        [article, committedArticleViewport],
     );
     const cameraSpeed = resolvedFumeTuning.cameraSpeed;
     const glowIntensity = resolvedFumeTuning.glowIntensity;
@@ -300,19 +301,19 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
         textHoldRatio,
         showText,
         staticMode,
-        safeInsetLeft,
+        safeInsetLeft: committedSafeInsetLeft,
     }), [
         article,
         backgroundObjectOpacity,
         backgroundScene,
         cameraSpeed,
+        committedSafeInsetLeft,
         glowIntensity,
         lines,
         overviewCamera,
         overviewStartTime,
         passedFadeDuration,
         resolvedFumeTuning.cameraTrackingMode,
-        safeInsetLeft,
         showPrintStamp,
         showText,
         staticMode,
@@ -371,7 +372,7 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
                     <p className="sr-only">{runtime.activeLine.fullText}</p>
                 ) : null}
 
-                {isLayoutPending && (
+                {isLayoutPending && !article && (
                     // The layout runs while frames keep coming: a picture made of this stage waits for the article.
                     <motion.div
                         {...{ [ARRIVING_MARK]: '' }}

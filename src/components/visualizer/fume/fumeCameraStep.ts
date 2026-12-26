@@ -3,7 +3,7 @@ import type { FumeBackgroundScene } from './FumeBackground';
 import type { CameraRetargetState, CameraTarget, CameraViewTarget, FumeArticleLayout, ViewportSize } from './fumeTypes';
 import { clamp, easeInOutCubic, easeOutCubic, mix, quadraticBezier } from './fumeMath';
 import { resolvePrintedGraphemeCount, resolvePrintedGraphemeProgress } from './fumeReveal';
-import { CAMERA_SCALE_MAX, CAMERA_SCALE_MIN, OVERVIEW_CAMERA_SOURCE, resolveBlockEntryFocusPoint, resolveCameraRetargetDuration, resolveCameraScaleForBlock, resolveFocusBlock, resolveOverviewFlightBridge, resolveOverviewRetargetDuration, resolveSmoothBlockFocusPoint, resolveSteppedBlockFocusPoint } from './fumeCamera';
+import { CAMERA_SCALE_MAX, CAMERA_SCALE_MIN, OVERVIEW_CAMERA_SOURCE, constrainBlockFocusPointToViewport, resolveBlockEntryFocusPoint, resolveCameraRetargetDuration, resolveCameraScaleForBlock, resolveFocusBlock, resolveOverviewFlightBridge, resolveOverviewRetargetDuration, resolveSmoothBlockFocusPoint, resolveSteppedBlockFocusPoint } from './fumeCamera';
 
 // src/components/visualizer/fume/fumeCameraStep.ts
 // The fume camera's per-frame motion, independent of the renderer: pick the target (focus block, the
@@ -149,10 +149,16 @@ export const stepFumeCamera = (state: FumeCameraState, input: FumeCameraStepInpu
                     time,
                 ),
             );
-        entryFocusPoint = resolveBlockEntryFocusPoint(focusBlock);
-        targetCameraX = focusPoint.x;
-        targetCameraY = focusPoint.y;
         targetCameraScale = resolveCameraScaleForBlock(focusBlock, viewport);
+        const constrainedFocusPoint = constrainBlockFocusPointToViewport(
+            focusBlock,
+            focusPoint,
+            viewport,
+            targetCameraScale,
+        );
+        entryFocusPoint = resolveBlockEntryFocusPoint(focusBlock, viewport, targetCameraScale);
+        targetCameraX = constrainedFocusPoint.x;
+        targetCameraY = constrainedFocusPoint.y;
 
         if (state.retarget.sourceLineIndex !== focusBlock.sourceLineIndex) {
             state.retarget = {
