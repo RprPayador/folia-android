@@ -224,6 +224,7 @@ export async function loadOnlineSongLyrics(
     // An item of a kind with no lyrics (a video, say: plan §4.4) is never asked for any, nor matched.
     const itemLyrics = itemTraits(song).lyrics;
     if (itemLyrics === 'none') {
+        if (isAbortedOrStale()) return;
         onStateChange?.(null);
         onLyrics(null);
         onDone();
@@ -315,7 +316,13 @@ export async function loadOnlineSongLyrics(
             chorusRanges: [],
           }
         : await (async () => {
-            const result = await omni.getLyrics(song, { userId });
+            let result: Awaited<ReturnType<typeof omni.getLyrics>>;
+            try {
+                result = await omni.getLyrics(song, { userId });
+            } catch (error) {
+                if (isAbortedOrStale()) return null;
+                throw error;
+            }
             return {
                 mainLrc: result.mainText ?? null,
                 yrcLrc: result.wordByWordText ?? null,
@@ -325,6 +332,7 @@ export async function loadOnlineSongLyrics(
                 chorusRanges: result.chorusRanges || [],
             };
         })();
+    if (!processed) return;
     const parsedLyrics = processed.lyrics;
 
     if (isAbortedOrStale()) return;

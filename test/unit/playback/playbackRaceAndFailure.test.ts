@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePlaybackAudioBridge } from '@/components/app/playback/bridges/usePlaybackAudioBridge';
 import { playAudioElementAfterSeek } from '@/components/app/playback/playAudioElementSafely';
 import { useAndroidNativeBridge } from '@/hooks/useAndroidNativeBridge';
-import { selectDisplayPlayerState, usePlaybackStore } from '@/stores/usePlaybackStore';
+import { handleOnlineMediaFailure } from '@/components/app/playback/handleOnlineMediaFailure';
+import { reloadAudioSrc, selectDisplayPlayerState, setAudioSrc, usePlaybackStore } from '@/stores/usePlaybackStore';
 import { useStatusMessageStore } from '@/stores/useStatusMessageStore';
 import { PlayerState, type SongResult } from '@/types';
 
@@ -227,6 +228,81 @@ describe('usePlaybackAudioBridge play/pause race and failure handling', () => {
             expect.objectContaining({ stage: 'autoplay', songId: '25884677', code: 'NotSupportedError' }),
             notSupported,
         );
+    });
+
+    it('reloads and autoplays native <audio> on same-URL reloadAudioSrc, skips on second failure, and leaves plain setAudioSrc deduplicated', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const sameUrl = 'https://cdn.example/same-url-recovery.mp3';
+        const deck = createMockDeck(sameUrl);
+        deck.load.mockImplementation(() => {
+            deck.error = null;
+        });
+
+        usePlaybackStore.setState({
+            currentSong: songA,
+            audioSrc: sameUrl,
+            reloadToken: 0,
+            playerState: PlayerState.IDLE,
+            isLoadingToPlay: true,
+        });
+        const shouldAutoPlayRef = { current: false };
+        mountBridge(deck, shouldAutoPlayRef);
+
+        // Plain setAudioSrc with the same URL does NOT bump reloadToken or call load().
+        await act(async () => {
+            setAudioSrc(sameUrl);
+            await Promise.resolve();
+        });
+        expect(usePlaybackStore.getState().reloadToken).toBe(0);
+        expect(deck.load).not.toHaveBeenCalled();
+
+        // Simulate media error + first recovery returning the exact same URL via reloadAudioSrc.
+        deck.error = { code: 2, message: 'MEDIA_ERR_NETWORK' };
+        let recoveredOnce = false;
+        const recoverOnlinePlaybackSource = vi.fn(async () => {
+            if (!recoveredOnce) {
+                recoveredOnce = true;
+                shouldAutoPlayRef.current = true;
+                reloadAudioSrc(sameUrl);
+                return { recovered: true as const };
+            }
+            return { recovered: false as const };
+        });
+        const skipAfterPlaybackFailure = vi.fn();
+
+        await act(async () => {
+            await handleOnlineMediaFailure({
+                audioElement: deck as unknown as HTMLAudioElement,
+                failedSrc: sameUrl,
+                song: songA,
+                autoplay: true,
+                recoverOnlinePlaybackSource,
+                skipAfterPlaybackFailure,
+            });
+            await Promise.resolve();
+        });
+
+        expect(usePlaybackStore.getState().reloadToken).toBe(1);
+        expect(deck.load).toHaveBeenCalledTimes(1);
+        expect(deck.error).toBeNull();
+        expect(deck.play).toHaveBeenCalledTimes(1);
+        expect(skipAfterPlaybackFailure).not.toHaveBeenCalled();
+
+        // Second media error on the same URL hits dedup -> must invoke skipAfterPlaybackFailure.
+        deck.error = { code: 2, message: 'MEDIA_ERR_NETWORK' };
+        await act(async () => {
+            await handleOnlineMediaFailure({
+                audioElement: deck as unknown as HTMLAudioElement,
+                failedSrc: sameUrl,
+                song: songA,
+                autoplay: true,
+                recoverOnlinePlaybackSource,
+                skipAfterPlaybackFailure,
+            });
+            await Promise.resolve();
+        });
+        expect(skipAfterPlaybackFailure).toHaveBeenCalledTimes(1);
+        warnSpy.mockRestore();
     });
 });
 

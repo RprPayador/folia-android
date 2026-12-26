@@ -25,6 +25,7 @@ type AddressRefs = {
 const WATCHED = [
     ['setCurrentSong', 'song', 'currentSong'],
     ['setAudioSrc', 'audio', 'audioSrc'],
+    ['reloadAudioSrc', 'audio', 'audioSrc'],
     ['setPlayQueue', 'queue', 'playQueue'],
     ['setCachedCoverUrl', 'cover', 'cachedCoverUrl'],
 ] as const;
@@ -46,6 +47,7 @@ export const resetPlaybackStore = () => {
         ...ownSetters,
         currentSong: null,
         audioSrc: null,
+        reloadToken: 0,
         lyrics: null,
         cachedCoverUrl: null,
         duration: 0,

@@ -176,10 +176,12 @@ function mount({ address = false, localSongs = [] as LocalSong[], onPlayLocalSon
     env.note = watch.note;
     env.detail = watch.detail;
     const interruptStage = vi.fn();
+    const setLyrics = vi.fn((lyrics: unknown) => watch.note(`lyrics=${lyrics ? 'set' : 'null'}`));
+    const setIsLyricsLoading = vi.fn();
     const queue = usePlaybackQueueController({
         localSongs, onPlayLocalSong, localLibraryCatalog: {}, isNowPlayingStageActive: false,
-        setLyrics: (lyrics: unknown) => watch.note(`lyrics=${lyrics ? 'set' : 'null'}`),
-        setIsLyricsLoading: vi.fn(),
+        setLyrics,
+        setIsLyricsLoading,
         navigateToPlaybackView: vi.fn(),
         persistLastPlaybackCache: vi.fn(async () => undefined),
         restoreCachedThemeForSong: vi.fn(async () => { watch.note('wait theme'); }),
@@ -193,13 +195,14 @@ function mount({ address = false, localSongs = [] as LocalSong[], onPlayLocalSon
         currentOnlineAudioUrlFetchedAtRef: refs.currentOnlineAudioUrlFetchedAtRef,
         lastAudioRecoverySourceRef: refs.lastAudioRecoverySourceRef,
     } as never);
-    return { refs, watch, queue, interruptStage };
+    return { refs, watch, queue, interruptStage, setLyrics, setIsLyricsLoading };
 }
 
 const deferred = <T,>() => {
     let resolve!: (value: T) => void;
-    const promise = new Promise<T>(done => { resolve = done; });
-    return { promise, resolve };
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
 };
 
 describe('playSong and the current song (online)', () => {
@@ -759,5 +762,43 @@ describe('playSong and the audio address (online)', () => {
 
         lyricsGateA.resolve();
         await firstPlay;
+    });
+
+    it('does not clobber the active song lyrics, isLyricsLoading gate, or status message when a stale song lyric fetch rejects', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const { queue, setLyrics, setIsLyricsLoading } = mount();
+        const lyricsGateA = deferred<void>();
+        const lyricsGateB = deferred<void>();
+        env.lyricsGate.set('1', lyricsGateA.promise);
+        env.lyricsGate.set('2', lyricsGateB.promise);
+
+        const firstPlay = queue.playSong(songA, [songA, songB]);
+        await vi.waitFor(() => expect(env.lyricCallbacks.has('1')).toBe(true));
+
+        // Quickly switch to song B while song A's lyric fetch is still pending.
+        const secondPlay = queue.playSong(songB, [songA, songB]);
+        await vi.waitFor(() => expect(env.lyricCallbacks.has('2')).toBe(true));
+
+        setLyrics.mockClear();
+        setIsLyricsLoading.mockClear();
+        useStatusMessageStore.setState({ message: { type: 'info', text: 'songB-status' } });
+
+        // Song A's lyric fetch rejects after switching to song B.
+        lyricsGateA.reject(new Error('stale lyric network failure'));
+        await firstPlay;
+
+        expect(setLyrics).not.toHaveBeenCalled();
+        expect(setIsLyricsLoading).not.toHaveBeenCalledWith(false);
+        expect(status()).toEqual({ type: 'info', text: 'songB-status' });
+        expect(warnSpy).not.toHaveBeenCalled();
+
+        // Song B's own lyric fetch rejects while B is still current -> must report failure and release gate.
+        lyricsGateB.reject(new Error('current song lyric failure'));
+        await secondPlay;
+
+        expect(setLyrics).toHaveBeenCalledWith(null);
+        expect(setIsLyricsLoading).toHaveBeenCalledWith(false);
+        expect(warnSpy).toHaveBeenCalledWith('[App] Lyric fetch failed', expect.any(Error));
+        warnSpy.mockRestore();
     });
 });

@@ -44,6 +44,7 @@ export interface SyncHlsDeckOptions {
     HlsClass?: HlsAdapterConstructor;
     preferProxy?: boolean;
     allowProxyFallback?: boolean;
+    forceReload?: boolean;
 }
 
 export interface SyncHlsDeckResult {
@@ -335,7 +336,7 @@ export const syncHlsDeckElement = (
     }
 
     const existing = activeBindings.get(element);
-    if (existing && !existing.disposed && existing.sourceUrl === url) {
+    if (!options.forceReload && existing && !existing.disposed && existing.sourceUrl === url) {
         existing.callbacks = callbacks;
         return { active: true, mode: existing.mode, proxied: existing.proxied };
     }

@@ -12,6 +12,7 @@ vi.mock('@/services/onlinePlayback', () => ({
 vi.mock('@/stores/usePlaybackStore', () => ({
     usePlaybackStore: { getState: () => playbackState },
     setAudioSrc: setAudioSrcMock,
+    reloadAudioSrc: setAudioSrcMock,
     setCurrentSong: vi.fn(),
     setPlayQueue: setPlayQueueMock,
 }));
@@ -454,5 +455,20 @@ describe('online playback recovery results', () => {
         await expect(controllerB.recoverOnlinePlaybackSource({ failedSrc: songBProxy1, autoplay: true }))
             .resolves.toEqual({ recovered: true });
         expect(loadAudioSourceMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('invokes reloadAudioSrc even when upstream returns the exact same URL so downstream decks reload deterministically', async () => {
+        const sameUrl = 'https://cdn.example/static-track.mp3';
+        const { controller } = createController(sameUrl);
+        loadAudioSourceMock.mockResolvedValueOnce({ kind: 'ok', audioSrc: sameUrl });
+
+        await expect(controller.recoverOnlinePlaybackSource({ failedSrc: sameUrl, autoplay: true }))
+            .resolves.toEqual({ recovered: true });
+        expect(setAudioSrcMock).toHaveBeenCalledWith(sameUrl);
+
+        // Second non-forced failure on the exact same URL hits dedup and returns recovered: false.
+        await expect(controller.recoverOnlinePlaybackSource({ failedSrc: sameUrl, autoplay: true }))
+            .resolves.toEqual({ recovered: false });
+        expect(loadAudioSourceMock).toHaveBeenCalledTimes(1);
     });
 });

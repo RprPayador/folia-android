@@ -4,6 +4,7 @@ import {
     isHlsAudioUrl,
     syncHlsDeckElement,
 } from '../../../../services/hlsAudioPlayback';
+import type { AutomixDeckId } from '../../../../services/automix/automixSession';
 
 // Synchronizes Folia's dual automix `<audio>` decks with `hls.js` when a deck receives an HLS stream URL,
 // ensuring immediate teardown on track change, stop, or unmount while keeping non-HLS streams on native `<audio>`.
@@ -13,6 +14,8 @@ interface UseHlsPlaybackDecksParams {
     deckBElement: HTMLAudioElement | null;
     deckASrc: string | undefined;
     deckBSrc: string | undefined;
+    activeDeck?: AutomixDeckId;
+    reloadToken?: number;
     onActiveDeckFatalError?: (element: HTMLAudioElement, sourceUrl: string) => void;
 }
 
@@ -21,6 +24,8 @@ export function useHlsPlaybackDecks({
     deckBElement,
     deckASrc,
     deckBSrc,
+    activeDeck,
+    reloadToken = 0,
     onActiveDeckFatalError,
 }: UseHlsPlaybackDecksParams) {
     const [hlsReadyRevision, setHlsReadyRevision] = useState(0);
@@ -29,36 +34,56 @@ export function useHlsPlaybackDecks({
 
     const prevDeckARef = useRef<HTMLAudioElement | null>(null);
     const prevDeckBRef = useRef<HTMLAudioElement | null>(null);
+    const prevDeckASrcRef = useRef<string | undefined>(undefined);
+    const prevDeckBSrcRef = useRef<string | undefined>(undefined);
+    const prevDeckAReloadTokenRef = useRef<number>(reloadToken);
+    const prevDeckBReloadTokenRef = useRef<number>(reloadToken);
 
     useEffect(() => {
-        if (prevDeckARef.current && prevDeckARef.current !== deckAElement) {
+        const elementChanged = prevDeckARef.current !== deckAElement;
+        const srcChanged = prevDeckASrcRef.current !== deckASrc;
+        const reloadRequested = prevDeckAReloadTokenRef.current !== reloadToken;
+        prevDeckAReloadTokenRef.current = reloadToken;
+        const forceReload = reloadRequested && (activeDeck === undefined || activeDeck === 'A');
+
+        if (prevDeckARef.current && elementChanged) {
             destroyHlsDeckElement(prevDeckARef.current);
         }
         prevDeckARef.current = deckAElement;
+        prevDeckASrcRef.current = deckASrc;
 
         if (!deckAElement) return;
+        if (!elementChanged && !srcChanged && !forceReload) return;
         syncHlsDeckElement(deckAElement, deckASrc, {
             onManifestParsed: () => setHlsReadyRevision(rev => rev + 1),
             onFatalError: () => {
                 if (deckASrc) fatalRef.current?.(deckAElement, deckASrc);
             },
-        });
-    }, [deckAElement, deckASrc]);
+        }, { forceReload });
+    }, [activeDeck, deckAElement, deckASrc, reloadToken]);
 
     useEffect(() => {
-        if (prevDeckBRef.current && prevDeckBRef.current !== deckBElement) {
+        const elementChanged = prevDeckBRef.current !== deckBElement;
+        const srcChanged = prevDeckBSrcRef.current !== deckBSrc;
+        const reloadRequested = prevDeckBReloadTokenRef.current !== reloadToken;
+        prevDeckBReloadTokenRef.current = reloadToken;
+        const forceReload = reloadRequested && (activeDeck === undefined || activeDeck === 'B');
+
+        if (prevDeckBRef.current && elementChanged) {
             destroyHlsDeckElement(prevDeckBRef.current);
         }
         prevDeckBRef.current = deckBElement;
+        prevDeckBSrcRef.current = deckBSrc;
 
         if (!deckBElement) return;
+        if (!elementChanged && !srcChanged && !forceReload) return;
         syncHlsDeckElement(deckBElement, deckBSrc, {
             onManifestParsed: () => setHlsReadyRevision(rev => rev + 1),
             onFatalError: () => {
                 if (deckBSrc) fatalRef.current?.(deckBElement, deckBSrc);
             },
-        });
-    }, [deckBElement, deckBSrc]);
+        }, { forceReload });
+    }, [activeDeck, deckBElement, deckBSrc, reloadToken]);
 
     useEffect(() => () => {
         destroyHlsDeckElement(prevDeckARef.current);

@@ -237,6 +237,7 @@ export default function App() {
     const {
         currentSong, setCurrentSong,
         audioSrc, setAudioSrc,
+        reloadToken,
         lyrics, setLyricsState,
         cachedCoverUrl, setCachedCoverUrl,
         duration, setDuration,
@@ -249,6 +250,7 @@ export default function App() {
     } = usePlaybackStore(useShallow(state => ({
         currentSong: state.currentSong, setCurrentSong: state.setCurrentSong,
         audioSrc: state.audioSrc, setAudioSrc: state.setAudioSrc,
+        reloadToken: state.reloadToken,
         lyrics: state.lyrics, setLyricsState: state.setLyricsState,
         cachedCoverUrl: state.cachedCoverUrl, setCachedCoverUrl: state.setCachedCoverUrl,
         duration: state.duration, setDuration: state.setDuration,
@@ -1338,6 +1340,8 @@ export default function App() {
         deckBElement: automix.getDeckElement('B'),
         deckASrc,
         deckBSrc,
+        activeDeck: automix.activeDeck,
+        reloadToken,
         onActiveDeckFatalError: (element, failedSrc) => {
             if (isHifiRoute()) return;
             if (!automix.isActiveDeck(element)) {
@@ -1408,6 +1412,7 @@ export default function App() {
      */
     const seekDuringTransitionRef = useRef<(time: number) => boolean>(() => false);
     const pauseDuringTransitionRef = useRef<() => boolean>(() => false);
+    const seekMainAudioRef = useRef<(time: number) => void>(() => undefined);
     /** Shared by every entry point that can seek while a blend is in flight. */
     const seekDuringTransition = useCallback((time: number) => seekDuringTransitionRef.current(time), []);
     const handlePauseDuringTransition = useCallback(() => pauseDuringTransitionRef.current(), []);
@@ -1497,6 +1502,9 @@ export default function App() {
         duration: displayDuration,
         currentTime,
         audioRef,
+        getDisplayAudioElement: automix.getDisplayElement,
+        activeDeck: automix.activeDeck,
+        isShowingTail,
         unknownArtistLabel: t('player.unknownArtist'),
         currentView,
         isDaylight,
@@ -1530,16 +1538,14 @@ export default function App() {
         onPrev: () => mediaSessionPrevRef.current(),
         onNext: () => mediaSessionNextRef.current(),
         onSeek: timeSec => {
-            if (audioRef.current) {
-                const rawDuration = Number.isFinite(audioRef.current.duration) && audioRef.current.duration > 0
-                    ? audioRef.current.duration
-                    : displayDuration;
-                const clamped = Number.isFinite(rawDuration) && rawDuration > 0
-                    ? Math.min(Math.max(0, timeSec), rawDuration)
-                    : Math.max(0, timeSec);
-                audioRef.current.currentTime = clamped;
-                currentTime.set(clamped);
-            }
+            const displayEl = automix.getDisplayElement() ?? audioRef.current;
+            const rawDuration = displayEl && Number.isFinite(displayEl.duration) && displayEl.duration > 0
+                ? displayEl.duration
+                : displayDuration;
+            const clamped = Number.isFinite(rawDuration) && rawDuration > 0
+                ? Math.min(Math.max(0, timeSec), rawDuration)
+                : Math.max(0, timeSec);
+            seekMainAudioRef.current(clamped);
         },
     });
     // Linux: on the HiFi route the system media controls come from main's MPRIS, fed the same.
@@ -2141,6 +2147,7 @@ export default function App() {
             void publishStagePlayerPlaybackUpdate();
         }
     }, [publishStagePlayerPlaybackUpdate]);
+    seekMainAudioRef.current = seekMainAudio;
 
     const handleMonetLyricLineSeek = useCallback((lyricTimeSec: number) => {
         if (isNowPlayingControlDisabled) {
