@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { MediaId, OnlineProviderId, ProviderCollection, ProviderUser } from '../types/onlineMusic';
+import { readStoredString, setStoredString } from './storagePrimitives';
 
 // src/stores/useOnlineProviderAccountStore.ts
 
@@ -47,10 +48,7 @@ type OnlineProviderAccountStore = {
 const ACTIVE_PROVIDER_KEY = 'active_online_provider_id';
 
 // There is no default platform: with nothing stored, the first registered one is in effect.
-const getInitialProviderId = (): OnlineProviderId => {
-    if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return '';
-    return localStorage.getItem(ACTIVE_PROVIDER_KEY) || '';
-};
+const getInitialProviderId = (): OnlineProviderId => readStoredString(ACTIVE_PROVIDER_KEY) ?? '';
 
 /**
  * The platform in effect: the chosen one while it is registered; else the one in effect so far while it is
@@ -134,9 +132,7 @@ export const useOnlineProviderAccountStore = create<OnlineProviderAccountStore>(
     activeProviderId: initialProviderId,
     chosenProviderId: initialProviderId,
     setActiveProviderId: providerId => {
-        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
-            localStorage.setItem(ACTIVE_PROVIDER_KEY, providerId);
-        }
+        setStoredString(ACTIVE_PROVIDER_KEY, providerId);
         set({ activeProviderId: providerId, chosenProviderId: providerId });
     },
     settleActiveProvider: registeredIds => {

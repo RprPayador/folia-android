@@ -929,6 +929,7 @@ export default {
     "added_to_play_queue": "Đã thêm vào hàng đợi phát",
     "matchingLyricsAndCover": "Đang khớp lời và bìa...",
     "localSongNotInLibrary": "Bài hát nội bộ phát trước đó không còn trong thư viện",
+    "localLibraryReadFailed": "Không thể đọc thư viện nhạc nội bộ. Vui lòng thử làm mới lại sau.",
     "localFileReauthorize": "Tệp nhạc nội bộ cần cấp quyền lại. Hãy chọn lại từ danh sách nhạc nội bộ.",
     "localFilePlaybackError": "Không thể phát tệp nội bộ (tệp có thể đã bị di chuyển hoặc mất quyền)",
     "localFileAccessError": "Không thể truy cập tệp. Hãy nhập lại thư mục",

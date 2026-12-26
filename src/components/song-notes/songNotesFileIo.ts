@@ -34,7 +34,16 @@ import { importSongNotes, listSongNoteKeys, readAllSongNotesForExport, type Song
 export const exportSongNotesFile = async (): Promise<SongNotesFileExport | 'too-large' | 'cancelled' | null> => {
     const data = await readAllSongNotesForExport();
     if (!data) return null;
-    const exported = serializeSongNotesFile(data, data.rows.some(row => row.key.startsWith('local:')) ? await getLocalSongs() : []);
+    let localSongs: LocalSong[] = [];
+    if (data.rows.some(row => row.key.startsWith('local:'))) {
+        try {
+            localSongs = await getLocalSongs();
+        } catch (error) {
+            console.error('[SongNotes] Failed to read local songs while exporting song notes:', error);
+            return null;
+        }
+    }
+    const exported = serializeSongNotesFile(data, localSongs);
     // 读不回来的文件不导出（读入有上限）。
     if (exported.exportedCount > SONG_NOTES_FILE_MAX_SONGS || exported.content.length > SONG_NOTES_FILE_MAX_BYTES) return 'too-large';
     const result = await downloadText(

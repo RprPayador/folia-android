@@ -215,13 +215,25 @@ export const saveLocalSongs = async (songs: LocalSong[]): Promise<void> => {
   await assignImportedSongs(songs);
 };
 
+export type LocalSongsReadResult =
+  | { ok: true; songs: LocalSong[] }
+  | { ok: false; error: unknown };
+
 export const getLocalSongs = async (): Promise<LocalSong[]> => {
   try {
     await ensureLocalLibraryInitialized();
     return await readLocalSongs();
   } catch (error) {
-    console.error('Failed to get local songs', error);
-    return [];
+    console.error('[DB] Failed to get local songs', error);
+    throw error;
+  }
+};
+
+export const getLocalSongsResult = async (): Promise<LocalSongsReadResult> => {
+  try {
+    return { ok: true, songs: await getLocalSongs() };
+  } catch (error) {
+    return { ok: false, error };
   }
 };
 

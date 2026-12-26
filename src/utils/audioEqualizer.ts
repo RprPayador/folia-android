@@ -267,12 +267,11 @@ export const readStoredAudioEqualizerSettings = (): AudioEqualizerSettings => {
         return resolveAudioEqualizerSettings(DEFAULT_AUDIO_EQUALIZER_SETTINGS);
     }
 
-    const saved = window.localStorage.getItem(AUDIO_EQUALIZER_STORAGE_KEY);
-    if (!saved) {
-        return resolveAudioEqualizerSettings(DEFAULT_AUDIO_EQUALIZER_SETTINGS);
-    }
-
     try {
+        const saved = window.localStorage.getItem(AUDIO_EQUALIZER_STORAGE_KEY);
+        if (!saved) {
+            return resolveAudioEqualizerSettings(DEFAULT_AUDIO_EQUALIZER_SETTINGS);
+        }
         return resolveAudioEqualizerSettings(JSON.parse(saved));
     } catch {
         return resolveAudioEqualizerSettings(DEFAULT_AUDIO_EQUALIZER_SETTINGS);
@@ -280,7 +279,12 @@ export const readStoredAudioEqualizerSettings = (): AudioEqualizerSettings => {
 };
 
 export const writeStoredAudioEqualizerSettings = (settings: AudioEqualizerSettings) => {
-    if (typeof window !== 'undefined') {
+    if (typeof window === 'undefined') {
+        return;
+    }
+    try {
         window.localStorage.setItem(AUDIO_EQUALIZER_STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+        // Storage may be unavailable or full in restricted WebViews.
     }
 };
