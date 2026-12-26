@@ -1325,6 +1325,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 mediaCount,
                 onChooseCacheDirectory: handleChooseCacheDirectory,
                 onClear: handleClear,
+                onRefreshCacheUsage: fetchCacheUsage,
             },
             desktop: {
                 model: {

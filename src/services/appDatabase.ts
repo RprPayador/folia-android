@@ -18,6 +18,8 @@ export interface StoredCacheEntry<T = unknown> {
   key: string;
   data: T;
   timestamp: number;
+  size?: number;
+  lastAccessedAt?: number;
 }
 
 export interface ThemeRegistryRecord {
@@ -155,6 +157,34 @@ export class AppDatabase extends Dexie {
     }).upgrade(transaction => transaction.table<LocalSong, string>('local_music').toCollection().modify(song => {
       syncDuplicateImportKey(song);
     }));
+
+    // media_cache LRU metadata: index lastAccessedAt and timestamp so Android/WebView audio quota
+    // pruning can track byte size and recency without loading every audio Blob into memory at once.
+    this.version(3).stores({
+      session: '',
+      api_cache: 'key',
+      user_cache: 'key',
+      media_cache: 'key, lastAccessedAt, timestamp',
+      metadata_cache: 'key',
+      local_music: 'id, localCoverAssetId, albumContextKey, duplicateImportKey',
+      theme_registry: 'fingerprint',
+      local_library_entities: 'id, kind, *normalizedAliases, mergedInto, needsReview, createdAt',
+      local_library_assignments: 'songId, *artistEntityIds, albumEntityId, artistOrigin, albumOrigin',
+      local_cover_assets: 'id',
+    }).upgrade(transaction => (
+      transaction.table<StoredCacheEntry, string>('media_cache')
+        .where('key')
+        .startsWith('audio_')
+        .modify(entry => {
+          const fallbackTimestamp = Number.isFinite(entry.timestamp) ? entry.timestamp : 0;
+          if (typeof entry.lastAccessedAt !== 'number' || !Number.isFinite(entry.lastAccessedAt)) {
+            entry.lastAccessedAt = fallbackTimestamp;
+          }
+          if (typeof entry.size !== 'number' || !Number.isFinite(entry.size) || entry.size < 0) {
+            entry.size = typeof Blob !== 'undefined' && entry.data instanceof Blob ? entry.data.size : 0;
+          }
+        })
+    ));
 
     this.local_music.hook('creating', (_primKey, obj) => {
       syncDuplicateImportKey(obj);
