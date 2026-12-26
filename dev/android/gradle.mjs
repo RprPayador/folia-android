@@ -67,7 +67,14 @@ const result = spawnSync(gradleCmd, fullArgs, {
 });
 
 if (result.error) {
-    console.error('[AndroidGradle] Failed to start Gradle:', result.error);
+    if (result.error.code === 'EACCES') {
+        console.error(
+            `[AndroidGradle] Gradle wrapper is not executable at ${gradleCmd} (EACCES). Run "chmod +x android/gradlew" and try again.`,
+            result.error,
+        );
+    } else {
+        console.error('[AndroidGradle] Failed to start Gradle:', result.error);
+    }
     process.exit(1);
 }
 
