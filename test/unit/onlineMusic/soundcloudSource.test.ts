@@ -1691,4 +1691,143 @@ describe('SoundCloud playlist caching, inflight coalescing, and parallel batch h
         expect(playlistRequests).toBe(5);
         expect(afterWebLogin?.name).toBe('Playlist v5');
     });
+
+    it('declares showsKeptAccountAtStart and clears persisted credentials via transport.clearAuth() on signInRanOut', async () => {
+        let hasCookie = true;
+        const clearAuth = vi.fn(async () => {
+            hasCookie = false;
+            return { hasCookie: false, updatedAt: null };
+        });
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                if (input.url === 'https://soundcloud.com/') {
+                    return okText('<script src="https://a-v2.sndcdn.com/assets/main.js"></script>');
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/main.js')) {
+                    return okText('client_id:"ValidMockClientId9876543210abcd"');
+                }
+                if (input.url.includes('/me')) {
+                    return okJson({ id: 7001, username: 'Listener' });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? Date.now() : null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth,
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const auth = source.capabilities['auth@1'];
+        expect(auth?.showsKeptAccountAtStart).toBe(true);
+
+        const userBefore = await auth?.getLoginStatus();
+        expect(userBefore?.id).toBe('7001');
+
+        await auth?.signInRanOut?.();
+        expect(clearAuth).toHaveBeenCalledTimes(1);
+        expect(hasCookie).toBe(false);
+        expect(await auth?.getLoginStatus()).toBeNull();
+    });
+
+    it('handles signInRanOut safely when transport is absent or clearAuth rejects', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            const envWithoutTransport: SoundCloudSourceEnv = {
+                ...createMockEnv({
+                    request: vi.fn(),
+                    getAuthStatus: vi.fn(),
+                    saveCookie: vi.fn(),
+                    clearAuth: vi.fn(),
+                    openWebLogin: vi.fn(),
+                }),
+                transport: undefined,
+            };
+            const webSource = createSource(envWithoutTransport);
+            await expect(webSource.capabilities['auth@1']?.signInRanOut?.()).resolves.toBeUndefined();
+            disposeSource();
+
+            const failingClearAuth = vi.fn(async () => {
+                throw new Error('keystore unavailable');
+            });
+            const nativeSource = createSource(createMockEnv({
+                request: vi.fn(),
+                getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+                saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+                clearAuth: failingClearAuth,
+                openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+            }));
+            await expect(nativeSource.capabilities['auth@1']?.signInRanOut?.()).resolves.toBeUndefined();
+            expect(failingClearAuth).toHaveBeenCalledTimes(1);
+            expect(warnSpy).toHaveBeenCalledWith(
+                '[SoundCloud] Failed to clear persisted auth after sign-in expired',
+                expect.any(Error),
+            );
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
+
+    it('distinguishes /me 401 caused by stale client_id from expired oauth_token and failed client_id refresh', async () => {
+        let bundleClientId = 'StaleMeClientIdValue111111111111';
+        let homepageAvailable = true;
+        let userTokenValid = true;
+        let meCalls = 0;
+
+        const clearAuth = vi.fn(async () => ({ hasCookie: false, updatedAt: null }));
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                if (input.url === 'https://soundcloud.com/') {
+                    if (!homepageAvailable) {
+                        return { ok: false, status: 503, statusText: 'Service Unavailable', bodyText: '' };
+                    }
+                    return okText('<script src="https://a-v2.sndcdn.com/assets/me-check.js"></script>');
+                }
+                if (input.url.includes('a-v2.sndcdn.com/assets/me-check.js')) {
+                    return okText(`client_id:"${bundleClientId}"`);
+                }
+                if (input.url.includes('/me')) {
+                    meCalls += 1;
+                    const cid = new URL(input.url).searchParams.get('client_id');
+                    if (cid === 'StaleMeClientIdValue111111111111') {
+                        bundleClientId = 'FreshMeClientIdValue222222222222';
+                        return { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
+                    }
+                    if (!userTokenValid) {
+                        return { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
+                    }
+                    return okJson({ id: 7001, username: 'Listener' });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth,
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: true, updatedAt: Date.now() })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const auth = source.capabilities['auth@1'];
+
+        // 1. Stale client_id on /me 401 -> refreshes client_id, retries once, preserves valid user session.
+        const recovered = await auth?.getLoginStatus();
+        expect(recovered?.id).toBe('7001');
+        expect(meCalls).toBe(2);
+        expect(peekCachedSoundCloudClientId()).toBe('FreshMeClientIdValue222222222222');
+        expect(clearAuth).not.toHaveBeenCalled();
+
+        // 2. Expired user oauth_token with healthy client_id -> bounded retry (2 calls), returns null (no infinite loop).
+        userTokenValid = false;
+        const meCallsBeforeExpired = meCalls;
+        const expired = await auth?.getLoginStatus();
+        expect(expired).toBeNull();
+        expect(meCalls - meCallsBeforeExpired).toBe(2);
+
+        // 3. /me returns 401 and client_id refresh fails -> throws network error instead of misclassifying as expired user token.
+        homepageAvailable = false;
+        userTokenValid = false;
+        const err = await auth?.getLoginStatus().catch((e: unknown) => e) as { code?: string };
+        expect(err?.code).toBe('network');
+        expect(clearAuth).not.toHaveBeenCalled();
+    });
 });

@@ -10,7 +10,7 @@ import { getOnlineMusicProvider, listOnlineMusicProviders } from '@/services/onl
 
 const webLoginWithForm = [
     'cancelLogin', 'checkLogin', 'getLoginForm', 'getLoginStatus', 'getLoginTexts', 'logout', 'openLoginPage',
-    'opensLoginPageItself', 'signInRanOut', 'startLogin', 'submitLoginForm',
+    'opensLoginPageItself', 'showsKeptAccountAtStart', 'signInRanOut', 'startLogin', 'submitLoginForm',
 ];
 
 const AUTH_MEMBERS: Record<string, string[]> = {
