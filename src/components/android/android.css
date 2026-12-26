@@ -939,6 +939,88 @@ html[data-android-app='true'] .bravais-seam-home.is-compact {
     padding-top: calc(var(--folia-safe-top, 0px) + 14px);
 }
 
+/* 手机横屏矮视口：压缩垂直间距，配合精简两格底部工具为导航区释放 ≥120px 纵向空间。 */
+html[data-android-app='true'] .bravais-seam .bravais-seam-home.is-short-landscape,
+html[data-android-app='true'] .bravais-seam .bravais-seam-home.is-compact.is-short-landscape {
+    --bravais-home-gap: 2px;
+    gap: 2px;
+    padding-top: calc(var(--folia-safe-top, 0px) + 2px);
+}
+
+html[data-android-app='true'] .bravais-seam-home.is-short-landscape .bravais-seam-home-head,
+html[data-android-app='true'] .bravais-seam-home.is-short-landscape .bravais-seam-home-side {
+    gap: 2px;
+}
+
+html[data-android-app='true'] .bravais-seam-home.is-short-landscape .bravais-seam-tabs {
+    gap: 0;
+}
+
+html[data-android-app='true'] .bravais-seam-home.is-short-landscape .bravais-seam-sections {
+    gap: 2px;
+}
+
+html[data-android-app='true'] .bravais-seam-home.is-short-landscape .bravais-seam-home-middle {
+    padding-top: 4px;
+}
+
+html[data-android-app='true'] .bravais-seam-home.is-short-landscape .bravais-seam-home-body {
+    gap: 2px;
+}
+
+html[data-android-app='true'] .bravais-seam-home.is-short-landscape > .bravais-seam-account {
+    margin-bottom: 0;
+}
+
+html[data-android-app='true'] .bravais-seam-home.is-short-landscape .bravais-seam-tools {
+    gap: 2px;
+}
+
+/* Android 端导航区滚动边界细微视觉提示（配合 bravaisHome.css 双向渐隐及 WebView 110 回退）。 */
+html[data-android-app='true'] .bravais-seam-home-nav.is-overflowing.can-scroll-down {
+    box-shadow: inset 0 -10px 10px -10px rgba(255, 255, 255, 0.24);
+}
+
+html[data-android-app='true'] .bravais-seam-home-nav.is-overflowing.can-scroll-up {
+    box-shadow: inset 0 10px 10px -10px rgba(255, 255, 255, 0.24);
+}
+
+html[data-android-app='true'] .bravais-seam-home-nav.is-overflowing.can-scroll-up.can-scroll-down {
+    box-shadow:
+        inset 0 10px 10px -10px rgba(255, 255, 255, 0.24),
+        inset 0 -10px 10px -10px rgba(255, 255, 255, 0.24);
+}
+
+html[data-android-app='true'] .bravais-root.is-daylight .bravais-seam-home-nav.is-overflowing.can-scroll-down {
+    box-shadow: inset 0 -10px 10px -10px rgba(28, 25, 23, 0.2);
+}
+
+html[data-android-app='true'] .bravais-root.is-daylight .bravais-seam-home-nav.is-overflowing.can-scroll-up {
+    box-shadow: inset 0 10px 10px -10px rgba(28, 25, 23, 0.2);
+}
+
+html[data-android-app='true'] .bravais-root.is-daylight .bravais-seam-home-nav.is-overflowing.can-scroll-up.can-scroll-down {
+    box-shadow:
+        inset 0 10px 10px -10px rgba(28, 25, 23, 0.2),
+        inset 0 -10px 10px -10px rgba(28, 25, 23, 0.2);
+}
+
+@supports not ((mask-image: linear-gradient(#000, transparent)) or (-webkit-mask-image: linear-gradient(#000, transparent))) {
+    html[data-android-app='true'] .bravais-seam-home-nav.is-overflowing.can-scroll-down {
+        box-shadow: inset 0 -16px 14px -12px rgba(255, 255, 255, 0.34);
+    }
+
+    html[data-android-app='true'] .bravais-seam-home-nav.is-overflowing.can-scroll-up {
+        box-shadow: inset 0 16px 14px -12px rgba(255, 255, 255, 0.34);
+    }
+
+    html[data-android-app='true'] .bravais-seam-home-nav.is-overflowing.can-scroll-up.can-scroll-down {
+        box-shadow:
+            inset 0 16px 14px -12px rgba(255, 255, 255, 0.34),
+            inset 0 -16px 14px -12px rgba(255, 255, 255, 0.34);
+    }
+}
+
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-home-head {
     width: 100%;
     align-items: center;
@@ -951,14 +1033,62 @@ html[data-android-app='true'] .bravais-seam-home .bravais-seam-sections {
     align-items: stretch;
 }
 
+html[data-android-app='true'] .bravais-seam-home .bravais-seam-home-side > .bravais-seam-icon {
+    align-self: center;
+}
+
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs,
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-sections {
     gap: 4px;
 }
 
+/* Android 竖向侧栏统一 44×44px 触控热区：图标按钮、工具格、书脊账户入口、页签与二级分类。 */
+html[data-android-app='true'] .bravais-seam-home .bravais-seam-icon,
+html[data-android-app='true'] .bravais-seam-home .bravais-seam-tools .bravais-seam-icon,
+html[data-android-app='true'] .bravais-seam-home.is-compact .bravais-seam-tools .bravais-seam-icon,
+html[data-android-app='true'] .bravais-seam-home .bravais-account-spine {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .bravais-seam-home .bravais-seam-tools .bravais-seam-icon.is-wide {
+    width: auto;
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+}
+
+html[data-android-app='true'] .bravais-seam-home.is-compact .bravais-seam-tools .bravais-seam-icon.is-wide {
+    width: 44px;
+    height: 44px;
+}
+
+html[data-android-app='true'] .bravais-seam-home .bravais-seam-tools {
+    grid-template-columns: repeat(2, 44px);
+    gap: 6px;
+}
+
+html[data-android-app='true'] .bravais-seam-home.is-compact .bravais-seam-tools {
+    grid-template-columns: 44px;
+    justify-content: center;
+    gap: 6px;
+}
+
+html[data-android-app='true'] .bravais-seam-home .bravais-account-entry,
+html[data-android-app='true'] .bravais-seam-home .bravais-seam-shortcut {
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs .bravais-seam-home-tab {
     display: flex;
     width: 100%;
+    min-width: 44px;
+    min-height: 44px;
     box-sizing: border-box;
     align-items: center;
     justify-content: center;
@@ -970,6 +1100,7 @@ html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs .bravais-sea
     line-height: 1.2;
     letter-spacing: 0.14em;
     background: transparent;
+    touch-action: manipulation;
 }
 
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs .bravais-seam-home-tab::before {
@@ -995,6 +1126,7 @@ html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs .bravais-sea
 }
 
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs.is-icon-tabs .bravais-seam-home-tab {
+    min-width: 44px;
     min-height: 44px;
     padding: 8px 0;
     writing-mode: horizontal-tb;
@@ -1003,6 +1135,8 @@ html[data-android-app='true'] .bravais-seam-home .bravais-seam-tabs.is-icon-tabs
 
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-section {
     width: 100%;
+    min-width: 44px;
+    min-height: 44px;
     box-sizing: border-box;
     align-items: center;
     justify-content: center;
@@ -1011,6 +1145,7 @@ html[data-android-app='true'] .bravais-seam-home .bravais-seam-section {
     border: 0;
     border-radius: 0;
     background: transparent;
+    touch-action: manipulation;
 }
 
 html[data-android-app='true'] .bravais-seam-home .bravais-seam-section svg {
@@ -1054,7 +1189,41 @@ html[data-android-app='true'] .bravais-seam-home-row .bravais-seam-home-tab:acti
     background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
-/* 手机端横条来源图标按钮：三枚清晰图标、完整触控高度、底部细线指示当前来源，无亮色方块。 */
+/* 手机端横条来源图标按钮与全部交互控件统一 ≥44×44px 触控热区，底部细线指示当前来源，无亮色方块。 */
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-icon,
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row.is-compact .bravais-seam-icon,
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-tools .bravais-seam-icon,
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row.is-compact .bravais-seam-tools .bravais-seam-icon,
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-account-spine {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-tools .bravais-seam-icon.is-wide {
+    width: auto;
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+}
+
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-home-tab,
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row.is-compact .bravais-seam-home-tab,
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-tabs.is-short .bravais-seam-home-tab,
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-section,
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-shortcut,
+html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-account-entry {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    box-sizing: border-box;
+    touch-action: manipulation;
+}
+
 html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-tabs.is-icon-tabs {
     gap: 2px;
 }
@@ -1064,9 +1233,10 @@ html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 34px;
-    width: 34px;
-    height: 40px;
+    min-width: 44px;
+    width: 44px;
+    min-height: 44px;
+    height: 44px;
     padding: 0;
     border: 0;
     border-radius: 10px;
@@ -1082,9 +1252,9 @@ html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam
 
 html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-tabs.is-icon-tabs .bravais-seam-home-tab.is-active::after {
     position: absolute;
-    right: 8px;
-    bottom: 2px;
-    left: 8px;
+    right: 10px;
+    bottom: 4px;
+    left: 10px;
     height: 2.5px;
     border-radius: 999px;
     background: var(--text-primary, #ffffff);
@@ -1093,13 +1263,8 @@ html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam
 
 @container bravais-seam-row (max-width: 600px) {
     html[data-android-app='true'] .bravais-seam .bravais-seam-home-row {
-        gap: 6px;
-        padding: 0 8px;
-    }
-
-    html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-icon {
-        width: 32px;
-        height: 32px;
+        gap: 4px;
+        padding: 4px 8px;
     }
 
     html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-tools {
@@ -1110,17 +1275,46 @@ html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam
 @container bravais-seam-row (max-width: 380px) {
     html[data-android-app='true'] .bravais-seam .bravais-seam-home-row {
         gap: 4px;
-        padding: 0 6px;
+        padding: 4px 6px;
+    }
+}
+
+/* Android 端空墙提示文字清晰度升级（暗色 68%/80%、日间 64%/76%，含 WebView 110 实色回退）。 */
+html[data-android-app='true'] .bravais-wall-hint-title {
+    color: rgba(255, 255, 255, 0.68);
+    color: color-mix(in srgb, var(--text-primary, #fff) 68%, transparent);
+}
+
+html[data-android-app='true'] .bravais-wall-hint-body {
+    color: rgba(255, 255, 255, 0.8);
+    color: color-mix(in srgb, var(--text-primary, #fff) 80%, transparent);
+}
+
+html[data-android-app='true'] .bravais-root.is-daylight .bravais-wall-hint-title {
+    color: rgba(28, 25, 23, 0.64);
+    color: color-mix(in srgb, var(--text-primary, #1c1917) 64%, transparent);
+}
+
+html[data-android-app='true'] .bravais-root.is-daylight .bravais-wall-hint-body {
+    color: rgba(28, 25, 23, 0.76);
+    color: color-mix(in srgb, var(--text-primary, #1c1917) 76%, transparent);
+}
+
+@supports not (color: color-mix(in srgb, #000, #fff)) {
+    html[data-android-app='true'] .bravais-wall-hint-title {
+        color: rgba(255, 255, 255, 0.68);
     }
 
-    html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-icon {
-        width: 30px;
-        height: 30px;
+    html[data-android-app='true'] .bravais-wall-hint-body {
+        color: rgba(255, 255, 255, 0.8);
     }
 
-    html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-tabs.is-icon-tabs .bravais-seam-home-tab {
-        min-width: 32px;
-        width: 32px;
+    html[data-android-app='true'] .bravais-root.is-daylight .bravais-wall-hint-title {
+        color: rgba(28, 25, 23, 0.64);
+    }
+
+    html[data-android-app='true'] .bravais-root.is-daylight .bravais-wall-hint-body {
+        color: rgba(28, 25, 23, 0.76);
     }
 }
 

@@ -2338,6 +2338,7 @@ export default {
     "latticeExplore": "Explore collage",
     "latticeSections": "Sections",
     "latticeBack": "The top-left button returns. {{mod}} + B also closes Lattice; Escape first collapses a poster or clears keyboard focus, then returns on the next press.",
+    "latticeBackTouch": "Go back",
     "latticePlay": "PLAY",
     "latticeLights": "Poster lighting",
     "latticeLightsOn": "Lights on",
