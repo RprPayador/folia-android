@@ -50,25 +50,43 @@ const Home: React.FC<AppHomeProps> = ({ model, isHomeFullyHidden, isInteractive 
         return (
             <>
                 <div className="absolute inset-0">
-                    <React.Suspense fallback={null}>
-                        <AndroidHomeSurface
-                            account={model.account}
-                            homeResources={homeResources}
-                            user={model.surfaceProps.user}
-                            playlists={model.surfaceProps.playlists}
-                            localSongs={model.surfaceProps.localSongs}
-                            localPlaylists={model.surfaceProps.localPlaylists}
-                            onRefreshLocalPlaylists={model.surfaceProps.onRefreshLocalPlaylists}
-                            onRefreshLocalSongs={model.surfaceProps.onRefreshLocalSongs}
-                            currentTrack={model.surfaceProps.currentTrack}
-                            onPlaySong={model.surfaceProps.onPlaySong}
-                            onTogglePlayback={model.surfaceProps.onTogglePlayback}
-                            onBackToPlayer={model.surfaceProps.onBackToPlayer}
-                            onOpenLattice={model.surfaceProps.onOpenLattice}
-                            onRefreshUser={model.surfaceProps.onRefreshUser}
-                            onOpenSettings={model.surfaceProps.onOpenSettings}
-                        />
-                    </React.Suspense>
+                    <GridViewOverlayHost
+                        surfaceProps={model.surfaceProps}
+                        onOpenCollection={model.onOpenCollection}
+                        onPushCollection={model.onPushCollection}
+                        onPopCollectionTo={model.onPopCollectionTo}
+                        onBackCollection={model.onBackCollection}
+                        isInteractive={isInteractive}
+                        mountStageOnlyWhenOpen
+                    >
+                        {(_openGridView, isHomeGridInteractive) => (
+                            <div
+                                className="absolute inset-0 isolate z-0"
+                                inert={!isHomeGridInteractive || undefined}
+                            >
+                                <React.Suspense fallback={null}>
+                                    <AndroidHomeSurface
+                                        account={model.account}
+                                        homeResources={homeResources}
+                                        user={model.surfaceProps.user}
+                                        playlists={model.surfaceProps.playlists}
+                                        localSongs={model.surfaceProps.localSongs}
+                                        localPlaylists={model.surfaceProps.localPlaylists}
+                                        onRefreshLocalPlaylists={model.surfaceProps.onRefreshLocalPlaylists}
+                                        onRefreshLocalSongs={model.surfaceProps.onRefreshLocalSongs}
+                                        currentTrack={model.surfaceProps.currentTrack}
+                                        onPlaySong={model.surfaceProps.onPlaySong}
+                                        onTogglePlayback={model.surfaceProps.onTogglePlayback}
+                                        onBackToPlayer={model.surfaceProps.onBackToPlayer}
+                                        onOpenLattice={model.surfaceProps.onOpenLattice}
+                                        onRefreshUser={model.surfaceProps.onRefreshUser}
+                                        onOpenSettings={model.surfaceProps.onOpenSettings}
+                                        isInteractive={isHomeGridInteractive}
+                                    />
+                                </React.Suspense>
+                            </div>
+                        )}
+                    </GridViewOverlayHost>
                 </div>
                 <LibraryAccountHost
                     account={model.account}

@@ -70,7 +70,6 @@ import {
     createSearchAlbumCollection,
     createSearchArtistCollection,
     createSearchResultCollection,
-    toAndroidTouchArtistCollection,
 } from './components/app/search/searchCollectionAdapters';
 import { useCollectionNavigationStore } from './stores/useCollectionNavigationStore';
 import { usePlayerPanelModel } from './components/app/player-panel/usePlayerPanelModel';
@@ -1070,16 +1069,6 @@ export default function App() {
         try {
             const collection = await createSearchArtistCollection(track, artistName, artistId, entityId);
             if (collection) {
-                if (isAndroidApp() && !useAndroidUiStore.getState().useClassicGrid) {
-                    const touchCollection = toAndroidTouchArtistCollection(collection, artistName);
-                    if (touchCollection) {
-                        closeSearchView();
-                        useAndroidUiStore.getState().setSelectedCollection(touchCollection);
-                        return;
-                    }
-                    setStatusMsg({ type: 'error', text: t('search.catalogUnavailable') });
-                    return;
-                }
                 navigateToCollection(collection, 'search');
                 return;
             }
@@ -1087,7 +1076,7 @@ export default function App() {
             console.warn('[CatalogNavigation] Failed to resolve artist:', error);
         }
         setStatusMsg({ type: 'error', text: t('search.catalogUnavailable') });
-    }, [closeSearchView, navigateToCollection, setStatusMsg, t]);
+    }, [navigateToCollection, setStatusMsg, t]);
     const handleSearchResultAlbumOpen = useCallback(async (
         track: UnifiedSong,
         albumName: string,
@@ -1097,33 +1086,6 @@ export default function App() {
         try {
             const collection = await createSearchAlbumCollection(track, albumName, albumId, entityId);
             if (collection) {
-                if (isAndroidApp() && !useAndroidUiStore.getState().useClassicGrid) {
-                    closeSearchView();
-                    if (collection.source === 'online') {
-                        useAndroidUiStore.getState().setSelectedCollection({
-                            id: collection.id,
-                            providerId: collection.providerId,
-                            type: collection.type,
-                            name: collection.name,
-                            ...(collection.coverUrl ? { coverUrl: collection.coverUrl } : {}),
-                            ...(collection.description ? { description: collection.description } : {}),
-                            ...(collection.artists ? { artists: collection.artists } : {}),
-                            ...(collection.trackCount !== undefined ? { trackCount: collection.trackCount } : {}),
-                            ...(collection.providerData ? { providerData: collection.providerData } : {}),
-                        });
-                        return;
-                    }
-                    if (collection.source === 'local') {
-                        useAndroidUiStore.getState().setSelectedCollection({
-                            id: `local_album:${albumName}`,
-                            providerId: 'local',
-                            type: 'local_album',
-                            name: albumName,
-                            providerData: { localAlbumName: albumName },
-                        });
-                        return;
-                    }
-                }
                 navigateToCollection(collection, 'search');
                 return;
             }
@@ -1131,32 +1093,14 @@ export default function App() {
             console.warn('[CatalogNavigation] Failed to resolve album:', error);
         }
         setStatusMsg({ type: 'error', text: t('search.catalogUnavailable') });
-    }, [closeSearchView, navigateToCollection, setStatusMsg, t]);
+    }, [navigateToCollection, setStatusMsg, t]);
     const handleSearchResultCollectionOpen = useCallback((collection: SearchCollectionResult) => {
-        if (isAndroidApp() && !useAndroidUiStore.getState().useClassicGrid) {
-            closeSearchView();
-            if (!isLibrarySearchCollection(collection)) {
-                useAndroidUiStore.getState().setSelectedCollection(collection);
-                return;
-            }
-            if (collection.source === 'local') {
-                useAndroidUiStore.getState().setSelectedCollection({
-                    id: collection.playlistId ?? collection.id,
-                    providerId: 'local',
-                    type: collection.type === 'playlist' ? 'folia_playlist' : 'local_album',
-                    name: collection.name,
-                    ...(collection.coverUrl ? { coverUrl: collection.coverUrl } : {}),
-                    providerData: { localAlbumName: collection.name },
-                });
-                return;
-            }
-        }
         // 本地与 Navidrome 的结果本来就是集合描述；在线平台的 omni 集合要转一下。
         navigateToCollection(
             isLibrarySearchCollection(collection) ? collection : createSearchResultCollection(collection),
             'search',
         );
-    }, [closeSearchView, navigateToCollection]);
+    }, [navigateToCollection]);
 
     usePlaybackUiEffects({
         statusMsg,
@@ -1559,10 +1503,6 @@ export default function App() {
         onNavigateHome: navigateToHome,
         onNavigateBackFromLattice: navigateBackFromLattice,
         onCloseOverlay: () => {
-            if (useSearchNavigationStore.getState().isSearchOpen) {
-                closeSearchView();
-                return true;
-            }
             if (useLoginWindowStore.getState().isOpen) {
                 closeLoginWindow();
                 return true;
@@ -1573,10 +1513,13 @@ export default function App() {
             }
             if (
                 currentView === 'home'
-                && useAndroidUiStore.getState().useClassicGrid
                 && useCollectionNavigationStore.getState().snapshot?.stack.length
             ) {
                 backCollection();
+                return true;
+            }
+            if (useSearchNavigationStore.getState().isSearchOpen) {
+                closeSearchView();
                 return true;
             }
             return useAndroidUiStore.getState().closeTopOverlay(currentView);
