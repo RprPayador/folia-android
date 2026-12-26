@@ -31,6 +31,10 @@
 .bravais-seam-crumb-trail .bravais-seam-crumb[data-bravais-crumb='root'] { max-width: none; flex: none; }
 
 .bravais-seam-crumb-trail button.bravais-seam-crumb {
+    display: inline-flex;
+    min-width: 24px;
+    min-height: 24px;
+    align-items: center;
     cursor: pointer;
     text-underline-offset: 3px;
 }
@@ -39,7 +43,10 @@
 .bravais-seam-crumb-trail button.bravais-seam-crumb:focus-visible {
     color: var(--text-primary, currentColor);
     text-decoration: underline;
-    outline: none;
+}
+
+.bravais-seam-crumb-trail button.bravais-seam-crumb:focus-visible {
+    outline-offset: -2px;
 }
 
 /* 展开后往下换行：第一行留在收起时的位置（行高 32px 里居中的那一行），不往上长进窗口顶部的标题栏拖拽区。 */

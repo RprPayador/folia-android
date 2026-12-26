@@ -201,7 +201,7 @@ const HelpPage: React.FC<HelpPageProps> = ({ onOpenReleaseNotes, onOpenAiHelp, o
                 <Row
                     label={(
                         // The settings window counts the clicks and shows the cat at the seventh.
-                        <button type="button" onClick={onProjectLabelClick} className="cursor-default">{t('help.madeBy')}</button>
+                        <button type="button" onClick={onProjectLabelClick} className="inline-flex min-h-6 min-w-6 cursor-default items-center">{t('help.madeBy')}</button>
                     )}
                 >
                     <Button variant="quiet" onClick={() => openOutsideLink(repoUrl)}>

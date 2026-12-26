@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { List, type RowComponentProps } from 'react-window';
 import {
@@ -113,6 +113,7 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
     onRefreshPlaylists,
 }) => {
     const { t } = useTranslation();
+    const createFormId = useId();
     const [creating, setCreating] = useState(false);
     const [newName, setNewName] = useState('');
     const [submitting, setSubmitting] = useState(false);
@@ -186,6 +187,8 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
                 <button
                     type="button"
                     data-testid="android-folia-create-btn"
+                    aria-expanded={creating}
+                    aria-controls={createFormId}
                     onClick={() => setCreating(prev => !prev)}
                     className="android-chrome-button is-primary"
                 >
@@ -196,6 +199,7 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
 
             {creating && (
                 <form
+                    id={createFormId}
                     onSubmit={event => { void handleCreate(event); }}
                     className="mb-6 flex flex-wrap items-center gap-3"
                 >
@@ -203,6 +207,7 @@ export const AndroidFoliaPlaylistsView: React.FC<AndroidFoliaPlaylistsViewProps>
                         type="text"
                         value={newName}
                         onChange={event => setNewName(event.target.value)}
+                        aria-label={t('android.folia.newPlaylistPlaceholder')}
                         placeholder={t('android.folia.newPlaylistPlaceholder')}
                         className="android-underline-input"
                     />

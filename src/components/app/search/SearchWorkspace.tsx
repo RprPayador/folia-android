@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +22,7 @@ import { useSearchSources } from './searchSources';
 import { collectToScratchpad } from '../../../stores/useScratchpadStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../../stores/useAddToPlaylistStore';
 import { LiveStatus } from '../../shared/LiveStatus';
+import { useDialogA11y } from '../../shared/useDialogA11y';
 import './search.css';
 
 // src/components/app/search/SearchWorkspace.tsx
@@ -82,6 +83,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
 }) => {
     const { t } = useTranslation();
     const kindTabsId = useId();
+    const panelRef = useRef<HTMLElement | null>(null);
     const {
         searchQuery,
         submittedQuery,
@@ -155,23 +157,23 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
         if (fellBack && submittedQuery.trim()) onSubmitSearch(fallback);
     }, [activeProviderId, isSearchOpen, onSubmitSearch, sources, submittedQuery]);
 
-    useEffect(() => {
-        if (!isSearchOpen || hasCollection) return;
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                onClose();
-            }
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [hasCollection, isSearchOpen, onClose]);
+    useDialogA11y({
+        isOpen: isSearchOpen && !hasCollection,
+        panelRef,
+        onClose,
+    });
 
     return (
         <AnimatePresence>
             {isSearchOpen && (
                 <motion.section
+                    ref={panelRef}
                     data-testid="search-workspace"
+                    role={hasCollection ? undefined : 'dialog'}
+                    aria-modal={hasCollection ? undefined : true}
+                    aria-label={t('home.searchButton')}
+                    tabIndex={-1}
+                    inert={hasCollection || undefined}
                     initial={{ opacity: 0, y: 28 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 28 }}
@@ -209,6 +211,8 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                                     type="search"
                                     enterKeyHint="search"
                                     data-testid="search-input"
+                                    data-autofocus=""
+                                    aria-label={t(PLACEHOLDER_KEYS[searchKind])}
                                     value={searchQuery}
                                     onChange={event => setSearchQuery(event.target.value)}
                                     onKeyDown={(event) => {

@@ -5,7 +5,7 @@ import { Settings2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { capsuleGlassClass, capsuleGlassStyle } from './capsuleGlass';
 import { PLAYER_CONTROL_SLOT_OPTIONS, type PlayerControlSlotActionId } from './playerControlSlotActions';
-import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
+import { useDialogA11y } from '../shared/useDialogA11y';
 
 // src/components/floating-player/PlayerControlSlotPicker.tsx
 // 在槽位正上方原地换按钮的小浮层：右键（触屏长按）槽位打开，选一个就换上，底部一行通往设置页。
@@ -42,34 +42,24 @@ const PlayerControlSlotPicker: React.FC<PlayerControlSlotPickerProps> = ({
 }) => {
     const { t } = useTranslation();
     const panelRef = useRef<HTMLDivElement | null>(null);
-    const currentOptionRef = useRef<HTMLButtonElement | null>(null);
 
-    useEffect(() => {
-        currentOptionRef.current?.focus({ preventScroll: true });
-    }, []);
+    useDialogA11y({
+        isOpen: true,
+        panelRef,
+        onClose,
+    });
 
-    useAndroidBackDismiss(true, onClose);
-
-    // 点浮层以外、按 Esc、窗口尺寸变了都收起：位置是打开时量的，尺寸一变就对不上了。
+    // 点浮层以外或窗口尺寸变了都收起：位置是打开时量的，尺寸一变就对不上了。
     useEffect(() => {
         const onPointerDown = (event: PointerEvent) => {
             if (panelRef.current && !panelRef.current.contains(event.target as Node)) {
                 onClose();
             }
         };
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                onClose();
-            }
-        };
         window.addEventListener('pointerdown', onPointerDown, true);
-        window.addEventListener('keydown', onKeyDown, true);
         window.addEventListener('resize', onClose);
         return () => {
             window.removeEventListener('pointerdown', onPointerDown, true);
-            window.removeEventListener('keydown', onKeyDown, true);
             window.removeEventListener('resize', onClose);
         };
     }, [onClose]);
@@ -95,6 +85,8 @@ const PlayerControlSlotPicker: React.FC<PlayerControlSlotPickerProps> = ({
         <motion.div
             ref={panelRef}
             role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
             aria-label={t(side === 'primary' ? 'options.playerControlSlotPrimary' : 'options.playerControlSlotSecondary')}
             data-testid="player-control-slot-picker"
             className={`fixed z-[140] rounded-3xl p-2 ${capsuleGlassClass(isDaylight)}`}
@@ -120,8 +112,8 @@ const PlayerControlSlotPicker: React.FC<PlayerControlSlotPickerProps> = ({
                     return (
                         <button
                             key={option.id}
-                            ref={isCurrent ? currentOptionRef : undefined}
                             type="button"
+                            data-autofocus={isCurrent ? '' : undefined}
                             data-slot-option={option.id}
                             aria-pressed={isCurrent}
                             title={isOther ? t('player.slotPickerSwapHint', { action: label }) : label}

@@ -14,6 +14,7 @@ import { getSongTag } from '../../services/onlineMusic/songAvailability';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../../utils/appPlaybackGuards';
 import { useSafeAreaBottomPx } from './androidVirtualLayout';
+import { useDialogA11y } from '../shared/useDialogA11y';
 
 // 专辑 / 歌单详情：与海报视图同一种画廊语言——大封面抬头、封面取色的氛围底、发丝线曲目列表、正在播放的高亮。
 // 平板横屏是右侧分屏，手机竖屏是整屏；两边只差抬头那一行的返回键带不带文字。
@@ -270,7 +271,14 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const [hasMore, setHasMore] = useState(false);
     const [nextOffset, setNextOffset] = useState(0);
     const [isStickyTitleVisible, setIsStickyTitleVisible] = useState(false);
+    const panelRef = useRef<HTMLElement | null>(null);
     const requestGenRef = useRef(0);
+
+    useDialogA11y({
+        isOpen: !isSplitPane,
+        panelRef,
+        onClose,
+    });
     const tracksRef = useRef(tracks);
     tracksRef.current = tracks;
     const localSongsRef = useRef(localSongs);
@@ -540,7 +548,12 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
 
     return (
         <section
+            ref={panelRef}
             data-testid="android-collection-detail"
+            role={isSplitPane ? undefined : 'dialog'}
+            aria-modal={isSplitPane ? undefined : true}
+            aria-label={isSplitPane ? undefined : (collection.name || t('android.actions.backToLibrary'))}
+            tabIndex={isSplitPane ? undefined : -1}
             className={`android-detail relative flex h-full min-h-0 flex-col overflow-hidden${isSplitPane ? ' is-split' : ''}`}
             style={{
                 paddingTop: isSplitPane ? undefined : 'var(--folia-safe-top)',

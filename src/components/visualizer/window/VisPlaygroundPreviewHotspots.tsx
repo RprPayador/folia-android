@@ -76,7 +76,7 @@ const VisPlaygroundPreviewHotspots: React.FC<VisPlaygroundPreviewHotspotsProps> 
                         onMouseLeave={() => setVisibleSection(previous => previous === hotspot.section ? null : previous)}
                         onFocus={() => setVisibleSection(hotspot.section)}
                         onBlur={() => setVisibleSection(previous => previous === hotspot.section ? null : previous)}
-                        className={`group absolute rounded-[24px] border text-left outline-none transition-all duration-200 pointer-events-auto ${hotspot.className}`}
+                        className={`group absolute rounded-[24px] border text-left transition-all duration-200 pointer-events-auto ${hotspot.className}`}
                         style={{
                             borderColor,
                             backgroundColor: isVisible && isActive
@@ -84,7 +84,7 @@ const VisPlaygroundPreviewHotspots: React.FC<VisPlaygroundPreviewHotspotsProps> 
                                 : 'transparent',
                             boxShadow: isVisible && isActive
                                 ? `inset 0 0 0 1px ${colorWithAlpha(theme.accentColor, 0.56)}, 0 18px 48px ${colorWithAlpha(theme.accentColor, 0.12)}`
-                                : 'none',
+                                : undefined,
                         }}
                     >
                         <span
