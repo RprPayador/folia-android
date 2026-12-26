@@ -181,15 +181,15 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
 
     return (
         <VisualizerShell
-            ref={shellRef}
             theme={theme}
             audioPower={audioPower}
             audioBands={audioBands}
             sharedProps={props}
         >
-            <motion.div
-                ref={lyricAreaRef}
-                className="relative z-10 w-full h-[70vh] flex items-center justify-center p-8 pointer-events-none will-change-transform"
+            <div ref={shellRef} data-visualizer-safe-area="true" className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+                <motion.div
+                    ref={lyricAreaRef}
+                    className="relative w-full h-[70vh] flex items-center justify-center p-8 pointer-events-none will-change-transform"
                 animate={lyricContainerFloat.animate}
                 transition={lyricContainerFloat.transition}
             >
@@ -265,6 +265,7 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
                     )}
                 </AnimatePresence>
             </motion.div>
+            </div>
 
             <VisualizerSubtitleOverlay
                 showText={showText}

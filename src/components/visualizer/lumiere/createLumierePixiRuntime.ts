@@ -70,6 +70,8 @@ export interface LumiereRuntimeOptions {
     /** MSAA：建上下文时定，原来写死关着。 */
     antialias: boolean;
     signal?: AbortSignal;
+    /** Horizontal left safe-area inset ratio (0..0.65) for Android split-landscape framing. */
+    safeInsetLeft?: number;
 }
 
 /** 场景要重建时等多久（滑块拖动、窗口拖拽缩放时不每帧重建）。 */
@@ -262,9 +264,17 @@ export class LumierePixiRuntime {
         }));
     }
 
+    private safeArea() {
+        const inset = Math.max(0, Math.min(0.65, Number.isFinite(this.options.safeInsetLeft) ? (this.options.safeInsetLeft ?? 0) : 0));
+        const left = Math.round(this.width * inset);
+        const width = Math.max(MIN_WIDTH, this.width - left);
+        return { left, width };
+    }
+
     private buildEntry(song: LumiereSongContext, index: number) {
+        const safe = this.safeArea();
         return buildLumiereSceneEntry(this.pixi, {
-            width: this.width,
+            width: safe.width,
             height: this.height,
             resolution: this.renderResolution,
             program: song.program,
@@ -332,6 +342,9 @@ export class LumierePixiRuntime {
             this.credits.build(this.creditBuildContext(theme));
         }
 
+        const safe = this.safeArea();
+        this.sceneLayer.x = safe.left;
+        this.credits.holder.x = safe.left;
         const lyricAlpha = creditsFrame.active ? creditsFrame.lyricAlpha : 1;
         const lyricBlur = creditsFrame.active ? creditsFrame.lyricBlur : 0;
         const blurResolution = this.renderResolution * 0.5;
@@ -348,12 +361,12 @@ export class LumierePixiRuntime {
                 blur: Math.max(layer.blur, lyricBlur),
             }, blurResolution);
         });
-        this.credits.update(time, creditsFrame, this.width, this.height);
+        this.credits.update(time, creditsFrame, safe.width, this.height);
     };
 
     private creditBuildContext(theme: Theme) {
         return {
-            width: this.width,
+            width: this.safeArea().width,
             height: this.height,
             resolution: this.renderResolution,
             theme,
@@ -426,6 +439,15 @@ export class LumierePixiRuntime {
             || previousTuning.textOnly !== tuning.textOnly
             || previousTuning.themeColorMix !== tuning.themeColorMix
         ) this.drawOverlay();
+        if (this.options.paused) this.renderOnce();
+    }
+
+    /** 就地更新分屏左侧安全区比例：保持暗场底与画框全幅，场景与片尾卡重建到右侧安全区。 */
+    setSafeInsetLeft(safeInsetLeft: number) {
+        const next = Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0;
+        if (this.destroyed || (this.options.safeInsetLeft ?? 0) === next) return;
+        this.options.safeInsetLeft = next;
+        this.rebuildDue = true;
         if (this.options.paused) this.renderOnce();
     }
 

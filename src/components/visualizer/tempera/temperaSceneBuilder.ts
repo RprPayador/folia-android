@@ -123,6 +123,8 @@ export interface TemperaSceneBuildOptions {
     imageTextures: Map<string, import('pixi.js').Texture>;
     /** Bakes the depth blur of the watermark and pictures once per shot; null leaves them sharp. */
     renderer: import('pixi.js').Renderer | null;
+    /** Horizontal left safe-area inset ratio (0..0.65) for split-landscape stage framing. */
+    safeInsetLeft?: number;
 }
 
 export interface TemperaCreditsMetadata {
@@ -465,11 +467,14 @@ export const buildTemperaScene = (
             ))?.color ?? null);
         });
 
+        const safeInsetLeft = Math.max(0, Math.min(0.65, Number.isFinite(options.safeInsetLeft) ? (options.safeInsetLeft ?? 0) : 0));
+        const safeLeftPx = width * safeInsetLeft;
+        const safeWidth = Math.max(240, width - safeLeftPx);
         const maxGraphemes = Math.max(3, ...linesSegments.map(
             segments => segments.reduce((sum, segment) => sum + segment.graphemes.length, 0),
         ));
         const baseFontSize = Math.max(34, Math.min(150, (
-            width / Math.max(5, maxGraphemes * 1.05)
+            safeWidth / Math.max(5, maxGraphemes * 1.05)
         ) * 1.5)) * options.lyricsFontScale;
 
         const shotSeed = sceneSeed + shotIndex * 97;
@@ -522,7 +527,7 @@ export const buildTemperaScene = (
         const placements = resolveTemperaLayout({
             lines: linesSegments,
             shotKind: shot.kind,
-            width,
+            width: safeWidth,
             height,
             baseFontSize,
             fontFamily,
@@ -530,7 +535,7 @@ export const buildTemperaScene = (
             seed: shotSeed,
             segmentColors,
             settleStretch: tuning.glyphSettleStretch,
-        });
+        }).map(placement => (safeLeftPx > 0 ? { ...placement, x: placement.x + safeLeftPx } : placement));
         const glyphs = buildTemperaTextViews(pixi, {
             placements,
             palette,
@@ -543,30 +548,42 @@ export const buildTemperaScene = (
             keywordLayer,
         });
         if (shot.decor.watermark && tuning.showDecor) {
+            const beforeWatermarkCount = watermarkLayer.children.length;
             buildTemperaWatermark(pixi, {
                 watermark: shot.decor.watermark,
                 palette,
                 fontFamily,
                 fontWeight,
                 baseFontSize,
-                width,
+                width: safeWidth,
                 height,
                 layer: watermarkLayer,
             });
+            if (safeLeftPx > 0) {
+                for (let idx = beforeWatermarkCount; idx < watermarkLayer.children.length; idx += 1) {
+                    watermarkLayer.children[idx].x += safeLeftPx;
+                }
+            }
             // The watermark never changes within the shot: its blur is baked once, here.
             if (blurBaker) [...watermarkLayer.children].forEach(node => replaceWithBlurred(pixi, blurBaker, node, TEMPERA_BACK_BLUR * depthBlur));
         }
         if (shot.decor.fragments.length > 0 && tuning.showDecor) {
+            const beforeFragmentCount = textLayer.children.length;
             buildTemperaFragmentViews(pixi, {
                 fragments: shot.decor.fragments,
                 palette,
                 fontFamily,
                 fontWeight,
                 baseFontSize,
-                width,
+                width: safeWidth,
                 height,
                 layer: textLayer,
             });
+            if (safeLeftPx > 0) {
+                for (let idx = beforeFragmentCount; idx < textLayer.children.length; idx += 1) {
+                    textLayer.children[idx].x += safeLeftPx;
+                }
+            }
         }
         // Scoped to the text layer only: blendRequired copies the pixels under these bounds
         // every frame, so a full-scene filter here would be a viewport-sized blit. In gradient

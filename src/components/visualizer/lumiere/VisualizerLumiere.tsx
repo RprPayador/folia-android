@@ -12,6 +12,7 @@ import { useVisualizerPixiHost } from '../pixi/pixiRuntimeHost';
 import { useLyricRenderQuality } from '../renderQuality/useLyricRenderQuality';
 import { useVisualizerRuntime } from '../runtime';
 import { useVisualizerSongCommit } from '../songHandover';
+import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
 import { resolveSubtitleFontSizes } from '../subtitleFontSizes';
 import VisualizerShell from '../VisualizerShell';
 import VisualizerSubtitleOverlay from '../VisualizerSubtitleOverlay';
@@ -60,10 +61,12 @@ const VisualizerLumiere: React.FC<VisualizerSharedProps> = (props) => {
     const renderQuality = useLyricRenderQuality(lumiereTuning.render);
     const renderScale = isPreviewMode ? 1 : renderQuality.scale;
     const antialias = isPreviewMode ? false : resolveLyricAntialias(renderQuality.antialias, false);
+    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
+    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
 
     // 运行时创建期间这些输入可能已经变了；create 完成后按最新值补一次。
-    const latestRef = useRef({ tuning: lumiereTuning, paused, showText, staticMode, audioPower, audioBands, renderScale });
-    latestRef.current = { tuning: lumiereTuning, paused, showText, staticMode, audioPower, audioBands, renderScale };
+    const latestRef = useRef({ tuning: lumiereTuning, paused, showText, staticMode, audioPower, audioBands, renderScale, safeInsetLeft });
+    latestRef.current = { tuning: lumiereTuning, paused, showText, staticMode, audioPower, audioBands, renderScale, safeInsetLeft };
     const metadataRef = useRef<LumiereSongMetadata>({ title: songTitle, artist: songArtist, album: songAlbum });
     metadataRef.current = { title: songTitle, artist: songArtist, album: songAlbum };
 
@@ -124,6 +127,7 @@ const VisualizerLumiere: React.FC<VisualizerSharedProps> = (props) => {
                 renderScale: latest.renderScale,
                 antialias,
                 signal,
+                safeInsetLeft: latest.safeInsetLeft,
             });
             const current = latestRef.current;
             runtime.setSongMetadata(metadataRef.current);
@@ -132,6 +136,7 @@ const VisualizerLumiere: React.FC<VisualizerSharedProps> = (props) => {
             runtime.setShowText(current.showText);
             runtime.setStaticMode(current.staticMode);
             runtime.setAudioSources(current.audioPower, current.audioBands);
+            runtime.setSafeInsetLeft(current.safeInsetLeft);
             runtime.setPaused(current.paused);
             return runtime;
         },
@@ -171,6 +176,10 @@ const VisualizerLumiere: React.FC<VisualizerSharedProps> = (props) => {
         runtimeRef.current?.setPaused(paused);
     }, [paused, runtimeRef]);
 
+    useEffect(() => {
+        runtimeRef.current?.setSafeInsetLeft(safeInsetLeft);
+    }, [safeInsetLeft, runtimeRef]);
+
     // 暂停时 ticker 停着，拖动进度要手动补一帧。
     useEffect(() => currentTime.on('change', () => {
         if (paused) runtimeRef.current?.renderOnce();
@@ -194,6 +203,7 @@ const VisualizerLumiere: React.FC<VisualizerSharedProps> = (props) => {
                 <div ref={hostRef} className="absolute inset-0 z-10" aria-hidden="true" />
                 {runtimeFailed && (
                     <div
+                        data-visualizer-safe-area="true"
                         className="absolute inset-0 flex items-center justify-center px-10 text-center transition-opacity duration-300"
                         style={{
                             color: theme.primaryColor,

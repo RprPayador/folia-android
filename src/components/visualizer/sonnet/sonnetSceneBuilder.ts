@@ -84,7 +84,30 @@ export interface SonnetSceneBuildOptions {
      * in previews). The canvas only carries a yes or no, which cannot tell 'auto' from the other two.
      */
     antialiasMode: LyricAntialias;
+    /** Horizontal left safe-area inset ratio (0..0.65) for split-landscape stage framing. */
+    safeInsetLeft?: number;
 }
+
+export interface SonnetSafeAreaFrame {
+    safeLeftPx: number;
+    safeWidth: number;
+    safeCenterX: number;
+}
+
+/** Resolves the right-side lyric safe-area box while keeping full-viewport canvas/filters 100% full-bleed. */
+export const resolveSonnetSafeAreaFrame = (
+    width: number,
+    safeInsetLeft = 0,
+): SonnetSafeAreaFrame => {
+    const clampedInset = Math.max(0, Math.min(0.65, Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0));
+    const safeLeftPx = width * clampedInset;
+    const safeWidth = Math.max(240, width - safeLeftPx);
+    return {
+        safeLeftPx,
+        safeWidth,
+        safeCenterX: safeLeftPx + safeWidth * 0.5,
+    };
+};
 
 export type SonnetSceneFilterAntialias = 'on' | 'off' | 'inherit';
 
@@ -128,6 +151,7 @@ export const buildSonnetScene = (
     const { Container, Graphics, Sprite } = pixi;
     const width = Math.max(options.host.clientWidth, 320);
     const height = Math.max(options.host.clientHeight, 240);
+    const { safeWidth, safeCenterX } = resolveSonnetSafeAreaFrame(width, options.safeInsetLeft);
     const container = new Container();
     const sceneBackgroundLayer = new Container();
     // Resolve visibility once while building; playback only mutates animation state afterward.
@@ -223,14 +247,14 @@ export const buildSonnetScene = (
         const wordCount = Math.max(1, segments.filter(segment => segment.isWordLike).length);
         const heroScale = shot.kind === 'type-impact' ? 1.55 : shot.kind === 'quiet-tableau' ? 0.82 : 1;
         const fontSize = Math.max(24, Math.min(112, (
-            width / Math.max(7, wordCount * 2.15)
+            safeWidth / Math.max(7, wordCount * 2.15)
         ) * heroScale * options.lyricsFontScale));
         const views: SegmentView[] = [];
         const placements = resolveSonnetTypographyLayout({
             lines: linesSegments,
             shotKind: shot.kind,
             paragraphKind: paragraph.kind,
-            width,
+            width: safeWidth,
             height,
             baseFontSize: fontSize,
             fontFamily,
@@ -292,7 +316,7 @@ export const buildSonnetScene = (
                     shotStartTime: shot.startTime,
                     shotEndTime: shot.endTime,
                     paragraphKind: paragraph.kind,
-                    width,
+                    width: safeWidth,
                     fontFamily,
                     fontWeight: manualFontWeight,
                     theme: options.theme,
@@ -339,7 +363,7 @@ export const buildSonnetScene = (
         
         shotContainer.pivot.set(focusX, focusY);
         shotContainer.position.set(
-            width * (shot.kind === 'poster-blocks' ? 0.5 : 0.5 + shot.camera.x),
+            safeCenterX + (shot.kind === 'poster-blocks' ? 0 : safeWidth * shot.camera.x),
             height * (shot.kind === 'poster-blocks'
                 ? 0.5
                 : 0.48 + shot.camera.y + (shotIndex % 2 ? 0.025 : -0.025)),

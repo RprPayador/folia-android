@@ -98,6 +98,8 @@ export interface TemperaRuntimeOptions {
     songArtist?: string | null;
     songAlbum?: string | null;
     signal?: AbortSignal;
+    /** Horizontal left safe-area inset ratio (0..0.65) for Android split-landscape framing. */
+    safeInsetLeft?: number;
 }
 
 
@@ -421,6 +423,7 @@ export class TemperaPixiRuntime {
             imageTextures: this.imageTextures.textures,
             // The depth blur is baked when the scene is built, and only while 墨染奥行 is on.
             renderer: this.depthOn ? this.app.renderer : null,
+            safeInsetLeft: this.options.safeInsetLeft ?? 0,
         }, song.program.paragraphs[index]);
     }
 
@@ -743,6 +746,15 @@ export class TemperaPixiRuntime {
         if (resolution === this.renderResolution) return;
         this.renderResolution = resolution;
         this.app.renderer.resolution = resolution;
+        this.rebuildScenes();
+        if (this.options.paused) this.renderOnce();
+    }
+
+    /** Updates horizontal split-stage safe inset in place without recreating the WebGL context. */
+    setSafeInsetLeft(safeInsetLeft: number) {
+        const next = Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0;
+        if (this.destroyed || (this.options.safeInsetLeft ?? 0) === next) return;
+        this.options.safeInsetLeft = next;
         this.rebuildScenes();
         if (this.options.paused) this.renderOnce();
     }

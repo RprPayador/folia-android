@@ -71,7 +71,9 @@ export const useFumeCanvasStage = (
         const {
             lines, viewport, backgroundScene, overviewCamera, overviewStartTime, passedFadeDuration, cameraSpeed,
             cameraTrackingMode, glowIntensity, backgroundObjectOpacity, showPrintStamp, textHoldRatio, showText, staticMode,
+            safeInsetLeft: rawSafeInsetLeft = 0,
         } = scene;
+        const safeInsetLeft = clamp(rawSafeInsetLeft, 0, 0.65);
         const { currentTime, cameraState } = driver;
         liveRasterRef.current ??= new FumeLiveRaster();
         const liveRaster = liveRasterRef.current;
@@ -122,6 +124,10 @@ export const useFumeCanvasStage = (
             const time = currentTime.get();
             const viewportCenterX = viewport.width * 0.5;
             const viewportCenterY = viewport.height * 0.5;
+            const safeLeftPx = viewport.width * safeInsetLeft;
+            const safeWidth = Math.max(320, viewport.width - safeLeftPx);
+            const articleCenterX = safeInsetLeft > 0 ? safeLeftPx + safeWidth * 0.5 : viewportCenterX;
+            const articleViewport = safeInsetLeft > 0 ? { width: safeWidth, height: viewport.height } : viewport;
             const fumeBackgroundAudioLevels = readFumeAudioLevels(driver);
 
             if (!article) {
@@ -158,7 +164,7 @@ export const useFumeCanvasStage = (
                 now,
                 dt,
                 lineIndex: driver.getLineIndex(),
-                viewport,
+                viewport: articleViewport,
                 overviewCamera,
                 overviewStartTime,
                 cameraSpeed,
@@ -202,7 +208,7 @@ export const useFumeCanvasStage = (
             }
 
             context.save();
-            context.translate(viewportCenterX, viewportCenterY);
+            context.translate(articleCenterX, viewportCenterY);
             context.scale(screenScale, screenScale);
             context.translate(-camera.x, -camera.y);
 
@@ -220,19 +226,20 @@ export const useFumeCanvasStage = (
             const rasterLive = isGlowBlurQuantized();
             // A little margin so glyphs entering the screen are already drawn.
             const margin = 32 / screenScale;
+            const visibleHalfX = (safeInsetLeft > 0 ? safeWidth * 0.5 : viewportCenterX) / screenScale;
             const liveFrame = {
                 deviceScale: screenScale * currentDpr,
                 visible: {
-                    left: camera.x - viewportCenterX / screenScale - margin,
+                    left: camera.x - visibleHalfX - margin,
                     top: camera.y - viewportCenterY / screenScale - margin,
-                    right: camera.x + viewportCenterX / screenScale + margin,
+                    right: camera.x + visibleHalfX + margin,
                     bottom: camera.y + viewportCenterY / screenScale + margin,
                 },
             };
 
             if (showText) {
                 for (const block of article.blocks) {
-                    if (!isFumeBlockOnScreen(block, camera, viewport)) {
+                    if (!isFumeBlockOnScreen(block, camera, articleViewport)) {
                         continue;
                     }
 

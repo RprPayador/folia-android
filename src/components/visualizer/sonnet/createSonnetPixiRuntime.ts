@@ -3,7 +3,7 @@ import type { AudioBands, LyricAntialias, LyricRenderScale, SonnetTuning, Theme 
 import { resolveLyricPixelRatio } from '../../../utils/lyricRenderQuality';
 import type { SonnetProgram } from './types';
 import { findSonnetParagraphIndexAtTime } from './sonnetProgram';
-import { buildSonnetScene, type SceneView } from './sonnetSceneBuilder';
+import { buildSonnetScene, resolveSonnetSafeAreaFrame, type SceneView } from './sonnetSceneBuilder';
 import { snapResolutionToTexturePool } from '../pixi/pixiTextureBudget';
 import {
     destroySonnetContainerChildren,
@@ -101,6 +101,8 @@ export interface SonnetRuntimeOptions {
     signal?: AbortSignal;
     /** Mod-driven per-frame multipliers (e.g. `{ cameraScale: 1.4 }`). Defaults to 1 = no change. */
     modulation?: Record<string, number>;
+    /** Horizontal left safe-area inset ratio (0..0.65) for Android split-landscape framing. */
+    safeInsetLeft?: number;
 }
 
 /**
@@ -280,16 +282,17 @@ export class SonnetPixiRuntime {
             album: this.options.songAlbum,
         };
         if (!hasSonnetCreditsMetadata(metadata)) return;
+        const { safeWidth, safeCenterX } = resolveSonnetSafeAreaFrame(width, this.options.safeInsetLeft);
         this.creditsContainer.addChild(buildSonnetCreditsPoster(
             this.pixi,
             this.options.theme,
             metadata,
-            width,
+            safeWidth,
             height,
             this.options.lyricsFontScale,
         ));
-        this.creditsContainer.pivot.set(width / 2, height / 2);
-        this.creditsContainer.position.set(width / 2, height / 2);
+        this.creditsContainer.pivot.set(safeWidth / 2, height / 2);
+        this.creditsContainer.position.set(safeCenterX, height / 2);
         this.creditsContainer.visible = false;
     }
 
@@ -366,6 +369,7 @@ export class SonnetPixiRuntime {
             transparentBackground: this.options.transparentBackground,
             renderResolution: this.app.renderer.resolution,
             antialiasMode: this.options.antialiasMode,
+            safeInsetLeft: this.options.safeInsetLeft ?? 0,
         }, iconTextures, song.program.paragraphs[index]);
     }
 
@@ -411,6 +415,7 @@ export class SonnetPixiRuntime {
         // synchronous layout every frame, and the ResizeObserver refits both together anyway.
         const width = this.lastWidth;
         const height = this.lastHeight;
+        const { safeWidth, safeCenterX } = resolveSonnetSafeAreaFrame(width, this.options.safeInsetLeft);
         const finalParagraph = this.options.program.paragraphs.at(-1);
         const creditsFrame = resolveSonnetCreditsFrame(
             time,
@@ -455,7 +460,7 @@ export class SonnetPixiRuntime {
                 const isShotActive = shotIndex === visibleShotIndex;
                 shot.container.visible = isShotActive;
                 if (!isShotActive) return;
-                updateSonnetShot(shot, time, width, height, 0, shotFrameContext);
+                updateSonnetShot(shot, time, safeWidth, height, 0, shotFrameContext);
             });
             if (scene.activeShotIndex !== visibleShotIndex) {
                 const previousShot = scene.shots[scene.activeShotIndex];
@@ -506,7 +511,7 @@ export class SonnetPixiRuntime {
         this.creditsContainer.visible = creditsFrame.active && hasCredits && !this.options.tuning.showOnlyText;
         this.creditsContainer.alpha = creditsFrame.posterAlpha;
         this.creditsContainer.position.set(
-            width / 2,
+            safeCenterX,
             height / 2 + creditsFrame.posterOffsetY * height,
         );
         this.creditsContainer.scale.set(creditsFrame.posterScale);
@@ -733,6 +738,14 @@ export class SonnetPixiRuntime {
             this.drawOverlay(this.lastWidth, this.lastHeight);
         }
         if (this.options.paused) this.renderOnce();
+    }
+
+    /** Updates horizontal split-stage safe inset in place without recreating the WebGL context. */
+    setSafeInsetLeft(safeInsetLeft: number) {
+        const next = Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0;
+        if (this.destroyed || (this.options.safeInsetLeft ?? 0) === next) return;
+        this.options.safeInsetLeft = next;
+        this.rebuildScenes();
     }
 
     /** Hot-swaps the modulation map every time a mod slider moves, without recreating the Pixi context. */

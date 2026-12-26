@@ -11,6 +11,7 @@ import { useVisualizerPixiHost } from '../pixi/pixiRuntimeHost';
 import { useLyricRenderQuality } from '../renderQuality/useLyricRenderQuality';
 import { useVisualizerRuntime } from '../runtime';
 import { useVisualizerSongCommit } from '../songHandover';
+import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
 import { useFoliumTunings } from '@/mods/folium/registries/tunings';
 import { useVisualizerSettingsStore } from '../../../stores/useVisualizerSettingsStore';
 import { smartBeatActive } from '../../../services/beatFx/beatEffects';
@@ -79,6 +80,10 @@ const VisualizerSonnet: React.FC<VisualizerSharedProps> = (props) => {
     const smartBeatEnabled = useVisualizerSettingsStore(state => smartBeatActive(state.smartBeat));
     const smartBeatEnabledRef = useRef(smartBeatEnabled);
     smartBeatEnabledRef.current = smartBeatEnabled;
+    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
+    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
+    const safeInsetLeftRef = useRef(safeInsetLeft);
+    safeInsetLeftRef.current = safeInsetLeft;
     const latestSongMetadataRef = useRef<SonnetSongMetadata>({
         title: songTitle,
         artist: songArtist,
@@ -186,12 +191,14 @@ const VisualizerSonnet: React.FC<VisualizerSharedProps> = (props) => {
                 songAlbum: metadata.album,
                 signal,
                 modulation,
+                safeInsetLeft: safeInsetLeftRef.current,
             });
             runtime.setSongMetadata(latestSongMetadataRef.current);
             // The tuning may have moved on while Pixi was importing or initializing.
             runtime.setTuning(sonnetTuningRef.current);
             runtime.setRenderScale(renderScaleRef.current);
             runtime.setSmartBeatEnabled(smartBeatEnabledRef.current);
+            runtime.setSafeInsetLeft(safeInsetLeftRef.current);
             // The pause state may have changed while Pixi was importing or initializing.
             runtime.setPaused(pausedRef.current);
             return runtime;
@@ -225,6 +232,10 @@ const VisualizerSonnet: React.FC<VisualizerSharedProps> = (props) => {
         runtimeRef.current?.setModulation(modulation);
     }, [modulation]);
 
+    useEffect(() => {
+        runtimeRef.current?.setSafeInsetLeft(safeInsetLeft);
+    }, [runtimeRef, safeInsetLeft]);
+
     useEffect(() => currentTime.on('change', () => {
         if (paused) runtimeRef.current?.renderOnce();
     }), [currentTime, paused]);
@@ -247,6 +258,7 @@ const VisualizerSonnet: React.FC<VisualizerSharedProps> = (props) => {
                 <div ref={hostRef} className="absolute inset-0 z-10" aria-hidden="true" />
                 {(runtimeFailed || program.paragraphs.length === 0) && (
                     <div
+                        data-visualizer-safe-area="true"
                         className="absolute inset-0 flex items-center justify-center px-10 text-center transition-opacity duration-300"
                         style={{
                             color: theme.primaryColor,
