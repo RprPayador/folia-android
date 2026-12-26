@@ -1,0 +1,259 @@
+import { useEffect, useRef } from 'react';
+import {
+    getAndroidNativePlugin,
+    isAndroidApp,
+    type AndroidGestureExclusionRect,
+} from '../utils/androidRuntime';
+
+// Collects visible edge-interactive Android controls and reports throttled, deduplicated gesture exclusion rects to native.
+
+export const ANDROID_GESTURE_EXCLUSION_THROTTLE_MS = 100;
+
+interface ExclusionTargetRule {
+    selector: string;
+    priority: number;
+    expandToClosestSelector?: string;
+}
+
+const EXCLUSION_TARGET_RULES: readonly ExclusionTargetRule[] = [
+    {
+        selector: '.android-scrubber',
+        priority: 100,
+        expandToClosestSelector: '.android-scrubber-root',
+    },
+    {
+        selector: '.android-carousel-row',
+        priority: 50,
+    },
+    {
+        selector: '.lattice-field',
+        priority: 20,
+    },
+    {
+        selector: '.lattice-radio',
+        priority: 20,
+    },
+];
+
+const isElementVisible = (element: Element): boolean => {
+    if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+        return true;
+    }
+    const style = window.getComputedStyle(element);
+    if (style.display === 'none' || style.visibility === 'hidden') {
+        return false;
+    }
+    const rawOpacity = style.opacity.trim();
+    if (rawOpacity !== '') {
+        const opacity = Number(rawOpacity);
+        if (Number.isFinite(opacity) && opacity <= 0) {
+            return false;
+        }
+    }
+    return true;
+};
+
+/**
+ * Collects visible CSS-pixel bounding rectangles for edge-interactive Android widgets
+ * in descending priority order (scrubber > horizontal carousel rows > poster/radio walls).
+ */
+export const collectAndroidGestureExclusionRects = (
+    rootDocument: Document | null | undefined = typeof document !== 'undefined' ? document : null,
+    viewportWidth: number = typeof window !== 'undefined' ? window.innerWidth : 0,
+    viewportHeight: number = typeof window !== 'undefined' ? window.innerHeight : 0,
+): AndroidGestureExclusionRect[] => {
+    if (!rootDocument || viewportWidth <= 0 || viewportHeight <= 0) {
+        return [];
+    }
+
+    const rects: AndroidGestureExclusionRect[] = [];
+    for (const rule of EXCLUSION_TARGET_RULES) {
+        const nodes = rootDocument.querySelectorAll(rule.selector);
+        for (const node of Array.from(nodes)) {
+            if (!isElementVisible(node)) continue;
+            const box = node.getBoundingClientRect();
+            if (box.width <= 0 || box.height <= 0) continue;
+
+            let left = box.left;
+            let right = box.right;
+            if (rule.expandToClosestSelector) {
+                const container = node.closest(rule.expandToClosestSelector);
+                if (container) {
+                    const containerBox = container.getBoundingClientRect();
+                    if (containerBox.width > 0 && containerBox.height > 0) {
+                        left = Math.min(left, containerBox.left);
+                        right = Math.max(right, containerBox.right);
+                    }
+                }
+            }
+
+            const clampedLeft = Math.max(0, Math.min(viewportWidth, Math.round(left)));
+            const clampedTop = Math.max(0, Math.min(viewportHeight, Math.round(box.top)));
+            const clampedRight = Math.max(0, Math.min(viewportWidth, Math.round(right)));
+            const clampedBottom = Math.max(0, Math.min(viewportHeight, Math.round(box.bottom)));
+
+            if (clampedRight <= clampedLeft || clampedBottom <= clampedTop) {
+                continue;
+            }
+
+            rects.push({
+                left: clampedLeft,
+                top: clampedTop,
+                right: clampedRight,
+                bottom: clampedBottom,
+                priority: rule.priority,
+            });
+        }
+    }
+
+    return rects;
+};
+
+/** Produces a deterministic signature string for deduplicating gesture exclusion rect payloads. */
+export const serializeGestureExclusionRects = (
+    rects: readonly AndroidGestureExclusionRect[],
+): string => rects
+    .map(rect => `${rect.left},${rect.top},${rect.right},${rect.bottom},${rect.priority ?? 0}`)
+    .join('|');
+
+/**
+ * Observes visible edge-interactive Android controls (`.android-scrubber`, `.android-carousel-row`,
+ * `.lattice-field`, `.lattice-radio`) and syncs their CSS bounding rects to native Android with
+ * throttling and deduplication. Clears rects automatically on unmount.
+ */
+export const useAndroidGestureExclusion = (
+    syncTriggerKey: string,
+    throttleMs: number = ANDROID_GESTURE_EXCLUSION_THROTTLE_MS,
+): void => {
+    const lastSignatureRef = useRef<string | null>(null);
+
+    useEffect(() => {
+        if (!isAndroidApp() || typeof window === 'undefined' || typeof document === 'undefined') {
+            return undefined;
+        }
+        const plugin = getAndroidNativePlugin();
+        if (!plugin || typeof plugin.setGestureExclusionRects !== 'function') {
+            return undefined;
+        }
+
+        let disposed = false;
+        let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+        let lastRunAt = 0;
+
+        const syncNow = () => {
+            if (disposed) return;
+            lastRunAt = Date.now();
+            const rects = collectAndroidGestureExclusionRects(
+                document,
+                window.innerWidth,
+                window.innerHeight,
+            );
+            const signature = serializeGestureExclusionRects(rects);
+            if (lastSignatureRef.current === signature) {
+                return;
+            }
+            lastSignatureRef.current = signature;
+            void plugin.setGestureExclusionRects?.({ rects }).catch(() => {
+                // Allow retry on the next layout or interaction change if bridge call failed.
+                if (lastSignatureRef.current === signature) {
+                    lastSignatureRef.current = null;
+                }
+            });
+        };
+
+        const scheduleSync = () => {
+            if (disposed) return;
+            const elapsed = Date.now() - lastRunAt;
+            if (elapsed >= throttleMs && pendingTimer === null) {
+                syncNow();
+                return;
+            }
+            if (pendingTimer !== null) return;
+            const waitMs = Math.max(0, throttleMs - elapsed);
+            pendingTimer = setTimeout(() => {
+                pendingTimer = null;
+                syncNow();
+            }, waitMs);
+        };
+
+        const resizeObserver = typeof ResizeObserver === 'function'
+            ? new ResizeObserver(() => scheduleSync())
+            : null;
+
+        const observedTargets = new Set<Element>();
+        const refreshObservedTargets = () => {
+            if (!resizeObserver) return;
+            const nextTargets = new Set<Element>();
+            for (const rule of EXCLUSION_TARGET_RULES) {
+                const nodes = document.querySelectorAll(rule.selector);
+                for (const node of Array.from(nodes)) {
+                    nextTargets.add(node);
+                }
+            }
+            for (const prev of Array.from(observedTargets)) {
+                if (!nextTargets.has(prev)) {
+                    resizeObserver.unobserve(prev);
+                    observedTargets.delete(prev);
+                }
+            }
+            for (const next of Array.from(nextTargets)) {
+                if (!observedTargets.has(next)) {
+                    resizeObserver.observe(next);
+                    observedTargets.add(next);
+                }
+            }
+        };
+
+        const mutationObserver = typeof MutationObserver === 'function'
+            ? new MutationObserver(() => {
+                refreshObservedTargets();
+                scheduleSync();
+            })
+            : null;
+        if (mutationObserver) {
+            mutationObserver.observe(document.body, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['class', 'style', 'hidden'],
+            });
+        }
+
+        const onLayoutEvent = () => scheduleSync();
+        window.addEventListener('resize', onLayoutEvent, { passive: true });
+        window.addEventListener('orientationchange', onLayoutEvent, { passive: true });
+        window.addEventListener('scroll', onLayoutEvent, { passive: true, capture: true });
+        const visualViewport = window.visualViewport;
+        visualViewport?.addEventListener('resize', onLayoutEvent, { passive: true });
+
+        refreshObservedTargets();
+        syncNow();
+
+        return () => {
+            disposed = true;
+            if (pendingTimer !== null) {
+                clearTimeout(pendingTimer);
+                pendingTimer = null;
+            }
+            resizeObserver?.disconnect();
+            mutationObserver?.disconnect();
+            window.removeEventListener('resize', onLayoutEvent);
+            window.removeEventListener('orientationchange', onLayoutEvent);
+            window.removeEventListener('scroll', onLayoutEvent, true);
+            visualViewport?.removeEventListener('resize', onLayoutEvent);
+        };
+    }, [syncTriggerKey, throttleMs]);
+
+    // Clear native exclusion rects when the Android bridge host unmounts.
+    useEffect(() => {
+        if (!isAndroidApp()) return undefined;
+        return () => {
+            const plugin = getAndroidNativePlugin();
+            if (!plugin || typeof plugin.setGestureExclusionRects !== 'function') return;
+            if (lastSignatureRef.current !== '') {
+                lastSignatureRef.current = '';
+                void plugin.setGestureExclusionRects({ rects: [] }).catch(() => undefined);
+            }
+        };
+    }, []);
+};

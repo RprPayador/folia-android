@@ -798,6 +798,39 @@ class SdkVersionBranchCoverageTest {
         assertEquals(1, requesterCalls)
     }
 
+    @Test
+    fun mainActivityGestureExclusionRectsSplitsAtApi29() {
+        val activity = allocateJvmStub(MainActivity::class.java)
+        var applierCalls = 0
+        var lastRectCount = -1
+        activity.gestureExclusionRectsApplier = { rects ->
+            applierCalls += 1
+            lastRectCount = rects.size
+        }
+
+        val sampleRects = listOf(ExclusionRectPx(0, 1200, 1080, 1344))
+
+        // API 24 & 28: must safely no-op without invoking gesture exclusion applier
+        for (api in listOf(24, 28)) {
+            applierCalls = 0
+            lastRectCount = -1
+            activity.sdkIntProvider = { api }
+            assertFalse("API $api must no-op gesture exclusion rects", activity.applyGestureExclusionRects(null, sampleRects))
+            assertEquals(0, applierCalls)
+            assertEquals(-1, lastRectCount)
+        }
+
+        // API 29, 33, 35: must invoke gesture exclusion applier with mapped Rect list
+        for (api in listOf(29, 33, 35)) {
+            applierCalls = 0
+            lastRectCount = -1
+            activity.sdkIntProvider = { api }
+            assertTrue("API $api must apply gesture exclusion rects", activity.applyGestureExclusionRects(null, sampleRects))
+            assertEquals(1, applierCalls)
+            assertEquals(1, lastRectCount)
+        }
+    }
+
     // -----------------------------------------------------------------------
     // 5. SourceWebViewLoginDialog (API 24/25, 26, 29, 35)
     // -----------------------------------------------------------------------

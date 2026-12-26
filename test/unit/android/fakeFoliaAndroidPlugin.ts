@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import type {
+    AndroidGestureExclusionRect,
     AndroidImmersiveModeState,
     AndroidSystemBarsState,
 } from '@/utils/androidRuntime';
@@ -30,6 +31,8 @@ export interface FakeFoliaAndroidPluginOptions {
     setImmersiveMode?: (options: { enabled: boolean }) => Promise<AndroidSystemBarsState>;
     setKeepScreenOn?: (options: { enabled: boolean }) => Promise<void>;
     setSystemBarAppearance?: (options: { light: boolean }) => Promise<void>;
+    setBackInterceptionEnabled?: (options: { enabled: boolean }) => Promise<void>;
+    setGestureExclusionRects?: (options: { rects: AndroidGestureExclusionRect[] }) => Promise<void>;
 }
 
 const DEFAULT_SYSTEM_BARS_STATE: AndroidSystemBarsState = {
@@ -74,6 +77,8 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
         }))),
         setKeepScreenOn: vi.fn(options.setKeepScreenOn ?? (async () => undefined)),
         setSystemBarAppearance: vi.fn(options.setSystemBarAppearance ?? (async () => undefined)),
+        setBackInterceptionEnabled: vi.fn(options.setBackInterceptionEnabled ?? (async () => undefined)),
+        setGestureExclusionRects: vi.fn(options.setGestureExclusionRects ?? (async () => undefined)),
         addListener: vi.fn(async (eventName: string, listener: (event: unknown) => void) => {
             let bucket = listeners.get(eventName);
             if (!bucket) {

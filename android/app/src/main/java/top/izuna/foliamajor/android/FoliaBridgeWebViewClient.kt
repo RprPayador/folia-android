@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android
 
+import android.graphics.Bitmap
 import android.os.Build
 import android.util.Log
 import android.webkit.RenderProcessGoneDetail
@@ -53,6 +54,7 @@ open class FoliaBridgeWebViewClient(
     private val sourceHttpProxy: AndroidSourceHttpProxy? = null,
     private val localMediaProxy: AndroidLocalMediaProxy? = null,
     private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+    private val onPageReloadStarted: (() -> Unit)? = null,
     private val onPageReady: (() -> Unit)? = null,
 ) : BridgeWebViewClient(bridge) {
 
@@ -380,6 +382,11 @@ open class FoliaBridgeWebViewClient(
             return "[FoliaBridgeWebViewClient] WebView render process gone: " +
                 "didCrash=$didCrash, rendererPriorityAtExit=$priorityLabel, url=$safeUrl"
         }
+    }
+
+    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+        super.onPageStarted(view, url, favicon)
+        onPageReloadStarted?.invoke()
     }
 
     override fun onPageFinished(view: WebView, url: String) {

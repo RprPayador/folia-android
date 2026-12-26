@@ -551,4 +551,26 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin cross-platform contrac
         const tsResponseKeys = resolveTsTypeKeys(tsSig?.returnType ?? '', tsInterfaces);
         expect(sortSet(tsResponseKeys)).toEqual(sortSet(ktResponseKeys));
     });
+
+    it('keeps setBackInterceptionEnabled request keys and void return aligned', () => {
+        const ktBody = kotlinMethods.get('setBackInterceptionEnabled') ?? '';
+        const tsSig = tsMethods.get('setBackInterceptionEnabled');
+        const ktRequestKeys = extractKotlinRequestKeys(ktBody);
+        const tsRequestKeys = resolveTsTypeKeys(tsSig?.firstParamType ?? '', tsInterfaces);
+
+        expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
+        expect(tsSig?.returnType).toBe('Promise<void>');
+        expect(/\bcall\.resolve\(\s*\)/.test(ktBody)).toBe(true);
+    });
+
+    it('keeps setGestureExclusionRects request keys and void return aligned', () => {
+        const ktBody = kotlinMethods.get('setGestureExclusionRects') ?? '';
+        const tsSig = tsMethods.get('setGestureExclusionRects');
+        const ktRequestKeys = extractKotlinRequestKeys(ktBody);
+        const tsRequestKeys = resolveTsTypeKeys(tsSig?.firstParamType ?? '', tsInterfaces);
+
+        expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
+        expect(tsSig?.returnType).toBe('Promise<void>');
+        expect(/\bcall\.resolve\(\s*\)/.test(ktBody)).toBe(true);
+    });
 });

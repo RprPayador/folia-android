@@ -13,7 +13,29 @@ export const ANDROID_BUILD_VERSION_CODE: number = typeof __ANDROID_VERSION_CODE_
     : 0;
 
 type AndroidBackHandler = () => boolean;
+type AndroidBackHandlerCountListener = (count: number) => void;
 const androidBackHandlers: AndroidBackHandler[] = [];
+const androidBackHandlerCountListeners = new Set<AndroidBackHandlerCountListener>();
+
+const notifyAndroidBackHandlerCountListeners = (): void => {
+    const count = androidBackHandlers.length;
+    for (const listener of Array.from(androidBackHandlerCountListeners)) {
+        listener(count);
+    }
+};
+
+/** Returns the number of currently registered LIFO Android Back handlers. */
+export const getAndroidBackHandlerCount = (): number => androidBackHandlers.length;
+
+/** Subscribes to changes in the registered Android Back handler stack depth. */
+export const subscribeAndroidBackHandlerCount = (
+    listener: AndroidBackHandlerCountListener,
+): (() => void) => {
+    androidBackHandlerCountListeners.add(listener);
+    return () => {
+        androidBackHandlerCountListeners.delete(listener);
+    };
+};
 
 /**
  * Registers a LIFO Android hardware/gesture Back handler (e.g. a nested Settings drawer or StudioWindow).
@@ -21,10 +43,15 @@ const androidBackHandlers: AndroidBackHandler[] = [];
  */
 export const registerAndroidBackHandler = (handler: AndroidBackHandler): (() => void) => {
     androidBackHandlers.push(handler);
+    notifyAndroidBackHandlerCountListeners();
+    let unregistered = false;
     return () => {
+        if (unregistered) return;
+        unregistered = true;
         const index = androidBackHandlers.lastIndexOf(handler);
         if (index >= 0) {
             androidBackHandlers.splice(index, 1);
+            notifyAndroidBackHandlerCountListeners();
         }
     };
 };

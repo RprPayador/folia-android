@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.media.AudioManager
 import android.net.ConnectivityManager
@@ -93,6 +94,9 @@ class MainActivity : BridgeActivity() {
     }
     private val intentState = MainActivityIntentState()
     private val pendingHandoff = MainActivityPendingHandoffCoordinator(intentState)
+    private val backInterceptionController = BackInterceptionStateController()
+    private val gestureExclusionTracker = SystemGestureExclusionTracker()
+    private var backPressedCallback: OnBackPressedCallback? = null
     private var notificationPermissionRequested = false
     private var lastNotificationPermissionGranted = false
     private var webViewPageLoaded: Boolean = false
@@ -102,6 +106,11 @@ class MainActivity : BridgeActivity() {
     internal var contrastEnforcementDisabler: (() -> Unit)? = null
     internal var notificationPermissionChecker: (() -> Boolean)? = null
     internal var notificationPermissionRequester: ((Array<String>, Int) -> Unit)? = null
+    internal var backCallbackEnabledSetter: ((Boolean) -> Unit)? = null
+    internal var gestureExclusionRectsApplier: ((List<Rect>) -> Unit)? = null
+
+    val isBackInterceptionEnabled: Boolean
+        get() = backInterceptionController.isEnabled
 
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(FoliaAndroidPlugin::class.java)
@@ -454,16 +463,103 @@ class MainActivity : BridgeActivity() {
             sourceHttpProxy = coverSourceProxy,
             localMediaProxy = localMediaProxy,
             sdkIntProvider = sdkIntProvider,
-        ) {
-            webViewPageLoaded = true
-            systemBarsTracker.markPageReloaded()
-            systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
-            flushPendingSharedContentToWebView()
+            onPageReloadStarted = {
+                resetBackInterceptionForPageReload()
+                clearGestureExclusionRects()
+            },
+            onPageReady = {
+                webViewPageLoaded = true
+                systemBarsTracker.markPageReloaded()
+                systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
+                flushPendingSharedContentToWebView()
+            },
+        )
+    }
+
+    private fun syncBackCallbackEnabled(enabled: Boolean) {
+        val customSetter = backCallbackEnabledSetter
+        if (customSetter != null) {
+            customSetter(enabled)
+            return
+        }
+        runOnUiThread {
+            backPressedCallback?.isEnabled = enabled
+        }
+    }
+
+    /**
+     * Enables or disables native Back gesture interception driven by frontend navigation state.
+     * Keeping the callback disabled on the root home screen allows Android 13+ predictive back-to-home preview.
+     */
+    fun setBackInterceptionEnabled(enabled: Boolean) {
+        if (backInterceptionController.setEnabled(enabled)) {
+            syncBackCallbackEnabled(enabled)
+        }
+    }
+
+    internal fun resetBackInterceptionForPageReload() {
+        if (backInterceptionController.resetForPageReload()) {
+            syncBackCallbackEnabled(false)
+        }
+    }
+
+    /**
+     * Applies planned physical-pixel system gesture exclusion rects on Android 10 (API 29) and above.
+     * Safely no-ops on API 24–28.
+     */
+    internal fun applyGestureExclusionRects(
+        webView: WebView?,
+        rects: List<ExclusionRectPx>,
+    ): Boolean {
+        if (!isAtLeastSdk(Build.VERSION_CODES.Q, sdkIntProvider)) {
+            return false
+        }
+        val androidRects = rects.map { Rect(it.left, it.top, it.right, it.bottom) }
+        val customApplier = gestureExclusionRectsApplier
+        if (customApplier != null) {
+            customApplier(androidRects)
+            return true
+        }
+        val target = webView ?: return false
+        ViewCompat.setSystemGestureExclusionRects(target, androidRects)
+        return true
+    }
+
+    /**
+     * Converts web CSS exclusion rects into physical pixels, applies per-edge 200dp budget clamping,
+     * deduplicates unchanged sets, and registers them on the WebView (API 29+).
+     */
+    fun setGestureExclusionRects(cssRects: List<CssExclusionRect>) {
+        runOnUiThread {
+            val webView = bridge?.webView ?: return@runOnUiThread
+            val density = resources.displayMetrics.density
+            val planned = SystemGestureExclusionPlanner.plan(
+                cssRects = cssRects,
+                viewWidthPx = webView.width,
+                viewHeightPx = webView.height,
+                density = density,
+                scale = density,
+            )
+            if (gestureExclusionTracker.update(planned)) {
+                applyGestureExclusionRects(webView, planned)
+            }
+        }
+    }
+
+    internal fun clearGestureExclusionRects() {
+        if (!gestureExclusionTracker.clear()) return
+        val customApplier = gestureExclusionRectsApplier
+        if (customApplier != null) {
+            applyGestureExclusionRects(null, emptyList())
+            return
+        }
+        runOnUiThread {
+            applyGestureExclusionRects(bridge?.webView, emptyList())
         }
     }
 
     private fun installBackHandler() {
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+        val callback = object : OnBackPressedCallback(backInterceptionController.isEnabled) {
             override fun handleOnBackPressed() {
                 val webView = bridge?.webView
                 if (webView == null) {
@@ -482,7 +578,9 @@ class MainActivity : BridgeActivity() {
                     }
                 }
             }
-        })
+        }
+        backPressedCallback = callback
+        onBackPressedDispatcher.addCallback(this, callback)
     }
 
     internal fun hasNotificationPermission(): Boolean {
@@ -538,6 +636,7 @@ class MainActivity : BridgeActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        clearGestureExclusionRects()
         val reapply = Runnable {
             applyImmersiveToWindow(resolveEffectiveImmersive())
             applyNativeSurfaceBackground()
@@ -549,6 +648,7 @@ class MainActivity : BridgeActivity() {
 
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        clearGestureExclusionRects()
         val reapply = { multiWindow: Boolean ->
             applyImmersiveToWindow(resolveEffectiveImmersive(multiWindow))
             applyNativeSurfaceBackground()
