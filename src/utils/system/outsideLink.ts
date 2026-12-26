@@ -1,9 +1,11 @@
-import { normalizeAndroidBridgeError } from '../androidBridgeError';
 import {
     getAndroidNativePlugin,
+    getElectronBridge,
+    hasElectronMethod,
     isCapacitorNativeAndroid,
-    type AndroidExternalUrlLaunchResult,
-} from '../androidRuntime';
+} from '../../platform/runtime';
+import { normalizeAndroidBridgeError } from '../androidBridgeError';
+import type { AndroidExternalUrlLaunchResult } from '../androidRuntime';
 import { copyText } from './clipboard';
 
 // src/utils/system/outsideLink.ts
@@ -54,7 +56,7 @@ const createOutsideLinkError = (errorCode: string, detail?: string): Error & { c
 };
 
 /** Whether an outside address has to be handed to the desktop app instead of followed. */
-export const opensThroughDesktopApp = (): boolean => Boolean(window.electron?.openExternalUrl);
+export const opensThroughDesktopApp = (): boolean => hasElectronMethod('openExternalUrl');
 
 /**
  * Whether an outside address should be intercepted and routed through a native host shell
@@ -132,8 +134,9 @@ export const openAndroidExternalBrowserUrl = async (url: string): Promise<Androi
  */
 export const openOutsideLink = async (url: string): Promise<void> => {
     const clean = url.trim();
-    if (window.electron?.openExternalUrl) {
-        await window.electron.openExternalUrl(clean);
+    const electron = getElectronBridge();
+    if (electron?.openExternalUrl) {
+        await electron.openExternalUrl(clean);
         return;
     }
     const androidPlugin = getAndroidNativePlugin();

@@ -4,14 +4,14 @@ import { describe, expect, it } from 'vitest';
 
 // test/unit/android/androidPluginContract.test.ts
 // Cross-platform static contract verification between Android's FoliaAndroidPlugin.kt and
-// TypeScript's FoliaAndroidNativePlugin in src/utils/androidRuntime.ts.
+// TypeScript's FoliaAndroidNativePlugin in src/utils/android/nativePlugin.ts.
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const KOTLIN_PLUGIN_PATH = path.join(
     REPO_ROOT,
     'android/app/src/main/java/top/izuna/foliamajor/android/FoliaAndroidPlugin.kt',
 );
-const TS_RUNTIME_PATH = path.join(REPO_ROOT, 'src/utils/androidRuntime.ts');
+const TS_RUNTIME_PATH = path.join(REPO_ROOT, 'src/utils/android/nativePlugin.ts');
 
 const kotlinSource = fs.readFileSync(KOTLIN_PLUGIN_PATH, 'utf8');
 const tsSource = fs.readFileSync(TS_RUNTIME_PATH, 'utf8');
@@ -356,7 +356,7 @@ const parseTsPluginInterface = (
 } => {
     const pluginInfo = interfaces.get('FoliaAndroidNativePlugin');
     if (!pluginInfo) {
-        throw new Error('interface FoliaAndroidNativePlugin not found in src/utils/androidRuntime.ts');
+        throw new Error('interface FoliaAndroidNativePlugin not found in src/utils/android/nativePlugin.ts');
     }
 
     const methods = new Map<string, TsMethodSignatureInfo>();

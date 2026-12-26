@@ -10,6 +10,7 @@ import { hifiEngine, useHifiEngineStore } from '../../../services/hifi/hifiEngin
 import { HIFI_PLATFORM } from '../../modal/settings/pages/hifi/options';
 import { canOfferRuntimeDownload, isRuntimeInstalling } from '../../modal/settings/pages/hifi/runtimeState';
 import { useDesktopSettingsStore } from '../../../stores/useDesktopSettingsStore';
+import { useDisplaySleepStore } from '../../../stores/useDisplaySleepStore';
 import { useLocalLibrarySettingsStore } from '../../../stores/useLocalLibrarySettingsStore';
 import { isLocalLibraryAutoScanSupported } from '../../../services/localLibraryAutoScan';
 import { isPlaybackReportReady, getPlaybackReportSettingProviderId } from '../../../services/onlineMusic/playbackReportGate';
@@ -258,9 +259,10 @@ export const buildSettingsCommandContext = (
         toggleVoiceInputPause: () => desktop.handleToggleVoiceInputPause(
             !useDesktopSettingsStore.getState().voiceInputPauseEnabled,
         ),
-        togglePreventDisplaySleepDuringPlayback: () => desktop.handleTogglePreventDisplaySleepDuringPlayback(
-            !useDesktopSettingsStore.getState().preventDisplaySleepDuringPlayback,
-        ),
+        togglePreventDisplaySleepDuringPlayback: () => {
+            const displaySleep = useDisplaySleepStore.getState();
+            displaySleep.handleTogglePreventDisplaySleepDuringPlayback(!displaySleep.preventDisplaySleepDuringPlayback);
+        },
         toggleBackgroundThrottling: () => desktop.handleToggleBackgroundThrottling(
             !useDesktopSettingsStore.getState().backgroundThrottling,
         ),

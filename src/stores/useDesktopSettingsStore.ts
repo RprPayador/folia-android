@@ -7,6 +7,7 @@
 
 import { create } from 'zustand';
 import { getStoredBoolean, getStoredString, setStoredBoolean, setStoredString } from './storagePrimitives';
+import { PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK_STORAGE_KEY, useDisplaySleepStore } from './useDisplaySleepStore';
 import { setStatusMessage } from './useStatusMessageStore';
 import i18n from '../i18n/config';
 import type { RemoteLyricLayout } from '../types/remoteControl';
@@ -20,7 +21,7 @@ export const CLOSE_TO_TRAY_STORAGE_KEY = 'close_to_tray';
 
 export const VOICE_INPUT_PAUSE_STORAGE_KEY = 'voice_input_pause_enabled';
 
-export const PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK_STORAGE_KEY = 'prevent_display_sleep_during_playback';
+export { PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK_STORAGE_KEY };
 
 export const MOD_SYSTEM_ENABLED_STORAGE_KEY = 'mod_system_enabled';
 
@@ -167,7 +168,7 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
     minimizeToTray: getStoredBoolean(MINIMIZE_TO_TRAY_STORAGE_KEY, false),
     closeToTray: getStoredBoolean(CLOSE_TO_TRAY_STORAGE_KEY, false),
     voiceInputPauseEnabled: getStoredBoolean(VOICE_INPUT_PAUSE_STORAGE_KEY, false),
-    preventDisplaySleepDuringPlayback: getStoredBoolean(PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK_STORAGE_KEY, false),
+    preventDisplaySleepDuringPlayback: useDisplaySleepStore.getState().preventDisplaySleepDuringPlayback,
     modSystemEnabled: getStoredBoolean(MOD_SYSTEM_ENABLED_STORAGE_KEY, true),
     modCommunityEnabled: false,
     hideTaskbarIcon: getStoredBoolean(HIDE_TASKBAR_ICON_STORAGE_KEY, false),
@@ -203,7 +204,7 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
         }
         if (typeof settings.PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK === 'boolean') {
             patch.preventDisplaySleepDuringPlayback = settings.PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK;
-            setStoredBoolean(PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK_STORAGE_KEY, settings.PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK);
+            useDisplaySleepStore.getState().setPreventDisplaySleepDuringPlayback(settings.PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK);
         }
         if (typeof settings.MOD_SYSTEM_ENABLED === 'boolean') {
             patch.modSystemEnabled = settings.MOD_SYSTEM_ENABLED;
@@ -316,15 +317,8 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
         return now;
     },
     handleTogglePreventDisplaySleepDuringPlayback: (enable) => {
-        setStoredBoolean(PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK_STORAGE_KEY, enable);
+        useDisplaySleepStore.getState().handleTogglePreventDisplaySleepDuringPlayback(enable);
         set({ preventDisplaySleepDuringPlayback: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK', enable);
-        }
-        setStatusMessage({
-            type: 'info',
-            text: i18n.t('notifications.' + (enable ? 'preventDisplaySleepOn' : 'preventDisplaySleepOff')),
-        });
     },
     handleToggleHideTaskbarIcon: (enable) => {
         setStoredBoolean(HIDE_TASKBAR_ICON_STORAGE_KEY, enable);
@@ -479,6 +473,19 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
         return true;
     },
 }));
+
+// Keep the legacy desktop field mirrored with the platform-agnostic display-sleep store in both directions.
+useDisplaySleepStore.subscribe((state) => {
+    if (useDesktopSettingsStore.getState().preventDisplaySleepDuringPlayback !== state.preventDisplaySleepDuringPlayback) {
+        useDesktopSettingsStore.setState({ preventDisplaySleepDuringPlayback: state.preventDisplaySleepDuringPlayback });
+    }
+});
+
+useDesktopSettingsStore.subscribe((state) => {
+    if (useDisplaySleepStore.getState().preventDisplaySleepDuringPlayback !== state.preventDisplaySleepDuringPlayback) {
+        useDisplaySleepStore.setState({ preventDisplaySleepDuringPlayback: state.preventDisplaySleepDuringPlayback });
+    }
+});
 
 // 存下开关和挡位，提示现在是多少。页面真正缩放由 services/uiZoomRuntime.ts 订阅这两个值去做。
 function applyUiZoom(

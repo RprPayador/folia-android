@@ -1,7 +1,7 @@
 import React from 'react';
 import { platformMarkOf } from '../../../components/login/PlatformMark';
+import { isAndroidRuntime, isElectronRuntime } from '../../../platform/runtime';
 import { getSizedCoverUrl } from '../../../utils/coverUrl';
-import { isAndroidApp } from '../../../utils/androidRuntime';
 
 // src/library/suites/bravais/BravaisProviderAvatar.tsx
 // 已登录的账户显示头像，没有头像时退回平台的记号。记号（字和颜色）是平台自己声明的，和登录窗口、grid 的切换器
@@ -9,8 +9,8 @@ import { isAndroidApp } from '../../../utils/androidRuntime';
 
 /** 网页版把 http 的头像换成 https（与 grid 的切换器一致，避免混合内容被拦）；Android 裁剪至 96px 避免拉取原图；桌面版原样。 */
 const resolveAvatarSrc = (url: string) => {
-    const normalized = typeof window !== 'undefined' && window.electron ? url : url.replace(/^http:/, 'https:');
-    return isAndroidApp() ? (getSizedCoverUrl(normalized, 96) || normalized) : normalized;
+    const normalized = isElectronRuntime() ? url : url.replace(/^http:/, 'https:');
+    return isAndroidRuntime() ? (getSizedCoverUrl(normalized, 96) || normalized) : normalized;
 };
 
 /**

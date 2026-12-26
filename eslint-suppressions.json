@@ -1977,9 +1977,6 @@
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 8
     },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-type-conversion": {
       "count": 1
     },
@@ -3255,31 +3252,10 @@
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
     },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 19
-    },
     "@typescript-eslint/no-misused-promises": {
       "count": 2
     },
-    "@typescript-eslint/no-unnecessary-boolean-literal-compare": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 11
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 10
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 19
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 40
-    },
-    "@typescript-eslint/no-unsafe-return": {
       "count": 1
     },
     "@typescript-eslint/restrict-plus-operands": {
@@ -3287,9 +3263,6 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 19
     },
     "react-hooks/exhaustive-deps": {
       "count": 2
@@ -8991,9 +8964,6 @@
     "@typescript-eslint/no-base-to-string": {
       "count": 1
     },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
@@ -9003,17 +8973,11 @@
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 6
     },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 1
-    },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 4
+      "count": 1
     },
     "dedicatus/log-module-prefix": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 3
     }
   },
   "src/services/analysis/beatGrid.ts": {
@@ -10289,6 +10253,11 @@
   },
   "src/utils/aiThemePrompts.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
+      "count": 1
+    }
+  },
+  "src/utils/android/environment.ts": {
+    "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
   },

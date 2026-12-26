@@ -1,5 +1,5 @@
 import { DualTheme } from "../types";
-import { isAndroidApp } from "../utils/androidRuntime";
+import { getElectronBridge, isAndroidRuntime } from "../platform/runtime";
 import {
   generateAndroidAiTheme,
   listAndroidAiModels,
@@ -78,12 +78,13 @@ export const generateThemeFromLyrics = async (
 ): Promise<DualTheme> => {
   try {
     // Check if running in Electron environment
-    if ((window as any).electron && typeof (window as any).electron.generateTheme === 'function') {
-      const dualTheme = await (window as any).electron.generateTheme(lyricsText, options);
+    const electron = getElectronBridge();
+    if (electron && typeof electron.generateTheme === 'function') {
+      const dualTheme = await electron.generateTheme(lyricsText, options);
       return sanitizeDualTheme(dualTheme);
     }
 
-    if (isAndroidApp()) {
+    if (isAndroidRuntime()) {
       return await generateAndroidAiTheme(lyricsText, options);
     }
 
@@ -145,8 +146,7 @@ type SegmentationBridge = {
 };
 
 const getSegmentationBridge = (): SegmentationBridge | null => {
-  if (typeof window === 'undefined') return null;
-  const bridge = (window as unknown as { electron?: SegmentationBridge }).electron;
+  const bridge = getElectronBridge();
   return bridge && typeof bridge.segmentLyrics === 'function' ? bridge : null;
 };
 
@@ -168,7 +168,7 @@ export const requestLyricSegmentation = async (lines: string[], signal?: AbortSi
     return bridge.segmentLyrics(lines);
   }
 
-  if (isAndroidApp()) {
+  if (isAndroidRuntime()) {
     return segmentAndroidAiLyrics(lines);
   }
 
@@ -188,26 +188,30 @@ export const requestLyricSegmentation = async (lines: string[], signal?: AbortSi
 };
 
 /** Whether model discovery can run here; saved credentials stay in desktop main process or Android Keystore. */
-export const canListAiModels = (): boolean => Boolean(window.electron?.listAiModels) || isAndroidApp();
+export const canListAiModels = (): boolean => Boolean(getElectronBridge()?.listAiModels) || isAndroidRuntime();
 
 /** Loads the current connection's models without exposing its saved key to the renderer. */
-export const fetchAiModels = (payload: AiConnectionTestPayload): Promise<AiModelListResult> => (
-  window.electron?.listAiModels
-    ? window.electron.listAiModels(payload)
-    : isAndroidApp()
-      ? listAndroidAiModels(payload)
-      : Promise.resolve({ ok: false, errorKind: 'config' })
-);
+export const fetchAiModels = (payload: AiConnectionTestPayload): Promise<AiModelListResult> => {
+  const electron = getElectronBridge();
+  if (electron?.listAiModels) {
+    return electron.listAiModels(payload);
+  }
+  if (isAndroidRuntime()) {
+    return listAndroidAiModels(payload);
+  }
+  return Promise.resolve({ ok: false, errorKind: 'config' });
+};
 
 /** Whether the connection test can run here (desktop main process or Android AI proxy). */
-export const canRunAiConnectionTest = (): boolean => Boolean(window.electron?.testAiConnection) || isAndroidApp();
+export const canRunAiConnectionTest = (): boolean => Boolean(getElectronBridge()?.testAiConnection) || isAndroidRuntime();
 
 /**
  * Hands the unsaved values of the settings form to the main process (or Android native proxy),
  * which sends one "hello" with them and answers with what came back.
  */
-export const runAiConnectionTest = (payload: AiConnectionTestPayload): Promise<AiConnectionTestResult> => (
-  window.electron?.testAiConnection
-    ? window.electron.testAiConnection(payload)
-    : testAndroidAiConnection(payload)
-);
+export const runAiConnectionTest = (payload: AiConnectionTestPayload): Promise<AiConnectionTestResult> => {
+  const electron = getElectronBridge();
+  return electron?.testAiConnection
+    ? electron.testAiConnection(payload)
+    : testAndroidAiConnection(payload);
+};

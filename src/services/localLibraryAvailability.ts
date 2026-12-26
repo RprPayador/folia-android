@@ -1,7 +1,8 @@
 // src/services/localLibraryAvailability.ts
 // Centralizes the secure-context and Android SAF native bridge requirements for local-library access.
 
-import { hasAndroidLocalLibraryBridge, isAndroidApp } from '../utils/androidRuntime';
+import { isAndroidRuntime, isElectronRuntime } from '../platform/runtime';
+import { hasAndroidLocalLibraryBridge } from '../utils/androidRuntime';
 
 export interface LocalLibraryAvailability {
     supported: boolean;
@@ -12,21 +13,21 @@ export interface LocalLibraryAvailability {
 export const getLocalLibraryAvailability = (): LocalLibraryAvailability => {
     if (typeof window === 'undefined') return { supported: false, reason: 'file-system-api-unavailable' };
     if (hasAndroidLocalLibraryBridge()) return { supported: true, reason: null, mode: 'android-saf' };
-    if (window.electron) return { supported: true, reason: null, mode: 'desktop' };
+    if (isElectronRuntime()) return { supported: true, reason: null, mode: 'desktop' };
     const currentLocation = window.location;
     if (!currentLocation) {
-        return isAndroidApp()
+        return isAndroidRuntime()
             ? { supported: false, reason: 'android-bridge-unavailable' }
             : { supported: false, reason: 'file-system-api-unavailable' };
     }
     const isLocalhost = ['localhost', '127.0.0.1', '[::1]'].includes(currentLocation.hostname);
     if (!(currentLocation.protocol === 'https:' || isLocalhost) || !window.isSecureContext) {
-        return isAndroidApp()
+        return isAndroidRuntime()
             ? { supported: false, reason: 'android-bridge-unavailable' }
             : { supported: false, reason: 'insecure-http' };
     }
     if (!('showDirectoryPicker' in window) || typeof navigator.storage?.getDirectory !== 'function') {
-        return isAndroidApp()
+        return isAndroidRuntime()
             ? { supported: false, reason: 'android-bridge-unavailable' }
             : { supported: false, reason: 'file-system-api-unavailable' };
     }
