@@ -1817,7 +1817,13 @@ async function cleanupDirHandleIfUnused(rootFolderName: string): Promise<void> {
         return;
     }
     if ((await getLocalLibrarySnapshot(rootFolderName))?.ignoredFolderPaths?.length) return;
-    const allSongs = await getLocalSongs();
+    let allSongs: LocalSong[];
+    try {
+        allSongs = await getLocalSongs();
+    } catch (error) {
+        console.warn(`[LocalMusic] Skipping directory handle cleanup for "${rootFolderName}" because local songs could not be read:`, error);
+        return;
+    }
     const stillUsed = allSongs.some(song => {
         const songRoot = getRootFolderName(song);
         return songRoot === rootFolderName;

@@ -1,5 +1,5 @@
 import type { SettingsSubviewId } from '../../../../stores/useSettingsModalStore';
-import { SETTINGS_NAV_GROUP_SPECS, type SettingsSectionId } from './settingsNavModel';
+import { isSettingsSectionVisible, SETTINGS_NAV_GROUP_SPECS, type SettingsSectionId } from './settingsNavModel';
 
 // src/components/modal/settings/navigation/settingsLastSection.ts
 // Remembers which options-tab section the settings dialog was last on, and decides which section it
@@ -23,10 +23,10 @@ export interface SettingsSectionAvailability {
 }
 
 /** Section ids the sidebar actually shows on this runtime, in sidebar order. */
-export const getAvailableSettingsSectionIds = ({ isElectron, isAndroid }: SettingsSectionAvailability): SettingsSectionId[] => (
+export const getAvailableSettingsSectionIds = (availability: SettingsSectionAvailability): SettingsSectionId[] => (
     SETTINGS_NAV_GROUP_SPECS
         .flatMap(group => group.sections)
-        .filter(section => !section.electronOnly || isElectron || (Boolean(isAndroid) && Boolean(section.androidSupported)))
+        .filter(section => isSettingsSectionVisible(section, availability))
         .map(section => section.id)
 );
 
@@ -117,7 +117,11 @@ export const resolveInitialSettingsSection = (
 ): SettingsSectionId => {
     const { initialSubview, hasInitialAnchor } = request;
     if (initialSubview || hasInitialAnchor) {
-        return sectionForSettingsSubview(initialSubview) ?? DEFAULT_SETTINGS_SECTION;
+        const target = sectionForSettingsSubview(initialSubview);
+        if (target && getAvailableSettingsSectionIds(request).includes(target)) {
+            return target;
+        }
+        return DEFAULT_SETTINGS_SECTION;
     }
     return readLastSettingsSection(request, storage === undefined ? getDefaultStorage() : storage) ?? DEFAULT_SETTINGS_SECTION;
 };

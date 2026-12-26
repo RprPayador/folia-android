@@ -4,7 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { motionValue } from 'framer-motion';
 import type * as ReactI18next from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useAndroidNativeBridge } from '@/hooks/useAndroidNativeBridge';
+import {
+    ANDROID_CLOSING_FALLBACK_TIMEOUT_MS,
+    createAndroidDismissalController,
+    useAndroidNativeBridge,
+} from '@/hooks/useAndroidNativeBridge';
 import { useMediaSessionBridge } from '@/hooks/useMediaSessionBridge';
 import { usePlaybackAudioBridge } from '@/components/app/playback/bridges/usePlaybackAudioBridge';
 import { usePlaybackTransportController } from '@/components/app/playback/bridges/usePlaybackTransportController';
@@ -737,6 +741,225 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
         expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
             coverUrl: expect.stringMatching(/^data:image\/jpeg;base64,/),
         }));
+    });
+
+    it('recovers from closing state via timeout fallback when pause transition is lost and handles duplicate/re-entrant close', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const { plugin } = installNativePlugin();
+        const onPause = vi.fn();
+        const timeSignal = motionValue(30);
+
+        function Probe({ state }: { state: PlayerState }) {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: state,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause,
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: PlayerState.PLAYING }));
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        plugin.updateMediaState.mockClear();
+
+        // First close arrives while PLAYING, but onPause never flips playerState to PAUSED (lost event).
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, {
+                detail: { seq: 101, action: 'close', closeGeneration: 7 },
+            }));
+            await Promise.resolve();
+        });
+        expect(onPause).toHaveBeenCalledTimes(1);
+
+        // Duplicate close mid-transition refreshes the fallback deadline instead of firing early.
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(ANDROID_CLOSING_FALLBACK_TIMEOUT_MS - 500);
+        });
+        expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, {
+                detail: { seq: 102, action: 'close', closeGeneration: 8 },
+            }));
+            await Promise.resolve();
+        });
+        expect(onPause).toHaveBeenCalledTimes(2);
+
+        // Original timer window expires, but duplicate close extended the deadline cleanly.
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(600);
+        });
+        expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+        // After the refreshed fallback timeout elapses with playback still active, state resets to 'none' and resyncs.
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(ANDROID_CLOSING_FALLBACK_TIMEOUT_MS);
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            isPlaying: true,
+            closeAckGeneration: 8,
+        }));
+
+        // Re-entrant close after recovery enters 'closing' again and settles cleanly on normal PAUSED commit.
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, {
+                detail: { seq: 103, action: 'close', closeGeneration: 9 },
+            }));
+            await Promise.resolve();
+        });
+        await act(async () => {
+            root!.render(React.createElement(Probe, { state: PlayerState.PAUSED }));
+            await Promise.resolve();
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(ANDROID_CLOSING_FALLBACK_TIMEOUT_MS * 2);
+        });
+        expect(plugin.updateMediaState).not.toHaveBeenCalled();
+    });
+
+    it('breaks out of closing immediately when an explicit play mediaAction arrives before timeout', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const { plugin } = installNativePlugin();
+        const onPlay = vi.fn(() => Promise.resolve());
+        const onPause = vi.fn();
+        const timeSignal = motionValue(15);
+
+        function Probe() {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PLAYING,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay,
+                onPause,
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+            await Promise.resolve();
+        });
+        plugin.updateMediaState.mockClear();
+
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, {
+                detail: { seq: 201, action: 'close', closeGeneration: 10 },
+            }));
+            await Promise.resolve();
+        });
+        expect(onPause).toHaveBeenCalledTimes(1);
+        expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+        // Explicit play arrives while still 'closing': cancels fallback timer and restores sync immediately.
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, {
+                detail: { seq: 202, action: 'play' },
+            }));
+            await Promise.resolve();
+        });
+        expect(onPlay).toHaveBeenCalledTimes(1);
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            isPlaying: true,
+            closeAckGeneration: 10,
+        }));
+    });
+});
+
+describe('createAndroidDismissalController state machine', () => {
+    it('covers normal closing -> dismissed -> resumed, lost pause timeout recovery, duplicate close, re-entry, and idempotent dispose', () => {
+        vi.useFakeTimers();
+        const controller = createAndroidDismissalController(1500);
+        const onTimeout = vi.fn();
+
+        // 1) Normal close while playing -> pause settles -> dismissed -> resume -> none.
+        expect(controller.getState()).toBe('none');
+        expect(controller.onClose(true, onTimeout)).toBe('closing');
+        expect(controller.syncWithPlayback({ hasSong: true, effectiveIsPlaying: true })).toEqual({
+            allowSync: false,
+            state: 'closing',
+        });
+        expect(controller.syncWithPlayback({ hasSong: true, effectiveIsPlaying: false })).toEqual({
+            allowSync: false,
+            state: 'dismissed',
+        });
+        vi.advanceTimersByTime(5000);
+        expect(onTimeout).not.toHaveBeenCalled();
+        expect(controller.syncWithPlayback({ hasSong: true, effectiveIsPlaying: true })).toEqual({
+            allowSync: true,
+            state: 'none',
+        });
+
+        // 2) Duplicate close while closing resets deadline and never fires stale timer.
+        const firstTimeout = vi.fn();
+        const secondTimeout = vi.fn(() => {
+            expect(controller.onClosingTimeout(true)).toEqual({ recoveredToActive: true, state: 'none' });
+        });
+        expect(controller.onClose(true, firstTimeout)).toBe('closing');
+        vi.advanceTimersByTime(1000);
+        expect(controller.onClose(true, secondTimeout)).toBe('closing');
+        vi.advanceTimersByTime(1000);
+        expect(firstTimeout).not.toHaveBeenCalled();
+        expect(secondTimeout).not.toHaveBeenCalled();
+        expect(controller.getState()).toBe('closing');
+
+        vi.advanceTimersByTime(500);
+        expect(secondTimeout).toHaveBeenCalledTimes(1);
+        expect(controller.getState()).toBe('none');
+        // Calling onClosingTimeout again after recovery is an idempotent no-op.
+        expect(controller.onClosingTimeout(true)).toEqual({ recoveredToActive: false, state: 'none' });
+
+        // 3) Timeout when playback actually paused settles idempotently into dismissed.
+        const pausedTimeout = vi.fn(() => {
+            expect(controller.onClosingTimeout(false)).toEqual({ recoveredToActive: false, state: 'dismissed' });
+        });
+        expect(controller.onClose(true, pausedTimeout)).toBe('closing');
+        vi.advanceTimersByTime(1500);
+        expect(pausedTimeout).toHaveBeenCalledTimes(1);
+        expect(controller.getState()).toBe('dismissed');
+
+        // 4) Re-entry after dispose does not fire pending timers.
+        const disposedTimeout = vi.fn();
+        expect(controller.syncWithPlayback({ hasSong: false, effectiveIsPlaying: false })).toEqual({
+            allowSync: false,
+            state: 'none',
+        });
+        expect(controller.onClose(true, disposedTimeout)).toBe('closing');
+        controller.dispose();
+        vi.advanceTimersByTime(5000);
+        expect(disposedTimeout).not.toHaveBeenCalled();
     });
 });
 

@@ -58,7 +58,9 @@ export const useSyncServer = () => {
 
     const save = () => {
         saveSyncConfig(draft);
-        setSaved(getSyncConfig());
+        const next = getSyncConfig();
+        setSaved(next);
+        return next;
     };
 
     const test = async () => {
@@ -181,8 +183,18 @@ export const useSyncServer = () => {
     const confirmImport = async () => {
         const bundle = pendingImport;
         setPendingImport(null);
+        if (!bundle) {
+            setAction('idle');
+            return;
+        }
+        const effectiveConfig = dirty ? save() : getSyncConfig();
+        const shouldPushRemote = Boolean(
+            effectiveConfig.enabled
+            && effectiveConfig.workerBaseUrl.trim()
+            && effectiveConfig.authToken.trim(),
+        );
         try {
-            await importSyncLibraryBundle(bundle, { pushRemote: draft.enabled && configured });
+            await importSyncLibraryBundle(bundle, { pushRemote: shouldPushRemote });
         } catch (error) {
             setSyncStatus({ state: 'error', lastError: errorText(error) });
         } finally {

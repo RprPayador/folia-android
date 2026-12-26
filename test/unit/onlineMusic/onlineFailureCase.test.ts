@@ -53,6 +53,30 @@ describe('the rules, in their order', () => {
     it('sorts a source that came back empty as no audio, with nothing to quote', () => {
         expect(audio({ case: 'no-audio' })).toEqual({ case: 'no-audio', operation: 'audio', providerId: 'netease', facts: { case: 'no-audio' } });
     });
+
+    it('maps all five core source error codes (auth-required, region-restricted, not-playable, network, invalid-response) to stable failure cases and actions', () => {
+        const cases: Array<{
+            code: ProviderErrorCode;
+            expectedCase: string;
+            stops: boolean;
+            stopsWhenAutoSkip: boolean;
+            retries: boolean;
+        }> = [
+            { code: 'auth-required', expectedCase: 'sign-in-needed', stops: true, stopsWhenAutoSkip: true, retries: false },
+            { code: 'region-restricted', expectedCase: 'region-restricted', stops: true, stopsWhenAutoSkip: false, retries: false },
+            { code: 'not-playable', expectedCase: 'no-audio', stops: false, stopsWhenAutoSkip: false, retries: false },
+            { code: 'network', expectedCase: 'unreachable', stops: false, stopsWhenAutoSkip: false, retries: true },
+            { code: 'invalid-response', expectedCase: 'unknown', stops: false, stopsWhenAutoSkip: false, retries: true },
+        ];
+
+        for (const entry of cases) {
+            const failure = audio(undefined, new OnlineProviderError(entry.code, `source ${entry.code}`));
+            expect(failure.case).toBe(entry.expectedCase);
+            expect(stopsPlayback(failure)).toBe(entry.stops);
+            expect(stopsPlayback(failure, true)).toBe(entry.stopsWhenAutoSkip);
+            expect(offersRetry(failure)).toBe(entry.retries);
+        }
+    });
 });
 
 describe('the facts', () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { describeAuthContract, expectFoliumSourceError } from './sourceContractHelpers';
 import {
     bandcampArtUrl,
     bandcampCovers,
@@ -152,7 +153,10 @@ const createTestEnv = (transport: BandcampTransport): BandcampSourceEnv => ({
         if (key === 'explore.featured') return '精选推荐';
         return key;
     },
-    error: (code, message) => Object.assign(new Error(message), { code }),
+    error: (code, message, details) => Object.assign(
+        new Error(message),
+        { code, ...(details?.httpStatus !== undefined ? { httpStatus: details.httpStatus } : {}) },
+    ),
     isPureMusicText: () => false,
     pageStore: () => ({
         get: () => null,
@@ -1707,6 +1711,516 @@ describe('Bandcamp tralbum page caching and inflight coalescing', () => {
         } finally {
             warnSpy.mockRestore();
             disposeSource();
+        }
+    });
+});
+
+describeAuthContract('Bandcamp', ({ verifyCookie = true, webLoginResult }) => {
+    resetBandcampRuntimeCache();
+    const saveCookie = vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() }));
+    const clearAuth = vi.fn(async () => ({ hasCookie: false, updatedAt: null }));
+    const transport: BandcampTransport = {
+        request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+            if (req.url.includes('/api/fan/2/collection_summary')) {
+                return verifyCookie
+                    ? {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            fan_id: 4242,
+                            collection_summary: { fan_id: 4242, username: 'foliafan', name: 'Folia Fan' },
+                        }),
+                    }
+                    : { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
+            }
+            return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+        }),
+        getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+        saveCookie,
+        clearAuth,
+        openWebLogin: vi.fn(async () => webLoginResult ?? { status: 'cancelled' as const, hasCookie: false, updatedAt: null }),
+    };
+
+    const def = createSource(createTestEnv(transport));
+    const auth = def.capabilities['auth@1'];
+    if (!auth) {
+        throw new Error('Bandcamp source must expose auth@1 capability');
+    }
+
+    return {
+        auth,
+        saveCookie,
+        clearAuth,
+        cleanup: () => {
+            disposeSource();
+            resetBandcampRuntimeCache();
+        },
+    };
+});
+
+describe('Bandcamp pagination stop conditions, feed/playback error grading, and explore cursor routing', () => {
+    const makeFanItem = (id: number, prefix: string) => ({
+        tralbum_id: id,
+        tralbum_type: 'a',
+        band_name: `${prefix} Artist ${id}`,
+        item_title: `${prefix} Album ${id}`,
+        item_url: `https://label.bandcamp.com/album/${prefix.toLowerCase()}-${id}`,
+        item_art_id: 500000 + id,
+        num_streamable_tracks: 4,
+    });
+
+    it('handles fan items 401/403 as auth-required with session reset, degrades non-auth errors to hasMore=false, and resets session on initial page failure', async () => {
+        let collectionCalls = 0;
+        let mode: 'auth-401' | 'server-500' | 'throw-initial' | 'ok' = 'auth-401';
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/api/fancollection/1/collection_items')) {
+                    collectionCalls += 1;
+                    if (mode === 'auth-401') {
+                        return { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
+                    }
+                    if (mode === 'server-500') {
+                        return { ok: false, status: 500, statusText: 'Server Error', bodyText: '' };
+                    }
+                    if (mode === 'throw-initial') {
+                        throw new Error('Socket hang up');
+                    }
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            more_available: false,
+                            last_token: 'col-final',
+                            collection_count: 1,
+                            items: [makeFanItem(101, 'Col')],
+                        }),
+                    };
+                }
+                if (req.url.includes('/api/fancollection/1/wishlist_items')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            more_available: false,
+                            last_token: 'wish-final',
+                            wishlist_count: 1,
+                            items: [makeFanItem(201, 'Wish')],
+                        }),
+                    };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        try {
+            resetBandcampRuntimeCache();
+            const def = createSource(createTestEnv(transport));
+            const library = def.capabilities['library@1'];
+            expect(library?.getUserAlbums).toBeDefined();
+            if (!library?.getUserAlbums) return;
+
+            // 1. 401 throws auth-required and resets cachedAlbumSession.
+            mode = 'auth-401';
+            await expectFoliumSourceError(() => library.getUserAlbums?.('4242', 10, 0) ?? Promise.resolve(), 'auth-required', 401);
+
+            // 2. Initial transport throw also resets cachedAlbumSession.
+            mode = 'throw-initial';
+            await expect(library.getUserAlbums('4242', 10, 0)).rejects.toThrow('Socket hang up');
+
+            // 3. Subsequent healthy call starts a fresh session and fetches both streams.
+            mode = 'ok';
+            const recovered = await library.getUserAlbums('4242', 10, 0);
+            expect(recovered.items).toHaveLength(2);
+            expect(collectionCalls).toBe(3);
+
+            // 4. Non-auth 500 degrades stream.hasMore to false without throwing.
+            resetBandcampRuntimeCache();
+            mode = 'server-500';
+            const degraded = await library.getUserAlbums('4242', 10, 0);
+            expect(degraded.items).toHaveLength(1);
+            expect(degraded.hasMore).toBe(false);
+        } finally {
+            disposeSource();
+            resetBandcampRuntimeCache();
+        }
+    });
+
+    it('stops dual-stream pagination on repeated last_token, zero new deduplicated items, and BANDCAMP_FAN_ITEMS_MAX_PAGES (20)', async () => {
+        const runScenario = async (scenario: 'repeat-token' | 'zero-new' | 'max-pages') => {
+            resetBandcampRuntimeCache();
+            let colPage = 0;
+
+            const transport: BandcampTransport = {
+                request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                    if (req.url.includes('/api/fancollection/1/collection_items')) {
+                        colPage += 1;
+                        if (scenario === 'repeat-token') {
+                            return {
+                                ok: true,
+                                status: 200,
+                                statusText: 'OK',
+                                bodyText: JSON.stringify({
+                                    more_available: true,
+                                    last_token: 'stuck-token',
+                                    items: [makeFanItem(1000 + colPage, 'Repeat')],
+                                }),
+                            };
+                        }
+                        if (scenario === 'zero-new') {
+                            return {
+                                ok: true,
+                                status: 200,
+                                statusText: 'OK',
+                                bodyText: JSON.stringify({
+                                    more_available: true,
+                                    last_token: `tok-dup-${colPage}`,
+                                    items: [makeFanItem(2001, 'Dup')],
+                                }),
+                            };
+                        }
+                        return {
+                            ok: true,
+                            status: 200,
+                            statusText: 'OK',
+                            bodyText: JSON.stringify({
+                                more_available: true,
+                                last_token: `tok-max-${colPage}`,
+                                items: [makeFanItem(3000 + colPage, 'Max')],
+                            }),
+                        };
+                    }
+                    if (req.url.includes('/api/fancollection/1/wishlist_items')) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            statusText: 'OK',
+                            bodyText: JSON.stringify({
+                                more_available: false,
+                                last_token: 'wish-done',
+                                items: [],
+                            }),
+                        };
+                    }
+                    return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+                }),
+                getAuthStatus: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+                saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+                clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+                openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+            };
+
+            try {
+                const def = createSource(createTestEnv(transport));
+                const page = await def.capabilities['library@1']?.getUserAlbums?.('4242', 50, 0);
+                return { colPage, page };
+            } finally {
+                disposeSource();
+                resetBandcampRuntimeCache();
+            }
+        };
+
+        const repeat = await runScenario('repeat-token');
+        expect(repeat.colPage).toBe(2);
+        expect(repeat.page?.items).toHaveLength(2);
+        expect(repeat.page?.hasMore).toBe(false);
+
+        const zeroNew = await runScenario('zero-new');
+        expect(zeroNew.colPage).toBe(2);
+        expect(zeroNew.page?.items).toHaveLength(1);
+        expect(zeroNew.page?.hasMore).toBe(false);
+
+        const maxPages = await runScenario('max-pages');
+        expect(maxPages.colPage).toBe(20);
+        expect(maxPages.page?.items).toHaveLength(20);
+        expect(maxPages.page?.hasMore).toBe(false);
+    });
+
+    it('throws auth-required on Music Feed fanId mismatch and network on /fan_dash_feed_updates errors or Fastly challenge HTML', async () => {
+        let feedMode: 'updates-502' | 'updates-fastly' = 'updates-502';
+        const mismatchedFeedHtml = `
+            <html><body>
+            <div id="pagedata" data-blob="${encodeAttr({
+                fan_data: { fan_id: 9999, username: 'otherfan', name: 'Other Fan' },
+                feed_data: { stories: { oldest_story_date: 1730000100, entries: [] } },
+            })}"></div>
+            </body></html>
+        `;
+        const fastlyHtml = '<html><head><title>Client Challenge</title><script src="/_fs-ch-1234/script.js"></script></head><body>client-challenge</body></html>';
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/api/fan/2/collection_summary')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            fan_id: 4242,
+                            collection_summary: { fan_id: 4242, username: 'foliafan', name: 'Folia Fan' },
+                        }),
+                    };
+                }
+                if (req.url.endsWith('/foliafan/feed')) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: mismatchedFeedHtml };
+                }
+                if (req.url.includes('/fan_dash_feed_updates')) {
+                    if (feedMode === 'updates-502') {
+                        return { ok: false, status: 502, statusText: 'Bad Gateway', bodyText: '' };
+                    }
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: fastlyHtml };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        try {
+            resetBandcampRuntimeCache();
+            const def = createSource(createTestEnv(transport));
+            const explore = def.capabilities['explore@1'];
+            expect(explore?.getSectionItems).toBeDefined();
+            if (!explore?.getSectionItems) return;
+
+            // Calling getSectionItems('mf:') with empty olderThan triggers GET /foliafan/feed and hits fanId mismatch -> auth-required.
+            await expectFoliumSourceError(() => explore.getSectionItems?.('mf:') ?? Promise.resolve(), 'auth-required');
+
+            // /fan_dash_feed_updates returning 502 -> network with httpStatus 502.
+            feedMode = 'updates-502';
+            await expectFoliumSourceError(() => explore.getSectionItems?.('mf:1730000100') ?? Promise.resolve(), 'network', 502);
+
+            // /fan_dash_feed_updates returning Fastly challenge HTML -> network.
+            feedMode = 'updates-fastly';
+            await expectFoliumSourceError(() => explore.getSectionItems?.('mf:1730000100') ?? Promise.resolve(), 'network');
+        } finally {
+            disposeSource();
+            resetBandcampRuntimeCache();
+        }
+    });
+
+    it('grades playback.audio@1.getAudioSource errors (missing pageUrl, invalid HTML, missing mp3-128) and supports case-insensitive title fallback', async () => {
+        const noStreamTralbumHtml = `
+            <html><body>
+            <script data-tralbum="${encodeAttr({
+                ...SAMPLE_TRALBUM_OBJECT,
+                trackinfo: [
+                    { track_id: 66001, title: 'Harbor Lights', duration: 214.5, title_link: '/track/harbor-lights', file: null },
+                    { track_id: 66002, title: 'Foghorn Prelude', duration: 185.0, title_link: '/track/foghorn-prelude', file: {} },
+                ],
+            })}"></script>
+            </body></html>
+        `;
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url === 'https://midnightlabel.bandcamp.com/album/broken-html') {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: '<html><body>No tralbum data</body></html>' };
+                }
+                if (req.url === 'https://midnightlabel.bandcamp.com/album/no-stream') {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: noStreamTralbumHtml };
+                }
+                if (req.url === 'https://midnightlabel.bandcamp.com/album/glass-harbor') {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: SAMPLE_TRALBUM_HTML };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: false, updatedAt: null }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        try {
+            resetBandcampRuntimeCache();
+            const def = createSource(createTestEnv(transport));
+            const playback = def.capabilities['playback.audio@1'];
+            expect(playback).toBeDefined();
+            if (!playback) return;
+
+            // 1. Missing pageUrl -> not-playable.
+            await expectFoliumSourceError(
+                () => playback.getAudioSource({ id: 'bc:t:99901', title: 'No URL', artists: [] }, 'standard'),
+                'not-playable',
+            );
+
+            // 2. Unparseable tralbum HTML -> invalid-response.
+            await expectFoliumSourceError(
+                () => playback.getAudioSource({
+                    id: 'bc:t:99902',
+                    title: 'Broken Page',
+                    artists: [],
+                    data: { pageUrl: 'https://midnightlabel.bandcamp.com/album/broken-html' },
+                }, 'standard'),
+                'invalid-response',
+            );
+
+            // 3. Track present in tralbum without mp3-128 stream -> not-playable.
+            await expectFoliumSourceError(
+                () => playback.getAudioSource({
+                    id: 'bc:t:66001',
+                    title: 'Harbor Lights',
+                    artists: [],
+                    data: { trackId: '66001', pageUrl: 'https://midnightlabel.bandcamp.com/album/no-stream' },
+                }, 'standard'),
+                'not-playable',
+            );
+
+            // 4. Case-insensitive title fallback when song.id and trackId do not match tralbum IDs.
+            const resolved = await playback.getAudioSource({
+                id: 'bc:t:unmatched-id',
+                title: 'FOGHORN PRELUDE',
+                artists: [],
+                data: { pageUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor' },
+            }, 'standard');
+            expect(resolved?.url).toBe('https://t4.bcbits.com/stream/fresh-token-1/mp3-128/66002');
+        } finally {
+            disposeSource();
+            resetBandcampRuntimeCache();
+        }
+    });
+
+    it('routes explore@1.getSectionItems across mf:, disc3:, and disc: cursors and rejects anonymous mf: with auth-required', async () => {
+        let loggedIn = false;
+        const requestedUrls: string[] = [];
+        const discoverV1Cursors: string[] = [];
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                requestedUrls.push(req.url);
+                if (req.url.includes('/api/fan/2/collection_summary')) {
+                    if (!loggedIn) {
+                        return { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
+                    }
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            fan_id: 4242,
+                            collection_summary: { fan_id: 4242, username: 'foliafan', name: 'Folia Fan' },
+                        }),
+                    };
+                }
+                if (req.url.includes('/fan_dash_feed_updates')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            ok: true,
+                            stories: {
+                                oldest_story_date: 1729999000,
+                                entries: [
+                                    {
+                                        story_type: 'nr',
+                                        story_date: 1729999500,
+                                        item_type: 'a',
+                                        tralbum_id: 88001,
+                                        band_id: 9001,
+                                        band_name: 'Clara Vance',
+                                        item_title: 'Feed Page Two',
+                                        item_url: 'https://midnightlabel.bandcamp.com/album/feed-page-two',
+                                        item_art_id: 101010,
+                                        num_streamable_tracks: 5,
+                                    },
+                                ],
+                            },
+                        }),
+                    };
+                }
+                if (req.url.includes('/api/discover/3/get_web')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            items: [
+                                {
+                                    id: 88002,
+                                    type: 'a',
+                                    primary_text: 'Discover V3 Album',
+                                    secondary_text: 'V3 Artist',
+                                    url_hints: { subdomain: 'v3label', slug: 'discover-v3-album', item_type: 'a' },
+                                    art_id: 202020,
+                                },
+                            ],
+                            more_available: true,
+                        }),
+                    };
+                }
+                if (req.url.includes('/api/discover/1/discover_web')) {
+                    const parsedBody = JSON.parse(req.body ?? '{}') as { cursor?: string };
+                    if (parsedBody.cursor) discoverV1Cursors.push(parsedBody.cursor);
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            results: [
+                                {
+                                    id: 88003,
+                                    result_type: 'a',
+                                    title: 'Discover V1 Album',
+                                    band_name: 'V1 Artist',
+                                    item_url: 'https://v1label.bandcamp.com/album/discover-v1-album',
+                                    art_id: 303030,
+                                },
+                            ],
+                            cursor: 'next-v1-cursor',
+                            result_count: 10,
+                        }),
+                    };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: async () => ({ hasCookie: loggedIn, updatedAt: loggedIn ? Date.now() : null }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        try {
+            resetBandcampRuntimeCache();
+            const def = createSource(createTestEnv(transport));
+            const explore = def.capabilities['explore@1'];
+            expect(explore?.getSectionItems).toBeDefined();
+            if (!explore?.getSectionItems) return;
+
+            // 1. Anonymous mf: throws auth-required.
+            loggedIn = false;
+            await expectFoliumSourceError(() => explore.getSectionItems?.('mf:1730000100') ?? Promise.resolve(), 'auth-required');
+
+            // 2. Authenticated mf: routes to /fan_dash_feed_updates.
+            loggedIn = true;
+            const feedPage = await explore.getSectionItems('mf:1730000100');
+            expect(feedPage.items).toHaveLength(1);
+            expect(feedPage.moreCursor).toBe('mf:1729999000');
+            expect(requestedUrls.some(url => url.includes('/fan_dash_feed_updates'))).toBe(true);
+
+            // 3. disc3: routes to /api/discover/3/get_web with sort and page.
+            const disc3Page = await explore.getSectionItems('disc3:new:2');
+            expect(disc3Page.items).toHaveLength(1);
+            expect(disc3Page.moreCursor).toBe('disc3:new:3');
+            expect(requestedUrls.some(url => url.includes('/api/discover/3/get_web?g=all&s=new&p=2'))).toBe(true);
+
+            // 4. disc: strips prefix and routes to /api/discover/1/discover_web with inner cursor.
+            const disc1Page = await explore.getSectionItems('disc:cursor-abc-123');
+            expect(disc1Page.items).toHaveLength(1);
+            expect(disc1Page.moreCursor).toBe('disc:next-v1-cursor');
+            expect(discoverV1Cursors).toEqual(['cursor-abc-123']);
+        } finally {
+            disposeSource();
+            resetBandcampRuntimeCache();
         }
     });
 });

@@ -39,7 +39,7 @@ import SettingsCompactNav from './settings/navigation/SettingsCompactNav';
 import { settingsAnchorSubview } from '../../utils/settingsAnchorModel';
 import { buildSettingsNavGroups, findSettingsNavItem, type SettingsSectionId } from './settings/navigation/settingsNavModel';
 import { buildSettingsSearchEntries, searchSettings, type SettingsSearchEntry } from './settings/navigation/settingsNavSearch';
-import { isSettingsSectionSubview, readLastSettingsSection, resolveInitialSettingsSection, sectionForSettingsSubview, writeLastSettingsSection } from './settings/navigation/settingsLastSection';
+import { DEFAULT_SETTINGS_SECTION, getAvailableSettingsSectionIds, isSettingsSectionSubview, readLastSettingsSection, resolveInitialSettingsSection, sectionForSettingsSubview, writeLastSettingsSection } from './settings/navigation/settingsLastSection';
 import { useSettingsLanding, type SettingsLandingTarget } from './settings/navigation/useSettingsLanding';
 import { runsOnWindows } from '../../utils/platform';
 import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
@@ -390,21 +390,23 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         setShowGlobalLyricOffset(initialSubview === 'globalLyricOffset');
 
         const isAndroid = hasAndroidRuntime();
+        const availability = { isElectron: hasElectronBridge(), isAndroid };
+        const availableSections = getAvailableSettingsSectionIds(availability);
         const targetSection = sectionForSettingsSubview(initialSubview);
-        if (targetSection) {
+        if (targetSection && availableSections.includes(targetSection)) {
             // 这两个是播放页歌词区里的二级面板，关掉后应该落回它们的入口所在分区。
             setActiveSettingsSection(targetSection);
             // 只有真正进入某个分区页才记忆；二级面板和调参台不算「进入」分区。
             // On Android, the dedicated AI Services sidebar button must not hijack the general Settings
             // button's last-section memory.
             if (isSettingsSectionSubview(initialSubview) && !(isAndroid && targetSection === 'ai')) {
-                writeLastSettingsSection(targetSection, { isElectron: hasElectronBridge(), isAndroid });
+                writeLastSettingsSection(targetSection, availability);
             }
         } else if (isAndroid) {
-            const remembered = readLastSettingsSection({ isElectron: hasElectronBridge(), isAndroid: true });
-            setActiveSettingsSection(remembered && remembered !== 'ai' ? remembered : 'appearance');
+            const remembered = readLastSettingsSection(availability);
+            setActiveSettingsSection(remembered && remembered !== 'ai' ? remembered : DEFAULT_SETTINGS_SECTION);
         } else {
-            setActiveSettingsSection(prev => prev || 'appearance');
+            setActiveSettingsSection(prev => (availableSections.includes(prev) ? prev : DEFAULT_SETTINGS_SECTION));
         }
         // requestSeq: a repeated request for the same subview is applied again (see useSettingsModalStore).
     }, [initialSubview, initialTab, requestSeq]);
@@ -415,9 +417,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         if (!initialAnchor) {
             return;
         }
+        const availableSections = getAvailableSettingsSectionIds({ isElectron: hasElectronBridge(), isAndroid: hasAndroidRuntime() });
         const section = sectionForSettingsSubview(settingsAnchorSubview(initialAnchor.id));
         if (section) {
-            setActiveSettingsSection(section);
+            setActiveSettingsSection(availableSections.includes(section) ? section : DEFAULT_SETTINGS_SECTION);
         }
         setActiveTab('options');
         setSearchQuery('');
@@ -1201,9 +1204,11 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         () => buildSettingsNavGroups(t, { isElectron, isAndroid }),
         [t, isElectron, isAndroid],
     );
-    const activeSettingsNavItem = findSettingsNavItem(settingsNavGroups, activeSettingsSection);
-    // A category this build does not list (a desktop-only one on web) has no page to show.
-    const ActivePage = activeSettingsNavItem ? SETTINGS_PAGES[activeSettingsSection] : null;
+    const fallbackSettingsNavItem = findSettingsNavItem(settingsNavGroups, DEFAULT_SETTINGS_SECTION) ?? settingsNavGroups.at(0)?.items.at(0);
+    const activeSettingsNavItem = findSettingsNavItem(settingsNavGroups, activeSettingsSection) ?? fallbackSettingsNavItem;
+    const resolvedSettingsSection = activeSettingsNavItem ? activeSettingsNavItem.id : activeSettingsSection;
+    // A category this build does not list (a desktop-only one on web) falls back to an available section.
+    const ActivePage = activeSettingsNavItem ? SETTINGS_PAGES[resolvedSettingsSection] : null;
     const searchEntries = useMemo(
         () => buildSettingsSearchEntries(settingsNavGroups, SETTINGS_PAGE_OPTIONS, t, { isElectron, isAndroid }),
         [settingsNavGroups, t, isElectron, isAndroid],
@@ -1418,7 +1423,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                     {isWideSettingsLayout ? (
                         <SettingsSideList
                             groups={settingsNavGroups}
-                            activeId={isSearching ? null : activeTab === 'help' ? 'help' : activeSettingsSection}
+                            activeId={isSearching ? null : activeTab === 'help' ? 'help' : resolvedSettingsSection}
                             onSelectSection={handleSelectSettingsSection}
                             onSelectHelp={handleSelectHelp}
                             query={searchQuery}
@@ -1430,7 +1435,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                     ) : (
                         <SettingsCompactNav
                             groups={settingsNavGroups}
-                            activeId={isSearching ? null : activeTab === 'help' ? 'help' : activeSettingsSection}
+                            activeId={isSearching ? null : activeTab === 'help' ? 'help' : resolvedSettingsSection}
                             onSelectSection={handleSelectSettingsSection}
                             onSelectHelp={handleSelectHelp}
                             query={searchQuery}
@@ -1475,10 +1480,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                                     </div>
                                 </SettingsPageContext.Provider>
                             ) : ActivePage ? (
-                                <SettingsAnchorProvider store={settingsAnchorStore} section={activeSettingsSection}>
+                                <SettingsAnchorProvider store={settingsAnchorStore} section={resolvedSettingsSection}>
                                     <SettingsPageContext.Provider value={pageContext}>
                                         {/* Keyed by the category, so each page comes in with the kit's motion. */}
-                                        <div key={activeSettingsSection} data-settings-active-section={activeSettingsSection} className="st-page-in">
+                                        <div key={resolvedSettingsSection} data-settings-active-section={resolvedSettingsSection} className="st-page-in">
                                             <ActivePage />
                                         </div>
                                     </SettingsPageContext.Provider>

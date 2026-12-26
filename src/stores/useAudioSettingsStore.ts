@@ -20,7 +20,7 @@ import {
     type AudioEqualizerChangeOrigin,
     type AudioEqualizerModCurve,
 } from '../utils/audioEqualizerModCurve';
-import { getStoredBoolean, getStoredString, removeStoredKey, setStoredBoolean, setStoredString } from './storagePrimitives';
+import { getStoredBoolean, getStoredString, readStoredString, removeStoredKey, setStoredBoolean, setStoredString } from './storagePrimitives';
 import { setStatusMessage } from './useStatusMessageStore';
 import { nextLoopMode } from '../utils/loopMode';
 import i18n from '../i18n/config';
@@ -111,70 +111,50 @@ export const resolveStoredAudioQuality = (saved: string | null): AudioQuality =>
  * away once more - so read it as a fallback and promote it to the canonical key.
  */
 export const readStoredEnableMediaCache = (): boolean => {
-    if (typeof window === 'undefined') {
-        return false;
-    }
-
-    const canonical = localStorage.getItem(ENABLE_MEDIA_CACHE_KEY);
+    const canonical = readStoredString(ENABLE_MEDIA_CACHE_KEY);
     if (canonical !== null) {
         return canonical === 'true';
     }
 
-    const legacy = localStorage.getItem(LEGACY_ENABLE_MEDIA_CACHE_KEY);
+    const legacy = readStoredString(LEGACY_ENABLE_MEDIA_CACHE_KEY);
     if (legacy === null) {
         return false;
     }
 
-    localStorage.setItem(ENABLE_MEDIA_CACHE_KEY, legacy);
+    setStoredString(ENABLE_MEDIA_CACHE_KEY, legacy);
     return legacy === 'true';
 };
 
 export const readStoredMediaCacheLimitGb = (): number => {
-    if (typeof window === 'undefined') {
-        return DEFAULT_MEDIA_CACHE_LIMIT_GB;
-    }
-
-    const saved = localStorage.getItem(MEDIA_CACHE_LIMIT_GB_KEY);
+    const saved = readStoredString(MEDIA_CACHE_LIMIT_GB_KEY);
     const parsed = saved === null ? NaN : Number(saved);
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_MEDIA_CACHE_LIMIT_GB;
 };
 
-const readStoredAudioQuality = (): AudioQuality => {
-    if (typeof window === 'undefined') {
-        return 'high';
-    }
+const DEFAULT_AUDIO_QUALITY_KEY = 'default_audio_quality';
+const QUEUE_ADD_BEHAVIOR_KEY = 'queue_add_behavior';
+const AUDIO_OUTPUT_DEVICE_ID_KEY = 'audio_output_device_id';
+const PLAYER_LOOP_MODE_KEY = 'player_loop_mode';
+const PLAYER_VOLUME_KEY = 'player_volume';
 
-    const saved = localStorage.getItem('default_audio_quality');
+const readStoredAudioQuality = (): AudioQuality => {
+    const saved = readStoredString(DEFAULT_AUDIO_QUALITY_KEY);
     const quality = resolveStoredAudioQuality(saved);
     if (saved === 'exhigh') {
-        localStorage.setItem('default_audio_quality', 'high');
+        setStoredString(DEFAULT_AUDIO_QUALITY_KEY, 'high');
     }
     return quality;
 };
 
 const readStoredQueueAddBehavior = (): QueueAddBehavior => {
-    if (typeof window === 'undefined') {
-        return 'append';
-    }
-
-    const saved = localStorage.getItem('queue_add_behavior');
+    const saved = readStoredString(QUEUE_ADD_BEHAVIOR_KEY);
     return saved === 'next' ? 'next' : 'append';
 };
 
-const readStoredAudioOutputDeviceId = (): string => {
-    if (typeof window === 'undefined') {
-        return '';
-    }
-
-    return localStorage.getItem('audio_output_device_id') ?? '';
-};
+const readStoredAudioOutputDeviceId = (): string => readStoredString(AUDIO_OUTPUT_DEVICE_ID_KEY) ?? '';
 
 const readStoredLoopMode = (): 'off' | 'all' | 'one' => {
-    if (typeof window === 'undefined') {
-        return 'off';
-    }
-
-    const saved = localStorage.getItem('player_loop_mode');
+    const saved = readStoredString(PLAYER_LOOP_MODE_KEY);
     return saved === 'all' || saved === 'one' ? saved : 'off';
 };
 
@@ -221,11 +201,7 @@ const COMMAND_ORIGIN: AudioEqualizerChangeOrigin = { kind: 'command' };
 const HOST_ORIGIN: AudioEqualizerChangeOrigin = { kind: 'host' };
 
 const readStoredVolume = () => {
-    if (typeof window === 'undefined') {
-        return 1;
-    }
-
-    const saved = localStorage.getItem('player_volume');
+    const saved = readStoredString(PLAYER_VOLUME_KEY);
     const parsed = saved !== null ? parseFloat(saved) : 1;
     return Number.isFinite(parsed) ? parsed : 1;
 };
@@ -379,9 +355,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     isMuted: getStoredBoolean('player_is_muted', false),
     loopMode: readStoredLoopMode(),
     setAudioQuality: (quality) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('default_audio_quality', quality);
-        }
+        setStoredString(DEFAULT_AUDIO_QUALITY_KEY, quality);
         set({ audioQuality: quality });
     },
     handleToggleMediaCache: (enable) => {
@@ -390,9 +364,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     },
     handleSetMediaCacheLimitGb: (gigabytes) => {
         const next = Number.isFinite(gigabytes) && gigabytes >= 0 ? gigabytes : DEFAULT_MEDIA_CACHE_LIMIT_GB;
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(MEDIA_CACHE_LIMIT_GB_KEY, String(next));
-        }
+        setStoredString(MEDIA_CACHE_LIMIT_GB_KEY, String(next));
         set({ mediaCacheLimitGb: next });
         const limitBytes = next * 1024 * 1024 * 1024;
         if (typeof window !== 'undefined' && typeof window.electron?.setMediaCacheLimit === 'function') {
@@ -408,9 +380,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         }
     },
     handleSetQueueAddBehavior: (behavior) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('queue_add_behavior', behavior);
-        }
+        setStoredString(QUEUE_ADD_BEHAVIOR_KEY, behavior);
         set({ queueAddBehavior: behavior });
         setStatusMessage({
             type: 'info',
@@ -447,14 +417,10 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     },
     handleSetAudioOutputDeviceId: (deviceId) => {
         set({ audioOutputDeviceId: deviceId });
-        if (typeof window === 'undefined') {
-            return;
-        }
-
         if (deviceId) {
-            localStorage.setItem('audio_output_device_id', deviceId);
+            setStoredString(AUDIO_OUTPUT_DEVICE_ID_KEY, deviceId);
         } else {
-            localStorage.removeItem('audio_output_device_id');
+            removeStoredKey(AUDIO_OUTPUT_DEVICE_ID_KEY);
         }
     },
     handleSetAudioEqualizerSettings: (settings, origin = USER_ORIGIN) => (
@@ -523,9 +489,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     openAudioEqualizer: () => set({ isAudioEqualizerOpen: true }),
     closeAudioEqualizer: () => set({ isAudioEqualizerOpen: false }),
     handleSetVolume: (val) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('player_volume', String(val));
-        }
+        setStoredString(PLAYER_VOLUME_KEY, String(val));
         set({ volume: val });
     },
     // The toggles below delegate to these setters, so persistence and the toast live in one place
@@ -544,9 +508,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         if (mode === get().loopMode) {
             return;
         }
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('player_loop_mode', mode);
-        }
+        setStoredString(PLAYER_LOOP_MODE_KEY, mode);
         set({ loopMode: mode });
         const loopModeKey = mode === 'off' ? 'loopOff' : mode === 'one' ? 'loopOne' : 'loopAll';
         setStatusMessage({

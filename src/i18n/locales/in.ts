@@ -929,6 +929,7 @@ export default {
     "added_to_play_queue": "Ditambahkan ke antrean putar",
     "matchingLyricsAndCover": "Mencocokkan lirik dan sampul...",
     "localSongNotInLibrary": "Lagu lokal yang diputar sebelumnya tidak lagi ada di perpustakaan",
+    "localLibraryReadFailed": "Gagal membaca perpustakaan musik lokal. Silakan coba segarkan lagi nanti.",
     "localFileReauthorize": "File lagu lokal perlu diotorisasi ulang. Silakan pilih lagi dari daftar musik lokal.",
     "localFilePlaybackError": "Tidak dapat memutar file lokal (file mungkin telah dipindahkan atau izin hilang)",
     "localFileAccessError": "Tidak bisa mengakses file. Silakan impor ulang folder",
@@ -7928,7 +7929,11 @@ export default {
       "nativeOnlyHint": "Tindakan ini membuka layar pengaturan sistem Android di APK yang terpasang.",
       "webPreviewFoot": "Halaman pengaturan sistem Android memerlukan APK terpasang; tombol Bagikan memakai Web Share atau salin ke papan klip.",
       "shareCopiedFallback": "Disalin ke papan klip",
-      "shareFailed": "Gagal membagikan atau menyalin saat ini"
+      "shareFailed": "Gagal membagikan atau menyalin saat ini",
+      "externalBrowserUnavailableCopied": "Tidak dapat membuka browser eksternal; tautan disalin ke papan klip",
+      "externalBrowserUnavailable": "Tidak dapat membuka browser eksternal; pastikan aplikasi browser terpasang",
+      "sharedLinkReceived": "Tautan yang dibagikan diterima dan diisikan ke kolom pencarian",
+      "sharedTextReceived": "Teks yang dibagikan diterima dan diisikan ke kolom pencarian"
     },
     "playback": {
       "keepScreenOnDesc": "Jaga layar Android tetap menyala selama pemutaran (terhubung dengan tombol Layar Tetap Aktif di pemutar)."

@@ -6,7 +6,7 @@ import { option, type SettingsGroupDef } from '../../kit';
 // discordRichPresence, scrobbleSettings, obsBrowserSource, lyricApi, stageMode) are rows here.
 
 export const SERVICES: SettingsGroupDef = { id: 'services', titleKey: 'options.settingsHeadingServices' };
-export const STREAMING: SettingsGroupDef = { id: 'streaming', titleKey: 'options.settingsHeadingStreaming' };
+export const STREAMING: SettingsGroupDef = { id: 'streaming', titleKey: 'options.settingsHeadingStreaming', hideOnAndroid: true };
 
 
 export const O = {

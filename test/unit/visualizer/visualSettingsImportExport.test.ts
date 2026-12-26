@@ -338,9 +338,9 @@ describe('Visual Settings Import and Export', () => {
         });
         const decoded = decompressConfig(encoded);
 
-        expect(decoded.nomandBackgroundTuning.ditheringType).toBe('8x8');
-        expect(decoded.nomandBackgroundTuning.overlayEnabled).toBe(true);
-        expect(decoded.nomandBackgroundTuning.overlayOpacity).toBe(0.35);
+        expect(decoded.nomandBackgroundTuning?.ditheringType).toBe('8x8');
+        expect(decoded.nomandBackgroundTuning?.overlayEnabled).toBe(true);
+        expect(decoded.nomandBackgroundTuning?.overlayOpacity).toBe(0.35);
     });
 
     it('round-trips Nomand Paper effect variants through the shortcode', () => {
@@ -415,5 +415,46 @@ describe('Visual Settings Import and Export', () => {
         expect(() => decompressConfig('invalid string')).toThrow();
         expect(() => decompressConfig('folia-theme://invalidbase64@@')).toThrow();
         expect(() => decompressConfig('{"invalid": "json"}')).toThrow();
+        expect(() => decompressConfig('null')).toThrow();
+        expect(() => decompressConfig('[]')).toThrow();
+        expect(() => decompressConfig('123')).toThrow();
+    });
+
+    it('falls back to defaults for legacy minified configs with missing fields', () => {
+        const legacy = decompressConfig(JSON.stringify({
+            t: { l: {}, d: {} },
+            ct: {},
+            cat: {},
+            pt: {},
+            ft: {},
+            clt: {},
+            cpt: {},
+            tt: {},
+            dot: {},
+            mbt: {},
+            nbt: {},
+            lbt: {},
+            sbt: {},
+            mt: {},
+            pdt: {},
+            snt: {},
+            smb: {},
+            tmp: {},
+            lmt: {},
+        }));
+
+        expect(legacy.theme?.light.name).toBe('Imported Theme');
+        expect(legacy.theme?.dark.backgroundColor).toBe('#000000');
+        expect(legacy.classicTuning?.enableWordRotation).toBe(true);
+        expect(legacy.cadenzaTuning?.fontScale).toBe(1.12);
+        expect(legacy.partitaTuning?.staggerMax).toBe(100);
+        expect(legacy.fumeTuning?.cameraTrackingMode).toBe('smooth');
+        expect(legacy.cappellaTuning?.emojiPackSource).toBe('builtin');
+        expect(legacy.tiltTuning?.colorScheme).toBe('default');
+        expect(legacy.dioramaTuning?.geometryVisibility?.enabled).toBe(true);
+        expect(legacy.nomandBackgroundTuning?.ditheringType).toBe(DEFAULT_NOMAND_BACKGROUND_TUNING.ditheringType);
+        expect(legacy.sonnetTuning?.outerFrameMode).toBe(DEFAULT_SONNET_TUNING.outerFrameMode);
+        expect(legacy.temperaTuning?.colorMode).toBe(DEFAULT_TEMPERA_TUNING.colorMode);
+        expect(legacy.smartBeat?.enabled).toBe(false);
     });
 });

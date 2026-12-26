@@ -238,7 +238,7 @@ describe('Lumiere store tuning', () => {
         const decoded = decompressConfig(compressConfig(appearance));
         expect(decoded.visualizerTunings?.lumiere).toEqual(NON_DEFAULT_TUNING);
         useVisualizerSettingsStore.getState().handleSetLumiereTuning({ hideTrails: false });
-        useVisualizerSettingsStore.getState().handleSetLumiereTuning(decoded.visualizerTunings.lumiere);
+        useVisualizerSettingsStore.getState().handleSetLumiereTuning(decoded.visualizerTunings?.lumiere as Partial<LumiereTuning>);
         expect(useVisualizerSettingsStore.getState().lumiereTuning.hideTrails).toBe(true);
     });
 
@@ -250,7 +250,7 @@ describe('Lumiere store tuning', () => {
 
         const { darkField: _omitted, ...legacy } = NON_DEFAULT_TUNING;
         const decoded = decompressConfig(JSON.stringify({ lumiereTuning: legacy }));
-        useVisualizerSettingsStore.getState().handleSetLumiereTuning(decoded.lumiereTuning);
+        useVisualizerSettingsStore.getState().handleSetLumiereTuning(decoded.lumiereTuning ?? {});
         expect(useVisualizerSettingsStore.getState().lumiereTuning)
             .toEqual({ ...NON_DEFAULT_TUNING, darkField: DEFAULT_LUMIERE_TUNING.darkField });
     });

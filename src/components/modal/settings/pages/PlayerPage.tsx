@@ -46,8 +46,8 @@ const O = {
     tintIntensity: option(VIEW, 'latticePosterTintIntensity', 'options.latticePosterTintIntensity'),
     badgeCurrentOnly: option(VIEW, 'latticeBadgeCurrentOnly', 'options.latticeBadgeCurrentOnly'),
     autoHide: option(BAR, 'autoHidePlayerChrome', 'options.autoHidePlayerChrome'),
-    autoHideCursor: option(BAR, 'autoHideCursorWithPlayerChrome', 'options.autoHideCursorWithPlayerChrome'),
-    idleCursorHide: option(BAR, 'hideCursorWhenIdle', 'options.hideCursorWhenIdle'),
+    autoHideCursor: option(BAR, 'autoHideCursorWithPlayerChrome', 'options.autoHideCursorWithPlayerChrome', { hideOnAndroid: true }),
+    idleCursorHide: option(BAR, 'hideCursorWhenIdle', 'options.hideCursorWhenIdle', { hideOnAndroid: true }),
     barOffset: option(BAR, 'playerBottomBarOffset', 'options.playerBottomBarOffset'),
     barReposition: option(BAR, 'playerBottomBarReposition', 'options.playerBottomBarReposition'),
     controlSlots: option(BAR, 'playerControlSlots', 'options.playerControlSlots'),
@@ -56,7 +56,7 @@ const O = {
     cardTimeout: option(CARD, 'stageTrackPillTimeout', 'options.stageTrackPillTimeout'),
     cardPosition: option(CARD, 'stageTrackPillReposition', 'options.stageTrackPillReposition'),
     cardOnHome: option(CARD, 'stageTrackPillOnHome', 'options.stageTrackPillOnHome', { available: () => !isWallLibrarySuite(getActiveLibrarySuiteId()) }),
-    cardInObs: option(CARD, 'stageTrackPillInObs', 'options.stageTrackPillInObs'),
+    cardInObs: option(CARD, 'stageTrackPillInObs', 'options.stageTrackPillInObs', { hideOnAndroid: true }),
     cardCloseButton: option(CARD, 'showOpenPanelCloseButton', 'options.showOpenPanelCloseButton'),
     videoEnabled: option(VIDEO, 'videoLayerEnabled', 'options.videoLayerEnabled'),
     videoFile: option(VIDEO, 'videoLayerLocalFile', 'options.videoLayerLocalFile'),
@@ -66,7 +66,7 @@ const O = {
     hideProgressBar: option(PLAYER_UI, 'hidePlayerProgressBar', 'options.hidePlayerProgressBar'),
     hideSubtitle: option(PLAYER_UI, 'hidePlayerTranslationSubtitle', 'options.hidePlayerTranslationSubtitle'),
     hidePanelButton: option(PLAYER_UI, 'hidePlayerRightPanelButton', 'options.hidePlayerRightPanelButton'),
-    alwaysBackButton: option(PLAYER_UI, 'alwaysShowPlayerBackButton', 'options.alwaysShowPlayerBackButton'),
+    alwaysBackButton: option(PLAYER_UI, 'alwaysShowPlayerBackButton', 'options.alwaysShowPlayerBackButton', { hideOnAndroid: true }),
     alwaysTrackSwitch: option(PLAYER_UI, 'alwaysShowTrackSwitchButtons', 'options.alwaysShowTrackSwitchButtons'),
     // The titlebar it sits behind is only drawn by the desktop window.
     headerBlur: option(PLAYER_UI, 'playerHeaderBlur', 'options.playerHeaderBlur', { electronOnly: true }),
@@ -78,7 +78,7 @@ const percent = (value: number) => `${Math.round(value * 100)}%`;
 
 const PlayerPage: React.FC = () => {
     const { t } = useTranslation();
-    const { isElectron } = useSettingsPage();
+    const { isElectron, isAndroid } = useSettingsPage();
     const { playbackEntryView, setPlaybackEntryView } = usePlaybackEntryViewStore(useShallow(state => ({
         playbackEntryView: state.playbackEntryView,
         setPlaybackEntryView: state.setPlaybackEntryView,
@@ -267,14 +267,18 @@ const PlayerPage: React.FC = () => {
                 <Row option={O.autoHide} note={t('options.autoHidePlayerChromeDesc')}>
                     <Toggle checked={chrome.autoHide} onChange={chrome.setAutoHide} />
                 </Row>
-                <Reveal when={chrome.autoHide}>
-                    <Row sub option={O.autoHideCursor} note={t('options.autoHideCursorWithPlayerChromeDesc')}>
-                        <Toggle checked={chrome.autoHideCursor} onChange={chrome.setAutoHideCursor} />
-                    </Row>
-                </Reveal>
-                <Row option={O.idleCursorHide} note={t('options.hideCursorWhenIdleDesc')}>
-                    <Toggle checked={chrome.hideCursorWhenIdle} onChange={chrome.setHideCursorWhenIdle} />
-                </Row>
+                {!isAndroid && (
+                    <>
+                        <Reveal when={chrome.autoHide}>
+                            <Row sub option={O.autoHideCursor} note={t('options.autoHideCursorWithPlayerChromeDesc')}>
+                                <Toggle checked={chrome.autoHideCursor} onChange={chrome.setAutoHideCursor} />
+                            </Row>
+                        </Reveal>
+                        <Row option={O.idleCursorHide} note={t('options.hideCursorWhenIdleDesc')}>
+                            <Toggle checked={chrome.hideCursorWhenIdle} onChange={chrome.setHideCursorWhenIdle} />
+                        </Row>
+                    </>
+                )}
                 <Row option={O.chorusMarker} note={t('options.progressBarChorusMarkerDesc')}>
                     <Toggle checked={chrome.chorusMarker} onChange={chrome.setChorusMarker} />
                 </Row>
@@ -340,11 +344,13 @@ const PlayerPage: React.FC = () => {
                         </Row>
                     </Reveal>
                 )}
-                <Reveal when={card.mode !== 'never'}>
-                    <Row option={O.cardInObs} note={t('options.stageTrackPillInObsDesc')}>
-                        <Toggle checked={card.inObs} onChange={card.setInObs} />
-                    </Row>
-                </Reveal>
+                {!isAndroid && (
+                    <Reveal when={card.mode !== 'never'}>
+                        <Row option={O.cardInObs} note={t('options.stageTrackPillInObsDesc')}>
+                            <Toggle checked={card.inObs} onChange={card.setInObs} />
+                        </Row>
+                    </Reveal>
+                )}
                 <Row option={O.cardCloseButton} hint={t('options.showOpenPanelCloseButtonDesc')}>
                     <Toggle checked={chrome.cardCloseButton} onChange={chrome.setCardCloseButton} />
                 </Row>
@@ -424,9 +430,11 @@ const PlayerPage: React.FC = () => {
                 <Row option={O.hidePanelButton}>
                     <Toggle checked={chrome.hidePanelButton} onChange={chrome.setHidePanelButton} />
                 </Row>
-                <Row option={O.alwaysBackButton} hint={t('options.alwaysShowPlayerBackButtonDesc')}>
-                    <Toggle checked={chrome.alwaysBackButton} onChange={chrome.setAlwaysBackButton} />
-                </Row>
+                {!isAndroid && (
+                    <Row option={O.alwaysBackButton} hint={t('options.alwaysShowPlayerBackButtonDesc')}>
+                        <Toggle checked={chrome.alwaysBackButton} onChange={chrome.setAlwaysBackButton} />
+                    </Row>
+                )}
                 <Row option={O.alwaysTrackSwitch} note={t('options.alwaysShowTrackSwitchButtonsDesc')}>
                     <Toggle checked={chrome.alwaysTrackSwitch} onChange={chrome.setAlwaysTrackSwitch} />
                 </Row>

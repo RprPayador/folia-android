@@ -72,6 +72,14 @@ const LocalTab: React.FC<LocalTabProps> = ({
                     data: songs.find(song => song.id === localSongId) || null,
                 });
             }
+        }).catch((error: unknown) => {
+            console.error('[LocalTab] Failed to load local song record:', error);
+            if (active) {
+                setLoadedLocalData({
+                    songId: localSongId,
+                    data: null,
+                });
+            }
         });
         return () => { active = false; };
     // Source changes keep the same local song id, but the controller refreshes the current-song

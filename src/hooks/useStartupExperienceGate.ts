@@ -7,6 +7,7 @@ import { loadSourcesOnboarding, useSourcesOnboardingStore } from '../components/
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { loadLocalFolderAccessCheck, openLocalFolderAccessPrompt, useLocalFolderAccessStore } from '../components/local-folder-access/localFolderAccessCheck';
 import { isAndroidApp } from '../utils/androidRuntime';
+import { readStoredString, setStoredString } from '../stores/storagePrimitives';
 
 // src/hooks/useStartupExperienceGate.ts
 
@@ -87,11 +88,7 @@ export const resolveStartupExperienceStep = ({
     return needsLocalFolderAccessPrompt ? 'local-folder-access' : null;
 };
 
-const readLastSeenReleaseNotesVersion = (): string | null => (
-    typeof window === 'undefined'
-        ? null
-        : localStorage.getItem(LAST_SEEN_RELEASE_NOTES_VERSION_STORAGE_KEY)
-);
+const readLastSeenReleaseNotesVersion = (): string | null => readStoredString(LAST_SEEN_RELEASE_NOTES_VERSION_STORAGE_KEY);
 
 /**
  * Runs the first-launch sequence: release notes, the choice prompt (the sources a fresh profile uses, library
@@ -161,7 +158,7 @@ export const useStartupExperienceGate = () => {
 
     const closeReleaseNotes = useCallback(() => {
         if (appVersion) {
-            localStorage.setItem(LAST_SEEN_RELEASE_NOTES_VERSION_STORAGE_KEY, appVersion);
+            setStoredString(LAST_SEEN_RELEASE_NOTES_VERSION_STORAGE_KEY, appVersion);
             setLastSeenReleaseNotesVersion(appVersion);
         }
         setIsReleaseNotesOpen(false);

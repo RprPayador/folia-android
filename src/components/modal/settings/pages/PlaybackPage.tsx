@@ -32,7 +32,7 @@ const O = {
     animation: option(TRANSITION, 'transitionAnimation', 'options.transitionAnimation'),
     animationRing: option(TRANSITION, 'transitionAnimationRing', 'options.transitionAnimationRing'),
     animationCard: option(TRANSITION, 'transitionAnimationCard', 'options.transitionAnimationCard'),
-    outputDevice: option(SOUND, 'audioOutputDevice', 'options.audioOutputDevice'),
+    outputDevice: option(SOUND, 'audioOutputDevice', 'options.audioOutputDevice', { hideOnAndroid: true }),
     replayGain: option(SOUND, 'replayGainSettings', 'options.replayGainMode'),
     fade: option(SOUND, 'playbackFade', 'options.playbackFade'),
     transcode: option(SOUND, 'transcodeFallback', 'options.transcodeFallback', { electronOnly: true }),
@@ -194,7 +194,9 @@ const PlaybackPage: React.FC = () => {
             </Group>
 
             <Group def={SOUND}>
-                <AudioOutputDeviceRow option={O.outputDevice} onDeviceChange={onAudioOutputDeviceChange} />
+                {!isAndroid && (
+                    <AudioOutputDeviceRow option={O.outputDevice} onDeviceChange={onAudioOutputDeviceChange} />
+                )}
                 <Row option={O.replayGain} note={t('options.replayGainModeDesc')}>
                     <Segmented
                         value={replayGainMode}

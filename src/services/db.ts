@@ -29,7 +29,12 @@ import {
   readLocalSongs,
 } from './repositories/localSongRepository';
 import { clearSessionValues, putSessionValue, readSession } from './repositories/sessionRepository';
-import { readThemeRegistryEntries, writeThemeRegistryEntries } from './repositories/themeRegistryRepository';
+import {
+  clearThemeRegistryEntries,
+  readThemeRegistryEntries,
+  replaceThemeRegistryEntries,
+  writeThemeRegistryEntries,
+} from './repositories/themeRegistryRepository';
 import { clearCoverAssets, getCoverAssetUsage } from './binaryAssetStore';
 import { clearLocalCoverBinaries } from './localCoverBinaryStore';
 import { resetFoliaPlaylistStorage } from './foliaPlaylist/foliaPlaylistStorage';
@@ -148,6 +153,8 @@ export const removeFromCache = async (key: string): Promise<void> => {
 
 export const getThemeRegistryEntries = readThemeRegistryEntries;
 export const upsertThemeRegistryEntries = writeThemeRegistryEntries;
+export const clearThemeRegistry = clearThemeRegistryEntries;
+export const replaceThemeRegistry = replaceThemeRegistryEntries;
 
 export const clearCache = async (preserveKeys: string[] = []): Promise<void> => {
   try {
@@ -208,13 +215,25 @@ export const saveLocalSongs = async (songs: LocalSong[]): Promise<void> => {
   await assignImportedSongs(songs);
 };
 
+export type LocalSongsReadResult =
+  | { ok: true; songs: LocalSong[] }
+  | { ok: false; error: unknown };
+
 export const getLocalSongs = async (): Promise<LocalSong[]> => {
   try {
     await ensureLocalLibraryInitialized();
     return await readLocalSongs();
   } catch (error) {
-    console.error('Failed to get local songs', error);
-    return [];
+    console.error('[DB] Failed to get local songs', error);
+    throw error;
+  }
+};
+
+export const getLocalSongsResult = async (): Promise<LocalSongsReadResult> => {
+  try {
+    return { ok: true, songs: await getLocalSongs() };
+  } catch (error) {
+    return { ok: false, error };
   }
 };
 

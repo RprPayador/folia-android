@@ -44,6 +44,8 @@ interface SectionSpec {
     electronOnly?: boolean;
     /** Enables an electronOnly section in Android builds with its Android equivalent implementation. */
     androidSupported?: boolean;
+    /** Hides a section on Android builds when its controls are desktop/keyboard-only. */
+    hideOnAndroid?: boolean;
 }
 
 interface GroupSpec {
@@ -78,7 +80,7 @@ export const SETTINGS_NAV_GROUP_SPECS: GroupSpec[] = [
         labelKey: 'options.settingsGroupApp',
         sections: [
             { id: 'general', icon: SlidersHorizontal, labelKey: 'options.settingsPageGeneral' },
-            { id: 'interaction', icon: Keyboard, labelKey: 'options.settingsPageInteraction' },
+            { id: 'interaction', icon: Keyboard, labelKey: 'options.settingsPageInteraction', hideOnAndroid: true },
             { id: 'integration', icon: Link2, labelKey: 'options.settingsPageIntegration' },
             // 所有 AI 功能共用的接口与密钥：桌面端走主进程 safeStorage，Android 走 Keystore 加密存储与原生代理。
             { id: 'ai', icon: Sparkles, labelKey: 'options.settingsPageAi', electronOnly: true, androidSupported: true },
@@ -99,6 +101,17 @@ export const SETTINGS_NAV_GROUP_SPECS: GroupSpec[] = [
     },
 ];
 
+/** Whether a settings section is visible in the sidebar for the given runtime. */
+export const isSettingsSectionVisible = (
+    section: Pick<SectionSpec, 'electronOnly' | 'androidSupported' | 'hideOnAndroid'>,
+    options: { isElectron: boolean; isAndroid?: boolean },
+): boolean => {
+    if (options.isAndroid && section.hideOnAndroid) {
+        return false;
+    }
+    return !section.electronOnly || options.isElectron || (Boolean(options.isAndroid) && Boolean(section.androidSupported));
+};
+
 /** Resolves the grouping into translated nav items, keeping desktop/Android-supported sections for this runtime. */
 export const buildSettingsNavGroups = (t: Translate, options: { isElectron: boolean; isAndroid?: boolean }): SettingsNavGroup[] => (
     SETTINGS_NAV_GROUP_SPECS
@@ -106,7 +119,7 @@ export const buildSettingsNavGroups = (t: Translate, options: { isElectron: bool
             id: group.id,
             label: t(group.labelKey),
             items: group.sections
-                .filter(section => !section.electronOnly || options.isElectron || (Boolean(options.isAndroid) && Boolean(section.androidSupported)))
+                .filter(section => isSettingsSectionVisible(section, options))
                 .map(section => ({
                     id: section.id,
                     icon: section.icon,

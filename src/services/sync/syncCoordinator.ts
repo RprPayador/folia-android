@@ -1,7 +1,13 @@
 import { getSyncConfig, isSyncConfigured, setSyncStatus } from './syncConfig';
+import { removeStoredKey } from '../../stores/storagePrimitives';
 import { getRemoteState, testSyncConnection } from './syncClient';
 import type { SyncProviderConfig } from './syncTypes';
-import { applySyncedVisualSettings, buildSyncedSettingsRecord, readSyncableSettingsState } from './settingsSnapshot';
+import {
+    applySyncedVisualSettings,
+    buildSyncedSettingsRecord,
+    buildSyncedVisualSettings,
+    readSyncableSettingsState,
+} from './settingsSnapshot';
 import {
     fetchRemoteSyncState,
     fetchRemoteSettingsIfNewer,
@@ -10,7 +16,9 @@ import {
     pushMissingLocalThemesToRemote,
     pushRemoteSettings,
     pushSyncLibraryBundleToRemote,
+    restoreLocalThemeCache,
     saveSyncLibraryBundleToLocalCache,
+    snapshotLocalThemeCache,
 } from './syncRepository';
 import { parseSyncLibraryExportBundle } from './syncSchema';
 import type { SyncLibraryExportBundle, SyncRemoteState } from './syncTypes';
@@ -29,8 +37,13 @@ const getLocalSettingsUpdatedAt = () => (
     isBrowser() ? window.localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY) : null
 );
 
-const setLocalSettingsUpdatedAt = (updatedAt: string) => {
-    if (isBrowser()) {
+const setLocalSettingsUpdatedAt = (updatedAt: string | null) => {
+    if (!isBrowser()) {
+        return;
+    }
+    if (updatedAt === null) {
+        removeStoredKey(LOCAL_SETTINGS_UPDATED_AT_KEY);
+    } else {
         window.localStorage.setItem(LOCAL_SETTINGS_UPDATED_AT_KEY, updatedAt);
     }
 };
@@ -183,25 +196,63 @@ export const importSyncLibraryBundle = async (
     if (!validatedBundle) {
         throw new Error('Invalid Folia sync export');
     }
+    if (isSyncingInProgress) {
+        throw new Error('Sync operation already in progress');
+    }
 
+    const shouldPushRemote = options.pushRemote ?? true;
+    isSyncingInProgress = true;
     setSyncStatus({ state: 'syncing', lastError: null });
     try {
+        // Push to remote first so network/auth failures never leave partial local mutations.
+        if (shouldPushRemote) {
+            await pushSyncLibraryBundleToRemote(validatedBundle);
+        }
+
+        const previousVisualSettings = validatedBundle.settings
+            ? buildSyncedVisualSettings(readSyncableSettingsState())
+            : null;
+        const previousLocalSettingsUpdatedAt = validatedBundle.settings
+            ? getLocalSettingsUpdatedAt()
+            : null;
+        const previousThemeCacheSnapshot = validatedBundle.settings
+            ? await snapshotLocalThemeCache()
+            : null;
+
         await saveSyncLibraryBundleToLocalCache(validatedBundle);
+
         if (validatedBundle.settings) {
             applyingRemoteSettings = true;
             try {
                 applySyncedVisualSettings(readSyncableSettingsState(), validatedBundle.settings.data);
                 setLocalSettingsUpdatedAt(validatedBundle.settings.updatedAt);
+            } catch (error) {
+                if (previousVisualSettings) {
+                    try {
+                        applySyncedVisualSettings(readSyncableSettingsState(), previousVisualSettings);
+                        setLocalSettingsUpdatedAt(previousLocalSettingsUpdatedAt);
+                    } catch (rollbackError) {
+                        console.error('[sync] Failed to rollback visual settings after import error:', rollbackError);
+                    }
+                }
+                if (previousThemeCacheSnapshot) {
+                    await restoreLocalThemeCache(previousThemeCacheSnapshot).catch((rollbackError: unknown) => {
+                        console.error('[sync] Failed to rollback local theme cache after settings import error:', rollbackError);
+                    });
+                }
+                throw error;
             } finally {
                 applyingRemoteSettings = false;
             }
         }
-        if (options.pushRemote ?? true) {
-            await pushSyncLibraryBundleToRemote(validatedBundle);
+
+        if (isBrowser()) {
+            window.dispatchEvent(new CustomEvent('folia-themes-synced'));
         }
+
         setSyncStatus({ state: 'success', lastSyncAt: new Date().toISOString(), lastError: null });
         console.info('[sync] Import completed', {
-            pushedRemote: options.pushRemote ?? true,
+            pushedRemote: shouldPushRemote,
             themeCount: validatedBundle.themes.length,
             appliedSettings: Boolean(validatedBundle.settings),
         });
@@ -209,5 +260,7 @@ export const importSyncLibraryBundle = async (
     } catch (error) {
         setSyncStatus({ state: 'error', lastError: error instanceof Error ? error.message : String(error) });
         throw error;
+    } finally {
+        isSyncingInProgress = false;
     }
 };

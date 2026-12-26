@@ -42,7 +42,7 @@ const O = {
     perfCheck: option(PERFORMANCE, 'perfCheck', 'options.perfCheck', { electronOnly: true }),
     staticMode: option(PERFORMANCE, 'enableStaticMode', 'options.enableStaticMode'),
     homeBackground: option(PERFORMANCE, 'disableHomeDynamicBackground', 'options.disableHomeDynamicBackground'),
-    nativeBlur: option(PERFORMANCE, 'enablePlayerPageNativeBlur', 'options.enablePlayerPageNativeBlur'),
+    nativeBlur: option(PERFORMANCE, 'enablePlayerPageNativeBlur', 'options.enablePlayerPageNativeBlur', { hideOnAndroid: true }),
     frameRate: option(PERFORMANCE, 'visualizerFrameRate', 'options.visualizerFrameRate'),
     frameRateValue: option(PERFORMANCE, 'visualizerFrameRateValue', 'options.visualizerFrameRateValue'),
     lyricRenderScale: option(PERFORMANCE, 'lyricRenderScale', 'options.lyricRenderScale'),
@@ -73,7 +73,7 @@ const FRAME_RATE_CHOICES = VISUALIZER_FRAME_RATE_OPTIONS.map(rate => ({ value: S
 const GraphicsPage: React.FC = () => {
     const { t } = useTranslation();
     const { isDaylight } = useSettingsKitTheme();
-    const { isElectron } = useSettingsPage();
+    const { isElectron, isAndroid } = useSettingsPage();
     const theme = useThemeSettingsStore(useShallow(state => ({
         staticMode: state.staticMode,
         homeBackgroundOff: state.disableHomeDynamicBackground,
@@ -117,7 +117,7 @@ const GraphicsPage: React.FC = () => {
                 <Row option={O.homeBackground} hint={t('options.disableHomeDynamicBackgroundDesc')}>
                     <Toggle checked={theme.homeBackgroundOff} onChange={theme.setHomeBackgroundOff} />
                 </Row>
-                {!IS_LINUX && (
+                {!IS_LINUX && !isAndroid && (
                     <Row
                         option={O.nativeBlur}
                         hint={t(NATIVE_BLUR_SUPPORTED ? 'options.enablePlayerPageNativeBlurHint' : 'options.enablePlayerPageNativeBlurUnsupported')}
