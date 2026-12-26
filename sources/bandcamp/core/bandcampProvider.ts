@@ -1075,12 +1075,21 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 clearTralbumPageCache();
             },
 
-            signInRanOut(): void {
+            showsKeptAccountAtStart: true,
+
+            async signInRanOut(): Promise<void> {
                 cachedSummary = null;
                 cachedFeedCrumb = null;
                 clearUserAlbumsCache();
                 fanAvatarCache.clear();
                 clearTralbumPageCache();
+                const transport = bandcampEnv().transport;
+                if (!transport) return;
+                try {
+                    await transport.clearAuth();
+                } catch (error) {
+                    console.warn('[Bandcamp] Failed to clear persisted auth after sign-in expired', error);
+                }
             },
 
             getLoginTexts: () => ({

@@ -19,6 +19,7 @@ import {
     soundcloudError,
     soundcloudTextKey,
     soundcloudTranslate,
+    type SoundCloudProxyResponse,
     type SoundCloudTransport,
 } from './soundcloudEnv';
 import {
@@ -184,7 +185,19 @@ const fetchAccountProfile = async (): Promise<SoundCloudAccountProfile | null> =
         cachedProfile = null;
         return null;
     }
-    const res = await requestSoundCloudApi(transport, '/me', { includeAuth: true });
+    let res: SoundCloudProxyResponse;
+    try {
+        res = await requestSoundCloudApi(transport, '/me', {
+            includeAuth: true,
+            throwOnClientIdRefreshError: true,
+        });
+    } catch (error) {
+        throw soundcloudError(
+            'network',
+            error instanceof Error ? error.message : 'SoundCloud client_id discovery failed',
+            { cause: error },
+        );
+    }
     if (!res.ok) {
         if (res.status === 401 || res.status === 403) {
             cachedProfile = null;
@@ -946,13 +959,22 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 clearPlaylistCache();
             },
 
-            signInRanOut(): void {
+            showsKeptAccountAtStart: true,
+
+            async signInRanOut(): Promise<void> {
                 cachedProfile = null;
                 cachedLibrary = null;
                 cachedLikes = null;
                 exploreCursorUrls.clear();
                 clearSystemPlaylistCache();
                 clearPlaylistCache();
+                const transport = soundcloudEnv().transport;
+                if (!transport) return;
+                try {
+                    await transport.clearAuth();
+                } catch (error) {
+                    console.warn('[SoundCloud] Failed to clear persisted auth after sign-in expired', error);
+                }
             },
 
             getLoginTexts: () => ({

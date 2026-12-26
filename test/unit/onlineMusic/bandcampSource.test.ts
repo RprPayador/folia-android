@@ -1632,4 +1632,81 @@ describe('Bandcamp tralbum page caching and inflight coalescing', () => {
             disposeSource();
         }
     });
+
+    it('declares showsKeptAccountAtStart and clears persisted credentials via transport.clearAuth() on signInRanOut', async () => {
+        let hasCookie = true;
+        const clearAuth = vi.fn(async () => {
+            hasCookie = false;
+            return { hasCookie: false, updatedAt: null };
+        });
+        const transport: BandcampTransport = {
+            request: vi.fn(async () => ({
+                ok: true,
+                status: 200,
+                statusText: 'OK',
+                bodyText: JSON.stringify({
+                    collection_summary: { fan_id: 4242, username: 'foliafan', name: 'Folia Fan' },
+                }),
+            })),
+            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? Date.now() : null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth,
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie, updatedAt: null })),
+        };
+
+        try {
+            const def = createSource(createTestEnv(transport));
+            const auth = def.capabilities['auth@1'];
+            expect(auth?.showsKeptAccountAtStart).toBe(true);
+
+            const userBefore = await auth?.getLoginStatus();
+            expect(userBefore?.id).toBe('4242');
+
+            await auth?.signInRanOut?.();
+            expect(clearAuth).toHaveBeenCalledTimes(1);
+            expect(hasCookie).toBe(false);
+            expect(await auth?.getLoginStatus()).toBeNull();
+        } finally {
+            disposeSource();
+        }
+    });
+
+    it('handles signInRanOut safely when transport is absent or clearAuth rejects', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            const envWithoutTransport: BandcampSourceEnv = {
+                ...createTestEnv({
+                    request: vi.fn(),
+                    getAuthStatus: vi.fn(),
+                    saveCookie: vi.fn(),
+                    clearAuth: vi.fn(),
+                    openWebLogin: vi.fn(),
+                }),
+                transport: undefined,
+            };
+            const webDef = createSource(envWithoutTransport);
+            await expect(webDef.capabilities['auth@1']?.signInRanOut?.()).resolves.toBeUndefined();
+            disposeSource();
+
+            const failingClearAuth = vi.fn(async () => {
+                throw new Error('keystore unavailable');
+            });
+            const nativeDef = createSource(createTestEnv({
+                request: vi.fn(),
+                getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+                saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+                clearAuth: failingClearAuth,
+                openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+            }));
+            await expect(nativeDef.capabilities['auth@1']?.signInRanOut?.()).resolves.toBeUndefined();
+            expect(failingClearAuth).toHaveBeenCalledTimes(1);
+            expect(warnSpy).toHaveBeenCalledWith(
+                '[Bandcamp] Failed to clear persisted auth after sign-in expired',
+                expect.any(Error),
+            );
+        } finally {
+            warnSpy.mockRestore();
+            disposeSource();
+        }
+    });
 });
