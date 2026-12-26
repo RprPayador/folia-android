@@ -6,6 +6,7 @@ import { useLatticeSettingsStore } from '@/stores/useLatticeSettingsStore';
 import { useThemeSettingsStore } from '@/stores/useThemeSettingsStore';
 import { useVisualizerSettingsStore } from '@/stores/useVisualizerSettingsStore';
 import type { DualTheme } from '@/types';
+import type { AppearanceConfig } from '@/utils/appearanceCodec';
 import { ACTIVATE_CUSTOM_THEME_KEY, THEME_DARK_KEY } from '@/utils/appearanceImportPlan';
 
 // test/unit/settings/visualConfigTransfer.test.ts
@@ -57,7 +58,7 @@ describe('applyImportedConfig', () => {
         useStageSettingsStore.getState().handleSetStageTrackPillTimeoutSec(12);
 
         applyImportedConfig(
-            { stageTrackPillMode: 'sometimes', stageTrackPillTimeoutSec: 'soon' },
+            { stageTrackPillMode: 'sometimes', stageTrackPillTimeoutSec: 'soon' } as unknown as AppearanceConfig,
             ['stageTrackPillMode', 'stageTrackPillTimeoutSec'],
             controls(),
         );
@@ -70,7 +71,7 @@ describe('applyImportedConfig', () => {
     it('exports and imports the lyric render quality', () => {
         useVisualizerSettingsStore.getState().handleSetLyricRenderQuality({ scale: 1.5, antialias: 'on' });
         expect((buildCurrentConfig(controls(), 'none') as Record<string, unknown>).lyricRenderQuality).toEqual({ scale: 1.5, antialias: 'on' });
-        applyImportedConfig({ lyricRenderQuality: { scale: 0.75, antialias: 'sharp' } }, ['lyricRenderQuality'], controls());
+        applyImportedConfig({ lyricRenderQuality: { scale: 0.75, antialias: 'sharp' } } as unknown as AppearanceConfig, ['lyricRenderQuality'], controls());
         expect(useVisualizerSettingsStore.getState().lyricRenderQuality).toEqual({ scale: 0.75, antialias: 'auto' });
         useVisualizerSettingsStore.getState().handleSetLyricRenderQuality({ scale: 1, antialias: 'auto' });
     });
@@ -119,7 +120,7 @@ describe('applyImportedConfig', () => {
         const theme = controls();
 
         applyImportedConfig(
-            { songThemeAutoSwitchEnabled: false, songThemeAutoGenerateEnabled: true, themeGenerationSource: 'somewhere' },
+            { songThemeAutoSwitchEnabled: false, songThemeAutoGenerateEnabled: true, themeGenerationSource: 'somewhere' } as unknown as AppearanceConfig,
             ['songThemeAutoSwitchEnabled', 'songThemeAutoGenerateEnabled', 'themeGenerationSource'],
             theme,
         );

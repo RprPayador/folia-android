@@ -3660,20 +3660,6 @@
       "count": 2
     }
   },
-  "src/components/modal/settings/pages/storage/visualConfigTransfer.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 42
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 121
-    }
-  },
   "src/components/modal/theme-park/ThemeParkDetailsPanel.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -10556,21 +10542,6 @@
     }
   },
   "src/utils/appearanceCodec.ts": {
-    "@stylistic/indent": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 72
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 455
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 966
-    },
     "dedicatus/restricted-apis": {
       "count": 1
     }
@@ -11099,15 +11070,6 @@
   "src/utils/obsWebAppearance.ts": {
     "@stylistic/indent": {
       "count": 146
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 37
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 52
     }
   },
   "src/utils/playbackNeighbors.ts": {
