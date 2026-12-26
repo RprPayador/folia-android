@@ -19,6 +19,8 @@ type GlobalLyricOffsetPreviewProps = {
     draftDeltaMs: number;
     /** 草稿偏移本身（毫秒）：声音比预览里的歌词早这么多。 */
     draftOffsetMs: number;
+    /** 紧凑横屏模式：压缩预览盒高度与字号以留出首屏步进微调空间。 */
+    compact?: boolean;
 };
 
 type PreviewDisplay = {
@@ -33,6 +35,7 @@ const SUNG_COLOR = 'var(--st-t1)';
 const UNSUNG_COLOR = 'var(--st-t3)';
 
 const BOX_CLASS = 'flex h-32 flex-col items-center justify-center gap-1.5 rounded-xl bg-[var(--st-pv)] px-4';
+const COMPACT_BOX_CLASS = 'flex h-[76px] flex-col items-center justify-center gap-0.5 rounded-xl bg-[var(--st-pv)] px-3';
 
 const clampProgress = (value: number) => Math.max(0, Math.min(100, value));
 
@@ -75,6 +78,7 @@ const GlobalLyricOffsetPreview: React.FC<GlobalLyricOffsetPreviewProps> = ({
     lyricCurrentTime,
     draftDeltaMs,
     draftOffsetMs,
+    compact = false,
 }) => {
     const { t } = useTranslation();
     const reduced = useKitReducedMotion();
@@ -177,17 +181,19 @@ const GlobalLyricOffsetPreview: React.FC<GlobalLyricOffsetPreviewProps> = ({
             : (previewTimeRef.current >= startTime ? 100 : 0)
     );
 
+    const boxClass = compact ? COMPACT_BOX_CLASS : BOX_CLASS;
+
     if (!lyrics?.lines.length) {
         return (
-            <div className={`${BOX_CLASS} text-xs text-[color:var(--st-t3)]`}>
+            <div className={`${boxClass} text-xs text-[color:var(--st-t3)]`}>
                 {t('globalLyricOffset.noLyrics')}
             </div>
         );
     }
 
     return (
-        <div className={BOX_CLASS}>
-            <div className="flex h-12 w-full items-center justify-center overflow-hidden">
+        <div className={boxClass}>
+            <div className={`flex ${compact ? 'h-9' : 'h-12'} w-full items-center justify-center overflow-hidden`}>
                 <AnimatePresence mode="wait">
                     <motion.div
                         key={`line-${getLineKey(currentLine)}`}
@@ -195,10 +201,10 @@ const GlobalLyricOffsetPreview: React.FC<GlobalLyricOffsetPreviewProps> = ({
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: -8 }}
                         transition={kitTransition('fast', reduced)}
-                        className="w-full min-w-0 select-none px-1 text-center text-2xl font-semibold leading-9"
+                        className={`w-full min-w-0 select-none px-1 text-center font-semibold ${compact ? 'text-lg leading-7' : 'text-2xl leading-9'}`}
                     >
                         {currentLine ? (
-                            <span className="relative inline-block max-w-full pb-3 align-top">
+                            <span className={`relative inline-block max-w-full align-top ${compact ? 'pb-2' : 'pb-3'}`}>
                                 <span className="block truncate">
                                     {words.length > 0 ? (
                                         words.map((word, index) => (
@@ -245,7 +251,7 @@ const GlobalLyricOffsetPreview: React.FC<GlobalLyricOffsetPreviewProps> = ({
                 </AnimatePresence>
             </div>
 
-            <div className="flex h-5 w-full items-center justify-center overflow-hidden">
+            <div className={`flex ${compact ? 'h-4' : 'h-5'} w-full items-center justify-center overflow-hidden`}>
                 <AnimatePresence mode="wait">
                     <motion.p
                         key={`sub-${subLineText || 'none'}`}
@@ -253,7 +259,7 @@ const GlobalLyricOffsetPreview: React.FC<GlobalLyricOffsetPreviewProps> = ({
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: -6 }}
                         transition={kitTransition('fast', reduced)}
-                        className={`max-w-full truncate text-center text-[13px] leading-none ${isTranslation ? 'text-[color:var(--st-t2)]' : 'text-[color:var(--st-t3)]'}`}
+                        className={`max-w-full truncate text-center ${compact ? 'text-xs' : 'text-[13px]'} leading-none ${isTranslation ? 'text-[color:var(--st-t2)]' : 'text-[color:var(--st-t3)]'}`}
                     >
                         {subLineText || ' '}
                     </motion.p>

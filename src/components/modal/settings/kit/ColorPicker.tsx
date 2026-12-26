@@ -181,9 +181,13 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({ value, onChange, onDra
                         End: { ...at, h: 360 },
                     });
                 }}
-                className="relative h-3 cursor-pointer touch-none select-none rounded-full"
-                style={{ background: 'linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)' }}
+                className="st-color-hue relative flex h-3 cursor-pointer touch-none select-none items-center rounded-full"
             >
+                <span
+                    aria-hidden
+                    className="st-color-hue-track pointer-events-none block h-3 w-full rounded-full"
+                    style={{ background: 'linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)' }}
+                />
                 <span
                     className={`${handleClass} top-1/2 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.2),0_1px_3px_rgba(0,0,0,0.4)]`}
                     style={{ left: `${(at.h / 360) * 100}%` }}
@@ -222,7 +226,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({ value, onChange, onDra
             {offered.length > 0 && (
                 <>
                     {swatchesLabel && <div className="-mb-1 text-xs leading-[18px] text-[color:var(--st-t3)]">{swatchesLabel}</div>}
-                    <div className="grid grid-cols-[repeat(auto-fill,minmax(22px,1fr))] gap-1.5">
+                    <div className="st-swatch-grid grid grid-cols-[repeat(auto-fill,minmax(22px,1fr))] gap-1.5">
                         {offered.map(swatch => (
                             <button
                                 key={swatch}
@@ -232,9 +236,14 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({ value, onChange, onDra
                                 onClick={() => {
                                     if (swatch !== color) onChange(swatch);
                                 }}
-                                className="st-swatch st-t-fast aspect-square rounded-full shadow-[inset_0_0_0_1px_var(--st-line2)] transition-[scale,box-shadow] hover:scale-[1.12]"
-                                style={{ backgroundColor: swatch }}
-                            />
+                                className="st-swatch st-t-fast flex aspect-square items-center justify-center rounded-full transition-[scale,box-shadow] hover:scale-[1.12]"
+                            >
+                                <span
+                                    aria-hidden
+                                    className="st-swatch-dot block h-full w-full rounded-full shadow-[inset_0_0_0_1px_var(--st-line2)]"
+                                    style={{ backgroundColor: swatch }}
+                                />
+                            </button>
                         ))}
                     </div>
                 </>

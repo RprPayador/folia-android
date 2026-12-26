@@ -4,8 +4,11 @@ import path from 'node:path';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Plus } from 'lucide-react';
+import { motionValue } from 'framer-motion';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Button, Row, Tabs, Toggle } from '../../../src/components/modal/settings/kit';
+import { Button, ColorPicker, Row, Segmented, Tabs, Toggle } from '../../../src/components/modal/settings/kit';
+import GlobalLyricOffsetModal from '../../../src/components/modal/settings/GlobalLyricOffsetModal';
+import PlayerControlLayoutEditor from '../../../src/components/modal/settings/pages/player/PlayerControlLayoutEditor';
 import SettingsSearchField from '../../../src/components/modal/settings/navigation/SettingsSearchField';
 import Sheet, { SheetButton } from '../../../src/components/shared/Sheet';
 import StudioWindow from '../../../src/components/shared/StudioWindow';
@@ -162,9 +165,76 @@ describe('Android settings 44px touch-target markup and CSS contracts', () => {
         expect(css).toContain("html[data-android-app='true'] .st-window .st-row .st-info-btn");
         expect(css).toContain("html[data-android-app='true'] .st-window .st-toggle");
         expect(css).toContain("html[data-android-app='true'] .st-window .st-tab-btn");
+        expect(css).toContain("html[data-android-app='true'] .st-window .st-segmented-option");
+        expect(css).toContain("html[data-android-app='true'] .st-window .st-color-hue");
+        expect(css).toContain("html[data-android-app='true'] .st-window .st-swatch-grid");
+        expect(css).toContain("html[data-android-app='true'] .st-window [data-control-remove]");
+        expect(css).toContain(':not([data-control-remove]):not([data-control-tile]):not([data-control-slot])');
+        expect(css).toContain('min-width: 44px;');
         expect(css).toContain("html[data-android-app='true'] .status-toast-portal");
         expect(css).toContain("html[data-android-app='true'] .status-toast-button");
         expect(css).toContain('min-height: 44px;');
+    });
+
+    it('renders PlayerControlLayoutEditor with 44px tiles, 10px gap, overflow-x-auto, and decoupled remove dot on Android only', async () => {
+        setAndroidRuntime(true);
+        await render(React.createElement(PlayerControlLayoutEditor));
+
+        const editor = host?.querySelector<HTMLElement>('[data-testid="player-control-layout-editor"]');
+        expect(editor).not.toBeNull();
+        const firstTile = editor?.querySelector<HTMLButtonElement>('[data-control-tile]');
+        const firstSlot = editor?.querySelector<HTMLButtonElement>('[data-control-slot]');
+        const firstRemove = editor?.querySelector<HTMLButtonElement>('[data-control-remove]');
+        const tilesList = editor?.querySelector<HTMLElement>('[role="list"]');
+
+        expect(firstTile?.style.width).toBe('44px');
+        expect(firstTile?.style.height).toBe('44px');
+        expect(firstSlot?.style.width).toBe('44px');
+        expect(firstSlot?.style.height).toBe('44px');
+        expect(tilesList?.style.gap).toBe('10px');
+        expect(tilesList?.closest('.overflow-x-auto')).not.toBeNull();
+        expect(firstRemove?.querySelector('.st-control-remove-dot')).not.toBeNull();
+        expect(firstRemove?.className).toContain('h-4');
+        expect(firstRemove?.className).toContain('w-4');
+
+        // Desktop keeps compact 36px tiles and 4px gap without horizontal scroll wrapper.
+        setAndroidRuntime(false);
+        await render(React.createElement(PlayerControlLayoutEditor));
+        const desktopTile = host?.querySelector<HTMLButtonElement>('[data-control-tile]');
+        const desktopList = host?.querySelector<HTMLElement>('[role="list"]');
+        expect(desktopTile?.style.width).toBe('36px');
+        expect(desktopList?.style.gap).toBe('4px');
+        expect(desktopList?.closest('.overflow-x-auto')).toBeNull();
+    });
+
+    it('adds semantic touch-target classes on Segmented and ColorPicker without breaking desktop classes', async () => {
+        setAndroidRuntime(false);
+        await render(
+            React.createElement(
+                'div',
+                { className: 'st-window' },
+                React.createElement(Segmented, {
+                    value: 'a',
+                    options: [
+                        { value: 'a', label: 'Alpha' },
+                        { value: 'b', label: 'Beta' },
+                    ],
+                    onChange: () => {},
+                }),
+                React.createElement(ColorPicker, {
+                    value: '#3366ff',
+                    onChange: () => {},
+                    swatches: ['#3366ff', '#ff5500'],
+                    swatchesLabel: 'Recommended',
+                }),
+            ),
+        );
+
+        expect(host?.querySelector('.st-segmented')).not.toBeNull();
+        expect(host?.querySelectorAll('.st-segmented-option').length).toBe(2);
+        expect(host?.querySelector('.st-color-hue .st-color-hue-track')).not.toBeNull();
+        expect(host?.querySelector('.st-swatch-grid')).not.toBeNull();
+        expect(host?.querySelectorAll('.st-swatch .st-swatch-dot').length).toBe(2);
     });
 });
 
@@ -236,6 +306,52 @@ describe('Android Sheet and StudioWindow compact landscape adaptations', () => {
         expect(body).not.toBeNull();
         expect(body?.className).toContain('grid');
         expect(body?.className).toContain('overflow-hidden');
+    });
+
+    it('renders GlobalLyricOffsetModal in compact landscape mode on Android short viewports while preserving midline contract', async () => {
+        setAndroidRuntime(true);
+        stubMatchMedia(query => query === '(max-height: 500px)');
+
+        await render(
+            React.createElement(GlobalLyricOffsetModal, {
+                isOpen: true,
+                isDaylight: false,
+                lyrics: null,
+                lyricCurrentTime: motionValue(0),
+                onClose: () => {},
+            }),
+        );
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+        expect(dialog?.querySelector('[data-compact-landscape="true"]')).not.toBeNull();
+        const ruler = dialog?.querySelector<HTMLElement>('[role="slider"]');
+        expect(ruler?.className).toContain('h-[56px]');
+        expect(ruler?.querySelector('div.pointer-events-none.absolute.left-1\\/2.top-0.h-10 > div.flex-1')).not.toBeNull();
+
+        const stepLabels = Array.from(dialog?.querySelectorAll<HTMLButtonElement>('.st-sheet-body button.st-btn') ?? [])
+            .map(button => button.textContent?.trim() ?? '');
+        expect(stepLabels).toContain('-50');
+        expect(stepLabels).toContain('-10');
+        expect(stepLabels).toContain('-1');
+        expect(stepLabels).toContain('+1');
+        expect(stepLabels).toContain('+10');
+        expect(stepLabels).toContain('+50');
+        expect(stepLabels.length).toBe(7);
+
+        // Desktop stays in standard stacked layout (h-[68px] ruler, no compact landscape row).
+        setAndroidRuntime(false);
+        await render(
+            React.createElement(GlobalLyricOffsetModal, {
+                isOpen: true,
+                isDaylight: false,
+                lyrics: null,
+                lyricCurrentTime: motionValue(0),
+                onClose: () => {},
+            }),
+        );
+        const desktopDialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+        expect(desktopDialog?.querySelector('[data-compact-landscape="true"]')).toBeNull();
+        expect(desktopDialog?.querySelector<HTMLElement>('[role="slider"]')?.className).toContain('h-[68px]');
     });
 });
 

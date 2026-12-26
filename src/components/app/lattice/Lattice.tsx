@@ -21,7 +21,7 @@ import LatticeLyricsHost from './lyrics/LatticeLyricsHost';
 import LatticeLyricsProvider from './lyrics/LatticeLyricsProvider';
 import type { LatticeLyricSource } from './lyrics/types';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
-import { isPrimaryModifierPressed, isSecondaryModifierPressed } from '../../../utils/platform';
+import { isPrimaryModifierPressed, isSecondaryModifierPressed, PRIMARY_MODIFIER_LABEL } from '../../../utils/platform';
 import { isTextEntryTarget } from '../../../utils/keyboardTargets';
 import { resolveWallHandoffRole, useWallHandoffStore } from '../../../stores/useWallHandoffStore';
 import { useExploreWall } from './useExploreWall';
@@ -40,6 +40,17 @@ import { cancelAndroidWebViewMemoryTrim, isAndroidApp, scheduleAndroidWebViewMem
 // picks it for a plain queue, and Personal FM always has it, its cards played within the radio.
 // 翻牌交接（设计稿 §7「进入队列」，与资料库墙 bravais）：根节点挂 data-wall-handoff（in / out）与阶段。叠在资料库墙上面的
 // 这段时间里墙面底色不画（下面那面墙的墙面就是同一份），颗粒与暗角由上面这层统一画一份（见 Lattice.css）。
+
+/** 解析 Lattice 左上角返回按钮文案：Android 触控端使用简洁无快捷键提示，桌面端填入平台修饰键避免 {{mod}} 泄漏。 */
+export const resolveLatticeBackLabel = (
+    t: (key: string, options?: Record<string, unknown>) => string,
+    androidApp: boolean = isAndroidApp(),
+    modLabel: string = PRIMARY_MODIFIER_LABEL,
+): string => (
+    androidApp
+        ? t('home.latticeBackTouch')
+        : t('home.latticeBack', { mod: modLabel })
+);
 
 type LatticeProps = {
     controls: LatticePlaybackActions;
@@ -278,7 +289,7 @@ export default function Lattice({
             />}
             <WallTripLog isReturn={isReturn} />
             <LatticeFocusButton isDaylight={isDaylight} tiles={tiles} isRadio={isRadio} showsWallForm={!isExplore} onGoHome={onGoHome} />
-            <WallBackButton label={t('home.latticeBack')} onBack={onBack} />
+            <WallBackButton label={resolveLatticeBackLabel(t)} onBack={onBack} />
             {/* The explore page's own control, beside the way back: other entries take the tiles' places. */}
             {isExplore && (
                 // A press with the mouse leaves the focus where it is: the wall's arrow keys and Escape

@@ -41,8 +41,19 @@
     scrollbar-width: none;
 }
 
-/* 缩成一个字也放不下、在里面滚：底边淡出一小段，提示下面还有。 */
-.bravais-seam-home-nav.is-overflowing { mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent); }
+/* 缩成一个字也放不下、在里面滚：按实际滚动边界双向淡出，提示上方或下方仍有内容（附 -webkit-mask-image 兼容 WebView 110）。 */
+.bravais-seam-home-nav.is-overflowing {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+}
+.bravais-seam-home-nav.is-overflowing.can-scroll-up:not(.can-scroll-down) {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px);
+    mask-image: linear-gradient(to bottom, transparent, #000 16px);
+}
+.bravais-seam-home-nav.is-overflowing.can-scroll-up.can-scroll-down {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 16px), transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 16px), transparent);
+}
 .bravais-seam-home-nav.is-overflowing > .bravais-seam-home-nav-content { padding-bottom: 16px; }
 
 .bravais-seam-home-nav::-webkit-scrollbar { display: none; }

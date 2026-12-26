@@ -2338,6 +2338,7 @@ export default {
     "latticeExplore": "Kolase jelajah",
     "latticeSections": "Bagian",
     "latticeBack": "Tombol kiri atas kembali. {{mod}} + B juga menutup Lattice; Escape lebih dulu menutup poster atau fokus, lalu kembali pada tekanan berikutnya.",
+    "latticeBackTouch": "Kembali",
     "latticePlay": "PUTAR",
     "latticeLights": "Pencahayaan poster",
     "latticeLightsOn": "Lampu nyala",
