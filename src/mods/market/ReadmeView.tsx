@@ -9,7 +9,7 @@ import { parseReadme, type ReadmeBlock, type ReadmeInline } from './readmeMarkdo
 const openLink = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (!opensThroughNativeHost()) return;
     event.preventDefault();
-    void openOutsideLink(event.currentTarget.href).catch((error) => {
+    void openOutsideLink(event.currentTarget.href).catch((error: unknown) => {
         console.warn('[ModReadmeView] Failed to open external link:', error);
     });
 };

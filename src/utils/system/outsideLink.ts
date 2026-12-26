@@ -141,7 +141,7 @@ export const openOutsideLink = async (url: string): Promise<void> => {
         if (!/^https:\/\//i.test(clean)) {
             throw createOutsideLinkError('invalid_url');
         }
-        let result: AndroidExternalUrlLaunchResult | void;
+        let result: AndroidExternalUrlLaunchResult | undefined;
         try {
             result = await androidPlugin.openExternalUrl({ url: clean });
         } catch (error) {

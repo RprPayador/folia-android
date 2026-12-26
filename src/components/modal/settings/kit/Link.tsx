@@ -18,7 +18,7 @@ export const Link: React.FC<LinkProps> = ({ href, children }) => (
         onClick={(event) => {
             if (opensThroughNativeHost()) {
                 event.preventDefault();
-                void openOutsideLink(href).catch((error) => {
+                void openOutsideLink(href).catch((error: unknown) => {
                     console.warn('[SettingsLink] Failed to open external link:', error);
                 });
             }

@@ -56,7 +56,7 @@ const DECLINED = new Set(['enable-declined', 'uninstall-declined', 'range-overri
 const openLinkExternally = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (!opensThroughNativeHost()) return;
     event.preventDefault();
-    void openOutsideLink(event.currentTarget.href).catch((error) => {
+    void openOutsideLink(event.currentTarget.href).catch((error: unknown) => {
         console.warn('[ModsWorkbench] Failed to open external link:', error);
     });
 };
@@ -211,7 +211,7 @@ export const ModsWorkbench: React.FC<ModsWorkbenchProps> = ({ classes, isDayligh
         { id: 'reload', label: t('mods.view.reloadMods'), icon: Power, onSelect: () => { void reloadAll(); } },
         { id: 'select', label: selectionMode ? t('mods.selectionCancel') : t('mods.selectionMode'), icon: CheckSquare, onSelect: () => toggleSelectionMode() },
         { id: 'autoCheck', label: t('mods.view.autoCheck'), chosen: autoCheck, onSelect: () => useModMarketStore.getState().setAutoCheck(!autoCheck) },
-        { id: 'site', label: t('mods.view.openSite'), icon: ExternalLink, onSelect: () => { void openOutsideLink(MOD_MARKET_URL).catch((error) => { console.warn('[ModsWorkbench] Failed to open market site:', error); }); } },
+        { id: 'site', label: t('mods.view.openSite'), icon: ExternalLink, onSelect: () => { void openOutsideLink(MOD_MARKET_URL).catch((error: unknown) => { console.warn('[ModsWorkbench] Failed to open market site:', error); }); } },
     ];
 
     function toggleSelectionMode() {
