@@ -2338,6 +2338,7 @@ export default {
     "latticeExplore": "探索拼贴",
     "latticeSections": "栏目",
     "latticeBack": "左上角返回上一页。{{mod}} + B 也会关闭 Lattice；Esc 会先取消海报展开或键盘焦点，再在第二次返回。",
+    "latticeBackTouch": "返回上一页",
     "latticePlay": "播放",
     "latticeLights": "海报灯光",
     "latticeLightsOn": "开灯",

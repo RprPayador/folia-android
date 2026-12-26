@@ -760,4 +760,20 @@
     .bravais-root.is-daylight .bravais-wall-hint-body {
         color: rgba(28, 25, 23, 0.36);
     }
+
+    html[data-android-app='true'] .bravais-wall-hint-title {
+        color: rgba(255, 255, 255, 0.68);
+    }
+
+    html[data-android-app='true'] .bravais-wall-hint-body {
+        color: rgba(255, 255, 255, 0.8);
+    }
+
+    html[data-android-app='true'] .bravais-root.is-daylight .bravais-wall-hint-title {
+        color: rgba(28, 25, 23, 0.64);
+    }
+
+    html[data-android-app='true'] .bravais-root.is-daylight .bravais-wall-hint-body {
+        color: rgba(28, 25, 23, 0.76);
+    }
 }

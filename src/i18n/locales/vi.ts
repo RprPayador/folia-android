@@ -2338,6 +2338,7 @@ export default {
     "latticeExplore": "Ghép hình khám phá",
     "latticeSections": "Chuyên mục",
     "latticeBack": "Nút trên cùng bên trái để quay lại. {{mod}} + B cũng đóng Lattice; Escape thu gọn poster hoặc bỏ tiêu điểm bàn phím trước, sau đó quay lại ở lần nhấn tiếp.",
+    "latticeBackTouch": "Quay lại",
     "latticePlay": "PHÁT",
     "latticeLights": "Ánh sáng poster",
     "latticeLightsOn": "Bật đèn",
