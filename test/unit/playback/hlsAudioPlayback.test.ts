@@ -1,4 +1,9 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useHlsPlaybackDecks } from '@/components/app/playback/bridges/useHlsPlaybackDecks';
+import * as hlsService from '@/services/hlsAudioPlayback';
 import {
     HLS_DECK_SRC_ATTR,
     PROXY_DECK_SRC_ATTR,
@@ -313,5 +318,104 @@ describe('hlsAudioPlayback adapter', () => {
         // Even without the data attribute, comparing against the proxied src attribute still matches.
         audio.removeAttribute(PROXY_DECK_SRC_ATTR);
         expect(deckMatchesAudioSrc(audio, bandcampMp3)).toBe(true);
+    });
+
+    it('bypasses same-URL reuse short-circuit when syncHlsDeckElement receives forceReload: true', () => {
+        const audio = createFakeAudioElement();
+        const { HlsClass, instances } = createMockHlsClass(true);
+        const onManifestParsed = vi.fn();
+        const hlsUrl = 'https://cf-hls-media.sndcdn.com/playlist/77/playlist.m3u8';
+
+        syncHlsDeckElement(
+            audio as unknown as HTMLAudioElement,
+            hlsUrl,
+            { onManifestParsed },
+            { HlsClass, preferProxy: false },
+        );
+        expect(instances).toHaveLength(1);
+
+        // Same URL without forceReload reuses the existing instance.
+        syncHlsDeckElement(
+            audio as unknown as HTMLAudioElement,
+            hlsUrl,
+            { onManifestParsed },
+            { HlsClass, preferProxy: false },
+        );
+        expect(instances).toHaveLength(1);
+
+        // Same URL with forceReload: true tears down the old instance and mounts a fresh one.
+        syncHlsDeckElement(
+            audio as unknown as HTMLAudioElement,
+            hlsUrl,
+            { onManifestParsed },
+            { HlsClass, preferProxy: false, forceReload: true },
+        );
+        expect(instances[0].destroy).toHaveBeenCalledTimes(1);
+        expect(instances).toHaveLength(2);
+
+        instances[1].emit(HlsClass.Events.MANIFEST_PARSED);
+        expect(onManifestParsed).toHaveBeenCalledTimes(1);
+    });
+
+    it('propagates reloadToken forceReload only to the active HLS deck without touching the inactive tail deck', async () => {
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        const deckA = createFakeAudioElement() as unknown as HTMLAudioElement;
+        const deckB = createFakeAudioElement() as unknown as HTMLAudioElement;
+        const syncSpy = vi.spyOn(hlsService, 'syncHlsDeckElement').mockImplementation((_el, _url, callbacks) => {
+            callbacks?.onManifestParsed?.();
+            return { active: true, mode: 'hls-mse', proxied: false };
+        });
+        const destroySpy = vi.spyOn(hlsService, 'destroyHlsDeckElement').mockImplementation(() => undefined);
+
+        const urlA = 'https://cf-hls-media.sndcdn.com/playlist/tail/playlist.m3u8';
+        const urlB = 'https://cf-hls-media.sndcdn.com/playlist/active/playlist.m3u8';
+
+        let lastRevision = -1;
+        function Probe({ activeDeck, reloadToken }: { activeDeck: 'A' | 'B'; reloadToken: number }) {
+            const { hlsReadyRevision } = useHlsPlaybackDecks({
+                deckAElement: deckA,
+                deckBElement: deckB,
+                deckASrc: urlA,
+                deckBSrc: urlB,
+                activeDeck,
+                reloadToken,
+            });
+            lastRevision = hlsReadyRevision;
+            return null;
+        }
+
+        const root: Root = createRoot(document.createElement('div'));
+        try {
+            await act(async () => {
+                root.render(React.createElement(Probe, { activeDeck: 'B', reloadToken: 0 }));
+            });
+            expect(syncSpy).toHaveBeenCalledTimes(2);
+            const revisionAfterMount = lastRevision;
+
+            syncSpy.mockClear();
+            // Bumping reloadToken while deck B is active must force-reload ONLY deck B and leave tail deck A untouched.
+            await act(async () => {
+                root.render(React.createElement(Probe, { activeDeck: 'B', reloadToken: 1 }));
+            });
+            expect(syncSpy).toHaveBeenCalledTimes(1);
+            expect(syncSpy).toHaveBeenCalledWith(
+                deckB,
+                urlB,
+                expect.any(Object),
+                { forceReload: true },
+            );
+            expect(lastRevision).toBeGreaterThan(revisionAfterMount);
+
+            syncSpy.mockClear();
+            // Switching activeDeck without changing reloadToken must not spuriously reload either deck.
+            await act(async () => {
+                root.render(React.createElement(Probe, { activeDeck: 'A', reloadToken: 1 }));
+            });
+            expect(syncSpy).not.toHaveBeenCalled();
+        } finally {
+            act(() => root.unmount());
+            syncSpy.mockRestore();
+            destroySpy.mockRestore();
+        }
     });
 });

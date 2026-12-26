@@ -767,5 +767,53 @@ describe('loadOnlineSongLyrics AbortSignal propagation', () => {
             warnSpy.mockRestore();
         }
     });
+
+    it('silently absorbs omni.getLyrics rejection when aborted or no longer current, and rethrows when still current', async () => {
+        const controller = new AbortController();
+        const onLyrics = vi.fn();
+        const onDone = vi.fn();
+        const onAutoMatchError = vi.fn();
+
+        // Case 1: signal aborted before omni.getLyrics rejects -> resolves silently with no callbacks.
+        lyricsMock.mockImplementationOnce(async () => {
+            controller.abort();
+            throw new Error('aborted network error');
+        });
+        await expect(loadOnlineSongLyrics(song, null, null, {
+            isCurrent: () => true,
+            signal: controller.signal,
+            onLyrics,
+            onAutoMatchError,
+            onDone,
+        })).resolves.toBeUndefined();
+        expect(onLyrics).not.toHaveBeenCalled();
+        expect(onDone).not.toHaveBeenCalled();
+        expect(onAutoMatchError).not.toHaveBeenCalled();
+
+        // Case 2: isCurrent() flips to false while omni.getLyrics is in flight -> resolves silently.
+        let current = true;
+        lyricsMock.mockImplementationOnce(async () => {
+            current = false;
+            throw new Error('stale track lyric error');
+        });
+        await expect(loadOnlineSongLyrics(song, null, null, {
+            isCurrent: () => current,
+            onLyrics,
+            onAutoMatchError,
+            onDone,
+        })).resolves.toBeUndefined();
+        expect(onLyrics).not.toHaveBeenCalled();
+        expect(onDone).not.toHaveBeenCalled();
+
+        // Case 3: still current and not aborted -> rethrows so caller handles active track failure.
+        const activeError = new Error('active track lyric error');
+        lyricsMock.mockRejectedValueOnce(activeError);
+        await expect(loadOnlineSongLyrics(song, null, null, {
+            isCurrent: () => true,
+            onLyrics,
+            onAutoMatchError,
+            onDone,
+        })).rejects.toBe(activeError);
+    });
 });
 

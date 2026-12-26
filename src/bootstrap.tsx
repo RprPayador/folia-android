@@ -6,10 +6,6 @@ import App from './App';
 import AppSplashGate from './components/AppSplashGate';
 import RootErrorBoundary from './components/RootErrorBoundary';
 import { MotionConfigRoot } from './components/MotionConfigRoot';
-import RemoteControlApp from './components/remote/RemoteControlApp';
-import ObsBrowserSourceApp from './components/obs/ObsBrowserSourceApp';
-import ObsNowPlayingSourceApp from './components/obs/ObsNowPlayingSourceApp';
-import ObsPlayerCapSourceApp from './components/obs/ObsPlayerCapSourceApp';
 import { initializeLocalCoverRuntime } from './services/localCoverRuntime';
 import { installFoliumHomePageDismissal } from './components/app/home/foliumHomePageDismissal';
 import { installLibrarySuiteChromeCommands } from './library/app/installLibrarySuiteChromeCommands';
@@ -61,7 +57,11 @@ if (!rootElement) {
 }
 
 const root = ReactDOM.createRoot(rootElement);
-// The performance check's window, loaded only there.
+// Secondary desktop / OBS / performance-check surfaces, loaded only in their own windows.
+const RemoteControlApp = React.lazy(() => import('./components/remote/RemoteControlApp'));
+const ObsBrowserSourceApp = React.lazy(() => import('./components/obs/ObsBrowserSourceApp'));
+const ObsNowPlayingSourceApp = React.lazy(() => import('./components/obs/ObsNowPlayingSourceApp'));
+const ObsPlayerCapSourceApp = React.lazy(() => import('./components/obs/ObsPlayerCapSourceApp'));
 const PerfCheckApp = React.lazy(() => import('./components/perfCheck/PerfCheckApp'));
 const isObsBrowserSource = isObsBrowserSourceSurface;
 // obsSource=now-playing / playercap: static OBS overlay that connects directly to NowPlaying / PlayerCap in the browser (no Electron SSE relay).
@@ -89,13 +89,13 @@ const renderApp = () => root.render(
         <AppSplashGate>
           <RootErrorBoundary>
             {isNowPlayingObsSource
-              ? <ObsNowPlayingSourceApp />
+              ? <React.Suspense fallback={null}><ObsNowPlayingSourceApp /></React.Suspense>
               : isPlayerCapObsSource
-                ? <ObsPlayerCapSourceApp />
+                ? <React.Suspense fallback={null}><ObsPlayerCapSourceApp /></React.Suspense>
                 : isObsBrowserSource
-                  ? <ObsBrowserSourceApp />
+                  ? <React.Suspense fallback={null}><ObsBrowserSourceApp /></React.Suspense>
                   : isRemoteControl
-                    ? <RemoteControlApp />
+                    ? <React.Suspense fallback={null}><RemoteControlApp /></React.Suspense>
                     : isPerfCheckSurface
                       ? <React.Suspense fallback={null}><PerfCheckApp /></React.Suspense>
                       : <FirstScreenMounted><App /></FirstScreenMounted>}

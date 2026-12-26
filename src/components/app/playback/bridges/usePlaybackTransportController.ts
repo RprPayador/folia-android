@@ -16,6 +16,7 @@ import { hifiTransport, isHifiRoute } from '../../../../services/hifi/hifiPlayba
 import { resumeHifiPlayback } from '../../../hifi/hifiRouteTransport';
 import { isExternalRoute, pauseExternalPlayback, resumeExternalPlayback } from '../../../../services/onlineMusic/externalPlayback';
 import { isCapacitorNativeAndroid } from '../../../../utils/androidRuntime';
+import { hasActiveHlsBinding, isHlsAudioUrl } from '../../../../services/hlsAudioPlayback';
 import {
     hasMediaElementSource,
     isPlaybackAbortError,
@@ -236,6 +237,33 @@ export function usePlaybackTransportController({
             setPlayerState(PlayerState.PAUSED);
             return;
         }
+        const hasDetachedHls = Boolean(source && isHlsAudioUrl(source) && !hasActiveHlsBinding(audio));
+        if (audio.error || hasDetachedHls) {
+            const recovery = await recoverOnlinePlaybackSource({
+                failedSrc: audio.currentSrc || source || null,
+                resumeAt: audio.currentTime,
+                autoplay: true,
+                shouldAutoplay,
+                force: true,
+            });
+            if (!isCurrent() || recovery.recovered || recovery.stale) {
+                return;
+            }
+            if (recovery.failure) {
+                const shown = recovery.failure;
+                logPlaybackFailure({
+                    stage: 'resume',
+                    song: shownSong,
+                    providerId: shown.providerId,
+                    code: shown.facts.code ?? shown.facts.errorCode ?? shown.case,
+                    reason: shown.case,
+                    mediaElement: audio,
+                });
+                setStatusMsg(prev => (prev?.persistent ? prev : onlineFailureToast(shown, t)));
+                setPlayerState(PlayerState.PAUSED);
+                return;
+            }
+        }
         // A failed refresh of an address that ran out still falls back to the old one below, as before.
         // Its reason is kept so that, should that play fail too, the message names it.
         let refreshFailure: OnlineFailure | undefined;
@@ -294,6 +322,7 @@ export function usePlaybackTransportController({
                 resumeAt: audio.currentTime,
                 autoplay: true,
                 shouldAutoplay,
+                force: !isPlaybackNotAllowedError(error),
             });
 
             if (!isCurrent() || recovery.recovered || recovery.stale) {

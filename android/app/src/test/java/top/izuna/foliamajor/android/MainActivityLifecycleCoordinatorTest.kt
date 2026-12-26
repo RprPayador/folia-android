@@ -295,6 +295,29 @@ class MainActivityLifecycleCoordinatorTest {
         assertEquals(cutoutOnly, immersive.forwardedInsets)
         assertEquals(SafeInsetsDp(top = 22, right = 0, bottom = 0, left = 0), immersive.systemBarsState.insets)
         assertTrue(immersive.systemBarsState.immersive)
+
+        // 多窗口 / 分屏模式下即使请求沉浸式，也强制降级为非沉浸并保留完整 systemBars（含 captionBar）与 cutout。
+        val freeformSysAndCutout = EdgeInsetsPx(left = 0, top = 120, right = 0, bottom = 72)
+        val multiWindowImmersive = MainActivityEdgeToEdgePolicy.compute(
+            immersive = true,
+            imeVisible = false,
+            imeBottomPx = 0,
+            systemBarsAndCutout = freeformSysAndCutout,
+            displayCutout = cutoutOnly,
+            density = 3f,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+            isInMultiWindowMode = true,
+        )
+        assertEquals(0, multiWindowImmersive.decorBottomPaddingPx)
+        assertEquals(freeformSysAndCutout, multiWindowImmersive.forwardedInsets)
+        assertEquals(
+            SafeInsetsDp(top = 40, right = 0, bottom = 24, left = 0),
+            multiWindowImmersive.systemBarsState.insets,
+        )
+        assertFalse(multiWindowImmersive.systemBarsState.immersive)
+        assertTrue(multiWindowImmersive.systemBarsState.statusBarVisible)
+        assertTrue(multiWindowImmersive.systemBarsState.navigationBarVisible)
     }
 
     @Test

@@ -38,6 +38,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import top.izuna.foliamajor.android.EdgeToEdgeWindowPolicy
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
@@ -606,9 +607,15 @@ class SourceWebViewLoginDialog(
     @Suppress("DEPRECATION")
     private fun configureDialogWindowEdgeToEdge(window: Window) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        if (EdgeToEdgeWindowPolicy.shouldSetLegacyTransparentSystemBarColors(Build.VERSION.SDK_INT)) {
             window.statusBarColor = Color.TRANSPARENT
             window.navigationBarColor = Color.TRANSPARENT
+        }
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            EdgeToEdgeWindowPolicy.shouldDisableNavigationBarContrastEnforcement(Build.VERSION.SDK_INT)
+        ) {
+            window.isNavigationBarContrastEnforced = false
         }
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false

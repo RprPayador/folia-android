@@ -255,6 +255,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
 
     const [webLoginBusyProvider, setWebLoginBusyProvider] = useState<OnlineProviderId | null>(null);
     const [browserRecoveryState, setBrowserRecoveryState] = useState<AndroidBrowserRecoveryState | null>(null);
+    const [initialLoginError, setInitialLoginError] = useState<string | null>(null);
 
     // Report player occlusion while Home covers the viewport so hidden visualizers release GPU resources.
     useEffect(() => {
@@ -328,6 +329,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         const onNativeSourceAuthRefreshed = (event: Event) => {
             const detail = (event as CustomEvent<AndroidSourceAuthChangedEvent>).detail;
             if (!detail?.authenticated || !detail.sourceId) return;
+            setBrowserRecoveryState(null);
+            setInitialLoginError(null);
             refreshStreamingFeeds();
             setStatusMessage({
                 type: 'success',
@@ -352,6 +355,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         const preferEmbeddedWebView = Boolean(resolvedOptions.preferEmbeddedWebView);
         setWebLoginBusyProvider(targetProviderId);
         setBrowserRecoveryState(null);
+        setInitialLoginError(null);
         try {
             if (!isCapacitorNativeAndroid()) {
                 setStatusMessage({
@@ -393,6 +397,20 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         type: 'error',
                         text: t('android.cookieDialog.noBrowserTitle'),
                     });
+                } else if (result.status === 'failed') {
+                    const providerLabel = omni.getProviderLabel(targetProviderId);
+                    const errorKey = targetProviderId === 'soundcloud' && !preferEmbeddedWebView && !initialUrl
+                        ? (result.errorCode === 'token_exchange_failed'
+                            ? 'android.cookieDialog.oauthTokenExchangeFailed'
+                            : 'android.cookieDialog.oauthFailed')
+                        : 'android.streaming.webLoginFailed';
+                    const errorText = t(errorKey, { provider: providerLabel });
+                    setInitialLoginError(errorText);
+                    setStatusMessage({
+                        type: 'error',
+                        text: errorText,
+                    });
+                    setCookieDialogOpen(true, targetProviderId);
                 }
                 return result;
             }
@@ -406,14 +424,27 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     type: 'success',
                     text: t('android.streaming.webLoginSucceeded', { provider: omni.getProviderLabel(targetProviderId) }),
                 });
+            } else if (state.state === 'error') {
+                const errorText = t('android.streaming.webLoginFailed', {
+                    provider: omni.getProviderLabel(targetProviderId),
+                });
+                setInitialLoginError(errorText);
+                setStatusMessage({
+                    type: 'error',
+                    text: errorText,
+                });
+                setCookieDialogOpen(true, targetProviderId);
             }
             return undefined;
         } catch (error) {
             console.warn('[AndroidHome] WebView source login failed', { targetProviderId }, error);
+            const errorText = t('android.streaming.webLoginFailed', { provider: omni.getProviderLabel(targetProviderId) });
+            setInitialLoginError(errorText);
             setStatusMessage({
                 type: 'error',
-                text: t('android.streaming.webLoginFailed', { provider: omni.getProviderLabel(targetProviderId) }),
+                text: errorText,
             });
+            setCookieDialogOpen(true, targetProviderId);
             return undefined;
         } finally {
             setWebLoginBusyProvider(null);
@@ -425,6 +456,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     }, []);
 
     const handleTriggerCookieLogin = useCallback((targetProviderId: OnlineProviderId) => {
+        setBrowserRecoveryState(null);
+        setInitialLoginError(null);
         setCookieDialogOpen(true, targetProviderId);
     }, [setCookieDialogOpen]);
 
@@ -438,6 +471,8 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             }
         })();
         if (usesWebLogin) {
+            setBrowserRecoveryState(null);
+            setInitialLoginError(null);
             setCookieDialogOpen(true, targetProviderId);
         } else {
             openLoginWindow(targetProviderId, anchor ?? undefined);
@@ -1306,12 +1341,15 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                 isDaylight={isDaylight}
                 onClose={() => {
                     setBrowserRecoveryState(null);
+                    setInitialLoginError(null);
                     setCookieDialogOpen(false);
                 }}
                 onTriggerWebLogin={handleTriggerWebLogin}
                 isWebLoginBusy={webLoginBusyProvider === cookieTargetProviderId}
                 initialBrowserRecovery={browserRecoveryState}
                 onClearBrowserRecovery={() => setBrowserRecoveryState(null)}
+                initialLoginError={initialLoginError}
+                onClearLoginError={() => setInitialLoginError(null)}
             />
         </div>
     );
