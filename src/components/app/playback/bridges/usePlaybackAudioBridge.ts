@@ -10,9 +10,11 @@ import { type AudioEffectChain } from '../../../../services/audioEffects/effectC
 import { buildPlaybackGraph } from '../../../../services/playbackGraph';
 import { cachePlayedTrackAssets } from '../../../../services/playedTrackCache';
 import {
+    captureTransportIntentMark,
     getLastExplicitPauseIntentAt,
     markProgrammaticPause,
     registerPlaybackFadeGraph,
+    wasExplicitlyPausedSince,
 } from '../../../../services/playbackFade';
 import { isAndroidApp } from '../../../../utils/androidRuntime';
 import { registerRoomSlot } from '../../../../services/sceneSound/roomStage';
@@ -432,12 +434,14 @@ export function usePlaybackAudioBridge({
                 const targetSrc = audioSrc;
                 const attemptId = ++playAttemptIdRef.current;
                 const attemptStartedAtMs = Date.now();
+                const attemptIntentMark = captureTransportIntentMark();
                 bgPauseGuardCleanupRef.current?.();
                 bgPauseGuardCleanupRef.current = null;
                 const isCurrentAttempt = () => (
                     playAttemptIdRef.current === attemptId
                     && audioRef.current === targetAudio
                     && deckMatchesAudioSrc(targetAudio, targetSrc)
+                    && !wasExplicitlyPausedSince(attemptIntentMark)
                 );
 
                 if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
@@ -484,6 +488,7 @@ export function usePlaybackAudioBridge({
                                         || targetAudio.error
                                         || document.visibilityState !== 'hidden'
                                         || getLastExplicitPauseIntentAt() >= attemptStartedAtMs
+                                        || wasExplicitlyPausedSince(attemptIntentMark)
                                     ) {
                                         cleanupGuard();
                                         return;
@@ -528,7 +533,8 @@ export function usePlaybackAudioBridge({
                                     const replacedBeforeNextPlay = playAttemptIdRef.current === attemptId
                                         && audioRef.current === targetAudio
                                         && !deckMatchesAudioSrc(targetAudio, targetSrc)
-                                        && playerStateRef.current !== PlayerState.PAUSED;
+                                        && playerStateRef.current !== PlayerState.PAUSED
+                                        && !wasExplicitlyPausedSince(attemptIntentMark);
                                     if (replacedBeforeNextPlay) {
                                         shouldAutoPlayRef.current = true;
                                     }

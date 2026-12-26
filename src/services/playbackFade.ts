@@ -265,11 +265,43 @@ export const consumeProgrammaticPause = (element: HTMLMediaElement): boolean => 
 };
 
 let lastExplicitPauseIntentAtMs = 0;
+let transportIntentSeq = 0;
+let lastExplicitPauseIntentSeq = 0;
+let lastExplicitResumeIntentSeq = 0;
 
-/** Records an intentional user/notification/noisy pause so background transition recovery never overrides it. */
+export type TransportIntentMark = {
+    readonly pauseSeq: number;
+    readonly resumeSeq: number;
+};
+
+/** Captures the current explicit pause/resume intent sequence so an async load can detect a pause landing mid-flight. */
+export const captureTransportIntentMark = (): TransportIntentMark => ({
+    pauseSeq: lastExplicitPauseIntentSeq,
+    resumeSeq: lastExplicitResumeIntentSeq,
+});
+
+/** Records an intentional user/notification/noisy pause so background transition recovery or in-flight loads never override it. */
 export const noteExplicitPauseIntent = (atMs = Date.now()) => {
     lastExplicitPauseIntentAtMs = atMs;
+    if (atMs > 0) {
+        lastExplicitPauseIntentSeq = ++transportIntentSeq;
+    }
 };
+
+/** Records an explicit user/notification play/resume request, superseding an earlier explicit pause. */
+export const noteExplicitResumeIntent = () => {
+    lastExplicitResumeIntentSeq = ++transportIntentSeq;
+};
+
+/** True when an explicit pause occurred after `mark` and has not been superseded by a newer explicit resume. */
+export const wasExplicitlyPausedSince = (mark: TransportIntentMark): boolean => (
+    lastExplicitPauseIntentSeq > mark.pauseSeq && lastExplicitPauseIntentSeq > lastExplicitResumeIntentSeq
+);
+
+/** True when an explicit pause occurred after `mark` and was then superseded by a newer explicit resume. */
+export const wasExplicitlyResumedAfterPauseSince = (mark: TransportIntentMark): boolean => (
+    lastExplicitPauseIntentSeq > mark.pauseSeq && lastExplicitResumeIntentSeq > lastExplicitPauseIntentSeq
+);
 
 /** Timestamp of the most recent explicit pause request from UI, notification, headset, or noisy-audio handling. */
 export const getLastExplicitPauseIntentAt = (): number => lastExplicitPauseIntentAtMs;

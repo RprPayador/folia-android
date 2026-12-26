@@ -63,7 +63,12 @@ import {
 } from '../../../../stores/useSearchNavigationStore';
 import { dispatchSearchTrackAction } from '../../search/searchTrackActions';
 import { createLocalSearchCollectionsReader } from '../../search/localSearchCollections';
-import { playbackFade } from '../../../../services/playbackFade';
+import {
+    captureTransportIntentMark,
+    playbackFade,
+    wasExplicitlyPausedSince,
+    wasExplicitlyResumedAfterPauseSince,
+} from '../../../../services/playbackFade';
 import { getProviderSongMetadata } from '../../../../services/onlineMusic/songMetadata';
 import { setStatusMessage as setStatusMsg, beginStatusLoading, completeStatusLoading, failStatusLoading, cancelStatusLoading, reviseStatusLoading, withStatusLoadingResult } from '../../../../stores/useStatusMessageStore';
 import { setAudioSrc, setCachedCoverUrl, setCurrentLineIndex, setCurrentSong, setDuration, setIsFmMode, setPlayQueue, setPlayerState, startLoadingToPlay, usePlaybackStore } from '../../../../stores/usePlaybackStore';
@@ -537,6 +542,7 @@ export function usePlaybackQueueController({
         // An automix advance skips the hook (see `isAutomixAdvance`).
         const onFmLanding = takePersonalFmLanding(queue);
         const playSongCallId = ++playSongCallIdRef.current;
+        const transportIntentAtStart = captureTransportIntentMark();
         // A route that empties the player while this play waits drops it too (`dropPlaysInFlight`), and so
         // does a sign-out of the requested song's platform (`dropPlaysOfProvider`).
         const droppedAtStart = playsDroppedSoFar();
@@ -1030,7 +1036,9 @@ export function usePlaybackQueueController({
 
         // Written only now: a play that gave up above leaves the intent to play, the time to resume
         // at and the address's fetch time to the song the key went back to.
-        shouldAutoPlayRef.current = true;
+        const pausedBeforeShow = wasExplicitlyPausedSince(transportIntentAtStart);
+        const wantsAutoPlayBeforeShow = (options.autoplay ?? true) && !pausedBeforeShow;
+        shouldAutoPlayRef.current = wantsAutoPlayBeforeShow;
         pendingResumeTimeRef.current = null;
         lastAudioRecoverySourceRef.current = null;
         currentOnlineAudioUrlFetchedAtRef.current = null;
@@ -1073,7 +1081,11 @@ export function usePlaybackQueueController({
         if (shouldNavigateToPlayer) {
             navigateToPlaybackView();
         }
-        startLoadingToPlay();
+        if (wantsAutoPlayBeforeShow) {
+            startLoadingToPlay();
+        } else {
+            setPlayerState(PlayerState.PAUSED);
+        }
         // The song is on screen: the external player may now drive the transport and the shim.
         if (isExternal) announceExternalPlayback();
 
@@ -1111,6 +1123,13 @@ export function usePlaybackQueueController({
             // Here only an http address keeps its fetch time (the restore and the recovery keep it for
             // every address that is not a blob).
             currentOnlineAudioUrlFetchedAtRef.current = audioResult.audioSrc.startsWith('http') ? audioResult.fetchedAt : null;
+            if (wasExplicitlyResumedAfterPauseSince(transportIntentAtStart)) {
+                shouldAutoPlayRef.current = true;
+                startLoadingToPlay();
+            } else if (wasExplicitlyPausedSince(transportIntentAtStart)) {
+                shouldAutoPlayRef.current = false;
+                setPlayerState(PlayerState.PAUSED);
+            }
             setAudioSrc(audioResult.audioSrc);
         }
 

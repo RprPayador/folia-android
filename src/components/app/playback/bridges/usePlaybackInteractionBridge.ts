@@ -184,7 +184,7 @@ export function usePlaybackInteractionBridge({
         }
 
         if (audioRef.current) {
-            if (!audioRef.current.paused && !audioRef.current.ended) {
+            if ((!audioRef.current.paused && !audioRef.current.ended) || usePlaybackStore.getState().isLoadingToPlay) {
                 pausePlayback();
             } else {
                 startPlaybackFromInteraction();

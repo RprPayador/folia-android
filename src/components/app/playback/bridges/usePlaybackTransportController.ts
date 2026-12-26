@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
 import { omni } from '../../../../services/onlineMusic/omni';
 import { currentTime } from '../../../../stores/motionSignals';
-import { markProgrammaticPause, noteExplicitPauseIntent, playbackFade, type PlaybackFadeSettleReason } from '../../../../services/playbackFade';
+import { markProgrammaticPause, noteExplicitPauseIntent, noteExplicitResumeIntent, playbackFade, type PlaybackFadeSettleReason } from '../../../../services/playbackFade';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../../../../utils/appPlaybackGuards';
 import type { OnlineRecovery, OnlineRecoveryOptions } from '../restore/createOnlineRecoveryController';
 import type { OnlineFailure } from '../../../../services/onlineMusic/failure/onlineFailureCase';
@@ -38,6 +38,8 @@ type UsePlaybackTransportControllerParams = {
     isNowPlayingStageActive: boolean;
     audioRef: RefObject<HTMLAudioElement | null>;
     audioContextRef: MutableRefObject<AudioContext | null>;
+    /** Autoplay intent shared with the queue and audio bridges; cleared immediately on pause. */
+    shouldAutoPlayRef?: MutableRefObject<boolean>;
     stageLyricsClockRef: MutableRefObject<{
         startTimeSec: number;
         endTimeSec: number;
@@ -76,6 +78,7 @@ export function usePlaybackTransportController({
     isNowPlayingStageActive,
     audioRef,
     audioContextRef,
+    shouldAutoPlayRef,
     stageLyricsClockRef,
     setupAudioAnalyzer,
     syncOutputGain,
@@ -115,6 +118,7 @@ export function usePlaybackTransportController({
         }
         const revision = ++transportRevision.current;
         wantsPlayback.current = true;
+        noteExplicitResumeIntent();
 
         // mpv plays this song: no AudioContext, fade or analyser on that route. A replay after the
         // queue ended (mpv was stopped) goes through playSong, which writes the state itself.
@@ -341,6 +345,9 @@ export function usePlaybackTransportController({
         noteExplicitPauseIntent();
         transportRevision.current++;
         wantsPlayback.current = false;
+        if (shouldAutoPlayRef) {
+            shouldAutoPlayRef.current = false;
+        }
 
         // Before the fade logic: the fade graph belongs to the Web Audio route, and mpv pauses at once.
         if (isHifiRoute()) {
@@ -427,7 +434,7 @@ export function usePlaybackTransportController({
         if (settlePause()) {
             setPlayerState(PlayerState.PAUSED);
         }
-    }, [activePlaybackContext, audioRef, audioSrc, currentTime, duration, getSyntheticStageLyricsTime, getTargetPlaybackVolume, isNowPlayingStageActive, isTransitionAudible, pauseDuringTransition, setPlayerState, stageActiveEntryKind, stageLyricsClockRef, syncOutputGain, syncStageLyricsClock]);
+    }, [activePlaybackContext, audioRef, audioSrc, currentTime, duration, getSyntheticStageLyricsTime, getTargetPlaybackVolume, isNowPlayingStageActive, isTransitionAudible, pauseDuringTransition, setPlayerState, shouldAutoPlayRef, stageActiveEntryKind, stageLyricsClockRef, syncOutputGain, syncStageLyricsClock]);
 
     return {
         resumePlayback,
