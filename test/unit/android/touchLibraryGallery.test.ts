@@ -453,4 +453,84 @@ describe('touch library rendered views and theme contracts', () => {
         expect(libraryCss).not.toContain('backdrop-filter');
         expect(libraryCss).not.toContain('will-change');
     });
+
+    it('forwards panelProps onto all 5 AndroidStreamingSectionList root branches and keeps catalog CSS descendant-scoped without tablet header height jumps', async () => {
+        const panelProps: React.HTMLAttributes<HTMLDivElement> = {
+            id: 'streaming-panel-playlists',
+            role: 'tabpanel',
+            'aria-labelledby': 'streaming-tab-playlists',
+        };
+        const makeSection = (id: string, providerId: 'bandcamp' | 'netease', title: string): StreamingSectionBlock => ({
+            id,
+            providerId,
+            providerLabel: providerId === 'bandcamp' ? 'Bandcamp' : 'NetEase',
+            providerMark: { color: providerId === 'bandcamp' ? '#1da0c3' : '#e60026', letter: providerId[0].toUpperCase() },
+            title,
+            items: [
+                {
+                    collection: makeCollection(`${id}-item`, providerId),
+                    providerId,
+                    providerLabel: providerId === 'bandcamp' ? 'Bandcamp' : 'NetEase',
+                    providerMark: { color: providerId === 'bandcamp' ? '#1da0c3' : '#e60026', letter: providerId[0].toUpperCase() },
+                    subtitle: 'Artist',
+                    groupTag: 'album',
+                },
+            ],
+            totalCount: 1,
+            isLoading: false,
+            error: false,
+            signedIn: true,
+            needsSignIn: false,
+        });
+        const secA = makeSection('sec-a', 'bandcamp', 'Collection');
+        const secB = makeSection('sec-b', 'netease', 'Playlists');
+
+        const baseProps = {
+            columns: 2,
+            expandedCarouselSectionId: null as string | null,
+            onExpandedCarouselSectionChange: vi.fn(),
+            hasMiniPlayer: false,
+            useLeftRail: true,
+            showSourceBadges: true,
+            selectedCollection: null,
+            onSelectCollection: vi.fn(),
+            onTriggerWebLogin: vi.fn(),
+            onTriggerQrLogin: vi.fn(),
+            onTriggerCookieLogin: vi.fn(),
+            onRefresh: vi.fn(),
+            panelProps,
+        };
+
+        const cases: Array<{ label: string; props: React.ComponentProps<typeof AndroidStreamingSectionList>; expectedMode: string | null }> = [
+            { label: 'empty', props: { ...baseProps, sections: [], layoutMode: 'accordion' }, expectedMode: null },
+            { label: 'single', props: { ...baseProps, sections: [secA], layoutMode: 'accordion' }, expectedMode: 'single' },
+            { label: 'accordion', props: { ...baseProps, sections: [secA, secB], layoutMode: 'accordion' }, expectedMode: 'accordion' },
+            { label: 'carousel-expanded', props: { ...baseProps, sections: [secA, secB], layoutMode: 'carousel', expandedCarouselSectionId: secA.id }, expectedMode: 'carousel-expanded' },
+            { label: 'carousel', props: { ...baseProps, sections: [secA, secB], layoutMode: 'carousel' }, expectedMode: 'carousel' },
+        ];
+
+        for (const testCase of cases) {
+            await act(async () => {
+                root.render(React.createElement(AndroidStreamingSectionList, testCase.props));
+            });
+            const rootEl = container.firstElementChild as HTMLElement | null;
+            expect(rootEl, `${testCase.label} root should exist`).not.toBeNull();
+            expect(rootEl?.getAttribute('role'), `${testCase.label} role`).toBe('tabpanel');
+            expect(rootEl?.getAttribute('id'), `${testCase.label} id`).toBe('streaming-panel-playlists');
+            expect(rootEl?.getAttribute('aria-labelledby'), `${testCase.label} aria-labelledby`).toBe('streaming-tab-playlists');
+            expect(rootEl?.getAttribute('data-layout-mode'), `${testCase.label} layout mode`).toBe(testCase.expectedMode);
+        }
+
+        const libraryCss = readCss('androidLibrary.css');
+        expect(libraryCss).not.toContain('.android-catalog > .android-scroll');
+        expect(libraryCss).not.toContain('.android-catalog > :is(.android-scroll, .android-carousel-expanded)');
+        expect(libraryCss).toContain('.android-touch-home .android-catalog .android-scroll .android-accordion-bar.is-expanded::after');
+        expect(libraryCss).toContain('.android-touch-home .android-catalog .android-scroll > .android-library-empty');
+        expect(libraryCss).toContain('--android-gutter: 20px;');
+        expect(libraryCss).toContain('.android-touch-home .android-detail.is-split .android-detail-header');
+
+        const androidCss = readCss('android.css');
+        expect(androidCss).not.toMatch(/^\.android-home-header:not\(\.has-subtabs\)\s*\{/m);
+        expect(androidCss).toContain('.android-touch-home[data-android-viewport="phone-portrait"] .android-home-header');
+    });
 });

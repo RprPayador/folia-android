@@ -617,16 +617,19 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
             tabIndex={isSplitPane ? undefined : -1}
             className={`android-detail relative flex h-full min-h-0 flex-col overflow-hidden${isSplitPane ? ' is-split' : ''}`}
             style={{
-                paddingTop: isSplitPane ? undefined : 'var(--folia-safe-top)',
+                paddingTop: 'var(--folia-safe-top)',
                 paddingLeft: isSplitPane ? undefined : 'var(--folia-safe-left)',
-                paddingRight: isSplitPane ? undefined : 'var(--folia-safe-right)',
+                paddingRight: 'var(--folia-safe-right)',
                 ...(ambientTint ? { '--android-detail-tint': ambientTint } as React.CSSProperties : null),
             }}
         >
             {ambientTint && <div className="android-detail-ambient" aria-hidden="true" />}
 
             {/* 抬头一行：返回 + 滚动吸顶标题 + 刷新 */}
-            <div className="relative flex shrink-0 items-center justify-between gap-2 px-[var(--android-gutter,16px)] py-2">
+            <div
+                data-testid="android-collection-detail-header"
+                className="android-detail-header relative flex shrink-0 items-center justify-between gap-2 px-[var(--android-gutter,16px)] py-2"
+            >
                 <button
                     type="button"
                     onClick={onClose}

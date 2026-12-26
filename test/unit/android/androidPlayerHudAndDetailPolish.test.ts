@@ -387,6 +387,48 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         expect(css).toContain('background: var(--android-fill-soft);');
     });
 
+    it('applies top and right safe-area insets directly on split-pane AndroidCollectionDetail surface and renders aligned detail header', async () => {
+        vi.spyOn(omni, 'getCollectionTracks').mockResolvedValue({
+            items: [makeSong('split-1')] as unknown as Awaited<ReturnType<typeof omni.getCollectionTracks>>['items'],
+            total: 1,
+            hasMore: false,
+            nextOffset: 1,
+        });
+        vi.spyOn(omni, 'getProviderLabel').mockReturnValue('Netease');
+        vi.spyOn(omni, 'getProviderMark').mockReturnValue({ color: '#e60026', letter: 'N' });
+
+        const collection: ProviderCollection = {
+            id: 'pl-split',
+            providerId: 'netease',
+            type: 'playlist',
+            name: 'Split Safe-Area Playlist',
+            trackCount: 1,
+        };
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCollectionDetail, {
+                    collection,
+                    providerId: 'netease',
+                    isSplitPane: true,
+                    onPlaySong: vi.fn(),
+                    onClose: vi.fn(),
+                }),
+            );
+            await Promise.resolve();
+        });
+
+        const detail = container.querySelector<HTMLElement>('[data-testid="android-collection-detail"]');
+        const header = container.querySelector<HTMLElement>('[data-testid="android-collection-detail-header"]');
+        expect(detail).not.toBeNull();
+        expect(detail?.className).toContain('is-split');
+        expect(detail?.style.paddingTop).toBe('var(--folia-safe-top)');
+        expect(detail?.style.paddingRight).toBe('var(--folia-safe-right)');
+        expect(detail?.style.paddingLeft).toBe('');
+        expect(header).not.toBeNull();
+        expect(header?.className).toContain('android-detail-header');
+    });
+
     it('unifies drag handle, padding, safe-bottom, and compact landscape 88dvh dual-column layout across all 3 player bottom sheets', () => {
         const song = makeSong('1', 215000);
         const currentTime = motionValue(12);

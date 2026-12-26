@@ -2136,7 +2136,7 @@ html[data-reduce-motion~='uiMicroMotion'] :is(.android-scrubber-track, .android-
 }
 
 /* 手机竖屏没有三级切换器：顶栏收紧成一条轻薄的栏，不占掉首屏卡片的高度。 */
-.android-home-header:not(.has-subtabs) {
+.android-touch-home[data-android-viewport="phone-portrait"] .android-home-header {
     padding-top: 4px;
     padding-bottom: 4px;
 }
@@ -2268,20 +2268,26 @@ html[data-reduce-motion~='uiMicroMotion'] :is(.android-scrubber-track, .android-
 
 .android-touch-home[data-android-viewport="phone-landscape"] .android-home-subtabs .android-subtab {
     gap: 4px;
-    padding: 0 10px;
-    letter-spacing: 0.02em;
+    padding: 0 8px;
+    letter-spacing: 0.01em;
+}
+
+.android-touch-home[data-android-viewport="phone-landscape"] .android-home-actions .android-chrome-button.is-icon {
+    width: 44px;
+    padding: 0;
 }
 
 .android-touch-home[data-android-viewport="phone-landscape"] > .android-rail {
-    --android-rail-pad-top: 8px;
+    --android-rail-pad-top: 4px;
+    --android-rail-safe-bottom-extra: 2px;
 }
 
 .android-touch-home[data-android-viewport="phone-landscape"] > .android-rail > div:first-child {
-    gap: 6px;
+    gap: 4px;
 }
 
 .android-touch-home[data-android-viewport="phone-landscape"] > .android-rail [data-testid="android-rail-footer"] {
-    margin-top: 4px;
+    margin-top: 2px;
 }
 
 .android-touch-home[data-android-viewport="phone-landscape"] > .android-rail .android-rail-item,

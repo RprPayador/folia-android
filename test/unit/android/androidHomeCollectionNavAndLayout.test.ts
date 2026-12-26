@@ -473,11 +473,15 @@ describe('Android Touch Home global collection overlay & single-slot detail layo
         const slot = container.querySelector<HTMLElement>('[data-testid="android-collection-detail-slot"]');
         const detailEl = container.querySelector<HTMLElement>('[data-testid="android-collection-detail"]');
         expect(slot?.getAttribute('data-layout-mode')).toBe('split');
-        expect(slot?.className).toContain('w-[436px]');
-        expect(slot?.style.paddingTop).toBe('var(--folia-safe-top)');
-        expect(slot?.style.paddingRight).toBe('var(--folia-safe-right)');
+        expect(slot?.className).not.toContain('w-[436px]');
+        expect(slot?.style.width).toBe('calc(var(--android-split-pane-width, 436px) + var(--folia-safe-right))');
+        expect(slot?.style.paddingTop).toBe('');
+        expect(slot?.style.paddingRight).toBe('');
         expect(detailEl).not.toBeNull();
         expect(detailEl?.className).toContain('is-split');
+        expect(detailEl?.style.paddingTop).toBe('var(--folia-safe-top)');
+        expect(detailEl?.style.paddingRight).toBe('var(--folia-safe-right)');
+        expect(detailEl?.style.paddingLeft).toBe('');
 
         // Load second page (100 -> 120 tracks).
         const scrollEl = detailEl!.querySelector<HTMLElement>('.android-scroll')!;
@@ -564,5 +568,109 @@ describe('Android Touch Home global collection overlay & single-slot detail layo
             expect.objectContaining({ offset: 0 }),
         );
         expect(detailEl!.textContent).toContain('Other Album Track');
+    });
+
+    it('mounts streaming tabpanel directly under main.android-catalog, keeps single safe-right mini-player offset in split mode, and compacts phone-landscape rail/header', async () => {
+        setViewportSize(1480, 924);
+        const album: ProviderCollection = {
+            id: 'album-split-1',
+            providerId: 'netease',
+            type: 'album',
+            name: 'Split Album',
+            trackCount: 1,
+        };
+        const currentTrack = makeSong('track-now-1', 'Now Playing');
+        vi.spyOn(omni, 'getCollectionTracks').mockResolvedValue({
+            items: [currentTrack],
+            total: 1,
+            hasMore: false,
+            nextOffset: 1,
+        });
+        useAndroidUiStore.setState({
+            activeSection: 'streaming',
+            selectedStreamingSources: ['netease'],
+            selectedCollection: album,
+        });
+
+        const renderSurface = () => React.createElement(AndroidHomeSurface, {
+            account: makeAccount(),
+            homeResources: makeHomeResources(),
+            user: null,
+            playlists: [],
+            localSongs: [],
+            localPlaylists: [],
+            onRefreshLocalPlaylists: vi.fn(),
+            onRefreshLocalSongs: vi.fn(),
+            currentTrack,
+            onPlaySong: vi.fn(),
+            onTogglePlayback: vi.fn(),
+            onBackToPlayer: vi.fn(),
+            onOpenLattice: vi.fn(),
+            onRefreshUser: vi.fn(),
+            onOpenSettings: vi.fn(),
+        });
+
+        await act(async () => {
+            root.render(renderSurface());
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        const mainCatalog = container.querySelector<HTMLElement>('main.android-catalog');
+        const streamingPanel = container.querySelector<HTMLElement>('main.android-catalog [role="tabpanel"]');
+        expect(mainCatalog).not.toBeNull();
+        expect(streamingPanel).not.toBeNull();
+        expect(streamingPanel?.parentElement).toBe(mainCatalog);
+        expect(streamingPanel?.getAttribute('role')).toBe('tabpanel');
+        expect(streamingPanel?.getAttribute('aria-labelledby')).toBeTruthy();
+
+        const miniPlayer = container.querySelector<HTMLElement>('[data-testid="android-mini-player"]');
+        expect(miniPlayer?.style.right).toBe('calc(var(--android-split-pane-width, 436px) + var(--folia-safe-right) + 16px)');
+
+        // Closing split detail restores standard right offset.
+        await act(async () => {
+            useAndroidUiStore.getState().setSelectedCollection(null);
+            await Promise.resolve();
+        });
+        expect(miniPlayer?.style.right).toBe('calc(var(--folia-safe-right) + 16px)');
+
+        // Switch to phone-landscape (844x390): search button stays 44px icon-only and left rail tracks scrollability.
+        await act(async () => {
+            setViewportSize(844, 390);
+            window.dispatchEvent(new Event('resize'));
+            while (rafCallbacks.length > 0) rafCallbacks.shift()!(64);
+            await Promise.resolve();
+        });
+
+        const searchBtn = container.querySelector<HTMLButtonElement>('[data-testid="android-header-search-btn"]');
+        expect(searchBtn).not.toBeNull();
+        expect(searchBtn?.className).toContain('is-icon');
+        expect(searchBtn?.className).not.toContain('is-wide-sm');
+        expect(searchBtn?.querySelector('span')).toBeNull();
+
+        const leftRail = container.querySelector<HTMLElement>('[data-testid="android-left-rail"]');
+        expect(leftRail).not.toBeNull();
+        expect(leftRail?.getAttribute('data-rail-can-scroll-down')).toBe('false');
+        expect(leftRail?.getAttribute('data-rail-can-scroll-up')).toBe('false');
+
+        // Simulate vertical overflow in left rail and verify scroll cues update.
+        Object.defineProperty(leftRail!, 'clientHeight', { value: 334, configurable: true });
+        Object.defineProperty(leftRail!, 'scrollHeight', { value: 420, configurable: true });
+        Object.defineProperty(leftRail!, 'scrollTop', { value: 0, configurable: true, writable: true });
+        await act(async () => {
+            leftRail!.dispatchEvent(new Event('scroll', { bubbles: false }));
+            await Promise.resolve();
+        });
+        expect(leftRail?.getAttribute('data-rail-can-scroll-down')).toBe('true');
+        expect(leftRail?.getAttribute('data-rail-can-scroll-up')).toBe('false');
+
+        // Scroll to bottom: bottom cue hides and top cue activates.
+        leftRail!.scrollTop = 86;
+        await act(async () => {
+            leftRail!.dispatchEvent(new Event('scroll', { bubbles: false }));
+            await Promise.resolve();
+        });
+        expect(leftRail?.getAttribute('data-rail-can-scroll-down')).toBe('false');
+        expect(leftRail?.getAttribute('data-rail-can-scroll-up')).toBe('true');
     });
 });

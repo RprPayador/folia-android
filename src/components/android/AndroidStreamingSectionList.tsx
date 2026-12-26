@@ -100,6 +100,7 @@ export interface AndroidStreamingSectionListProps {
     onRefreshProvider?: (providerId: OnlineProviderId) => void;
     onLoadMoreExplore?: (providerId: OnlineProviderId, sectionId: string, cursor: string) => void;
     onLoadMoreAlbums?: (providerId: OnlineProviderId) => void;
+    panelProps?: React.HTMLAttributes<HTMLDivElement>;
 }
 
 export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListProps> = ({
@@ -122,6 +123,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     onRefreshProvider,
     onLoadMoreExplore,
     onLoadMoreAlbums,
+    panelProps,
 }) => {
     const { t } = useTranslation();
     const [requestedAccordionId, setRequestedAccordionId] = useState<string | null | undefined>(undefined);
@@ -711,7 +713,10 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
     if (sections.length === 0) {
         return (
-            <div className="android-body-text flex flex-1 flex-col items-center justify-center gap-3 px-6 py-20 text-center">
+            <div
+                {...panelProps}
+                className="android-body-text flex flex-1 flex-col items-center justify-center gap-3 px-6 py-20 text-center"
+            >
                 <span>{t('android.streaming.noSourceSelected')}</span>
             </div>
         );
@@ -722,6 +727,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         const onlySection = sections[0];
         return (
             <div
+                {...panelProps}
                 ref={setVirtualContainerEl}
                 data-testid="android-streaming-sections"
                 data-layout-mode="single"
@@ -747,6 +753,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     if (isAccordionMode) {
         return (
             <div
+                {...panelProps}
                 ref={setAccordionScrollNode}
                 data-testid="android-streaming-sections"
                 data-layout-mode="accordion"
@@ -841,6 +848,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         const displayCount = resolveSectionDisplayCount(expandedCarouselSection);
         return (
             <div
+                {...panelProps}
                 data-testid="android-streaming-sections"
                 data-layout-mode="carousel-expanded"
                 className="android-carousel-expanded flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -903,6 +911,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     // Scheme 3 Overview: multi-source horizontal preview rows with "All N ›" buttons.
     return (
         <div
+            {...panelProps}
             data-testid="android-streaming-sections"
             data-layout-mode="carousel"
             className="android-scroll flex-1 overflow-y-auto pt-1"
