@@ -9,6 +9,7 @@ import { icuFoliaDataPlugin } from './dev/icuFolia/icuFoliaDataPlugin.mjs';
 import { nebbiaStrokesPlugin } from './dev/nebbia/nebbiaStrokesPlugin.mjs';
 import { normalizeBuildCommit, resolveBuildKind, resolveBuildRepo, resolveDevBuildKindOverride } from './dev/build/buildIdentity.mjs';
 import { readAndroidGradleVersion } from './dev/android/androidVersion.mjs';
+import { androidTrimDesktopModulesPlugin, resolveViteBuildInputs } from './dev/android/androidBuildTrim.mjs';
 import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'child_process';
 import { createHash } from 'crypto';
@@ -246,10 +247,13 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
   // left the precache with nothing to serve it offline. The query is the file's content hash: an edit
   // to it alone still changes sw.js, and the new copy is not taken from the HTTP cache (imported
   // scripts go through it under the default updateViaCache).
-  const localCoverWorkerImport = `folia-cover-sw.js?v=${createHash('sha256')
-    .update(fs.readFileSync(path.resolve(__dirname, 'public/folia-cover-sw.js')))
-    .digest('hex')
-    .slice(0, 12)}`;
+  // Android WebView 构建不启用 PWA Service Worker，跳过读取与插件初始化。
+  const localCoverWorkerImport = isAndroidBuild
+    ? ''
+    : `folia-cover-sw.js?v=${createHash('sha256')
+      .update(fs.readFileSync(path.resolve(__dirname, 'public/folia-cover-sw.js')))
+      .digest('hex')
+      .slice(0, 12)}`;
 
   return {
     base: process.env.ELECTRON === 'true' ? './' : '/',
@@ -267,11 +271,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
     },
     build: {
       rollupOptions: {
-        input: {
-          main: 'index.html',
-          stageClient: 'stage-client.html',
-          modExport: 'mod-export.html',
-        },
+        input: resolveViteBuildInputs(isAndroidBuild),
         output: {
           // Rolldown ignores manualChunks once codeSplitting is set, so every manual split lives here.
           codeSplitting: {
@@ -322,6 +322,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
       },
     },
     plugins: [
+      androidTrimDesktopModulesPlugin(isAndroidBuild, __dirname),
       androidOfflineBundlePlugin(isAndroidBuild),
       devLyricProxyPlugin(),
       commandPinyinPlugin(),
@@ -330,8 +331,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
       icuFoliaDataPlugin(),
       nebbiaStrokesPlugin(),
       react(),
-      VitePWA({
-        disable: isAndroidBuild,
+      ...(isAndroidBuild ? [] : [VitePWA({
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg'],
         devOptions: {
@@ -373,7 +373,7 @@ export default async function viteConfig(_config: ConfigEnv): Promise<UserConfig
             }
           ]
         }
-      })
+      })]),
     ],
     define: {
       '__COMMIT_HASH__': JSON.stringify(commitHash + commitSuffix),

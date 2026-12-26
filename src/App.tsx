@@ -6,7 +6,6 @@ import { loadCachedOrFetchCover } from './services/coverCache';
 import VisualizerHost from './components/visualizer/VisualizerHost';
 import CommandPalette from './components/command-palette/CommandPalette';
 import AddToPlaylistHost from './components/app/AddToPlaylistHost';
-import ScratchpadHost from './components/app/scratchpad/ScratchpadHost';
 import { SongNotePinHost } from './components/song-notes/SongNoteProgress';
 import { useScratchpadPlayback, useScratchpadQueuePort } from './components/app/scratchpad/useScratchpadPlayback';
 import { useCommandPalette } from './components/command-palette/useCommandPalette';
@@ -14,7 +13,6 @@ import { useCommandPaletteContext } from './hooks/useCommandPaletteContext';
 import { useReducedMotionFor } from './hooks/useReducedMotionFor';
 import AppShell from './components/app/AppShell';
 import Home from './components/app/Home';
-import PlayerPanel from './components/app/PlayerPanel';
 import ThemeQuickEditorHost from './components/panelTab/ThemeQuickEditor';
 import AppDialogs from './components/app/dialogs/AppDialogs';
 import { useProviderSignOut } from './components/app/dialogs/useProviderSignOut';
@@ -22,7 +20,19 @@ import LoginHost from './components/login/LoginHost';
 import { useSettingsDialogModel } from './components/app/dialogs/useSettingsDialogModel';
 import AppOverlays from './components/app/overlays/AppOverlays';
 import SurfacePlaybackHost from './components/app/playback/surface/SurfacePlaybackHost';
-import PonderHost from './components/ponder/PonderHost';
+import {
+    createEmptyLyricApiStatus,
+    createEmptyObsBrowserSourceStatus,
+    resolveInitialWindowPlaybackHandoffStatus,
+    shouldMountDesktopElectronHost,
+    type DesktopObsBridgeState,
+} from './components/app/desktop/desktopHostGate';
+const DesktopElectronHost = lazy(() => import('./components/app/desktop/DesktopElectronHost'));
+const PonderHost = lazy(() => import('./components/ponder/PonderHost'));
+const ScratchpadHost = lazy(() => import('./components/app/scratchpad/ScratchpadHost'));
+const PlayerPanel = lazy(() => import('./components/app/PlayerPanel'));
+const UserGuideModal = lazy(() => import('./components/modal/UserGuideModal').then(m => ({ default: m.UserGuideModal })));
+const PlaybackEntryViewPrompt = lazy(() => import('./components/modal/playback-entry-view/PlaybackEntryViewPrompt').then(m => ({ default: m.PlaybackEntryViewPrompt })));
 // Lazy so animejs (~38KB gz) stays out of the bootstrap chunk: this overlay only ever draws when the
 // animation switch is on AND the mode is automix, both off by default, so it is mounted only then.
 const AutomixTransitionAnimation = lazy(() => import('./components/app/overlays/AutomixTransitionAnimation'));
@@ -30,10 +40,7 @@ const loadLattice = () => import('./components/app/lattice/Lattice');
 const Lattice = lazy(loadLattice);
 import { useVisualizerAroundWall, wallExitCompleted, WALL_LAYER } from './components/app/lattice/wallLayer';
 import { useMorphKeepsHost } from './components/collectionFlight';
-import { UserGuideModal } from './components/modal/UserGuideModal';
 import ReleaseNotesDialog from './components/modal/ReleaseNotesDialog';
-import LegacyModelsPrompt from './components/modal/LegacyModelsPrompt';
-import { PlaybackEntryViewPrompt } from './components/modal/playback-entry-view/PlaybackEntryViewPrompt';
 import { LocalFolderAccessPrompt } from './components/local-folder-access/LocalFolderAccessPrompt';
 import { useStartupExperienceGate } from './hooks/useStartupExperienceGate';
 import { useAppDialogsModel } from './components/app/dialogs/useAppDialogsModel';
@@ -88,7 +95,6 @@ import { useAppNavigation } from './hooks/useAppNavigation';
 import { useLibraryAccountController } from './library/app/useLibraryAccountController';
 import { createLibraryAccountSwitchCleanupPort } from './library/app/createLibraryAccountPort';
 import { useAppWallToolsHost } from './components/app/wall-tools/useAppWallToolsHost';
-import { useRemoteQueueCommands } from './components/app/playback/bridges/useRemoteQueueCommands';
 import { useHlsPlaybackDecks } from './components/app/playback/bridges/useHlsPlaybackDecks';
 import {
     deckMatchesAudioSrc,
@@ -100,8 +106,6 @@ import { selectAccountSyncPending, useLibraryAccountProviders, useLibraryAccount
 import { syncAccountData } from './components/login/syncAccountData';
 import { resolveActiveProviderSummary } from './library/core/account/accountRules';
 import { useAppPreferences } from './hooks/useAppPreferences';
-import { useElectronPlaybackBridge } from './components/app/playback/bridges/useElectronPlaybackBridge';
-import { useHifiPlaybackBridge } from './components/hifi/useHifiPlaybackBridge';
 import { useExternalPlaybackBridge } from './components/app/playback/bridges/useExternalPlaybackBridge';
 import { useExternalAutomixGate } from './components/app/playback/externalPlaybackGate';
 import { previewExternalPlaybackVolume, seekExternalPlayback } from './services/onlineMusic/externalPlayback';
@@ -109,21 +113,16 @@ import { seekExternalSongIfNotLoaded, startExternalSong } from './components/app
 import { seekHifiRoute } from './components/hifi/hifiRouteTransport';
 import { useHifiAutomixGate } from './components/hifi/useHifiAutomixGate';
 import { useWebEngineYield } from './components/hifi/useWebEngineYield';
-import { useHifiMediaSessionKeepAlive } from './components/hifi/useHifiMediaSessionKeepAlive';
-import { useHifiMpris } from './components/hifi/useHifiMpris';
-import { useHifiWebRouteNotice } from './components/hifi/useHifiWebRouteNotice';
 import { isHifiRoute, useHifiTrackStore } from './services/hifi/hifiPlayback';
 import { useStemMixer } from './services/stemMixer/useStemMixer';
 import { hifiEngine } from './services/hifi/hifiEngine';
 import { selectHifiEngineConfig, useHifiSettingsStore } from './stores/useHifiSettingsStore';
-import { useElectronDisplaySleepBlocker } from './hooks/useElectronDisplaySleepBlocker';
 import { useBackgroundLyricHold } from './components/app/backgroundThrottling/useBackgroundLyricHold';
 import { readLiveLyricTime, useBackgroundLyricHoldStore } from './components/app/backgroundThrottling/backgroundLyricHoldStore';
 import { useSleepTimer } from './hooks/useSleepTimer';
 import { useProviderNotices } from './components/app/useProviderNotices';
 import { useLocalLibraryAutoScan } from './hooks/useLocalLibraryAutoScan';
-import { useElectronVideoExportController } from './hooks/useElectronVideoExportController';
-import { useElectronWindowPlaybackHandoff } from './components/app/playback/restore/useElectronWindowPlaybackHandoff';
+import type { WindowPlaybackHandoffRestoreStatus } from './components/app/playback/restore/useElectronWindowPlaybackHandoff';
 import { useMediaSessionBridge } from './hooks/useMediaSessionBridge';
 import { useAndroidNativeBridge } from './hooks/useAndroidNativeBridge';
 import { isAndroidApp, supportsPonder, supportsScratchpad } from './utils/androidRuntime';
@@ -132,7 +131,6 @@ import { closeLoginWindow, useLoginWindowStore } from './components/login/loginW
 
 const AndroidPlayerOverlay = lazy(() => import('./components/android/AndroidPlayerOverlay'));
 import { usePlayerChromeAutoHide } from './hooks/usePlayerChromeAutoHide';
-import { useMacWallpaperHitRegions } from './hooks/useMacWallpaperHitRegions';
 import { useIdleCursorHide } from './hooks/useIdleCursorHide';
 import { usePlaybackAudioBridge } from './components/app/playback/bridges/usePlaybackAudioBridge';
 import { useTranscodeFallback } from './hooks/useTranscodeFallback';
@@ -151,8 +149,8 @@ import { useLocalLibraryCatalog } from './hooks/useLocalLibraryCatalog';
 import { usePlaybackVisualizerBridge } from './components/app/playback/bridges/usePlaybackVisualizerBridge';
 import { useLyricReadHead } from './components/app/playback/bridges/useLyricReadHead';
 import { useRandomVisualizerMode } from './hooks/useRandomVisualizerMode';
-import { useObsBrowserSourcePublisher } from './hooks/useObsBrowserSourcePublisher';
-import { useLyricApiPublisher } from './hooks/useLyricApiPublisher';
+import type { ObsBrowserSourceStatus } from './types/obsBrowserSource';
+import type { LyricApiStatus } from './types/lyricApi';
 import { useSessionRestoreController } from './components/app/playback/restore/useSessionRestoreController';
 import { useStagePlaybackController } from './components/app/playback/useStagePlaybackController';
 import { useSongThemeAutoGeneration } from './hooks/useSongThemeAutoGeneration';
@@ -198,10 +196,8 @@ import { useWallHandoffStore } from './stores/useWallHandoffStore';
 import { countRender } from './dev/renderCount';
 import { resolveSongLiked } from './utils/resolveSongLiked';
 import StageSessionEmptyState from './components/app/stage/StageSessionEmptyState';
-import { useStagePlayerSearchBridge } from './components/app/stage/useStagePlayerSearchBridge';
 import { useVisualizerTunings } from './components/visualizer/useVisualizerTunings';
 import { usePlaybackRuntimeRefs } from './components/app/playback/usePlaybackRuntimeRefs';
-import { useElectronWindowChrome } from './hooks/useElectronWindowChrome';
 import { runTransportButtonAction, useTransportCommandRefs } from './components/app/playback/bridges/useTransportCommandRefs';
 import { useAccountReads } from './hooks/useAccountReads';
 import { useAudioOutputDevice } from './hooks/useAudioOutputDevice';
@@ -288,7 +284,9 @@ export default function App() {
         setIsPlayerChromeHidden: state.setIsPlayerChromeHidden,
     })));
     const isDev = import.meta.env.DEV;
+    const isAndroidRuntime = isAndroidApp();
     const isElectronWindow = Boolean((window as typeof window & { electron?: unknown; }).electron);
+    const mountDesktopElectronHost = shouldMountDesktopElectronHost(isAndroidRuntime, isElectronWindow);
 
     // Player Data
     useOnlineSongMetadataHydration(currentSong, setCurrentSong);
@@ -327,14 +325,6 @@ export default function App() {
         () => ({ mode: transitionMode, crossfadeMaxSec, performance: transitionPerformance }),
         [transitionMode, crossfadeMaxSec, transitionPerformance],
     );
-    // The analysis worker keeps htdemucs loaded while automix can ask for it, and releases it the
-    // moment it cannot - the switch off, or the crossfade mode, which reads no model. Sent on mount
-    // too: the main process starts out assuming off. See electron/analysis/host.cjs.
-    // (From the PR #750 re-review, 2026-10-19: it no longer keeps htdemucs while automix can ask - it
-    // releases it a minute after each run - but the moment automix cannot still releases it at once.)
-    useEffect(() => {
-        window.electron?.setAutomixEnabled?.(automixEnabled && transitionMode === 'automix');
-    }, [automixEnabled, transitionMode]);
 
     const startupExperience = useStartupExperienceGate();
 
@@ -452,8 +442,6 @@ export default function App() {
         preventDisplaySleepDuringPlayback,
         wallpaperMode,
     } = useDesktopSettingsStore(useShallow(selectDesktopSettingsSnapshot));
-    // macOS wallpaper mode: click catchers over the controls, so Stage Manager ignores those clicks.
-    useMacWallpaperHitRegions(wallpaperMode);
     const {
         stageTrackPillMode,
         stageTrackPillOnHome,
@@ -514,10 +502,6 @@ export default function App() {
         handleSetVisualizerMode,
     } = useVisualizerSettingsStore(useShallow(selectVisualizerSettingsSnapshot));
 
-    useElectronDisplaySleepBlocker(
-        preventDisplaySleepDuringPlayback,
-        playerState === PlayerState.PLAYING,
-    );
     useBackgroundLyricHold();
     // The app.overlay mod layers read the same lyric clock and line the hold keeps still: paused with it.
     const backgroundLyricHeld = useBackgroundLyricHoldStore(state => state.held);
@@ -862,35 +846,25 @@ export default function App() {
         navigateToPlayer,
     });
 
-    const {
-        restoreStatus: windowPlaybackHandoffRestoreStatus,
-        toggleTransparentModeWithHandoff,
-    } = useElectronWindowPlaybackHandoff({
-        isElectronWindow,
-        navigateToPlayer,
-        audioRef,
-        mainPlaybackSnapshotRef,
-        stageStatus,
-        stageSource,
-        stageLyricsClockRef,
-        nowPlayingTrack,
-        nowPlayingLyricPayload,
-        nowPlayingPaused,
-        nowPlayingProgressMs,
-        nowPlayingProgressQuality,
-        getNowPlayingDisplayTime,
-        restoreStagePlaybackHandoff,
-        setLyrics,
-        setIsLyricsLoading,
-        blobUrlRef,
-        shouldAutoPlayRef: shouldAutoPlay,
-        pendingResumeTimeRef,
-        lastAudioRecoverySourceRef,
-        currentOnlineAudioUrlFetchedAtRef,
-        applyTransparentPlayerBackground: handleToggleTransparentPlayerBackground,
-        restoreCachedThemeForSong,
-        persistLastPlaybackCache,
+    const [windowPlaybackHandoffRestoreStatus, setWindowPlaybackHandoffRestoreStatus] = useState<WindowPlaybackHandoffRestoreStatus>(() => (
+        resolveInitialWindowPlaybackHandoffStatus(mountDesktopElectronHost)
+    ));
+    const toggleTransparentModeWithHandoffRef = useRef<(enabled: boolean) => Promise<void>>((enabled: boolean) => {
+        handleToggleTransparentPlayerBackground(enabled);
+        return Promise.resolve();
     });
+    useEffect(() => {
+        if (!mountDesktopElectronHost) {
+            toggleTransparentModeWithHandoffRef.current = (enabled: boolean) => {
+                handleToggleTransparentPlayerBackground(enabled);
+                return Promise.resolve();
+            };
+        }
+    }, [handleToggleTransparentPlayerBackground, mountDesktopElectronHost]);
+    const toggleTransparentModeWithHandoff = useCallback(
+        (enabled: boolean) => toggleTransparentModeWithHandoffRef.current(enabled),
+        [],
+    );
 
     const { handleDirectHomeFromPanel } = useMemo(
         () => createPanelNavigation(navigateDirectHome),
@@ -1430,7 +1404,6 @@ export default function App() {
         isTransitionAudible: automix.isTransitionAudible,
         startExternalSong: () => startExternalSong(playSong),
     });
-    useHifiPlaybackBridge({ handleNextTrack, playSong, shouldAutoPlayRef: shouldAutoPlay, isLyricsLoading, effectiveLoopMode, isFmMode });
     useExternalPlaybackBridge({ handleNextTrack });
     useNavidromeScrobbleReporter({
         audioRef,
@@ -1542,64 +1515,13 @@ export default function App() {
             }
         },
     });
-    // Linux: on the HiFi route the system media controls come from main's MPRIS, fed the same.
-    useHifiMpris(mediaSessionOptions);
-    useHifiMediaSessionKeepAlive();
-    useHifiWebRouteNotice();
-
-    const {
-        exportState,
-        handleExportCommand,
-    } = useElectronVideoExportController({
-        isElectronWindow,
-        audioRef,
-        navigateToPlayer,
-        pausePlayback,
-        resumePlayback,
-    });
-
-    useStagePlayerSearchBridge();
     // Stable for the remote-command listener's deps; the cycle skips loop-all in Personal FM.
     const cycleLoopModeFromRemote = useCallback(() => handleToggleLoopMode(isFmMode), [handleToggleLoopMode, isFmMode]);
-
-    const {
-        publishStagePlayerPlaybackUpdate,
-    } = useElectronPlaybackBridge({
-        isElectronWindow,
-        playerChromeVisibilityMode,
-        onRemotePlayerChromeVisibilityModeCycle: cyclePlayerChromeVisibilityMode,
-        onRemotePlayerChromeVisibilityModeSet: setPlayerChromeVisibilityModeTo,
-        isStagePlayerSnapshotEnabled: stageStatus?.enabled === true,
-        isNowPlayingControlDisabledRef,
-        audioRef,
-        // The deck the held picture belongs to. Its song, lyrics, cover, duration and transport are
-        // read from the display selectors inside the bridge; this is the element that goes with them.
-        getDisplayAudioElement: automix.getDisplayElement,
-        effectiveLoopMode,
-        isNowPlayingStageActive,
-        externalTrackTitle: nowPlayingTrack?.title ?? nowPlayingLyricPayload?.title ?? null,
-        externalTrackArtist: nowPlayingTrack?.artist ?? nowPlayingLyricPayload?.artist ?? null,
-        mediaSessionPlayRef,
-        mediaSessionPauseRef,
-        mediaSessionPrevRef,
-        mediaSessionNextRef,
-        getSyntheticStageLyricsTime,
-        syncStageLyricsClock,
-        taskbarHasTrackRef,
-        taskbarPlayerStateRef,
-        exportState,
-        lyricTimelineOffsetMs: effectiveLyricTimelineOffsetMs,
-        onRemoteExportCommand: handleExportCommand,
-        onExternalPlayRequest: handleStageExternalPlayRequest,
-        onRemoteCycleLoopMode: cycleLoopModeFromRemote,
-        onRemoteTransitionSeek: seekDuringTransition,
-        publishTrackTransition: automixEnabled,
-        isTrackTransitionAudible: automix.isTransitionAudible,
-        // Keyed on the displayed track, so the like state matches the song the remote is showing
-        // while a blend is held rather than the one arriving underneath it.
-        isLiked: resolveSongLiked(displaySong, { isFoliaSongLiked, starredNavidromeSongIds }),
-        onLike: handleLike,
-    });
+    const publishStagePlayerPlaybackUpdateRef = useRef<() => Promise<void>>(async () => {});
+    const publishStagePlayerPlaybackUpdate = useCallback(
+        () => publishStagePlayerPlaybackUpdateRef.current(),
+        [],
+    );
 
     const audioAnalysisActiveRef = useRef(true);
     const isAudioAnalysisActive = useCallback(() => audioAnalysisActiveRef.current, []);
@@ -1704,7 +1626,6 @@ export default function App() {
     const playbackRoute = usePlaybackStore(state => state.playbackRoute);
     const hasHifiTrack = useHifiTrackStore(state => state.current !== null);
 
-    useElectronWindowChrome();
     const {
         isPlayerView,
         shouldPauseVisualizerBackground,
@@ -1753,31 +1674,27 @@ export default function App() {
     // 独立隐藏指针：空闲一段就自己藏起来，控制栏保持显示。与控制栏的自动隐藏互不依赖，谁满足谁藏。
     const idleCursorHidden = useIdleCursorHide(isPlayerView && hideCursorWhenIdle && !isMainWindowClickThroughEnabled);
     const isSettingsModalOpen = settingsModalState.isOpen;
-    const {
-        obsBrowserSourceStatus,
-        isObsBrowserSourceRendering,
-        refreshObsBrowserSourceStatus,
-    } = useObsBrowserSourcePublisher({
-        isElectronWindow,
-        audioRef,
-        getDisplayAudioElement: automix.getDisplayElement,
-        stageSource,
-        coverUrl: displayCoverUrl,
-        offsetMs: effectiveLyricTimelineOffsetMs,
-        theme: visualizerTheme,
-        subtitleTheme: visualizerSubtitleTheme,
-        hideTranslationSubtitle: shouldHidePlayerTranslationSubtitle,
-        seed: visualizerGeometrySeed,
-    });
-    const {
-        lyricApiStatus,
-        setLyricApiEnabled,
-    } = useLyricApiPublisher({
-        isElectronWindow,
-        lyrics,
-        offset: effectiveLyricTimelineOffsetMs,
-        audioSrc,
-    });
+    const [obsBridgeState, setObsBridgeState] = useState<DesktopObsBridgeState>(() => ({
+        status: createEmptyObsBrowserSourceStatus(),
+        isRendering: false,
+    }));
+    const obsBrowserSourceStatus = obsBridgeState.status;
+    const isObsBrowserSourceRendering = obsBridgeState.isRendering;
+    const refreshObsBrowserSourceStatusRef = useRef<() => Promise<ObsBrowserSourceStatus>>(
+        () => Promise.resolve(createEmptyObsBrowserSourceStatus()),
+    );
+    const refreshObsBrowserSourceStatus = useCallback(
+        () => refreshObsBrowserSourceStatusRef.current(),
+        [],
+    );
+    const [lyricApiStatus, setLyricApiStatus] = useState<LyricApiStatus>(() => createEmptyLyricApiStatus());
+    const setLyricApiEnabledRef = useRef<(enabled: boolean) => Promise<LyricApiStatus>>(
+        () => Promise.resolve(createEmptyLyricApiStatus()),
+    );
+    const setLyricApiEnabled = useCallback(
+        (enabled: boolean) => setLyricApiEnabledRef.current(enabled),
+        [],
+    );
     const canGenerateAITheme = Boolean((lyrics?.lines.length ?? 0) > 0 || currentSong?.isPureMusic);
     const generateCurrentSongTheme = useCallback(() => {
         void generateAITheme(lyrics, currentSong);
@@ -2261,8 +2178,6 @@ export default function App() {
         clearQueue,
         saveCurrentQueueAsPlaylist,
     });
-    // 遥控窗口展开的队列：点歌、下一首播放、移到末尾、移除，走浮岛的同一组队列动作。
-    useRemoteQueueCommands(wallToolsHost, playQueue, isNowPlayingControlDisabledRef);
     const homeModel = useHomeModel({
         account: accountController,
         activeProvider,
@@ -3021,15 +2936,103 @@ export default function App() {
                 </Suspense>
             )}
 
-            {/* 旧版 automix 模型留在用户自选目录里时，问一次要不要删；没有就什么都不画。 */}
-            <LegacyModelsPrompt isDaylight={isDaylight} />
+            {/* 桌面端 Electron / OBS / HiFi 宿主桥接与旧版模型提示，仅在桌面 Electron 运行时按需懒加载。 */}
+            {mountDesktopElectronHost && (
+                <Suspense fallback={null}>
+                    <DesktopElectronHost
+                        isElectronWindow={isElectronWindow}
+                        isDaylight={isDaylight}
+                        automixEnabled={automixEnabled}
+                        transitionMode={transitionMode}
+                        preventDisplaySleepDuringPlayback={preventDisplaySleepDuringPlayback}
+                        isPlaying={playerState === PlayerState.PLAYING}
+                        wallpaperMode={wallpaperMode}
+                        audioRef={audioRef}
+                        getDisplayAudioElement={automix.getDisplayElement}
+                        mainPlaybackSnapshotRef={mainPlaybackSnapshotRef}
+                        stageStatus={stageStatus}
+                        stageSource={stageSource}
+                        stageLyricsClockRef={stageLyricsClockRef}
+                        nowPlayingTrack={nowPlayingTrack}
+                        nowPlayingLyricPayload={nowPlayingLyricPayload}
+                        nowPlayingPaused={nowPlayingPaused}
+                        nowPlayingProgressMs={nowPlayingProgressMs}
+                        nowPlayingProgressQuality={nowPlayingProgressQuality}
+                        getNowPlayingDisplayTime={getNowPlayingDisplayTime}
+                        restoreStagePlaybackHandoff={restoreStagePlaybackHandoff}
+                        setLyrics={setLyrics}
+                        setIsLyricsLoading={setIsLyricsLoading}
+                        blobUrlRef={blobUrlRef}
+                        shouldAutoPlayRef={shouldAutoPlay}
+                        pendingResumeTimeRef={pendingResumeTimeRef}
+                        lastAudioRecoverySourceRef={lastAudioRecoverySourceRef}
+                        currentOnlineAudioUrlFetchedAtRef={currentOnlineAudioUrlFetchedAtRef}
+                        applyTransparentPlayerBackground={handleToggleTransparentPlayerBackground}
+                        restoreCachedThemeForSong={restoreCachedThemeForSong}
+                        persistLastPlaybackCache={persistLastPlaybackCache}
+                        navigateToPlayer={navigateToPlayer}
+                        pausePlayback={pausePlayback}
+                        resumePlayback={resumePlayback}
+                        handleNextTrack={handleNextTrack}
+                        playSong={playSong}
+                        isLyricsLoading={isLyricsLoading}
+                        effectiveLoopMode={effectiveLoopMode}
+                        isFmMode={isFmMode}
+                        mediaSessionOptions={mediaSessionOptions}
+                        playerChromeVisibilityMode={playerChromeVisibilityMode}
+                        onRemotePlayerChromeVisibilityModeCycle={cyclePlayerChromeVisibilityMode}
+                        onRemotePlayerChromeVisibilityModeSet={setPlayerChromeVisibilityModeTo}
+                        isNowPlayingControlDisabledRef={isNowPlayingControlDisabledRef}
+                        isNowPlayingStageActive={isNowPlayingStageActive}
+                        mediaSessionPlayRef={mediaSessionPlayRef}
+                        mediaSessionPauseRef={mediaSessionPauseRef}
+                        mediaSessionPrevRef={mediaSessionPrevRef}
+                        mediaSessionNextRef={mediaSessionNextRef}
+                        getSyntheticStageLyricsTime={getSyntheticStageLyricsTime}
+                        syncStageLyricsClock={syncStageLyricsClock}
+                        taskbarHasTrackRef={taskbarHasTrackRef}
+                        taskbarPlayerStateRef={taskbarPlayerStateRef}
+                        effectiveLyricTimelineOffsetMs={effectiveLyricTimelineOffsetMs}
+                        onExternalPlayRequest={handleStageExternalPlayRequest}
+                        onRemoteCycleLoopMode={cycleLoopModeFromRemote}
+                        onRemoteTransitionSeek={seekDuringTransition}
+                        isTrackTransitionAudible={automix.isTransitionAudible}
+                        isLiked={resolveSongLiked(displaySong, { isFoliaSongLiked, starredNavidromeSongIds })}
+                        onLike={() => {
+                            void handleLike();
+                        }}
+                        remoteQueueActions={wallToolsHost}
+                        playQueue={playQueue}
+                        displayCoverUrl={displayCoverUrl}
+                        visualizerTheme={visualizerTheme}
+                        visualizerSubtitleTheme={visualizerSubtitleTheme}
+                        shouldHidePlayerTranslationSubtitle={shouldHidePlayerTranslationSubtitle}
+                        visualizerGeometrySeed={visualizerGeometrySeed}
+                        lyrics={lyrics}
+                        audioSrc={audioSrc}
+                        onWindowPlaybackHandoffRestoreStatusChange={setWindowPlaybackHandoffRestoreStatus}
+                        toggleTransparentModeWithHandoffRef={toggleTransparentModeWithHandoffRef}
+                        publishStagePlayerPlaybackUpdateRef={publishStagePlayerPlaybackUpdateRef}
+                        onObsBridgeStateChange={setObsBridgeState}
+                        refreshObsBrowserSourceStatusRef={refreshObsBrowserSourceStatusRef}
+                        onLyricApiStatusChange={setLyricApiStatus}
+                        setLyricApiEnabledRef={setLyricApiEnabledRef}
+                    />
+                </Suspense>
+            )}
 
             {/* 思索教程。常驻的只有悬停探测和提示胶囊；教程层自己走 React.lazy，
                 animejs 不进 bootstrap chunk。 */}
-            {supportsPonder() && <PonderHost theme={theme} isDaylight={isDaylight} />}
+            {supportsPonder() && (
+                <Suspense fallback={null}>
+                    <PonderHost theme={theme} isDaylight={isDaylight} />
+                </Suspense>
+            )}
 
-            {!isAndroidApp() && currentView === 'player' && !(isLyricMatchOpen && isLocalPlaybackSong(currentSong)) && (
-                <PlayerPanel model={playerPanelModel} />
+            {!isAndroidRuntime && currentView === 'player' && !(isLyricMatchOpen && isLocalPlaybackSong(currentSong)) && (
+                <Suspense fallback={null}>
+                    <PlayerPanel model={playerPanelModel} />
+                </Suspense>
             )}
 
             <AnimatePresence>
@@ -3103,12 +3106,14 @@ export default function App() {
 
             {/* 速记簿：左缘的把手与滑出的抽屉，非模态，三个视图里都在；播放页隐藏 UI 时把手跟着藏起来。 */}
             {supportsScratchpad() && (
-                <ScratchpadHost
-                    isDaylight={isDaylight}
-                    playback={scratchpadPlayback}
-                    queue={scratchpadQueue}
-                    isHandleHidden={currentView === 'player' && isPlayerChromeHidden}
-                />
+                <Suspense fallback={null}>
+                    <ScratchpadHost
+                        isDaylight={isDaylight}
+                        playback={scratchpadPlayback}
+                        queue={scratchpadQueue}
+                        isHandleHidden={currentView === 'player' && isPlayerChromeHidden}
+                    />
+                </Suspense>
             )}
 
             {/* 胶囊槽位「记下这个时刻」弹出的小框：全局一份，钉在点下的那个按钮上方。 */}
@@ -3147,13 +3152,23 @@ export default function App() {
             {/* 登录窗口挂在最外层：每个资料库界面（网格、Bravais、文本）都用 openLoginWindow 打开同一个窗口。 */}
             <LoginHost account={accountController} />
             {signOutDialog}
-            <ReleaseNotesDialog
-                isOpen={!isAndroidApp() && startupExperience.isReleaseNotesOpen}
-                isDaylight={isDaylight}
-                onClose={startupExperience.closeReleaseNotes}
-            />
-            {!isAndroidApp() && <UserGuideModal theme={theme} />}
-            {!isAndroidApp() && <PlaybackEntryViewPrompt theme={theme} />}
+            {!isAndroidRuntime && startupExperience.isReleaseNotesOpen && (
+                <ReleaseNotesDialog
+                    isOpen
+                    isDaylight={isDaylight}
+                    onClose={startupExperience.closeReleaseNotes}
+                />
+            )}
+            {!isAndroidRuntime && (
+                <Suspense fallback={null}>
+                    <UserGuideModal theme={theme} />
+                </Suspense>
+            )}
+            {!isAndroidRuntime && (
+                <Suspense fallback={null}>
+                    <PlaybackEntryViewPrompt theme={theme} />
+                </Suspense>
+            )}
             <LocalFolderAccessPrompt theme={theme} />
             {/* With 自动 AI 分词 on, segments a song that has no saved split by itself (issue #960). */}
             <AutoLyricSegmentationHost visualizerMode={visualizerMode} isLyricsLoading={isLyricsLoading} save={lyricSegmentationActions.save} />
