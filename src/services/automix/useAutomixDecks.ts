@@ -24,6 +24,7 @@ import { omni } from '../onlineMusic/omni';
 import type { TransitionSettings } from './transitionStrategy';
 import { usePlaybackStore, type TransitionDisplay } from '../../stores/usePlaybackStore';
 import { useAudioSettingsStore } from '../../stores/useAudioSettingsStore';
+import { useBackgroundLyricHoldStore } from '../../stores/backgroundLyricHoldStore';
 import { playbackFade } from '../playbackFade';
 import { getPlaybackRepresentation } from '../playbackRecovery/representationRegistry';
 import { buildNavidromeSourceRevision } from '../playbackRecovery/sourceRevision';
@@ -223,6 +224,7 @@ export function useAutomixDecks({
     const playerState = usePlaybackStore(state => state.playerState);
     // 智能平衡 meters every deck as it plays, Auto Mix or not.
     const balancing = usePlaybackStore(state => state.replayGainMode === 'auto');
+    const backgroundHeld = useBackgroundLyricHoldStore(state => state.held);
     const audioQuality = useAudioSettingsStore(state => state.audioQuality);
 
     const [activeDeck, setActiveDeck] = useState<AutomixDeckId>('A');
@@ -742,6 +744,20 @@ export function useAutomixDecks({
      */
     const cancelBlendKeepingTail = useCallback(() => session.abort(true), [session]);
 
+    // On foreground return, align both decks' balanceMeter cursors to current audio/media time so
+    // background backlog samples are dropped instead of triggering a 16,384-sample IIR burst.
+    const wasBackgroundHeldRef = useRef(backgroundHeld);
+    useEffect(() => {
+        const wasHeld = wasBackgroundHeldRef.current;
+        wasBackgroundHeldRef.current = backgroundHeld;
+        if (wasHeld && !backgroundHeld) {
+            const now = audioContextRef.current?.currentTime;
+            (['A', 'B'] as const).forEach((deck) => {
+                chainsRef.current[deck]?.balanceMeter.resetCursor?.(now);
+            });
+        }
+    }, [audioContextRef, backgroundHeld]);
+
     // Both decks are measured continuously while playing, not only once a blend is imminent: the
     // tempo estimate needs seconds of history behind it, and by the time a transition is planned
     // there is none left to gather. One timer for both decks, and only while there is sound.
@@ -751,27 +767,37 @@ export function useAutomixDecks({
     // outgoing deck plays on. Stopping the measurements there would hand the blend a beat grid and
     // a level reading from seconds ago, which is precisely the moment they have to be current.
     //
-    // The volume balance's meters ride the same timer whenever the balance is on, playing or not: a
-    // meter skips a paused deck itself, and stopping the timer at a pause would lose the fade-out.
+    // Paused playback stops the timer even when Smart Balance is on. While backgrounded, sampling
+    // stops completely outside an active transition; during an active background transition only
+    // minimal deck-clock sampling stays alive and balanceMeter.tick is skipped to avoid backlog spikes.
     useEffect(() => {
-        const blending = isEnabled && (playerState === PlayerState.PLAYING || tailSrc !== null);
-        if (!blending && !balancing) return;
+        const hasSound = playerState === PlayerState.PLAYING || tailSrc !== null;
+        if (!hasSound) return;
+        const hasActiveTransition = tailSrc !== null;
+        const blending = isEnabled && hasSound;
+        const analyserActive = blending && !backgroundHeld;
+        const meterActive = balancing && !backgroundHeld;
+        const deckClockActive = blending && (!backgroundHeld || hasActiveTransition);
+        if (!analyserActive && !meterActive && !deckClockActive) return;
+
         const timer = setInterval(() => {
             const context = audioContextRef.current;
             if (!context) return;
             const now = context.currentTime;
-            (['A', 'B'] as const).forEach((deck) => {
-                if (blending) chainsRef.current[deck]?.analyser.tick(now);
-                if (balancing) chainsRef.current[deck]?.balanceMeter.tick(now);
-            });
+            if (analyserActive || meterActive) {
+                (['A', 'B'] as const).forEach((deck) => {
+                    if (analyserActive) chainsRef.current[deck]?.analyser.tick(now);
+                    if (meterActive) chainsRef.current[deck]?.balanceMeter.tick(now);
+                });
+            }
             // The same tick, one property read wider: each deck's own position against the audio
             // clock. Forty of these a second is what lets a line be fitted through the staircase
             // `currentTime` reports, and that line is the difference between placing a handover
             // near a bar and placing it on one. See deckClock.
-            if (blending) session.sampleDecks(now);
+            if (deckClockActive) session.sampleDecks(now);
         }, ANALYSER_INTERVAL_MS);
         return () => clearInterval(timer);
-    }, [audioContextRef, balancing, isEnabled, playerState, session, tailSrc]);
+    }, [audioContextRef, backgroundHeld, balancing, isEnabled, playerState, session, tailSrc]);
 
     /**
      * Separates the two ends a transition will need, as soon as the track that needs them starts.

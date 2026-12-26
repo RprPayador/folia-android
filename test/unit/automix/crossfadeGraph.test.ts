@@ -3,6 +3,7 @@ import {
     connectAutomixDeck,
     rampGain,
     rampGainDb,
+    resetTone,
     scheduleBandBlend,
     scheduleCrossfade,
     scheduleEchoThrow,
@@ -308,7 +309,7 @@ describe('connectAutomixDeck', () => {
         const created = {
             analysers: 0,
             splitterCount: 0,
-            delays: [] as Array<{ connect: ReturnType<typeof vi.fn>; delayTime: { value: number } }>,
+            delays: [] as Array<{ connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn>; delayTime: { value: number } }>,
         };
         const param = (value = 0) => ({
             value,
@@ -316,6 +317,7 @@ describe('connectAutomixDeck', () => {
             setTargetAtTime: vi.fn(),
             setValueAtTime: vi.fn(),
             linearRampToValueAtTime: vi.fn(),
+            setValueCurveAtTime: vi.fn(),
         });
         const node = <T extends object>(extra = {} as T) => {
             const self = {
@@ -386,6 +388,80 @@ describe('connectAutomixDeck', () => {
         chain.configure({ automix: true, balance: true });
         expect(created.analysers).toBe(3);
         expect(created.splitterCount).toBe(1);
+    });
+
+    it('bypasses the 3 tone biquads at rest and after resetTone, and engages them only for non-flat band blends', () => {
+        const { context } = createDeckContext();
+        (context as unknown as { currentTime: number }).currentTime = 1;
+        const element = { addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as HTMLAudioElement;
+        const output = { connect: vi.fn(), disconnect: vi.fn() } as unknown as AudioNode;
+
+        const outChain = connectAutomixDeck(context, element, output, { automix: true, balance: false });
+        const inChain = connectAutomixDeck(context, element, output, { automix: true, balance: false });
+
+        expect(outChain.tone.isBypassed?.()).toBe(true);
+        expect(inChain.tone.isBypassed?.()).toBe(true);
+        expect(outChain.trim.connect).toHaveBeenCalledWith(outChain.fade);
+        expect(outChain.trim.connect).not.toHaveBeenCalledWith(outChain.tone.low);
+
+        // Flat blend keeps tone filters bypassed.
+        scheduleBandBlend(context, outChain.tone, inChain.tone, 1, 2, {
+            crossover: 0.5,
+            swapBass: false,
+            sweepOut: false,
+            tiltDb: [0, 0],
+        });
+        expect(outChain.tone.isBypassed?.()).toBe(true);
+        expect(inChain.tone.isBypassed?.()).toBe(true);
+
+        // Active band shaping engages tone stack.
+        scheduleBandBlend(context, outChain.tone, inChain.tone, 1, 2, {
+            crossover: 0.5,
+            swapBass: true,
+            sweepOut: true,
+            tiltDb: [0, 0],
+        });
+        expect(outChain.tone.isBypassed?.()).toBe(false);
+        expect(inChain.tone.isBypassed?.()).toBe(false);
+        expect(outChain.trim.connect).toHaveBeenCalledWith(outChain.tone.low);
+
+        // resetTone returns tone stack to bypass.
+        resetTone(context, outChain.tone);
+        resetTone(context, inChain.tone);
+        expect(outChain.tone.isBypassed?.()).toBe(true);
+        expect(inChain.tone.isBypassed?.()).toBe(true);
+        expect(outChain.trim.disconnect).toHaveBeenCalledWith(outChain.tone.low);
+    });
+
+    it('idempotently disconnects deckAnalyser, throw delay loop, and balanceMeter on disable and re-enables cleanly', () => {
+        const { context, created } = createDeckContext();
+        const removeEventListener = vi.fn();
+        const element = { addEventListener: vi.fn(), removeEventListener } as unknown as HTMLAudioElement;
+        const output = { connect: vi.fn(), disconnect: vi.fn() } as unknown as AudioNode;
+
+        const chain = connectAutomixDeck(context, element, output, { automix: true, balance: true });
+        expect(created.analysers).toBe(3);
+        expect(created.splitterCount).toBe(1);
+
+        // Disable both automix and balance.
+        chain.configure({ automix: false, balance: false });
+        expect(created.delays[0].disconnect).toHaveBeenCalled();
+        expect((chain.throw.send as unknown as { disconnect: ReturnType<typeof vi.fn> }).disconnect).toHaveBeenCalled();
+        expect((chain.throw.feedback as unknown as { disconnect: ReturnType<typeof vi.fn> }).disconnect).toHaveBeenCalled();
+        expect(removeEventListener).toHaveBeenCalledWith('loadstart', expect.any(Function));
+        expect(removeEventListener).toHaveBeenCalledWith('seeking', expect.any(Function));
+        expect(chain.analyser.levelHistory()).toBeNull();
+        expect(chain.balanceMeter.play()).toBeNull();
+
+        // Repeated disable is an idempotent no-op.
+        const disconnectCallsAfterFirstDisable = (created.delays[0].disconnect as ReturnType<typeof vi.fn>).mock.calls.length;
+        chain.configure({ automix: false, balance: false });
+        expect((created.delays[0].disconnect as ReturnType<typeof vi.fn>).mock.calls.length).toBe(disconnectCallsAfterFirstDisable);
+
+        // Re-enabling works cleanly without throwing.
+        chain.configure({ automix: true, balance: true });
+        expect(created.analysers).toBe(6);
+        expect(created.splitterCount).toBe(2);
     });
 });
 

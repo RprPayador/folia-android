@@ -51,6 +51,23 @@ vi.mock('../../../src/stores/useAudioSettingsStore', () => ({
         audioEqualizerModCurve: null,
     }),
 }));
+vi.mock('../../../src/stores/useAutomixSettingsStore', () => ({
+    useAutomixSettingsStore: (selector: (state: Record<string, unknown>) => unknown) => selector({
+        automixEnabled: false,
+    }),
+}));
+vi.mock('../../../src/stores/useStemMixerStore', () => ({
+    useStemMixerStore: (selector: (state: Record<string, unknown>) => unknown) => selector({
+        stemMixerEnabled: false,
+    }),
+}));
+vi.mock('../../../src/components/app/backgroundThrottling/backgroundLyricHoldStore', () => ({
+    useBackgroundLyricHoldStore: (selector: (state: Record<string, unknown>) => unknown) => selector({
+        held: false,
+        background: false,
+        perfCheck: false,
+    }),
+}));
 vi.mock('../../../src/stores/useAppViewStore', () => ({
     useAppViewStore: (selector: (state: Record<string, unknown>) => unknown) => selector({
         isPanelOpen: false,

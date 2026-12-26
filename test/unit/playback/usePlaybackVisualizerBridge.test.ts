@@ -385,4 +385,58 @@ describe('usePlaybackVisualizerBridge on-demand frame loop', () => {
         expect(currentTime.get()).toBeCloseTo(13.5, 5);
         expect(rafCallbacks.size).toBe(1);
     });
+
+    it('stops 250ms currentTime writes while backgroundHold is true and syncs immediately on foreground return', () => {
+        const audio = createFakeAudio({ paused: false, currentTime: 2.0 });
+        usePlaybackStore.setState({ playerState: PlayerState.PLAYING });
+
+        act(() => {
+            root.render(React.createElement(BridgeHarness, { audioElement: audio }));
+        });
+        expect(currentTime.get()).toBeCloseTo(2.0, 5);
+        expect(usePlaybackStore.getState().currentLineIndex).toBe(0);
+
+        // Enter background hold: rAF stops and no 250ms HELD_TICK_MS currentTime writes happen.
+        const currentTimeSpy = vi.spyOn(currentTime, 'set');
+        act(() => {
+            useBackgroundLyricHoldStore.setState({ held: true, background: true });
+        });
+        expect(rafCallbacks.size).toBe(0);
+
+        (audio as unknown as { currentTime: number }).currentTime = 12.4;
+        vi.advanceTimersByTime(5_000);
+        expect(currentTimeSpy).not.toHaveBeenCalled();
+
+        // Return to foreground: immediately syncs currentTime, lyricCurrentTime, and currentLineIndex.
+        act(() => {
+            useBackgroundLyricHoldStore.setState({ held: false, background: false });
+        });
+        expect(currentTime.get()).toBeCloseTo(12.4, 5);
+        expect(lyricCurrentTime.get()).toBeCloseTo(12.4, 5);
+        expect(usePlaybackStore.getState().currentLineIndex).toBe(2);
+        expect(rafCallbacks.size).toBe(1);
+    });
+
+    it('keeps Stage synthetic clock end-of-track ticks running while backgroundHold is true', () => {
+        const audio = createFakeAudio({ paused: true, currentTime: 0 });
+        let stageTime = 179.0;
+        usePlaybackStore.setState({ playerState: PlayerState.PLAYING, duration: 180 });
+
+        act(() => {
+            useBackgroundLyricHoldStore.setState({ held: true, background: true });
+            root.render(React.createElement(BridgeHarness, {
+                audioElement: audio,
+                isNowPlayingStageActive: true,
+                getNowPlayingDisplayTime: () => stageTime,
+            }));
+        });
+        expect(currentTime.get()).toBeCloseTo(179.0, 5);
+
+        // Advance past duration -> 250ms timer still runs for Stage clock and pauses at end.
+        stageTime = 180.5;
+        act(() => {
+            vi.advanceTimersByTime(300);
+        });
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+    });
 });

@@ -89,4 +89,34 @@ describe('connectAudioEqualizerGraph', () => {
         });
         expect(nodesRef.current.map((node) => node.type)).toEqual(AUDIO_EQUALIZER_BANDS.map((_, index) => audioEqualizerBandShape(index)));
     });
+
+    it('truly bypasses all 10 BiquadFilterNodes when disabled and engages/disconnects on toggle', () => {
+        const filters = AUDIO_EQUALIZER_BANDS.map(() => ({ ...createFilter(), disconnect: vi.fn() }));
+        const context = { sampleRate: 48_000, currentTime: 2, createBiquadFilter: vi.fn(() => filters.shift()) } as unknown as AudioContext;
+        const input = { connect: vi.fn(), disconnect: vi.fn() } as unknown as AudioNode;
+        const output = { connect: vi.fn(), disconnect: vi.fn() } as unknown as AudioNode;
+        const nodesRef = { current: [] as BiquadFilterNode[] };
+
+        const graph = connectAudioEqualizerGraph({
+            context,
+            input,
+            output,
+            nodesRef,
+            settings: { ...settings(Array(10).fill(3)), enabled: false },
+        });
+
+        expect(graph.isBypassed()).toBe(true);
+        expect(input.connect).toHaveBeenCalledWith(output);
+        expect(input.connect).not.toHaveBeenCalledWith(nodesRef.current[0]);
+
+        graph.apply({ ...settings(Array(10).fill(4)), enabled: true });
+        expect(graph.isBypassed()).toBe(false);
+        expect(input.connect).toHaveBeenCalledWith(nodesRef.current[0]);
+        expect(input.disconnect).toHaveBeenCalledWith(output);
+
+        graph.apply({ ...settings(Array(10).fill(4)), enabled: false });
+        expect(graph.isBypassed()).toBe(true);
+        expect(input.disconnect).toHaveBeenCalledWith(nodesRef.current[0]);
+        expect((nodesRef.current[9] as unknown as { disconnect: ReturnType<typeof vi.fn> }).disconnect).toHaveBeenCalledWith(output);
+    });
 });

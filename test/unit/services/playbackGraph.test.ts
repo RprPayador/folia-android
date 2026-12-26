@@ -148,4 +148,19 @@ describe('buildPlaybackGraph', () => {
         expect(graph.decksConnected).toBe(false);
         expect(graph.gainNode).toBeDefined();
     });
+
+    it('bypasses all 10 equalizer biquad nodes in the playback graph when EQ is disabled', () => {
+        const { context, edges } = createFakeContext();
+        const analyser = context.createAnalyser();
+        const graph = buildPlaybackGraph({
+            context: context as unknown as AudioContext,
+            analyser: analyser as unknown as AnalyserNode,
+            connectDecks: () => true,
+            equalizerNodesRef: { current: [] },
+            settings: resolveAudioEqualizerSettings({ enabled: false }),
+        });
+
+        expect(graph.equalizerGraph.isBypassed()).toBe(true);
+        expect(edges.some(([from, to]) => from.kind === 'biquad' || to.kind === 'biquad')).toBe(false);
+    });
 });

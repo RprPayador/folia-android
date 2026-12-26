@@ -5,9 +5,10 @@ import type { ReplayGainInfo, ReplayGainMode, SongResult, StatusMessage } from '
 import type { LocalSong } from '../../../../types';
 import { resolveNavidromePlaybackCarrier } from '../../../../utils/appPlaybackGuards';
 import { calculateReplayGain } from '../../../../utils/replayGain';
-import { applyAudioEqualizerSettings, planAudioEqualizerApply } from '../../../../services/audioEqualizerGraph';
+import { applyAudioEqualizerSettings, planAudioEqualizerApply, type AudioEqualizerGraph } from '../../../../services/audioEqualizerGraph';
 import { type AudioEffectChain } from '../../../../services/audioEffects/effectChain';
 import { buildPlaybackGraph } from '../../../../services/playbackGraph';
+import { shouldAttachWebAudioOnAndroid } from '../../../../services/androidWebAudioPolicy';
 import { cachePlayedTrackAssets } from '../../../../services/playedTrackCache';
 import {
     captureTransportIntentMark,
@@ -30,6 +31,9 @@ import { createBalancePlay } from '../../../../services/volumeBalance/balancePla
 import { onBalanceRecord } from '../../../../services/volumeBalance/balanceRecords';
 import { setStatusMessage as setStatusMsg } from '../../../../stores/useStatusMessageStore';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
+import { useAutomixSettingsStore } from '../../../../stores/useAutomixSettingsStore';
+import { useStemMixerStore } from '../../../../stores/useStemMixerStore';
+import { useBackgroundLyricHoldStore } from '../../backgroundThrottling/backgroundLyricHoldStore';
 import { setPlayerState, setReplayGainAppliedDb, setReplayGainEstimated } from '../../../../stores/usePlaybackStore';
 import { useTranslation } from 'react-i18next';
 import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
@@ -103,6 +107,9 @@ export function usePlaybackAudioBridge({
     const playerState = usePlaybackStore(state => state.playerState);
     const replayGainMode = usePlaybackStore(state => state.replayGainMode);
     const enableMediaCache = useAudioSettingsStore(state => state.enableMediaCache);
+    const automixEnabled = useAutomixSettingsStore(state => state.automixEnabled);
+    const stemMixerEnabled = useStemMixerStore(state => state.stemMixerEnabled);
+    const backgroundHeld = useBackgroundLyricHoldStore(state => state.held);
 
     const previousAudioSrcRef = useRef<string | null>(null);
     const previousReloadTokenRef = useRef<number>(reloadToken);
@@ -114,7 +121,9 @@ export function usePlaybackAudioBridge({
     const balancePlayRef = useRef<ReturnType<typeof createBalancePlay> | null>(null);
     balancePlayRef.current ??= createBalancePlay();
     const equalizerNodesRef = useRef<BiquadFilterNode[]>([]);
+    const equalizerGraphRef = useRef<AudioEqualizerGraph | null>(null);
     const effectChainRef = useRef<AudioEffectChain | null>(null);
+    const wasBackgroundHeldRef = useRef(backgroundHeld);
     const audioEqualizerSettings = useAudioSettingsStore(state => state.audioEqualizerSettings);
     // What is heard: the listener's own settings with a mod's curve over the gains (Folium 1.7). Worked out
     // here rather than in a selector, which would hand useSyncExternalStore a new object on every read.
@@ -125,6 +134,13 @@ export function usePlaybackAudioBridge({
         () => resolveHeardAudioEqualizerSettings(audioEqualizerSettings, modCurve, modCurveSuspended),
         [audioEqualizerSettings, modCurve, modCurveSuspended],
     );
+    const shouldAttachWebAudio = shouldAttachWebAudioOnAndroid({
+        isAndroid: isAndroidApp(),
+        equalizerEnabled: heardEqualizerSettings.enabled,
+        replayGainMode,
+        automixEnabled,
+        stemMixerEnabled,
+    });
     const heardEqualizerSettingsRef = useRef(heardEqualizerSettings);
     const isTransitionAudibleRef = useRef(isTransitionAudible);
     // Read only in the equalizer effect and its timer; written in an effect, not while rendering.
@@ -213,6 +229,7 @@ export function usePlaybackAudioBridge({
         // The context is the sentinel, not the source node: a deck that failed to connect must
         // not let this run twice, because createMediaElementSource throws on a second call.
         if (!audioRef.current || audioContextRef.current) return;
+        if (!shouldAttachWebAudio) return;
         try {
             try {
                 const nav = navigator as Navigator & { audioSession?: { type: string } };
@@ -233,7 +250,7 @@ export function usePlaybackAudioBridge({
             analyser.smoothingTimeConstant = 0.6;
             analyserRef.current = analyser;
 
-            const { gainNode, fadeNode, effectChain, decksConnected } = buildPlaybackGraph({
+            const { gainNode, fadeNode, effectChain, equalizerGraph, decksConnected } = buildPlaybackGraph({
                 context: ctx,
                 analyser,
                 connectDecks,
@@ -246,6 +263,7 @@ export function usePlaybackAudioBridge({
             registerPlaybackFadeGraph({ context: ctx, gain: fadeNode });
             // Where a scene's room goes when one is shown with its sound on; nothing is wired until then.
             registerRoomSlot({ context: ctx, from: fadeNode, to: gainNode });
+            equalizerGraphRef.current = equalizerGraph;
             effectChainRef.current = effectChain;
             if (!decksConnected) {
                 console.warn('[AudioContext] Deck setup incomplete, automix will stay idle');
@@ -255,7 +273,7 @@ export function usePlaybackAudioBridge({
         } catch (error) {
             console.error('Audio Context Setup Failed:', error);
         }
-    }, [analyserRef, applyReplayGain, audioContextRef, audioRef, connectDecks, gainNodeRef, getTargetPlaybackVolume, heardEqualizerSettings, syncOutputGain]);
+    }, [analyserRef, applyReplayGain, audioContextRef, audioRef, connectDecks, gainNodeRef, getTargetPlaybackVolume, heardEqualizerSettings, shouldAttachWebAudio, syncOutputGain]);
 
     /**
      * Writes a fully-played track's audio and cover into the media cache.
@@ -302,19 +320,51 @@ export function usePlaybackAudioBridge({
     // 智能平衡 looks again when a reading lands - a profile, the song's own record, the deck's meter once it
     // has heard enough - and when a blend ends; the rules decide whether a playing song may still move. A loop
     // come round is a new play, set at once rather than at the next poll.
+    // While backgrounded, pause the 500ms interval poll while keeping event-driven listeners active.
     useEffect(() => {
         if (replayGainMode !== 'auto') return undefined;
         const offProfile = onTrackProfile(() => applyReplayGain());
         const offRecord = onBalanceRecord(() => applyReplayGain());
         const offWrap = onPlayWrapped(() => applyReplayGain());
-        const timer = setInterval(() => applyReplayGain(), BALANCE_POLL_MS);
+        const timer = backgroundHeld
+            ? null
+            : setInterval(() => applyReplayGain(), BALANCE_POLL_MS);
         return () => {
             offProfile();
             offRecord();
             offWrap();
-            clearInterval(timer);
+            if (timer !== null) clearInterval(timer);
         };
-    }, [applyReplayGain, replayGainMode]);
+    }, [applyReplayGain, backgroundHeld, replayGainMode]);
+
+    // When returning to foreground from background hold, immediately refresh loudness/ReplayGain state.
+    useEffect(() => {
+        const wasHeld = wasBackgroundHeldRef.current;
+        wasBackgroundHeldRef.current = backgroundHeld;
+        if (wasHeld && !backgroundHeld) {
+            applyReplayGain();
+        }
+    }, [applyReplayGain, backgroundHeld]);
+
+    // On Android, when playback started in native <audio> passthrough mode and the user enables any
+    // DSP feature mid-playback, attach Web Audio reactively without interrupting the active element.
+    useEffect(() => {
+        const getContext = (): AudioContext | null => audioContextRef.current;
+        if (!isAndroidApp() || !shouldAttachWebAudio || getContext()) return;
+        const audioElement = audioRef.current;
+        const hasActiveAudio = Boolean(
+            audioElement && (!audioElement.paused || playerState === PlayerState.PLAYING || Boolean(audioSrc)),
+        );
+        if (!hasActiveAudio) return;
+
+        setupAudioAnalyzer();
+        const ctx = getContext();
+        if (ctx && ctx.state === 'suspended') {
+            void ctx.resume().catch((error: unknown) => {
+                console.warn('[AudioContext] Failed to resume after reactive Android attach', error);
+            });
+        }
+    }, [audioContextRef, audioRef, audioSrc, playerState, setupAudioAnalyzer, shouldAttachWebAudio]);
 
     /*
      * Writes what is heard into the graph. A mod's change waits while an automix blend can be heard and is
@@ -332,7 +382,11 @@ export function usePlaybackAudioBridge({
             transitionAudible: isTransitionAudibleRef.current?.() ?? false,
         });
         const apply = (settings: typeof heardEqualizerSettings) => {
-            applyAudioEqualizerSettings(context, equalizerNodesRef.current, settings, plan.timeConstant);
+            if (equalizerGraphRef.current) {
+                equalizerGraphRef.current.apply(settings, plan.timeConstant);
+            } else {
+                applyAudioEqualizerSettings(context, equalizerNodesRef.current, settings, plan.timeConstant);
+            }
             effectChainRef.current?.apply(settings.effects, settings.enabled);
         };
         if (!plan.defer) {
@@ -353,6 +407,8 @@ export function usePlaybackAudioBridge({
         playAttemptIdRef.current += 1;
         bgPauseGuardCleanupRef.current?.();
         bgPauseGuardCleanupRef.current = null;
+        equalizerGraphRef.current?.dispose();
+        equalizerGraphRef.current = null;
         effectChainRef.current?.dispose();
         effectChainRef.current = null;
     }, []);

@@ -57,6 +57,10 @@ export interface BalanceMeter {
     liveLoudness: () => number | null;
     /** This play so far, or null before it sounded. */
     play: () => MeteredPlay | null;
+    /** Aligns the sampling cursor on foreground resume without dropping accumulated steps/heard or running IIR backlog. */
+    resetCursor?: (contextTime?: number) => void;
+    /** Disconnects Web Audio nodes and removes DOM listeners when Smart Balance is turned off. */
+    dispose?: () => void;
 }
 
 type WrapListener = (meter: BalanceMeter, ended: MeteredPlay) => void;
@@ -117,6 +121,17 @@ export const createBalanceMeter = (
     let broken: BrokenPlay | null = null;
     let plays = 0;
     let wraps = 0;
+    let disposed = false;
+
+    const safeDisconnect = (from: AudioNode, to?: AudioNode) => {
+        if (typeof from.disconnect !== 'function') return;
+        try {
+            if (to) from.disconnect(to);
+            else from.disconnect();
+        } catch {
+            // Node may already be disconnected.
+        }
+    };
 
     const play = (): MeteredPlay | null => (heard > 0
         ? { loudness: gatedLoudness(steps), peak, heardSec: heard, fromSec: from ?? 0, toSec: to, broken }
@@ -142,8 +157,18 @@ export const createBalanceMeter = (
         plays += 1;
     };
 
+    const resetCursor = (contextTime?: number) => {
+        if (disposed) return;
+        const nextClock = typeof contextTime === 'number' && Number.isFinite(contextTime)
+            ? contextTime
+            : (typeof context.currentTime === 'number' && Number.isFinite(context.currentTime) ? context.currentTime : null);
+        last = nextClock;
+        position = element.currentTime;
+    };
+
     const meter: BalanceMeter = {
         tick: (contextTime: number) => {
+            if (disposed) return;
             const at = element.currentTime;
             // A paused deck plays nothing; only the time it sounds is read.
             if (element.paused || last === null || position === null) {
@@ -190,10 +215,27 @@ export const createBalanceMeter = (
         wraps: () => wraps,
         liveLoudness: () => (audibleSteps / 10 >= LIVE_MIN_SOUND_SEC ? gatedLoudness(steps) : null),
         play,
+        resetCursor,
+        dispose: () => {
+            if (disposed) return;
+            disposed = true;
+            if (typeof element.removeEventListener === 'function') {
+                element.removeEventListener('loadstart', onLoadStart);
+                element.removeEventListener('seeking', onSeeking);
+            }
+            safeDisconnect(source, stereo);
+            safeDisconnect(stereo);
+            safeDisconnect(splitter);
+            taps.forEach(tap => safeDisconnect(tap));
+            safeDisconnect(silent);
+        },
     };
 
-    element.addEventListener('loadstart', reset);
-    element.addEventListener('seeking', () => {
+    const onLoadStart = () => {
+        if (!disposed) reset();
+    };
+    const onSeeking = () => {
+        if (disposed) return;
         const at = element.currentTime;
         // From the end back to the start while playing: a loop come round (no 'ended' fires for it), or
         // the song started over. The play that ended is handed on whole, and the next one is metered anew.
@@ -212,7 +254,10 @@ export const createBalanceMeter = (
         if (heard > 0) broken ??= 'seek';
         // What plays next starts here, not where the last tick left it.
         position = at;
-    });
+    };
+
+    element.addEventListener('loadstart', onLoadStart);
+    element.addEventListener('seeking', onSeeking);
 
     return meter;
 };
