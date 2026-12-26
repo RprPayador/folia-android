@@ -52,6 +52,8 @@
     "test:component": "playwright test --project=components",
     "test:ui:update": "playwright test --update-snapshots",
     "test:render": "playwright test -c playwright.probe.config.ts",
+    "test:android:ui": "npm run build:android:web && playwright test -c playwright.android.config.ts",
+    "test:android:ui:only": "playwright test -c playwright.android.config.ts",
     "benchmark:lyrics": "npx tsx test/manual/lyrics_benchmark.ts",
     "manual:lyrics": "npx tsx test/manual/netease_lyrics_cli.ts",
     "audit:lyrics-sources": "npx tsx test/manual/lyric-audit/index.ts",

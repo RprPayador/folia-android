@@ -1,0 +1,315 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+    ANDROID_VIEWPORTS,
+    dispatchAndroidBack,
+    setupAndroidSession,
+    waitForAndroidHome,
+    wakePlayerHud,
+    wakePlayerHudAndClick,
+    type AndroidNativeCall,
+} from './helpers/androidFixtures';
+
+// test/ui/android/portraitLibraryAndImmersive.spec.ts
+// Verifies phone portrait bottom nav, Bravais 3D library entry/return, player back button hit-test,
+// 3.5s idle fade-out & touch-wake, mini-player clearance, open_player_on_launch empty-track return,
+// Lattice entry/return, and mocked Capacitor native immersive contract with player sheets & back stack.
+
+const inspectPlayerBack = async (page: Page) => page.evaluate(() => {
+    const root = document.documentElement;
+    const nodes = [...document.querySelectorAll<HTMLElement>('[data-testid="android-player-back"]')];
+    const backButtons = nodes.map((el, idx) => {
+        const rect = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const inViewport = cx >= 0 && cy >= 0 && cx <= window.innerWidth && cy <= window.innerHeight;
+        const topHit = inViewport ? document.elementFromPoint(cx, cy) : null;
+        let inertAncestor: string | null = null;
+        let cur: HTMLElement | null = el;
+        while (cur) {
+            if (cur.inert || cur.hasAttribute('inert')) {
+                inertAncestor = cur.dataset?.testid ?? cur.tagName;
+                break;
+            }
+            cur = cur.parentElement;
+        }
+        return {
+            idx,
+            rect: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) },
+            opacity: cs.opacity,
+            pointerEvents: cs.pointerEvents,
+            inertAncestor,
+            inViewport,
+            hitLandsOnSelf: Boolean(topHit && (topHit === el || el.contains(topHit))),
+        };
+    });
+    const aside = document.querySelector<HTMLElement>('[data-testid="android-split-stage-left"]');
+    return {
+        stage: root.getAttribute('data-android-stage'),
+        immersive: root.getAttribute('data-android-immersive'),
+        asideInert: aside ? aside.inert : null,
+        asideVisibility: aside ? getComputedStyle(aside).visibility : null,
+        backButtons,
+    };
+});
+
+const inspectBottomNav = async (page: Page) => page.evaluate(() => {
+    const nav = document.querySelector<HTMLElement>('[data-testid="android-home-surface"] nav');
+    const heading = document.querySelector<HTMLElement>('[data-testid="android-home-surface"] header h1');
+    const buttons = [...document.querySelectorAll<HTMLElement>('[data-testid="android-home-surface"] nav button')].map(btn => {
+        const rect = btn.getBoundingClientRect();
+        const span = btn.querySelector('span:last-child') as HTMLElement | null;
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        return {
+            testId: btn.dataset.testid ?? null,
+            rect: { x: Math.round(rect.left), y: Math.round(rect.top), right: Math.round(rect.right), w: Math.round(rect.width), h: Math.round(rect.height) },
+            truncated: span ? span.scrollWidth > span.clientWidth + 1 : false,
+            hitSelf: Boolean(hit && (hit === btn || btn.contains(hit))),
+        };
+    });
+    return {
+        navRect: nav ? { top: Math.round(nav.getBoundingClientRect().top), bottom: Math.round(nav.getBoundingClientRect().bottom) } : null,
+        headingTruncated: heading ? heading.scrollWidth > heading.clientWidth + 1 : false,
+        classicGridTotalCount: document.querySelectorAll('[data-testid="android-classic-grid-btn"]').length,
+        buttons,
+    };
+});
+
+test.describe('android-touch: portrait library, player back hitbox & immersive contract', () => {
+    test('phone portrait 390x844: bottom nav, Bravais return, player back hit-test, idle/wake, mini-player clearance, and Lattice', async ({ page }) => {
+        await page.setViewportSize(ANDROID_VIEWPORTS.phonePortrait);
+        await setupAndroidSession(page, {
+            nativeBridge: { safeTop: 44, safeBottom: 24, immersiveCutoutTop: 34 },
+        });
+        await waitForAndroidHome(page);
+
+        // 1. Verify all 5 bottom nav destinations including Bravais「书库」.
+        const navAudit = await inspectBottomNav(page);
+        expect(navAudit.classicGridTotalCount).toBe(1);
+        expect(navAudit.headingTruncated).toBe(false);
+        expect(navAudit.buttons.map(b => b.testId)).toEqual([
+            'android-nav-folia',
+            'android-nav-local',
+            'android-nav-streaming',
+            'android-open-lattice-btn',
+            'android-classic-grid-btn',
+        ]);
+        for (const btn of navAudit.buttons) {
+            expect(btn.rect.w).toBeGreaterThanOrEqual(48);
+            expect(btn.rect.h).toBeGreaterThanOrEqual(44);
+            expect(btn.rect.right).toBeLessThanOrEqual(390);
+            expect(btn.truncated).toBe(false);
+            expect(btn.hitSelf).toBe(true);
+        }
+
+        // Verify sub-tab switching across all three library tabs.
+        await page.getByTestId('android-tab-albums').first().click();
+        await expect(page.getByTestId('android-tab-albums').first()).toHaveAttribute('aria-selected', 'true');
+        await page.getByTestId('android-tab-recommended').first().click();
+        await expect(page.getByTestId('android-tab-recommended').first()).toHaveAttribute('aria-selected', 'true');
+        await page.getByTestId('android-tab-playlists').first().click();
+        await expect(page.getByTestId('android-tab-playlists').first()).toHaveAttribute('aria-selected', 'true');
+
+        // 2. Enter Bravais 3D library from bottom nav and return via safe-top-cleared button.
+        const classicBtnBox = await page.getByTestId('android-classic-grid-btn').boundingBox();
+        expect(classicBtnBox).not.toBeNull();
+        await page.touchscreen.tap(classicBtnBox!.x + classicBtnBox!.width / 2, classicBtnBox!.y + classicBtnBox!.height / 2);
+        await page.locator('[data-library-stage="bravais"]').waitFor({ state: 'visible', timeout: 30_000 });
+
+        const returnToTouch = page.getByTestId('android-touch-library-return');
+        await returnToTouch.waitFor({ state: 'visible' });
+        const returnBox = await returnToTouch.boundingBox();
+        expect(returnBox).not.toBeNull();
+        expect(returnBox!.y).toBeGreaterThanOrEqual(44);
+        await page.touchscreen.tap(returnBox!.x + returnBox!.width / 2, returnBox!.y + returnBox!.height / 2);
+        await page.getByTestId('android-home-surface').waitFor({ state: 'visible' });
+
+        // 3. Playlist detail -> Player -> hit-test fresh, 3.5s idle fade, touch-wake, and tap back.
+        await page.getByTestId('android-collection-card').first().click();
+        await page.getByTestId('android-collection-detail').waitFor({ state: 'visible' });
+        await page.getByTestId('android-track-row').first().waitFor({ state: 'visible' });
+
+        const detailBack = page.getByTestId('android-collection-detail-back');
+        const detailBackBox = await detailBack.boundingBox();
+        expect(detailBackBox).not.toBeNull();
+        expect(detailBackBox!.y).toBeGreaterThanOrEqual(44);
+
+        await page.getByTestId('android-track-row').first().click();
+        await page.getByTestId('android-player-overlay').waitFor({ state: 'visible' });
+        await wakePlayerHud(page);
+
+        await expect.poll(async () => {
+            const snap = await inspectPlayerBack(page);
+            const btn = snap.backButtons.find(b => b.inViewport);
+            return btn ? {
+                stage: snap.stage,
+                asideInert: snap.asideInert,
+                asideVisibility: snap.asideVisibility,
+                opacity: btn.opacity,
+                pointerEvents: btn.pointerEvents,
+                inertAncestor: btn.inertAncestor,
+                hitLandsOnSelf: btn.hitLandsOnSelf,
+            } : null;
+        }, { timeout: 3000 }).toEqual({
+            stage: 'fullscreen',
+            asideInert: true,
+            asideVisibility: 'hidden',
+            opacity: '1',
+            pointerEvents: 'auto',
+            inertAncestor: null,
+            hitLandsOnSelf: true,
+        });
+
+        const fresh = await inspectPlayerBack(page);
+        const visibleBack = fresh.backButtons.find(b => b.inViewport);
+        expect(visibleBack).toBeDefined();
+        expect(visibleBack!.rect.y).toBeGreaterThanOrEqual(34);
+        expect(visibleBack!.rect.w).toBeGreaterThanOrEqual(48);
+        expect(visibleBack!.rect.h).toBeGreaterThanOrEqual(48);
+
+        // Wait past 3.5s idle threshold -> HUD fades out and disables pointer-events.
+        await expect.poll(async () => {
+            const snap = await inspectPlayerBack(page);
+            const btn = snap.backButtons.find(b => b.inViewport);
+            return btn ? {
+                opacity: btn.opacity,
+                pointerEvents: btn.pointerEvents,
+                hitLandsOnSelf: btn.hitLandsOnSelf,
+            } : null;
+        }, { timeout: 8000 }).toEqual({
+            opacity: '0',
+            pointerEvents: 'none',
+            hitLandsOnSelf: false,
+        });
+
+        // Touch wake by tapping lyric area -> HUD restores visibility and hit-test.
+        await page.touchscreen.tap(195, 422);
+        await expect.poll(async () => {
+            const snap = await inspectPlayerBack(page);
+            const btn = snap.backButtons.find(b => b.inViewport);
+            return btn ? {
+                opacity: btn.opacity,
+                pointerEvents: btn.pointerEvents,
+                hitLandsOnSelf: btn.hitLandsOnSelf,
+            } : null;
+        }, { timeout: 3000 }).toEqual({
+            opacity: '1',
+            pointerEvents: 'auto',
+            hitLandsOnSelf: true,
+        });
+        const woken = await inspectPlayerBack(page);
+        const wokenBack = woken.backButtons.find(b => b.inViewport);
+        expect(wokenBack).toBeDefined();
+
+        // Tap back button -> returns to playlist detail -> tap back to 3-tab library.
+        await page.touchscreen.tap(wokenBack!.rect.x + wokenBack!.rect.w / 2, wokenBack!.rect.y + wokenBack!.rect.h / 2);
+        await page.getByTestId('android-player-overlay').waitFor({ state: 'hidden' });
+        await page.getByTestId('android-collection-detail').waitFor({ state: 'visible' });
+        await detailBack.click();
+        await page.getByTestId('android-collection-detail').waitFor({ state: 'hidden' });
+
+        // 4. Mini-player clearance above bottom nav & hardware back from mini-player-opened player.
+        const miniRect = await page.getByTestId('android-mini-player').boundingBox();
+        const bottomNavNow = await inspectBottomNav(page);
+        expect(miniRect).not.toBeNull();
+        expect(bottomNavNow.navRect).not.toBeNull();
+        expect(miniRect!.y + miniRect!.height).toBeLessThanOrEqual(bottomNavNow.navRect!.top + 1);
+
+        await page.locator('[data-testid="android-mini-player"] button').first().click();
+        await page.getByTestId('android-player-overlay').waitFor({ state: 'visible' });
+        await dispatchAndroidBack(page);
+        await page.getByTestId('android-player-overlay').waitFor({ state: 'hidden' });
+        await expect(page.getByTestId('android-collection-detail')).toHaveCount(0);
+        const navAfterMiniBack = await inspectBottomNav(page);
+        expect(navAfterMiniBack.buttons.every(b => b.hitSelf)).toBe(true);
+
+        // 5. Lattice in portrait -> back button clears safe-top and returns to home.
+        await page.getByTestId('android-open-lattice-btn').click();
+        await page.locator('.lattice-root').waitFor({ state: 'visible', timeout: 20_000 });
+        await wakePlayerHud(page);
+        const latticeBackBox = await page.locator('.lattice-back').first().boundingBox();
+        expect(latticeBackBox).not.toBeNull();
+        expect(latticeBackBox!.y).toBeGreaterThanOrEqual(44);
+        await page.touchscreen.tap(latticeBackBox!.x + latticeBackBox!.width / 2, latticeBackBox!.y + latticeBackBox!.height / 2);
+        await page.getByTestId('android-home-surface').waitFor({ state: 'visible' });
+    });
+
+    test('phone portrait 390x844: open_player_on_launch empty-track state returns cleanly to library', async ({ page }) => {
+        await page.setViewportSize(ANDROID_VIEWPORTS.phonePortrait);
+        await setupAndroidSession(page, {
+            openPlayerOnLaunch: true,
+            nativeBridge: { safeTop: 44, safeBottom: 24, immersiveCutoutTop: 34 },
+        });
+
+        await page.goto('/', { waitUntil: 'domcontentloaded' });
+        await page.getByTestId('android-player-overlay').waitFor({ state: 'visible', timeout: 20_000 });
+        await wakePlayerHud(page);
+
+        const launchInfo = await inspectPlayerBack(page);
+        const launchBack = launchInfo.backButtons.find(b => b.inViewport);
+        expect(launchBack).toBeDefined();
+        expect(launchBack!.pointerEvents).toBe('auto');
+        expect(launchBack!.hitLandsOnSelf).toBe(true);
+
+        await page.touchscreen.tap(launchBack!.rect.x + launchBack!.rect.w / 2, launchBack!.rect.y + launchBack!.rect.h / 2);
+        await page.getByTestId('android-home-surface').waitFor({ state: 'visible' });
+        await expect(page.getByTestId('android-classic-grid-btn')).toBeVisible();
+    });
+
+    for (const [label, viewport] of [
+        ['tablet 1024x768', ANDROID_VIEWPORTS.tabletTouch],
+        ['phone landscape 844x390', ANDROID_VIEWPORTS.phoneLandscape],
+    ] as const) {
+        test(`${label}: immersive native contract, player sheets (style/quality/queue), and LIFO back stack`, async ({ page }) => {
+            await page.setViewportSize(viewport);
+            await setupAndroidSession(page, { nativeBridge: true });
+            await waitForAndroidHome(page);
+
+            const readImmersiveCalls = () => page.evaluate(() => (
+                ((window as unknown as { __foliaNativeCalls?: AndroidNativeCall[] }).__foliaNativeCalls ?? [])
+                    .filter(call => call.method === 'setImmersiveMode')
+            ));
+
+            // Open playlist -> Play All -> enters player overlay & enables immersive mode.
+            await page.getByTestId('android-collection-card').first().click();
+            await page.getByTestId('android-collection-detail').waitFor({ state: 'visible' });
+            await page.getByTestId('android-collection-play-all').click();
+            await page.getByTestId('android-player-overlay').waitFor({ state: 'visible' });
+
+            await expect.poll(async () => {
+                const calls = await readImmersiveCalls();
+                return calls.at(-1)?.args;
+            }).toEqual([{ enabled: true }]);
+
+            // Open Lyric Style sheet and dismiss via Android hardware back (sheet closes, player stays open).
+            await wakePlayerHudAndClick(page, page.getByTestId('android-lyric-style-btn'));
+            await expect(page.getByTestId('android-lyric-style-sheet')).toBeVisible();
+            await dispatchAndroidBack(page);
+            await expect(page.getByTestId('android-lyric-style-sheet')).toHaveCount(0);
+            await expect(page.getByTestId('android-player-overlay')).toBeVisible();
+
+            // Open Quality sheet and dismiss via close button.
+            await wakePlayerHudAndClick(page, page.getByTestId('android-quality-btn'));
+            await expect(page.getByTestId('android-quality-sheet')).toBeVisible();
+            await page.locator('[data-testid="android-quality-sheet"] button[aria-label="关闭"]').first().click();
+            await expect(page.getByTestId('android-quality-sheet')).toHaveCount(0);
+
+            // Open Queue sheet and dismiss via Android hardware back.
+            await wakePlayerHudAndClick(page, page.getByTestId('android-queue-btn'));
+            await expect(page.getByTestId('android-queue-sheet')).toBeVisible();
+            await expect(page.getByTestId('android-queue-row').first()).toBeVisible();
+            await dispatchAndroidBack(page);
+            await expect(page.getByTestId('android-queue-sheet')).toHaveCount(0);
+
+            // Next hardware back exits player overlay back to home and restores system bars (`enabled: false`).
+            await dispatchAndroidBack(page);
+            await page.getByTestId('android-player-overlay').waitFor({ state: 'hidden' });
+            await expect.poll(async () => {
+                const calls = await readImmersiveCalls();
+                return calls.at(-1)?.args;
+            }).toEqual([{ enabled: false }]);
+        });
+    }
+});
