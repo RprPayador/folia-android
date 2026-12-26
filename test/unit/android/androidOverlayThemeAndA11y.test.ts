@@ -458,7 +458,7 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
             expect(backBtn.hasAttribute('inert')).toBe(false);
             expect(footer.hasAttribute('inert')).toBe(false);
 
-            // Split-landscape mode: verify all 4 split HUD containers get inert when idle
+            // Split-landscape mode: primary controls stay non-inert & visible when idle; only secondary chrome dims softly
             setViewport(1280, 800);
             useAndroidUiStore.setState({ stageStyle: 'split' });
             await act(async () => {
@@ -469,7 +469,12 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
                 vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
             });
             const splitInertRegions = splitAside.querySelectorAll(':scope > div[inert], :scope > div > div[inert]');
-            expect(splitInertRegions.length).toBe(4);
+            expect(splitInertRegions.length).toBe(0);
+            expect(splitAside.getAttribute('data-split-idle')).toBe('true');
+            expect(splitAside.querySelector('[data-testid="android-split-top-bar"]')?.getAttribute('data-idle-dimmed')).toBe('true');
+            expect(splitAside.querySelector('[data-testid="android-split-action-bar"]')?.getAttribute('data-idle-dimmed')).toBe('true');
+            expect(splitAside.querySelector('[data-testid="android-split-like-row"]')?.hasAttribute('inert')).toBe(false);
+            expect(splitAside.querySelector('[data-testid="android-split-transport"]')?.hasAttribute('inert')).toBe(false);
         } finally {
             vi.useRealTimers();
         }

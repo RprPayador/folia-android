@@ -1,0 +1,515 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { motionValue } from 'framer-motion';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+    AndroidPlayerOverlay,
+    FULLSCREEN_HUD_EXIT_MS,
+    resolveFullscreenTrackInfoLayout,
+    type AndroidPlayerOverlayProps,
+} from '../../../src/components/android/AndroidPlayerOverlay';
+import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
+import { WALL_CHROME_IDLE_MS } from '../../../src/components/wall/useWallChromeIdle';
+import ClassicVisualizer, {
+    resolveClassicStageTransition,
+} from '../../../src/components/visualizer/classic/Visualizer';
+import { VisualizerBackdropContext } from '../../../src/components/visualizer/VisualizerBackdrop';
+import { useMotionSettingsStore } from '../../../src/stores/useMotionSettingsStore';
+import { useThemeSettingsStore } from '../../../src/stores/useThemeSettingsStore';
+import { PlayerState, type AudioBands, type Line, type SongResult, type Theme } from '../../../src/types';
+
+// Unit tests for decoupled split-stage idle light-dimming, fullscreen HUD 220ms exit transition,
+// focus-within pause guarantees, daylight contrast tokens, and classic dual lyric tree crossfade choreography.
+
+vi.mock('react-i18next', async importOriginal => {
+    const actual = (await importOriginal()) as Record<string, unknown>;
+    return {
+        ...actual,
+        useTranslation: () => ({ t: (key: string) => key }),
+    };
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const setViewportSize = (width: number, height: number) => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: height });
+    window.dispatchEvent(new Event('resize'));
+};
+
+const makeSong = (id = 'split-track-1'): SongResult => ({
+    id,
+    name: 'Midnight Promenade',
+    artists: [{ name: 'Folia Quartet' }],
+    album: { name: 'Tabletop Echoes', picUrl: 'https://example.com/cover.jpg' },
+    durationMs: 215000,
+    sourceRef: { kind: 'online', providerId: 'netease', mediaId: id },
+} as unknown as SongResult);
+
+const makeLines = (): Line[] => [
+    {
+        id: 'l-1',
+        startTime: 10,
+        endTime: 16,
+        fullText: 'First verse glides across the stage',
+        translation: '第一句歌词滑过舞台',
+        words: [
+            { text: 'First', startTime: 10, endTime: 11 },
+            { text: 'verse', startTime: 11, endTime: 12 },
+        ],
+    },
+    {
+        id: 'l-2',
+        startTime: 16,
+        endTime: 22,
+        fullText: 'Second verse enters smoothly',
+        translation: '第二句平滑切入',
+        words: [{ text: 'Second', startTime: 16, endTime: 18 }],
+    },
+];
+
+const TEST_THEME: Theme = {
+    name: 'Nocturne',
+    backgroundColor: '#0e111a',
+    primaryColor: '#f8fafc',
+    accentColor: '#93c5fd',
+    secondaryColor: '#cbd5e1',
+    fontStyle: 'sans',
+    animationIntensity: 'normal',
+};
+
+const makeAudioBands = (): AudioBands => ({
+    bass: motionValue(0),
+    lowMid: motionValue(0),
+    mid: motionValue(0),
+    vocal: motionValue(0),
+    treble: motionValue(0),
+});
+
+describe('Split-stage idle light-dimming & fullscreen HUD exit transition', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+
+    beforeEach(() => {
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+        useThemeSettingsStore.setState({ isDaylight: false });
+        useMotionSettingsStore.setState(state => ({
+            reducedMotionSurfaces: {
+                ...state.reducedMotionSurfaces,
+                uiMicroMotion: false,
+            },
+            followSystemReducedMotion: false,
+            systemPrefersReducedMotion: false,
+        }));
+        useAndroidUiStore.setState({
+            stageStyle: 'split',
+            isQueueSheetOpen: false,
+            isStylePickerOpen: false,
+            isQualityPickerOpen: false,
+            keepScreenOn: false,
+        });
+    });
+
+    afterEach(async () => {
+        await act(async () => {
+            root.unmount();
+        });
+        container.remove();
+        document.documentElement.removeAttribute('data-android-stage');
+        document.documentElement.removeAttribute('data-android-player-hud');
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const createProps = (overrides: Partial<AndroidPlayerOverlayProps> = {}): AndroidPlayerOverlayProps => ({
+        currentSong: makeSong(),
+        coverUrl: 'https://example.com/cover.jpg',
+        playerState: PlayerState.PLAYING,
+        currentTime: motionValue(32),
+        duration: 215,
+        loopMode: 'all',
+        isLiked: false,
+        isLocalLiked: true,
+        visualizerMode: 'classic',
+        audioQuality: 'lossless',
+        playQueue: [makeSong()],
+        onBack: vi.fn(),
+        onTogglePlay: vi.fn(),
+        onPrevTrack: vi.fn(),
+        onNextTrack: vi.fn(),
+        onSeek: vi.fn(),
+        onToggleLoop: vi.fn(),
+        onToggleLike: vi.fn(),
+        onToggleLocalLike: vi.fn(),
+        onToggleCloudLike: vi.fn(),
+        onVisualizerModeChange: vi.fn(),
+        onAudioQualityChange: vi.fn(),
+        onPlaySong: vi.fn(),
+        onOpenLattice: vi.fn(),
+        onOpenSettings: vi.fn(),
+        ...overrides,
+    });
+
+    it('keeps split-stage primary controls permanently visible and single-tap interactive after 3.5s idle while dimming only secondary chrome', async () => {
+        vi.useFakeTimers();
+        setViewportSize(1480, 924);
+        const onTogglePlay = vi.fn();
+        const onNextTrack = vi.fn();
+        const onSeek = vi.fn();
+
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, createProps({
+                onTogglePlay,
+                onNextTrack,
+                onSeek,
+            })));
+        });
+
+        const splitAside = container.querySelector('[data-testid="android-split-stage-left"]') as HTMLElement;
+        const topBar = splitAside.querySelector('[data-testid="android-split-top-bar"]') as HTMLElement;
+        const likeRow = splitAside.querySelector('[data-testid="android-split-like-row"]') as HTMLElement;
+        const transport = splitAside.querySelector('[data-testid="android-split-transport"]') as HTMLElement;
+        const actionBar = splitAside.querySelector('[data-testid="android-split-action-bar"]') as HTMLElement;
+
+        // Initial active state: nothing dimmed, fullscreen HUD is NOT mounted on initial split mount.
+        expect(container.querySelector('[data-testid="android-player-header"]')).toBeNull();
+        expect(container.querySelector('[data-testid="android-player-footer"]')).toBeNull();
+        expect(splitAside.getAttribute('data-split-idle')).toBe('false');
+        expect(topBar.getAttribute('data-idle-dimmed')).toBe('false');
+        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('false');
+
+        // Advance past 3.5s idle threshold while playing.
+        await act(async () => {
+            vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
+        });
+
+        // Secondary chrome dims softly without inert or pointer-events-none.
+        expect(splitAside.getAttribute('data-split-idle')).toBe('true');
+        expect(topBar.getAttribute('data-idle-dimmed')).toBe('true');
+        expect(topBar.className).toContain('android-split-secondary-chrome');
+        expect(topBar.className).toContain('is-idle-dimmed');
+        expect(topBar.hasAttribute('inert')).toBe(false);
+        expect(topBar.className).not.toContain('opacity-0');
+        expect(topBar.className).not.toContain('pointer-events-none');
+
+        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('true');
+        expect(actionBar.className).toContain('android-split-secondary-chrome');
+        expect(actionBar.className).toContain('is-idle-dimmed');
+        expect(actionBar.hasAttribute('inert')).toBe(false);
+        expect(actionBar.className).not.toContain('opacity-0');
+
+        // Primary controls (like row, scrubber, transport) remain full opacity & non-inert.
+        expect(likeRow.hasAttribute('inert')).toBe(false);
+        expect(likeRow.getAttribute('aria-hidden')).toBeNull();
+        expect(likeRow.className).not.toContain('opacity-0');
+        expect(likeRow.className).not.toContain('is-idle-dimmed');
+
+        expect(transport.hasAttribute('inert')).toBe(false);
+        expect(transport.getAttribute('aria-hidden')).toBeNull();
+        expect(transport.className).not.toContain('opacity-0');
+        expect(transport.className).not.toContain('is-idle-dimmed');
+
+        // Single-click play/pause and next track work immediately in idle state without waking first.
+        const playBtn = transport.querySelector('[data-testid="android-player-toggle-play"]') as HTMLButtonElement;
+        const nextBtn = transport.querySelector('button[aria-label="android.actions.next"]') as HTMLButtonElement;
+        const scrubberInput = transport.querySelector('.android-scrubber-input') as HTMLInputElement;
+
+        await act(async () => {
+            playBtn.click();
+            nextBtn.click();
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+            setter?.call(scrubberInput, '90');
+            scrubberInput.dispatchEvent(new Event('change', { bubbles: true }));
+            scrubberInput.dispatchEvent(new Event('pointerup', { bubbles: true }));
+        });
+        expect(onTogglePlay).toHaveBeenCalledTimes(1);
+        expect(onNextTrack).toHaveBeenCalledTimes(1);
+        expect(onSeek).toHaveBeenCalledWith(90);
+
+        // Pointer activity wakes secondary chrome back to full opacity.
+        await act(async () => {
+            window.dispatchEvent(new Event('pointermove', { bubbles: true }));
+        });
+        expect(splitAside.getAttribute('data-split-idle')).toBe('false');
+        expect(topBar.getAttribute('data-idle-dimmed')).toBe('false');
+        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('false');
+    });
+
+    it('keeps split-stage secondary chrome at full opacity while keyboard focus stays inside top bar, transport, or action bar', async () => {
+        vi.useFakeTimers();
+        setViewportSize(1480, 924);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, createProps()));
+        });
+
+        const splitAside = container.querySelector('[data-testid="android-split-stage-left"]') as HTMLElement;
+        const topBar = splitAside.querySelector('[data-testid="android-split-top-bar"]') as HTMLElement;
+        const actionBar = splitAside.querySelector('[data-testid="android-split-action-bar"]') as HTMLElement;
+        const styleBtn = actionBar.querySelector('[data-testid="android-lyric-style-btn"]') as HTMLButtonElement;
+
+        // Focus inside bottom action bar -> pauseOnFocusWithin holds full opacity past 3.5s.
+        await act(async () => {
+            styleBtn.focus();
+            window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+            vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 1500);
+        });
+        expect(topBar.getAttribute('data-idle-dimmed')).toBe('false');
+        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('false');
+        expect(styleBtn.hasAttribute('inert')).toBe(false);
+
+        // Blur -> after 3.5s secondary chrome dims softly; focusin restores immediately.
+        await act(async () => {
+            styleBtn.blur();
+            window.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+            vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
+        });
+        expect(topBar.getAttribute('data-idle-dimmed')).toBe('true');
+        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('true');
+
+        await act(async () => {
+            styleBtn.focus();
+            window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        });
+        expect(topBar.getAttribute('data-idle-dimmed')).toBe('false');
+        expect(actionBar.getAttribute('data-idle-dimmed')).toBe('false');
+    });
+
+    it('fades out fullscreen HUD over 220ms with immediate inert & pointer-events-none when switching back to split-landscape, and handles rapid re-toggle & reduced motion', async () => {
+        vi.useFakeTimers();
+        setViewportSize(1480, 924);
+        useAndroidUiStore.setState({ stageStyle: 'fullscreen' });
+
+        const props = createProps();
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, props));
+        });
+
+        expect(container.querySelector('[data-testid="android-player-header"]')?.getAttribute('data-hud-exiting')).toBe('false');
+        expect(container.querySelector('[data-testid="android-player-footer"]')?.getAttribute('data-hud-exiting')).toBe('false');
+
+        // Switch from fullscreen -> split-landscape.
+        await act(async () => {
+            useAndroidUiStore.setState({ stageStyle: 'split' });
+        });
+
+        // Immediately at frame 0: header & footer remain mounted in exiting state with inert + pointer-events-none + android-hud-out.
+        const exitingHeader = container.querySelector('[data-testid="android-player-header"]') as HTMLElement | null;
+        const exitingFooter = container.querySelector('[data-testid="android-player-footer"]') as HTMLElement | null;
+        expect(exitingHeader).not.toBeNull();
+        expect(exitingFooter).not.toBeNull();
+        expect(exitingHeader?.getAttribute('data-hud-exiting')).toBe('true');
+        expect(exitingHeader?.hasAttribute('inert')).toBe(true);
+        expect(exitingHeader?.getAttribute('aria-hidden')).toBe('true');
+        expect(exitingHeader?.className).toContain('android-hud-out');
+        expect(exitingHeader?.className).toContain('pointer-events-none');
+
+        expect(exitingFooter?.getAttribute('data-hud-exiting')).toBe('true');
+        expect(exitingFooter?.hasAttribute('inert')).toBe(true);
+        expect(exitingFooter?.getAttribute('aria-hidden')).toBe('true');
+        expect(exitingFooter?.className).toContain('android-hud-out');
+        expect(exitingFooter?.className).toContain('pointer-events-none');
+
+        // No duplicate active control testids during the 220ms overlap.
+        expect(container.querySelectorAll('[data-testid="android-player-back"]').length).toBe(1);
+        expect(container.querySelectorAll('[data-testid="android-player-toggle-play"]').length).toBe(1);
+
+        // Still mounted halfway through the 220ms exit.
+        await act(async () => {
+            vi.advanceTimersByTime(Math.floor(FULLSCREEN_HUD_EXIT_MS / 2));
+        });
+        expect(container.querySelector('[data-testid="android-player-header"]')).not.toBeNull();
+        expect(container.querySelector('[data-testid="android-player-footer"]')).not.toBeNull();
+
+        // Unmounts cleanly once 220ms elapses.
+        await act(async () => {
+            vi.advanceTimersByTime(FULLSCREEN_HUD_EXIT_MS);
+        });
+        expect(container.querySelector('[data-testid="android-player-header"]')).toBeNull();
+        expect(container.querySelector('[data-testid="android-player-footer"]')).toBeNull();
+
+        // Rapid toggle: fullscreen -> split -> fullscreen within 220ms cancels unmount.
+        await act(async () => {
+            useAndroidUiStore.setState({ stageStyle: 'fullscreen' });
+        });
+        await act(async () => {
+            useAndroidUiStore.setState({ stageStyle: 'split' });
+            vi.advanceTimersByTime(80);
+            useAndroidUiStore.setState({ stageStyle: 'fullscreen' });
+            vi.advanceTimersByTime(FULLSCREEN_HUD_EXIT_MS + 50);
+        });
+        expect(container.querySelector('[data-testid="android-player-header"]')?.getAttribute('data-hud-exiting')).toBe('false');
+        expect(container.querySelector('[data-testid="android-player-footer"]')?.hasAttribute('inert')).toBe(false);
+
+        // Reduced motion: switching fullscreen -> split unmounts fullscreen HUD immediately (0ms).
+        await act(async () => {
+            useMotionSettingsStore.setState(state => ({
+                reducedMotionSurfaces: {
+                    ...state.reducedMotionSurfaces,
+                    uiMicroMotion: true,
+                },
+            }));
+        });
+        await act(async () => {
+            useAndroidUiStore.setState({ stageStyle: 'split' });
+        });
+        expect(container.querySelector('[data-testid="android-player-header"]')).toBeNull();
+        expect(container.querySelector('[data-testid="android-player-footer"]')).toBeNull();
+    });
+
+    it('preserves fullscreen 3.5s auto-hide and top-left track info rebalancing on phone portrait, phone landscape, and tablet portrait', async () => {
+        vi.useFakeTimers();
+        const cases: Array<{ label: string; width: number; height: number; isTablet: boolean; isPhoneLandscape: boolean }> = [
+            { label: 'phone-portrait', width: 390, height: 844, isTablet: false, isPhoneLandscape: false },
+            { label: 'phone-landscape', width: 844, height: 390, isTablet: false, isPhoneLandscape: true },
+            { label: 'tablet-portrait', width: 800, height: 1280, isTablet: true, isPhoneLandscape: false },
+        ];
+
+        for (const item of cases) {
+            setViewportSize(item.width, item.height);
+            useAndroidUiStore.setState({ stageStyle: 'auto' });
+
+            await act(async () => {
+                root.render(React.createElement(AndroidPlayerOverlay, {
+                    ...createProps(),
+                    key: item.label,
+                }));
+            });
+
+            await act(async () => {
+                vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
+            });
+
+            const footer = container.querySelector('[data-testid="android-player-footer"]') as HTMLElement;
+            const trackInfo = container.querySelector('[data-testid="android-fullscreen-track-info"]') as HTMLElement;
+            const expectedLayout = resolveFullscreenTrackInfoLayout({
+                isTablet: item.isTablet,
+                isPhoneLandscape: item.isPhoneLandscape,
+                hudVisible: false,
+            });
+
+            expect(footer.hasAttribute('inert'), item.label).toBe(true);
+            expect(trackInfo.getAttribute('data-hud-hidden'), item.label).toBe('true');
+            expect(trackInfo.style.transform, item.label).toBe(
+                `translate3d(${expectedLayout.translateX}px, ${expectedLayout.translateY}px, 0)`,
+            );
+        }
+    });
+
+    it('declares dark & daylight split secondary idle opacity tokens, android-hud-out keyframes, and reduced-motion overrides in android.css', () => {
+        const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+        expect(css).toContain('--android-split-secondary-idle-opacity: 0.36;');
+        expect(css).toContain('--android-split-secondary-idle-opacity: 0.44;');
+        expect(css).toContain('.android-split-secondary-chrome.is-idle-dimmed:not(:focus-within)');
+        expect(css).toContain('@keyframes android-hud-out');
+        expect(css).toContain('.android-hud-out');
+        expect(css).toContain('pointer-events: none !important;');
+        expect(css).toMatch(/html\[data-reduce-motion~='uiMicroMotion'\][\s\S]*?\.android-split-secondary-chrome/);
+        expect(css).toMatch(/html\[data-reduce-motion~='uiMicroMotion'\][\s\S]*?\.android-hud-out/);
+    });
+});
+
+describe('Classic Visualizer dual lyric tree crossfade choreography', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+
+    beforeEach(() => {
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+        useMotionSettingsStore.setState(state => ({
+            reducedMotionSurfaces: {
+                ...state.reducedMotionSurfaces,
+                uiMicroMotion: false,
+            },
+            followSystemReducedMotion: false,
+            systemPrefersReducedMotion: false,
+        }));
+        document.documentElement.setAttribute('data-android-stage', 'split-landscape');
+    });
+
+    afterEach(async () => {
+        await act(async () => {
+            root.unmount();
+        });
+        container.remove();
+        document.documentElement.removeAttribute('data-android-stage');
+        vi.restoreAllMocks();
+    });
+
+    it('resolves staged exit/enter durations in normal mode and 0ms in reduced motion mode', () => {
+        const normal = resolveClassicStageTransition(false);
+        expect(normal.exitDuration).toBeGreaterThan(0);
+        expect(normal.enterDuration).toBeGreaterThan(0);
+        expect(normal.exitDuration + normal.enterDuration).toBeLessThanOrEqual(0.42);
+
+        const reduced = resolveClassicStageTransition(true);
+        expect(reduced.exitDuration).toBe(0);
+        expect(reduced.enterDuration).toBe(0);
+    });
+
+    it('orchestrates split <-> fullscreen lyric tree swaps on data-android-stage change and respects reduceMicroMotion', async () => {
+        const lines = makeLines();
+        const renderClassic = () => React.createElement(
+            VisualizerBackdropContext.Provider,
+            { value: { pointerArea: null } },
+            React.createElement(ClassicVisualizer, {
+                currentTime: motionValue(11),
+                currentLineIndex: 0,
+                lines,
+                theme: TEST_THEME,
+                audioPower: motionValue(0),
+                audioBands: makeAudioBands(),
+                showText: true,
+            }),
+        );
+
+        // Start in split-landscape with reduced motion enabled so mode="wait" completes deterministically in JSDOM.
+        useMotionSettingsStore.setState(state => ({
+            reducedMotionSurfaces: {
+                ...state.reducedMotionSurfaces,
+                uiMicroMotion: true,
+            },
+        }));
+        await act(async () => {
+            root.render(renderClassic());
+        });
+
+        let wrapper = container.querySelector('[data-testid="classic-stage-lyrics-transition"]');
+        expect(wrapper?.getAttribute('data-stage-tree')).toBe('split');
+        expect(wrapper?.getAttribute('data-reduced-motion')).toBe('true');
+        expect(container.querySelector('[data-testid="split-stage-focus-lyrics"]')).not.toBeNull();
+
+        // Switch data-android-stage -> fullscreen: swaps cleanly to fullscreen tree without overlapping split tree.
+        await act(async () => {
+            document.documentElement.setAttribute('data-android-stage', 'fullscreen');
+            await Promise.resolve();
+        });
+        await act(async () => {
+            await new Promise(resolveDelay => setTimeout(resolveDelay, 30));
+        });
+
+        wrapper = container.querySelector('[data-testid="classic-stage-lyrics-transition"]');
+        expect(wrapper?.getAttribute('data-stage-tree')).toBe('fullscreen');
+        expect(container.querySelector('[data-testid="split-stage-focus-lyrics"]')).toBeNull();
+
+        // Switch back to full motion and verify reduced-motion attribute updates reactively.
+        await act(async () => {
+            useMotionSettingsStore.setState(state => ({
+                reducedMotionSurfaces: {
+                    ...state.reducedMotionSurfaces,
+                    uiMicroMotion: false,
+                },
+                followSystemReducedMotion: false,
+                systemPrefersReducedMotion: false,
+            }));
+        });
+        wrapper = container.querySelector('[data-testid="classic-stage-lyrics-transition"]');
+        expect(wrapper?.getAttribute('data-reduced-motion')).toBe('false');
+    });
+});

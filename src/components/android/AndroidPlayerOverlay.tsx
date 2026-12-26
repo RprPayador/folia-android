@@ -50,10 +50,11 @@ import { useAndroidViewport } from './useAndroidViewport';
 import './android.css';
 
 // Touch-first Android Player HUD: fullscreen lyrics by default on phones/portrait, toggleable Split Stage on tablet landscape.
-// 两种舞台的控件都由同一个空闲时钟管（useWallChromeIdle）：播放中且没有面板开着时，空闲 3.5 秒后整层控件隐去，
-// 分屏与全屏一样；暂停或面板开着时常显。曲目信息（封面小卡 + 歌名）在全屏里是角落里的常驻小卡，不跟着隐去。
-// 分屏的左栏常驻挂载、靠 transform 滑进滑出（合成器动画），右边的歌词层改几何（left / width）用同一时长过渡，
-// 所以两种舞台之间不再瞬跳。
+// 空闲时钟仍由 useWallChromeIdle 驱动：全屏态播放中且无面板打开时，空闲 3.5 秒后隐藏顶底交互控件并设为 inert，
+// 左上角曲目信息平滑移至安全区边角；平板横屏分屏左栏则保持封面、曲目信息、喜欢行、进度条与主播控常驻可见且可直接交互，
+// 仅对顶栏与底部次级工具栏施加柔和轻降噪，任意交互或焦点进入时平滑恢复。
+// 分屏的左栏常驻挂载、靠 transform 滑进滑出（合成器动画），全屏顶底栏切回分屏时立即失活并在 220ms 内平滑淡出，
+// 与右边的歌词层 420ms 几何过渡自然衔接。
 
 export interface AndroidPlayerOverlayProps {
     currentSong: SongResult | null;
@@ -115,6 +116,8 @@ const LARGE_ARTWORK_PX = 600;
 const HEADER_ARTWORK_PX = 256;
 const QUEUE_THUMB_PX = 96;
 const QUEUE_ROW_HEIGHT = 62;
+/** Duration (ms) for the fullscreen HUD header/footer fade-out when transitioning back to split-landscape. */
+export const FULLSCREEN_HUD_EXIT_MS = 220;
 
 const readSafeBottomPx = (): number => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
@@ -692,6 +695,32 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
         pauseOnFocusWithin: hudFocusTargets,
     });
     const hudVisible = !hudIdle;
+    const splitSecondaryDimmed = isSplitLandscape && hudIdle;
+
+    // Keep fullscreen HUD mounted briefly when switching back to split-landscape so header & footer fade out
+    // smoothly over 220ms instead of vanishing on frame 0 while the left split panel slides in over 420ms.
+    const [isFullscreenHudMounted, setIsFullscreenHudMounted] = useState(!isSplitLandscape);
+    useEffect(() => {
+        if (!isSplitLandscape) {
+            setIsFullscreenHudMounted(true);
+            return undefined;
+        }
+        if (!isFullscreenHudMounted) {
+            return undefined;
+        }
+        if (reduceMicroMotion || !isPresent) {
+            setIsFullscreenHudMounted(false);
+            return undefined;
+        }
+        const timer = window.setTimeout(() => {
+            setIsFullscreenHudMounted(false);
+        }, FULLSCREEN_HUD_EXIT_MS);
+        return () => window.clearTimeout(timer);
+    }, [isFullscreenHudMounted, isPresent, isSplitLandscape, reduceMicroMotion]);
+
+    const showFullscreenHud = !isSplitLandscape || (isFullscreenHudMounted && !reduceMicroMotion && isPresent);
+    const isFullscreenHudExiting = isSplitLandscape && showFullscreenHud;
+    const isFullscreenHudInteractive = !isFullscreenHudExiting;
 
     const rawArtwork = coverUrl || (currentSong ? getSongCoverUrl(currentSong) : '') || '';
     const largeArtwork = rawArtwork ? getSizedCoverUrl(rawArtwork, LARGE_ARTWORK_PX) : '';
@@ -1318,13 +1347,19 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             data-exiting={!isPresent ? 'true' : undefined}
             inert={!isPresent || undefined}
         >
-            {/* Fullscreen Lyrics HUD (default on phone portrait/landscape & tablet portrait). Mounted only while it is the
-                stage, so its controls are the only ones on screen; it fades in where the split panel has slid away. */}
-            {!isSplitLandscape && (
+            {/* Fullscreen Lyrics HUD (default on phone portrait/landscape & tablet portrait). Fades in when entering
+                fullscreen and fades out smoothly over 220ms (immediately inert & pointer-events-none) when returning
+                to split-landscape so it dovetails with the 420ms split-panel slide-in. */}
+            {showFullscreenHud && (
                 <>
                     <header
                         data-testid="android-player-header"
-                        className={`android-surface-tokens android-fullscreen-hud${isDaylight ? ' is-daylight' : ''} android-hud-in pointer-events-none fixed inset-x-0 top-0 z-10 flex items-center gap-3 ${
+                        data-hud-exiting={isFullscreenHudExiting ? 'true' : 'false'}
+                        inert={isFullscreenHudExiting || undefined}
+                        aria-hidden={isFullscreenHudExiting || undefined}
+                        className={`android-surface-tokens android-fullscreen-hud${isDaylight ? ' is-daylight' : ''} ${
+                            isFullscreenHudExiting ? 'android-hud-out' : 'android-hud-in'
+                        } pointer-events-none fixed inset-x-0 top-0 z-10 flex items-center gap-3 ${
                             isPhoneLandscape ? 'pb-1' : 'pb-5'
                         }`}
                         style={{
@@ -1345,11 +1380,13 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                             ref={fullscreenBackRef}
                             type="button"
                             onClick={onBack}
-                            data-testid="android-player-back"
+                            data-testid={isFullscreenHudInteractive ? 'android-player-back' : undefined}
                             aria-label={t('android.actions.backToLibrary')}
-                            inert={!hudVisible}
-                            aria-hidden={!hudVisible || undefined}
-                            className={`android-touch-target android-hud-pill-btn relative z-10 inline-flex shrink-0 items-center justify-center rounded-full transition-opacity duration-300 active:scale-95 ${hudFade(hudVisible)}`}
+                            inert={!hudVisible || isFullscreenHudExiting}
+                            aria-hidden={!hudVisible || isFullscreenHudExiting || undefined}
+                            className={`android-touch-target android-hud-pill-btn relative z-10 inline-flex shrink-0 items-center justify-center rounded-full transition-opacity duration-300 active:scale-95 ${
+                                isFullscreenHudExiting ? 'pointer-events-none' : hudFade(hudVisible)
+                            }`}
                         >
                             <ChevronLeft size={22} />
                         </button>
@@ -1406,9 +1443,11 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                                 type="button"
                                 onClick={onOpenSettings}
                                 aria-label={t('android.actions.settings')}
-                                inert={!hudVisible}
-                                aria-hidden={!hudVisible || undefined}
-                                className={`android-touch-target android-hud-pill-btn relative z-10 flex shrink-0 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-300 active:scale-95 ${hudFade(hudVisible)}`}
+                                inert={!hudVisible || isFullscreenHudExiting}
+                                aria-hidden={!hudVisible || isFullscreenHudExiting || undefined}
+                                className={`android-touch-target android-hud-pill-btn relative z-10 flex shrink-0 items-center justify-center rounded-full transition-[opacity,transform,background-color] duration-300 active:scale-95 ${
+                                    isFullscreenHudExiting ? 'pointer-events-none' : hudFade(hudVisible)
+                                }`}
                             >
                                 <Settings size={20} />
                             </button>
@@ -1418,11 +1457,14 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     <footer
                         ref={fullscreenFooterRef}
                         data-testid="android-player-footer"
-                        inert={!hudVisible}
-                        aria-hidden={!hudVisible || undefined}
-                        className={`android-surface-tokens android-fullscreen-hud${isDaylight ? ' is-daylight' : ''} android-hud-in android-hud-scrim-bottom fixed inset-x-0 bottom-0 z-10 transition-opacity duration-300 ${
+                        data-hud-exiting={isFullscreenHudExiting ? 'true' : 'false'}
+                        inert={!hudVisible || isFullscreenHudExiting}
+                        aria-hidden={!hudVisible || isFullscreenHudExiting || undefined}
+                        className={`android-surface-tokens android-fullscreen-hud${isDaylight ? ' is-daylight' : ''} ${
+                            isFullscreenHudExiting ? 'android-hud-out pointer-events-none' : `android-hud-in ${hudFade(hudVisible)}`
+                        } android-hud-scrim-bottom fixed inset-x-0 bottom-0 z-10 transition-opacity duration-300 ${
                             isPhoneLandscape ? 'pt-1.5' : 'pt-10'
-                        } ${hudFade(hudVisible)}`}
+                        }`}
                         style={{
                             paddingBottom: isPhoneLandscape
                                 ? 'calc(var(--folia-safe-bottom) + 6px)'
@@ -1437,29 +1479,29 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
                     >
                         {viewport.isTablet ? (
                             <div className="mx-auto w-full max-w-[680px] space-y-2.5">
-                                {renderDualLikeRow('tablet', true)}
+                                {renderDualLikeRow('tablet', isFullscreenHudInteractive)}
                                 <div className="mx-auto w-full max-w-[520px] space-y-1.5">
                                     {renderScrubber(false)}
-                                    {renderTransportRow('tablet', true)}
+                                    {renderTransportRow('tablet', isFullscreenHudInteractive)}
                                 </div>
-                                <div className="pt-0.5">{renderActionBar('tablet', true)}</div>
+                                <div className="pt-0.5">{renderActionBar('tablet', isFullscreenHudInteractive)}</div>
                             </div>
                         ) : isPhoneLandscape ? (
                             <div className="w-full space-y-0.5">
                                 {renderScrubber(true)}
                                 <div className="relative z-20 flex w-full items-center gap-3">
-                                    {renderTransportRow('phone-landscape', true)}
-                                    {renderActionBar('phone-landscape', true)}
+                                    {renderTransportRow('phone-landscape', isFullscreenHudInteractive)}
+                                    {renderActionBar('phone-landscape', isFullscreenHudInteractive)}
                                 </div>
                             </div>
                         ) : (
                             <div className="w-full space-y-2.5">
-                                {renderDualLikeRow('phone-portrait', true)}
+                                {renderDualLikeRow('phone-portrait', isFullscreenHudInteractive)}
                                 <div className="space-y-1.5">
                                     {renderScrubber(false)}
-                                    {renderTransportRow('phone-portrait', true)}
+                                    {renderTransportRow('phone-portrait', isFullscreenHudInteractive)}
                                 </div>
-                                <div className="pt-1">{renderActionBar('phone-portrait', true)}</div>
+                                <div className="pt-1">{renderActionBar('phone-portrait', isFullscreenHudInteractive)}</div>
                             </div>
                         )}
                     </footer>
@@ -1472,6 +1514,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
             <aside
                 data-testid="android-split-stage-left"
                 data-compact-split={isCompactSplitHeight ? 'true' : 'false'}
+                data-split-idle={splitSecondaryDimmed ? 'true' : 'false'}
                 inert={!isSplitLandscape}
                 className={`android-surface-tokens android-split-panel${isDaylight ? ' is-daylight' : ''} fixed inset-y-0 left-0 z-10 flex w-[42%] flex-col overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}`}
                 style={{
@@ -1491,9 +1534,11 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
 
                 <div
                     ref={splitTopBarRef}
-                    inert={!hudVisible}
-                    aria-hidden={!hudVisible || undefined}
-                    className={`relative z-10 flex shrink-0 items-center justify-between gap-2 transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                    data-testid="android-split-top-bar"
+                    data-idle-dimmed={splitSecondaryDimmed ? 'true' : 'false'}
+                    className={`android-split-secondary-chrome pointer-events-auto relative z-10 flex shrink-0 items-center justify-between gap-2${
+                        splitSecondaryDimmed ? ' is-idle-dimmed' : ''
+                    }`}
                 >
                     <button
                         type="button"
@@ -1558,18 +1603,16 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
 
                     <div
                         ref={splitLikeRowRef}
-                        inert={!hudVisible}
-                        aria-hidden={!hudVisible || undefined}
-                        className={`${isCompactSplitHeight ? 'mt-2' : 'mt-3'} w-full max-w-[420px] transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                        data-testid="android-split-like-row"
+                        className={`${isCompactSplitHeight ? 'mt-2' : 'mt-3'} pointer-events-auto w-full max-w-[420px]`}
                     >
                         {renderDualLikeRow('tablet', isSplitLandscape)}
                     </div>
 
                     <div
                         ref={splitTransportRef}
-                        inert={!hudVisible}
-                        aria-hidden={!hudVisible || undefined}
-                        className={`${isCompactSplitHeight ? 'mt-2 space-y-1.5' : 'mt-4 space-y-2'} w-full max-w-[420px] transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                        data-testid="android-split-transport"
+                        className={`${isCompactSplitHeight ? 'mt-2 space-y-1.5' : 'mt-4 space-y-2'} pointer-events-auto w-full max-w-[420px]`}
                     >
                         {renderScrubber(isCompactSplitHeight)}
                         {renderTransportRow('tablet', isSplitLandscape)}
@@ -1577,9 +1620,11 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = ({
 
                     <div
                         ref={splitActionBarRef}
-                        inert={!hudVisible}
-                        aria-hidden={!hudVisible || undefined}
-                        className={`${isCompactSplitHeight ? 'mt-2' : 'mt-4'} w-full max-w-[496px] transition-opacity duration-300 ${hudFade(hudVisible)}`}
+                        data-testid="android-split-action-bar"
+                        data-idle-dimmed={splitSecondaryDimmed ? 'true' : 'false'}
+                        className={`android-split-secondary-chrome pointer-events-auto ${isCompactSplitHeight ? 'mt-2' : 'mt-4'} w-full max-w-[496px]${
+                            splitSecondaryDimmed ? ' is-idle-dimmed' : ''
+                        }`}
                     >
                         {renderActionBar('tablet', isSplitLandscape)}
                     </div>
