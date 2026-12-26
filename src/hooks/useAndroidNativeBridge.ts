@@ -831,7 +831,8 @@ export const useAndroidNativeBridge = ({
         const plugin = getAndroidNativePlugin();
         if (!plugin) return undefined;
 
-        const dismissalController = dismissalControllerRef.current!;
+        const dismissalController = dismissalControllerRef.current;
+        if (!dismissalController) return undefined;
         if (!currentSong) {
             dismissalController.syncWithPlayback({ hasSong: false, effectiveIsPlaying: false });
             pushMediaStateRef.current = null;
