@@ -24,6 +24,7 @@ import { getStoredBoolean, getStoredString, removeStoredKey, setStoredBoolean, s
 import { setStatusMessage } from './useStatusMessageStore';
 import { nextLoopMode } from '../utils/loopMode';
 import i18n from '../i18n/config';
+import { pruneAudioCacheToLimit } from '../services/repositories/cacheRepository';
 
 export const CACHE_SIZE_KEY = 'folia_cache_size';
 
@@ -393,6 +394,18 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
             localStorage.setItem(MEDIA_CACHE_LIMIT_GB_KEY, String(next));
         }
         set({ mediaCacheLimitGb: next });
+        const limitBytes = next * 1024 * 1024 * 1024;
+        if (typeof window !== 'undefined' && typeof window.electron?.setMediaCacheLimit === 'function') {
+            void window.electron.setMediaCacheLimit(limitBytes).catch(() => {
+                // An older main process without the channel prunes nothing.
+            });
+            return;
+        }
+        if (limitBytes > 0) {
+            void pruneAudioCacheToLimit(limitBytes).catch((error: unknown) => {
+                console.warn('[AudioCache] Failed to prune Dexie audio cache after changing mediaCacheLimitGb', error);
+            });
+        }
     },
     handleSetQueueAddBehavior: (behavior) => {
         if (typeof window !== 'undefined') {

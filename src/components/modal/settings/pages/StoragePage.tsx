@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LYRIC_EXPORT_COMMAND_ID } from '../../../command-palette/commands/lyricExportCommands';
 import ConfirmDialog from '../../../shared/ConfirmDialog';
+import { announceCacheLimit } from '../../../../services/audioCache';
 import { clearAllData } from '../../../../services/db';
 import { openCommandPaletteCommand } from '../../../../stores/useAppViewStore';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
@@ -34,7 +35,7 @@ const StoragePage: React.FC = () => {
     const { t } = useTranslation();
     const { isElectron, isAndroid, viewProps } = useSettingsPage();
     const { isDaylight } = useSettingsKitTheme();
-    const { cacheDirectory, cacheDirectoryIsDefault, cacheDirectoryStatus, cacheSizes, isCleaning, mediaCount, onChooseCacheDirectory, onClear } = viewProps.storage;
+    const { cacheDirectory, cacheDirectoryIsDefault, cacheDirectoryStatus, cacheSizes, isCleaning, mediaCount, onChooseCacheDirectory, onClear, onRefreshCacheUsage } = viewProps.storage;
     const mediaCacheEnabled = useAudioSettingsStore(state => state.enableMediaCache);
     const setMediaCacheEnabled = useAudioSettingsStore(state => state.handleToggleMediaCache);
     const cacheLimitGb = useAudioSettingsStore(state => state.mediaCacheLimitGb);
@@ -85,6 +86,12 @@ const StoragePage: React.FC = () => {
         window.location.reload();
     };
 
+    const handleCacheLimitChange = async (nextGb: number) => {
+        setCacheLimitGb(nextGb);
+        await announceCacheLimit(nextGb * 1024 * 1024 * 1024);
+        await onRefreshCacheUsage?.();
+    };
+
     return (
         <>
             <Group def={MEDIA}>
@@ -110,7 +117,9 @@ const StoragePage: React.FC = () => {
                                 value: String(gigabytes),
                                 label: gigabytes === 0 ? t('options.mediaCacheLimitNone') : `${gigabytes} GB`,
                             }))}
-                            onChange={value => setCacheLimitGb(Number(value))}
+                            onChange={value => {
+                                void handleCacheLimitChange(Number(value));
+                            }}
                         />
                     </Row>
                 )}
