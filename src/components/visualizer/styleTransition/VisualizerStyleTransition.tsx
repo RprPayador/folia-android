@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { VisualizerMode } from '../../../types';
+import { ANDROID_SPLIT_STAGE_INSET_LEFT_RATIO, type SplitStageLayoutInfo } from '../definition';
+import { SplitStageLayoutContext, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
 import { VisualizerBackdropContext } from '../VisualizerBackdrop';
 import { holdTurns } from '../preview/pictureTurns';
 import { FirstFrameContext, type FirstFrameReport } from './firstFrame';
@@ -67,6 +69,8 @@ interface StyleLayerProps {
     transition: LayerTransition | null;
     onLeft: (key: number) => void;
     onStart: (key: number) => void;
+    selfBackdrop: boolean;
+    isSplitLandscape: boolean;
     children: React.ReactNode;
 }
 
@@ -77,12 +81,25 @@ interface StyleLayerProps {
  * back button and the player panel guide. At rest the box has no opacity, filter or transform, so it
  * groups nothing: the style's layers stack with the stage layers as they did without it.
  */
-const StyleLayer: React.FC<StyleLayerProps> = ({ style, transition, onLeft, onStart, children }) => {
+const StyleLayer: React.FC<StyleLayerProps> = ({
+    style,
+    transition,
+    onLeft,
+    onStart,
+    selfBackdrop,
+    isSplitLandscape,
+    children,
+}) => {
     const ref = useRef<HTMLDivElement | null>(null);
     useLayerAnimation(ref, style, transition, onLeft, holdTurns);
     const { key, leaving } = style;
     const backdrop = useContext(VisualizerBackdropContext);
     const frame = useMemo(() => (backdrop && leaving ? { ...backdrop, pointerArea: null } : backdrop), [backdrop, leaving]);
+    const splitStageLayout = useMemo<SplitStageLayoutInfo>(() => ({
+        isSplitLandscape,
+        insetLeftRatio: isSplitLandscape ? ANDROID_SPLIT_STAGE_INSET_LEFT_RATIO : 0,
+        selfBackdrop,
+    }), [isSplitLandscape, selfBackdrop]);
     // Only the new style of a switch that waits starts it, so a report that changes nothing (a style
     // that reports again on a new song, the style leaving) sets no state: React keeps such an update
     // queued, and the renders after it started again from the styles before the switch.
@@ -111,10 +128,19 @@ const StyleLayer: React.FC<StyleLayerProps> = ({ style, transition, onLeft, onSt
     }, [onStart, key]);
 
     return (
-        <div ref={ref} className="absolute inset-0" style={{ pointerEvents: 'none' }} inert={leaving} data-visualizer-style={style.value}>
-            <VisualizerBackdropContext.Provider value={frame}>
-                <FirstFrameContext.Provider value={firstFrame}>{children}</FirstFrameContext.Provider>
-            </VisualizerBackdropContext.Provider>
+        <div
+            ref={ref}
+            className="absolute inset-0"
+            style={{ pointerEvents: 'none' }}
+            inert={leaving}
+            data-visualizer-style={style.value}
+            data-visualizer-self-backdrop={selfBackdrop ? 'true' : undefined}
+        >
+            <SplitStageLayoutContext.Provider value={splitStageLayout}>
+                <VisualizerBackdropContext.Provider value={frame}>
+                    <FirstFrameContext.Provider value={firstFrame}>{children}</FirstFrameContext.Provider>
+                </VisualizerBackdropContext.Provider>
+            </SplitStageLayoutContext.Provider>
         </div>
     );
 };
@@ -125,17 +151,36 @@ interface VisualizerStyleTransitionProps {
     /** The transition a switch plays, or null to cut. */
     transition: LayerTransition | null;
     renderStyle: (mode: VisualizerMode) => React.ReactNode;
+    /** Dynamic check for whether a style draws its own full-bleed backdrop instead of the shared background. */
+    isSelfBackdrop?: (mode: VisualizerMode) => boolean;
+    /** Disables Android split-stage framing context in preview or static hosts. */
+    disableSplitStage?: boolean;
 }
 
-const VisualizerStyleTransition: React.FC<VisualizerStyleTransitionProps> = ({ styleSwitch, transition, renderStyle }) => {
+const VisualizerStyleTransition: React.FC<VisualizerStyleTransitionProps> = ({
+    styleSwitch,
+    transition,
+    renderStyle,
+    isSelfBackdrop,
+    disableSplitStage = false,
+}) => {
     const { styles, onLeft, onStart } = styleSwitch;
     const frameStyle = useContext(StyleFrameContext);
+    const isSplitLandscape = useIsAndroidSplitLandscapeStage(disableSplitStage);
 
     // Oldest first: the new style is drawn over the leaving one, and neither box moves in the page.
     return (
         <>
             {styles.map(style => (
-                <StyleLayer key={style.key} style={style} transition={transition} onLeft={onLeft} onStart={onStart}>
+                <StyleLayer
+                    key={style.key}
+                    style={style}
+                    transition={transition}
+                    onLeft={onLeft}
+                    onStart={onStart}
+                    selfBackdrop={isSelfBackdrop?.(style.value) ?? false}
+                    isSplitLandscape={isSplitLandscape}
+                >
                     {frameStyle ? frameStyle(style.value, renderStyle(style.value)) : renderStyle(style.value)}
                 </StyleLayer>
             ))}

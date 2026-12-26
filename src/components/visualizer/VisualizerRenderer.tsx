@@ -1,6 +1,6 @@
 import React, { useDeferredValue, useLayoutEffect, useMemo } from 'react';
 import { type VisualizerMode } from '../../types';
-import { type VisualizerSharedProps } from './definition';
+import { isVisualizerSelfBackdrop, type VisualizerSharedProps } from './definition';
 import { useHandoffCover } from './useHandoffCover';
 import { getVisualizerRegistryEntry } from './registry';
 import { applyVisualizerTuning } from './tuningRegistry';
@@ -83,7 +83,13 @@ const VisualizerRenderer: React.FC<VisualizerRendererProps> = ({ mode, animateSt
               */}
             <React.Suspense fallback={null}>
                 <VisualizerBackdrop entry={entry} props={backdropProps} transition={backgroundTransition} waits={styleSwitch.waits}>
-                    <VisualizerStyleTransition styleSwitch={styleSwitch} transition={transition} renderStyle={renderStyle} />
+                    <VisualizerStyleTransition
+                        styleSwitch={styleSwitch}
+                        transition={transition}
+                        renderStyle={renderStyle}
+                        isSelfBackdrop={styleMode => isVisualizerSelfBackdrop(getVisualizerRegistryEntry(styleMode), props.visualizerTunings)}
+                        disableSplitStage={Boolean(resolvedProps.isPreviewMode || resolvedProps.staticMode)}
+                    />
                 </VisualizerBackdrop>
             </React.Suspense>
             <VisualizerHarmonyOverlay

@@ -4,6 +4,7 @@ import type { Line } from '../../../types';
 import { resolveThemeFontStack, resolveThemeFontWeight } from '../../../utils/fontStacks';
 import { getLineRenderEndTime } from '../../../utils/lyrics/renderHints';
 import type { VisualizerSharedProps } from '../definition';
+import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
 import { useVisualizerPixiHost } from '../pixi/pixiRuntimeHost';
 import { useLyricRenderQuality } from '../renderQuality/useLyricRenderQuality';
 import { useVisualizerRuntime } from '../runtime';
@@ -52,6 +53,8 @@ const VisualizerMetaphor: React.FC<VisualizerMetaphorProps> = (props) => {
     } = props;
     // 播放页透明：纸不画，只留墨、强调色和网点。样式小图也把背景标成透明，那只是「不画共用背景」，小图照样画纸。
     const seeThrough = !isPreviewMode && (props.background?.transparent ?? false);
+    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
+    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
     const { t } = useTranslation();
     const hostRef = useRef<HTMLDivElement>(null);
     const [runtimeFailed, setRuntimeFailed] = useState(false);
@@ -61,8 +64,8 @@ const VisualizerMetaphor: React.FC<VisualizerMetaphorProps> = (props) => {
     const renderScale = isPreviewMode ? 1 : renderQuality.scale;
 
     // 运行时创建期间这些输入可能已经变了；create 完成后按最新值补一次。
-    const latestRef = useRef({ theme, paused, showText, staticMode, metaphorTuning, renderScale });
-    latestRef.current = { theme, paused, showText, staticMode, metaphorTuning, renderScale };
+    const latestRef = useRef({ theme, paused, showText, staticMode, metaphorTuning, renderScale, safeInsetLeft });
+    latestRef.current = { theme, paused, showText, staticMode, metaphorTuning, renderScale, safeInsetLeft };
 
     // 真正在画的歌：切歌时滞后于 props，免得对着还没到的歌词编分镜（songHandover.ts）。
     const committedSong = useVisualizerSongCommit({ seed, lines, currentTime, readyGraceMs: 3000 });
@@ -111,6 +114,7 @@ const VisualizerMetaphor: React.FC<VisualizerMetaphorProps> = (props) => {
             runtime.setRenderScale(current.renderScale);
             runtime.setShowText(current.showText);
             runtime.setPlayback(current.paused, current.staticMode);
+            runtime.setSafeInsetLeft(current.safeInsetLeft);
             return runtime;
         },
         swap: (runtime, nextSong) => runtime.swapSong(nextSong),
@@ -123,6 +127,7 @@ const VisualizerMetaphor: React.FC<VisualizerMetaphorProps> = (props) => {
     useEffect(() => { runtimeRef.current?.setRenderScale(renderScale); }, [renderScale, runtimeRef]);
     useEffect(() => { runtimeRef.current?.setShowText(showText); }, [showText, runtimeRef]);
     useEffect(() => { runtimeRef.current?.setPlayback(paused, staticMode); }, [paused, staticMode, runtimeRef]);
+    useEffect(() => { runtimeRef.current?.setSafeInsetLeft(safeInsetLeft); }, [safeInsetLeft, runtimeRef]);
 
     // 暂停时循环停着，拖动进度要手动补一帧。
     useEffect(() => currentTime.on('change', () => {
@@ -145,6 +150,7 @@ const VisualizerMetaphor: React.FC<VisualizerMetaphorProps> = (props) => {
                 <div ref={hostRef} className="absolute inset-0" aria-hidden="true" />
                 {runtimeFailed && (
                     <div
+                        data-visualizer-safe-area="true"
                         className="absolute inset-0 flex items-center justify-center px-10 text-center"
                         style={{
                             color: theme.primaryColor,

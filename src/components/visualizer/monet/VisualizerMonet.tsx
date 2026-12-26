@@ -11,6 +11,7 @@ import { colorWithAlpha } from '../../../utils/colorMix';
 import { getSizedCoverUrl } from '../../../utils/coverUrl';
 import { type VisualizerSharedProps } from '../definition';
 import { useVisualizerRuntime } from '../runtime';
+import { useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
 import { useLyricRenderQuality } from '../renderQuality/useLyricRenderQuality';
 import VisualizerShell from '../VisualizerShell';
 import { getLineRenderEndTime } from '../../../utils/lyrics/renderHints';
@@ -201,9 +202,10 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
     const handleSetMonetTuning = onMonetTuningChange;
 
     // 歌词左右镜像（#1124）：肖像在左、文字靠右，整幅画面左右对称。`side` 把原版里朝右的量翻过来。
+    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
     const mirrored = monetTuning.mirrorLayout === true;
     const side = mirrored ? -1 : 1;
-    const showPortrait = monetTuning.portraitSource !== 'none';
+    const showPortrait = monetTuning.portraitSource !== 'none' && !isAndroidSplitStage;
     // 歌曲描述和拖动按钮：自动隐藏（鼠标移上去才出现）、常显、隐藏。
     const descriptionVisibility = resolveMonetChromeVisibility(monetTuning.descriptionVisibility, monetTuning.showDescription);
     const hangerVisibility = resolveMonetChromeVisibility(monetTuning.portraitHangerVisibility, monetTuning.showPortraitDragHanger);
@@ -338,6 +340,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
             audioPower={audioPower}
             audioBands={audioBands}
             sharedProps={props}
+            disableSplitIntroPreview
         >
             {showText && (
                 <MonetIntroReveal
