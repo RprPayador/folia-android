@@ -49,7 +49,6 @@ const SearchComposition: React.FC<SearchCompositionProps> = ({ kind, query, sour
                 <div className="search-figure is-slab"><i /></div>
                 <div className="search-figure is-disc"><i /></div>
                 <div className="search-figure is-dot"><i /></div>
-                <div className="search-figure is-bar"><i /></div>
                 <div className="search-figure is-hatch"><i /></div>
                 <div className="search-figure is-dots"><i>· · ·</i></div>
                 {query.trim() && <div className="search-figure is-word"><i>{query.trim()}</i></div>}

@@ -135,7 +135,7 @@ describe('SearchWorkspace live regions (WCAG 4.1.3)', () => {
         expect(loader.getAttribute('aria-live')).toBe('polite');
         expect(countLive.textContent).toBe('');
 
-        // 3. Result count state: pre-mounted polite live region updates with count.
+        // 3. Result count state: pre-mounted polite live region updates with count, and load-more footer uses .search-results-footer.
         act(() => {
             useSearchNavigationStore.setState({
                 isSearching: false,
@@ -145,8 +145,11 @@ describe('SearchWorkspace live regions (WCAG 4.1.3)', () => {
             });
         });
         expect(countLive.textContent).toBe('search.resultCount:12');
+        const loadMoreFooter = container.querySelector('.search-results-footer');
+        expect(loadMoreFooter).not.toBeNull();
+        expect(loadMoreFooter?.textContent).toContain('home.loadMore');
 
-        // 4. Pagination load-more error state: assertive alert live region.
+        // 4. Pagination load-more error state: assertive alert live region inside .search-results-footer.
         act(() => {
             useSearchNavigationStore.setState({ searchError: 'Network failed' });
         });
@@ -154,6 +157,13 @@ describe('SearchWorkspace live regions (WCAG 4.1.3)', () => {
         expect(loadMoreError.getAttribute('role')).toBe('alert');
         expect(loadMoreError.getAttribute('aria-live')).toBe('assertive');
         expect(loadMoreError.textContent).toBe('search.error');
+        expect(loadMoreError.closest('.search-results-footer')).not.toBeNull();
+
+        // 4b. No more results and no error: footer is omitted.
+        act(() => {
+            useSearchNavigationStore.setState({ searchError: null, hasMore: false });
+        });
+        expect(container.querySelector('.search-results-footer')).toBeNull();
 
         // 5. Initial search error state (0 results): assertive alert live region.
         act(() => {

@@ -22,7 +22,7 @@
 .lattice-root.is-radio { background: var(--bg-color, #070707); }
 
 /* ---------- 背景构图（RadioBackdrop）：搜索页的至上主义手法，主题是电波 ----------
-   黑白为主：墨色（主题主色 --text-primary）和墙面底色；强调色（--text-accent）只用在发射点、指针和一小段短条上。
+   黑白为主：墨色（主题主色 --text-primary）和墙面底色；强调色（--text-accent）只用在发射点、指针和轨道点上。
    外层管站位，内层管入场。 */
 .lattice-radio-backdrop {
     --radio-ink: var(--text-primary, #f7f4ee);
@@ -133,38 +133,6 @@
     from { opacity: 0; transform: translate(var(--radio-from-x, 0), var(--radio-from-y, 0)) scale(var(--radio-from-scale, 1)); }
 }
 
-/* 一道墨条，斜着压在右下角（卡牌那一圈下面的空白里）。 */
-.lattice-radio-figure.is-bar {
-    top: 94vh;
-    left: 75vw;
-    width: min(32vw, 460px);
-    height: 7px;
-    transform: rotate(-9deg);
-    transform-origin: 0 50%;
-    --radio-figure-delay: 260ms;
-}
-.lattice-radio-figure.is-bar > i {
-    background: var(--radio-ink);
-    opacity: 0.62;
-    transform-origin: 0 50%;
-    animation-name: lattice-radio-bar-in;
-}
-
-@keyframes lattice-radio-bar-in { from { transform: scaleX(0); } }
-
-/* 墨条上方的一小段强调色短条：整幅里唯一一处成块的主题色。 */
-.lattice-radio-figure.is-tick {
-    top: calc(94vh - 24px);
-    left: calc(75vw + 22px);
-    width: 40px;
-    height: 7px;
-    transform: rotate(-9deg);
-    transform-origin: 0 50%;
-    --radio-from-x: -24px;
-    --radio-figure-delay: 620ms;
-}
-.lattice-radio-figure.is-tick > i { background: var(--radio-accent); }
-
 /* 斜线小方块，在右上角，和左上角的发射点对着。 */
 .lattice-radio-figure.is-hatch {
     right: 9vw;
@@ -231,9 +199,7 @@
 
 /* 手机上只留电波、刻度、发射点和淡字：其余的没有页边可放，只会压在卡上。 */
 @media (max-width: 640px) {
-    .lattice-radio-figure.is-bar,
-    .lattice-radio-figure.is-hatch,
-    .lattice-radio-figure.is-tick { display: none; }
+    .lattice-radio-figure.is-hatch { display: none; }
     .lattice-radio-figure.is-transmitter { top: -6vh; left: -10vh; width: 30vh; height: 30vh; }
     .lattice-radio-figure.is-word { font-size: 56px; }
 }
