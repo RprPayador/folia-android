@@ -243,6 +243,32 @@ class FoliaAndroidPlugin : Plugin() {
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$LOCAL_SCAN_PROGRESS_BROWSER_EVENT',{detail:$detail}));})();"
         }
+
+        internal fun parseCssExclusionRects(rawArray: JSArray?): List<CssExclusionRect> {
+            if (rawArray == null || rawArray.length() == 0) return emptyList()
+            val parsed = ArrayList<CssExclusionRect>(rawArray.length())
+            for (i in 0 until rawArray.length()) {
+                val item = rawArray.optJSONObject(i) ?: continue
+                val left = item.optDouble("left", Double.NaN)
+                val top = item.optDouble("top", Double.NaN)
+                val right = item.optDouble("right", Double.NaN)
+                val bottom = item.optDouble("bottom", Double.NaN)
+                if (!left.isFinite() || !top.isFinite() || !right.isFinite() || !bottom.isFinite()) {
+                    continue
+                }
+                val priority = item.optInt("priority", 0)
+                parsed.add(
+                    CssExclusionRect(
+                        left = left,
+                        top = top,
+                        right = right,
+                        bottom = bottom,
+                        priority = priority,
+                    ),
+                )
+            }
+            return parsed
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -315,6 +341,8 @@ class FoliaAndroidPlugin : Plugin() {
     internal var setSystemBarAppearanceOverride: ((Boolean) -> Unit)? = null
     internal var keepScreenOnOverride: ((Boolean) -> Unit)? = null
     internal var moveTaskToBackOverride: (() -> Unit)? = null
+    internal var setBackInterceptionEnabledOverride: ((Boolean) -> Unit)? = null
+    internal var setGestureExclusionRectsOverride: ((List<CssExclusionRect>) -> Unit)? = null
     internal var webViewMemoryTrimOverride: (() -> Unit)? = null
 
     private val aiSecretStore: AndroidKeystoreSecretStore by lazy {
@@ -945,6 +973,30 @@ class FoliaAndroidPlugin : Plugin() {
             activity?.runOnUiThread {
                 activity?.moveTaskToBack(true)
             }
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun setBackInterceptionEnabled(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", false) ?: false
+        val override = setBackInterceptionEnabledOverride
+        if (override != null) {
+            override.invoke(enabled)
+        } else {
+            (resolveActivity() as? MainActivity)?.setBackInterceptionEnabled(enabled)
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun setGestureExclusionRects(call: PluginCall) {
+        val rects = parseCssExclusionRects(call.getArray("rects"))
+        val override = setGestureExclusionRectsOverride
+        if (override != null) {
+            override.invoke(rects)
+        } else {
+            (resolveActivity() as? MainActivity)?.setGestureExclusionRects(rects)
         }
         call.resolve()
     }

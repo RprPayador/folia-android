@@ -38,6 +38,15 @@ export interface AndroidSafeAreaInsets {
     left: number;
 }
 
+/** CSS-pixel bounding rectangle reported to Android for system gesture exclusion (API 29+). */
+export interface AndroidGestureExclusionRect {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    priority?: number;
+}
+
 /** Native system-bar snapshot: safe-area insets plus whether the bars are hidden (immersive). */
 export interface AndroidSystemBarsState extends AndroidSafeAreaInsets {
     immersive: boolean;
@@ -374,6 +383,10 @@ export interface FoliaAndroidNativePlugin {
     updateMediaState(payload: AndroidMediaStatePayload): Promise<void>;
     clearMediaState(): Promise<void>;
     moveTaskToBack(): Promise<void>;
+    /** Enables or disables native OnBackPressedCallback interception so Android 13+ can run predictive back-to-home preview on root views. */
+    setBackInterceptionEnabled?: (options: { enabled: boolean }) => Promise<void>;
+    /** Reports visible edge-interactive CSS rectangles to Android for per-edge 200dp system gesture exclusion (API 29+). */
+    setGestureExclusionRects?: (options: { rects: AndroidGestureExclusionRect[] }) => Promise<void>;
     getSafeAreaInsets(): Promise<AndroidSystemBarsState>;
     setKeepScreenOn(options: { enabled: boolean }): Promise<void>;
     setSystemBarAppearance(options: { light: boolean; immersive?: boolean }): Promise<AndroidSystemBarsState> | Promise<void>;

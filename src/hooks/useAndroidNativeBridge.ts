@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { PlayerState, type SongResult, type UnifiedSong } from '../types';
@@ -18,9 +18,11 @@ import {
     ANDROID_SHARED_CONTENT_EVENT,
     ANDROID_SOURCE_AUTH_CHANGED_EVENT,
     ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
+    getAndroidBackHandlerCount,
     getAndroidNativePlugin,
     isAndroidApp,
     runAndroidBackHandlers,
+    subscribeAndroidBackHandlerCount,
     type AndroidAudioInterruptionEvent,
     type AndroidMediaActionEvent,
     type AndroidMediaStatePayload,
@@ -43,6 +45,7 @@ import i18n from '../i18n/config';
 import { useAndroidUiStore } from '../components/android/androidUiStore';
 import { useAndroidVersionStore } from '../components/android/androidVersionStore';
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
+import { useCollectionNavigationStore } from '../stores/useCollectionNavigationStore';
 import { useDisplaySleepStore } from '../stores/useDisplaySleepStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { useSearchNavigationStore } from '../stores/useSearchNavigationStore';
@@ -50,6 +53,7 @@ import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { setStatusMessage } from '../stores/useStatusMessageStore';
 import { logPlaybackFailure } from '../utils/playbackFailure';
 import { getContrastRatio } from '../utils/themeColorMath';
+import { useAndroidGestureExclusion } from './useAndroidGestureExclusion';
 
 // Bridges Folia playback, safe areas, background lifecycle, and hardware back presses with native Android.
 
@@ -297,6 +301,23 @@ export const resolveAndroidShouldImmerse = ({
         || (currentView === 'home' && useClassicGrid);
 };
 
+/**
+ * Determines whether native Android should intercept Back gestures (`OnBackPressedCallback.isEnabled`).
+ * Returns `false` only on the root home screen with no registered back handlers, overlays, or home sub-views,
+ * allowing Android 13–16 to display the native predictive back-to-home preview animation.
+ */
+export const resolveAndroidBackInterceptionEnabled = ({
+    currentView,
+    isOverlayOpen,
+    backHandlerCount,
+    hasHomeSubView = false,
+}: {
+    currentView: 'home' | 'player' | 'lattice';
+    isOverlayOpen: boolean;
+    backHandlerCount: number;
+    hasHomeSubView?: boolean;
+}): boolean => backHandlerCount > 0 || isOverlayOpen || currentView !== 'home' || hasHomeSubView;
+
 export type AndroidDismissalState = 'none' | 'closing' | 'dismissed';
 
 export interface AndroidDismissalSyncResult {
@@ -445,11 +466,19 @@ export const useAndroidNativeBridge = ({
     const isCommandPaletteOpen = useAndroidUiStore(state => state.isCommandPaletteOpen);
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
     const isMobileStreamingMenuOpen = useAndroidUiStore(state => state.isMobileStreamingMenuOpen);
+    const selectedCollection = useAndroidUiStore(state => state.selectedCollection);
+    const expandedCarouselSectionId = useAndroidUiStore(state => state.expandedCarouselSectionId);
     const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
     const preventDisplaySleepDuringPlayback = useDisplaySleepStore(state => state.preventDisplaySleepDuringPlayback);
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
     const isSearchOpen = useSearchNavigationStore(state => state.isSearchOpen);
+    const hasCollectionStack = useCollectionNavigationStore(state => Boolean(state.snapshot?.stack.length));
+    const backHandlerCount = useSyncExternalStore(
+        subscribeAndroidBackHandlerCount,
+        getAndroidBackHandlerCount,
+        () => 0,
+    );
     // Split buffering (`isLoadingToPlay` while not yet PLAYING) from active playback so native
     // PlaybackStateCompat reports STATE_BUFFERING at 0.0x speed while still keeping foreground/lock protection.
     const isLoadingToPlay = usePlaybackStore(state => state.isLoadingToPlay);
@@ -459,7 +488,19 @@ export const useAndroidNativeBridge = ({
     const effectiveIsPlaying = isPlaying || isBuffering;
     const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCommandPaletteOpen
         || isCookieDialogOpen || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen || isSearchOpen;
+    const hasHomeSubView = currentView === 'home' && (
+        selectedCollection !== null
+        || expandedCarouselSectionId !== null
+        || hasCollectionStack
+    );
+    const shouldInterceptBack = resolveAndroidBackInterceptionEnabled({
+        currentView,
+        isOverlayOpen,
+        backHandlerCount,
+        hasHomeSubView,
+    });
     const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen, isSearchOpen });
+    const lastBackInterceptionRef = useRef<boolean | null>(null);
     // The last state asked of the native shell, not the last state it reported: a report can be stale
     // (an event from before a request that is still in flight), and trusting one would drop the next
     // request. Every change of the desired state is sent exactly once.
@@ -1017,6 +1058,37 @@ export const useAndroidNativeBridge = ({
             void plugin.setKeepScreenOn({ enabled: false }).catch(() => undefined);
         };
     }, [shouldKeepScreenOn]);
+
+    // Dynamically report visible edge-interactive rects (scrubber, carousels, poster/radio walls) for API 29+ gesture exclusion.
+    useAndroidGestureExclusion(
+        `${currentView}:${isOverlayOpen ? '1' : '0'}:${useClassicGrid ? '1' : '0'}:${hasHomeSubView ? '1' : '0'}`,
+    );
+
+    // Sync consumable back-navigation state to native OnBackPressedCallback.isEnabled for Android 13+ predictive back.
+    useEffect(() => {
+        if (!isAndroidApp()) return;
+        const plugin = getAndroidNativePlugin();
+        if (!plugin || typeof plugin.setBackInterceptionEnabled !== 'function') return;
+        if (lastBackInterceptionRef.current === shouldInterceptBack) return;
+        lastBackInterceptionRef.current = shouldInterceptBack;
+        void plugin.setBackInterceptionEnabled({ enabled: shouldInterceptBack }).catch(() => {
+            if (lastBackInterceptionRef.current === shouldInterceptBack) {
+                lastBackInterceptionRef.current = null;
+            }
+        });
+    }, [shouldInterceptBack]);
+
+    useEffect(() => {
+        if (!isAndroidApp()) return undefined;
+        return () => {
+            const plugin = getAndroidNativePlugin();
+            if (!plugin || typeof plugin.setBackInterceptionEnabled !== 'function') return;
+            if (lastBackInterceptionRef.current === true) {
+                lastBackInterceptionRef.current = false;
+                void plugin.setBackInterceptionEnabled({ enabled: false }).catch(() => undefined);
+            }
+        };
+    }, []);
 
     // Route Android hardware/gesture Back press cleanly: overlay -> lattice back -> player to home -> moveTaskToBack.
     useEffect(() => {
