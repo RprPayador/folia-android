@@ -1,12 +1,17 @@
 /* Styles for the split-stage multi-line focus-scrolling lyric view and 3-dot intro breathing countdown. */
 
 .split-stage-lyrics-mask {
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 86%, transparent 100%);
-    mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 86%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 5%, #000 95%, transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 5%, #000 95%, transparent 100%);
 }
 
 .split-stage-lyric-btn {
     transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.split-stage-lyric-btn:hover,
+.split-stage-lyric-btn:focus-visible {
+    opacity: 1 !important;
 }
 
 .split-stage-lyric-btn:focus-visible {

@@ -3,6 +3,8 @@ import {
     COMPACT_CAPSULE_BASE_BOTTOM_PX,
     COMPACT_SUBTITLE_CLEARANCE_PX,
     PLAYER_BOTTOM_BAR_BASE_OFFSET_PX,
+    PLAYER_BOTTOM_BAR_COARSE_STEP_PX,
+    PLAYER_BOTTOM_BAR_STEP_PX,
     PLAYER_BOTTOM_BAR_SUBTITLE_CLEARANCE_PX,
     clampPlayerBottomBarOffset,
     resolvePlayerBottomBarMaxOffset,
@@ -10,6 +12,7 @@ import {
     resolveBottomLayout,
     resolvePlayerSubtitleBottomFromPresence,
     resolveUnscaledSubtitleBarOffset,
+    stepPlayerBottomBarOffset,
 } from '../../../src/utils/playerBottomBarLayout';
 import { frameStage, stageBelowBox } from '../../../src/components/visualizer/preview/previewScale';
 
@@ -52,6 +55,33 @@ describe('clampPlayerBottomBarOffset', () => {
 
     it('treats non-finite input as the baseline rather than NaN', () => {
         expect(clampPlayerBottomBarOffset(Number.NaN, 900)).toBe(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX);
+    });
+});
+
+describe('stepPlayerBottomBarOffset', () => {
+    it('steps up and down by the default 8px increment', () => {
+        expect(PLAYER_BOTTOM_BAR_STEP_PX).toBe(8);
+        expect(stepPlayerBottomBarOffset(32, 'up', 900)).toBe(40);
+        expect(stepPlayerBottomBarOffset(48, 'down', 900)).toBe(40);
+    });
+
+    it('steps up and down by the coarse 24px increment when Shift is held', () => {
+        expect(PLAYER_BOTTOM_BAR_COARSE_STEP_PX).toBe(24);
+        expect(stepPlayerBottomBarOffset(32, 'up', 900, true)).toBe(56);
+        expect(stepPlayerBottomBarOffset(80, 'down', 900, true)).toBe(56);
+    });
+
+    it('clamps stepped offsets at the lower baseline and viewport upper bound', () => {
+        expect(stepPlayerBottomBarOffset(34, 'down', 900)).toBe(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX);
+        expect(stepPlayerBottomBarOffset(32, 'down', 900, true)).toBe(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX);
+        expect(stepPlayerBottomBarOffset(315, 'up', 900)).toBe(318);
+        expect(stepPlayerBottomBarOffset(310, 'up', 900, true)).toBe(318);
+    });
+
+    it('stays pinned at the baseline on short viewports with zero lift room', () => {
+        expect(stepPlayerBottomBarOffset(32, 'up', 200)).toBe(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX);
+        expect(stepPlayerBottomBarOffset(32, 'down', 200)).toBe(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX);
+        expect(stepPlayerBottomBarOffset(Number.NaN, 'up', 900)).toBe(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX + PLAYER_BOTTOM_BAR_STEP_PX);
     });
 });
 

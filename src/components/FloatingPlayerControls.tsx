@@ -18,7 +18,12 @@ import { playerBottomBarLiveOffset } from '../stores/motionSignals';
 import { usePlayerBottomBarLayoutStore } from '../stores/usePlayerBottomBarLayoutStore';
 import { usePlayerChromeSettingsStore } from '../stores/usePlayerChromeSettingsStore';
 import { openSettings } from '../stores/useSettingsModalStore';
-import { PLAYER_BOTTOM_BAR_BASE_OFFSET_PX, clampPlayerBottomBarOffset, resolvePlayerBottomBarMaxOffset } from '../utils/playerBottomBarLayout';
+import {
+    PLAYER_BOTTOM_BAR_BASE_OFFSET_PX,
+    clampPlayerBottomBarOffset,
+    resolvePlayerBottomBarMaxOffset,
+    stepPlayerBottomBarOffset,
+} from '../utils/playerBottomBarLayout';
 import type { PlayerControlSlotActionId, PlayerControlSlotContext } from './floating-player/playerControlSlotActions';
 import { usePlayerOverlayObstacle } from '../hooks/usePlayerOverlayLayout';
 import { useSupportsFinePointer } from '../hooks/useSupportsFinePointer';
@@ -301,6 +306,8 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
             ? PLAYER_BOTTOM_BAR_BASE_OFFSET_PX
             : resolvePlayerBottomBarMaxOffset(window.innerHeight)
     ));
+    const [positioningOffsetPx, setPositioningOffsetPx] = useState(() => Math.round(playerBottomBarLiveOffset.get()));
+    const [positionAnnouncementSeq, setPositionAnnouncementSeq] = useState(0);
 
     const canAutoExpand = canTogglePlay && duration > 0;
     const showSlotSuggestion = slotSuggestion !== null && !isHidden && !isPositioning && slotPicker === null;
@@ -471,11 +478,39 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
             return;
         }
 
-        const syncMax = () => setMaxOffsetPx(resolvePlayerBottomBarMaxOffset(window.innerHeight));
+        setPositionAnnouncementSeq(0);
+        const syncMax = () => {
+            setMaxOffsetPx(resolvePlayerBottomBarMaxOffset(window.innerHeight));
+            const clamped = clampPlayerBottomBarOffset(playerBottomBarLiveOffset.get(), window.innerHeight);
+            if (clamped !== playerBottomBarLiveOffset.get()) {
+                playerBottomBarLiveOffset.set(clamped);
+            }
+            setPositioningOffsetPx(clamped);
+        };
         syncMax();
         window.addEventListener('resize', syncMax);
         return () => window.removeEventListener('resize', syncMax);
     }, [isPositioning]);
+
+    const applyDiscretePositionOffset = useCallback((nextOffsetPx: number) => {
+        const clamped = clampPlayerBottomBarOffset(nextOffsetPx, window.innerHeight);
+        playerBottomBarLiveOffset.set(clamped);
+        setPositioningOffsetPx(clamped);
+        setPositionAnnouncementSeq(seq => seq + 1);
+    }, []);
+
+    const handleStepPosition = useCallback((direction: 'up' | 'down', coarse = false) => {
+        applyDiscretePositionOffset(stepPlayerBottomBarOffset(
+            playerBottomBarLiveOffset.get(),
+            direction,
+            window.innerHeight,
+            coarse,
+        ));
+    }, [applyDiscretePositionOffset]);
+
+    const handleResetPosition = useCallback(() => {
+        applyDiscretePositionOffset(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX);
+    }, [applyDiscretePositionOffset]);
 
     const handlePositionDragStart = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
         if (!isPositioning) {
@@ -506,6 +541,9 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
         if (e.currentTarget.hasPointerCapture(e.pointerId)) {
             e.currentTarget.releasePointerCapture(e.pointerId);
         }
+        const settled = clampPlayerBottomBarOffset(playerBottomBarLiveOffset.get(), window.innerHeight);
+        setPositioningOffsetPx(settled);
+        setPositionAnnouncementSeq(seq => seq + 1);
     }, []);
 
     // 定位模式只在播放页的控制条上成立。离开播放页或把控制条整条隐藏后，
@@ -553,7 +591,7 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
         onCommitBottomBarOffset(commitPositioning());
     }, [commitPositioning, onCommitBottomBarOffset]);
 
-    // Esc 取消回滚，Enter 确认。定位模式是个全屏态，键盘出口是必须的。
+    // Esc 取消回滚，Enter 确认（工具栏按钮聚焦时放行原生点击），方向键与 Home/End 微调高度。
     useEffect(() => {
         if (!isPositioning) {
             return;
@@ -564,14 +602,30 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
                 event.preventDefault();
                 cancelPositioning();
             } else if (event.key === 'Enter') {
+                const target = event.target instanceof Element ? event.target : null;
+                if (target !== null && target.closest('[data-player-positioner-toolbar="true"] button') !== null) {
+                    return;
+                }
                 event.preventDefault();
                 handleCommitPositioning();
+            } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                handleStepPosition('up', event.shiftKey);
+            } else if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                handleStepPosition('down', event.shiftKey);
+            } else if (event.key === 'Home') {
+                event.preventDefault();
+                applyDiscretePositionOffset(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX);
+            } else if (event.key === 'End') {
+                event.preventDefault();
+                applyDiscretePositionOffset(resolvePlayerBottomBarMaxOffset(window.innerHeight));
             }
         };
 
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [cancelPositioning, handleCommitPositioning, isPositioning]);
+    }, [applyDiscretePositionOffset, cancelPositioning, handleCommitPositioning, handleStepPosition, isPositioning]);
 
     // 命中区补丁按离底距离收敛。抬高后胶囊下面不再是屏幕边缘，多出来的 padding
     // 只会变成一块吃掉指针事件的死区。
@@ -930,10 +984,14 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
             <AnimatePresence>
                 {isPositioning && (
                     <PlayerBottomBarPositioner
+                        currentOffsetPx={positioningOffsetPx}
                         maxOffsetPx={maxOffsetPx}
+                        announcementSeq={positionAnnouncementSeq}
                         accentColor={primaryColor}
                         isDaylight={isDaylight}
-                        onReset={() => playerBottomBarLiveOffset.set(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX)}
+                        onStepUp={coarse => handleStepPosition('up', coarse)}
+                        onStepDown={coarse => handleStepPosition('down', coarse)}
+                        onReset={handleResetPosition}
                         onCommit={handleCommitPositioning}
                         onCancel={cancelPositioning}
                     />
