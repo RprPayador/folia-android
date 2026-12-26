@@ -16,6 +16,7 @@ import {
     type PlayerControlSlotSide,
 } from '../../../../../types/playerControlSlots';
 import { Menu, kitTransition, useKitReducedMotion, type MenuItem } from '../../kit';
+import { isAndroidApp } from '../../../../../utils/androidRuntime';
 
 // src/components/modal/settings/pages/player/PlayerControlLayoutEditor.tsx
 // 进度条上的按钮怎么摆：右侧两个槽位和指针停在胶囊上时浮出的那一排（浮岛）合在一起编辑，像 iOS 控制中心那样拖。
@@ -34,12 +35,14 @@ import { Menu, kitTransition, useKitReducedMotion, type MenuItem } from '../../k
  */
 const TILE_MAX = 36;
 const TILE_MIN = 24;
-const GAP = 4;
+const DESKTOP_GAP = 4;
+const ANDROID_TILE = 44;
+const ANDROID_GAP = 10;
 /** 一排除了格子以外占的宽：外框内边距 24、浮岛左留白 4、浮岛内边距 12、命令面板前的分隔线 13。 */
 const ISLAND_CHROME = 24 + 4 + 12 + 13;
 const tileFor = (width: number) => {
     if (width <= 0) return TILE_MAX;
-    const fit = Math.floor((width - ISLAND_CHROME - GAP * (CAPSULE_ISLAND_MAX - 1)) / (CAPSULE_ISLAND_MAX + 1));
+    const fit = Math.floor((width - ISLAND_CHROME - DESKTOP_GAP * (CAPSULE_ISLAND_MAX - 1)) / (CAPSULE_ISLAND_MAX + 1));
     return Math.max(TILE_MIN, Math.min(TILE_MAX, fit));
 };
 /** 按下后挪这么远才算开始拖，不然是点。 */
@@ -114,7 +117,9 @@ const PlayerControlLayoutEditor: React.FC = () => {
         observer.observe(element);
         return () => observer.disconnect();
     }, []);
-    const TILE = tileFor(width);
+    const isAndroid = isAndroidApp();
+    const TILE = isAndroid ? ANDROID_TILE : tileFor(width);
+    const GAP = isAndroid ? ANDROID_GAP : DESKTOP_GAP;
     const PITCH = TILE + GAP;
     const iconSize = TILE >= 32 ? 16 : 14;
     /** 拖完松手后紧跟着的那个 click 不算点。 */
@@ -411,8 +416,13 @@ const PlayerControlLayoutEditor: React.FC = () => {
                             : t('options.playerControlLayoutCount', { count: islandCount, max: CAPSULE_ISLAND_MAX })}
                     </span>
                 </div>
-                <div ref={islandRef} className="flex min-h-[52px] items-center pl-1 pt-2">
-                    <div className="flex max-w-full items-center rounded-full bg-[var(--st-card)] p-1.5 shadow-[0_2px_10px_rgba(0,0,0,0.18)]">
+                <div
+                    ref={islandRef}
+                    className={isAndroid
+                        ? 'android-scroll flex min-h-[76px] items-center overflow-x-auto pb-1 pl-4 pr-2 pt-5'
+                        : 'flex min-h-[52px] items-center pl-1 pt-2'}
+                >
+                    <div className={`flex items-center rounded-full bg-[var(--st-card)] p-1.5 shadow-[0_2px_10px_rgba(0,0,0,0.18)] ${isAndroid ? 'w-max shrink-0' : 'max-w-full'}`}>
                         <div
                             ref={islandTilesRef}
                             role="list"
@@ -481,11 +491,16 @@ const PlayerControlLayoutEditor: React.FC = () => {
                                                 data-control-remove={id}
                                                 aria-label={t('options.playerControlLayoutRemove', { name: label(id) })}
                                                 title={t('options.playerControlLayoutRemove', { name: label(id) })}
-                                                className="absolute -left-2 -top-2 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--st-t3)] text-[color:var(--st-card)] outline-none hover:bg-[var(--st-t2)] focus-visible:ring-2 focus-visible:ring-[var(--st-accent)] after:absolute after:-inset-1 after:content-['']"
+                                                className="group absolute -left-2 -top-2 z-10 flex h-4 w-4 items-center justify-center rounded-full text-[color:var(--st-card)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--st-accent)] after:absolute after:-inset-1 after:content-['']"
                                                 onPointerDown={event => event.stopPropagation()}
                                                 onClick={() => removeFromIsland(id)}
                                             >
-                                                <Minus size={10} strokeWidth={3} aria-hidden />
+                                                <span
+                                                    aria-hidden
+                                                    className="st-control-remove-dot flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--st-t3)] text-[color:var(--st-card)] transition-colors group-hover:bg-[var(--st-t2)]"
+                                                >
+                                                    <Minus size={10} strokeWidth={3} aria-hidden />
+                                                </span>
                                             </button>
                                         )}
                                     </motion.div>
