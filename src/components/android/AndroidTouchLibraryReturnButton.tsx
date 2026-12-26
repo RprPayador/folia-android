@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { useWallChromeIdle } from '../wall/useWallChromeIdle';
@@ -24,12 +24,13 @@ export const AndroidTouchLibraryReturnButton: React.FC<AndroidTouchLibraryReturn
     const storeIsDaylight = useThemeSettingsStore(state => state.isDaylight);
     const isDaylight = isDaylightProp ?? storeIsDaylight;
     const [mouseHovered, setMouseHovered] = useState(false);
-    const [focused, setFocused] = useState(false);
+    const buttonRef = useRef<HTMLButtonElement>(null);
     // Keep visible while mouse-hovered or keyboard-focused; never latch on synthetic touch hover.
-    const isIdle = useWallChromeIdle(!mouseHovered && !focused, idleMs);
+    const isIdle = useWallChromeIdle(!mouseHovered, idleMs, { pauseOnFocusWithin: buttonRef });
 
     return (
         <button
+            ref={buttonRef}
             type="button"
             onClick={onReturn}
             onPointerEnter={event => {
@@ -38,8 +39,7 @@ export const AndroidTouchLibraryReturnButton: React.FC<AndroidTouchLibraryReturn
             onPointerLeave={event => {
                 if (event.pointerType === 'mouse') setMouseHovered(false);
             }}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
+            inert={isIdle}
             tabIndex={isIdle ? -1 : 0}
             aria-hidden={isIdle || undefined}
             data-testid="android-touch-library-return"

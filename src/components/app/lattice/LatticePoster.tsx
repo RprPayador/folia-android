@@ -163,8 +163,11 @@ function LatticePoster({
 }: LatticePosterProps) {
     countRender('LatticePoster');
     const chrome = useLatticeChromeDisclosure(expanded);
-    // 展开卡里播放条的空闲时钟：空闲后挂 is-idle，Android 壳下由样式隐去（歌名留着），点一下墙面就回来。
-    const chromeIdle = useWallChromeIdle(expanded);
+    const controlsRef = useRef<HTMLDivElement>(null);
+    // 展开卡里播放条的空闲时钟：空闲后挂 is-idle，Android 壳下由样式隐去并置为 inert（歌名留着），焦点驻留时暂停计时。
+    const isAndroid = isAndroidApp();
+    const chromeIdle = useWallChromeIdle(expanded, undefined, { pauseOnFocusWithin: controlsRef });
+    const controlsInert = isAndroid && chromeIdle;
     // The open card is already the foreground and carries the lyric canvas, so it never pops.
     const popped = !expanded && (chrome.hovered || isFocused);
     const popScaleX = popped && rect.width > 0 ? (rect.width + gap * 2) / rect.width : 1;
@@ -458,7 +461,12 @@ function LatticePoster({
             <span className="lattice-poster-tint" />
             <span className="lattice-poster-lights-out" />
             {expanded && (
-                <div className={`lattice-poster-controls${chromeIdle ? ' is-idle' : ''}`}>
+                <div
+                    ref={controlsRef}
+                    inert={controlsInert}
+                    aria-hidden={controlsInert || undefined}
+                    className={`lattice-poster-controls${chromeIdle ? ' is-idle' : ''}`}
+                >
                     {tile.kind === 'collection' ? (
                         // Nothing to play or seek: the one thing to do with a collection is open its page.
                         <div className="lattice-chrome">

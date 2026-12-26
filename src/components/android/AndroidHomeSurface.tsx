@@ -813,7 +813,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     <button
                         type="button"
                         onClick={onTogglePlayback}
-                        aria-label={isPlaying ? t('android.meta.paused') : t('android.meta.nowPlaying')}
+                        aria-label={isPlaying ? t('player.pause') : t('player.play')}
                         className="android-chrome-button is-icon is-primary"
                     >
                         {isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
@@ -1016,23 +1016,26 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                         <div className="android-home-title-group" ref={headerTitleGroupRef}>
                             {!useLeftRail && <FoliaBrandMark isDaylight={isDaylight} compact />}
                             {!useLeftRail && activeSection === 'streaming' ? (
-                                <button
-                                    type="button"
-                                    data-testid="android-mobile-streaming-menu-trigger"
-                                    aria-expanded={isMobileStreamingMenuOpen}
-                                    onClick={toggleMobileStreamingMenuOpen}
-                                    className={`android-home-trigger${isMobileStreamingMenuOpen ? ' is-open' : ''}`}
-                                >
-                                    <span className="truncate">
-                                        {t('android.streaming.mobileTrigger', { count: selectedSourceIds.length })}
-                                    </span>
-                                    <ChevronDown
-                                        size={16}
-                                        className={`shrink-0 transition-transform duration-150 ${
-                                            isMobileStreamingMenuOpen ? 'rotate-180' : ''
-                                        }`}
-                                    />
-                                </button>
+                                <h1 className="m-0 flex min-w-0 items-center">
+                                    <button
+                                        type="button"
+                                        data-testid="android-mobile-streaming-menu-trigger"
+                                        aria-haspopup="menu"
+                                        aria-expanded={isMobileStreamingMenuOpen}
+                                        onClick={toggleMobileStreamingMenuOpen}
+                                        className={`android-home-trigger${isMobileStreamingMenuOpen ? ' is-open' : ''}`}
+                                    >
+                                        <span className="truncate">
+                                            {t('android.streaming.mobileTrigger', { count: selectedSourceIds.length })}
+                                        </span>
+                                        <ChevronDown
+                                            size={16}
+                                            className={`shrink-0 transition-transform duration-150 ${
+                                                isMobileStreamingMenuOpen ? 'rotate-180' : ''
+                                            }`}
+                                        />
+                                    </button>
+                                </h1>
                             ) : (
                                 <h1 className="android-home-title">{headerTitle}</h1>
                             )}

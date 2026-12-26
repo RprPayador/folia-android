@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
-import { useWallChromeIdle } from './useWallChromeIdle';
+import { isAndroidApp } from '../../utils/androidRuntime';
+import { useWallChromeIdle, WALL_CHROME_IDLE_MS } from './useWallChromeIdle';
 import './WallBackButton.css';
 
 // src/components/wall/WallBackButton.tsx
@@ -49,12 +50,23 @@ type WallBackButtonProps = {
 };
 
 export default function WallBackButton({ label, onBack, concealed = false }: WallBackButtonProps) {
+    const buttonRef = useRef<HTMLButtonElement>(null);
     const revealed = useCornerReveal(concealed);
-    // 空闲时挂 is-idle：Android 壳下由样式隐去（android.css），桌面端不受影响。
-    const isIdle = useWallChromeIdle();
+    // 空闲时挂 is-idle：Android 壳下由样式隐去并置为 inert（android.css），桌面端不受影响。
+    const isIdle = useWallChromeIdle(true, WALL_CHROME_IDLE_MS, { pauseOnFocusWithin: buttonRef });
+    const isAndroidInert = isAndroidApp() && isIdle;
     const className = `lattice-back${concealed ? ' is-concealed' : ''}${revealed ? ' is-revealed' : ''}${isIdle ? ' is-idle' : ''}`;
     return (
-        <button type="button" className={className} onClick={onBack} aria-label={label} title={label}>
+        <button
+            ref={buttonRef}
+            type="button"
+            className={className}
+            onClick={onBack}
+            aria-label={label}
+            title={label}
+            inert={isAndroidInert}
+            aria-hidden={isAndroidInert || undefined}
+        >
             <ChevronLeft size={20} />
         </button>
     );

@@ -1,11 +1,23 @@
 // @vitest-environment jsdom
-import { act, createElement } from 'react';
+import { act, createElement, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useWallChromeIdle } from '@/components/wall/useWallChromeIdle';
+import { useWallChromeIdle, WALL_CHROME_IDLE_MS } from '@/components/wall/useWallChromeIdle';
+import WallBackButton from '@/components/wall/WallBackButton';
+import { AndroidTouchLibraryReturnButton } from '@/components/android/AndroidTouchLibraryReturnButton';
+import * as androidRuntime from '@/utils/androidRuntime';
 
 // test/unit/wall/wallChromeIdle.test.ts
-// Verifies shared idle activity tracking does not churn timers or re-render subscribers on pointermove.
+// Verifies shared idle activity tracking does not churn timers or re-render subscribers on pointermove,
+// and covers focusin wake-up, pauseOnFocusWithin focus retention, and Android-gated inert behavior.
+
+vi.mock('react-i18next', async importOriginal => {
+    const actual = await importOriginal();
+    return {
+        ...(actual as Record<string, unknown>),
+        useTranslation: () => ({ t: (key: string) => key }),
+    };
+});
 
 describe('useWallChromeIdle', () => {
     let container: HTMLDivElement;
@@ -22,6 +34,7 @@ describe('useWallChromeIdle', () => {
     afterEach(() => {
         act(() => root.unmount());
         container.remove();
+        vi.restoreAllMocks();
         vi.useRealTimers();
     });
 
@@ -69,5 +82,118 @@ describe('useWallChromeIdle', () => {
             window.dispatchEvent(new Event('pointermove'));
         });
         expect(states).toEqual({ a: false, b: false });
+    });
+
+    it('wakes idle subscribers on focusin, pauses while focus stays inside bound container, and resumes after blur', () => {
+        let idleState = false;
+
+        const FocusAwareConsumer = () => {
+            const boxRef = useRef<HTMLDivElement>(null);
+            idleState = useWallChromeIdle(true, 1000, { pauseOnFocusWithin: boxRef });
+            return createElement(
+                'div',
+                { ref: boxRef, 'data-testid': 'focus-box' },
+                createElement('button', { type: 'button', 'data-testid': 'inside-btn' }, 'Inside'),
+            );
+        };
+
+        act(() => root.render(createElement(FocusAwareConsumer)));
+        const insideBtn = container.querySelector('[data-testid="inside-btn"]') as HTMLButtonElement;
+
+        // Goes idle after 1000ms without focus.
+        act(() => {
+            vi.advanceTimersByTime(1100);
+        });
+        expect(idleState).toBe(true);
+
+        // focusin wakes the clock immediately.
+        act(() => {
+            insideBtn.focus();
+            window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        });
+        expect(idleState).toBe(false);
+
+        // Staying focused inside the bound container past idleMs keeps idleState === false.
+        act(() => {
+            vi.advanceTimersByTime(3000);
+        });
+        expect(idleState).toBe(false);
+
+        // Leaving focus resumes countdown and transitions to idle after idleMs.
+        act(() => {
+            insideBtn.blur();
+            window.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+        });
+        act(() => {
+            vi.advanceTimersByTime(500);
+        });
+        expect(idleState).toBe(false);
+
+        act(() => {
+            vi.advanceTimersByTime(600);
+        });
+        expect(idleState).toBe(true);
+    });
+
+    it('applies inert and aria-hidden on WallBackButton after idle only on Android, never on desktop', () => {
+        // Desktop mode: isAndroidApp() === false -> never sets inert even after idle.
+        vi.spyOn(androidRuntime, 'isAndroidApp').mockReturnValue(false);
+        act(() => root.render(createElement(WallBackButton, { label: 'Back', onBack: vi.fn() })));
+        const desktopBtn = container.querySelector('button.lattice-back') as HTMLButtonElement;
+
+        act(() => {
+            vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
+        });
+        expect(desktopBtn.className).toContain('is-idle');
+        expect(desktopBtn.hasAttribute('inert')).toBe(false);
+        expect(desktopBtn.getAttribute('aria-hidden')).toBeNull();
+
+        // Android mode: isAndroidApp() === true -> pauses while focused, sets inert + aria-hidden after blur + idle.
+        act(() => root.unmount());
+        root = createRoot(container);
+        vi.spyOn(androidRuntime, 'isAndroidApp').mockReturnValue(true);
+        act(() => root.render(createElement(WallBackButton, { label: 'Back', onBack: vi.fn() })));
+        const androidBtn = container.querySelector('button.lattice-back') as HTMLButtonElement;
+
+        act(() => {
+            androidBtn.focus();
+            window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+            vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 1000);
+        });
+        expect(androidBtn.className).not.toContain('is-idle');
+        expect(androidBtn.hasAttribute('inert')).toBe(false);
+
+        act(() => {
+            androidBtn.blur();
+            window.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+            vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
+        });
+        expect(androidBtn.className).toContain('is-idle');
+        expect(androidBtn.hasAttribute('inert')).toBe(true);
+        expect(androidBtn.getAttribute('aria-hidden')).toBe('true');
+    });
+
+    it('keeps AndroidTouchLibraryReturnButton awake while focused and applies inert when idle', () => {
+        act(() => root.render(createElement(AndroidTouchLibraryReturnButton, { onReturn: vi.fn(), idleMs: 1200 })));
+        const btn = container.querySelector('[data-testid="android-touch-library-return"]') as HTMLButtonElement;
+
+        act(() => {
+            btn.focus();
+            window.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+            vi.advanceTimersByTime(2500);
+        });
+        expect(btn.getAttribute('data-idle')).toBe('false');
+        expect(btn.hasAttribute('inert')).toBe(false);
+        expect(btn.tabIndex).toBe(0);
+
+        act(() => {
+            btn.blur();
+            window.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+            vi.advanceTimersByTime(1300);
+        });
+        expect(btn.getAttribute('data-idle')).toBe('true');
+        expect(btn.hasAttribute('inert')).toBe(true);
+        expect(btn.tabIndex).toBe(-1);
+        expect(btn.getAttribute('aria-hidden')).toBe('true');
     });
 });
