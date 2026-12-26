@@ -172,3 +172,17 @@ export const logOnlineFailure = (shown: OnlineFailure, thrown?: unknown): void =
         ...shown.facts,
     }, ...(thrown === undefined ? [] : [thrown]));
 };
+
+/**
+ * Whether an unreachable failure should pause in place (preserving the track breakpoint for
+ * automatic resume upon network recovery) instead of auto-skipping through the queue.
+ */
+export const shouldPauseForNetworkRecovery = (
+    shown: OnlineFailure | undefined,
+    isOffline: boolean,
+): boolean => {
+    if (!shown || shown.case !== 'unreachable') {
+        return false;
+    }
+    return isOffline || shown.operation === 'media';
+};

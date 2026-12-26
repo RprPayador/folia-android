@@ -17,6 +17,10 @@ import {
     wasExplicitlyPausedSince,
 } from '../../../../services/playbackFade';
 import { isAndroidApp } from '../../../../utils/androidRuntime';
+import {
+    isExternalTransientInterruptionActive,
+    shouldBlockBackgroundAutoRetry,
+} from '../../../../services/androidAudioInterruption';
 import { registerRoomSlot } from '../../../../services/sceneSound/roomStage';
 import { applySavedAudioOutputToContext } from '../../../../services/audioOutputSink';
 import { rampGain, type AutomixDeckChain } from '../../../../services/automix/crossfadeGraph';
@@ -436,6 +440,13 @@ export function usePlaybackAudioBridge({
                     return;
                 }
 
+                // Do not start playback into an active external phone/VoIP/alarm interruption or right after
+                // headphone disconnect (ACTION_AUDIO_BECOMING_NOISY) to prevent speaker leakage or focus fighting.
+                if (isAndroidApp() && (isExternalTransientInterruptionActive() || shouldBlockBackgroundAutoRetry())) {
+                    setPlayerState(PlayerState.PAUSED);
+                    return;
+                }
+
                 const targetAudio = audioRef.current;
                 const targetSrc = audioSrc;
                 const attemptId = ++playAttemptIdRef.current;
@@ -495,6 +506,7 @@ export function usePlaybackAudioBridge({
                                         || document.visibilityState !== 'hidden'
                                         || getLastExplicitPauseIntentAt() >= attemptStartedAtMs
                                         || wasExplicitlyPausedSince(attemptIntentMark)
+                                        || shouldBlockBackgroundAutoRetry(attemptStartedAtMs)
                                     ) {
                                         cleanupGuard();
                                         return;

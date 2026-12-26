@@ -326,6 +326,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         const val LOCK_RELEASE_GRACE_MS = 15_000L
 
         /**
+         * Longer grace window when playback is paused by a transient external interruption
+         * (e.g. incoming phone/VoIP call or alarm) so the service stays alive ready to resume.
+         */
+        const val TRANSIENT_INTERRUPTION_LOCK_GRACE_MS = 120_000L
+
+        /**
          * Detach from foreground status after pausing for a brief grace period (aligned with
          * `LOCK_RELEASE_GRACE_MS`) while keeping the media notification visible and dismissible.
          */
@@ -377,7 +383,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         var actionListener: ((action: String, positionMs: Long?) -> Unit)? = null
 
         @Volatile
+        var audioInterruptionListener: ((event: AudioInterruptionEvent) -> Unit)? = null
+
+        @Volatile
         internal var activeInstance: MediaPlaybackService? = null
+
+        internal fun currentAudioInterruptionEvent(): AudioInterruptionEvent =
+            activeInstance?.currentAudioInterruptionEventInternal() ?: AudioInterruptionEvent()
 
         @Volatile
         internal var pendingForegroundStart: Boolean = false
@@ -923,7 +935,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         removeMainCallback(deferredForegroundDetachRunnable)
         if (!isForeground || isPlaybackActive) return
         val remainingTransitionMs = (transitionGraceUntilMs - currentElapsedRealtimeMs()).coerceAtLeast(0L)
-        val detachDelayMs = maxOf(PAUSED_FOREGROUND_DETACH_GRACE_MS, remainingTransitionMs)
+        val graceMs = resolveCurrentLockReleaseGraceMs()
+        val detachDelayMs = maxOf(graceMs, remainingTransitionMs)
         postDelayedOnMain(deferredForegroundDetachRunnable, detachDelayMs)
     }
 
@@ -940,10 +953,55 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         removeMainCallback(deferredTransitionGraceExpiryRunnable)
     }
 
+    private var audioInterruptionObserver: AudioInterruptionObserver? = null
+
+    internal fun currentAudioInterruptionEventInternal(): AudioInterruptionEvent =
+        audioInterruptionObserver?.currentEvent() ?: AudioInterruptionEvent()
+
+    internal open fun isPausedByExternalInterruption(): Boolean =
+        audioInterruptionObserver?.isExternalInterruptionActive() == true
+
+    internal fun resolveCurrentLockReleaseGraceMs(): Long =
+        AudioInterruptionPolicy.resolveLockReleaseGraceMs(
+            pausedByExternalInterruption = isPausedByExternalInterruption(),
+            defaultGraceMs = LOCK_RELEASE_GRACE_MS,
+            transientInterruptionGraceMs = TRANSIENT_INTERRUPTION_LOCK_GRACE_MS,
+        )
+
+    private fun onAudioInterruptionObserved(event: AudioInterruptionEvent) {
+        if (!isAliveForUpdates()) return
+        audioInterruptionListener?.invoke(event)
+        // If playback is already paused when a transient interruption ends, collapse to normal grace.
+        if (!event.active && !isPlaybackActive) {
+            removeMainCallback(deferredLockReleaseRunnable)
+            postDelayedOnMain(deferredLockReleaseRunnable, LOCK_RELEASE_GRACE_MS)
+            schedulePausedForegroundDetach()
+        }
+    }
+
+    internal fun handleBecomingNoisyBroadcast() {
+        if (!isPlaybackActive) return
+        val observer = audioInterruptionObserver
+        if (observer != null) {
+            observer.recordBecomingNoisy()
+        } else {
+            audioInterruptionListener?.invoke(
+                AudioInterruptionEvent(
+                    seq = 1L,
+                    active = false,
+                    phase = AudioInterruptionPhase.NOISY,
+                    kind = AudioInterruptionKind.BECOMING_NOISY,
+                    timestampMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+        handleControlAction("pause")
+    }
+
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && isPlaying) {
-                handleControlAction("pause")
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && isPlaybackActive) {
+                handleBecomingNoisyBroadcast()
             }
         }
     }
@@ -969,6 +1027,11 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         setSessionToken(mediaSession.sessionToken)
         initLocks()
         registerControlActionReceiver()
+        audioInterruptionObserver = AudioInterruptionObserver(
+            context = this,
+            mainHandler = mainHandler,
+            onEvent = ::onAudioInterruptionObserved,
+        ).also { it.start() }
     }
 
     internal fun mediaButtonReceiverClass(): Class<MediaButtonReceiver> = MediaButtonReceiver::class.java
@@ -1631,6 +1694,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     }
 
     private fun syncPlaybackLocks(playing: Boolean) {
+        audioInterruptionObserver?.pollAudioMode()
         if (playing) {
             registerNoisyReceiver()
             acquireLocks()
@@ -1638,7 +1702,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             unregisterNoisyReceiver()
             wakeLockController.onPlaybackPaused()
             removeMainCallback(deferredLockReleaseRunnable)
-            postDelayedOnMain(deferredLockReleaseRunnable, LOCK_RELEASE_GRACE_MS)
+            postDelayedOnMain(deferredLockReleaseRunnable, resolveCurrentLockReleaseGraceMs())
         }
     }
 
@@ -2201,6 +2265,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         pendingForegroundStart = false
         pendingServiceStart = false
         unregisterControlActionReceiver()
+        audioInterruptionObserver?.stop()
+        audioInterruptionObserver = null
         stopForegroundAndRelease()
         if (::mediaSession.isInitialized) {
             mediaSession.isActive = false

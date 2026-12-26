@@ -14,6 +14,10 @@ export const ANDROID_BACK_EVENT = 'folia-android-back';
 export const ANDROID_BACKGROUND_EVENT = 'folia-android-background';
 /** Browser-side twin of the plugin's `mediaAction`: the native shell dispatches it directly on `window`. */
 export const ANDROID_MEDIA_ACTION_EVENT = 'folia-android-media-action';
+/** Browser-side twin of the plugin's `audioInterruption`: passive native call/noisy/external-audio transitions. */
+export const ANDROID_AUDIO_INTERRUPTION_EVENT = 'folia-android-audio-interruption';
+/** Browser-side twin of the plugin's `networkStateChanged`: native ConnectivityManager transition snapshots. */
+export const ANDROID_NETWORK_CHANGED_EVENT = 'folia-android-network-changed';
 /** Browser-side twin of the plugin's `safeAreaInsetsChanged`: the native shell dispatches it on `window`. */
 export const ANDROID_INSETS_CHANGED_EVENT = 'folia-android-insets-changed';
 /** Browser-side event emitted when a shared verification link or OAuth callback finishes source sign-in natively. */
@@ -111,6 +115,28 @@ export interface AndroidMediaActionEvent {
 
 export interface AndroidBackgroundEvent {
     background: boolean;
+}
+
+export type AndroidAudioInterruptionPhase = 'idle' | 'began' | 'ended' | 'noisy';
+export type AndroidAudioInterruptionKind = 'none' | 'call' | 'external_playback' | 'becoming_noisy';
+
+export interface AndroidAudioInterruptionEvent {
+    seq?: number;
+    active: boolean;
+    phase: AndroidAudioInterruptionPhase;
+    kind: AndroidAudioInterruptionKind;
+    audioMode?: number;
+    timestampMs?: number;
+}
+
+export type AndroidNetworkTransportKind = 'none' | 'wifi' | 'cellular' | 'ethernet' | 'vpn' | 'other';
+
+export interface AndroidNetworkStateEvent {
+    seq?: number;
+    connected: boolean;
+    validated?: boolean;
+    transport?: AndroidNetworkTransportKind;
+    reason?: string;
 }
 
 export interface AndroidAppInfo {
@@ -468,9 +494,21 @@ export interface FoliaAndroidNativePlugin {
     releaseLocalDirectory?: (options: { treeUri: string }) => Promise<AndroidLocalDirectoryReleaseResult>;
     /** Recursively scans a persisted SAF directory tree for audio, lyrics, covers, and metadata. */
     scanLocalDirectory?: (options: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>;
+    /** Queries the latest passive native audio interruption snapshot. */
+    getAudioInterruptionState?: () => Promise<AndroidAudioInterruptionEvent>;
+    /** Queries the latest native ConnectivityManager network snapshot. */
+    getNetworkState?: () => Promise<AndroidNetworkStateEvent>;
     addListener(
         eventName: 'mediaAction',
         listenerFunc: (event: AndroidMediaActionEvent) => void,
+    ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
+    addListener(
+        eventName: 'audioInterruption',
+        listenerFunc: (event: AndroidAudioInterruptionEvent) => void,
+    ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
+    addListener(
+        eventName: 'networkStateChanged',
+        listenerFunc: (event: AndroidNetworkStateEvent) => void,
     ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
     addListener(
         eventName: 'appBackgroundChanged',

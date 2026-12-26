@@ -33,6 +33,7 @@ import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.local.AndroidSafLocalLibrary
 import top.izuna.foliamajor.android.local.SafLocalLibraryClient
+import top.izuna.foliamajor.android.media.AudioInterruptionEvent
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
@@ -71,6 +72,8 @@ class FoliaAndroidPlugin : Plugin() {
 
     companion object {
         const val MEDIA_ACTION_BROWSER_EVENT = "folia-android-media-action"
+        const val AUDIO_INTERRUPTION_BROWSER_EVENT = "folia-android-audio-interruption"
+        const val NETWORK_CHANGED_BROWSER_EVENT = "folia-android-network-changed"
         const val BACKGROUND_BROWSER_EVENT = "folia-android-background"
         const val SOURCE_AUTH_CHANGED_BROWSER_EVENT = "folia-android-source-auth-changed"
         const val LOCAL_SCAN_PROGRESS_BROWSER_EVENT = "folia-android-local-scan-progress"
@@ -153,6 +156,29 @@ class FoliaAndroidPlugin : Plugin() {
                 put("background", isBackground)
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$BACKGROUND_BROWSER_EVENT',{detail:$detail}));})();"
+        }
+
+        internal fun buildAudioInterruptionDispatchScript(event: AudioInterruptionEvent): String {
+            val detail = JSONObject().apply {
+                put("seq", event.seq)
+                put("active", event.active)
+                put("phase", event.phase.wireValue)
+                put("kind", event.kind.wireValue)
+                put("audioMode", event.audioMode)
+                put("timestampMs", event.timestampMs)
+            }
+            return "(function(){window.dispatchEvent(new CustomEvent('$AUDIO_INTERRUPTION_BROWSER_EVENT',{detail:$detail}));})();"
+        }
+
+        internal fun buildNetworkStateDispatchScript(snapshot: NetworkSnapshot): String {
+            val detail = JSONObject().apply {
+                put("seq", snapshot.seq)
+                put("connected", snapshot.connected)
+                put("validated", snapshot.validated)
+                put("transport", snapshot.transport.wireValue)
+                put("reason", snapshot.reason)
+            }
+            return "(function(){window.dispatchEvent(new CustomEvent('$NETWORK_CHANGED_BROWSER_EVENT',{detail:$detail}));})();"
         }
 
         internal fun buildSourceAuthChangedDispatchScript(
@@ -568,6 +594,9 @@ class FoliaAndroidPlugin : Plugin() {
         MediaPlaybackService.actionListener = { action, positionMs ->
             dispatchMediaAction(action, positionMs)
         }
+        MediaPlaybackService.audioInterruptionListener = { event ->
+            dispatchAudioInterruption(event)
+        }
         MediaPlaybackService.flushPendingResumeCommandIfNeeded()
         (activity as? MainActivity)?.consumePendingOAuthCallbackUrl()?.let { pendingUrl ->
             handleIncomingSoundCloudOAuthCallback(pendingUrl)
@@ -638,6 +667,7 @@ class FoliaAndroidPlugin : Plugin() {
             }
             activeInstance = null
             MediaPlaybackService.actionListener = null
+            MediaPlaybackService.audioInterruptionListener = null
         }
         FoliaHttpClients.cancelByTag(httpScopeTag)
         aiExecutor.shutdownNow()
@@ -705,6 +735,83 @@ class FoliaAndroidPlugin : Plugin() {
         } else {
             postToMainHandler(deliver)
         }
+    }
+
+    private fun buildAudioInterruptionPayload(event: AudioInterruptionEvent): JSObject = JSObject().apply {
+        put("seq", event.seq)
+        put("active", event.active)
+        put("phase", event.phase.wireValue)
+        put("kind", event.kind.wireValue)
+        put("audioMode", event.audioMode)
+        put("timestampMs", event.timestampMs)
+    }
+
+    internal fun dispatchAudioInterruption(event: AudioInterruptionEvent) {
+        if (isDestroyed.get()) return
+        val payload = buildAudioInterruptionPayload(event)
+        val script = buildAudioInterruptionDispatchScript(event)
+        val deliver = Runnable {
+            if (isDestroyed.get()) return@Runnable
+            try {
+                bridge?.webView?.evaluateJavascript(script, null)
+            } catch (_: Exception) {
+                // Fall through to Capacitor plugin listener channel.
+            }
+            try {
+                notifyListeners("audioInterruption", payload, false)
+            } catch (_: Exception) {
+                // Ignore if bridge is tearing down.
+            }
+        }
+        if (isOnMainThread()) {
+            deliver.run()
+        } else {
+            postToMainHandler(deliver)
+        }
+    }
+
+    private fun buildNetworkStatePayload(snapshot: NetworkSnapshot): JSObject = JSObject().apply {
+        put("seq", snapshot.seq)
+        put("connected", snapshot.connected)
+        put("validated", snapshot.validated)
+        put("transport", snapshot.transport.wireValue)
+        put("reason", snapshot.reason)
+    }
+
+    fun emitNetworkState(snapshot: NetworkSnapshot) {
+        if (isDestroyed.get()) return
+        val payload = buildNetworkStatePayload(snapshot)
+        val script = buildNetworkStateDispatchScript(snapshot)
+        val deliver = Runnable {
+            if (isDestroyed.get()) return@Runnable
+            try {
+                bridge?.webView?.evaluateJavascript(script, null)
+            } catch (_: Exception) {
+                // Fall through to Capacitor plugin listener channel.
+            }
+            try {
+                notifyListeners("networkStateChanged", payload, false)
+            } catch (_: Exception) {
+                // Ignore if bridge is tearing down.
+            }
+        }
+        if (isOnMainThread()) {
+            deliver.run()
+        } else {
+            postToMainHandler(deliver)
+        }
+    }
+
+    @PluginMethod
+    fun getAudioInterruptionState(call: PluginCall) {
+        call.resolve(buildAudioInterruptionPayload(MediaPlaybackService.currentAudioInterruptionEvent()))
+    }
+
+    @PluginMethod
+    fun getNetworkState(call: PluginCall) {
+        val act = activity as? MainActivity
+        val snapshot = act?.currentNetworkSnapshot ?: NetworkSnapshot()
+        call.resolve(buildNetworkStatePayload(snapshot))
     }
 
     fun emitSafeAreaInsets(state: SystemBarsState) {
