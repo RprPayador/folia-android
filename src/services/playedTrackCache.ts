@@ -8,7 +8,7 @@ import { getSongResourceCacheKey } from './onlineMusic/resourceKeys';
 import { getProviderSongMetadata } from './onlineMusic/songMetadata';
 import { clearCachedSongAudioDistrust, isCachedSongAudioDistrusted, isCacheableAudioResponse } from './playbackRecovery/mediaCacheGuard';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../utils/appPlaybackGuards';
-import { isAndroidApp } from '../utils/androidRuntime';
+import { ANDROID_LOCAL_MEDIA_PROXY_PATH, isAndroidApp } from '../utils/androidRuntime';
 import { getSizedCoverUrl } from '../utils/coverUrl';
 import { isHlsAudioUrl, resolveAndroidProgressiveAudioSrc } from './hlsAudioPlayback';
 import { mayStoreSongAudio, whyPreviewClip } from './wholeSongCheck';
@@ -37,6 +37,41 @@ export type PlayedTrackCacheResult = { audio: boolean; cover: boolean };
 
 const NOTHING_WRITTEN: PlayedTrackCacheResult = { audio: false, cover: false };
 
+const isLocalSongIdentity = (song: SongResult | null | undefined): boolean => {
+    if (!song) return false;
+    if ((song as { isLocal?: unknown }).isLocal === true) return true;
+    if (getPlaybackSourceRef(song).kind === 'local') return true;
+    return getPlaybackSongKey(song).startsWith('local:');
+};
+
+const isAndroidLocalMediaProxyUrl = (src?: string | null): boolean => {
+    const trimmed = typeof src === 'string' ? src.trim() : '';
+    return Boolean(trimmed && trimmed.includes(ANDROID_LOCAL_MEDIA_PROXY_PATH));
+};
+
+const isLocalOrNonRefetchableAudioUrl = (src?: string | null): boolean => {
+    const trimmed = typeof src === 'string' ? src.trim() : '';
+    if (!trimmed) return false;
+    const lower = trimmed.toLowerCase();
+    return (
+        trimmed.includes(ANDROID_LOCAL_MEDIA_PROXY_PATH)
+        || lower.startsWith('blob:')
+        || lower.startsWith('file:')
+        || lower.startsWith('content:')
+        || lower.startsWith('data:')
+    );
+};
+
+/**
+ * Returns true when `song` or `src` represents a local library track, Android SAF/external proxy
+ * stream (`/__folia_local_media`), or a non-refetchable local/blob/file/content/data URL that must
+ * not be re-downloaded into the post-playback audio cache.
+ */
+export const isUncacheableLocalAudioSource = (
+    song: SongResult | null | undefined,
+    src?: string | null,
+): boolean => isLocalSongIdentity(song) || isLocalOrNonRefetchableAudioUrl(src);
+
 /**
  * Stores a fully-played track's audio and cover in the media cache.
  *
@@ -58,8 +93,15 @@ export const cachePlayedTrackAssets = async (
 ): Promise<PlayedTrackCacheResult> => {
     if (!song) return NOTHING_WRITTEN;
 
+    const isLocalTrack = isLocalSongIdentity(song);
+    const isLocalProxySrc = isAndroidLocalMediaProxyUrl(src);
+    if (isLocalTrack || isLocalProxySrc) {
+        return NOTHING_WRITTEN;
+    }
+
     const result: PlayedTrackCacheResult = { audio: false, cover: false };
     const networkPolicy = getAndroidNetworkPolicy();
+    const skipAudioCache = isLocalOrNonRefetchableAudioUrl(src);
 
     // The quality level `src` was fetched at, as noted when the URL was handed out - not the quality
     // option as it stands now, which may have been moved while the song played. "No copy yet" below
@@ -67,18 +109,20 @@ export const cachePlayedTrackAssets = async (
     // whole song, see below), and playback, which passed it over to play this URL, finds the new
     // one the next time. Undefined for a URL no provider handed out (a local or Navidrome song),
     // and then any copy counts, as before.
-    const level = src ? omni.levelOfAudioSource(src) : undefined;
+    const level = !skipAudioCache && src ? omni.levelOfAudioSource(src) : undefined;
     // A URL its provider marked as a preview clip is never stored (wholeSongCheck.ts), so it is not
     // downloaded either.
-    const previewClip = whyPreviewClip(src);
+    const previewClip = skipAudioCache ? null : whyPreviewClip(src);
 
-    // Audio needs a source that can actually be refetched: a blob: URL is this session's own handle
-    // to bytes that are either already cached or on disk, so there is nothing to fetch and store.
-    if (previewClip) {
+    // Audio needs a source that can actually be refetched: local library tracks, Android SAF/external
+    // proxy streams, and blob:/file:/content:/data: URLs already live on disk or in this session.
+    if (skipAudioCache) {
+        // Skip post-playback audio caching for local tracks and local/non-refetchable URLs.
+    } else if (previewClip) {
         console.log(`[Cache] ${getPlaybackSongKey(song)} not stored, the URL it played from is ${previewClip}`);
     } else if (src && isHlsAudioUrl(src)) {
         // HLS playlists (.m3u8) are segmented streams rather than single cacheable audio files.
-    } else if (src && !src.startsWith('blob:') && keepsOwnSongAudio(song)) {
+    } else if (src && keepsOwnSongAudio(song)) {
         // A provider with a cache of its own keeps the file there; nothing of it is read here.
         if (!await hasProviderKeptSongAudio(song, src) && await keepProviderSongAudio(song, src)) {
             notifyAudioCached(getSongResourceCacheKey('audio', song), src);
@@ -87,7 +131,7 @@ export const cachePlayedTrackAssets = async (
         }
     } else if (!networkPolicy.allowPlayedTrackAudioCache) {
         // Metered and Data Saver networks skip post-playback full-track re-downloads.
-    } else if (src && !src.startsWith('blob:') && (!await hasCachedSongAudio(song, level) || isCachedSongAudioDistrusted(song))) {
+    } else if (src && (!await hasCachedSongAudio(song, level) || isCachedSongAudioDistrusted(song))) {
         // A copy that failed to decode in this session (mediaCacheGuard.ts) is written over by this
         // download where it passes, though a copy is there.
         console.log('[Cache] Caching fully played song:', song.name);
@@ -139,8 +183,7 @@ export const cachePlayedTrackAssets = async (
     // land under `cover_local:<id>` instead - close enough to look right, read by nothing. The
     // `https:` test also keeps out the blob: URL the app hands back for an already-cached cover,
     // which the old code refetched and rewrote on every play.
-    const isLocal = getPlaybackSourceRef(song).kind === 'local';
-    if (networkPolicy.allowPlayedTrackCoverCache && !isLocal && cover?.startsWith('https:') && !await hasCachedSongCover(song)) {
+    if (networkPolicy.allowPlayedTrackCoverCache && cover?.startsWith('https:') && !await hasCachedSongCover(song)) {
         try {
             const coverFetchUrl = isAndroidApp() ? (getSizedCoverUrl(cover, 600) || cover) : cover;
             const response = await fetch(coverFetchUrl, { mode: 'cors' });

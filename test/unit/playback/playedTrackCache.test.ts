@@ -36,7 +36,7 @@ vi.mock('../../../src/services/db', () => ({
     saveToCache: (key: string, value: unknown) => saveToCache(key, value),
 }));
 
-const { cachePlayedTrackAssets } = await import('../../../src/services/playedTrackCache');
+const { cachePlayedTrackAssets, isUncacheableLocalAudioSource } = await import('../../../src/services/playedTrackCache');
 const { getSongResourceCacheKey } = await import('../../../src/services/onlineMusic/resourceKeys');
 const {
     clearCachedSongAudioDistrust,
@@ -519,6 +519,111 @@ describe('cachePlayedTrackAssets', () => {
         expect(saveAudioBlob).toHaveBeenCalledTimes(1);
         expect(saveAudioBlob.mock.calls[0][0]).toBe(getSongResourceCacheKey('audio', onlineSong));
         expect(isCachedSongAudioDistrusted(onlineSong)).toBe(false);
+    });
+
+    describe('local audio and Android SAF proxy guard', () => {
+        const navidromeSong = {
+            id: 'nav-1',
+            name: 'Navidrome Song',
+            durationMs: 200_000,
+            isNavidrome: true,
+            sourceRef: { kind: 'navidrome', mediaId: 'nav-1' },
+            album: { coverUrl: 'https://navidrome.example/rest/getCoverArt?id=1' },
+        } as unknown as SongResult;
+
+        const externalStagedSong = {
+            id: 'android-external-audio:content://media/external/audio/media/42',
+            name: 'External FLAC',
+            isLocal: true,
+            sourceRef: { kind: 'local', mediaId: 'android-external-audio:content://media/external/audio/media/42' },
+            album: { coverUrl: 'https://cdn.example/matched-cover.jpg' },
+        } as unknown as SongResult;
+
+        const flagOnlyLocalSong = {
+            id: 'local-flag-only',
+            name: 'Flag Only Local Song',
+            isLocal: true,
+            album: { coverUrl: 'https://cdn.example/matched-cover.jpg' },
+        } as unknown as SongResult;
+
+        const safProxyRelativeSrc = '/__folia_local_media?treeUri=content%3A%2F%2Ftree&documentUri=content%3A%2F%2Fdoc&kind=audio';
+        const safProxyAbsoluteSrc = 'https://localhost/__folia_local_media?treeUri=content%3A%2F%2Ftree&documentUri=content%3A%2F%2Fdoc&kind=audio';
+
+        it('identifies local songs and local/proxy URLs via isUncacheableLocalAudioSource', () => {
+            expect(isUncacheableLocalAudioSource(localSong, 'https://cdn.example/audio.mp3')).toBe(true);
+            expect(isUncacheableLocalAudioSource(flagOnlyLocalSong, 'https://cdn.example/audio.mp3')).toBe(true);
+            expect(isUncacheableLocalAudioSource(externalStagedSong, safProxyRelativeSrc)).toBe(true);
+            expect(isUncacheableLocalAudioSource(onlineSong, safProxyRelativeSrc)).toBe(true);
+            expect(isUncacheableLocalAudioSource(onlineSong, safProxyAbsoluteSrc)).toBe(true);
+            expect(isUncacheableLocalAudioSource(onlineSong, 'blob:https://localhost/abc')).toBe(true);
+            expect(isUncacheableLocalAudioSource(onlineSong, 'file:///storage/emulated/0/song.flac')).toBe(true);
+            expect(isUncacheableLocalAudioSource(onlineSong, 'content://media/external/audio/media/9')).toBe(true);
+            expect(isUncacheableLocalAudioSource(onlineSong, 'data:audio/mpeg;base64,AAAA')).toBe(true);
+            expect(isUncacheableLocalAudioSource(onlineSong, 'https://cdn.example/audio.mp3')).toBe(false);
+            expect(isUncacheableLocalAudioSource(navidromeSong, 'https://navidrome.example/stream?id=1')).toBe(false);
+        });
+
+        it.each([
+            ['relative Android SAF proxy URL', localSong, safProxyRelativeSrc],
+            ['same-origin absolute Android SAF proxy URL', localSong, safProxyAbsoluteSrc],
+            ['online-shaped song with Android SAF proxy URL', onlineSong, safProxyRelativeSrc],
+            ['external staged audio track', externalStagedSong, safProxyRelativeSrc],
+            ['isLocal flag track', flagOnlyLocalSong, 'https://cdn.example/unexpected.mp3'],
+            ['local sourceRef track', localSong, 'https://cdn.example/unexpected.mp3'],
+        ])('skips fetch, saveAudioBlob, and saveSongAudioLevel for %s on unmetered Wi-Fi', async (_label, song, src) => {
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: false,
+                dataSaver: false,
+                reason: 'wifi',
+            });
+
+            const written = await cachePlayedTrackAssets(song, src);
+
+            expect(written).toEqual({ audio: false, cover: false });
+            expect(fetch).not.toHaveBeenCalled();
+            expect(saveAudioBlob).not.toHaveBeenCalled();
+            expect(saveSongAudioLevel).not.toHaveBeenCalled();
+            expect(saveToCache).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            'file:///storage/emulated/0/Music/song.flac',
+            'content://media/external/audio/media/12',
+            'data:audio/mpeg;base64,AAAA',
+        ])('skips audio refetch for non-refetchable URL %s', async src => {
+            hasCachedSongCover.mockResolvedValue(true);
+
+            const written = await cachePlayedTrackAssets(onlineSong, src);
+
+            expect(written).toEqual({ audio: false, cover: false });
+            expect(fetch).not.toHaveBeenCalled();
+            expect(saveAudioBlob).not.toHaveBeenCalled();
+            expect(saveSongAudioLevel).not.toHaveBeenCalled();
+        });
+
+        it('keeps caching Navidrome tracks normally on unmetered Wi-Fi', async () => {
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: false,
+                dataSaver: false,
+                reason: 'wifi',
+            });
+
+            const written = await cachePlayedTrackAssets(navidromeSong, 'https://navidrome.example/stream?id=1');
+
+            expect(written).toEqual({ audio: true, cover: true });
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(saveAudioBlob).toHaveBeenCalledTimes(1);
+            expect(saveSongAudioLevel).toHaveBeenCalledTimes(1);
+            expect(saveToCache).toHaveBeenCalledTimes(1);
+        });
     });
 
     describe('Android metered and Data Saver throttling', () => {

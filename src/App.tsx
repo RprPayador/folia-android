@@ -176,7 +176,9 @@ import { useOnlineProviderAccountStore } from './stores/useOnlineProviderAccount
 import { useShallow } from 'zustand/react/shallow';
 import { clampMediaVolume, toSafeRemoteUrl } from './utils/appPlaybackHelpers';
 import { shownLoopMode } from './utils/loopMode';
-import { hasLoopedToStart } from './services/playedTrackCache';
+import { hasLoopedToStart, isUncacheableLocalAudioSource } from './services/playedTrackCache';
+import { cleanupLegacyLocalAudioCache } from './services/repositories/cacheRepository';
+import { whenIdle } from './utils/whenIdle';
 import { getOnlineProviderIdForSong, isLocalPlaybackSong, isNavidromePlaybackSong, isStagePlaybackSong } from './utils/appPlaybackGuards';
 import { writeLyricOffset } from './utils/lyrics/lyricOffsetMemory';
 import { FALLBACK_AI_DUAL_THEME } from './services/themeSanitizer';
@@ -347,6 +349,9 @@ export default function App() {
     const startupExperience = useStartupExperienceGate();
 
     useEffect(() => initializeSyncCoordinator(), []);
+    useEffect(() => whenIdle(() => {
+        cleanupLegacyLocalAudioCache().catch(() => {});
+    }, 3000), []);
 
     const loadNavidromeFavorites = useCallback(async () => {
         if (!navidromeEnabled) {
@@ -1387,7 +1392,10 @@ export default function App() {
     // Now the writer exists, point the automix settle path at it. A track that blends out never fires
     // `ended`, so this is the only place its assets get cached; the cover is derived from the exit
     // song's own metadata inside `cacheSongAssetsFor` rather than from the now-arriving track's view.
-    cachePlayedOutRef.current = (song, src) => { void cacheSongAssetsFor(song, src); };
+    cachePlayedOutRef.current = (song, src) => {
+        if (isStagePlaybackSong(song) || isUncacheableLocalAudioSource(song, src)) return;
+        void cacheSongAssetsFor(song, src);
+    };
 
     /**
      * The two controls that mean something different while a blend is in flight, held as refs.
@@ -2599,7 +2607,10 @@ export default function App() {
                     if (
                         previous?.src === src
                         && hasLoopedToStart(previous.time, audioElement.currentTime, audioElement.duration)
-                        && audioSrc && !audioSrc.startsWith('blob:') && currentSong && !isStagePlaybackSong(currentSong)
+                        && audioSrc
+                        && currentSong
+                        && !isStagePlaybackSong(currentSong)
+                        && !isUncacheableLocalAudioSource(currentSong, audioSrc)
                     ) {
                         cacheSongAssets();
                     }
@@ -2663,7 +2674,12 @@ export default function App() {
                 }
 
                 // Cache if playing fully
-                if (audioSrc && !audioSrc.startsWith('blob:') && currentSong && !isStagePlaybackSong(currentSong)) {
+                if (
+                    audioSrc
+                    && currentSong
+                    && !isStagePlaybackSong(currentSong)
+                    && !isUncacheableLocalAudioSource(currentSong, audioSrc)
+                ) {
                     cacheSongAssets();
                 }
 

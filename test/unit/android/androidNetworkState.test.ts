@@ -132,9 +132,11 @@ describe('androidNetworkState', () => {
         }
     });
 
-    it('preserves dataSaver across browser offline/online fallback events', () => {
+    it('ignores browser offline/online events after an authoritative native metered cellular snapshot', () => {
         const changes: AndroidNetworkStateEvent[] = [];
-        const unsub = subscribeAndroidNetworkState(state => changes.push(state));
+        const recoveries: AndroidNetworkStateEvent[] = [];
+        const unsubChange = subscribeAndroidNetworkState(state => changes.push(state));
+        const unsubRecovery = subscribeNetworkRecovery(state => recoveries.push(state));
 
         try {
             recordAndroidNetworkState({
@@ -143,30 +145,152 @@ describe('androidNetworkState', () => {
                 validated: true,
                 transport: 'cellular',
                 metered: true,
-                dataSaver: true,
+                dataSaver: false,
                 reason: 'initial',
             });
 
             window.dispatchEvent(new Event('offline'));
+            window.dispatchEvent(new Event('online'));
+
+            expect(getAndroidNetworkState()).toMatchObject({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'cellular',
+                metered: true,
+                dataSaver: false,
+                reason: 'initial',
+            });
+            expect(isAndroidNetworkMetered()).toBe(true);
+            expect(getAndroidNetworkPolicyMode()).toBe('metered');
+            expect(changes).toHaveLength(1);
+            expect(recoveries).toHaveLength(0);
+        } finally {
+            unsubChange();
+            unsubRecovery();
+        }
+    });
+
+    it('gates browser events on Capacitor native Android and merges read-only getNetworkState refreshes safely', async () => {
+        const getNetworkState = vi.fn<() => Promise<AndroidNetworkStateEvent>>()
+            .mockResolvedValueOnce({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'cellular',
+                metered: true,
+                dataSaver: false,
+                reason: 'native-query',
+            })
+            .mockResolvedValueOnce({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: false,
+                dataSaver: false,
+                reason: 'stale-seq',
+            })
+            .mockRejectedValueOnce(new Error('bridge unavailable'));
+
+        const capWindow = window as Window & { Capacitor?: unknown };
+        const previousCapacitor = capWindow.Capacitor;
+        capWindow.Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: {
+                FoliaAndroid: {
+                    getNetworkState,
+                },
+            },
+        };
+
+        const changes: AndroidNetworkStateEvent[] = [];
+        const unsub = subscribeAndroidNetworkState(state => changes.push(state));
+
+        try {
+            // Before any native snapshot arrives, browser events must not fabricate transport:'other' or metered:false.
+            window.dispatchEvent(new Event('offline'));
+            expect(getAndroidNetworkState()).toBeNull();
+            expect(changes).toHaveLength(0);
+
+            await vi.waitFor(() => {
+                expect(getNetworkState).toHaveBeenCalledTimes(1);
+                expect(getAndroidNetworkState()).toMatchObject({
+                    seq: 1,
+                    transport: 'cellular',
+                    metered: true,
+                    reason: 'native-query',
+                });
+            });
+            expect(getAndroidNetworkPolicyMode()).toBe('metered');
+
+            // A refresh returning the same seq must not overwrite or degrade the authoritative state.
+            window.dispatchEvent(new Event('online'));
+            await vi.waitFor(() => {
+                expect(getNetworkState).toHaveBeenCalledTimes(2);
+            });
+            expect(getAndroidNetworkState()).toMatchObject({
+                seq: 1,
+                transport: 'cellular',
+                metered: true,
+            });
+            expect(changes).toHaveLength(1);
+
+            // A failing native refresh silently preserves the current snapshot.
+            window.dispatchEvent(new Event('offline'));
+            await vi.waitFor(() => {
+                expect(getNetworkState).toHaveBeenCalledTimes(3);
+            });
+            expect(getAndroidNetworkState()).toMatchObject({
+                seq: 1,
+                transport: 'cellular',
+                metered: true,
+            });
+            expect(getAndroidNetworkPolicyMode()).toBe('metered');
+        } finally {
+            unsub();
+            if (previousCapacitor === undefined) {
+                Reflect.deleteProperty(capWindow, 'Capacitor');
+            } else {
+                capWindow.Capacitor = previousCapacitor;
+            }
+        }
+    });
+
+    it('keeps browser offline/online fallback working on non-native runtimes before any native snapshot', () => {
+        const changes: AndroidNetworkStateEvent[] = [];
+        const recoveries: AndroidNetworkStateEvent[] = [];
+        const unsubChange = subscribeAndroidNetworkState(state => changes.push(state));
+        const unsubRecovery = subscribeNetworkRecovery(state => recoveries.push(state));
+
+        try {
+            window.dispatchEvent(new Event('offline'));
+            expect(isNetworkDefinitelyOffline()).toBe(true);
             expect(getAndroidNetworkState()).toMatchObject({
                 connected: false,
                 transport: 'none',
                 metered: false,
-                dataSaver: true,
                 reason: 'browser-offline',
             });
 
             window.dispatchEvent(new Event('online'));
+            expect(isNetworkDefinitelyOffline()).toBe(false);
             expect(getAndroidNetworkState()).toMatchObject({
                 connected: true,
                 transport: 'other',
                 metered: false,
-                dataSaver: true,
                 reason: 'browser-online',
             });
-            expect(changes).toHaveLength(3);
+            expect(changes).toHaveLength(2);
+            expect(recoveries).toHaveLength(1);
+            expect(recoveries[0]).toMatchObject({
+                connected: true,
+                reason: 'browser-online',
+            });
         } finally {
-            unsub();
+            unsubChange();
+            unsubRecovery();
         }
     });
 

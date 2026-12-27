@@ -2,6 +2,7 @@ import type { Table } from 'dexie';
 import { isBeatGridKey, isDrumHitsKey, isVocalEnvelopeKey } from '../analysis/beatGridKeys';
 import {
   appDatabase,
+  LEGACY_LOCAL_AUDIO_CACHE_CLEANUP_MARKER_KEY,
   LOCAL_LIBRARY_ARTIST_SPLIT_MARKER_KEY,
   LOCAL_LIBRARY_BOOTSTRAP_MARKER_KEY,
   type StoredCacheEntry,
@@ -344,6 +345,88 @@ export const removeCacheEntry = async (key: string): Promise<void> => {
   await getTable(getCacheTableName(key)).delete(key);
 };
 
+const LEGACY_LOCAL_AUDIO_CACHE_PREFIX = 'audio_local:';
+const LEGACY_LOCAL_AUDIO_LEVEL_PREFIX = 'audioLevel_local:';
+
+export interface LegacyLocalAudioCacheCleanupResult {
+  skipped: boolean;
+  removedAudioKeys: string[];
+  removedLevelKeys: string[];
+}
+
+let legacyLocalAudioCleanupInFlight: Promise<LegacyLocalAudioCacheCleanupResult> | null = null;
+
+/**
+ * One-time cleanup for redundant `audio_local:` blobs and `audioLevel_local:` metadata entries
+ * previously cached for Android SAF/external local tracks. Uses key-only prefix queries so Blob
+ * payloads are never deserialized, and silently degrades on storage errors.
+ */
+export const cleanupLegacyLocalAudioCache = async (): Promise<LegacyLocalAudioCacheCleanupResult> => {
+  if (legacyLocalAudioCleanupInFlight) {
+    return legacyLocalAudioCleanupInFlight;
+  }
+
+  const task = (async (): Promise<LegacyLocalAudioCacheCleanupResult> => {
+    try {
+      const marker = await appDatabase.api_cache.get(LEGACY_LOCAL_AUDIO_CACHE_CLEANUP_MARKER_KEY);
+      if (marker) {
+        return { skipped: true, removedAudioKeys: [], removedLevelKeys: [] };
+      }
+
+      const [audioKeysRaw, levelKeysRaw] = await Promise.all([
+        appDatabase.media_cache.where('key').startsWith(LEGACY_LOCAL_AUDIO_CACHE_PREFIX).primaryKeys(),
+        appDatabase.metadata_cache.where('key').startsWith(LEGACY_LOCAL_AUDIO_LEVEL_PREFIX).primaryKeys(),
+      ]);
+      const removedAudioKeys = audioKeysRaw.map(String).filter(key => key.startsWith(LEGACY_LOCAL_AUDIO_CACHE_PREFIX));
+      const removedLevelKeys = levelKeysRaw.map(String).filter(key => key.startsWith(LEGACY_LOCAL_AUDIO_LEVEL_PREFIX));
+
+      await appDatabase.transaction(
+        'rw',
+        appDatabase.media_cache,
+        appDatabase.metadata_cache,
+        appDatabase.api_cache,
+        async () => {
+          if (removedAudioKeys.length > 0) {
+            await appDatabase.media_cache.bulkDelete(removedAudioKeys);
+          }
+          if (removedLevelKeys.length > 0) {
+            await appDatabase.metadata_cache.bulkDelete(removedLevelKeys);
+          }
+          const now = Date.now();
+          await appDatabase.api_cache.put({
+            key: LEGACY_LOCAL_AUDIO_CACHE_CLEANUP_MARKER_KEY,
+            data: {
+              cleanedAt: now,
+              removedAudioCount: removedAudioKeys.length,
+              removedLevelCount: removedLevelKeys.length,
+            },
+            timestamp: now,
+          });
+        },
+      );
+
+      if (removedAudioKeys.length > 0 || removedLevelKeys.length > 0) {
+        console.log(
+          `[Cache] Cleaned up legacy local audio cache entries (audio=${removedAudioKeys.length}, level=${removedLevelKeys.length})`,
+        );
+      }
+      return { skipped: false, removedAudioKeys, removedLevelKeys };
+    } catch (error) {
+      console.warn('[Cache] Failed to clean up legacy local audio cache entries:', error);
+      return { skipped: false, removedAudioKeys: [], removedLevelKeys: [] };
+    }
+  })();
+
+  legacyLocalAudioCleanupInFlight = task;
+  try {
+    return await task;
+  } finally {
+    if (legacyLocalAudioCleanupInFlight === task) {
+      legacyLocalAudioCleanupInFlight = null;
+    }
+  }
+};
+
 // The user's own playlists live in api_cache beside the caches (services/foliaPlaylist/foliaPlaylistRows.ts:
 // `folia_playlists_meta`, `folia_playlist:<id>`; before them `local_playlists`, kept for going back a version).
 // They are not a cache: clearing everything leaves them.
@@ -354,6 +437,7 @@ export const clearCacheTables = async (preserveKeys: string[] = []): Promise<voi
     ...preserveKeys,
     LOCAL_LIBRARY_BOOTSTRAP_MARKER_KEY,
     LOCAL_LIBRARY_ARTIST_SPLIT_MARKER_KEY,
+    LEGACY_LOCAL_AUDIO_CACHE_CLEANUP_MARKER_KEY,
   ]);
   await appDatabase.transaction('rw', CACHE_TABLE_NAMES, async () => {
     await Promise.all(CACHE_TABLE_NAMES.map(async name => {
