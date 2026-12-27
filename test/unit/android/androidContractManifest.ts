@@ -8,6 +8,7 @@ export const KOTLIN_BRIDGE_FILES = [
     'SystemBarsState.kt',
     'SystemGestureExclusionState.kt',
     'MainActivityLifecycleCoordinator.kt',
+    'FoldablePostureState.kt',
 ] as const;
 
 export type KotlinBridgeFile = (typeof KOTLIN_BRIDGE_FILES)[number];
@@ -534,7 +535,7 @@ export const NOTIFY_LISTENER_EVENT_MANIFEST: readonly NotifyListenerEventContrac
     },
 ];
 
-/** All 12 native-injected browser `CustomEvent` names across the 7 Kotlin bridge files. */
+/** All 13 native-injected browser `CustomEvent` names across the 8 Kotlin bridge files. */
 export const CUSTOM_EVENT_MANIFEST: readonly CustomEventContractEntry[] = [
     {
         eventName: 'folia-android-media-action',
@@ -603,6 +604,18 @@ export const CUSTOM_EVENT_MANIFEST: readonly CustomEventContractEntry[] = [
         tsConstantName: 'ANDROID_BACK_EVENT',
         kotlinFiles: ['MainActivityLifecycleCoordinator.kt'],
     },
+    {
+        eventName: 'folia-android-fold-posture-changed',
+        tsConstantName: 'ANDROID_FOLD_POSTURE_CHANGED_EVENT',
+        kotlinFiles: ['FoldablePostureState.kt'],
+        payloadCheck: {
+            tsInterfaceName: 'AndroidFoldPostureState',
+            kotlinSource: {
+                ref: 'FoldablePostureState.kt::FoldablePostureState.buildWebSyncScript',
+                mode: 'inlineJsDetail',
+            },
+        },
+    },
 ];
 
 /** Web-only `ANDROID_*_EVENT` constants in `nativePlugin.ts` that are dispatched exclusively by frontend JS. */
@@ -632,4 +645,5 @@ export const COLD_START_GLOBAL_MANIFEST: readonly ColdStartGlobalContractEntry[]
 /** Internal WebView-side dedupe cache keys written to `window` that are not cold-start payload handoffs. */
 export const INTERNAL_WEBVIEW_DEDUPE_GLOBALS: readonly string[] = [
     '__foliaAndroidSystemBarsKey',
+    '__foliaAndroidFoldPostureKey',
 ];
