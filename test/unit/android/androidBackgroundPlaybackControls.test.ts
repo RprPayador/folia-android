@@ -1282,6 +1282,7 @@ describe('Android background audio transport and autoplay continuity', () => {
         await act(async () => {
             deck.paused = true;
             for (const fn of Array.from(listeners.get('pause') ?? [])) fn();
+            await new Promise(resolve => window.setTimeout(resolve, 260));
             await Promise.resolve();
         });
         expect(deck.play).toHaveBeenCalledTimes(2);

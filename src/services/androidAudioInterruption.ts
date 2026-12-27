@@ -3,20 +3,68 @@ import type { AndroidAudioInterruptionEvent } from '../utils/androidRuntime';
 // Tracks passive Android audio interruptions (calls, external playback, becoming noisy) for playback coordination.
 
 const BECOMING_NOISY_RETRY_BLOCK_WINDOW_MS = 10_000;
+const EXTERNAL_MEDIA_CONFLICT_RETRY_BLOCK_WINDOW_MS = 10_000;
+const NON_USER_PAUSE_RETROACTIVE_WINDOW_MS = 1_500;
 const ATTEMPT_CLOCK_SKEW_TOLERANCE_MS = 1_000;
 
+let lastServiceGeneration = 0;
 let lastEventSeq = 0;
 let externalInterruptionActive = false;
 let externalInterruptionKind: AndroidAudioInterruptionEvent['kind'] = 'none';
 let lastBecomingNoisyAtMs = 0;
+let lastExternalMediaConflictAtMs = 0;
+let lastNonUserPauseAtMs = 0;
 let transientInterruptionResumePending = false;
 const listeners = new Set<(event: AndroidAudioInterruptionEvent) => void>();
+
+export interface RecordAndroidAudioInterruptionOptions {
+    explicitPauseAtMs?: number;
+}
+
+const isTransientInterruptionKind = (kind: AndroidAudioInterruptionEvent['kind']): boolean => (
+    kind === 'call' || kind === 'external_playback'
+);
+
+const isWithinRetryBlockWindow = (
+    eventAtMs: number,
+    windowMs: number,
+    attemptStartedAtMs: number | undefined,
+    nowMs: number,
+): boolean => {
+    if (eventAtMs <= 0) {
+        return false;
+    }
+    if (typeof attemptStartedAtMs === 'number' && attemptStartedAtMs > 0) {
+        if (eventAtMs >= attemptStartedAtMs - ATTEMPT_CLOCK_SKEW_TOLERANCE_MS) {
+            return true;
+        }
+    }
+    return nowMs - eventAtMs <= windowMs;
+};
 
 export const recordAndroidAudioInterruption = (
     event: AndroidAudioInterruptionEvent,
     nowMs = Date.now(),
+    options?: RecordAndroidAudioInterruptionOptions,
 ): boolean => {
-    const seq = typeof event.seq === 'number' && Number.isFinite(event.seq) ? event.seq : 0;
+    const serviceGeneration = typeof event.serviceGeneration === 'number'
+        && Number.isFinite(event.serviceGeneration)
+        && event.serviceGeneration > 0
+        ? Math.trunc(event.serviceGeneration)
+        : 0;
+    const seq = typeof event.seq === 'number' && Number.isFinite(event.seq) && event.seq > 0
+        ? Math.trunc(event.seq)
+        : 0;
+
+    if (serviceGeneration > 0) {
+        if (serviceGeneration < lastServiceGeneration) {
+            return false;
+        }
+        if (serviceGeneration > lastServiceGeneration) {
+            lastServiceGeneration = serviceGeneration;
+            lastEventSeq = 0;
+        }
+    }
     if (seq > 0 && seq <= lastEventSeq) {
         return false;
     }
@@ -27,9 +75,29 @@ export const recordAndroidAudioInterruption = (
     if (event.phase === 'noisy' || event.kind === 'becoming_noisy') {
         lastBecomingNoisyAtMs = nowMs;
         transientInterruptionResumePending = false;
+        lastNonUserPauseAtMs = 0;
+    } else if (event.phase === 'conflict' || event.kind === 'external_media_conflict') {
+        lastExternalMediaConflictAtMs = nowMs;
+        transientInterruptionResumePending = false;
+        lastNonUserPauseAtMs = 0;
     } else {
         externalInterruptionActive = event.active;
         externalInterruptionKind = event.active ? event.kind : 'none';
+        if (event.phase === 'began' && event.active && isTransientInterruptionKind(event.kind)) {
+            if (lastNonUserPauseAtMs > 0) {
+                const elapsedSincePauseMs = nowMs - lastNonUserPauseAtMs;
+                const explicitPauseAtMs = options?.explicitPauseAtMs ?? 0;
+                const explicitlyPausedAfter = explicitPauseAtMs > 0 && explicitPauseAtMs >= lastNonUserPauseAtMs;
+                if (
+                    !explicitlyPausedAfter
+                    && elapsedSincePauseMs >= -ATTEMPT_CLOCK_SKEW_TOLERANCE_MS
+                    && elapsedSincePauseMs <= NON_USER_PAUSE_RETROACTIVE_WINDOW_MS
+                ) {
+                    transientInterruptionResumePending = true;
+                }
+                lastNonUserPauseAtMs = 0;
+            }
+        }
     }
 
     for (const listener of listeners) {
@@ -44,6 +112,18 @@ export const getExternalInterruptionKind = (): AndroidAudioInterruptionEvent['ki
 
 export const getLastBecomingNoisyAtMs = (): number => lastBecomingNoisyAtMs;
 
+export const getLastExternalMediaConflictAtMs = (): number => lastExternalMediaConflictAtMs;
+
+export const noteNonUserAudioPause = (nowMs = Date.now()): void => {
+    lastNonUserPauseAtMs = nowMs > 0 ? nowMs : 0;
+};
+
+export const clearNonUserAudioPause = (): void => {
+    lastNonUserPauseAtMs = 0;
+};
+
+export const getLastNonUserAudioPauseAtMs = (): number => lastNonUserPauseAtMs;
+
 export const shouldBlockBackgroundAutoRetry = (
     attemptStartedAtMs?: number,
     nowMs = Date.now(),
@@ -51,21 +131,23 @@ export const shouldBlockBackgroundAutoRetry = (
     if (externalInterruptionActive) {
         return true;
     }
-    if (lastBecomingNoisyAtMs > 0) {
-        if (typeof attemptStartedAtMs === 'number' && attemptStartedAtMs > 0) {
-            if (lastBecomingNoisyAtMs >= attemptStartedAtMs - ATTEMPT_CLOCK_SKEW_TOLERANCE_MS) {
-                return true;
-            }
-        }
-        if (nowMs - lastBecomingNoisyAtMs <= BECOMING_NOISY_RETRY_BLOCK_WINDOW_MS) {
-            return true;
-        }
+    if (isWithinRetryBlockWindow(lastBecomingNoisyAtMs, BECOMING_NOISY_RETRY_BLOCK_WINDOW_MS, attemptStartedAtMs, nowMs)) {
+        return true;
+    }
+    if (isWithinRetryBlockWindow(
+        lastExternalMediaConflictAtMs,
+        EXTERNAL_MEDIA_CONFLICT_RETRY_BLOCK_WINDOW_MS,
+        attemptStartedAtMs,
+        nowMs,
+    )) {
+        return true;
     }
     return false;
 };
 
 export const markTransientInterruptionPause = (): void => {
     transientInterruptionResumePending = true;
+    lastNonUserPauseAtMs = 0;
 };
 
 export const hasPendingTransientInterruptionResume = (): boolean => transientInterruptionResumePending;
@@ -75,11 +157,13 @@ export const consumeTransientInterruptionResume = (): boolean => {
         return false;
     }
     transientInterruptionResumePending = false;
+    lastNonUserPauseAtMs = 0;
     return true;
 };
 
 export const clearTransientInterruptionResume = (): void => {
     transientInterruptionResumePending = false;
+    lastNonUserPauseAtMs = 0;
 };
 
 export const subscribeAndroidAudioInterruption = (
@@ -92,10 +176,13 @@ export const subscribeAndroidAudioInterruption = (
 };
 
 export const resetAndroidAudioInterruptionStateForTests = (): void => {
+    lastServiceGeneration = 0;
     lastEventSeq = 0;
     externalInterruptionActive = false;
     externalInterruptionKind = 'none';
     lastBecomingNoisyAtMs = 0;
+    lastExternalMediaConflictAtMs = 0;
+    lastNonUserPauseAtMs = 0;
     transientInterruptionResumePending = false;
     listeners.clear();
 };

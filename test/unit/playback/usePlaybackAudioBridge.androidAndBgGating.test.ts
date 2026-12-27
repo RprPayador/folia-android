@@ -9,6 +9,10 @@ import { useAudioSettingsStore } from '@/stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '@/stores/useAutomixSettingsStore';
 import { useStemMixerStore } from '@/stores/useStemMixerStore';
 import { useBackgroundLyricHoldStore } from '@/stores/backgroundLyricHoldStore';
+import {
+    recordAndroidAudioInterruption,
+    resetAndroidAudioInterruptionStateForTests,
+} from '@/services/androidAudioInterruption';
 
 // test/unit/playback/usePlaybackAudioBridge.androidAndBgGating.test.ts
 // Verifies Android native <audio> passthrough gating, reactive mid-playback Web Audio attachment,
@@ -232,6 +236,7 @@ describe('usePlaybackAudioBridge Android passthrough & background poll gating', 
         useAutomixSettingsStore.setState({ automixEnabled: false });
         useStemMixerStore.setState({ stemMixerEnabled: false });
         useBackgroundLyricHoldStore.setState({ held: false, background: false, perfCheck: false });
+        resetAndroidAudioInterruptionStateForTests();
     });
 
     afterEach(() => {
@@ -239,6 +244,7 @@ describe('usePlaybackAudioBridge Android passthrough & background poll gating', 
             root.unmount();
         });
         container.remove();
+        resetAndroidAudioInterruptionStateForTests();
         vi.unstubAllGlobals();
         vi.useRealTimers();
     });
@@ -327,5 +333,107 @@ describe('usePlaybackAudioBridge Android passthrough & background poll gating', 
         expect(mockBalanceApply).toHaveBeenCalledTimes(1);
         vi.advanceTimersByTime(1000);
         expect(mockBalanceApply).toHaveBeenCalledTimes(3);
+    });
+
+    it('debounces unexpected background pause retry and aborts if external_media_conflict arrives in time', async () => {
+        const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+
+        try {
+            let shouldAutoPlayRefCurrent = true;
+            const BgHarness: React.FC = () => {
+                const audioRef = React.useRef<HTMLAudioElement | null>(audioElement);
+                audioRef.current = audioElement;
+                const shouldAutoPlayRef = React.useRef(shouldAutoPlayRefCurrent);
+                shouldAutoPlayRef.current = shouldAutoPlayRefCurrent;
+                const suppressAutoplayRef = React.useRef(false);
+
+                bridgeHandle = usePlaybackAudioBridge({
+                    audioRef,
+                    localSongs: emptyLocalSongs,
+                    isLyricsLoading: false,
+                    shouldAutoPlayRef,
+                    audioContextRef,
+                    analyserRef,
+                    gainNodeRef,
+                    connectDecks: connectDecks as unknown as (context: AudioContext, output: AudioNode) => boolean,
+                    getActiveChain,
+                    suppressAutoplayRef,
+                    isAutoplayHeld: false,
+                    syncOutputGain: syncOutputGain as unknown as (targetVolume: number, smoothing?: number) => void,
+                    getTargetPlaybackVolume,
+                    getCoverUrl,
+                });
+                return null;
+            };
+
+            const bgSrc1 = 'https://example.com/bg-track-1.mp3';
+            audioElement.src = bgSrc1;
+            usePlaybackStore.setState({
+                audioSrc: bgSrc1,
+                reloadToken: 1,
+                currentSong: SAMPLE_SONG,
+                playerState: PlayerState.PLAYING,
+            });
+
+            await act(async () => {
+                root.render(React.createElement(BgHarness));
+                await Promise.resolve();
+            });
+            expect(audioElement.play).toHaveBeenCalledTimes(1);
+
+            // Simulate third-party media app pausing <audio> during the 3.5s background guard window.
+            audioElement.dispatchEvent(new Event('pause'));
+            // Must not synchronously steal audio focus back before debounce elapses.
+            expect(audioElement.play).toHaveBeenCalledTimes(1);
+
+            // Native passive conflict event arrives 100ms later (inside the 220ms debounce window).
+            vi.advanceTimersByTime(100);
+            recordAndroidAudioInterruption({
+                seq: 1,
+                serviceGeneration: 1,
+                active: false,
+                phase: 'conflict',
+                kind: 'external_media_conflict',
+            });
+
+            await act(async () => {
+                vi.advanceTimersByTime(200);
+                await Promise.resolve();
+            });
+            expect(audioElement.play).toHaveBeenCalledTimes(1);
+
+            // Without external conflict, a fresh background track transition still recovers once after debounce.
+            resetAndroidAudioInterruptionStateForTests();
+            const bgSrc2 = 'https://example.com/bg-track-2.mp3';
+            audioElement.src = bgSrc2;
+            shouldAutoPlayRefCurrent = true;
+            usePlaybackStore.setState({
+                audioSrc: bgSrc2,
+                reloadToken: 2,
+                currentSong: SAMPLE_SONG,
+                playerState: PlayerState.PLAYING,
+            });
+            await act(async () => {
+                root.render(React.createElement(BgHarness));
+                await Promise.resolve();
+            });
+            expect(audioElement.play).toHaveBeenCalledTimes(2);
+
+            audioElement.dispatchEvent(new Event('pause'));
+            expect(audioElement.play).toHaveBeenCalledTimes(2);
+
+            await act(async () => {
+                vi.advanceTimersByTime(250);
+                await Promise.resolve();
+            });
+            expect(audioElement.play).toHaveBeenCalledTimes(3);
+        } finally {
+            if (originalVisibility) {
+                Object.defineProperty(document, 'visibilityState', originalVisibility);
+            } else {
+                Reflect.deleteProperty(document, 'visibilityState');
+            }
+        }
     });
 });

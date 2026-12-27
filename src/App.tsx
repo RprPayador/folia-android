@@ -88,7 +88,14 @@ import { registerLocalTrackFileReader } from './services/analysis/trackAudio';
 import type { MediaId } from './types/onlineMusic';
 import { resolveSongCatalogRef } from './services/onlineMusic/catalogRefs';
 import { omni } from './services/onlineMusic/omni';
-import { consumeProgrammaticPause, playbackFade } from './services/playbackFade';
+import {
+    captureTransportIntentMark,
+    consumeProgrammaticPause,
+    getLastExplicitPauseIntentAt,
+    playbackFade,
+    wasExplicitlyPausedSince,
+    type TransportIntentMark,
+} from './services/playbackFade';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from './services/onlineMusic/songMetadata';
 import { isNavidromeEnabled } from './services/navidromeService';
 import { useAppNavigation } from './hooks/useAppNavigation';
@@ -130,6 +137,7 @@ import {
     clearTransientInterruptionResume,
     isExternalTransientInterruptionActive,
     markTransientInterruptionPause,
+    noteNonUserAudioPause,
 } from './services/androidAudioInterruption';
 import { useDisplaySleepStore } from './stores/useDisplaySleepStore';
 import { supportsPonder, supportsScratchpad } from './utils/androidRuntime';
@@ -1102,6 +1110,7 @@ export default function App() {
     // The active deck's last position on single loop, with the source it was on: a looping track
     // never fires `ended`, so its wrap back to the start is what says it was played through.
     const loopPositionRef = useRef<{ src: string; time: number } | null>(null);
+    const lastPlayingIntentMarkRef = useRef<TransportIntentMark | null>(null);
 
     // Reads a local track's bytes off its own file handle, so automix can separate a next-up local
     // song whose head has no prefetch URL and never enters the online media cache. Resolved here
@@ -2507,6 +2516,7 @@ export default function App() {
                 if (isHifiRoute()) return;
                 if (!automix.isActiveDeck(e.currentTarget)) return;
                 shouldAutoPlay.current = false;
+                lastPlayingIntentMarkRef.current = captureTransportIntentMark();
                 // The same split onTimeUpdate, onSeeked and onLoadedMetadata all make, and the two
                 // handlers that were missing it: while the picture is held this deck is the track
                 // ARRIVING, so its position belongs to a song whose title nobody can see yet.
@@ -2517,6 +2527,7 @@ export default function App() {
                 if (isHifiRoute()) return;
                 if (!automix.isActiveDeck(e.currentTarget)) return;
                 shouldAutoPlay.current = false;
+                lastPlayingIntentMarkRef.current = captureTransportIntentMark();
                 clearTransientInterruptionResume();
                 if (!isShowingTail) currentTime.set(e.currentTarget.currentTime);
                 setupAudioAnalyzer();
@@ -2546,8 +2557,17 @@ export default function App() {
                 if (e.currentTarget.error) return;
                 shouldAutoPlay.current = false;
                 if (!e.currentTarget.ended) {
-                    if (isExternalTransientInterruptionActive()) {
+                    const nowMs = Date.now();
+                    const explicitPauseAtMs = getLastExplicitPauseIntentAt();
+                    const isExplicitPause = lastPlayingIntentMarkRef.current
+                        ? wasExplicitlyPausedSince(lastPlayingIntentMarkRef.current)
+                        : (explicitPauseAtMs > 0 && nowMs - explicitPauseAtMs <= 1_500);
+                    if (isExplicitPause) {
+                        clearTransientInterruptionResume();
+                    } else if (isExternalTransientInterruptionActive()) {
                         markTransientInterruptionPause();
+                    } else {
+                        noteNonUserAudioPause(nowMs);
                     }
                     setPlayerState(PlayerState.PAUSED);
                 }

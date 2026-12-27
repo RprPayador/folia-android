@@ -93,11 +93,12 @@ export interface AndroidBackgroundEvent {
     background: boolean;
 }
 
-export type AndroidAudioInterruptionPhase = 'idle' | 'began' | 'ended' | 'noisy';
-export type AndroidAudioInterruptionKind = 'none' | 'call' | 'external_playback' | 'becoming_noisy';
+export type AndroidAudioInterruptionPhase = 'idle' | 'began' | 'ended' | 'noisy' | 'conflict';
+export type AndroidAudioInterruptionKind = 'none' | 'call' | 'external_playback' | 'becoming_noisy' | 'external_media_conflict';
 
 export interface AndroidAudioInterruptionEvent {
     seq?: number;
+    serviceGeneration?: number;
     active: boolean;
     phase: AndroidAudioInterruptionPhase;
     kind: AndroidAudioInterruptionKind;
