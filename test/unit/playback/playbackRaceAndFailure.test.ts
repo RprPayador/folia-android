@@ -5,8 +5,11 @@ import { motionValue } from 'framer-motion';
 import type * as ReactI18next from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePlaybackAudioBridge } from '@/components/app/playback/bridges/usePlaybackAudioBridge';
+import { usePlaybackQueueController } from '@/components/app/playback/start/usePlaybackQueueController';
 import { useAndroidNativeBridge } from '@/hooks/useAndroidNativeBridge';
 import { handleOnlineMediaFailure } from '@/components/app/playback/handleOnlineMediaFailure';
+import { omni } from '@/services/onlineMusic/omni';
+import { useAudioSettingsStore } from '@/stores/useAudioSettingsStore';
 import { reloadAudioSrc, selectDisplayPlayerState, setAudioSrc, usePlaybackStore } from '@/stores/usePlaybackStore';
 import { useStatusMessageStore } from '@/stores/useStatusMessageStore';
 import { PlayerState, type SongResult } from '@/types';
@@ -384,5 +387,148 @@ describe('useAndroidNativeBridge mediaAction containment', () => {
             expect.objectContaining({ stage: 'native-action', songId: '25884677', reason: 'play failed from lockscreen' }),
             nativePlayFailure,
         );
+    });
+});
+
+describe('usePlaybackQueueController handlePrevTrack playable filtering', () => {
+    const makeNavidromeSong = (id: string, name: string): SongResult => ({
+        id,
+        name,
+        artists: [{ id: 1, name: 'Artist' }],
+        album: { id: 1, name: 'Album' },
+        durationMs: 180_000,
+        isNavidrome: true,
+        navidromeData: {
+            id,
+            streamUrl: `https://navidrome.example/stream/${id}`,
+            albumId: 'album-1',
+            artistId: 'artist-1',
+            path: `${id}.flac`,
+            suffix: 'flac',
+        },
+    } as SongResult);
+
+    const mountQueueController = () => {
+        const onPlayNavidromeSong = vi.fn<(song: { id: string }) => Promise<void>>(async () => undefined);
+        let controller!: ReturnType<typeof usePlaybackQueueController>;
+        function QueueProbe() {
+            controller = usePlaybackQueueController({
+                localSongs: [],
+                localLibraryCatalog: {},
+                isNowPlayingStageActive: false,
+                shouldNavigateToPlayerOnTrackChange: false,
+                audioRef: { current: null },
+                shouldAutoPlayRef: { current: true },
+                playbackAutoSkipCountRef: { current: 0 },
+                blobUrlRef: { current: null },
+                pendingResumeTimeRef: { current: null },
+                lastAudioRecoverySourceRef: { current: null },
+                currentOnlineAudioUrlFetchedAtRef: { current: null },
+                mainPlaybackSnapshotRef: { current: null },
+                setIsLyricsLoading: vi.fn(),
+                setLyrics: vi.fn(),
+                persistLastPlaybackCache: vi.fn(async () => undefined),
+                navigateToPlaybackView: vi.fn(),
+                restoreCachedThemeForSong: vi.fn(async () => undefined),
+                interruptStagePlaybackForMainTransition: vi.fn(),
+                onPlayNavidromeSong,
+            } as never);
+            return null;
+        }
+        root = createRoot(document.createElement('div'));
+        act(() => root!.render(React.createElement(QueueProbe)));
+        return { getController: () => controller, onPlayNavidromeSong };
+    };
+
+    it('skips unplayable middle tracks when stepping backwards to reach the earlier playable track', async () => {
+        const playableA = makeNavidromeSong('navi-a', 'Playable A');
+        const unplayableB: SongResult = {
+            ...songB,
+            id: 900001,
+            name: 'Unplayable B',
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '900001' },
+        };
+        const playableC = makeNavidromeSong('navi-c', 'Playable C');
+        vi.spyOn(omni, 'canPlaySong').mockReturnValue(false);
+
+        useAudioSettingsStore.setState({ loopMode: 'off' });
+        usePlaybackStore.setState({
+            activePlaybackContext: 'main',
+            currentSong: playableC,
+            playQueue: [playableA, unplayableB, playableC],
+            isFmMode: false,
+            playerState: PlayerState.PLAYING,
+        });
+
+        const { getController, onPlayNavidromeSong } = mountQueueController();
+        await act(async () => {
+            getController().handlePrevTrack();
+            await Promise.resolve();
+        });
+
+        expect(onPlayNavidromeSong).toHaveBeenCalledTimes(1);
+        expect(onPlayNavidromeSong.mock.calls[0]?.[0]).toMatchObject({ id: 'navi-a' });
+        expect(useStatusMessageStore.getState().message).toBeNull();
+    });
+
+    it('wraps around unplayable tail tracks in repeat-all mode when stepping backwards from head', async () => {
+        const playableA = makeNavidromeSong('navi-a', 'Playable A');
+        const playableB = makeNavidromeSong('navi-b', 'Playable B');
+        const unplayableC: SongResult = {
+            ...songB,
+            id: 900003,
+            name: 'Unplayable C',
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '900003' },
+        };
+        vi.spyOn(omni, 'canPlaySong').mockReturnValue(false);
+
+        useAudioSettingsStore.setState({ loopMode: 'all' });
+        usePlaybackStore.setState({
+            activePlaybackContext: 'main',
+            currentSong: playableA,
+            playQueue: [playableA, playableB, unplayableC],
+            isFmMode: false,
+            playerState: PlayerState.PLAYING,
+        });
+
+        const { getController, onPlayNavidromeSong } = mountQueueController();
+        await act(async () => {
+            getController().handlePrevTrack();
+            await Promise.resolve();
+        });
+
+        expect(onPlayNavidromeSong).toHaveBeenCalledTimes(1);
+        expect(onPlayNavidromeSong.mock.calls[0]?.[0]).toMatchObject({ id: 'navi-b' });
+        expect(useStatusMessageStore.getState().message).toBeNull();
+    });
+
+    it('does nothing without error toast when all earlier tracks are unplayable in non-wrapping mode', async () => {
+        const unplayableA: SongResult = {
+            ...songA,
+            id: 900002,
+            name: 'Unplayable A',
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '900002' },
+        };
+        const playableC = makeNavidromeSong('navi-c', 'Playable C');
+        vi.spyOn(omni, 'canPlaySong').mockReturnValue(false);
+
+        useAudioSettingsStore.setState({ loopMode: 'off' });
+        usePlaybackStore.setState({
+            activePlaybackContext: 'main',
+            currentSong: playableC,
+            playQueue: [unplayableA, playableC],
+            isFmMode: false,
+            playerState: PlayerState.PLAYING,
+        });
+
+        const { getController, onPlayNavidromeSong } = mountQueueController();
+        await act(async () => {
+            getController().handlePrevTrack();
+            await Promise.resolve();
+        });
+
+        expect(onPlayNavidromeSong).not.toHaveBeenCalled();
+        expect(usePlaybackStore.getState().currentSong?.id).toBe('navi-c');
+        expect(useStatusMessageStore.getState().message).toBeNull();
     });
 });

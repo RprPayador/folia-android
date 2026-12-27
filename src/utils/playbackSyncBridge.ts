@@ -41,6 +41,7 @@ export interface PlaybackSyncBridgeModel {
     mainWindowHeight: number;
     lyricOffsetMs?: number;
     sampledAt: number;
+    isPlayable?: (song: SongResult) => boolean;
 }
 
 export interface BuildPlaybackSyncBridgeModelArgs {
@@ -70,6 +71,7 @@ export interface BuildPlaybackSyncBridgeModelArgs {
     mainWindowHeight: number;
     lyricOffsetMs?: number;
     sampledAt?: number;
+    isPlayable?: (song: SongResult) => boolean;
 }
 
 export interface RemoteControlSnapshotOptions {
@@ -78,6 +80,7 @@ export interface RemoteControlSnapshotOptions {
     playerChromeVisibilityMode: PlayerChromeVisibilityMode;
     subtitleContentMode: SubtitleContentMode;
     trackTransition?: RemoteTrackTransition | null;
+    isPlayable?: (song: SongResult) => boolean;
 }
 
 export interface DiscordPresenceSnapshot {
@@ -131,6 +134,7 @@ export const buildPlaybackSyncBridgeModel = ({
     mainWindowHeight,
     lyricOffsetMs,
     sampledAt = Date.now(),
+    isPlayable,
 }: BuildPlaybackSyncBridgeModelArgs): PlaybackSyncBridgeModel => {
     const hasTrack = !isStageActive && Boolean(currentSong);
     const currentIndex = queueIndexOf(playQueue, currentSong);
@@ -141,6 +145,7 @@ export const buildPlaybackSyncBridgeModel = ({
         loopMode: effectiveLoopMode,
         isFmMode,
         isStageActive,
+        isPlayable,
     });
     const safeCurrentTimeSec = Math.max(0, clampFiniteNumber(currentTimeSec));
     const safeDurationSec = Math.max(0, clampFiniteNumber(durationSec));
@@ -177,6 +182,7 @@ export const buildPlaybackSyncBridgeModel = ({
         mainWindowHeight,
         lyricOffsetMs,
         sampledAt,
+        ...(isPlayable ? { isPlayable } : {}),
     };
 };
 
@@ -192,6 +198,7 @@ export const buildRemoteControlSnapshotFromPlaybackSyncBridge = (
         isStageActive: model.isStageActive,
         // 遥控窗口要靠邻居的艺术家与封面预读下一首
         withMetadata: true,
+        isPlayable: options.isPlayable ?? model.isPlayable,
     });
 
     return {

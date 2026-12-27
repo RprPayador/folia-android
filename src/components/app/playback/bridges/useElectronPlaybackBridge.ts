@@ -20,6 +20,7 @@ import {
 } from '../../../../utils/playbackSyncBridge';
 import { resolveStagePlayerPositionSec } from '../../../../utils/stagePlayerSnapshot';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../../../../utils/appPlaybackGuards';
+import { isQueueSongPlayable } from '../playableSong';
 import { omni } from '../../../../services/onlineMusic/omni';
 import { createRemoteTrackTransitionFeed, type RemoteTrackTransitionFeed } from './remoteTrackTransitionFeed';
 import { buildRemoteQueueItems, isRemoteQueueCommand } from './remoteQueueFeed';
@@ -297,6 +298,7 @@ export const useElectronPlaybackBridge = ({
                 : 0),
             mainWindowWidth: window.innerWidth,
             mainWindowHeight: window.innerHeight,
+            isPlayable: isQueueSongPlayable,
         });
     };
 

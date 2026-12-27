@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolvePlaybackNeighbors } from '../../../src/utils/playbackNeighbors';
+import { prevPlayableQueueIndex, queueLoopMode, resolvePlaybackNeighbors } from '../../../src/utils/playbackNeighbors';
 import { getPlaybackSongKey } from '../../../src/utils/appPlaybackGuards';
 import type { SongResult } from '../../../src/types';
 
@@ -146,6 +146,85 @@ describe('resolvePlaybackNeighbors', () => {
     it('still steps back inside the Personal FM queue', () => {
         expect(resolve({ currentSong: queue[2], loopMode: 'all', isFmMode: true }).prev)
             .toMatchObject({ canGo: true, title: 'Bravo' });
+    });
+
+    it('skips unplayable tracks for both prev and next when isPlayable is provided', () => {
+        const tracks = [song('a', 'Alpha'), song('b', 'Bravo'), song('c', 'Charlie'), song('d', 'Delta'), song('e', 'Echo')];
+        const playableIds = new Set(['a', 'c', 'e']);
+        const isPlayable = (item: SongResult) => playableIds.has(String(item.id));
+
+        const result = resolve({
+            playQueue: tracks,
+            currentSong: tracks[2],
+            isPlayable,
+        });
+        expect(result.prev).toMatchObject({ canGo: true, key: keyOf(tracks[0]), title: 'Alpha' });
+        expect(result.next).toMatchObject({ canGo: true, key: keyOf(tracks[4]), title: 'Echo' });
+    });
+
+    it('blocks prev when all earlier tracks are unplayable in non-wrapping modes and FM', () => {
+        const tracks = [song('a', 'Alpha'), song('b', 'Bravo'), song('c', 'Charlie')];
+        const isPlayable = (item: SongResult) => String(item.id) === 'c';
+
+        expect(resolve({ playQueue: tracks, currentSong: tracks[2], loopMode: 'off', isPlayable }).prev.canGo).toBe(false);
+        expect(resolve({ playQueue: tracks, currentSong: tracks[2], loopMode: 'one', isPlayable }).prev.canGo).toBe(false);
+        expect(resolve({ playQueue: tracks, currentSong: tracks[2], loopMode: 'all', isFmMode: true, isPlayable }).prev.canGo).toBe(false);
+    });
+
+    it('wraps around unplayable tail/head tracks when loopMode is all', () => {
+        const tracks = [song('a', 'Alpha'), song('b', 'Bravo'), song('c', 'Charlie')];
+        const isPlayable = (item: SongResult) => String(item.id) !== 'c';
+
+        const fromHead = resolve({ playQueue: tracks, currentSong: tracks[0], loopMode: 'all', isPlayable });
+        expect(fromHead.prev).toMatchObject({ canGo: true, key: keyOf(tracks[1]), title: 'Bravo' });
+
+        const fromMid = resolve({ playQueue: tracks, currentSong: tracks[1], loopMode: 'all', isPlayable });
+        expect(fromMid.next).toMatchObject({ canGo: true, key: keyOf(tracks[0]), title: 'Alpha' });
+    });
+
+    it('keeps FM next reachable as unknown when trailing queued tracks are unplayable at the top-up window', () => {
+        const tracks = [song('a', 'Alpha'), song('b', 'Bravo')];
+        const isPlayable = (item: SongResult) => String(item.id) === 'a';
+
+        const result = resolve({ playQueue: tracks, currentSong: tracks[0], isFmMode: true, isPlayable });
+        expect(result.next).toEqual({ canGo: true, key: null, title: null, artist: null, coverUrl: null });
+    });
+});
+
+describe('prevPlayableQueueIndex', () => {
+    const tracks = [song('a', 'Alpha'), song('b', 'Bravo'), song('c', 'Charlie'), song('d', 'Delta')];
+
+    it('skips single and consecutive unplayable tracks moving backwards', () => {
+        const playable = new Set(['a', 'd']);
+        expect(prevPlayableQueueIndex(tracks, 3, 'off', item => playable.has(String(item.id)))).toBe(0);
+
+        const singleSkipped = new Set(['a', 'c']);
+        expect(prevPlayableQueueIndex(tracks.slice(0, 3), 2, 'off', item => singleSkipped.has(String(item.id)))).toBe(0);
+    });
+
+    it('returns -1 at the head or when all earlier tracks are unplayable without repeat-all', () => {
+        expect(prevPlayableQueueIndex(tracks, 0, 'off', () => true)).toBe(-1);
+        expect(prevPlayableQueueIndex(tracks, 0, 'one', () => true)).toBe(-1);
+        expect(prevPlayableQueueIndex(tracks, 2, 'off', item => String(item.id) === 'c')).toBe(-1);
+    });
+
+    it('wraps to the tail in repeat-all and skips unplayable tail tracks', () => {
+        const playable = new Set(['a', 'b']);
+        expect(prevPlayableQueueIndex(tracks, 0, 'all', item => playable.has(String(item.id)))).toBe(1);
+    });
+
+    it('does not wrap in Personal FM even when loopMode is all', () => {
+        expect(prevPlayableQueueIndex(tracks, 0, queueLoopMode('all', true), () => true)).toBe(-1);
+    });
+
+    it('safely returns current track in repeat-all when only current track is playable', () => {
+        expect(prevPlayableQueueIndex(tracks, 2, 'all', item => String(item.id) === 'c')).toBe(2);
+    });
+
+    it('returns -1 when every track is unplayable or queue is empty', () => {
+        expect(prevPlayableQueueIndex(tracks, 2, 'all', () => false)).toBe(-1);
+        expect(prevPlayableQueueIndex(tracks, 2, 'off', () => false)).toBe(-1);
+        expect(prevPlayableQueueIndex([], 0, 'all', () => true)).toBe(-1);
     });
 });
 
