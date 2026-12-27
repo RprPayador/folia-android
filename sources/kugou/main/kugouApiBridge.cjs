@@ -6,32 +6,13 @@ const crypto = require('crypto');
 // `store` is api.legacy.store (the trusted table's KUGOU_API_SESSION_V2 / V1), `safeStorage` is api.seal in
 // safeStorage's shape, `apiLoader` gives the package the main entry loaded from the deps archive.
 //
-// Whether this run can seal credentials: the host's electron/osEncryption.cjs check, which a source cannot import
-// (Dedicatus D130). api.seal's `available()` already reads Linux's basic_text as unavailable; the backend check stays
-// for a safeStorage that has it (the tests' stand-in).
-function assertEncryptionAvailable(safeStorage, platform) {
-    if (!safeStorage || typeof safeStorage.isEncryptionAvailable !== 'function') {
-        throw new Error('Electron safeStorage is unavailable');
-    }
-    if (!safeStorage.isEncryptionAvailable()) {
-        throw new Error('Electron safeStorage encryption is unavailable');
-    }
-    const backend = platform === 'linux' && typeof safeStorage.getSelectedStorageBackend === 'function'
-        ? safeStorage.getSelectedStorageBackend()
-        : null;
-    if (backend === 'basic_text') {
-        throw new Error('Electron safeStorage selected the unencrypted basic_text backend');
-    }
+let kitMain;
+try {
+    kitMain = require('@folia/folium-source-kit/main');
+} catch {
+    kitMain = require('../../../packages/folium-source-kit/src/main/index.ts');
 }
-
-const encryptionAvailable = (safeStorage, platform) => {
-    try {
-        assertEncryptionAvailable(safeStorage, platform);
-        return true;
-    } catch {
-        return false;
-    }
-};
+const { assertEncryptionAvailable, encryptionAvailable } = kitMain;
 
 const LEGACY_SESSION_KEY = 'KUGOU_API_SESSION_V1';
 const SESSION_KEY = 'KUGOU_API_SESSION_V2';

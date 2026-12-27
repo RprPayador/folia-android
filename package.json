@@ -117,6 +117,7 @@
       "dist/**/*",
       "electron/**/*",
       "shared/**/*",
+      "packages/folium-source-kit/src/**/*",
       "package.json",
       "build/miao.png",
       "build/thumbar/*.png"

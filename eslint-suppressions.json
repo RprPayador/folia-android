@@ -897,19 +897,6 @@
       "count": 1
     }
   },
-  "electron/networkRecorder.cjs": {
-    "@stylistic/indent": {
-      "count": 162
-    },
-    "@stylistic/quotes": {
-      "count": 1
-    }
-  },
-  "electron/osEncryption.cjs": {
-    "@stylistic/indent": {
-      "count": 18
-    }
-  },
   "electron/preload.cjs": {
     "@stylistic/indent": {
       "count": 3
@@ -1145,14 +1132,6 @@
       "count": 207
     }
   },
-  "shared/networkErrorText.cjs": {
-    "@stylistic/indent": {
-      "count": 2
-    },
-    "@stylistic/quotes": {
-      "count": 1
-    }
-  },
   "shared/openAICompatibleRequest.mjs": {
     "@stylistic/indent": {
       "count": 75
@@ -1260,11 +1239,6 @@
   "sources/bodian/main/mediaCors.cjs": {
     "@stylistic/indent": {
       "count": 40
-    }
-  },
-  "sources/bodian/main/session.cjs": {
-    "@stylistic/indent": {
-      "count": 80
     }
   },
   "sources/fnmusic/main/fnmusicApiBridge.cjs": {
@@ -1787,11 +1761,6 @@
   "sources/spotify/main/errors.cjs": {
     "@stylistic/indent": {
       "count": 26
-    }
-  },
-  "sources/spotify/main/session.cjs": {
-    "@stylistic/indent": {
-      "count": 82
     }
   },
   "sources/spotify/main/signIn.cjs": {
@@ -11298,11 +11267,6 @@
   },
   "test/unit/electron/audioCachePrune.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    }
-  },
-  "test/unit/electron/backendLifecycle.test.ts": {
-    "@typescript-eslint/no-require-imports": {
       "count": 1
     }
   },

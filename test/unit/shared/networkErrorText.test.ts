@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { isConnectionResetMessage as kitIsConnectionResetMessage, isNetworkFailureMessage as kitIsNetworkFailureMessage } from '@folia/folium-source-kit';
 import { isConnectionResetMessage, isNetworkFailureMessage } from '../../../shared/networkErrorText.mjs';
 
 // test/unit/shared/networkErrorText.test.ts
@@ -29,11 +30,13 @@ describe('network error text', () => {
         expect(isNetworkFailureMessage(input)).toBe(expected.network);
     });
 
-    // 主进程用 .cjs、渲染进程用 .mjs，两份必须给出同样的结果。
-    it('keeps the CommonJS twin identical', () => {
+    // 主进程用 .cjs、渲染进程用 .mjs、音源与宿主共用 @folia/folium-source-kit，三处必须给出同样的结果。
+    it('keeps the CommonJS twin and kit exports identical', () => {
         for (const [input] of SAMPLES) {
             expect(cjs.isConnectionResetMessage(input)).toBe(isConnectionResetMessage(input));
             expect(cjs.isNetworkFailureMessage(input)).toBe(isNetworkFailureMessage(input));
+            expect(kitIsConnectionResetMessage(input)).toBe(isConnectionResetMessage(input));
+            expect(kitIsNetworkFailureMessage(input)).toBe(isNetworkFailureMessage(input));
         }
     });
 });

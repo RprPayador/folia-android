@@ -1,4 +1,10 @@
-const { keepServerErrorsLogged, waitUntilListening } = require('./backendLifecycle.cjs');
+let kitMain;
+try {
+    kitMain = require('@folia/folium-source-kit/main');
+} catch {
+    kitMain = require('../../../packages/folium-source-kit/src/main/index.ts');
+}
+const { keepServerErrorsLogged, waitUntilListening } = kitMain;
 
 // sources/qq/main/qqApiStartup.cjs
 //

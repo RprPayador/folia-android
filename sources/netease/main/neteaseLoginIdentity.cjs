@@ -1,4 +1,10 @@
-const { isConnectionResetMessage } = require('./networkErrorText.cjs');
+let kitMain;
+try {
+    kitMain = require('@folia/folium-source-kit/main');
+} catch {
+    kitMain = require('../../../packages/folium-source-kit/src/main/index.ts');
+}
+const { isConnectionResetMessage } = kitMain;
 const { readCookieField } = require('./neteaseLoginDiagnostics.cjs');
 
 // sources/netease/main/neteaseLoginIdentity.cjs

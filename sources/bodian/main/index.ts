@@ -1,8 +1,8 @@
-import type { FoliumSourceMainApi, FoliumSourceSeal } from '@folia/folium';
+import type { FoliumSourceMainApi } from '@folia/folium';
+import { sealAsSafeStorage } from '@folia/folium-source-kit/main';
 import type { BodianRequestFactory } from 'bodian-music-api';
 import { createBodianApiBridge } from './bodianApiBridge.cjs';
 import { createBodianMediaPolicy } from './mediaCors.cjs';
-import type { BodianSafeStorage } from './session.cjs';
 
 // sources/bodian/main/index.ts
 // 波点音源模组的 main 入口：迁之前 main.cjs 里的那一块（createBodianApiBridge、createBodianMediaPolicy、
@@ -17,13 +17,6 @@ import type { BodianSafeStorage } from './session.cjs';
 
 // How long an address the policy let through, or the CDN hop of one, stays allowed (mediaCors.cjs's own ttl).
 const ISSUED_URL_TTL_MS = 2 * 60 * 60 * 1000;
-
-/** api.seal in the shape session.cjs reads (Electron's safeStorage): it is what main.cjs handed in before. */
-const sealAsSafeStorage = (seal: FoliumSourceSeal): BodianSafeStorage => ({
-    isEncryptionAvailable: () => seal.available(),
-    encryptString: text => Buffer.from(seal.seal(text), 'base64'),
-    decryptString: sealed => seal.open(sealed.toString('base64')),
-});
 
 /** main 入口。 */
 export default function activate(api: FoliumSourceMainApi): void {

@@ -383,7 +383,7 @@ function createSpotifyApiBridge({
     async logout() {
       signIn.cancel();
       const saved = repo.get();
-      repo.clear();
+      repo.clear({ signOut: true });
       audio.clear();
       log(`[Spotify] Signed out${saved ? '' : ' (nobody was signed in)'}`);
       return true;
