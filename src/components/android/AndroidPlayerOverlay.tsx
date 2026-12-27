@@ -43,8 +43,8 @@ export {
 
 // Touch-first Android Player HUD: fullscreen lyrics by default on phones/portrait, toggleable Split Stage on tablet landscape.
 // 空闲时钟仍由 useWallChromeIdle 驱动：全屏态播放中且无面板打开时，空闲 3.5 秒后隐藏顶底交互控件并设为 inert，
-// 左上角曲目信息平滑移至安全区边角；平板横屏分屏左栏则保持封面、曲目信息、喜欢行、进度条与主播控常驻可见且可直接交互，
-// 仅对顶栏与底部次级工具栏施加柔和轻降噪，任意交互或焦点进入时平滑恢复。
+// 左上角曲目信息平滑移至安全区边角；平板横屏分屏左栏在空闲 3.5 秒后保持封面与歌名/歌手/专辑信息 100% 常驻可见且无障碍可读，
+// 仅对 4 组操作控件容器（顶栏、喜欢行、进度条与播控、底部工具栏）施加透明/不可交互/inert/aria-hidden，由 hudFocusTargets 在焦点停留时暂停隐藏，任意交互或焦点进入时平滑恢复。
 // 分屏的左栏常驻挂载、靠 transform 滑进滑出（合成器动画），全屏顶底栏切回分屏时立即失活并在 220ms 内平滑淡出，
 // 与右边的歌词层 420ms 几何过渡自然衔接。
 
