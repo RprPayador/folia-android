@@ -56,9 +56,12 @@ class IncomingShareIntentResolverTest {
         assertEquals("分享周杰伦的单曲《夜曲》 （来自@网易云音乐）", payload.queryHint)
         assertEquals(10L, payload.seq)
 
-        // Same shared URL is deduplicated on replay.
-        val duplicate = IncomingShareIntentResolver.dispatch(input, intentState, nextSeq = { 11L })
-        assertEquals(IncomingShareDispatchOutcome.Duplicate, duplicate)
+        // Re-sharing the same ordinary music URL is allowed and receives a fresh seq.
+        val repeated = IncomingShareIntentResolver.dispatch(input, intentState, nextSeq = { 11L })
+        assertTrue(repeated is IncomingShareDispatchOutcome.DeliverSharedContent)
+        val repeatedPayload = (repeated as IncomingShareDispatchOutcome.DeliverSharedContent).payload
+        assertEquals("https://music.163.com/song?id=186016", repeatedPayload.url)
+        assertEquals(11L, repeatedPayload.seq)
     }
 
     @Test

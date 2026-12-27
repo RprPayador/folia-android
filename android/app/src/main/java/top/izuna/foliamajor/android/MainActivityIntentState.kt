@@ -7,10 +7,23 @@ import java.security.MessageDigest
 /**
  * Pure-Kotlin state helper for [MainActivity] instance-state persistence and incoming intent deduplication.
  *
+ * Distinguishes one-time security credentials ([KIND_OAUTH_REDIRECT], [KIND_SHARE_VERIFICATION])—which
+ * are permanently deduplicated via SHA-256 fingerprints persisted in `savedInstanceState`—from repeatable
+ * user intents ([KIND_EXTERNAL_AUDIO], [KIND_DEEP_LINK], [KIND_SHARE_CONTENT]), which are never
+ * permanently blocked and instead rely on `clearConsumedIntent()` and restoration guards.
+ *
  * Stores only SHA-256 fingerprints of consumed OAuth redirects and shared verification links so raw
  * OAuth codes, states, tokens, or verification URLs are never persisted in `savedInstanceState`.
  */
 internal class MainActivityIntentState {
+    enum class IntentDedupePolicy {
+        /** One-time security credentials: permanently deduplicated via persisted SHA-256 fingerprints. */
+        ONE_TIME_PERSISTENT,
+
+        /** Repeatable user actions: never permanently blocked across subsequent triggers. */
+        REPEATABLE_CONSUMPTION,
+    }
+
     private val consumedFingerprints = LinkedHashSet<String>()
 
     var immersiveRequested: Boolean = false
@@ -18,12 +31,21 @@ internal class MainActivityIntentState {
     var notificationPermissionRequested: Boolean = false
 
     /**
-     * Marks an incoming intent payload as consumed and returns `true` if it has not been processed
-     * before, or `false` if this exact intent payload was already consumed (e.g. before Activity recreation).
+     * Marks an incoming intent payload as consumed and returns `true` if it should be processed.
+     *
+     * - For [IntentDedupePolicy.ONE_TIME_PERSISTENT] kinds ([KIND_OAUTH_REDIRECT],
+     *   [KIND_SHARE_VERIFICATION]), records a SHA-256 fingerprint (up to [MAX_TRACKED_FINGERPRINTS])
+     *   and returns `false` on any replay, including after Activity recreation.
+     * - For [IntentDedupePolicy.REPEATABLE_CONSUMPTION] kinds ([KIND_EXTERNAL_AUDIO],
+     *   [KIND_DEEP_LINK], [KIND_SHARE_CONTENT]), returns `true` for non-blank payloads without
+     *   recording a permanent fingerprint so legitimate repeat user actions always succeed.
      */
     fun markConsumedIfNew(kind: String, rawPayload: String): Boolean {
         val clean = rawPayload.trim()
         if (clean.isEmpty()) return false
+        if (!requiresPermanentDedupe(kind)) {
+            return true
+        }
         val fp = fingerprint(kind, clean)
         if (consumedFingerprints.contains(fp)) {
             return false
@@ -94,6 +116,21 @@ internal class MainActivityIntentState {
         const val KIND_SHARE_CONTENT = "share_content"
         const val KIND_DEEP_LINK = "deep_link"
         const val KIND_EXTERNAL_AUDIO = "external_audio"
+
+        private val ONE_TIME_PERSISTENT_KINDS = setOf(
+            KIND_OAUTH_REDIRECT,
+            KIND_SHARE_VERIFICATION,
+        )
+
+        fun dedupePolicyFor(kind: String): IntentDedupePolicy =
+            if (kind in ONE_TIME_PERSISTENT_KINDS) {
+                IntentDedupePolicy.ONE_TIME_PERSISTENT
+            } else {
+                IntentDedupePolicy.REPEATABLE_CONSUMPTION
+            }
+
+        fun requiresPermanentDedupe(kind: String): Boolean =
+            dedupePolicyFor(kind) == IntentDedupePolicy.ONE_TIME_PERSISTENT
 
         internal const val KEY_IMMERSIVE_REQUESTED = "folia_immersive_requested"
         internal const val KEY_LIGHT_SYSTEM_BARS = "folia_light_system_bars"
