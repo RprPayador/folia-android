@@ -189,3 +189,297 @@ export const createFakeElement = (duration = 100, currentTime = 0): FakeAudioEle
 });
 
 export const asElement = (element: FakeAudioElement) => element as unknown as HTMLAudioElement;
+
+export interface FakeGraphNode {
+    readonly label: string;
+    readonly connections: FakeGraphNode[];
+    readonly disconnectCalls: Array<FakeGraphNode | undefined>;
+    throwOnDisconnect: boolean;
+    connect: <T extends AudioNode>(destination: T) => T;
+    disconnect: (destination?: AudioNode) => void;
+}
+
+export const createFakeGraphNode = (label = 'node'): FakeGraphNode => {
+    const connections: FakeGraphNode[] = [];
+    const disconnectCalls: Array<FakeGraphNode | undefined> = [];
+
+    const node: FakeGraphNode = {
+        label,
+        connections,
+        disconnectCalls,
+        throwOnDisconnect: false,
+        connect: <T extends AudioNode>(destination: T): T => {
+            connections.push(destination as unknown as FakeGraphNode);
+            return destination;
+        },
+        disconnect: (destination?: AudioNode) => {
+            disconnectCalls.push(destination as unknown as FakeGraphNode | undefined);
+            if (node.throwOnDisconnect) {
+                throw new Error(`disconnect failed on ${label}`);
+            }
+            if (destination === undefined) {
+                connections.length = 0;
+                return;
+            }
+            const index = connections.indexOf(destination as unknown as FakeGraphNode);
+            if (index >= 0) {
+                connections.splice(index, 1);
+            }
+        },
+    };
+    return node;
+};
+
+export interface FakeAnalyserNode extends FakeGraphNode {
+    fftSize: number;
+    smoothingTimeConstant: number;
+    readonly frequencyBinCount: number;
+    getFloatTimeDomainData: (target: Float32Array) => void;
+    getFloatFrequencyData: (target: Float32Array) => void;
+    setTimeDomainData: (source: ArrayLike<number>) => void;
+    setFrequencyData: (source: ArrayLike<number>) => void;
+}
+
+export const createFakeAnalyserNode = (label = 'analyser'): FakeAnalyserNode => {
+    const base = createFakeGraphNode(label);
+    let fftSize = 2048;
+    let timeData = new Float32Array(fftSize);
+    let freqData = new Float32Array(fftSize / 2).fill(-100);
+
+    const analyser: FakeAnalyserNode = {
+        ...base,
+        get fftSize() {
+            return fftSize;
+        },
+        set fftSize(next: number) {
+            fftSize = next;
+            timeData = new Float32Array(next);
+            freqData = new Float32Array(next / 2).fill(-100);
+        },
+        smoothingTimeConstant: 0.8,
+        get frequencyBinCount() {
+            return fftSize / 2;
+        },
+        getFloatTimeDomainData: (target: Float32Array) => {
+            target.fill(0);
+            const len = Math.min(target.length, timeData.length);
+            for (let i = 0; i < len; i += 1) target[i] = timeData[i];
+        },
+        getFloatFrequencyData: (target: Float32Array) => {
+            target.fill(-100);
+            const len = Math.min(target.length, freqData.length);
+            for (let i = 0; i < len; i += 1) target[i] = freqData[i];
+        },
+        setTimeDomainData: (source: ArrayLike<number>) => {
+            timeData = new Float32Array(fftSize);
+            const len = Math.min(timeData.length, source.length);
+            for (let i = 0; i < len; i += 1) timeData[i] = source[i];
+        },
+        setFrequencyData: (source: ArrayLike<number>) => {
+            freqData = new Float32Array(fftSize / 2).fill(-100);
+            const len = Math.min(freqData.length, source.length);
+            for (let i = 0; i < len; i += 1) freqData[i] = source[i];
+        },
+    };
+    return analyser;
+};
+
+export interface FakeBiquadNode extends FakeGraphNode {
+    type: BiquadFilterType;
+    frequency: { value: number };
+    gain: { value: number };
+    Q: { value: number };
+}
+
+export const createFakeBiquadNode = (label = 'biquad'): FakeBiquadNode => ({
+    ...createFakeGraphNode(label),
+    type: 'lowpass',
+    frequency: { value: 350 },
+    gain: { value: 0 },
+    Q: { value: 1 },
+});
+
+export interface FakeGraphGainNode extends FakeGraphNode {
+    gain: { value: number };
+}
+
+export const createFakeGraphGainNode = (label = 'gain'): FakeGraphGainNode => ({
+    ...createFakeGraphNode(label),
+    gain: { value: 1 },
+});
+
+export interface FakeWorkletMessage {
+    message: unknown;
+    transfer: Transferable[];
+}
+
+export interface FakeAudioWorkletNode extends FakeGraphNode {
+    readonly context: AudioContext;
+    readonly name: string;
+    readonly options?: AudioWorkletNodeOptions;
+    readonly postedMessages: FakeWorkletMessage[];
+    port: {
+        postMessage: (message: unknown, transfer?: Transferable[]) => void;
+        onmessage: ((event: MessageEvent) => void) | null;
+    };
+    onprocessorerror: ((event: Event) => void) | null;
+    dispatchMessage: (data: unknown) => void;
+    triggerProcessorError: () => void;
+}
+
+export const createFakeAudioWorkletNode = (
+    context: AudioContext,
+    name: string,
+    options?: AudioWorkletNodeOptions,
+): FakeAudioWorkletNode => {
+    const base = createFakeGraphNode(`worklet:${name}`);
+    const postedMessages: FakeWorkletMessage[] = [];
+    const port = {
+        postMessage: (message: unknown, transfer: Transferable[] = []) => {
+            postedMessages.push({ message, transfer });
+        },
+        onmessage: null as ((event: MessageEvent) => void) | null,
+    };
+
+    const node: FakeAudioWorkletNode = {
+        ...base,
+        context,
+        name,
+        options,
+        postedMessages,
+        port,
+        onprocessorerror: null,
+        dispatchMessage: (data: unknown) => {
+            port.onmessage?.({ data } as MessageEvent);
+        },
+        triggerProcessorError: () => {
+            node.onprocessorerror?.(new Event('processorerror'));
+        },
+    };
+    return node;
+};
+
+export interface FakeAudioGraphContext {
+    currentTime: number;
+    sampleRate: number;
+    analysers: FakeAnalyserNode[];
+    biquads: FakeBiquadNode[];
+    gains: FakeGraphGainNode[];
+    audioWorklet: {
+        addModule: ReturnType<typeof vi.fn>;
+    };
+    createAnalyser: () => AnalyserNode;
+    createBiquadFilter: () => BiquadFilterNode;
+    createGain: () => GainNode;
+    asContext: () => AudioContext;
+}
+
+export const createFakeAudioGraphContext = (options: {
+    sampleRate?: number;
+    currentTime?: number;
+    addModuleImpl?: () => Promise<void>;
+} = {}): FakeAudioGraphContext => {
+    const analysers: FakeAnalyserNode[] = [];
+    const biquads: FakeBiquadNode[] = [];
+    const gains: FakeGraphGainNode[] = [];
+    const addModule = vi.fn(options.addModuleImpl ?? (() => Promise.resolve()));
+
+    const ctx: FakeAudioGraphContext = {
+        currentTime: options.currentTime ?? 0,
+        sampleRate: options.sampleRate ?? 48000,
+        analysers,
+        biquads,
+        gains,
+        audioWorklet: { addModule },
+        createAnalyser: () => {
+            const node = createFakeAnalyserNode(`analyser-${analysers.length}`);
+            analysers.push(node);
+            return node as unknown as AnalyserNode;
+        },
+        createBiquadFilter: () => {
+            const node = createFakeBiquadNode(`biquad-${biquads.length}`);
+            biquads.push(node);
+            return node as unknown as BiquadFilterNode;
+        },
+        createGain: () => {
+            const node = createFakeGraphGainNode(`gain-${gains.length}`);
+            gains.push(node);
+            return node as unknown as GainNode;
+        },
+        asContext: () => ctx as unknown as AudioContext,
+    };
+    return ctx;
+};
+
+export interface FakeControllableMediaElement {
+    currentSrc: string;
+    currentTime: number;
+    playbackRate: number;
+    paused: boolean;
+    ended: boolean;
+    seeking: boolean;
+    readyState: number;
+    setSrcAttribute: (src: string | null) => void;
+    getAttribute: (name: string) => string | null;
+    addEventListener: (type: string, listener: EventListener) => void;
+    removeEventListener: (type: string, listener: EventListener) => void;
+    dispatch: (type: string) => void;
+    listenerCount: (type?: string) => number;
+    asMediaElement: () => HTMLMediaElement;
+}
+
+export const createFakeMediaElement = (options: {
+    src?: string | null;
+    currentSrc?: string;
+    currentTime?: number;
+    playbackRate?: number;
+    paused?: boolean;
+    ended?: boolean;
+    seeking?: boolean;
+    readyState?: number;
+} = {}): FakeControllableMediaElement => {
+    let srcAttr: string | null = options.src ?? null;
+    const listeners = new Map<string, Set<EventListener>>();
+
+    const element: FakeControllableMediaElement = {
+        currentSrc: options.currentSrc ?? '',
+        currentTime: options.currentTime ?? 0,
+        playbackRate: options.playbackRate ?? 1,
+        paused: options.paused ?? true,
+        ended: options.ended ?? false,
+        seeking: options.seeking ?? false,
+        readyState: options.readyState ?? 4,
+        setSrcAttribute: (next: string | null) => {
+            srcAttr = next;
+        },
+        getAttribute: (name: string) => (name === 'src' ? srcAttr : null),
+        addEventListener: (type: string, listener: EventListener) => {
+            const set = listeners.get(type) ?? new Set<EventListener>();
+            set.add(listener);
+            listeners.set(type, set);
+        },
+        removeEventListener: (type: string, listener: EventListener) => {
+            const set = listeners.get(type);
+            if (!set) return;
+            set.delete(listener);
+            if (set.size === 0) listeners.delete(type);
+        },
+        dispatch: (type: string) => {
+            const set = listeners.get(type);
+            if (!set) return;
+            const event = new Event(type);
+            for (const listener of [...set]) {
+                listener(event);
+            }
+        },
+        listenerCount: (type?: string) => {
+            if (type !== undefined) return listeners.get(type)?.size ?? 0;
+            let total = 0;
+            for (const set of listeners.values()) total += set.size;
+            return total;
+        },
+        asMediaElement: () => element as unknown as HTMLMediaElement,
+    };
+    return element;
+};
+
