@@ -4,10 +4,12 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import okhttp3.Interceptor
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +21,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import top.izuna.foliamajor.android.ai.AiProxyRequest
 import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreAesGcmCipher
@@ -39,7 +45,9 @@ import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -834,5 +842,97 @@ class AndroidAiBridgeTest {
         assertNull(store.readApiKey(AndroidKeystoreSecretStore.KEY_GEMINI))
         assertFalse(store.getStatus().geminiConfigured)
         assertEquals("not a valid uri", AndroidKeystoreSecretStore.normalizeEndpoint("not a valid uri///"))
+    }
+
+    @Test
+    fun executeStreamsBoundedResponseStopsEarlyClosesStreamAndRedactsPrefixSecret() {
+        val (store, _) = createSecretStore()
+        val secretKey = "sk-bounded-stream-secret-987654"
+        store.saveApiKey(
+            AndroidKeystoreSecretStore.KEY_OPENAI,
+            secretKey,
+            "https://api.openai.com/v1",
+        )
+
+        val prefix = """{"error":"leaked $secretKey","pad":"""".toByteArray(StandardCharsets.UTF_8)
+        val totalUpstreamBytes = 2_000_000L
+        val bytesConsumed = AtomicLong(0L)
+        val sourceClosed = AtomicBoolean(false)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val countingSource = object : Source {
+                    private var offset = 0L
+                    private val padChunk = ByteArray(8192) { 'x'.code.toByte() }
+
+                    override fun read(sink: Buffer, byteCount: Long): Long {
+                        if (offset >= totalUpstreamBytes) return -1L
+                        val toWrite: Int
+                        if (offset < prefix.size) {
+                            val prefixRemaining = (prefix.size - offset).toInt()
+                            toWrite = minOf(byteCount, prefixRemaining.toLong()).toInt()
+                            sink.write(prefix, offset.toInt(), toWrite)
+                        } else {
+                            val remaining = totalUpstreamBytes - offset
+                            toWrite = minOf(byteCount, remaining, padChunk.size.toLong()).toInt()
+                            sink.write(padChunk, 0, toWrite)
+                        }
+                        offset += toWrite
+                        bytesConsumed.addAndGet(toWrite.toLong())
+                        return toWrite.toLong()
+                    }
+
+                    override fun timeout(): Timeout = Timeout.NONE
+
+                    override fun close() {
+                        sourceClosed.set(true)
+                    }
+                }
+                val streamingBody = object : ResponseBody() {
+                    override fun contentType(): MediaType = "application/json; charset=utf-8".toMediaType()
+                    override fun contentLength(): Long = -1L
+                    override fun source(): BufferedSource = countingSource.buffer()
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .body(streamingBody)
+                    .build()
+            })
+            .build()
+
+        val proxy = AndroidAiHttpProxy(store, client)
+        val res = proxy.execute(
+            AiProxyRequest(
+                method = "POST",
+                url = "https://api.openai.com/v1/chat/completions",
+                body = "{}",
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = "https://api.openai.com/v1",
+            ),
+        )
+
+        assertTrue(res.ok)
+        assertEquals(200, res.status)
+        assertFalse("Secret in truncated prefix must be redacted", res.bodyText.contains(secretKey))
+        assertTrue("Redacted placeholder must appear in truncated prefix", res.bodyText.contains("[REDACTED]"))
+        val expectedRedactedLength = AndroidAiHttpProxy.MAX_BODY_CHARS - secretKey.length + "[REDACTED]".length
+        assertEquals(expectedRedactedLength, res.bodyText.length)
+        assertTrue(
+            "Streaming read should stop near MAX_BODY_CHARS (consumed=${bytesConsumed.get()})",
+            bytesConsumed.get() <= AndroidAiHttpProxy.MAX_BODY_CHARS + 16_384L,
+        )
+        assertTrue("Underlying stream must be closed after hitting bound", sourceClosed.get())
+
+        // Direct readBoundedText edge cases: null body, zero bound, empty body, short body, exact bound.
+        assertEquals("", AndroidAiHttpProxy.readBoundedText(null))
+        assertEquals("", AndroidAiHttpProxy.readBoundedText("hello".toResponseBody("text/plain".toMediaType()), 0))
+        assertEquals("", AndroidAiHttpProxy.readBoundedText("".toResponseBody("text/plain".toMediaType())))
+        assertEquals("short ok", AndroidAiHttpProxy.readBoundedText("short ok".toResponseBody("text/plain".toMediaType()), 64))
+        assertEquals("12345", AndroidAiHttpProxy.readBoundedText("123456789".toResponseBody("text/plain".toMediaType()), 5))
     }
 }

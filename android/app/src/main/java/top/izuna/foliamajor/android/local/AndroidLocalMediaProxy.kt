@@ -4,11 +4,14 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import top.izuna.foliamajor.android.FoliaBridgeWebViewClient
 import top.izuna.foliamajor.android.LocalInterceptResponse
 import java.io.ByteArrayInputStream
 import java.io.FileInputStream
 import java.io.InputStream
+
+private const val TAG = "FoliaLocalMediaProxy"
 
 data class LocalMediaFileMeta(
     val size: Long,
@@ -42,6 +45,8 @@ class AndroidLocalMediaProxy(
     private val dataSource: LocalMediaDataSource,
     private val externalAudioStagingStore: ExternalAudioStagingStore? = null,
 ) {
+    internal var warnLogger: (String, String) -> Unit = { tag, message -> Log.w(tag, message) }
+
     companion object {
         fun create(
             context: Context,
@@ -255,7 +260,11 @@ class AndroidLocalMediaProxy(
                         fis.channel.position(startOffset)
                     }
                     OpenedLocalMediaStream(stream = fis, alreadyPositioned = true)
-                } catch (_: Exception) {
+                } catch (err: Exception) {
+                    warnLogger(
+                        TAG,
+                        "[AndroidLocalMediaProxy] openResolvedStream kind=$kind startOffset=$startOffset failed (${err.javaClass.simpleName})",
+                    )
                     null
                 }
             }
@@ -395,6 +404,15 @@ class AndroidLocalMediaProxy(
 internal class AndroidContentResolverMediaDataSource(
     private val context: Context,
 ) : LocalMediaDataSource {
+    internal var warnLogger: (String, String) -> Unit = { tag, message -> Log.w(tag, message) }
+
+    private fun logWarn(operation: String, err: Exception, details: String? = null) {
+        val suffix = if (details.isNullOrEmpty()) "" else " $details"
+        warnLogger(TAG, "[AndroidLocalMediaProxy] $operation$suffix failed (${err.javaClass.simpleName})")
+    }
+
+    private fun uriMetadata(uri: Uri): String =
+        "scheme=${uri.scheme ?: "unknown"} authority=${uri.authority ?: "unknown"}"
 
     override fun getAuthorizedTreeUris(): Set<String> {
         return try {
@@ -402,7 +420,8 @@ internal class AndroidContentResolverMediaDataSource(
                 .filter { it.isReadPermission }
                 .map { it.uri.toString() }
                 .toSet()
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("getAuthorizedTreeUris", err)
             emptySet()
         }
     }
@@ -410,7 +429,8 @@ internal class AndroidContentResolverMediaDataSource(
     override fun queryFileMeta(documentUri: String): LocalMediaFileMeta? {
         val uri = try {
             Uri.parse(documentUri)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("queryFileMeta parseUri", err)
             return null
         }
         if (!uri.scheme.equals("content", ignoreCase = true)) {
@@ -421,7 +441,8 @@ internal class AndroidContentResolverMediaDataSource(
         var size = -1L
         val mimeType = try {
             resolver.getType(uri)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("queryFileMeta getType", err, uriMetadata(uri))
             null
         }
         try {
@@ -442,7 +463,8 @@ internal class AndroidContentResolverMediaDataSource(
                     size = cursor.getLong(sizeIdx)
                 }
             }
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("queryFileMeta query", err, uriMetadata(uri))
             return null
         }
         if (size < 0L) {
@@ -452,8 +474,9 @@ internal class AndroidContentResolverMediaDataSource(
                         size = pfd.statSize
                     }
                 }
-            } catch (_: Exception) {
+            } catch (err: Exception) {
                 // Keep size as -1 if provider does not expose statSize.
+                logWarn("queryFileMeta statSize", err, uriMetadata(uri))
             }
         }
         return LocalMediaFileMeta(
@@ -466,7 +489,8 @@ internal class AndroidContentResolverMediaDataSource(
     override fun openStream(documentUri: String, startOffset: Long): OpenedLocalMediaStream? {
         val uri = try {
             Uri.parse(documentUri)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("openStream parseUri", err, "startOffset=$startOffset")
             return null
         }
         if (!uri.scheme.equals("content", ignoreCase = true)) {
@@ -486,7 +510,8 @@ internal class AndroidContentResolverMediaDataSource(
                             alreadyPositioned = true,
                             extraCloseable = pfd,
                         )
-                    } catch (_: Exception) {
+                    } catch (err: Exception) {
+                        logWarn("openStream channelPosition", err, "startOffset=$startOffset ${uriMetadata(uri)}")
                         try {
                             fis.close()
                         } catch (_: Exception) {
@@ -499,14 +524,16 @@ internal class AndroidContentResolverMediaDataSource(
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (err: Exception) {
                 // Fall back to sequential InputStream skip.
+                logWarn("openStream openFileDescriptor", err, "startOffset=$startOffset ${uriMetadata(uri)}")
             }
         }
 
         val stream = try {
             resolver.openInputStream(uri)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("openStream openInputStream", err, "startOffset=$startOffset ${uriMetadata(uri)}")
             null
         } ?: return null
         return OpenedLocalMediaStream(stream = stream, alreadyPositioned = false)
@@ -515,7 +542,8 @@ internal class AndroidContentResolverMediaDataSource(
     override fun extractEmbeddedCover(documentUri: String): ByteArray? {
         val uri = try {
             Uri.parse(documentUri)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("extractEmbeddedCover parseUri", err)
             return null
         }
         if (!uri.scheme.equals("content", ignoreCase = true)) {
@@ -525,7 +553,8 @@ internal class AndroidContentResolverMediaDataSource(
         return try {
             retriever.setDataSource(context, uri)
             retriever.embeddedPicture
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("extractEmbeddedCover", err, uriMetadata(uri))
             null
         } finally {
             try {

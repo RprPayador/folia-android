@@ -539,4 +539,52 @@ class AndroidSafLocalLibraryTest {
         }
         assertEquals(1, backend.metadataOpenCalls.size)
     }
+
+    @Test
+    fun emitsStructuredSanitizedWarningsWhilePreservingFallbackReturnValues() {
+        val backend = FakeSafDocumentBackend()
+        val warnings = mutableListOf<Pair<String, String>>()
+        val library = AndroidSafLocalLibrary(backend) { tag, message ->
+            warnings.add(tag to message)
+        }
+
+        // 1. Permission query failure returns emptyList() / readable=false and logs warning.
+        backend.listPermissionsError = SecurityException("resolver denied")
+        assertEquals(emptyList<Any>(), library.listAuthorizedDirectories())
+        assertFalse(library.checkTreePermission(treeUriString).readable)
+        backend.listPermissionsError = null
+
+        // 2. .foliaignore read failure, metadata extraction failure, and subtree traversal failure.
+        backend.rootDisplayNames["primary:Music"] = "Music"
+        backend.childrenByParentId["primary:Music"] = listOf(
+            SafRawChildDocument("doc_ignore", ".foliaignore", "text/plain", 32L, 100L),
+            SafRawChildDocument("doc_broken_audio", "broken.flac", "audio/flac", 200L, 20L),
+            SafRawChildDocument("doc_broken_dir", "UnreadableAlbum", dirMime, 0L, 0L),
+        )
+        val ignoreUri = backend.buildDocumentUriUsingTree(treeUri, "doc_ignore").toString()
+        backend.openStreamErrors[ignoreUri] = IOException("ignore read failed")
+        val brokenAudioUri = backend.buildDocumentUriUsingTree(treeUri, "doc_broken_audio").toString()
+        backend.metadataSessionsByUri[brokenAudioUri] = {
+            throw IllegalStateException("metadata decoder crashed")
+        }
+        backend.childListErrors["doc_broken_dir"] = IOException("subtree detached")
+
+        val result = library.scanTree(treeUriString)
+        assertEquals(0, result.ignoreRuleCount)
+        assertEquals(listOf("Music/UnreadableAlbum"), result.unreadablePaths)
+        assertEquals(1, result.audioTracks.size)
+        assertNull(result.audioTracks[0].title)
+        assertEquals(0L, result.audioTracks[0].durationMs)
+
+        assertTrue(warnings.isNotEmpty())
+        assertTrue(warnings.all { (tag, _) -> tag == "FoliaSafLocalLibrary" })
+        val messages = warnings.map { it.second }
+        assertTrue(messages.any { it.contains("listAuthorizedDirectories") && it.contains("SecurityException") })
+        assertTrue(messages.any { it.contains("checkTreePermission getPersistedUriPermissions") && it.contains("SecurityException") })
+        assertTrue(messages.any { it.contains("readTextFile") && it.contains("IOException") })
+        assertTrue(messages.any { it.contains("extractAudioMetadata") && it.contains("IllegalStateException") })
+        assertTrue(messages.any { it.contains("scanTree subtree") && it.contains("IOException") })
+        // Logs must not leak raw document URIs or local folder paths.
+        assertTrue(messages.none { it.contains("primary%3A") || it.contains("UnreadableAlbum") || it.contains("broken.flac") })
+    }
 }
