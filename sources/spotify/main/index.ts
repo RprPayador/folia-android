@@ -1,8 +1,8 @@
 import os from 'node:os';
 import path from 'node:path';
-import type { FoliumSourceMainApi, FoliumSourceSeal } from '@folia/folium';
+import type { FoliumSourceMainApi } from '@folia/folium';
+import { sealAsSafeStorage } from '@folia/folium-source-kit/main';
 import { createSpotifyApiBridge } from './spotifyApiBridge.cjs';
-import type { SpotifySafeStorage } from './spotifyApiBridge.cjs';
 
 // sources/spotify/main/index.ts
 // Spotify 音源模组的 main 入口：迁之前 main.cjs 里的那一块（createSpotifyApiBridge、folia-spotify 协议、
@@ -26,13 +26,6 @@ import type { SpotifySafeStorage } from './spotifyApiBridge.cjs';
 //     api.onBeforeQuit：登记着就让宿主每次退出都多等一轮，以前是 main.cjs 的 quitHoldingBridges；
 //   - 停用或清除数据（api.onBeforeUnload）：同样停掉 Soloist、等换令牌，再关掉登录的本地端口和 librespot 的连接，
 //     并撤掉进程退出时停 Soloist 的监听。
-
-/** api.seal in the shape the session repository and Soloist read (Electron's safeStorage): what main.cjs handed in before. */
-const sealAsSafeStorage = (seal: FoliumSourceSeal): SpotifySafeStorage => ({
-    isEncryptionAvailable: () => seal.available(),
-    encryptString: text => Buffer.from(seal.seal(text), 'base64'),
-    decryptString: sealed => seal.open(sealed.toString('base64')),
-});
 
 // A track's id, as the `_media/audio` route's path names it.
 const TRACK_PATH = /^[0-9A-Za-z]{22}$/;

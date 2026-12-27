@@ -7,15 +7,16 @@ Folium 2.0 音源模组共用的纯 TypeScript 函数（方案 `dev/folium/foliu
 import { createHandedOut, errorFields, krcDecrypt, personalFmModes, withLoginRequestLimit } from '@folia/folium-source-kit';
 ```
 
-别名 `@folia/folium-source-kit` 指向 `src/index.ts`，在这几处各配一处：根 `tsconfig.json` 与 `sources/tsconfig.json` 的
-`paths`、`vite.config.ts` 与 `vitest.config.ts` 的 `resolve.alias`、`dev/sources/build.mjs`、模块图
-（`dev/mcp/ts-code-map/graph/modules.mjs` 的 `ALIAS`）。只从包的入口取，不深入子路径。
+别名 `@folia/folium-source-kit` 指向 `src/index.ts`，主进程专用子路径 `@folia/folium-source-kit/main` 指向
+`src/main/index.ts`（`dev/sources/bundle.mjs` 禁止 `client` 入口导入 `/main`）。两处别名在根 `tsconfig.json`、
+`sources/tsconfig.json`、`vite.config.ts`、`vitest.config.ts`、`dev/sources/bundle.mjs` 与模块图
+（`dev/mcp/ts-code-map/graph/modules.mjs` 的 `ALIAS`）中保持一致。
 
 ## 规矩
 
-- 只放纯函数：不 import 包外的任何东西（D308，`test/unit/dedicatus/contracts/packageIndependence.test.ts`），
-  运行时零依赖；不认识任何平台。
-- 类型只用 ES2022 和 DOM（`tsconfig.json` 没有 Node 的类型）：渲染进程和主进程都能跑。
+- 不 import 包外的任何东西（D308，`test/unit/dedicatus/contracts/packageIndependence.test.ts`），运行时零依赖。
+- 根入口 `@folia/folium-source-kit` 只放纯函数，类型只用 ES2022 和 DOM（`tsconfig.json` 没有 Node 类型）：渲染进程和主进程都能跑。
+- 主进程子路径 `@folia/folium-source-kit/main` 可使用 `node:` 内置模块（由 `tsconfig.main.json` 单独检查），仅供 `main` 入口与 `worker` 使用。
 - 每个音源模组把用到的部分打进自己的 bundle，**各有一份**。所以有模块级状态或者靠 `instanceof` 认的东西，
   跨模组就不是同一份了，见下面的注意。
 
@@ -28,6 +29,12 @@ import { createHandedOut, errorFields, krcDecrypt, personalFmModes, withLoginReq
 | `fmModes.ts` | 私人 FM 的标准模式（`PERSONAL_FM_MODE_INFO`：id、顺序、英文后备名、拼音关键词）；`personalFmModes(ids, label)` 按标准顺序拼出 `getPersonalFmCatalog` 的 `modes`，名字由音源自己的语言表给（`label` 交 `folium.i18n.key(…)`） | `src/services/onlineMusic/fmModes.ts` 的模式表（宿主在它上面加自己的 i18n key；场景表是网易云的，留在宿主） | 汽水、网易云（迁时）的 FM 模式；宿主的模式选择器 |
 | `krcDecrypt.ts` | KRC 歌词解密与解压 | `src/services/onlineMusic/kugou/krcDecrypt.ts` | 酷狗的歌词、宿主的本地 KRC 文件 |
 | `loginRequestLimit.ts` | 登录请求的 20 秒时限（`withLoginRequestLimit`、`LoginRequestTimeout`、`isLoginRequestTimeout`、`dropLoginRequestLimits`） | `src/services/onlineMusic/login/loginRequestLimit.ts` | 网易云、酷狗、QQ 的登录，宿主的登录失败归类与取消登录 |
+| `networkErrorText.ts` | `isConnectionResetMessage`、`isNetworkFailureMessage`：按 Node 网络错误文字归类连接重置与网络层失败 | `shared/networkErrorText.cjs`、`sources/netease/main/networkErrorText.cjs` | 网易云主进程与工作线程、宿主渲染进程与单测 |
+| `main/osEncryption.ts` | `assertEncryptionAvailable`、`encryptionAvailable`：统一系统加密可用性校验（拒绝 Linux `basic_text`） | `electron/osEncryption.cjs`、酷狗/QQ/飞牛重复拷贝 | 宿主与酷狗、QQ、飞牛及加密会话仓库 |
+| `main/sealAsSafeStorage.ts` | `sealAsSafeStorage`：将 `api.seal` 适配为 `safeStorage` 形态 | 七个音源主进程入口的重复定义 | 波点、飞牛、酷狗、汽水、QQ、Spotify、YouTube Music |
+| `main/encryptedSessionRepository.ts` | `createEncryptedSessionRepository`：统一 `unread` 保护、写入异常分离与 `SyntaxError` 脱敏的加密会话仓库 | `sources/{bodian,spotify,qishui}/main/session.cjs` | 波点、Spotify、汽水主进程会话仓库 |
+| `main/backendLifecycle.ts` | `createBackendStatus`、`createStartupRecorder`、`describeError`、`findFreePort`、`keepServerErrorsLogged`、`waitUntilListening` | `sources/{netease,qq}/main/backendLifecycle.cjs` | 网易云、QQ 内嵌后端主进程与工作线程 |
+| `main/networkRecorder.ts` | `createHostClassifier`、`createNetworkRecorder`：基于 `node:diagnostics_channel` 与 `node:async_hooks` 的出站连接记录器 | `electron/networkRecorder.cjs`、`sources/netease/main/networkRecorder.cjs` | 宿主主进程与网易云工作线程 |
 
 ## 注意
 

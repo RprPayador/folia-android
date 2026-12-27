@@ -1,6 +1,6 @@
-import type { FoliumSourceMainApi, FoliumSourceSeal } from '@folia/folium';
+import type { FoliumSourceMainApi } from '@folia/folium';
+import { sealAsSafeStorage } from '@folia/folium-source-kit/main';
 import { createFnmusicApiBridge } from './fnmusicApiBridge.cjs';
-import type { FnMusicSafeStorage } from './fnmusicApiBridge.cjs';
 
 // sources/fnmusic/main/index.ts
 // 飞牛音源模组的 main 入口：迁之前 main.cjs 里的那一块（createFnmusicApiBridge、folia-fnmusic:// 协议、
@@ -13,13 +13,6 @@ import type { FnMusicSafeStorage } from './fnmusicApiBridge.cjs';
 //     Access-Control-Allow-Origin，<audio crossorigin> 和封面取色都读得到；旧的 folia-fnmusic:// 地址由宿主交到
 //     同样的路由；
 //   - 窗口经 folium.rpc 发操作（宿主只放主窗口的调用进来，和以前 fnmusic-api-request 的来源校验一样）。
-
-/** api.seal in the shape the bridge reads (Electron's safeStorage): it is what main.cjs handed in before. */
-const sealAsSafeStorage = (seal: FoliumSourceSeal): FnMusicSafeStorage => ({
-    isEncryptionAvailable: () => seal.available(),
-    encryptString: text => Buffer.from(seal.seal(text), 'base64'),
-    decryptString: sealed => seal.open(sealed.toString('base64')),
-});
 
 const record = (value: unknown): Record<string, unknown> => (
     value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}

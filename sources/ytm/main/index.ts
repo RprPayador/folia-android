@@ -1,6 +1,6 @@
-import type { FoliumSourceMainApi, FoliumSourceSeal } from '@folia/folium';
+import type { FoliumSourceMainApi } from '@folia/folium';
+import { sealAsSafeStorage } from '@folia/folium-source-kit/main';
 import { createYtmApiBridge } from './ytmApiBridge.cjs';
-import type { YtmSafeStorage } from './ytmApiBridge.cjs';
 import { createYtmSandbox } from './sandbox.cjs';
 
 // sources/ytm/main/index.ts
@@ -18,13 +18,6 @@ import { createYtmSandbox } from './sandbox.cjs';
 //     （api.media.serve），key 一次运行内有效，所以旧地址不必认；整首下进内存再按 Range 应答，和以前一样；
 //   - 窗口经 folium.rpc 的 `request` 发操作（宿主只放主窗口的调用进来，和以前 ytm-api-request 的来源校验一样）；
 //   - 退出和卸载前等进行中的网页登录收尾（bridge.shutdown，最多 3 秒），以前是 main.cjs 的 quitHoldingBridges。
-
-/** api.seal in the shape the session repository reads (Electron's safeStorage): what main.cjs handed in before. */
-const sealAsSafeStorage = (seal: FoliumSourceSeal): YtmSafeStorage => ({
-    isEncryptionAvailable: () => seal.available(),
-    encryptString: text => Buffer.from(seal.seal(text), 'base64'),
-    decryptString: sealed => seal.open(sealed.toString('base64')),
-});
 
 // A track's level and id, as the `_media/audio` route's path names them.
 const AUDIO_PATH = /^([A-Za-z0-9_-]{1,64})\/([a-z]{1,16})$/;

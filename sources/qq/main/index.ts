@@ -1,7 +1,8 @@
 import path from 'node:path';
-import type { FoliumSourceMainApi, FoliumSourceSeal } from '@folia/folium';
+import type { FoliumSourceMainApi } from '@folia/folium';
+import { sealAsSafeStorage } from '@folia/folium-source-kit/main';
 import { startQqApi } from './qqApiStartup.cjs';
-import { createQqAuthSessionRepository, type QqSafeStorage } from './qqAuthSessionRepository.cjs';
+import { createQqAuthSessionRepository } from './qqAuthSessionRepository.cjs';
 import { createQqBackend, type QqBackend } from './qqBackend.cjs';
 import { packageRootOf, qqApiExportsOf } from './qqApiExports';
 
@@ -29,13 +30,6 @@ const MUSICU_LIMIT_MS = 30_000;
 const MUSICU_MIN_LIMIT_MS = 1_000;
 // 一份 musicu 正文的上限：歌词与详情的请求都是几 KB。
 const MUSICU_MAX_BODY = 256 * 1024;
-
-/** api.seal in the shape the repository reads (Electron's safeStorage): it is what main.cjs handed in before. */
-const sealAsSafeStorage = (seal: FoliumSourceSeal): QqSafeStorage => ({
-    isEncryptionAvailable: () => seal.available(),
-    encryptString: text => Buffer.from(seal.seal(text), 'base64'),
-    decryptString: sealed => seal.open(sealed.toString('base64')),
-});
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
