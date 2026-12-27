@@ -7942,7 +7942,22 @@ export default {
       "deepLinkViewOpened": "Membuka halaman dari tautan",
       "externalAudioOpened": "Memutar audio eksternal: {{title}}",
       "externalAudioOpenFailed": "Tidak dapat membuka file audio yang dipilih",
-      "externalIntentUnsupported": "Tautan atau konten yang dibagikan ini belum didukung"
+      "externalIntentUnsupported": "Tautan atau konten yang dibagikan ini belum didukung",
+      "health": {
+        "notificationsOk": "Normal",
+        "notificationsPermissionDenied": "Izin notifikasi ditolak",
+        "notificationsPermissionSteps": "Buka pengaturan notifikasi sistem dan aktifkan Izinkan Notifikasi. Kontrol pemutaran layar kunci dan bilah notifikasi akan pulih otomatis saat Anda kembali.",
+        "notificationsDisabled": "Notifikasi aplikasi dinonaktifkan",
+        "notificationsDisabledSteps": "Aktifkan kembali notifikasi Folia di pengaturan sistem. Kartu kontrol pemutaran akan ditampilkan otomatis saat Anda kembali.",
+        "mediaChannelMuted": "Saluran notifikasi media dibisukan",
+        "mediaChannelMutedSteps": "Ketuk Buka Saluran Media untuk membuka pengaturan saluran notifikasi pemutaran media, aktifkan kembali, lalu kembali ke aplikasi untuk memulihkan kontrol otomatis.",
+        "openMediaChannelAction": "Buka Saluran Media",
+        "batteryOk": "Tanpa batasan",
+        "batteryRestricted": "Latar belakang dibatasi",
+        "batteryOptimized": "Dioptimalkan baterai",
+        "batteryPowerSave": "Penghemat baterai aktif",
+        "batterySteps": "1. Ketuk Buka Pengaturan, cari Folia, lalu atur penggunaan baterai ke Tanpa Batasan. 2. Jika Penghemat Baterai sistem aktif, nonaktifkan lalu kembali untuk menyegarkan status otomatis."
+      }
     },
     "playback": {
       "keepScreenOnDesc": "Jaga layar Android tetap menyala selama pemutaran (terhubung dengan tombol Layar Tetap Aktif di pemutar).",

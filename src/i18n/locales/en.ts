@@ -7945,7 +7945,22 @@ export default {
       "deepLinkViewOpened": "Opened view from link",
       "externalAudioOpened": "Playing external audio: {{title}}",
       "externalAudioOpenFailed": "Could not open the selected audio file",
-      "externalIntentUnsupported": "This link or shared content is not supported yet"
+      "externalIntentUnsupported": "This link or shared content is not supported yet",
+      "health": {
+        "notificationsOk": "Healthy",
+        "notificationsPermissionDenied": "Notification permission denied",
+        "notificationsPermissionSteps": "Open system notification settings and enable Allow Notifications. Lock-screen and notification playback controls will restore automatically when you return.",
+        "notificationsDisabled": "App notifications disabled",
+        "notificationsDisabledSteps": "Re-enable notifications for Folia in system settings. The playback control notification will repost automatically when you return.",
+        "mediaChannelMuted": "Media playback channel muted",
+        "mediaChannelMutedSteps": "Tap Open Media Channel to open the media playback notification channel settings, enable or unmute it, and return to restore controls automatically.",
+        "openMediaChannelAction": "Open Media Channel",
+        "batteryOk": "Unrestricted",
+        "batteryRestricted": "Background restricted",
+        "batteryOptimized": "Battery optimized",
+        "batteryPowerSave": "Power saver active",
+        "batterySteps": "1. Tap Open Settings, find Folia, and set battery usage to Unrestricted / Don't optimize. 2. If system Battery Saver is active, turn it off and return to refresh automatically."
+      }
     },
     "playback": {
       "keepScreenOnDesc": "Keep the Android display awake while playing (shared with the Player's Keep Awake toggle).",

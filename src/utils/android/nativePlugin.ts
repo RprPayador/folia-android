@@ -121,6 +121,21 @@ export interface AndroidAppInfo {
     packageName?: string;
 }
 
+export type AndroidSystemSettingsTarget = 'notifications' | 'notification_channel' | 'battery' | 'app';
+
+export interface AndroidSystemHealthStatus {
+    sdkInt: number;
+    ignoringBatteryOptimizations: boolean;
+    powerSaveMode: boolean;
+    backgroundRestricted: boolean;
+    notificationsEnabled: boolean;
+    notificationPermissionGranted: boolean;
+    mediaChannelMuted: boolean;
+    mediaChannelId: string;
+    notificationsUsable: boolean;
+    hasBatteryRestriction: boolean;
+}
+
 export interface AndroidAiCredentialStatus {
     GEMINI_API_KEY: boolean;
     OPENAI_API_KEY: boolean;
@@ -473,8 +488,10 @@ export interface FoliaAndroidNativePlugin {
     getSourceExternalApps?: () => Promise<AndroidSourceExternalAppsMap>;
     /** Launches an installed official companion app for the given streaming source. */
     openOfficialSourceApp?: (options: { sourceId: string }) => Promise<AndroidOfficialAppLaunchResult>;
-    /** Opens Android App Notification / Battery / Application Details settings. */
-    openAppSettings?: (options: { target: 'notifications' | 'battery' | 'app' }) => Promise<void>;
+    /** Queries current Android power/background restriction and media notification health status. */
+    getSystemHealthStatus?: () => Promise<AndroidSystemHealthStatus>;
+    /** Opens Android App Notification / Media Channel / Battery / Application Details settings. */
+    openAppSettings?: (options: { target: 'notifications' | 'notification_channel' | 'battery' | 'app' }) => Promise<void>;
     /** Opens the native Android Share Sheet with plain text content. */
     shareText?: (options: { title?: string; text: string }) => Promise<void>;
     /** Reads plain text from Android's ClipboardManager on the main thread. */

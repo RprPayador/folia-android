@@ -55,6 +55,14 @@ class MainActivity : BridgeActivity() {
             previouslyGranted: Boolean,
             currentlyGranted: Boolean,
         ): Boolean = !previouslyGranted && currentlyGranted
+
+        internal fun shouldRepostNotificationOnAvailabilityChange(
+            previouslyUsable: Boolean,
+            currentlyUsable: Boolean,
+        ): Boolean = AndroidSystemHealthEvaluator.shouldRepostNotificationOnAvailabilityRecovery(
+            previouslyUsable = previouslyUsable,
+            currentlyUsable = currentlyUsable,
+        )
     }
 
     private val systemBarsTracker = SystemBarsStateTracker()
@@ -104,12 +112,15 @@ class MainActivity : BridgeActivity() {
     private var backPressedCallback: OnBackPressedCallback? = null
     private var notificationPermissionRequested = false
     private var lastNotificationPermissionGranted = false
+    private var lastNotificationsUsable = false
     private var webViewPageLoaded: Boolean = false
     private val shareContentSeq = AtomicLong(0L)
     internal var sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER
     internal var legacySystemBarColorSetter: ((Int, Int) -> Unit)? = null
     internal var contrastEnforcementDisabler: (() -> Unit)? = null
     internal var notificationPermissionChecker: (() -> Boolean)? = null
+    internal var notificationAvailabilityChecker: (() -> Boolean)? = null
+    internal var notificationRepostHandler: (() -> Unit)? = null
     internal var notificationPermissionRequester: ((Array<String>, Int) -> Unit)? = null
     internal var backCallbackEnabledSetter: ((Boolean) -> Unit)? = null
     internal var gestureExclusionRectsApplier: ((List<Rect>) -> Unit)? = null
@@ -127,7 +138,9 @@ class MainActivity : BridgeActivity() {
         intentState.restoreFromBundle(savedInstanceState)
         immersiveRequested = intentState.immersiveRequested
         notificationPermissionRequested = intentState.notificationPermissionRequested
-        lastNotificationPermissionGranted = hasNotificationPermission()
+        val initialPermissionGranted = hasNotificationPermission()
+        lastNotificationPermissionGranted = initialPermissionGranted
+        lastNotificationsUsable = areNotificationsUsable(runtimePermissionGranted = initialPermissionGranted)
         systemThemeTracker = SystemThemeStateTracker(
             initialMode = readPersistedNativeThemeMode(),
             initialUiMode = resources.configuration.uiMode,
@@ -703,12 +716,47 @@ class MainActivity : BridgeActivity() {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    internal fun areNotificationsUsable(
+        runtimePermissionGranted: Boolean = hasNotificationPermission(),
+    ): Boolean {
+        notificationAvailabilityChecker?.let { return it.invoke() }
+        if (!runtimePermissionGranted) {
+            return false
+        }
+        val pkgName = runCatching { packageName }.getOrDefault("")
+        val snapshot = AndroidSystemHealthEvaluator(
+            sdkIntProvider = sdkIntProvider,
+            probe = AndroidSystemHealthProbe(this, sdkIntProvider),
+        ).evaluate(pkgName)
+        return snapshot.notificationsEnabled && !snapshot.mediaChannelMuted
+    }
+
+    internal fun checkAndRepostNotificationOnResume(): Boolean {
+        val permissionGranted = hasNotificationPermission()
+        val currentlyUsable = areNotificationsUsable(runtimePermissionGranted = permissionGranted)
+        val shouldRepost = shouldRepostNotificationOnAvailabilityChange(
+            previouslyUsable = lastNotificationsUsable,
+            currentlyUsable = currentlyUsable,
+        )
+        lastNotificationsUsable = currentlyUsable
+        lastNotificationPermissionGranted = permissionGranted
+        if (shouldRepost) {
+            (notificationRepostHandler ?: MediaPlaybackService::repostNotificationAfterPermissionGrant).invoke()
+        }
+        return shouldRepost
+    }
+
     fun ensureNotificationPermissionIfNeeded() {
         if (!isAtLeastSdk(Build.VERSION_CODES.TIRAMISU, sdkIntProvider) || notificationPermissionRequested) {
             return
         }
         val granted = hasNotificationPermission()
         lastNotificationPermissionGranted = granted
+        lastNotificationsUsable = if (granted) {
+            areNotificationsUsable(runtimePermissionGranted = true)
+        } else {
+            false
+        }
         if (!granted) {
             notificationPermissionRequested = true
             val permissions = arrayOf(Manifest.permission.POST_NOTIFICATIONS)
@@ -738,7 +786,21 @@ class MainActivity : BridgeActivity() {
             val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
             lastNotificationPermissionGranted = granted
             if (granted) {
-                MediaPlaybackService.repostNotificationAfterPermissionGrant()
+                val appAndChannelUsable = notificationAvailabilityChecker?.invoke()
+                    ?: run {
+                        val pkgName = runCatching { packageName }.getOrDefault("")
+                        val snapshot = AndroidSystemHealthEvaluator(
+                            sdkIntProvider = sdkIntProvider,
+                            probe = AndroidSystemHealthProbe(this, sdkIntProvider),
+                        ).evaluate(pkgName)
+                        snapshot.notificationsEnabled && !snapshot.mediaChannelMuted
+                    }
+                lastNotificationsUsable = appAndChannelUsable
+                if (appAndChannelUsable) {
+                    (notificationRepostHandler ?: MediaPlaybackService::repostNotificationAfterPermissionGrant).invoke()
+                }
+            } else {
+                lastNotificationsUsable = false
             }
         }
     }
@@ -783,11 +845,7 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         applySystemBarAppearanceToWindow()
-        val notificationPermissionGranted = hasNotificationPermission()
-        if (shouldRepostNotificationOnPermissionChange(lastNotificationPermissionGranted, notificationPermissionGranted)) {
-            MediaPlaybackService.repostNotificationAfterPermissionGrant()
-        }
-        lastNotificationPermissionGranted = notificationPermissionGranted
+        checkAndRepostNotificationOnResume()
         if (!isFinishing && !isDestroyed) {
             val activeLoginDialog = SourceWebViewLoginDialog.activeDialog
             if (activeLoginDialog != null && activeLoginDialog.isAttachedTo(this)) {
