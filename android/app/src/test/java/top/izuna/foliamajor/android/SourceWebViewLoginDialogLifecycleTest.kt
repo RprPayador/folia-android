@@ -25,9 +25,11 @@ import top.izuna.foliamajor.android.source.LoginCookieStoreAdapter
 import top.izuna.foliamajor.android.source.RenderProcessGoneOutcome
 import top.izuna.foliamajor.android.source.RenderProcessGoneTarget
 import top.izuna.foliamajor.android.source.SourceProxyRegistry
+import top.izuna.foliamajor.android.source.SourceWebLoginDialogPalette
 import top.izuna.foliamajor.android.source.SourceWebLoginPolicy
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import top.izuna.foliamajor.android.source.WebViewNavigationHandling
+import java.io.File
 import java.util.ArrayDeque
 import java.util.Collections
 import java.util.concurrent.AbstractExecutorService
@@ -1877,5 +1879,173 @@ class SourceWebViewLoginDialogLifecycleTest {
         for (domain in bcDomains) {
             assertTrue("All Bandcamp cookies must be cleared on $domain", bcStore.cookiesByDomain[domain]!!.isEmpty())
         }
+    }
+
+    @Test
+    fun predictiveBackInterceptionPolicyAndSyncBackInterceptionState() {
+        assertFalse(
+            SourceWebViewLoginDialog.shouldInterceptBackGesture(
+                hasPopupWebView = false,
+                popupCanGoBack = false,
+                mainCanGoBack = false,
+            ),
+        )
+        assertTrue(
+            SourceWebViewLoginDialog.shouldInterceptBackGesture(
+                hasPopupWebView = true,
+                popupCanGoBack = false,
+                mainCanGoBack = false,
+            ),
+        )
+        assertTrue(
+            SourceWebViewLoginDialog.shouldInterceptBackGesture(
+                hasPopupWebView = true,
+                popupCanGoBack = true,
+                mainCanGoBack = false,
+            ),
+        )
+        assertTrue(
+            SourceWebViewLoginDialog.shouldInterceptBackGesture(
+                hasPopupWebView = false,
+                popupCanGoBack = false,
+                mainCanGoBack = true,
+            ),
+        )
+
+        val host = FakeHostActivity()
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = createSecretStore(),
+            ioExecutor = DirectTestExecutor(),
+            onFinished = { _, _ -> },
+        )
+        val recorded = mutableListOf<Boolean>()
+        dialog.backCallbackEnabledSetter = { enabled -> recorded.add(enabled) }
+
+        assertFalse(dialog.syncBackInterceptionState(hasPopupWebView = false, popupCanGoBack = false, mainCanGoBack = false))
+        assertTrue(dialog.syncBackInterceptionState(hasPopupWebView = false, popupCanGoBack = false, mainCanGoBack = true))
+        assertTrue(dialog.syncBackInterceptionState(hasPopupWebView = true, popupCanGoBack = false, mainCanGoBack = false))
+        assertFalse(dialog.syncBackInterceptionState(hasPopupWebView = false, popupCanGoBack = false, mainCanGoBack = false))
+
+        assertEquals(listOf(false, true, true, false), recorded)
+    }
+
+    @Test
+    fun loginDialogPaletteResolvesDistinctLightAndDarkTokens() {
+        val dark = SourceWebLoginDialogPalette.resolve(isDaylight = false)
+        val light = SourceWebLoginDialogPalette.resolve(isDaylight = true)
+
+        assertFalse(dark.isDaylight)
+        assertFalse(dark.lightSystemBars)
+        assertEquals("#09090b", dark.rootBackgroundHex)
+        assertEquals("#14141a", dark.toolbarBackgroundHex)
+
+        assertTrue(light.isDaylight)
+        assertTrue(light.lightSystemBars)
+        assertEquals("#fafaf9", light.rootBackgroundHex)
+        assertTrue(light.rootBackgroundHex != dark.rootBackgroundHex)
+        assertTrue(light.primaryTextHex != dark.primaryTextHex)
+
+        val hexPattern = Regex("^#[0-9a-fA-F]{6}$")
+        listOf(dark, light).forEach { palette ->
+            listOf(
+                palette.rootBackgroundHex,
+                palette.toolbarBackgroundHex,
+                palette.auxBarBackgroundHex,
+                palette.webContainerBackgroundHex,
+                palette.primaryTextHex,
+                palette.secondaryTextHex,
+                palette.mutedTextHex,
+                palette.hintHighlightTextHex,
+                palette.refreshBtnFillHex,
+                palette.refreshBtnStrokeHex,
+                palette.refreshBtnTextHex,
+                palette.externalBtnFillHex,
+                palette.externalBtnStrokeHex,
+                palette.externalBtnTextHex,
+                palette.pasteLinkBtnFillHex,
+                palette.pasteLinkBtnStrokeHex,
+                palette.pasteLinkBtnTextHex,
+                palette.clipBannerBackgroundHex,
+                palette.clipBannerTextHex,
+                palette.clipOpenBtnFillHex,
+                palette.clipOpenBtnTextHex,
+                palette.errorBannerBackgroundHex,
+                palette.errorBannerTextHex,
+                palette.errorEmailBtnFillHex,
+                palette.errorEmailBtnTextHex,
+                palette.errorBrowserBtnFillHex,
+                palette.errorBrowserBtnTextHex,
+                palette.errorRetryBtnFillHex,
+                palette.errorRetryBtnStrokeHex,
+                palette.errorRetryBtnTextHex,
+            ).forEach { hex ->
+                assertTrue("Expected valid #RRGGBB color token, got $hex", hexPattern.matches(hex))
+            }
+        }
+    }
+
+    @Test
+    fun applyDialogWindowEdgeToEdgePolicyAppliesDisplayCutoutModeBySdkLevel() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val store = createSecretStore()
+        val cases = listOf(
+            24 to null,
+            27 to null,
+            28 to EdgeToEdgeWindowPolicy.DISPLAY_CUTOUT_MODE_SHORT_EDGES,
+            29 to EdgeToEdgeWindowPolicy.DISPLAY_CUTOUT_MODE_SHORT_EDGES,
+            30 to EdgeToEdgeWindowPolicy.DISPLAY_CUTOUT_MODE_ALWAYS,
+            35 to EdgeToEdgeWindowPolicy.DISPLAY_CUTOUT_MODE_ALWAYS,
+        )
+
+        cases.forEach { (sdkInt, expectedCutoutMode) ->
+            val dialog = SourceWebViewLoginDialog(
+                activity = FakeHostActivity(),
+                policy = policy,
+                secretStore = store,
+                ioExecutor = DirectTestExecutor(),
+                sdkIntProvider = { sdkInt },
+                onFinished = { _, _ -> },
+            )
+            val recordedCutoutModes = mutableListOf<Int>()
+            dialog.legacySystemBarColorSetter = { _, _ -> }
+            dialog.contrastEnforcementDisabler = {}
+            dialog.displayCutoutModeSetter = { mode -> recordedCutoutModes.add(mode) }
+
+            dialog.applyDialogWindowEdgeToEdgePolicy(window = null)
+
+            if (expectedCutoutMode == null) {
+                assertTrue("API $sdkInt should not set display cutout mode", recordedCutoutModes.isEmpty())
+            } else {
+                assertEquals(
+                    "API $sdkInt should set cutout mode $expectedCutoutMode",
+                    listOf(expectedCutoutMode),
+                    recordedCutoutModes,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun sourceWebViewLoginDialogUsesAppCompatAlertDialogInsteadOfPlatformAlertDialog() {
+        val candidates = listOf(
+            File("src/main/java/top/izuna/foliamajor/android/source/SourceWebViewLoginDialog.kt"),
+            File("app/src/main/java/top/izuna/foliamajor/android/source/SourceWebViewLoginDialog.kt"),
+            File("android/app/src/main/java/top/izuna/foliamajor/android/source/SourceWebViewLoginDialog.kt"),
+        )
+        val sourceFile = candidates.firstOrNull { it.isFile }
+            ?: error("Could not locate SourceWebViewLoginDialog.kt from ${File(".").absolutePath}")
+        val content = sourceFile.readText()
+
+        assertTrue(
+            "SourceWebViewLoginDialog must import androidx.appcompat.app.AlertDialog",
+            content.contains("import androidx.appcompat.app.AlertDialog"),
+        )
+        assertFalse(
+            "SourceWebViewLoginDialog must not import android.app.AlertDialog",
+            content.contains("import android.app.AlertDialog"),
+        )
     }
 }

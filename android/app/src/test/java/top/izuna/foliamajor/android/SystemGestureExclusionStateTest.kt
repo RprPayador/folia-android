@@ -161,6 +161,52 @@ class SystemGestureExclusionStateTest {
         assertTrue(tracker.clear())
         assertTrue(tracker.current().isEmpty())
         assertFalse(tracker.clear())
+
+        // After clear(), resubmitting the exact same physical rects returns true again.
+        assertTrue(tracker.update(listOf(ExclusionRectPx(0, 100, 1080, 244))))
+        assertEquals(rectsA, tracker.current())
+    }
+
+    @Test
+    fun buildWebResyncScriptDispatchesExpectedCustomEvent() {
+        assertEquals("folia-android-gesture-exclusion-resync", SystemGestureExclusionPlanner.WEB_RESYNC_EVENT_NAME)
+        val script = SystemGestureExclusionPlanner.buildWebResyncScript()
+        assertTrue(script.contains("window.dispatchEvent"))
+        assertTrue(script.contains("CustomEvent('folia-android-gesture-exclusion-resync')"))
+    }
+
+    @Test
+    fun mainActivityResyncDispatchRespectsApi29AndPageLoadedGuards() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        @Suppress("UNCHECKED_CAST")
+        val activity = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            .invoke(unsafe, MainActivity::class.java) as MainActivity
+
+        var dispatchCount = 0
+        activity.gestureExclusionResyncDispatcher = { dispatchCount += 1 }
+
+        // Below API 29: always skipped even when page is loaded.
+        activity.webViewPageLoaded = true
+        for (api in listOf(24, 28)) {
+            activity.sdkIntProvider = { api }
+            assertFalse("API $api must skip gesture exclusion resync", activity.dispatchGestureExclusionResyncToWebView())
+        }
+        assertEquals(0, dispatchCount)
+
+        // API 29+ before page load: skipped so script is never injected into an unloaded WebView.
+        activity.sdkIntProvider = { 29 }
+        activity.webViewPageLoaded = false
+        assertFalse(activity.dispatchGestureExclusionResyncToWebView())
+        assertEquals(0, dispatchCount)
+
+        // API 29+ with loaded page: dispatches resync event to WebView.
+        activity.webViewPageLoaded = true
+        for (api in listOf(29, 34, 35)) {
+            activity.sdkIntProvider = { api }
+            assertTrue("API $api must dispatch gesture exclusion resync", activity.dispatchGestureExclusionResyncToWebView())
+        }
+        assertEquals(3, dispatchCount)
     }
 
     @Test

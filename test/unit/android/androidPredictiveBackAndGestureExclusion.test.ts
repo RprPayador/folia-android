@@ -22,6 +22,7 @@ import { useSearchNavigationStore } from '@/stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '@/stores/useSettingsModalStore';
 import { PlayerState } from '@/types';
 import {
+    ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT,
     getAndroidBackHandlerCount,
     registerAndroidBackHandler,
     subscribeAndroidBackHandlerCount,
@@ -405,13 +406,40 @@ describe('Android gesture exclusion rect collection and hook', () => {
             });
             expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(2);
 
+            // Native resync event invalidates deduplication cache and resubmits identical coordinates.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                window.dispatchEvent(new CustomEvent(ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT));
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(3);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 0, top: 580, right: 360, bottom: 624, priority: 100 }],
+            });
+
+            // Ordinary resize with identical coordinates remains deduplicated after resync.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                window.dispatchEvent(new Event('resize'));
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(3);
+
             // Unmounting clears native exclusion rects.
             await act(async () => {
                 root.unmount();
                 await flushMicrotasks();
             });
-            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(3);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(4);
             expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({ rects: [] });
+
+            // Resync events dispatched after unmount are ignored.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                window.dispatchEvent(new CustomEvent(ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT));
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(4);
         } finally {
             domHost.remove();
         }

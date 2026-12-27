@@ -24,6 +24,8 @@ export const ANDROID_SHARED_CONTENT_EVENT = 'folia-android-shared-content';
 export const ANDROID_PENDING_SHARED_CONTENT_GLOBAL = '__foliaPendingSharedContent';
 /** Browser-side twin of the plugin's `systemThemeChanged`: native uiMode or theme preference updates. */
 export const ANDROID_SYSTEM_THEME_CHANGED_EVENT = 'folia-android-system-theme-changed';
+/** Browser-side event emitted after native clears gesture exclusion rects on config/multi-window changes. */
+export const ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT = 'folia-android-gesture-exclusion-resync';
 /** Browser-side twin of the plugin's `externalIntent`: unified share, Deep Link, and external audio handoff. */
 export const ANDROID_EXTERNAL_INTENT_EVENT = 'folia-android-external-intent';
 /** Window global used to hand off a cold-start external intent payload before React mounts listeners. */

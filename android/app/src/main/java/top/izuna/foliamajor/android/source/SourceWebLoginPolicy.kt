@@ -250,6 +250,20 @@ object SourceWebLoginPolicy {
         else -> LoginBackAction.DISMISS_DIALOG
     }
 
+    /**
+     * Returns `true` when the login dialog should intercept Back presses (popup open or main WebView
+     * can go back), and `false` at the root level so Android 13+ predictive back animation runs natively.
+     */
+    fun shouldInterceptBackGesture(
+        hasPopupWebView: Boolean,
+        popupCanGoBack: Boolean,
+        mainCanGoBack: Boolean,
+    ): Boolean = resolveBackAction(
+        hasPopupWebView = hasPopupWebView,
+        popupCanGoBack = popupCanGoBack,
+        mainCanGoBack = mainCanGoBack,
+    ) != LoginBackAction.DISMISS_DIALOG
+
     /** Decides how to handle a WebView renderer exit without crashing the host application process. */
     fun resolveRenderProcessGoneOutcome(
         target: RenderProcessGoneTarget,

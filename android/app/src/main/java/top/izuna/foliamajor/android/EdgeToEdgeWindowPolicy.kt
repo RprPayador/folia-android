@@ -7,17 +7,41 @@ package top.izuna.foliamajor.android
  * light/dark native surface background synchronization.
  */
 internal object EdgeToEdgeWindowPolicy {
+    /** API 28 (`Build.VERSION_CODES.P`) introduced `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`. */
+    const val API_DISPLAY_CUTOUT_SHORT_EDGES = 28
+
     /** API 29 (`Build.VERSION_CODES.Q`) introduced `Window.isNavigationBarContrastEnforced`. */
     const val API_NAVIGATION_BAR_CONTRAST_ENFORCED = 29
 
+    /** API 30 (`Build.VERSION_CODES.R`) introduced `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`. */
+    const val API_DISPLAY_CUTOUT_ALWAYS = 30
+
     /** API 35 (`Build.VERSION_CODES.VANILLA_ICE_CREAM`) enforces transparent system bars by default. */
     const val API_EDGE_TO_EDGE_ENFORCED = 35
+
+    /** Matches `WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`. */
+    const val DISPLAY_CUTOUT_MODE_SHORT_EDGES = 1
+
+    /** Matches `WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`. */
+    const val DISPLAY_CUTOUT_MODE_ALWAYS = 3
 
     const val DARK_SURFACE_COLOR_HEX = "#09090b"
     const val LIGHT_SURFACE_COLOR_HEX = "#fafaf9"
 
     const val DARK_SURFACE_COLOR_INT: Int = 0xFF09090B.toInt()
     const val LIGHT_SURFACE_COLOR_INT: Int = 0xFFFAFAF9.toInt()
+
+    /**
+     * Resolves the edge-to-edge display cutout mode by Android API level:
+     * - API < 28: `null` (display cutout API unavailable)
+     * - API 28–29: `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` (1)
+     * - API 30+: `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` (3)
+     */
+    fun resolveDisplayCutoutMode(sdkInt: Int): Int? = when {
+        sdkInt >= API_DISPLAY_CUTOUT_ALWAYS -> DISPLAY_CUTOUT_MODE_ALWAYS
+        sdkInt >= API_DISPLAY_CUTOUT_SHORT_EDGES -> DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        else -> null
+    }
 
     /**
      * Returns `true` on API 29+ where `window.isNavigationBarContrastEnforced` should be disabled

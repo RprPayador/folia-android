@@ -3,6 +3,7 @@ package top.izuna.foliamajor.android
 // 全面屏窗口策略（API 29+ 导航栏对比度遮罩关闭、API 30+ 挖孔样式资源）与浅深色底色映射及状态恢复的 JVM 单元测试。
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -77,20 +78,52 @@ class EdgeToEdgeWindowPolicyTest {
     }
 
     @Test
+    fun resolvesDisplayCutoutModeAcrossApiLevels() {
+        assertNull(EdgeToEdgeWindowPolicy.resolveDisplayCutoutMode(24))
+        assertNull(EdgeToEdgeWindowPolicy.resolveDisplayCutoutMode(27))
+        assertEquals(
+            EdgeToEdgeWindowPolicy.DISPLAY_CUTOUT_MODE_SHORT_EDGES,
+            EdgeToEdgeWindowPolicy.resolveDisplayCutoutMode(28),
+        )
+        assertEquals(
+            EdgeToEdgeWindowPolicy.DISPLAY_CUTOUT_MODE_SHORT_EDGES,
+            EdgeToEdgeWindowPolicy.resolveDisplayCutoutMode(29),
+        )
+        assertEquals(
+            EdgeToEdgeWindowPolicy.DISPLAY_CUTOUT_MODE_ALWAYS,
+            EdgeToEdgeWindowPolicy.resolveDisplayCutoutMode(30),
+        )
+        assertEquals(
+            EdgeToEdgeWindowPolicy.DISPLAY_CUTOUT_MODE_ALWAYS,
+            EdgeToEdgeWindowPolicy.resolveDisplayCutoutMode(35),
+        )
+    }
+
+    @Test
     fun cutoutStyleResourcesDeclareShortEdgesForV28AndAlwaysForV30() {
         val mainDir = locateAndroidAppMainDir()
+        val baseStyles = File(mainDir, "res/values/styles.xml")
         val v28Styles = File(mainDir, "res/values-v28/styles.xml")
         val v30Styles = File(mainDir, "res/values-v30/styles.xml")
 
+        assertTrue("Expected values/styles.xml at ${baseStyles.absolutePath}", baseStyles.isFile)
         assertTrue("Expected values-v28/styles.xml at ${v28Styles.absolutePath}", v28Styles.isFile)
         assertTrue("Expected values-v30/styles.xml at ${v30Styles.absolutePath}", v30Styles.isFile)
 
+        val baseContent = baseStyles.readText(StandardCharsets.UTF_8)
+        assertTrue(baseContent.contains("""name="Base.AppTheme.FullScreenDialog""""))
+        assertTrue(baseContent.contains("""parent="AppTheme.NoActionBar""""))
+        assertTrue(baseContent.contains("""name="AppTheme.FullScreenDialog""""))
+
         val v28Content = v28Styles.readText(StandardCharsets.UTF_8)
+        assertTrue(v28Content.contains("""name="AppTheme""""))
+        assertTrue(v28Content.contains("""name="AppTheme.FullScreenDialog""""))
         assertTrue(v28Content.contains("android:windowLayoutInDisplayCutoutMode"))
         assertTrue(v28Content.contains(">shortEdges<"))
 
         val v30Content = v30Styles.readText(StandardCharsets.UTF_8)
         assertTrue(v30Content.contains("""name="AppTheme""""))
+        assertTrue(v30Content.contains("""name="AppTheme.FullScreenDialog""""))
         assertTrue(v30Content.contains("android:windowLayoutInDisplayCutoutMode"))
         assertTrue(v30Content.contains(">always<"))
     }
