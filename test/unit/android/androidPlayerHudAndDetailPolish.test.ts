@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { motionValue } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -544,11 +544,16 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         expect(queueSheet?.querySelector('[data-testid="android-queue-drag-handle"]')).not.toBeNull();
     });
 
-    it('resolves every static t() key in AndroidPlayerOverlay.tsx against en.ts and zh-CN.ts locales', () => {
-        const overlaySrc = readFileSync(
+    it('resolves every static t() key in AndroidPlayerOverlay.tsx and player submodules against en.ts and zh-CN.ts locales', () => {
+        const playerDir = resolve(process.cwd(), 'src/components/android/player');
+        const playerModuleFiles = readdirSync(playerDir)
+            .filter(name => name.endsWith('.ts') || name.endsWith('.tsx'))
+            .sort()
+            .map(name => resolve(playerDir, name));
+        const overlaySrc = [
             resolve(process.cwd(), 'src/components/android/AndroidPlayerOverlay.tsx'),
-            'utf8',
-        );
+            ...playerModuleFiles,
+        ].map(filePath => readFileSync(filePath, 'utf8')).join('\n');
         expect(overlaySrc).not.toContain("t('player.aiTheme')");
         expect(overlaySrc).toContain("t('ui.aiTheme')");
 
