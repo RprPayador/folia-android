@@ -9,6 +9,9 @@ export const ANDROID_VIEWPORTS = {
     phonePortrait: { width: 390, height: 844 },
     phoneLandscape: { width: 844, height: 390 },
     tabletTouch: { width: 1024, height: 768 },
+    tabletLargeLandscape: { width: 1480, height: 924 },
+    tabletPortrait: { width: 924, height: 1480 },
+    tabletCompactSplit: { width: 1024, height: 640 },
 } as const;
 
 export type AndroidViewportKey = keyof typeof ANDROID_VIEWPORTS;
