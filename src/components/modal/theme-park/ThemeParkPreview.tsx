@@ -190,7 +190,7 @@ const ThemePreview: React.FC<{
 
                 {/* A picture of the theme at work: nothing in it takes the pointer or the keyboard. */}
                 <div aria-hidden className="pointer-events-none absolute inset-0 z-10">
-                    <div className="absolute left-5 right-16 top-4">
+                    <div className={`absolute left-5 top-4 ${isAndroid ? 'right-[220px]' : 'right-16'}`}>
                         <div className={`${SAMPLE_COLOR_MOTION_CLASS} min-h-5 truncate text-sm font-semibold leading-5 text-[color:var(--ts-fg)]`}>{name}</div>
                         <div className={`${SAMPLE_COLOR_MOTION_CLASS} truncate text-xs leading-[18px] text-[color:var(--ts-muted)]`}>{description}</div>
                     </div>

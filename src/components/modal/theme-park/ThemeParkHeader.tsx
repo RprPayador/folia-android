@@ -29,6 +29,7 @@ export const ThemeParkHeaderSlot: React.FC<ThemeParkHeaderSlotProps> = ({ target
                 value={target}
                 options={TARGETS.map(({ id, labelKey }) => ({ value: id, label: t(labelKey) }))}
                 onChange={onTargetChange}
+                nowrap
             />
             <span className="ml-1 min-w-0 flex-1 truncate text-xs text-[color:var(--st-t3)]">{targetHint}</span>
         </>
@@ -48,9 +49,11 @@ export const ThemeParkHeaderActions: React.FC<ThemeParkHeaderActionsProps> = ({ 
 
     return (
         <>
-            <Button onClick={onReset}>{t('ui.resetToDefaultTheme')}</Button>
-            <Button variant="primary" onClick={onSave} disabled={!canSave}>
-                {t(target === 'custom' ? 'options.saveAndApplyCustomTheme' : 'options.aiThemeQuickEditSave')}
+            <Button onClick={onReset} className="min-w-0 max-w-full shrink truncate">
+                <span className="truncate">{t('ui.resetToDefaultTheme')}</span>
+            </Button>
+            <Button variant="primary" onClick={onSave} disabled={!canSave} className="min-w-0 max-w-full shrink truncate">
+                <span className="truncate">{t(target === 'custom' ? 'options.saveAndApplyCustomTheme' : 'options.aiThemeQuickEditSave')}</span>
             </Button>
         </>
     );

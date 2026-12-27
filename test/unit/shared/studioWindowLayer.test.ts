@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import StudioWindow from '../../../src/components/shared/StudioWindow';
+import { ThemeParkHeaderActions, ThemeParkHeaderSlot } from '../../../src/components/modal/theme-park/ThemeParkHeader';
+import { Tabs } from '../../../src/components/modal/settings/kit/Tabs';
+import VisPlaygroundPreviewHotspots from '../../../src/components/visualizer/window/VisPlaygroundPreviewHotspots';
+import type { Theme } from '../../../src/types';
 
 // test/unit/shared/studioWindowLayer.test.ts
 // The layer a work window draws over itself, and the keyboard: Escape closes the layer and not the
@@ -105,5 +111,179 @@ describe('the layer over a work window', () => {
         await draw({ over: layer, onOverClose: () => {}, column: React.createElement('span') });
         await draw({ column: React.createElement('span') });
         expect(document.activeElement).toBe(frame());
+    });
+});
+
+describe('Android StudioWindow responsive header, preview clearance, hotspots, and Tabs overflow fade', () => {
+    let host: HTMLElement;
+    let root: Root;
+
+    beforeEach(() => {
+        host = document.createElement('div');
+        document.body.appendChild(host);
+        root = createRoot(host);
+        (window as Window & { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+        };
+    });
+
+    afterEach(async () => {
+        await act(async () => root.unmount());
+        host.remove();
+        delete (window as Window & { Capacitor?: unknown }).Capacitor;
+        vi.restoreAllMocks();
+    });
+
+    it('allows StudioWindow Android narrow header actions to wrap without shrink-0 and renders ThemeParkHeader Segmented with nowrap', async () => {
+        await act(async () => {
+            root.render(React.createElement(StudioWindow, {
+                title: 'Theme Park',
+                onBack: () => {},
+                backLabel: 'Back',
+                isDaylight: false,
+                slot: React.createElement(ThemeParkHeaderSlot, {
+                    target: 'custom',
+                    targetHint: 'Editing custom theme',
+                    onTargetChange: () => {},
+                }),
+                actions: React.createElement(ThemeParkHeaderActions, {
+                    target: 'custom',
+                    canSave: true,
+                    onReset: () => {},
+                    onSave: () => {},
+                }),
+                children: React.createElement('div'),
+            }));
+        });
+
+        const header = host.querySelector('header');
+        expect(header).not.toBeNull();
+        const segmented = header?.querySelector<HTMLElement>('.st-segmented');
+        expect(segmented).not.toBeNull();
+        expect(segmented?.className).toContain('flex-nowrap');
+        expect(segmented?.className).not.toContain('flex-wrap');
+
+        const actionsContainer = header?.lastElementChild as HTMLElement | null;
+        expect(actionsContainer).not.toBeNull();
+        expect(actionsContainer?.className).toContain('min-w-0');
+        expect(actionsContainer?.className).toContain('flex-wrap');
+        expect(actionsContainer?.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
+    });
+
+    it('gives ThemeParkPreview Android title clearance and VisPlayground Android 44px pause button and >=44px hotspots', async () => {
+        const previewSource = readFileSync(resolve(process.cwd(), 'src/components/modal/theme-park/ThemeParkPreview.tsx'), 'utf8');
+        expect(previewSource).toContain("isAndroid ? 'right-[220px]' : 'right-16'");
+
+        const visSource = readFileSync(resolve(process.cwd(), 'src/components/visualizer/window/VisPlayground.tsx'), 'utf8');
+        expect(visSource).toContain("isAndroidRuntime() ? 'h-11 w-11' : 'h-8 w-8'");
+        expect(visSource).toContain('st-icon-btn');
+
+        const theme: Theme = {
+            name: 'Test',
+            description: 'Test',
+            primaryColor: '#ffffff',
+            secondaryColor: '#a1a1aa',
+            accentColor: '#3b82f6',
+            backgroundColor: '#09090b',
+            fontStyle: 'sans',
+            animationIntensity: 'normal',
+        };
+        await act(async () => {
+            root.render(React.createElement(VisPlaygroundPreviewHotspots, {
+                activeSection: 'visualizer',
+                onSectionChange: () => {},
+                theme,
+                labels: { background: 'Background', visualizer: 'Lyrics', subtitle: 'Subtitle' },
+            }));
+        });
+
+        const buttons = Array.from(host.querySelectorAll('button'));
+        expect(buttons.length).toBe(3);
+        for (const button of buttons) {
+            expect(button.className).toContain('min-h-[44px]');
+        }
+    });
+
+    it('updates Tabs overflow fade masks dynamically on scroll and resize', async () => {
+        let resizeCb: ResizeObserverCallback | null = null;
+        class MockResizeObserver {
+            constructor(cb: ResizeObserverCallback) {
+                resizeCb = cb;
+            }
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        }
+        vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+        await act(async () => {
+            root.render(React.createElement(Tabs, {
+                tabs: [
+                    { id: 'common', label: 'Common' },
+                    { id: 'background', label: 'Background' },
+                    { id: 'visualizer', label: 'Lyrics' },
+                    { id: 'subtitle', label: 'Subtitle' },
+                    { id: 'global', label: 'Global' },
+                ],
+                activeId: 'common',
+                onSelect: () => {},
+            }));
+        });
+
+        const strip = host.querySelector<HTMLElement>('.st-tabs-strip')!;
+        expect(strip).not.toBeNull();
+
+        let scrollLeft = 0;
+        let clientWidth = 200;
+        let scrollWidth = 360;
+        Object.defineProperty(strip, 'scrollLeft', {
+            get: () => scrollLeft,
+            set: (value: number) => { scrollLeft = value; },
+            configurable: true,
+        });
+        Object.defineProperty(strip, 'clientWidth', { get: () => clientWidth, configurable: true });
+        Object.defineProperty(strip, 'scrollWidth', { get: () => scrollWidth, configurable: true });
+
+        // Trigger resize -> right overflow visible, left hidden
+        await act(async () => {
+            resizeCb?.([], {} as ResizeObserver);
+        });
+        expect(strip.dataset.canScrollLeft).toBe('false');
+        expect(strip.dataset.canScrollRight).toBe('true');
+        expect(host.querySelector('[data-tabs-fade="left"]')).toBeNull();
+        expect(host.querySelector('[data-tabs-fade="right"]')).not.toBeNull();
+
+        // Scroll to middle -> both left and right fades visible
+        scrollLeft = 60;
+        await act(async () => {
+            strip.dispatchEvent(new Event('scroll'));
+        });
+        expect(strip.dataset.canScrollLeft).toBe('true');
+        expect(strip.dataset.canScrollRight).toBe('true');
+        expect(host.querySelector('[data-tabs-fade="left"]')).not.toBeNull();
+        expect(host.querySelector('[data-tabs-fade="right"]')).not.toBeNull();
+
+        // Scroll to end -> only left fade visible
+        scrollLeft = 160;
+        await act(async () => {
+            strip.dispatchEvent(new Event('scroll'));
+        });
+        expect(strip.dataset.canScrollLeft).toBe('true');
+        expect(strip.dataset.canScrollRight).toBe('false');
+        expect(host.querySelector('[data-tabs-fade="left"]')).not.toBeNull();
+        expect(host.querySelector('[data-tabs-fade="right"]')).toBeNull();
+
+        // Expand container -> no overflow, both fades hidden
+        scrollLeft = 0;
+        clientWidth = 400;
+        scrollWidth = 360;
+        await act(async () => {
+            resizeCb?.([], {} as ResizeObserver);
+        });
+        expect(strip.dataset.canScrollLeft).toBe('false');
+        expect(strip.dataset.canScrollRight).toBe('false');
+        expect(host.querySelector('[data-tabs-fade="left"]')).toBeNull();
+        expect(host.querySelector('[data-tabs-fade="right"]')).toBeNull();
     });
 });

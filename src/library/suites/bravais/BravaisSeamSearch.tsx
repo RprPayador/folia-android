@@ -63,7 +63,7 @@ const BravaisSeamSearch: React.FC<{ layer: BravaisLayer }> = ({ layer }) => {
                     {search.closeLabel}
                 </button>
             </div>
-            <form action="#" className="bravais-search-form" role="search" onSubmit={submit}>
+            <form action="#" className="bravais-search-form focus-ring-within" role="search" onSubmit={submit}>
                 <Search aria-hidden />
                 <input
                     ref={inputRef}
