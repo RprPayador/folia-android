@@ -17,6 +17,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.lang.ref.WeakReference
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -284,28 +285,67 @@ class ExternalAudioStagingStore(
             }
         }
 
+        private class DirectoryCoordinationState {
+            val lock = Any()
+            val inFlightTempFileNames = HashSet<String>()
+        }
+
+        private val directoryStatesLock = Any()
+        private val directoryStates = HashMap<String, WeakReference<DirectoryCoordinationState>>()
+
+        private fun canonicalStagingDirKey(cacheDir: File): String {
+            val canonicalCacheDir = try {
+                cacheDir.canonicalFile
+            } catch (_: IOException) {
+                cacheDir.absoluteFile
+            }
+            return File(canonicalCacheDir, STAGING_CACHE_SUBDIR).path
+        }
+
+        private fun coordinationStateFor(cacheDir: File): DirectoryCoordinationState {
+            val key = canonicalStagingDirKey(cacheDir)
+            synchronized(directoryStatesLock) {
+                val existing = directoryStates[key]?.get()
+                if (existing != null) {
+                    return existing
+                }
+                val iterator = directoryStates.entries.iterator()
+                while (iterator.hasNext()) {
+                    if (iterator.next().value.get() == null) {
+                        iterator.remove()
+                    }
+                }
+                val created = DirectoryCoordinationState()
+                directoryStates[key] = WeakReference(created)
+                return created
+            }
+        }
+
         /**
          * Cleans `<cacheDir>/external_audio/` during native cache clear while preserving any staged
-         * audio files referenced in [protectedIds] (e.g., currently playing external audio).
+         * audio files referenced in [protectedIds] (e.g., currently playing external audio) and any
+         * active in-flight staging files.
          */
         fun cleanStagingCacheForNativeClear(
             cacheDir: File,
             protectedIds: Set<String> = emptySet(),
         ) {
-            val dir = stagingDirFor(cacheDir)
-            if (!dir.exists() || !dir.isDirectory) return
-            val validProtected = protectedIds.filter { AndroidLocalLibraryHelper.isValidStagedExternalAudioId(it) }.toSet()
-            if (validProtected.isEmpty()) {
-                dir.deleteRecursively()
-                return
-            }
+            val validProtected = protectedIds
+                .filter { AndroidLocalLibraryHelper.isValidStagedExternalAudioId(it) }
+                .toSet()
             val store = ExternalAudioStagingStore(cacheDir = cacheDir)
-            store.clearExceptProtected(validProtected)
+            store.clearExceptProtected(
+                protectedIds = validProtected,
+                removeEmptyStagingDir = true,
+            )
         }
     }
 
-    private val lock = Any()
-    private val inFlightTempFileNames = HashSet<String>()
+    private val coordinationState: DirectoryCoordinationState = coordinationStateFor(cacheDir)
+    private val lock: Any
+        get() = coordinationState.lock
+    private val inFlightTempFileNames: MutableSet<String>
+        get() = coordinationState.inFlightTempFileNames
     private val stagingDir: File
         get() = stagingDirFor(cacheDir)
     private val indexFile: File
@@ -551,36 +591,48 @@ class ExternalAudioStagingStore(
         }
         val ext = resolveAudioExtension(displayName, mimeType)
             ?: return ExternalAudioStageResult.Failure(REASON_UNSUPPORTED_AUDIO_FORMAT)
-        val dir = ensureStagingDir()
-            ?: return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, "Unable to create staging directory")
 
-        // Fast-path early-stop before copying stream bytes when protected entries already fill quota.
-        val preCheckQuotaExceeded = synchronized(lock) {
-            val index = readIndexLocked()
-            pruneMissingEntriesLocked(index)
-            exceedsProtectedQuotaLocked(
-                index = index,
-                protectedIds = protectedIds,
-                incomingSizeBytes = expectedSizeBytes,
-            )
+        // Atomically ensure the staging directory exists, verify protected quota, and register the
+        // in-flight temp file under the shared directory lock so concurrent cache clears cannot
+        // delete the newly created directory before staging begins.
+        var stagingDirectory: File? = null
+        var preCheckQuotaExceeded = false
+        var stagedId = ""
+        var finalFileName = ""
+        var tempFileName = ""
+        synchronized(lock) {
+            val ensuredDir = ensureStagingDir()
+            if (ensuredDir != null) {
+                val index = readIndexLocked()
+                pruneMissingEntriesLocked(index)
+                if (exceedsProtectedQuotaLocked(
+                        index = index,
+                        protectedIds = protectedIds,
+                        incomingSizeBytes = expectedSizeBytes,
+                    )
+                ) {
+                    preCheckQuotaExceeded = true
+                } else {
+                    val generatedId = idGenerator()
+                    require(AndroidLocalLibraryHelper.isValidStagedExternalAudioId(generatedId)) {
+                        "Generated staged external audio ID is invalid"
+                    }
+                    stagedId = generatedId
+                    finalFileName = "$generatedId.$ext"
+                    tempFileName = "$generatedId.tmp"
+                    stagingDirectory = ensuredDir
+                    inFlightTempFileNames.add(tempFileName)
+                }
+            }
         }
         if (preCheckQuotaExceeded) {
             return ExternalAudioStageResult.Failure(REASON_QUOTA_EXCEEDED)
         }
-
-        val stagedId = idGenerator()
-        require(AndroidLocalLibraryHelper.isValidStagedExternalAudioId(stagedId)) {
-            "Generated staged external audio ID is invalid"
-        }
-        val finalFileName = "$stagedId.$ext"
-        val tempFileName = "$stagedId.tmp"
-        val tempFile = File(dir, tempFileName)
-        val targetFile = File(dir, finalFileName)
-
-        synchronized(lock) {
-            inFlightTempFileNames.add(tempFileName)
-        }
+        val dir = stagingDirectory
+            ?: return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, "Unable to create staging directory")
         try {
+            val tempFile = File(dir, tempFileName)
+            val targetFile = File(dir, finalFileName)
             var bytesWritten = 0L
             var exceededLimit = false
             try {
@@ -734,7 +786,10 @@ class ExternalAudioStagingStore(
         readIndexLocked().values.toList()
     }
 
-    fun clearExceptProtected(protectedIds: Set<String> = emptySet()) {
+    fun clearExceptProtected(
+        protectedIds: Set<String> = emptySet(),
+        removeEmptyStagingDir: Boolean = false,
+    ) {
         synchronized(lock) {
             val dir = stagingDir
             if (!dir.exists() || !dir.isDirectory) return
@@ -753,12 +808,19 @@ class ExternalAudioStagingStore(
             dir.listFiles()?.forEach { child ->
                 if (child.name == INDEX_FILE_NAME || child.name == INDEX_TEMP_FILE_NAME) return@forEach
                 if (child.name !in keptFileNames && child.name !in inFlightTempFileNames) {
-                    deleteQuietly(child)
+                    if (child.isDirectory && !isSymbolicLinkCompat(child)) {
+                        child.deleteRecursively()
+                    } else {
+                        deleteQuietly(child)
+                    }
                 }
             }
             if (kept.isEmpty()) {
                 deleteQuietly(indexFile)
                 deleteQuietly(File(dir, INDEX_TEMP_FILE_NAME))
+                if (removeEmptyStagingDir && inFlightTempFileNames.isEmpty()) {
+                    dir.delete()
+                }
             } else {
                 writeIndexLocked(kept)
             }

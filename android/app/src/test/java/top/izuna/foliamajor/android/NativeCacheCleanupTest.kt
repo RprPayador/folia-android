@@ -15,7 +15,11 @@ import top.izuna.foliamajor.android.local.ExtractedExternalAudioMetadata
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.ServerSocket
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class NativeCacheCleanupTest {
 
@@ -370,5 +374,91 @@ class NativeCacheCleanupTest {
         } finally {
             FoliaAndroidPlugin.clearActiveExternalAudioIds()
         }
+    }
+
+    @Test
+    fun clearAppOwnedCacheDirectoryPreservesInFlightExternalAudioStagingAcrossInstances() {
+        val cacheDir = tempFolder.newFolder("native-clear-inflight-external-audio")
+        val existingStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata(durationMs = 100_000L, title = "Existing") },
+            coverExtractor = { null },
+        )
+        val activeEntry = (existingStore.stageStream(
+            sourceUri = "content://media/audio/active-existing",
+            displayName = "active.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("active-existing-bytes".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+
+        val incomingBytes = "inflight-external-audio-bytes".toByteArray(StandardCharsets.UTF_8)
+        val enteredMetadata = CountDownLatch(1)
+        val releaseMetadata = CountDownLatch(1)
+
+        // Separate store instance (mirroring MainActivity's externalAudioStagingStore).
+        val activityStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = {
+                enteredMetadata.countDown()
+                assertTrue(
+                    "Timed out waiting to release metadata extraction",
+                    releaseMetadata.await(5, TimeUnit.SECONDS),
+                )
+                ExtractedExternalAudioMetadata(durationMs = 180_000L, title = "Shared Track")
+            },
+            coverExtractor = { null },
+        )
+
+        val stageResultRef = AtomicReference<ExternalAudioStageResult?>()
+        val stageThread = Thread {
+            stageResultRef.set(
+                activityStore.stageStream(
+                    sourceUri = "content://media/audio/shared-incoming",
+                    displayName = "shared.mp3",
+                    mimeType = "audio/mpeg",
+                    openInputStream = { ByteArrayInputStream(incomingBytes) },
+                    protectedIds = setOf(activeEntry.id),
+                ),
+            )
+        }
+        stageThread.start()
+
+        assertTrue(
+            "Timed out waiting for activityStore to enter metadata extraction",
+            enteredMetadata.await(5, TimeUnit.SECONDS),
+        )
+
+        // 1) Native cache clear with protected active ID while another track is in-flight.
+        FoliaAndroidPlugin.clearAppOwnedCacheDirectory(
+            cacheDir = cacheDir,
+            activeExternalAudioIds = setOf(activeEntry.id),
+        )
+        // 2) Native cache clear with empty protected IDs while track is still in-flight.
+        FoliaAndroidPlugin.clearAppOwnedCacheDirectory(
+            cacheDir = cacheDir,
+            activeExternalAudioIds = emptySet(),
+        )
+
+        val stagingDir = ExternalAudioStagingStore.stagingDirFor(cacheDir)
+        assertTrue("Staging directory must remain while in-flight staging is active", stagingDir.exists())
+
+        releaseMetadata.countDown()
+        stageThread.join(5_000L)
+        assertFalse("Staging thread did not finish in time", stageThread.isAlive)
+
+        val stageResult = stageResultRef.get()
+        assertTrue("Expected in-flight staging to succeed after clearAppOwnedCacheDirectory", stageResult is ExternalAudioStageResult.Success)
+        val stagedEntry = (stageResult as ExternalAudioStageResult.Success).entry
+
+        val verifyStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata() },
+            coverExtractor = { null },
+        )
+        val resolved = verifyStore.resolveStagedEntry(stagedEntry.stagedUri, touchLru = false)
+        assertNotNull("Newly staged entry must be resolvable with intact index.json", resolved)
+        assertEquals("Shared Track", resolved?.entry?.title)
+        assertTrue(incomingBytes.contentEquals(resolved?.file?.readBytes() ?: ByteArray(0)))
+        assertNull("Unprotected activeEntry should have been removed by empty clear", verifyStore.resolveStagedEntry(activeEntry.stagedUri, touchLru = false))
     }
 }

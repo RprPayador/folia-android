@@ -475,12 +475,19 @@ class AndroidSafLocalLibrary internal constructor(
 
             val ignoreEntry = rawChildren.firstOrNull { !it.isDirectory && it.name == ".foliaignore" }
             val activeMatchers = if (ignoreEntry != null) {
-                checkCancelled(isCancelled)
-                val ignoreUri = backend.buildDocumentUriUsingTree(treeUri, ignoreEntry.documentId)
-                val ignoreText = readTextFile(ignoreUri, MAX_IGNORE_FILE_BYTES)
-                val localMatcher = FoliaIgnoreMatcher.create(ignoreText.orEmpty(), directoryRelativePath)
-                ignoreRuleCount += localMatcher.ruleCount
-                if (localMatcher.ruleCount > 0) inheritedMatchers + localMatcher else inheritedMatchers
+                try {
+                    checkCancelled(isCancelled)
+                    val ignoreUri = backend.buildDocumentUriUsingTree(treeUri, ignoreEntry.documentId)
+                    val ignoreText = readTextFile(ignoreUri, MAX_IGNORE_FILE_BYTES)
+                    val localMatcher = FoliaIgnoreMatcher.create(ignoreText.orEmpty(), directoryRelativePath)
+                    ignoreRuleCount += localMatcher.ruleCount
+                    if (localMatcher.ruleCount > 0) inheritedMatchers + localMatcher else inheritedMatchers
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (err: Exception) {
+                    logWarn("scanTree .foliaignore", err)
+                    inheritedMatchers
+                }
             } else {
                 inheritedMatchers
             }
@@ -719,6 +726,8 @@ class AndroidSafLocalLibrary internal constructor(
                 val bytes = out.toByteArray()
                 decodeTextWithBom(bytes)
             }
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Exception) {
             logWarn("readTextFile", err)
             null

@@ -8,6 +8,7 @@ import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.regex.PatternSyntaxException
 
 enum class LocalFileKind(val wireValue: String) {
     AUDIO("audio"),
@@ -485,20 +486,6 @@ class FoliaIgnoreMatcher private constructor(
                     index += 1
                     continue
                 }
-                if (ch == '[') {
-                    val closingIndex = glob.indexOf(']', index + 1)
-                    if (closingIndex > index + 1) {
-                        val rawClass = glob.substring(index + 1, closingIndex)
-                        val normalizedClass = if (rawClass.startsWith('!')) {
-                            "^${rawClass.substring(1)}"
-                        } else {
-                            rawClass
-                        }
-                        sb.append('[').append(normalizedClass.replace("\\", "\\\\")).append(']')
-                        index = closingIndex + 1
-                        continue
-                    }
-                }
                 if (ch in REGEX_SPECIAL_CHARS) {
                     sb.append('\\')
                 }
@@ -529,10 +516,14 @@ class FoliaIgnoreMatcher private constructor(
 
             val patternHasSlash = normalizedPattern.contains('/')
             val body = compileGlobBody(normalizedPattern)
-            val regex = if (anchored || patternHasSlash) {
-                Regex("^$body$")
-            } else {
-                Regex("(?:^|/)$body$")
+            val regex = try {
+                if (anchored || patternHasSlash) {
+                    Regex("^$body$")
+                } else {
+                    Regex("(?:^|/)$body$")
+                }
+            } catch (_: PatternSyntaxException) {
+                return null
             }
             return Rule(negated = negated, directoryOnly = directoryOnly, matcher = regex)
         }

@@ -16,6 +16,8 @@ import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
 import top.izuna.foliamajor.android.local.ExtractedExternalAudioMetadata
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -820,5 +822,211 @@ class ExternalAudioStagingStoreTest {
         val resolvedA = store.resolveStagedEntry(entryA.stagedUri, touchLru = false)
         assertNotNull(resolvedA)
         assertArrayEquals(bytesA, resolvedA?.file?.readBytes())
+    }
+
+    @Test
+    fun crossInstanceCleanStagingCacheForNativeClearPreservesInFlightStreamAndDirectory() {
+        val cacheDir = tempFolder.newFolder("staging-cross-instance-empty-clear")
+        val payload = "cross-instance-in-flight-audio-bytes".toByteArray(StandardCharsets.UTF_8)
+        val streamWriting = CountDownLatch(1)
+        val releaseStream = CountDownLatch(1)
+        val inMetadata = CountDownLatch(1)
+        val releaseMetadata = CountDownLatch(1)
+        val inFlightTempFileRef = AtomicReference<File?>()
+
+        val stagingStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { file ->
+                inFlightTempFileRef.set(file)
+                inMetadata.countDown()
+                assertTrue(
+                    "Timed out waiting to release metadata extraction",
+                    releaseMetadata.await(5, TimeUnit.SECONDS),
+                )
+                ExtractedExternalAudioMetadata(durationMs = 90_000L, title = "Cross Instance Track")
+            },
+            coverExtractor = { null },
+        )
+
+        val resultRef = AtomicReference<ExternalAudioStageResult?>()
+        val errorRef = AtomicReference<Throwable?>()
+        val worker = Thread {
+            try {
+                resultRef.set(
+                    stagingStore.stageStream(
+                        sourceUri = "content://media/external/audio/media/301",
+                        displayName = "cross-instance.flac",
+                        mimeType = "audio/flac",
+                        openInputStream = {
+                            object : InputStream() {
+                                private var offset = 0
+                                override fun read(): Int {
+                                    if (offset >= payload.size) return -1
+                                    if (offset == 4) {
+                                        streamWriting.countDown()
+                                        assertTrue(
+                                            "Timed out waiting to release stream write",
+                                            releaseStream.await(5, TimeUnit.SECONDS),
+                                        )
+                                    }
+                                    return payload[offset++].toInt() and 0xFF
+                                }
+                            }
+                        },
+                    ),
+                )
+            } catch (t: Throwable) {
+                errorRef.set(t)
+            }
+        }
+        worker.start()
+
+        assertTrue(
+            "Timed out waiting for stream copy to start",
+            streamWriting.await(5, TimeUnit.SECONDS),
+        )
+        val stagingDir = ExternalAudioStagingStore.stagingDirFor(cacheDir)
+        assertTrue("Staging directory must exist while streaming", stagingDir.exists())
+
+        // Simulate FoliaAndroidPlugin.clearNativeCache with empty protectedIds while streaming.
+        ExternalAudioStagingStore.cleanStagingCacheForNativeClear(cacheDir, emptySet())
+        assertTrue("Staging directory must survive native clear during active stream copy", stagingDir.exists())
+
+        releaseStream.countDown()
+        assertTrue(
+            "Timed out waiting for metadata extraction",
+            inMetadata.await(5, TimeUnit.SECONDS),
+        )
+
+        val staleTmp = File(stagingDir, "stale_cross_instance.tmp").apply { writeText("stale") }
+        // Call native clear again while in metadata extraction.
+        ExternalAudioStagingStore.cleanStagingCacheForNativeClear(cacheDir, emptySet())
+        assertFalse("Stale unreferenced .tmp file must be removed", staleTmp.exists())
+        assertTrue("Staging directory must remain while in-flight file is active", stagingDir.exists())
+        assertTrue("Active in-flight .tmp file must survive native clear", inFlightTempFileRef.get()!!.exists())
+
+        releaseMetadata.countDown()
+        worker.join(5_000L)
+        assertFalse("Staging thread did not finish in time", worker.isAlive)
+        assertNull("Unexpected exception during staging: ${errorRef.get()}", errorRef.get())
+
+        val result = resultRef.get()
+        assertTrue("Expected cross-instance staging to succeed, got $result", result is ExternalAudioStageResult.Success)
+        val entry = (result as ExternalAudioStageResult.Success).entry
+
+        // Verify a fresh store instance sees an intact index.json and file payload.
+        val readerStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata() },
+            coverExtractor = { null },
+        )
+        val resolved = readerStore.resolveStagedEntry(entry.stagedUri, touchLru = false)
+        assertNotNull("Staged entry must be persisted cleanly in index.json", resolved)
+        assertEquals("Cross Instance Track", resolved?.entry?.title)
+        assertArrayEquals(payload, resolved?.file?.readBytes())
+
+        // Once idle (no in-flight staging and no protected IDs), native clear removes the empty directory.
+        ExternalAudioStagingStore.cleanStagingCacheForNativeClear(cacheDir, emptySet())
+        assertFalse("Idle native clear with empty protectedIds should remove staging directory", stagingDir.exists())
+    }
+
+    @Test
+    fun crossInstanceCleanStagingCacheWithProtectedIdsDoesNotCorruptIndexOrInFlightCommit() {
+        val cacheDir = tempFolder.newFolder("staging-cross-instance-protected-clear")
+        val setupStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+        val protectedEntry = (setupStore.stageStream(
+            sourceUri = "content://media/external/audio/media/401",
+            displayName = "protected.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("protected-audio".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+        val staleEntry = (setupStore.stageStream(
+            sourceUri = "content://media/external/audio/media/402",
+            displayName = "stale.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("stale-audio".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+
+        val incomingBytes = "incoming-audio-payload".toByteArray(StandardCharsets.UTF_8)
+        val inMetadata = CountDownLatch(1)
+        val releaseMetadata = CountDownLatch(1)
+        val stagingStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = {
+                inMetadata.countDown()
+                assertTrue(
+                    "Timed out waiting to release metadata extraction",
+                    releaseMetadata.await(5, TimeUnit.SECONDS),
+                )
+                ExtractedExternalAudioMetadata(durationMs = 75_000L, title = "Incoming Track")
+            },
+            coverExtractor = { null },
+        )
+
+        val resultRef = AtomicReference<ExternalAudioStageResult?>()
+        val worker = Thread {
+            resultRef.set(
+                stagingStore.stageStream(
+                    sourceUri = "content://media/external/audio/media/403",
+                    displayName = "incoming.mp3",
+                    mimeType = "audio/mpeg",
+                    openInputStream = { ByteArrayInputStream(incomingBytes) },
+                    protectedIds = setOf(protectedEntry.id),
+                ),
+            )
+        }
+        worker.start()
+
+        assertTrue("Timed out waiting for incoming staging metadata phase", inMetadata.await(5, TimeUnit.SECONDS))
+
+        // Concurrently clean cache with protectedEntry.id while stagingStore is in-flight.
+        ExternalAudioStagingStore.cleanStagingCacheForNativeClear(cacheDir, setOf(protectedEntry.id))
+
+        releaseMetadata.countDown()
+        worker.join(5_000L)
+        assertFalse("Staging thread did not finish in time", worker.isAlive)
+
+        val incomingResult = resultRef.get()
+        assertTrue("Expected incoming staging to succeed, got $incomingResult", incomingResult is ExternalAudioStageResult.Success)
+        val incomingEntry = (incomingResult as ExternalAudioStageResult.Success).entry
+
+        val verifierStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata() },
+            coverExtractor = { null },
+        )
+        assertNotNull("Protected entry must remain in index", verifierStore.resolveStagedEntry(protectedEntry.stagedUri, touchLru = false))
+        assertNull("Unprotected stale entry must have been removed", verifierStore.resolveStagedEntry(staleEntry.stagedUri, touchLru = false))
+        val resolvedIncoming = verifierStore.resolveStagedEntry(incomingEntry.stagedUri, touchLru = false)
+        assertNotNull("Incoming entry must be persisted cleanly in index", resolvedIncoming)
+        assertArrayEquals(incomingBytes, resolvedIncoming?.file?.readBytes())
+    }
+
+    @Test
+    fun failedStageStreamReleasesInFlightRegistrationSoEmptyDirCanBeRemoved() {
+        val cacheDir = tempFolder.newFolder("staging-failed-stream-cleanup")
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata() },
+            coverExtractor = { null },
+        )
+
+        val failure = store.stageStream(
+            sourceUri = "content://media/external/audio/media/501",
+            displayName = "broken.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { throw IOException("simulated read error") },
+        )
+        assertTrue("Expected Failure on stream IOException", failure is ExternalAudioStageResult.Failure)
+
+        ExternalAudioStagingStore.cleanStagingCacheForNativeClear(cacheDir, emptySet())
+        assertFalse(
+            "Empty staging dir should be removed once failed staging releases its in-flight registration",
+            ExternalAudioStagingStore.stagingDirFor(cacheDir).exists(),
+        )
     }
 }

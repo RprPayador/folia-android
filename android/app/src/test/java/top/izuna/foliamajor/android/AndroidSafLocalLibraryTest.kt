@@ -60,6 +60,7 @@ class AndroidSafLocalLibraryTest {
         val childListErrors = mutableMapOf<String, Throwable>()
         val fileBytesByUri = mutableMapOf<String, ByteArray>()
         val openStreamErrors = mutableMapOf<String, Throwable>()
+        val buildUriErrors = mutableMapOf<String, Throwable>()
         val metadataSessionsByUri = mutableMapOf<String, () -> SafAudioMetadataSession>()
 
         val takenUris = mutableListOf<String>()
@@ -100,6 +101,7 @@ class AndroidSafLocalLibraryTest {
         }
 
         override fun buildDocumentUriUsingTree(treeUri: Uri, documentId: String): Uri {
+            buildUriErrors[documentId]?.let { throw it }
             val encodedDocId = URLEncoder.encode(documentId, "UTF-8").replace("+", "%20")
             return TestUri("${treeUri}/document/$encodedDocId")
         }
@@ -586,5 +588,83 @@ class AndroidSafLocalLibraryTest {
         assertTrue(messages.any { it.contains("scanTree subtree") && it.contains("IOException") })
         // Logs must not leak raw document URIs or local folder paths.
         assertTrue(messages.none { it.contains("primary%3A") || it.contains("UnreadableAlbum") || it.contains("broken.flac") })
+    }
+
+    @Test
+    fun scanTreeHandlesBracketedFoliaIgnoreRulesAndRecoversFromIgnoreLoadErrors() {
+        val backend = FakeSafDocumentBackend()
+        val warnings = mutableListOf<Pair<String, String>>()
+        backend.rootDisplayNames["primary:Music"] = "Music"
+        backend.childrenByParentId["primary:Music"] = listOf(
+            SafRawChildDocument("doc_ignore_root", ".foliaignore", "text/plain", 64L, 100L),
+            SafRawChildDocument("dir_live", "[2024-01] Live", dirMime, 0L, 0L),
+            SafRawChildDocument("dir_flac", "[FLAC - 24bit]", dirMime, 0L, 0L),
+            SafRawChildDocument("dir_cd", "[CD2-1]", dirMime, 0L, 0L),
+            SafRawChildDocument("dir_nested_broken", "NestedBrokenIgnore", dirMime, 0L, 0L),
+            SafRawChildDocument("doc_keep_root", "01.flac", "audio/flac", 512L, 100L),
+        )
+        backend.childrenByParentId["dir_live"] = listOf(
+            SafRawChildDocument("doc_live_track", "live.mp3", "audio/mpeg", 200L, 100L),
+        )
+        backend.childrenByParentId["dir_flac"] = listOf(
+            SafRawChildDocument("doc_flac_track", "hi_res.flac", "audio/flac", 400L, 100L),
+        )
+        backend.childrenByParentId["dir_cd"] = listOf(
+            SafRawChildDocument("doc_cd_track", "disc2.flac", "audio/flac", 300L, 100L),
+        )
+        backend.childrenByParentId["dir_nested_broken"] = listOf(
+            SafRawChildDocument("doc_ignore_nested_broken", ".foliaignore", "text/plain", 16L, 100L),
+            SafRawChildDocument("doc_nested_ignored_by_root", "skip.wav", "audio/wav", 128L, 100L),
+            SafRawChildDocument("doc_nested_keep", "02.mp3", "audio/mpeg", 256L, 100L),
+        )
+
+        val rootIgnoreUri = backend.buildDocumentUriUsingTree(treeUri, "doc_ignore_root").toString()
+        backend.fileBytesByUri[rootIgnoreUri] = """
+            [2024-01] Live/
+            [FLAC - 24bit]/
+            [CD2-1]/
+            [!]
+            [unclosed
+            *.wav
+        """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+
+        // Trigger an exception while resolving the nested .foliaignore to exercise traverse's fallback.
+        backend.buildUriErrors["doc_ignore_nested_broken"] = IllegalStateException("provider failed")
+
+        val library = AndroidSafLocalLibrary(backend) { tag, message ->
+            warnings.add(tag to message)
+        }
+        val result = library.scanTree(treeUriString)
+
+        assertEquals(6, result.ignoreRuleCount)
+        assertTrue(result.unreadablePaths.isEmpty())
+        assertEquals(
+            listOf("Music/01.flac", "Music/NestedBrokenIgnore/02.mp3"),
+            result.audioTracks.map { it.relativePath },
+        )
+        assertTrue(
+            "Expected structured warning when nested .foliaignore loading fails",
+            warnings.any { (_, msg) -> msg.contains("scanTree .foliaignore") && msg.contains("IllegalStateException") },
+        )
+    }
+
+    @Test
+    fun scanTreePropagatesCancellationWhileLoadingFoliaIgnore() {
+        val backend = FakeSafDocumentBackend()
+        backend.rootDisplayNames["primary:Music"] = "Music"
+        backend.childrenByParentId["primary:Music"] = listOf(
+            SafRawChildDocument("doc_ignore", ".foliaignore", "text/plain", 32L, 100L),
+            SafRawChildDocument("doc_track", "01.mp3", "audio/mpeg", 256L, 100L),
+        )
+        val ignoreUri = backend.buildDocumentUriUsingTree(treeUri, "doc_ignore").toString()
+        backend.openStreamErrors[ignoreUri] = CancellationException("cancelled during ignore read")
+
+        val library = AndroidSafLocalLibrary(backend)
+        try {
+            library.scanTree(treeUriString)
+            fail("Expected CancellationException to propagate out of .foliaignore loading")
+        } catch (_: CancellationException) {
+            // Expected
+        }
     }
 }
