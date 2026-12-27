@@ -120,6 +120,28 @@ class AndroidLocalLibraryBridgeTest {
     }
 
     @Test
+    fun foliaIgnoreMatcherTreatsSquareBracketsAsLiteralsWithoutThrowing() {
+        val matcher = FoliaIgnoreMatcher.create(
+            """
+            [2024-01] Live/
+            [FLAC - 24bit]/
+            [CD2-1]/
+            [!]
+            [unclosed
+            """.trimIndent(),
+        )
+        assertEquals(5, matcher.ruleCount)
+        assertTrue(matcher.isIgnored("[2024-01] Live", isDirectory = true))
+        assertFalse(matcher.isIgnored("[2024-01] Live", isDirectory = false))
+        assertFalse(matcher.isIgnored("2024-01 Live", isDirectory = true))
+        assertTrue(matcher.isIgnored("Albums/[FLAC - 24bit]", isDirectory = true))
+        assertTrue(matcher.isIgnored("BoxSet/[CD2-1]", isDirectory = true))
+        assertTrue(matcher.isIgnored("[!]", isDirectory = false))
+        assertFalse(matcher.isIgnored("a", isDirectory = false))
+        assertTrue(matcher.isIgnored("Folder/[unclosed", isDirectory = false))
+    }
+
+    @Test
     fun safUriContainmentStrictlyValidatesAuthorizedTreeScope() {
         val treeUri = "content://com.android.externalstorage.documents/tree/primary%3AMusic"
         val authorized = setOf(treeUri)
