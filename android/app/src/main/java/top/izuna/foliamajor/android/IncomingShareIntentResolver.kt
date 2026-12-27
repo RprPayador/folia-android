@@ -167,13 +167,9 @@ internal object IncomingShareIntentResolver {
                 }
             }
             is IncomingShareResolution.SharedContent -> {
-                val dedupeKey = resolved.payload.url
-                    ?: "${resolved.payload.subject.orEmpty()}\n${resolved.payload.text}"
-                if (!intentState.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_CONTENT, dedupeKey)) {
-                    IncomingShareDispatchOutcome.Duplicate
-                } else {
-                    IncomingShareDispatchOutcome.DeliverSharedContent(resolved.payload)
-                }
+                // Ordinary shared links/text are repeatable user actions and must not be
+                // permanently blocked by fingerprint deduplication.
+                IncomingShareDispatchOutcome.DeliverSharedContent(resolved.payload)
             }
         }
     }

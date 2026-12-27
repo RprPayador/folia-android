@@ -91,16 +91,95 @@ class FoliaAndroidPlugin : Plugin() {
         private val sourceAuthChangedSeq = AtomicLong(0L)
         private val activeExternalAudioLock = Any()
         private var activeExternalAudioId: String? = null
+        private val activeExternalAudioQueueIds = LinkedHashSet<String>()
+        internal const val MAX_PROTECTED_EXTERNAL_AUDIO_IDS: Int = ExternalAudioStagingStore.DEFAULT_MAX_FILE_COUNT
 
         internal fun setActiveExternalAudioId(stagedId: String?) {
             val normalized = stagedId?.takeIf { AndroidLocalLibraryHelper.isValidStagedExternalAudioId(it) }
             synchronized(activeExternalAudioLock) {
                 activeExternalAudioId = normalized
+                if (normalized == null) {
+                    activeExternalAudioQueueIds.clear()
+                } else if (normalized !in activeExternalAudioQueueIds) {
+                    activeExternalAudioQueueIds.clear()
+                    activeExternalAudioQueueIds.add(normalized)
+                }
+            }
+        }
+
+        internal fun setActiveExternalAudioIds(stagedIds: Collection<String>) {
+            val normalized = LinkedHashSet<String>()
+            for (id in stagedIds) {
+                if (normalized.size >= MAX_PROTECTED_EXTERNAL_AUDIO_IDS) break
+                if (AndroidLocalLibraryHelper.isValidStagedExternalAudioId(id)) {
+                    normalized.add(id)
+                }
+            }
+            synchronized(activeExternalAudioLock) {
+                activeExternalAudioQueueIds.clear()
+                activeExternalAudioQueueIds.addAll(normalized)
+                activeExternalAudioId = normalized.firstOrNull()
+            }
+        }
+
+        internal fun updateActiveExternalAudioFromMediaState(
+            activeMediaId: String?,
+            queueMediaIds: Collection<String>,
+        ) {
+            val activeId = ExternalAudioStagingStore.extractStagedIdFromMediaId(activeMediaId)
+            val queueIds = LinkedHashSet<String>()
+            for (mediaId in queueMediaIds) {
+                val stagedId = ExternalAudioStagingStore.extractStagedIdFromMediaId(mediaId) ?: continue
+                queueIds.add(stagedId)
+                if (queueIds.size >= MAX_PROTECTED_EXTERNAL_AUDIO_IDS) break
+            }
+            synchronized(activeExternalAudioLock) {
+                if (activeId == null && queueIds.isEmpty()) {
+                    activeExternalAudioId = null
+                    activeExternalAudioQueueIds.clear()
+                    return
+                }
+                activeExternalAudioId = activeId
+                val overlapsExistingBatch = (activeId != null && activeId in activeExternalAudioQueueIds) ||
+                    queueIds.any { it in activeExternalAudioQueueIds }
+                val merged = LinkedHashSet<String>()
+                if (activeId != null) {
+                    merged.add(activeId)
+                }
+                for (id in queueIds) {
+                    if (merged.size >= MAX_PROTECTED_EXTERNAL_AUDIO_IDS) break
+                    merged.add(id)
+                }
+                if (overlapsExistingBatch) {
+                    for (existingId in activeExternalAudioQueueIds) {
+                        if (merged.size >= MAX_PROTECTED_EXTERNAL_AUDIO_IDS) break
+                        merged.add(existingId)
+                    }
+                }
+                activeExternalAudioQueueIds.clear()
+                activeExternalAudioQueueIds.addAll(merged)
+            }
+        }
+
+        internal fun clearActiveExternalAudioIds() {
+            synchronized(activeExternalAudioLock) {
+                activeExternalAudioId = null
+                activeExternalAudioQueueIds.clear()
             }
         }
 
         internal fun activeExternalAudioIdsSnapshot(): Set<String> = synchronized(activeExternalAudioLock) {
-            activeExternalAudioId?.let { setOf(it) } ?: emptySet()
+            if (activeExternalAudioQueueIds.isEmpty()) {
+                activeExternalAudioId?.let { setOf(it) } ?: emptySet()
+            } else {
+                val snapshot = LinkedHashSet<String>(activeExternalAudioQueueIds.size + 1)
+                activeExternalAudioId?.let { snapshot.add(it) }
+                for (id in activeExternalAudioQueueIds) {
+                    if (snapshot.size >= MAX_PROTECTED_EXTERNAL_AUDIO_IDS) break
+                    snapshot.add(id)
+                }
+                snapshot
+            }
         }
 
         private val CHROMIUM_WEBVIEW_CACHE_DIRS = setOf(
@@ -1039,7 +1118,7 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun getNetworkState(call: PluginCall) {
-        val act = activity as? MainActivity
+        val act = resolveActivity() as? MainActivity
         val snapshot = act?.currentNetworkSnapshot ?: NetworkSnapshot()
         call.resolve(buildNetworkStatePayload(snapshot))
     }
@@ -1076,7 +1155,7 @@ class FoliaAndroidPlugin : Plugin() {
         if (isOnMainThread()) {
             deliver.run()
         } else {
-            mainHandler.post(deliver)
+            postToMainHandler(deliver)
         }
     }
 
@@ -1147,7 +1226,7 @@ class FoliaAndroidPlugin : Plugin() {
         if (isOnMainThread()) {
             deliver.run()
         } else {
-            mainHandler.post(deliver)
+            postToMainHandler(deliver)
         }
     }
 
@@ -1171,11 +1250,11 @@ class FoliaAndroidPlugin : Plugin() {
         val isBuffering = call.getBoolean("isBuffering", false) ?: false
         val requiresNetwork = call.getBoolean("requiresNetwork", true) ?: true
         val mediaId = call.getString("mediaId") ?: ""
-        setActiveExternalAudioId(ExternalAudioStagingStore.extractStagedIdFromMediaId(mediaId))
         val durationMs = (call.getDouble("durationMs") ?: 0.0).toLong().coerceAtLeast(0L)
         val positionMs = (call.getDouble("positionMs") ?: 0.0).toLong().coerceAtLeast(0L)
         val closeAckGeneration = (call.getDouble("closeAckGeneration") ?: 0.0).toLong().coerceAtLeast(0L)
         val queue = parseMediaQueueItems(call.getArray("queue"))
+        updateActiveExternalAudioFromMediaState(mediaId, queue.map { it.mediaId })
 
         val snapshot = MediaPlaybackStateSnapshot(
             title = title,
@@ -1254,7 +1333,7 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun clearMediaState(call: PluginCall) {
-        setActiveExternalAudioId(null)
+        clearActiveExternalAudioIds()
         val clearer = mediaClearDispatcherOverride
         if (clearer != null) {
             clearer.invoke()

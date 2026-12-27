@@ -293,6 +293,130 @@ class ExternalAudioStagingStoreTest {
     }
 
     @Test
+    fun rejectsTailEntriesBeyondMaxFileCountWhenBatchProtectedIdsAccumulate() {
+        val cacheDir = tempFolder.newFolder("staging-batch-count-quota")
+        var clock = 10_000L
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            maxFileCount = ExternalAudioStagingStore.DEFAULT_MAX_FILE_COUNT, // 32
+            maxTotalBytes = ExternalAudioStagingStore.DEFAULT_MAX_TOTAL_BYTES,
+            maxFileBytes = ExternalAudioStagingStore.DEFAULT_MAX_FILE_BYTES,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+
+        val batchProtectedIds = LinkedHashSet<String>()
+        val succeededEntries = ArrayList<top.izuna.foliamajor.android.local.StagedExternalAudioEntry>()
+        val failedReasons = ArrayList<String>()
+
+        for (i in 1..35) {
+            clock += 100L
+            val result = store.stageStream(
+                sourceUri = "content://media/audio/batch/$i",
+                displayName = "track-$i.mp3",
+                mimeType = "audio/mpeg",
+                openInputStream = { ByteArrayInputStream("track-payload-$i".toByteArray(StandardCharsets.UTF_8)) },
+                protectedIds = batchProtectedIds,
+            )
+            when (result) {
+                is ExternalAudioStageResult.Success -> {
+                    batchProtectedIds.add(result.entry.id)
+                    succeededEntries.add(result.entry)
+                }
+                is ExternalAudioStageResult.Failure -> {
+                    failedReasons.add(result.reason)
+                }
+            }
+        }
+
+        assertEquals(32, succeededEntries.size)
+        assertEquals(3, failedReasons.size)
+        assertTrue(failedReasons.all { it == ExternalAudioStagingStore.REASON_QUOTA_EXCEEDED })
+        assertEquals(32, store.listEntries().size)
+
+        // First track and all 32 staged entries must remain intact on disk and resolvable.
+        val firstEntry = succeededEntries.first()
+        val resolvedFirst = store.resolveStagedEntry(firstEntry.stagedUri, touchLru = false)
+        assertNotNull("First track must never be self-evicted by later items in the same batch", resolvedFirst)
+        assertArrayEquals(
+            "track-payload-1".toByteArray(StandardCharsets.UTF_8),
+            resolvedFirst?.file?.readBytes(),
+        )
+        for (entry in succeededEntries) {
+            assertTrue("Expected staged URI to remain available: ${entry.id}", store.isStagedUriAvailable(entry.stagedUri))
+        }
+        val stagingDir = File(cacheDir, ExternalAudioStagingStore.STAGING_CACHE_SUBDIR)
+        val leftoverTmp = stagingDir.listFiles()?.filter { it.name.endsWith(".tmp") }.orEmpty()
+        assertTrue("Expected no leftover .tmp files after quota rejection", leftoverTmp.isEmpty())
+    }
+
+    @Test
+    fun rejectsTailEntriesBeyondMaxTotalBytesWithoutEvictingProtectedBatchPrefix() {
+        val cacheDir = tempFolder.newFolder("staging-batch-bytes-quota")
+        var clock = 20_000L
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            maxFileCount = 32,
+            maxTotalBytes = 100L,
+            maxFileBytes = 60L,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+
+        val batchProtectedIds = LinkedHashSet<String>()
+        val first = (store.stageStream(
+            sourceUri = "content://media/audio/lossless/1",
+            displayName = "01.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream(ByteArray(40) { 1 }) },
+            protectedIds = batchProtectedIds,
+        ) as ExternalAudioStageResult.Success).entry
+        batchProtectedIds.add(first.id)
+
+        clock += 100L
+        val second = (store.stageStream(
+            sourceUri = "content://media/audio/lossless/2",
+            displayName = "02.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream(ByteArray(40) { 2 }) },
+            protectedIds = batchProtectedIds,
+        ) as ExternalAudioStageResult.Success).entry
+        batchProtectedIds.add(second.id)
+
+        // Third file (30 bytes) would push protected total to 110 > 100 bytes; must fail with quota_exceeded.
+        clock += 100L
+        val third = store.stageStream(
+            sourceUri = "content://media/audio/lossless/3",
+            displayName = "03.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream(ByteArray(30) { 3 }) },
+            protectedIds = batchProtectedIds,
+        )
+        assertTrue(third is ExternalAudioStageResult.Failure)
+        assertEquals(ExternalAudioStagingStore.REASON_QUOTA_EXCEEDED, (third as ExternalAudioStageResult.Failure).reason)
+
+        // First and second tracks remain intact and total stored entries remain 2.
+        assertNotNull("First track must remain intact when total byte quota is hit", store.resolveStagedEntry(first.stagedUri, touchLru = false))
+        assertNotNull("Second track must remain intact when total byte quota is hit", store.resolveStagedEntry(second.stagedUri, touchLru = false))
+        assertEquals(2, store.listEntries().size)
+
+        // A smaller 20-byte track still fits within the remaining 20-byte budget (40 + 40 + 20 = 100).
+        clock += 100L
+        val fourth = store.stageStream(
+            sourceUri = "content://media/audio/lossless/4",
+            displayName = "04.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream(ByteArray(20) { 4 }) },
+            protectedIds = batchProtectedIds,
+        )
+        assertTrue(fourth is ExternalAudioStageResult.Success)
+        assertEquals(3, store.listEntries().size)
+        assertNotNull(store.resolveStagedEntry(first.stagedUri, touchLru = false))
+    }
+
+    @Test
     fun extractsStagedIdFromMediaIdFormats() {
         val stagedId = "0123456789abcdef0123456789abcdef"
         assertEquals(
@@ -309,5 +433,214 @@ class ExternalAudioStagingStoreTest {
         )
         assertNull(ExternalAudioStagingStore.extractStagedIdFromMediaId("netease:186016"))
         assertNull(ExternalAudioStagingStore.extractStagedIdFromMediaId("folia-external-audio://staged/../escape"))
+    }
+
+    @Test
+    fun resolvesAudioExtensionByFilenamePrecedenceThenNormalizedMimeAndFallback() {
+        // Valid filename extension takes precedence over MIME type.
+        assertEquals("flac", ExternalAudioStagingStore.resolveAudioExtension("01. Track.FLAC ", "audio/mpeg"))
+        assertEquals("mp3", ExternalAudioStagingStore.resolveAudioExtension("song.MP3", null))
+
+        // No supported filename extension -> fall back to normalized MIME (trim, lowercase, strip ;params).
+        assertEquals("mp3", ExternalAudioStagingStore.resolveAudioExtension("stream", " AUDIO/MPEG; charset=utf-8 "))
+        assertEquals("mp3", ExternalAudioStagingStore.resolveAudioExtension(null, "audio/mp3"))
+        assertEquals("flac", ExternalAudioStagingStore.resolveAudioExtension("blob.bin", "audio/x-flac"))
+        assertEquals("m4a", ExternalAudioStagingStore.resolveAudioExtension("clip", "audio/x-m4a; codecs=mp4a"))
+        assertEquals("m4a", ExternalAudioStagingStore.resolveAudioExtension("clip", "audio/aac"))
+        assertEquals("wav", ExternalAudioStagingStore.resolveAudioExtension("clip", "audio/vnd.wave"))
+        assertEquals("ogg", ExternalAudioStagingStore.resolveAudioExtension("clip", "audio/vorbis"))
+        assertEquals("opus", ExternalAudioStagingStore.resolveAudioExtension("clip", "AUDIO/OPUS"))
+
+        // Unknown audio/* subtype falls back to generic "audio".
+        assertEquals("audio", ExternalAudioStagingStore.resolveAudioExtension("clip", "audio/webm; codecs=opus"))
+
+        // Non-audio MIME and unsupported/blank filename -> null.
+        assertNull(ExternalAudioStagingStore.resolveAudioExtension("notes.txt", "text/plain"))
+        assertNull(ExternalAudioStagingStore.resolveAudioExtension(" ", "application/pdf"))
+        assertNull(ExternalAudioStagingStore.resolveAudioExtension(null, null))
+    }
+
+    @Test
+    fun detectsSupportedExternalAudioByMimeOrFilenameExtension() {
+        assertTrue(ExternalAudioStagingStore.isSupportedExternalAudio(null, "AUDIO/FLAC; charset=binary"))
+        assertTrue(ExternalAudioStagingStore.isSupportedExternalAudio("untitled", "audio/ogg"))
+        assertTrue(ExternalAudioStagingStore.isSupportedExternalAudio("demo.mp3", null))
+        assertTrue(ExternalAudioStagingStore.isSupportedExternalAudio("demo.FLAC", "application/octet-stream"))
+
+        assertFalse(ExternalAudioStagingStore.isSupportedExternalAudio("readme.txt", "text/plain"))
+        assertFalse(ExternalAudioStagingStore.isSupportedExternalAudio("   ", "application/octet-stream"))
+        assertFalse(ExternalAudioStagingStore.isSupportedExternalAudio(null, null))
+    }
+
+    @Test
+    fun isStagedUriAvailableDoesNotTouchLruAndListEntriesReturnsFullIndex() {
+        val cacheDir = tempFolder.newFolder("staging-availability-and-list")
+        var clock = 5_000L
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+
+        assertTrue(store.listEntries().isEmpty())
+
+        val e1 = (store.stageStream(
+            sourceUri = "content://media/audio/1",
+            displayName = "first.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("first-bytes".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+        clock = 6_000L
+        val e2 = (store.stageStream(
+            sourceUri = "content://media/audio/2",
+            displayName = "second.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream("second-bytes".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+
+        val entries = store.listEntries()
+        assertEquals(2, entries.size)
+        assertEquals(setOf(e1.id, e2.id), entries.map { it.id }.toSet())
+
+        // Advance clock and check availability: must return true without bumping lastAccessedAtMs.
+        clock = 99_000L
+        assertTrue(store.isStagedUriAvailable(e1.stagedUri))
+        assertTrue(store.isStagedUriAvailable(e2.id))
+        assertFalse(store.isStagedUriAvailable("folia-external-audio://staged/missing_entry_id"))
+        assertFalse(store.isStagedUriAvailable(null))
+
+        val afterAvailability = store.listEntries().associateBy { it.id }
+        assertEquals(5_000L, afterAvailability[e1.id]?.lastAccessedAtMs)
+        assertEquals(6_000L, afterAvailability[e2.id]?.lastAccessedAtMs)
+
+        // Delete backing file on disk -> isStagedUriAvailable returns false.
+        val stagingDir = ExternalAudioStagingStore.stagingDirFor(cacheDir)
+        assertTrue(File(stagingDir, e2.fileName).delete())
+        assertFalse(store.isStagedUriAvailable(e2.stagedUri))
+    }
+
+    @Test
+    fun clearExceptProtectedPreservesValidProtectedFilesRemovesOrphansAndCleansIndexWhenEmpty() {
+        val cacheDir = tempFolder.newFolder("staging-clear-protected")
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+
+        // Safe no-op when staging directory does not exist yet.
+        store.clearExceptProtected(emptySet())
+
+        val kept = (store.stageStream(
+            sourceUri = "content://media/audio/10",
+            displayName = "kept.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("kept-audio".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+        val removed = (store.stageStream(
+            sourceUri = "content://media/audio/11",
+            displayName = "removed.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("removed-audio".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+
+        val stagingDir = ExternalAudioStagingStore.stagingDirFor(cacheDir)
+        val orphanFile = File(stagingDir, "orphan_unindexed.bin").apply { writeText("orphan") }
+
+        store.clearExceptProtected(setOf(kept.id))
+
+        assertTrue(File(stagingDir, kept.fileName).exists())
+        assertFalse(File(stagingDir, removed.fileName).exists())
+        assertFalse("Orphan file outside index must be deleted", orphanFile.exists())
+        assertTrue(File(stagingDir, ExternalAudioStagingStore.INDEX_FILE_NAME).exists())
+        assertEquals(listOf(kept.id), store.listEntries().map { it.id })
+
+        // Clearing with empty protected set deletes remaining files, index.json, and index.json.tmp.
+        val tempIndex = File(stagingDir, ExternalAudioStagingStore.INDEX_TEMP_FILE_NAME).apply {
+            writeText("stale-tmp")
+        }
+        store.clearExceptProtected(emptySet())
+
+        assertFalse(File(stagingDir, kept.fileName).exists())
+        assertFalse(File(stagingDir, ExternalAudioStagingStore.INDEX_FILE_NAME).exists())
+        assertFalse(tempIndex.exists())
+        assertTrue(store.listEntries().isEmpty())
+    }
+
+    @Test
+    fun cleanStagingCacheForNativeClearHandlesMissingDirEmptyInvalidAndValidProtectedIds() {
+        // 1. Missing staging directory -> safe no-op.
+        val emptyCacheDir = tempFolder.newFolder("native-clear-missing")
+        ExternalAudioStagingStore.cleanStagingCacheForNativeClear(emptyCacheDir, emptySet())
+        assertFalse(ExternalAudioStagingStore.stagingDirFor(emptyCacheDir).exists())
+
+        // 2. Empty protectedIds -> deletes entire staging directory recursively.
+        val cacheDirEmpty = tempFolder.newFolder("native-clear-empty-protected")
+        val storeEmpty = ExternalAudioStagingStore(
+            cacheDir = cacheDirEmpty,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+        storeEmpty.stageStream(
+            sourceUri = "content://media/audio/1",
+            displayName = "a.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("a-bytes".toByteArray()) },
+        )
+        assertTrue(ExternalAudioStagingStore.stagingDirFor(cacheDirEmpty).exists())
+        ExternalAudioStagingStore.cleanStagingCacheForNativeClear(cacheDirEmpty, emptySet())
+        assertFalse(ExternalAudioStagingStore.stagingDirFor(cacheDirEmpty).exists())
+
+        // 3. Invalid protected IDs are filtered out -> treated as empty -> deletes entire staging dir.
+        val cacheDirInvalid = tempFolder.newFolder("native-clear-invalid-protected")
+        val storeInvalid = ExternalAudioStagingStore(
+            cacheDir = cacheDirInvalid,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+        storeInvalid.stageStream(
+            sourceUri = "content://media/audio/2",
+            displayName = "b.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("b-bytes".toByteArray()) },
+        )
+        ExternalAudioStagingStore.cleanStagingCacheForNativeClear(
+            cacheDir = cacheDirInvalid,
+            protectedIds = setOf("../escape", "", "bad/id"),
+        )
+        assertFalse(ExternalAudioStagingStore.stagingDirFor(cacheDirInvalid).exists())
+
+        // 4. Mix of valid and invalid protected IDs -> preserves valid protected entry, deletes unprotected.
+        val cacheDirValid = tempFolder.newFolder("native-clear-valid-protected")
+        val storeValid = ExternalAudioStagingStore(
+            cacheDir = cacheDirValid,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+        val kept = (storeValid.stageStream(
+            sourceUri = "content://media/audio/3",
+            displayName = "keep.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("keep-bytes".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+        val dropped = (storeValid.stageStream(
+            sourceUri = "content://media/audio/4",
+            displayName = "drop.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("drop-bytes".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+
+        ExternalAudioStagingStore.cleanStagingCacheForNativeClear(
+            cacheDir = cacheDirValid,
+            protectedIds = setOf("../escape", kept.id),
+        )
+
+        val validDir = ExternalAudioStagingStore.stagingDirFor(cacheDirValid)
+        assertTrue(validDir.exists())
+        assertTrue(File(validDir, kept.fileName).exists())
+        assertFalse(File(validDir, dropped.fileName).exists())
+        assertTrue(storeValid.isStagedUriAvailable(kept.stagedUri))
+        assertFalse(storeValid.isStagedUriAvailable(dropped.stagedUri))
     }
 }

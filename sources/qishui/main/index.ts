@@ -1,7 +1,7 @@
-import type { FoliumSourceMainApi, FoliumSourceSeal } from '@folia/folium';
+import type { FoliumSourceMainApi } from '@folia/folium';
+import { sealAsSafeStorage } from '@folia/folium-source-kit/main';
 import { createQishuiApiBridge } from './qishuiApiBridge.cjs';
 import { createQishuiMediaPolicy } from './mediaCors.cjs';
-import type { QishuiSafeStorage } from './session.cjs';
 
 // sources/qishui/main/index.ts
 // 汽水音源模组的 main 入口：迁之前 main.cjs 里的那一块（createQishuiApiBridge、createQishuiMediaPolicy、
@@ -25,13 +25,6 @@ const IMAGE_HOSTS = ['byteimg.com', 'douyinpic.com', 'douyinstatic.com', 'pstatp
 const isHttps = (url: string): boolean => {
     try { return new URL(url).protocol === 'https:'; } catch { return false; }
 };
-
-/** api.seal in the shape session.cjs reads (Electron's safeStorage): it is what main.cjs handed in before. */
-const sealAsSafeStorage = (seal: FoliumSourceSeal): QishuiSafeStorage => ({
-    isEncryptionAvailable: () => seal.available(),
-    encryptString: text => Buffer.from(seal.seal(text), 'base64'),
-    decryptString: sealed => seal.open(sealed.toString('base64')),
-});
 
 /** main 入口。 */
 export default function activate(api: FoliumSourceMainApi): void {

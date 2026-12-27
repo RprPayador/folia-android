@@ -245,6 +245,168 @@ class MainActivityLifecycleCoordinatorTest {
     }
 
     @Test
+    fun intentStateSplitsOneTimeSecurityDedupeFromRepeatableUserIntents() {
+        assertEquals(
+            MainActivityIntentState.IntentDedupePolicy.ONE_TIME_PERSISTENT,
+            MainActivityIntentState.dedupePolicyFor(MainActivityIntentState.KIND_OAUTH_REDIRECT),
+        )
+        assertEquals(
+            MainActivityIntentState.IntentDedupePolicy.ONE_TIME_PERSISTENT,
+            MainActivityIntentState.dedupePolicyFor(MainActivityIntentState.KIND_SHARE_VERIFICATION),
+        )
+        assertEquals(
+            MainActivityIntentState.IntentDedupePolicy.REPEATABLE_CONSUMPTION,
+            MainActivityIntentState.dedupePolicyFor(MainActivityIntentState.KIND_EXTERNAL_AUDIO),
+        )
+        assertEquals(
+            MainActivityIntentState.IntentDedupePolicy.REPEATABLE_CONSUMPTION,
+            MainActivityIntentState.dedupePolicyFor(MainActivityIntentState.KIND_DEEP_LINK),
+        )
+        assertEquals(
+            MainActivityIntentState.IntentDedupePolicy.REPEATABLE_CONSUMPTION,
+            MainActivityIntentState.dedupePolicyFor(MainActivityIntentState.KIND_SHARE_CONTENT),
+        )
+
+        val state = MainActivityIntentState()
+        // Repeatable user intents always return true for non-blank payloads and never pollute persisted fingerprints.
+        assertTrue(state.markConsumedIfNew(MainActivityIntentState.KIND_EXTERNAL_AUDIO, "android.intent.action.VIEW:content://media/external/audio/1"))
+        assertTrue(state.markConsumedIfNew(MainActivityIntentState.KIND_EXTERNAL_AUDIO, "android.intent.action.VIEW:content://media/external/audio/1"))
+        assertTrue(state.markConsumedIfNew(MainActivityIntentState.KIND_DEEP_LINK, "folia://open/settings"))
+        assertTrue(state.markConsumedIfNew(MainActivityIntentState.KIND_DEEP_LINK, "folia://open/settings"))
+        assertTrue(state.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_CONTENT, "https://music.163.com/song?id=186016"))
+        assertTrue(state.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_CONTENT, "https://music.163.com/song?id=186016"))
+        assertTrue("Repeatable intents must not write permanent fingerprints", state.exportFingerprints().isEmpty())
+
+        // Blank payloads remain rejected.
+        assertFalse(state.markConsumedIfNew(MainActivityIntentState.KIND_EXTERNAL_AUDIO, "   "))
+
+        // One-time security intents remain permanently deduplicated and persisted as SHA-256 fingerprints.
+        val oauthUrl = "$expectedRedirectUri?code=once_code&state=once_state"
+        val verifyUrl = "https://bandcamp.com/login_verify?token=once_tok"
+        assertTrue(state.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, oauthUrl))
+        assertFalse(state.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, oauthUrl))
+        assertTrue(state.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_VERIFICATION, verifyUrl))
+        assertFalse(state.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_VERIFICATION, verifyUrl))
+        assertEquals(2, state.exportFingerprints().size)
+
+        // Persisted state restores one-time blocks without storing plaintext tokens.
+        val saved = state.saveToMap()
+        val serialized = saved.toString()
+        assertFalse(serialized.contains("once_code"))
+        assertFalse(serialized.contains("once_state"))
+        assertFalse(serialized.contains("once_tok"))
+
+        val restored = MainActivityIntentState()
+        restored.restoreFromMap(saved)
+        assertFalse(restored.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, oauthUrl))
+        assertFalse(restored.markConsumedIfNew(MainActivityIntentState.KIND_SHARE_VERIFICATION, verifyUrl))
+        assertTrue(restored.markConsumedIfNew(MainActivityIntentState.KIND_EXTERNAL_AUDIO, "android.intent.action.VIEW:content://media/external/audio/1"))
+    }
+
+    @Test
+    fun unifiedCoordinatorAllowsRepeatedDeepLinkShareAndAudioWhileBlockingOAuthAndVerificationReplay() {
+        val intentState = MainActivityIntentState()
+        val coordinator = MainActivityPendingHandoffCoordinator(intentState)
+        val seq = AtomicLong(0L)
+        val clearedCount = AtomicInteger(0)
+        val deliveredOAuth = mutableListOf<String>()
+        val deliveredVerifications = mutableListOf<DetectedVerificationLink>()
+        val deliveredExternal = mutableListOf<ExternalIntentPayload>()
+
+        fun dispatch(input: IncomingIntentInput, isRestoredFromSavedState: Boolean = false) {
+            coordinator.handleIncomingIntent(
+                input = input,
+                isPluginReady = true,
+                isWebViewLoaded = true,
+                nextSeq = { seq.incrementAndGet() },
+                onClearConsumedIntent = { clearedCount.incrementAndGet() },
+                onDeliverOAuthImmediately = { deliveredOAuth.add(it) },
+                onDeliverVerificationImmediately = { deliveredVerifications.add(it) },
+                onDeliverExternalIntentImmediately = { deliveredExternal.add(it) },
+                isRestoredFromSavedState = isRestoredFromSavedState,
+            )
+        }
+
+        // 1. Static deep link delivered twice -> both succeed and clear consumed intent.
+        val deepLinkInput = IncomingIntentInput(
+            action = IncomingIntentParser.ACTION_VIEW,
+            dataUri = "folia://open/settings",
+        )
+        dispatch(deepLinkInput)
+        dispatch(deepLinkInput)
+        assertEquals(2, deliveredExternal.size)
+        assertEquals("deeplink", deliveredExternal[0].kind)
+        assertEquals("settings", deliveredExternal[0].target)
+        assertEquals("deeplink", deliveredExternal[1].kind)
+        assertEquals("settings", deliveredExternal[1].target)
+        assertTrue(deliveredExternal[1].seq > deliveredExternal[0].seq)
+
+        // 2. Shared music link delivered twice -> both succeed.
+        val shareInput = IncomingIntentInput(
+            action = IncomingIntentParser.ACTION_SEND,
+            mimeType = "text/plain",
+            extraText = "https://music.163.com/song?id=186016",
+        )
+        dispatch(shareInput)
+        dispatch(shareInput)
+        assertEquals(4, deliveredExternal.size)
+        assertEquals("share", deliveredExternal[2].kind)
+        assertEquals("share", deliveredExternal[3].kind)
+        assertEquals("https://music.163.com/song?id=186016", deliveredExternal[3].url)
+
+        // 3. External audio opened twice -> both succeed.
+        val audioUri = "folia-external-audio://staged/0123456789abcdef0123456789abcdef"
+        val audioInput = IncomingIntentInput(
+            action = IncomingIntentParser.ACTION_VIEW,
+            dataUri = audioUri,
+            mimeType = "audio/mpeg",
+        )
+        dispatch(audioInput)
+        dispatch(audioInput)
+        assertEquals(6, deliveredExternal.size)
+        assertEquals("audio", deliveredExternal[4].kind)
+        assertEquals("audio", deliveredExternal[5].kind)
+        assertEquals(audioUri, deliveredExternal[5].audioUri)
+        assertEquals(6, clearedCount.get())
+
+        // 4. Activity recreation from savedInstanceState with un-cleared launch intent must NOT replay,
+        //    but must still clear the intent to ACTION_MAIN.
+        dispatch(deepLinkInput, isRestoredFromSavedState = true)
+        dispatch(audioInput, isRestoredFromSavedState = true)
+        assertEquals(6, deliveredExternal.size)
+        assertEquals(8, clearedCount.get())
+
+        // 5. FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY continues to be ignored without delivering.
+        dispatch(
+            deepLinkInput.copy(flags = IncomingIntentParser.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY),
+        )
+        assertEquals(6, deliveredExternal.size)
+        assertEquals(8, clearedCount.get())
+
+        // 6. OAuth callback delivered twice -> second replay is still blocked.
+        val oauthInput = IncomingIntentInput(
+            action = IncomingIntentParser.ACTION_VIEW,
+            dataUri = "$expectedRedirectUri?code=replay_code&state=replay_state",
+            expectedOAuthRedirectUri = expectedRedirectUri,
+        )
+        dispatch(oauthInput)
+        dispatch(oauthInput)
+        assertEquals(1, deliveredOAuth.size)
+        assertEquals(10, clearedCount.get())
+
+        // 7. Verification link delivered twice -> second replay is still blocked.
+        val verifyInput = IncomingIntentInput(
+            action = IncomingIntentParser.ACTION_SEND,
+            mimeType = "text/plain",
+            extraText = "Verify: https://bandcamp.com/login_verify?token=replay_verify_001",
+        )
+        dispatch(verifyInput)
+        dispatch(verifyInput)
+        assertEquals(1, deliveredVerifications.size)
+        assertEquals(12, clearedCount.get())
+    }
+
+    @Test
     fun edgeToEdgePolicyComputesNormalImmersiveAndImeSafeAreaForwarding() {
         val sysAndCutout = EdgeInsetsPx(left = 0, top = 96, right = 0, bottom = 72)
         val cutoutOnly = EdgeInsetsPx(left = 0, top = 66, right = 0, bottom = 0)
@@ -460,6 +622,141 @@ class MainActivityLifecycleCoordinatorTest {
         assertEquals(
             listOf("cancel_http", "close_netease_bridge", "dismiss_login_dialog"),
             destroySteps,
+        )
+    }
+
+    @Test
+    fun windowResyncCoordinatorPreservesExecutionOrderAndUsesLatestMultiWindowOnPostedFrame() {
+        val events = mutableListOf<String>()
+        val postedTasks = mutableListOf<Runnable>()
+        var currentMultiWindow = true
+
+        MainActivityWindowResyncCoordinator.resyncOnWindowOrConfigChange(
+            uiMode = 0x20,
+            initialMultiWindow = true,
+            latestMultiWindowProvider = { currentMultiWindow },
+            clearGestureExclusionRects = { events.add("clear_gesture") },
+            handleUiModeConfigurationChange = { mode -> events.add("ui_mode:$mode") },
+            applyImmersiveForMultiWindow = { mw -> events.add("immersive:$mw") },
+            applyNativeSurfaceBackground = { events.add("native_bg") },
+            requestApplyInsets = { events.add("request_insets") },
+            postToNextFrame = { task ->
+                events.add("post_scheduled")
+                postedTasks.add(task)
+            },
+            dispatchGestureExclusionResyncToWebView = { events.add("dispatch_gesture_resync") },
+        )
+
+        assertEquals(
+            listOf(
+                "clear_gesture",
+                "ui_mode:32",
+                "immersive:true",
+                "native_bg",
+                "request_insets",
+                "post_scheduled",
+            ),
+            events,
+        )
+        assertEquals(1, postedTasks.size)
+
+        // Simulate multi-window flag settling to false before the next-frame callback runs.
+        currentMultiWindow = false
+        postedTasks.single().run()
+
+        assertEquals(
+            listOf(
+                "clear_gesture",
+                "ui_mode:32",
+                "immersive:true",
+                "native_bg",
+                "request_insets",
+                "post_scheduled",
+                "immersive:false",
+                "native_bg",
+                "request_insets",
+                "dispatch_gesture_resync",
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun networkPolicyCoordinatorRefreshesOnlyOnMeteredOrDataSaverChangeWithResumePolicyReason() {
+        val tracker = NetworkTransitionTracker()
+        tracker.onNetworkState(
+            connected = true,
+            validated = true,
+            transport = NetworkTransportKind.WIFI,
+            networkHandle = 77L,
+            reason = "initial",
+            metered = false,
+            dataSaver = false,
+        )
+
+        // 1. Neither metered nor dataSaver changed -> returns null and does not bump seq.
+        val unchanged = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+            tracker = tracker,
+            dataSaver = false,
+            resolveConnectedMetered = { false },
+        )
+        assertNull(unchanged)
+        assertEquals(1L, tracker.current().seq)
+
+        // 2. metered changed while connected -> emits decision with reason = "resume-policy".
+        val meteredChanged = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+            tracker = tracker,
+            dataSaver = false,
+            resolveConnectedMetered = { true },
+        )
+        assertEquals(true, meteredChanged?.snapshot?.metered)
+        assertEquals(false, meteredChanged?.snapshot?.dataSaver)
+        assertEquals(MainActivityNetworkPolicyCoordinator.REASON_RESUME_POLICY, meteredChanged?.snapshot?.reason)
+        assertEquals(NetworkTransportKind.WIFI, meteredChanged?.snapshot?.transport)
+        assertEquals(77L, meteredChanged?.snapshot?.networkHandle)
+        assertTrue(meteredChanged?.shouldNotifyWeb == true)
+
+        // 3. dataSaver changed while connected -> emits decision with reason = "resume-policy".
+        val dataSaverChanged = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+            tracker = tracker,
+            dataSaver = true,
+            resolveConnectedMetered = { true },
+        )
+        assertEquals(true, dataSaverChanged?.snapshot?.metered)
+        assertEquals(true, dataSaverChanged?.snapshot?.dataSaver)
+        assertEquals(MainActivityNetworkPolicyCoordinator.REASON_RESUME_POLICY, dataSaverChanged?.snapshot?.reason)
+        assertTrue(dataSaverChanged?.shouldNotifyWeb == true)
+
+        // 4. Offline state: resolveConnectedMetered must not be queried and metered stays false;
+        //    unchanged dataSaver returns null, changed dataSaver updates with reason = "resume-policy".
+        tracker.onNetworkLost(lostNetworkHandle = 77L, reason = "lost", dataSaver = true)
+        var meteredProbeCalls = 0
+        val offlineUnchanged = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+            tracker = tracker,
+            dataSaver = true,
+            resolveConnectedMetered = {
+                meteredProbeCalls += 1
+                true
+            },
+        )
+        assertNull(offlineUnchanged)
+        assertEquals(0, meteredProbeCalls)
+
+        val offlineDataSaverDisabled = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+            tracker = tracker,
+            dataSaver = false,
+            resolveConnectedMetered = {
+                meteredProbeCalls += 1
+                true
+            },
+        )
+        assertEquals(0, meteredProbeCalls)
+        assertEquals(false, offlineDataSaverDisabled?.snapshot?.connected)
+        assertEquals(false, offlineDataSaverDisabled?.snapshot?.metered)
+        assertEquals(false, offlineDataSaverDisabled?.snapshot?.dataSaver)
+        assertEquals(
+            MainActivityNetworkPolicyCoordinator.REASON_RESUME_POLICY,
+            offlineDataSaverDisabled?.snapshot?.reason,
         )
     }
 }

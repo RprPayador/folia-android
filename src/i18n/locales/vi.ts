@@ -178,6 +178,8 @@ export default {
     "pinNow": "Đánh dấu khoảnh khắc này",
     "pinPlaceholder": "Thêm một dòng (không bắt buộc)",
     "pinKeys": "Enter để lưu · Esc chỉ giữ dấu",
+    "pinMarkOnly": "Chỉ giữ dấu",
+    "pinJump": "Nhảy đến",
     "pinDiscard": "Bỏ",
     "markedAt": "Đã đánh dấu tại {{at}}",
     "overviewRemoveHint": "Xóa bình luận ở trang Khoảnh khắc",
@@ -7943,6 +7945,7 @@ export default {
       "deepLinkPlayNoTrack": "Hiện chưa có bài hát nào để phát",
       "deepLinkViewOpened": "Đã mở trang từ liên kết",
       "externalAudioOpened": "Đang phát tệp âm thanh ngoài: {{title}}",
+      "externalAudioOpenedWithSkipped": "Đang phát tệp âm thanh ngoài: {{title}} (đã bỏ qua {{count}} tệp vượt giới hạn hoặc không hỗ trợ)",
       "externalAudioOpenFailed": "Không thể mở tệp âm thanh đã chọn",
       "externalIntentUnsupported": "Liên kết hoặc nội dung này hiện chưa được hỗ trợ",
       "health": {

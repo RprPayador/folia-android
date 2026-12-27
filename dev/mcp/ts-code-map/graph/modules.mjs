@@ -31,7 +31,11 @@ export const edgeKey = (from, to) => `${from}\u0000${to}`;
  * 仓库里的别名（tsconfig paths 与 vite alias 一致）：`@` -> `src`；音源模组共用的纯函数包 `@folia/folium-source-kit`
  * 只从入口取（packages/folium-source-kit/src/index.ts），所以整个说明符就是键，不带子路径。
  */
-const ALIAS = { '@/': 'src/', '@folia/folium-source-kit': 'packages/folium-source-kit/src/index' };
+const ALIAS = {
+    '@/': 'src/',
+    '@folia/folium-source-kit/main': 'packages/folium-source-kit/src/main/index',
+    '@folia/folium-source-kit': 'packages/folium-source-kit/src/index',
+};
 
 const addEdge = (map, from, to) => {
     if (!map.has(from)) map.set(from, new Set());

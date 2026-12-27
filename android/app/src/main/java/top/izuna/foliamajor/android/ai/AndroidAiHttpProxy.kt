@@ -5,6 +5,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
 import top.izuna.foliamajor.android.FoliaHttpClients
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
@@ -45,9 +46,37 @@ class AndroidAiHttpProxy(
 ) {
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        private const val MAX_BODY_CHARS = 512_000
+        internal const val MAX_BODY_CHARS = 512_000
+        private const val TEXT_READ_BUFFER_CHARS = 8_192
 
         internal fun defaultClient(): OkHttpClient = FoliaHttpClients.aiProxyClient()
+
+        /**
+         * Reads at most [maxChars] decoded characters from an OkHttp [ResponseBody] via streaming
+         * fixed-size chunks, stopping immediately once the bound is reached without buffering
+         * unbounded upstream payloads in heap memory.
+         */
+        internal fun readBoundedText(body: ResponseBody?, maxChars: Int = MAX_BODY_CHARS): String {
+            if (body == null || maxChars <= 0) return ""
+            val contentLength = body.contentLength()
+            val initialCapacity = when {
+                contentLength > 0L -> minOf(contentLength, maxChars.toLong()).toInt().coerceAtLeast(256)
+                else -> minOf(TEXT_READ_BUFFER_CHARS, maxChars)
+            }
+            val sb = StringBuilder(initialCapacity)
+            val buffer = CharArray(TEXT_READ_BUFFER_CHARS)
+            body.charStream().use { reader ->
+                var remaining = maxChars
+                while (remaining > 0) {
+                    val toRead = minOf(buffer.size, remaining)
+                    val count = reader.read(buffer, 0, toRead)
+                    if (count <= 0) break
+                    sb.append(buffer, 0, count)
+                    remaining -= count
+                }
+            }
+            return sb.toString()
+        }
 
         fun isAllowedAiUrl(rawUrl: String): Boolean {
             val trimmed = rawUrl.trim()
@@ -159,8 +188,7 @@ class AndroidAiHttpProxy(
         val call = client.newCall(builder.build())
         return try {
             call.execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
-                val bounded = if (rawBody.length > MAX_BODY_CHARS) rawBody.substring(0, MAX_BODY_CHARS) else rawBody
+                val bounded = readBoundedText(response.body, MAX_BODY_CHARS)
                 AiProxyResponse(
                     ok = response.isSuccessful,
                     status = response.code,

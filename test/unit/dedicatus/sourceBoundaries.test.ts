@@ -21,7 +21,9 @@ const files: Record<string, string> = {
     'src/services/onlineMusic/kugou/kugouTransport.ts': 'export const transport = {};\n',
     'electron/modSystem/sourceApi.cjs': 'module.exports = {};\n',
     'packages/folium-source-kit/src/index.ts': 'export const errorMessage = (value: unknown) => String(value);\n',
+    'packages/folium-source-kit/src/main/index.ts': 'export const sealAsSafeStorage = (value: unknown) => value;\n',
     'sources/netease/core/index.ts': "import { errorMessage } from '@folia/folium-source-kit';\nexport const createSource = () => errorMessage(1);\n",
+    'sources/netease/main/index.ts': "import { sealAsSafeStorage } from '@folia/folium-source-kit/main';\nexport default () => sealAsSafeStorage(1);\n",
     'sources/netease/core/transport.ts': 'export const request = 1;\n',
     'sources/netease/client/index.ts': "import { createSource } from '../core/index';\nexport default () => createSource();\n",
     // D130：音源 import 宿主，值导入和只有类型的都算
@@ -102,6 +104,7 @@ describe('the boundaries of the source mods in sources/', () => {
     it('puts the kit in the graph through its alias', () => {
         const graph = buildModuleGraph(root);
         expect([...(graph.forward.get('sources/netease/core/index.ts') ?? [])]).toEqual(['packages/folium-source-kit/src/index.ts']);
+        expect([...(graph.forward.get('sources/netease/main/index.ts') ?? [])]).toEqual(['packages/folium-source-kit/src/main/index.ts']);
         expect([...(graph.forward.get('src/utils/errorText.ts') ?? [])]).toEqual(['packages/folium-source-kit/src/index.ts']);
     });
 });

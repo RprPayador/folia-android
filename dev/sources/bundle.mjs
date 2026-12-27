@@ -11,6 +11,7 @@ import { locatePackage, packageEntry, packageNameOf } from './dependencies.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const KIT_ENTRY = path.join(ROOT, 'packages/folium-source-kit/src/index.ts');
+export const KIT_MAIN_ENTRY = path.join(ROOT, 'packages/folium-source-kit/src/main/index.ts');
 const KIT_DIR = path.dirname(KIT_ENTRY);
 /** 宿主的代码：音源模组不能 import 它们（和 Dedicatus D130 同一张表）。 */
 const HOST_DIRS = [path.join(ROOT, 'src'), path.join(ROOT, 'electron'), path.join(ROOT, 'shared')];
@@ -93,6 +94,9 @@ const dependencyPolicy = (kind, context) => {
             if (bare && (specifier === 'electron' || specifier.startsWith('electron/'))) {
                 fail(`音源模组不直接用 electron：main 入口用宿主给的 api.*（${importer}）`);
             }
+            if (bare && kind === 'client' && (specifier === '@folia/folium-source-kit/main' || specifier.startsWith('@folia/folium-source-kit/main/'))) {
+                fail(`@folia/folium-source-kit/main 只给 main 入口与 worker：client 不能导入主进程工具（${importer}）`);
+            }
             if (bare && kind === 'client' && isNodeBuiltin(specifier)) {
                 fail(`client 跑在窗口里，没有 Node 内置模块 ${specifier}（${importer}）`);
             }
@@ -122,6 +126,7 @@ const dependencyPolicy = (kind, context) => {
             if (specifier.startsWith('@/')) fail(`音源模组不 import 宿主的代码：${specifier} 是 src/ 的别名（${importer}）`);
 
             if (specifier === '@folia/folium-source-kit') return KIT_ENTRY;
+            if (specifier === '@folia/folium-source-kit/main') return KIT_MAIN_ENTRY;
             if (specifier === SOURCE_DEPS) {
                 if (kind === 'client') fail(`${SOURCE_DEPS} 只给 main 入口与 worker：client 里没有 deps 归档（${importer}）`);
                 if (!context.asarName) fail(`${SOURCE_DEPS} 是绑在 deps 归档上的 require，这个音源没有声明成 asar 的依赖（${importer}）`);
@@ -216,7 +221,9 @@ export const bundleEntry = async ({ input, kind, context }) => {
         platform: kind === 'client' ? 'browser' : 'node',
         tsconfig: false,
         resolve: {
-            alias: { '@folia/folium-source-kit': KIT_ENTRY },
+            alias: kind === 'client'
+                ? { '@folia/folium-source-kit': KIT_ENTRY }
+                : { '@folia/folium-source-kit/main': KIT_MAIN_ENTRY, '@folia/folium-source-kit': KIT_ENTRY },
             conditionNames: kind === 'client' ? ['browser', 'import', 'module', 'default'] : ['node', kind === 'vendor' ? 'import' : 'require', 'default'],
         },
         plugins: [kind === 'vendor' ? vendorEntry(context) : dependencyPolicy(kind === 'client' ? 'client' : 'main', context)],

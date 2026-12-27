@@ -16,6 +16,7 @@ function createQishuiApiBridge({ store, safeStorage, fetch, log = console.info, 
                 if (!QISHUI_OPERATIONS.includes(operation)) {
                     return { ok: false, error: { code: 'unsupported', message: 'Unsupported Qishui operation' } };
                 }
+                if (operation === 'logout') sessions.clear({ signOut: true });
                 const result = await api.request(operation, params);
                 if (result.ok && operation === 'audio' && result.data?.url) onAudioSource(result.data.url);
                 return result;

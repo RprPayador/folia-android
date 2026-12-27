@@ -520,10 +520,10 @@
 
 .bravais-list-row {
     display: grid;
-    grid-template-columns: 4ch minmax(0, 1fr) auto;
+    grid-template-columns: 4ch minmax(0, 1fr) auto auto;
     align-items: center;
-    gap: 10px;
-    padding: 0 10px;
+    gap: 8px;
+    padding: 0 6px 0 10px;
     border-radius: 10px;
     box-sizing: border-box;
     cursor: pointer;
@@ -540,6 +540,39 @@
 .bravais-list-text strong { font-size: 13px; font-weight: 700; }
 .bravais-list-text small { color: var(--bravais-seam-ink-soft); font-size: 11px; }
 .bravais-list-time { color: var(--bravais-seam-ink-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+.bravais-list-play {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    opacity: 0.72;
+    cursor: pointer;
+    transition: background-color 0.14s ease, opacity 0.14s ease;
+}
+
+.bravais-list-play:hover:not(:disabled),
+.bravais-list-play:focus-visible:not(:disabled) {
+    background: color-mix(in srgb, currentColor 14%, transparent);
+    opacity: 1;
+}
+
+.bravais-list-play:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
+
+.bravais-list-play svg {
+    width: 14px;
+    height: 14px;
+    fill: currentColor;
+}
 
 /* ---------- 聚焦卡的「⋯」 ---------- */
 

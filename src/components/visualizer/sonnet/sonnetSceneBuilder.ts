@@ -2,7 +2,7 @@ import type { LyricAntialias, SonnetTuning, Theme } from '../../../types';
 import { normalizeFontWeight, resolveThemeFontStack } from '../../../utils/fontStacks';
 import type { SonnetParagraph, SonnetShot } from './types';
 import { hashSonnetSeed } from './sonnetRandom';
-import { buildSonnetShotMg } from './sonnetShotMg';
+import { buildSonnetShotMg, type SonnetShotMgContainer } from './sonnetShotMg';
 import {
     applySonnetScenePostProcess,
     createSonnetHaloLayer,
@@ -43,7 +43,7 @@ export interface ShotView {
     haloLayer: import('pixi.js').Container;
     /** The halo's alpha as built; 智能动感模式's downbeat flare lifts from it and returns to it. */
     haloBaseAlpha: number;
-    mgLayer: import('pixi.js').Container;
+    mgLayer: SonnetShotMgContainer;
     mgBackgroundLayer?: import('pixi.js').Container;
     mgGeoLayer?: import('pixi.js').Container;
     mgParticleLayer?: import('pixi.js').Container;
@@ -272,14 +272,14 @@ export const buildSonnetScene = (
             options.smartBeatEnabled,
         );
         shotContainer.addChild(mgLayer);
-        const mgBackgroundLayer = (mgLayer as any).bgLayer as import('pixi.js').Container | undefined;
-        const mgGeoLayer = (mgLayer as any).geoLayer as import('pixi.js').Container | undefined;
-        const mgParticleLayer = (mgLayer as any).particleLayer as import('pixi.js').Container | undefined;
-        const mgFixedGeoLayer = (mgLayer as any).fixedGeoLayer as import('pixi.js').Container | undefined;
+        const mgBackgroundLayer = mgLayer.bgLayer;
+        const mgGeoLayer = mgLayer.geoLayer;
+        const mgParticleLayer = mgLayer.particleLayer;
+        const mgFixedGeoLayer = mgLayer.fixedGeoLayer;
         mgLayer.visible = showBackgroundMg || showFixedGeo || showBackgroundDecor;
-        if (mgBackgroundLayer) mgBackgroundLayer.visible = showBackgroundMg;
+        mgBackgroundLayer.visible = showBackgroundMg;
         if (mgGeoLayer) mgGeoLayer.visible = showBackgroundMg;
-        if (mgParticleLayer) mgParticleLayer.visible = showBackgroundDecor;
+        mgParticleLayer.visible = showBackgroundDecor;
         if (mgFixedGeoLayer) mgFixedGeoLayer.visible = showFixedGeo;
         const { layer: haloLayer, filters: haloFilters } = createSonnetHaloLayer(
             pixi,

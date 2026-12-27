@@ -178,6 +178,8 @@ export default {
     "pinNow": "Tandai momen ini",
     "pinPlaceholder": "Tambahkan kalimat (opsional)",
     "pinKeys": "Enter untuk menyimpan · Esc hanya menyimpan tanda",
+    "pinMarkOnly": "Tandai saja",
+    "pinJump": "Lompat",
     "pinDiscard": "Batal",
     "markedAt": "Ditandai di {{at}}",
     "overviewRemoveHint": "Hapus komentar di halaman Momen",
@@ -7941,6 +7943,7 @@ export default {
       "deepLinkPlayNoTrack": "Belum ada lagu yang dimuat untuk diputar",
       "deepLinkViewOpened": "Membuka halaman dari tautan",
       "externalAudioOpened": "Memutar audio eksternal: {{title}}",
+      "externalAudioOpenedWithSkipped": "Memutar audio eksternal: {{title}} ({{count}} file dilewati karena batas atau format tidak didukung)",
       "externalAudioOpenFailed": "Tidak dapat membuka file audio yang dipilih",
       "externalIntentUnsupported": "Tautan atau konten yang dibagikan ini belum didukung",
       "health": {

@@ -1,6 +1,6 @@
 const crypto = require('node:crypto');
 
-// electron/ytm/session.cjs
+// sources/ytm/main/session.cjs
 
 // Where an earlier version kept its device sign-in: Google OAuth tokens, sealed with the OS
 // keychain. Nothing is stored under this key any more, and what is found there is taken out

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ListPlus } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ListPlus, Play } from 'lucide-react';
 import { List, useListRef, type RowComponentProps } from 'react-window';
 import { useTranslation } from 'react-i18next';
 import type { BravaisItem, BravaisLayer } from './bravaisLayer';
@@ -30,10 +30,11 @@ type RowProps = {
     items: readonly BravaisItem[];
     highlightKey: string | null;
     nowPlayingKey: string | null;
+    playLabel: string;
     actions: BravaisPanelActions;
 };
 
-const ListRow = ({ index, style, items, highlightKey, nowPlayingKey, actions }: RowComponentProps<RowProps>): React.ReactElement | null => {
+const ListRow = ({ index, style, items, highlightKey, nowPlayingKey, playLabel, actions }: RowComponentProps<RowProps>): React.ReactElement | null => {
     const item = items[index];
     if (!item) return null;
     const classes = [
@@ -60,6 +61,21 @@ const ListRow = ({ index, style, items, highlightKey, nowPlayingKey, actions }: 
                 {item.subtitle && <small title={item.subtitleHint}>{item.subtitle}</small>}
             </span>
             {item.durationLabel && <span className="bravais-list-time">{item.durationLabel}</span>}
+            <button
+                type="button"
+                className="bravais-list-play"
+                data-bravais-list-play={item.key}
+                disabled={Boolean(item.unavailable)}
+                aria-label={`${playLabel} · ${item.title}`}
+                title={playLabel}
+                onClick={event => {
+                    event.stopPropagation();
+                    if (!item.unavailable) actions.play(item.key);
+                }}
+                onDoubleClick={event => event.stopPropagation()}
+            >
+                <Play aria-hidden />
+            </button>
         </div>
     );
 };
@@ -87,12 +103,14 @@ const BravaisListPanel: React.FC<{ layer: BravaisLayer; depth: number; actions: 
         useBravaisUiStore.setState({ wallHoverKey: null });
     }, []);
 
+    const playLabel = t('libraryBravais.playNow');
     const rowProps = useMemo<RowProps>(() => ({
         items,
         highlightKey,
         nowPlayingKey: layer.nowPlayingKey,
+        playLabel,
         actions,
-    }), [actions, highlightKey, items, layer.nowPlayingKey]);
+    }), [actions, highlightKey, items, layer.nowPlayingKey, playLabel]);
     const sort = entries?.sort;
 
     return (

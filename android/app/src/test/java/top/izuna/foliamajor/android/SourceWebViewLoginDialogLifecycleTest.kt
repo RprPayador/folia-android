@@ -1151,6 +1151,7 @@ class SourceWebViewLoginDialogLifecycleTest {
             }
             dialog.mainAllCallbacksRemover = {
                 delayedPolls.clear()
+                mainQueue.clear()
             }
             dialog.activeUrlProvider = { "https://bandcamp.com/login" }
             dialog.cookieReader = { url ->
@@ -1243,7 +1244,10 @@ class SourceWebViewLoginDialogLifecycleTest {
         dialog.mainDispatcher = { runnable -> mainQueue.addLast(runnable) }
         dialog.mainDelayedDispatcher = { runnable, delayMs -> delayedPolls.add(runnable to delayMs) }
         dialog.mainCallbacksRemover = { runnable -> delayedPolls.removeAll { it.first === runnable } }
-        dialog.mainAllCallbacksRemover = { delayedPolls.clear() }
+        dialog.mainAllCallbacksRemover = {
+            delayedPolls.clear()
+            mainQueue.clear()
+        }
         dialog.activeUrlProvider = { "https://bandcamp.com/login" }
         dialog.cookieReader = {
             readCalls.incrementAndGet()
@@ -1316,7 +1320,10 @@ class SourceWebViewLoginDialogLifecycleTest {
         dialogA.mainDispatcher = { runnable -> mainQueueA.addLast(runnable) }
         dialogA.mainDelayedDispatcher = { runnable, delayMs -> delayedPollsA.add(runnable to delayMs) }
         dialogA.mainCallbacksRemover = { runnable -> delayedPollsA.removeAll { it.first === runnable } }
-        dialogA.mainAllCallbacksRemover = { delayedPollsA.clear() }
+        dialogA.mainAllCallbacksRemover = {
+            delayedPollsA.clear()
+            mainQueueA.clear()
+        }
         dialogA.cookieFlusher = { flushCountA.incrementAndGet() }
         dialogA.cookieReader = {
             dialogA.dismiss()
@@ -1361,7 +1368,10 @@ class SourceWebViewLoginDialogLifecycleTest {
         dialogB.mainDispatcher = { runnable -> mainQueueB.addLast(runnable) }
         dialogB.mainDelayedDispatcher = { runnable, delayMs -> delayedPollsB.add(runnable to delayMs) }
         dialogB.mainCallbacksRemover = { runnable -> delayedPollsB.removeAll { it.first === runnable } }
-        dialogB.mainAllCallbacksRemover = { delayedPollsB.clear() }
+        dialogB.mainAllCallbacksRemover = {
+            delayedPollsB.clear()
+            mainQueueB.clear()
+        }
         dialogB.cookieFlusher = { dialogB.dismiss() }
         dialogB.cookieReader = {
             readCountB.incrementAndGet()
@@ -2047,5 +2057,77 @@ class SourceWebViewLoginDialogLifecycleTest {
             "SourceWebViewLoginDialog must not import android.app.AlertDialog",
             content.contains("import android.app.AlertDialog"),
         )
+    }
+
+    @Test
+    fun stopPollingPreservesUnrelatedMainQueueCallbacksWhileFinishClearsAllCallbacks() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val store = createSecretStore()
+        val host = FakeHostActivity()
+        val queuedExecutor = ManualQueueExecutor()
+        val mainQueue = ArrayDeque<Runnable>()
+        val delayedPolls = mutableListOf<Pair<Runnable, Long>>()
+        val allCallbacksRemovedCount = AtomicInteger(0)
+        val finishedCount = AtomicInteger(0)
+        var lastResult: Pair<Boolean, Boolean>? = null
+
+        val dialog = SourceWebViewLoginDialog(
+            activity = host,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = queuedExecutor,
+        ) { authenticated, cancelled ->
+            finishedCount.incrementAndGet()
+            lastResult = authenticated to cancelled
+        }
+        dialog.mainDispatcher = { runnable -> mainQueue.addLast(runnable) }
+        dialog.mainDelayedDispatcher = { runnable, delayMs -> delayedPolls.add(runnable to delayMs) }
+        dialog.mainCallbacksRemover = { runnable -> delayedPolls.removeAll { it.first === runnable } }
+        dialog.mainAllCallbacksRemover = {
+            allCallbacksRemovedCount.incrementAndGet()
+            delayedPolls.clear()
+            mainQueue.clear()
+        }
+
+        // 1. Pre-existing unrelated UI callback in mainQueue survives startPolling() (which calls stopPolling()).
+        val uiBannerRan = AtomicBoolean(false)
+        mainQueue.addLast(Runnable { uiBannerRan.set(true) })
+
+        dialog.startPolling()
+        assertEquals(1, delayedPolls.size)
+        assertEquals("startPolling must not invoke mainAllCallbacksRemover", 0, allCallbacksRemovedCount.get())
+        assertEquals("Unrelated mainQueue callback must survive startPolling", 1, mainQueue.size)
+
+        // 2. Pre-existing unrelated callback in mainQueue survives persistCapturedCookie() (which calls stopPolling()).
+        val lifecycleCallbackRan = AtomicBoolean(false)
+        mainQueue.addLast(Runnable { lifecycleCallbackRan.set(true) })
+
+        dialog.persistCapturedCookie("identity=valid_cookie_123456") {}
+        assertTrue("Polling delayed callbacks must be removed by persistCapturedCookie", delayedPolls.isEmpty())
+        assertEquals("persistCapturedCookie must not invoke mainAllCallbacksRemover", 0, allCallbacksRemovedCount.get())
+        assertEquals("All unrelated mainQueue callbacks must survive persistCapturedCookie", 2, mainQueue.size)
+
+        // Drain the two unrelated callbacks to confirm both execute normally.
+        mainQueue.removeFirst().run()
+        mainQueue.removeFirst().run()
+        assertTrue(uiBannerRan.get())
+        assertTrue(lifecycleCallbackRan.get())
+
+        // 3. Terminal finish() (via dismiss()) invokes mainAllCallbacksRemover once and clears remaining callbacks.
+        val lateCallbackRan = AtomicBoolean(false)
+        mainQueue.addLast(Runnable { lateCallbackRan.set(true) })
+        dialog.dismiss()
+
+        assertTrue(dialog.isDestroyed)
+        assertEquals("Terminal finish must invoke mainAllCallbacksRemover exactly once", 1, allCallbacksRemovedCount.get())
+        assertTrue("Terminal finish must clear remaining mainQueue callbacks", mainQueue.isEmpty())
+        assertTrue("Terminal finish must clear remaining delayed callbacks", delayedPolls.isEmpty())
+        assertFalse(lateCallbackRan.get())
+        assertEquals(1, finishedCount.get())
+        assertEquals(false to true, lastResult)
+
+        // Repeated dismiss() is idempotent and must not invoke mainAllCallbacksRemover again.
+        dialog.dismiss()
+        assertEquals(1, allCallbacksRemovedCount.get())
     }
 }

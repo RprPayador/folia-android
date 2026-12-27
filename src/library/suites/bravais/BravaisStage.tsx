@@ -10,7 +10,9 @@ import { useLatticeSettingsStore } from '../../../stores/useLatticeSettingsStore
 import { useLibraryWallLookStore } from '../../../stores/useLibraryWallLookStore';
 import type { LibrarySuiteStageProps } from '../../core/suite/suite.contract';
 import { BRAVAIS_METRICS, BRAVAIS_SEAM_ACRYLIC_BLUR, resolveBravaisOverscan } from './bravaisConstants';
-import { cancelAndroidWebViewMemoryTrim, isAndroidApp, scheduleAndroidWebViewMemoryTrim } from '../../../utils/androidRuntime';
+import { cancelAndroidWebViewMemoryTrim, isAndroidApp, registerAndroidBackHandler, scheduleAndroidWebViewMemoryTrim } from '../../../utils/androidRuntime';
+import { useLoginWindowStore } from '../../../components/login/loginWindowStore';
+import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { trimWallPosterArtworkCache } from '../../../components/wall/useWallPosterArtwork';
 import { WALL_REFLOW_CONTROLS_REVEAL } from '../../../components/wall/wallReflowMotion';
 import { resolveSlotItem, type BravaisDisplay } from './bravaisDisplay';
@@ -110,6 +112,41 @@ const posterPaletteSourcesFor = (target: BravaisLayer | null): readonly string[]
     return albumCover ? [albumCover, ...sources.filter(url => url !== albumCover)].slice(0, 3) : sources;
 };
 const NO_SOURCES: readonly string[] = [];
+
+/**
+ * Android 系统返回键优先收起 Bravais 内部浮层（列表面板 / 内联表单），避免穿透到集合出栈；
+ * 设置弹窗与登录窗打开时放行返回 false，确保不抢占更高层弹窗。
+ */
+export const useBravaisStageAndroidBack = ({
+    active,
+    backStep,
+    resolveCurrentStep,
+    runBack,
+}: {
+    active: boolean;
+    backStep: BravaisBackStep | null;
+    resolveCurrentStep: () => BravaisBackStep | null;
+    runBack: () => void;
+}): void => {
+    const runBackRef = useRef(runBack);
+    runBackRef.current = runBack;
+    const resolveCurrentStepRef = useRef(resolveCurrentStep);
+    resolveCurrentStepRef.current = resolveCurrentStep;
+    const hasInternalBackStep = active && (backStep === 'panel' || backStep === 'form');
+
+    useEffect(() => {
+        if (!isAndroidApp() || !hasInternalBackStep) return undefined;
+        return registerAndroidBackHandler(() => {
+            if (useSettingsModalStore.getState().settingsModalState.isOpen || useLoginWindowStore.getState().isOpen) {
+                return false;
+            }
+            const step = resolveCurrentStepRef.current();
+            if (step !== 'panel' && step !== 'form') return false;
+            runBackRef.current();
+            return true;
+        });
+    }, [hasInternalBackStep]);
+};
 
 const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     isInteractive,
@@ -579,6 +616,17 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     }, [displayRef, resolveBackStep]);
     const backStep = resolveBackStep(display?.layer ?? layer, panelFor, hasCurrentSong);
     const back = useMemo(() => (backStep ? { step: backStep, run: runBack } : null), [backStep, runBack]);
+
+    useBravaisStageAndroidBack({
+        active,
+        backStep,
+        resolveCurrentStep: () => resolveBackStep(
+            displayRef.current?.layer ?? null,
+            useBravaisUiStore.getState().panelFor,
+            selectBravaisHasCurrentSong(usePlaybackStore.getState()),
+        ),
+        runBack,
+    });
 
     // 空墙说明（层描述的 wall.hint）：跟着显示着的那一层走（换页签时随整墙出场 / 入场换），层里有条目就不画，交接时藏起；
     // 没有说明时淡出，淡出途中留着上一条的文字。显示出来的那一刻按此刻的缝写一次横向区间（之后每帧由 renderFrame 写）。

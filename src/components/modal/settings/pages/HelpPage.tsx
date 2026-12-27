@@ -145,27 +145,29 @@ const HelpPage: React.FC<HelpPageProps> = ({ onOpenReleaseNotes, onOpenAiHelp, o
 
             {/* Each group is the first in a cell of its own, so the two headings stand level; the
                 cells then sit as far under the cards above as any group does. */}
-            <div className={`${COLUMNS_CLASS} mt-2 gap-y-2`}>
-                <div>
-                    <Group def={SHORTCUTS}>
-                        {primaryShortcuts.map(shortcut => (
-                            <KeyRow key={shortcut.id} label={t(shortcut.titleKey, shortcut.fallback)} withPrimaryModifier keys={[shortcut.key]} />
-                        ))}
-                    </Group>
+            {!androidBuild && (
+                <div className={`${COLUMNS_CLASS} mt-2 gap-y-2`}>
+                    <div>
+                        <Group def={SHORTCUTS}>
+                            {primaryShortcuts.map(shortcut => (
+                                <KeyRow key={shortcut.id} label={t(shortcut.titleKey, shortcut.fallback)} withPrimaryModifier keys={[shortcut.key]} />
+                            ))}
+                        </Group>
+                    </div>
+                    <div>
+                        <Group def={PLAYER_KEYS}>
+                            {HELP_TAB_PLAYER_CONTROLS.map(control => (
+                                <KeyRow
+                                    key={control.id}
+                                    label={control.titleKeys.map(titleKey => t(titleKey)).join(' / ')}
+                                    withPrimaryModifier={control.withPrimaryModifier}
+                                    keys={control.keys}
+                                />
+                            ))}
+                        </Group>
+                    </div>
                 </div>
-                <div>
-                    <Group def={PLAYER_KEYS}>
-                        {HELP_TAB_PLAYER_CONTROLS.map(control => (
-                            <KeyRow
-                                key={control.id}
-                                label={control.titleKeys.map(titleKey => t(titleKey)).join(' / ')}
-                                withPrimaryModifier={control.withPrimaryModifier}
-                                keys={control.keys}
-                            />
-                        ))}
-                    </Group>
-                </div>
-            </div>
+            )}
 
             <Group def={SUPPORT} bare>
                 <Row label={iconLabel(CircleHelp, t('aiHelp.openButton'))} onClick={onOpenAiHelp} />

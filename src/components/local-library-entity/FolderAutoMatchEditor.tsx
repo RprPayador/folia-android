@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { HardDrive, Loader2, Square, WandSparkles } from 'lucide-react';
+import { HardDrive, Loader2, Square, WandSparkles, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import type { LocalSong } from '../../types';
 import type { LocalLibraryAssignment } from '../../types/localLibrary';
 import { batchAutoMatchLocalSongMetadata, useImportedSnapshotForLocalSong } from '../../services/localSongMetadataMatchService';
@@ -37,6 +38,7 @@ export const FolderAutoMatchEditor = ({ songs, assignments, isDaylight, onManual
     const [restoringLocalInfo, setRestoringLocalInfo] = useState(false);
     const [completed, setCompleted] = useState(0);
     const [statusBySongId, setStatusBySongId] = useState(new Map<string, string>());
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const abortControllerRef = useRef<AbortController | null>(null);
     const selectAllRef = useRef<HTMLInputElement | null>(null);
     const eligibleSongs = useMemo(() => songs.filter(song => !song.noAutoMatch), [songs]);
@@ -64,6 +66,7 @@ export const FolderAutoMatchEditor = ({ songs, assignments, isDaylight, onManual
         setRunning(true);
         setCompleted(0);
         setStatusBySongId(new Map());
+        setErrorMessage(null);
         try {
             await batchAutoMatchLocalSongMetadata(selectedSongs, {
                 signal: controller.signal,
@@ -91,6 +94,7 @@ export const FolderAutoMatchEditor = ({ songs, assignments, isDaylight, onManual
         const songIds = eligibleSongs.filter(song => selectedSongIds.has(song.id)).map(song => song.id);
         if (songIds.length === 0) return;
         setRestoringLocalInfo(true);
+        setErrorMessage(null);
         try {
             await Promise.all(songIds.map(useImportedSnapshotForLocalSong));
             const restoredIds = new Set(songIds);
@@ -98,7 +102,9 @@ export const FolderAutoMatchEditor = ({ songs, assignments, isDaylight, onManual
             await onChanged();
         } catch (error) {
             console.error('[LocalMusic] Failed to restore imported snapshots:', error);
-            window.alert(t('localMusic.entityOperationFailed'));
+            const message = t('localMusic.entityOperationFailed');
+            setErrorMessage(message);
+            setStatusMessage({ type: 'error', text: message });
         } finally {
             setRestoringLocalInfo(false);
         }
@@ -127,6 +133,26 @@ export const FolderAutoMatchEditor = ({ songs, assignments, isDaylight, onManual
                     </div>
                 )}
             </div>
+            {errorMessage && (
+                <div
+                    role="alert"
+                    className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-xs ${
+                        isDaylight
+                            ? 'border-red-500/30 bg-red-500/10 text-red-700'
+                            : 'border-red-400/30 bg-red-500/15 text-red-200'
+                    }`}
+                >
+                    <span>{errorMessage}</span>
+                    <button
+                        type="button"
+                        onClick={() => setErrorMessage(null)}
+                        aria-label={t('ui.close')}
+                        className="shrink-0 rounded-md p-1 opacity-75 transition-opacity hover:opacity-100"
+                    >
+                        <X size={14} />
+                    </button>
+                </div>
+            )}
             {running && (
                 <div className="h-1.5 overflow-hidden rounded-full bg-current/10">
                     <div className="h-full rounded-full bg-blue-500 transition-[width]" style={{ width: `${selectedCount ? completed / selectedCount * 100 : 0}%` }} />

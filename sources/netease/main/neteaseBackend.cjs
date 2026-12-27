@@ -2,7 +2,13 @@
 
 const { createNeteaseApiHost } = require('./neteaseApiHost.cjs');
 const { startsAgainWhenNeeded } = require('./neteaseApiStartup.cjs');
-const { createBackendStatus, describeError } = require('./backendLifecycle.cjs');
+let kitMain;
+try {
+    kitMain = require('@folia/folium-source-kit/main');
+} catch {
+    kitMain = require('../../../packages/folium-source-kit/src/main/index.ts');
+}
+const { createBackendStatus, describeError } = kitMain;
 
 // sources/netease/main/neteaseBackend.cjs
 // 网易云本地 API（@neteasecloudmusicapienhanced/api）在主进程这一侧的控制面。包本身在工作线程里加载和运行

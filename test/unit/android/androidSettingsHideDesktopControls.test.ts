@@ -55,6 +55,10 @@ import IntegrationPage from '../../../src/components/modal/settings/pages/Integr
 import PlaybackPage from '../../../src/components/modal/settings/pages/PlaybackPage';
 import PlayerPage from '../../../src/components/modal/settings/pages/PlayerPage';
 import GraphicsPage from '../../../src/components/modal/settings/pages/GraphicsPage';
+import HelpPage from '../../../src/components/modal/settings/pages/HelpPage';
+import InteractionPage, { OPTIONS as INTERACTION_PAGE_OPTIONS } from '../../../src/components/modal/settings/pages/InteractionPage';
+import { isDrawnHere } from '../../../src/components/modal/settings/kit/options';
+import { COMMAND_PALETTE_COMMANDS, getAvailableCommandPaletteCommands } from '../../../src/components/command-palette/commandRegistry';
 import { ConfigTransferRows } from '../../../src/components/modal/settings/pages/storage/ConfigTransferRows';
 import { useStageSettingsStore } from '../../../src/stores/useStageSettingsStore';
 import { usePlayerChromeSettingsStore } from '../../../src/stores/usePlayerChromeSettingsStore';
@@ -419,14 +423,31 @@ describe('Android settings search index filtering', () => {
             'obsBrowserSource',
             'stageMode',
             'audioOutputDevice',
-            'stageTrackPillInObs',
+            'bottomUiSettings',
+            'autoHidePlayerChrome',
             'autoHideCursorWithPlayerChrome',
             'hideCursorWhenIdle',
+            'playerBottomBarOffset',
+            'playerBottomBarReposition',
+            'playerControlSlots',
+            'progressBarChorusMarker',
+            'stageTrackPill',
+            'stageTrackPillMode',
+            'stageTrackPillTimeout',
+            'stageTrackPillReposition',
+            'stageTrackPillOnHome',
+            'stageTrackPillInObs',
+            'showOpenPanelCloseButton',
+            'hidePlayerProgressBar',
+            'hidePlayerRightPanelButton',
             'alwaysShowPlayerBackButton',
+            'alwaysShowTrackSwitchButtons',
             'enablePlayerPageNativeBlur',
             'globalShortcutSlots',
             'pinnedCommandSlots',
             'customShortcut',
+            'gridSlideTarget',
+            'gridPaletteHotkey',
         ]) {
             expect(androidTargets.has(hiddenTarget), `${hiddenTarget} should be hidden on Android`).toBe(false);
         }
@@ -439,7 +460,9 @@ describe('Android settings search index filtering', () => {
             'replayGainSettings',
             'playbackFade',
             'preventDisplaySleepDuringPlayback',
-            'autoHidePlayerChrome',
+            'playbackEntryViewChoice',
+            'videoLayerEnabled',
+            'hidePlayerTranslationSubtitle',
             'enableStaticMode',
         ]) {
             expect(androidTargets.has(expectedTarget), `${expectedTarget} should remain searchable on Android`).toBe(true);
@@ -455,12 +478,24 @@ describe('Android settings search index filtering', () => {
         const webTargets = new Set(webEntries.map(entry => entry.targetId));
 
         expect(webTargets.has('audioOutputDevice')).toBe(true);
+        expect(webTargets.has('bottomUiSettings')).toBe(true);
+        expect(webTargets.has('autoHidePlayerChrome')).toBe(true);
+        expect(webTargets.has('playerBottomBarOffset')).toBe(true);
+        expect(webTargets.has('playerBottomBarReposition')).toBe(true);
+        expect(webTargets.has('playerControlSlots')).toBe(true);
         expect(webTargets.has('autoHideCursorWithPlayerChrome')).toBe(true);
         expect(webTargets.has('hideCursorWhenIdle')).toBe(true);
+        expect(webTargets.has('stageTrackPill')).toBe(true);
+        expect(webTargets.has('stageTrackPillReposition')).toBe(true);
+        expect(webTargets.has('hidePlayerProgressBar')).toBe(true);
+        expect(webTargets.has('hidePlayerRightPanelButton')).toBe(true);
         expect(webTargets.has('alwaysShowPlayerBackButton')).toBe(true);
+        expect(webTargets.has('alwaysShowTrackSwitchButtons')).toBe(true);
         expect(webTargets.has('enablePlayerPageNativeBlur')).toBe(true);
         expect(webTargets.has('stageTrackPillInObs')).toBe(true);
         expect(webTargets.has('pinnedCommandSlots')).toBe(true);
+        expect(webTargets.has('customShortcut')).toBe(true);
+        expect(webTargets.has('gridPaletteHotkey')).toBe(true);
     });
 });
 
@@ -534,7 +569,7 @@ describe('Android settings page rendering hides unsupported controls', () => {
         expect(host?.querySelector('[data-settings-row="audioOutputDevice"]')).not.toBeNull();
     });
 
-    it('PlayerPage hides cursor, OBS track pill, and desktop back button on Android while keeping core player controls', async () => {
+    it('PlayerPage hides desktop BAR, CARD, and dead PLAYER_UI controls on Android while keeping VIEW, VIDEO, and subtitle controls', async () => {
         usePlayerChromeSettingsStore.setState({ autoHidePlayerChrome: true });
         await render(
             wrapWithSettingsContext(React.createElement(PlayerPage), {
@@ -543,13 +578,27 @@ describe('Android settings page rendering hides unsupported controls', () => {
             }),
         );
 
+        expect(host?.querySelector('[data-settings-anchor="bottomUiSettings"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-anchor="stageTrackPill"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="autoHidePlayerChrome"]')).toBeNull();
         expect(host?.querySelector('[data-settings-row="autoHideCursorWithPlayerChrome"]')).toBeNull();
         expect(host?.querySelector('[data-settings-row="hideCursorWhenIdle"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="playerBottomBarOffset"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="playerBottomBarReposition"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="playerControlSlots"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="progressBarChorusMarker"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="stageTrackPillReposition"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="stageTrackPillMode"]')).toBeNull();
         expect(host?.querySelector('[data-settings-row="stageTrackPillInObs"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="showOpenPanelCloseButton"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="hidePlayerProgressBar"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="hidePlayerRightPanelButton"]')).toBeNull();
         expect(host?.querySelector('[data-settings-row="alwaysShowPlayerBackButton"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="alwaysShowTrackSwitchButtons"]')).toBeNull();
 
-        expect(host?.querySelector('[data-settings-row="autoHidePlayerChrome"]')).not.toBeNull();
-        expect(host?.querySelector('[data-settings-row="alwaysShowTrackSwitchButtons"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-anchor="playbackEntryView"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-anchor="videoLayerSettings"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-row="hidePlayerTranslationSubtitle"]')).not.toBeNull();
 
         await render(
             wrapWithSettingsContext(React.createElement(PlayerPage), {
@@ -557,10 +606,114 @@ describe('Android settings page rendering hides unsupported controls', () => {
                 isAndroid: false,
             }),
         );
+        expect(host?.querySelector('[data-settings-anchor="bottomUiSettings"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-anchor="stageTrackPill"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-row="autoHidePlayerChrome"]')).not.toBeNull();
         expect(host?.querySelector('[data-settings-row="autoHideCursorWithPlayerChrome"]')).not.toBeNull();
         expect(host?.querySelector('[data-settings-row="hideCursorWhenIdle"]')).not.toBeNull();
         expect(host?.querySelector('[data-settings-row="stageTrackPillInObs"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-row="hidePlayerProgressBar"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-row="hidePlayerRightPanelButton"]')).not.toBeNull();
         expect(host?.querySelector('[data-settings-row="alwaysShowPlayerBackButton"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-row="alwaysShowTrackSwitchButtons"]')).not.toBeNull();
+    });
+
+    it('HelpPage hides desktop keyboard shortcuts tables on Android while preserving version and support sections', async () => {
+        setRuntimeMode('android');
+        await render(
+            wrapWithSettingsContext(
+                React.createElement(HelpPage, {
+                    onOpenReleaseNotes: vi.fn(),
+                    onOpenAiHelp: vi.fn(),
+                    onProjectLabelClick: vi.fn(),
+                }),
+                { isElectron: false, isAndroid: true },
+            ),
+        );
+
+        expect(host?.querySelector('[data-settings-anchor="helpShortcuts"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-anchor="helpPlayerControls"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-anchor="helpSupport"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-anchor="helpAbout"]')).not.toBeNull();
+        expect(host?.querySelector('[data-testid="help-version-info"]')).not.toBeNull();
+
+        setRuntimeMode('web');
+        await render(
+            wrapWithSettingsContext(
+                React.createElement(HelpPage, {
+                    onOpenReleaseNotes: vi.fn(),
+                    onOpenAiHelp: vi.fn(),
+                    onProjectLabelClick: vi.fn(),
+                }),
+                { isElectron: false, isAndroid: false },
+            ),
+        );
+        expect(host?.querySelector('[data-settings-anchor="helpShortcuts"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-anchor="helpPlayerControls"]')).not.toBeNull();
+    });
+
+    it('InteractionPage hides desktop shortcut and grid hotkey rows on Android while preserving them on Web', async () => {
+        const androidMachine = { isElectron: false, isAndroid: true };
+        for (const id of ['customShortcut', 'gridSlideTarget', 'gridPaletteHotkey']) {
+            const optionDef = INTERACTION_PAGE_OPTIONS.find(item => item.id === id);
+            expect(optionDef, `${id} should be declared`).toBeDefined();
+            if (optionDef) {
+                expect(isDrawnHere(optionDef, androidMachine), `${id} should be hidden on Android`).toBe(false);
+            }
+        }
+
+        await render(
+            wrapWithSettingsContext(React.createElement(InteractionPage), {
+                isElectron: false,
+                isAndroid: true,
+            }),
+        );
+        expect(host?.querySelector('[data-settings-row="customShortcut"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="gridSlideTarget"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-row="gridPaletteHotkey"]')).toBeNull();
+        expect(host?.querySelector('[data-settings-anchor="gridActionButton"]')).toBeNull();
+
+        await render(
+            wrapWithSettingsContext(React.createElement(InteractionPage), {
+                isElectron: false,
+                isAndroid: false,
+            }),
+        );
+        expect(host?.querySelector('[data-settings-row="customShortcut"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-row="gridPaletteHotkey"]')).not.toBeNull();
+        expect(host?.querySelector('[data-settings-anchor="gridActionButton"]')).not.toBeNull();
+    });
+
+    it('Command palette filters out Android-unsupported interaction and positioning commands on Android', () => {
+        const androidHiddenIds = [
+            'settings-interaction',
+            'settings-custom-shortcut',
+            'settings-pinned-commands',
+            'settings-grid-action-button',
+            'settings-player-bottom-bar-position',
+            'settings-player-control-slots',
+            'settings-now-playing-card-position',
+        ];
+
+        setRuntimeMode('android');
+        const androidAvailableIds = new Set(getAvailableCommandPaletteCommands().map(command => command.id));
+        for (const id of androidHiddenIds) {
+            expect(androidAvailableIds.has(id), `${id} should be filtered out on Android`).toBe(false);
+        }
+
+        setRuntimeMode('web');
+        const webAvailableIds = new Set(getAvailableCommandPaletteCommands().map(command => command.id));
+        for (const id of [
+            'settings-interaction',
+            'settings-custom-shortcut',
+            'settings-pinned-commands',
+            'settings-grid-action-button',
+            'settings-player-bottom-bar-position',
+            'settings-player-control-slots',
+        ]) {
+            expect(webAvailableIds.has(id), `${id} should remain available on Web`).toBe(true);
+        }
+        expect(COMMAND_PALETTE_COMMANDS.some(command => command.id === 'settings-now-playing-card-position')).toBe(true);
     });
 
     it('GraphicsPage hides enablePlayerPageNativeBlur on Android while keeping core graphics controls', async () => {
