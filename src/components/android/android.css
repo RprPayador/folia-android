@@ -212,7 +212,10 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
         --android-player-ink-soft: color-mix(in srgb, var(--text-primary, #f7f4ee) 72%, transparent);
         --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #f7f4ee) 52%, transparent);
         --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #f7f4ee) 92%, transparent);
+        --android-glass-bg: linear-gradient(180deg, color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 88%, var(--text-primary, #f7f4ee)) 72%, transparent) 0%, color-mix(in srgb, var(--bg-color, #070707) 64%, transparent) 100%);
+        --android-glass-bg-active: linear-gradient(180deg, color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 80%, var(--text-primary, #f7f4ee)) 84%, transparent) 0%, color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 90%, var(--text-primary, #f7f4ee)) 76%, transparent) 100%);
         --android-glass-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 18%, transparent);
+        --android-glass-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary, #f7f4ee) 14%, transparent), 0 6px 18px -8px color-mix(in srgb, var(--bg-color, #070707) 65%, transparent);
         --android-player-cover-border: color-mix(in srgb, var(--text-primary, #f7f4ee) 15%, transparent);
         --android-player-cover-bg: color-mix(in srgb, var(--bg-color, #070707) 88%, var(--text-primary, #f7f4ee));
     }
@@ -222,7 +225,10 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
         --android-player-ink-soft: color-mix(in srgb, var(--text-primary, #1c1917) 72%, transparent);
         --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #1c1917) 52%, transparent);
         --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #1c1917) 88%, transparent);
+        --android-glass-bg: linear-gradient(180deg, color-mix(in srgb, var(--bg-color, #f5f5f4) 84%, transparent) 0%, color-mix(in srgb, color-mix(in srgb, var(--bg-color, #f5f5f4) 94%, var(--text-primary, #1c1917)) 76%, transparent) 100%);
+        --android-glass-bg-active: linear-gradient(180deg, color-mix(in srgb, color-mix(in srgb, var(--bg-color, #f5f5f4) 88%, var(--text-primary, #1c1917)) 90%, transparent) 0%, color-mix(in srgb, color-mix(in srgb, var(--bg-color, #f5f5f4) 84%, var(--text-primary, #1c1917)) 84%, transparent) 100%);
         --android-glass-border: color-mix(in srgb, var(--text-primary, #1c1917) 14%, transparent);
+        --android-glass-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg-color, #f5f5f4) 75%, transparent), 0 6px 16px -8px color-mix(in srgb, var(--text-primary, #1c1917) 18%, transparent);
         --android-player-cover-border: color-mix(in srgb, var(--text-primary, #1c1917) 12%, transparent);
         --android-player-cover-bg: color-mix(in srgb, var(--bg-color, #f5f5f4) 88%, var(--text-primary, #1c1917));
     }
@@ -2427,6 +2433,9 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
 .android-surface-tokens.android-sheet-backdrop { background: rgb(0 0 0 / 45%); }
 
 .android-sheet {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     color: var(--android-ink);
     background: var(--android-paper);
     border-radius: 14px;
@@ -2726,7 +2735,8 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
 }
 
 @supports (color: color-mix(in srgb, #000, #fff)) {
-    .android-accordion-bar.is-expanded {
+    .android-accordion-bar.is-expanded,
+    .android-touch-home.is-daylight .android-accordion-bar.is-expanded {
         background: var(--android-paper);
     }
 }
@@ -2853,7 +2863,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
 .android-mini-open {
     display: flex;
     min-width: 0;
-    min-height: 42px;
+    min-height: 44px;
     flex: 1 1 auto;
     align-items: center;
     gap: 12px;

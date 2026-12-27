@@ -179,6 +179,9 @@ describe('Search, RadioWall, and global focus CSS contracts', () => {
         expect(searchCss).toMatch(/\.search-plane\s*\{[^}]*background:\s*var\(--search-paper\);/s);
         expect(searchCss).toMatch(/\.search-results-footer\s*\{[^}]*border-top:\s*1px solid var\(--search-hairline\);[^}]*background:\s*var\(--search-paper\);/s);
         expect(searchCss).toMatch(/\.search-list-scroll\s*\{[^}]*padding-bottom:\s*24px;/s);
+        expect(searchCss).toMatch(/\.search-workspace\s*\{[^}]*background-color:\s*var\(--search-backdrop-fallback,\s*rgba\(8,\s*8,\s*10,\s*0\.94\)\);/s);
+        expect(searchCss).toMatch(/@supports \(color: color-mix\(in srgb, black, white\)\)\s*\{[^}]*\.search-workspace\s*\{[^}]*background-color:\s*color-mix\(in srgb,\s*var\(--search-paper\)\s*94%,\s*transparent\);/s);
+        expect(searchCss).toMatch(/\.search-workspace\.is-daylight\s*\{[^}]*background-color:\s*color-mix\(in srgb,\s*var\(--search-paper\)\s*96%,\s*transparent\);/s);
     });
 
     it('removes dead .is-bar, .is-tick, and lattice-radio-bar-in rules from RadioWall.css', () => {

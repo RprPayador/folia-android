@@ -17,7 +17,18 @@
     --focus-ring-halo: var(--search-paper);
     padding-top: calc(var(--folia-safe-top, 0px) + var(--search-pad-top));
     padding-bottom: calc(var(--folia-safe-bottom, 0px) + var(--search-pad-bottom));
+    background-color: var(--search-backdrop-fallback, rgba(8, 8, 10, 0.94));
     isolation: isolate;
+}
+
+@supports (color: color-mix(in srgb, black, white)) {
+    .search-workspace {
+        background-color: color-mix(in srgb, var(--search-paper) 94%, transparent);
+    }
+
+    .search-workspace.is-daylight {
+        background-color: color-mix(in srgb, var(--search-paper) 96%, transparent);
+    }
 }
 
 .search-header {

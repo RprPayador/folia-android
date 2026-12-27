@@ -668,35 +668,40 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
             {/* 抬头一行：返回 + 滚动吸顶标题 + 刷新 */}
             <div
                 data-testid="android-collection-detail-header"
-                className="android-detail-header relative flex shrink-0 items-center justify-between gap-2 px-[var(--android-gutter,16px)] py-2"
+                className="android-detail-header relative grid shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 px-[var(--android-gutter,16px)] py-2"
             >
                 <button
                     type="button"
                     onClick={onClose}
                     data-testid="android-collection-detail-back"
                     aria-label={t('android.actions.backToLibrary')}
-                    className="android-chrome-button shrink-0"
+                    title={t('android.actions.backToLibrary')}
+                    className="android-chrome-button is-icon shrink-0"
                 >
                     <ArrowLeft size={20} />
-                    {!isSplitPane && <span>{t('android.actions.backToLibrary')}</span>}
                 </button>
                 <div
                     data-testid="android-collection-sticky-title"
                     aria-hidden={!isStickyTitleVisible}
-                    className={`min-w-0 flex-1 truncate text-center text-sm font-bold tracking-tight transition-opacity duration-200 ${
+                    className={`min-w-0 truncate text-center text-sm font-bold tracking-tight transition-opacity duration-200 ${
                         isStickyTitleVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
                     }`}
                 >
                     {collection.name}
                 </div>
-                <button
-                    type="button"
-                    onClick={handleRefresh}
-                    aria-label={refreshLabel}
-                    className="android-chrome-button is-icon shrink-0"
-                >
-                    <RefreshCw size={19} className={isLoading ? 'animate-spin' : ''} />
-                </button>
+                {!isLocalCollection ? (
+                    <button
+                        type="button"
+                        onClick={handleRefresh}
+                        aria-label={refreshLabel}
+                        title={refreshLabel}
+                        className="android-chrome-button is-icon shrink-0 justify-self-end"
+                    >
+                        <RefreshCw size={19} className={isLoading ? 'animate-spin' : ''} />
+                    </button>
+                ) : (
+                    <span className="h-11 w-11 shrink-0" aria-hidden="true" />
+                )}
             </div>
 
             {/* 抬头 + 曲目列表 */}
