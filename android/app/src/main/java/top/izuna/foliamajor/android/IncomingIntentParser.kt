@@ -1,8 +1,10 @@
 package top.izuna.foliamajor.android
 
 // 纯 Kotlin 统一外部 Intent 路由器：按严格优先级解析 SoundCloud OAuth、验证链接、folia:// Deep Link、本地音频与通用分享。
+import org.json.JSONArray
 import org.json.JSONObject
 import top.izuna.foliamajor.android.local.AndroidLocalLibraryHelper
+import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceWebLoginPolicy
@@ -10,6 +12,32 @@ import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+
+internal data class ExternalAudioIntentItem(
+    val audioUri: String,
+    val audioProxyUrl: String,
+    val mimeType: String,
+    val displayName: String,
+    val durationMs: Long = 0L,
+    val fileSize: Long = 0L,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val hasEmbeddedCover: Boolean = false,
+) {
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("audioUri", audioUri)
+        put("audioProxyUrl", audioProxyUrl)
+        put("mimeType", mimeType)
+        put("displayName", displayName)
+        put("durationMs", durationMs)
+        put("fileSize", fileSize)
+        title?.let { put("title", it) }
+        artist?.let { put("artist", it) }
+        album?.let { put("album", it) }
+        put("hasEmbeddedCover", hasEmbeddedCover)
+    }
+}
 
 internal data class IncomingIntentInput(
     val action: String?,
@@ -19,6 +47,10 @@ internal data class IncomingIntentInput(
     val extraText: String? = null,
     val extraSubject: String? = null,
     val displayName: String? = null,
+    val extraStreamUris: List<String> = emptyList(),
+    val stagedAudioItems: List<ExternalAudioIntentItem> = emptyList(),
+    val audioStageFailureReason: String? = null,
+    val skippedAudioCount: Int = 0,
     val expectedOAuthRedirectUri: String = "",
 )
 
@@ -43,6 +75,14 @@ internal data class ExternalIntentPayload(
     val audioProxyUrl: String? = null,
     val mimeType: String? = null,
     val displayName: String? = null,
+    val durationMs: Long? = null,
+    val fileSize: Long? = null,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val hasEmbeddedCover: Boolean? = null,
+    val audioItems: List<ExternalAudioIntentItem>? = null,
+    val skippedCount: Int? = null,
     val reason: String? = null,
 ) {
     fun toJsonObject(): JSONObject = JSONObject().apply {
@@ -62,6 +102,20 @@ internal data class ExternalIntentPayload(
         audioProxyUrl?.let { put("audioProxyUrl", it) }
         mimeType?.let { put("mimeType", it) }
         displayName?.let { put("displayName", it) }
+        durationMs?.let { put("durationMs", it) }
+        fileSize?.let { put("fileSize", it) }
+        title?.let { put("title", it) }
+        artist?.let { put("artist", it) }
+        album?.let { put("album", it) }
+        hasEmbeddedCover?.let { put("hasEmbeddedCover", it) }
+        audioItems?.takeIf { it.isNotEmpty() }?.let { items ->
+            val arr = JSONArray()
+            for (item in items) {
+                arr.put(item.toJsonObject())
+            }
+            put("audioItems", arr)
+        }
+        skippedCount?.takeIf { it > 0 }?.let { put("skippedCount", it) }
         reason?.let { put("reason", it) }
     }
 }
@@ -80,6 +134,7 @@ internal sealed class ParsedIncomingIntent {
 internal object IncomingIntentParser {
     const val ACTION_VIEW = "android.intent.action.VIEW"
     const val ACTION_SEND = IncomingShareIntentResolver.ACTION_SEND
+    const val ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
     const val FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY = IncomingShareIntentResolver.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY
 
     const val KIND_SHARE = "share"
@@ -123,6 +178,13 @@ internal object IncomingIntentParser {
             return parseActionSend(
                 input = input,
                 verificationLinkExtractor = verificationLinkExtractor,
+                nextSeq = nextSeq,
+            )
+        }
+
+        if (action == ACTION_SEND_MULTIPLE) {
+            return parseActionSendMultiple(
+                input = input,
                 nextSeq = nextSeq,
             )
         }
@@ -208,13 +270,26 @@ internal object IncomingIntentParser {
             )
         }
 
-        // Priority 4: External local audio file (content:// or file://).
-        if (scheme == "content" || scheme == "file") {
+        // Priority 4: External local audio file (strictly content:// or pre-staged opaque URI; file:// is rejected).
+        if (input.stagedAudioItems.isNotEmpty() || input.audioStageFailureReason != null) {
+            return buildAudioIntentResult(
+                action = ACTION_VIEW,
+                stagedItems = input.stagedAudioItems,
+                failureReason = input.audioStageFailureReason,
+                skippedCount = input.skippedAudioCount,
+                fallbackUri = rawUri,
+                dedupeKey = rawUri.ifEmpty { input.stagedAudioItems.joinToString("|") { it.audioUri } },
+                nextSeq = nextSeq,
+            )
+        }
+
+        if (scheme == "content" || scheme == "file" || rawUri.startsWith(AndroidLocalLibraryHelper.EXTERNAL_AUDIO_STAGED_URI_PREFIX, ignoreCase = true)) {
             val normalizedMime = input.mimeType?.trim()?.lowercase(Locale.US).orEmpty()
             val candidateName = input.displayName?.trim()?.takeIf { it.isNotEmpty() }
                 ?: extractFileNameFromUri(parsedUri)
             val isAudioIntent = normalizedMime.startsWith("audio/") ||
-                (candidateName != null && AndroidLocalLibraryHelper.isSupportedAudioFileName(candidateName))
+                (candidateName != null && AndroidLocalLibraryHelper.isSupportedAudioFileName(candidateName)) ||
+                rawUri.startsWith(AndroidLocalLibraryHelper.EXTERNAL_AUDIO_STAGED_URI_PREFIX, ignoreCase = true)
             if (!isAudioIntent) {
                 return ParsedIncomingIntent.Ignored
             }
@@ -227,25 +302,26 @@ internal object IncomingIntentParser {
                         kind = KIND_UNSUPPORTED,
                         action = ACTION_VIEW,
                         audioUri = rawUri,
-                        reason = "invalid_audio_uri",
+                        reason = ExternalAudioStagingStore.REASON_INVALID_AUDIO_URI,
                     ),
                 )
             }
             val resolvedMime = AndroidLocalLibraryHelper.guessMimeType(candidateName, normalizedMime)
             val proxyUrl = AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(rawUri, "audio")
-            val payload = ExternalIntentPayload(
-                seq = nextSeq(),
-                kind = KIND_AUDIO,
-                action = ACTION_VIEW,
+            val item = ExternalAudioIntentItem(
                 audioUri = rawUri,
                 audioProxyUrl = proxyUrl,
                 mimeType = resolvedMime,
                 displayName = candidateName ?: "Audio",
             )
-            return ParsedIncomingIntent.ExternalIntent(
-                dedupeKind = MainActivityIntentState.KIND_EXTERNAL_AUDIO,
+            return buildAudioIntentResult(
+                action = ACTION_VIEW,
+                stagedItems = listOf(item),
+                failureReason = null,
+                skippedCount = 0,
+                fallbackUri = rawUri,
                 dedupeKey = rawUri,
-                payload = payload,
+                nextSeq = nextSeq,
             )
         }
 
@@ -257,6 +333,19 @@ internal object IncomingIntentParser {
         verificationLinkExtractor: (String?) -> DetectedVerificationLink?,
         nextSeq: () -> Long,
     ): ParsedIncomingIntent {
+        val normalizedMime = input.mimeType?.trim()?.lowercase(Locale.US).orEmpty()
+        val hasAudioSendPayload = normalizedMime.startsWith("audio/") ||
+            input.stagedAudioItems.isNotEmpty() ||
+            input.audioStageFailureReason != null ||
+            input.extraStreamUris.isNotEmpty()
+        if (hasAudioSendPayload && !normalizedMime.startsWith("text/")) {
+            return parseAudioShareIntent(
+                action = ACTION_SEND,
+                input = input,
+                nextSeq = nextSeq,
+            )
+        }
+
         val shareInput = IncomingShareInput(
             action = input.action,
             mimeType = input.mimeType,
@@ -293,8 +382,7 @@ internal object IncomingIntentParser {
             }
 
             IncomingShareResolution.Ignored -> {
-                val mime = input.mimeType?.trim()?.lowercase(Locale.US).orEmpty()
-                if (mime.startsWith("text/")) {
+                if (normalizedMime.startsWith("text/")) {
                     ParsedIncomingIntent.ExternalIntent(
                         dedupeKind = MainActivityIntentState.KIND_SHARE_CONTENT,
                         dedupeKey = "empty_share:${nextSeq()}",
@@ -310,6 +398,157 @@ internal object IncomingIntentParser {
                 }
             }
         }
+    }
+
+    private fun parseActionSendMultiple(
+        input: IncomingIntentInput,
+        nextSeq: () -> Long,
+    ): ParsedIncomingIntent {
+        val normalizedMime = input.mimeType?.trim()?.lowercase(Locale.US).orEmpty()
+        val hasAudioPayload = normalizedMime.startsWith("audio/") ||
+            input.stagedAudioItems.isNotEmpty() ||
+            input.audioStageFailureReason != null ||
+            input.extraStreamUris.isNotEmpty()
+        if (!hasAudioPayload) {
+            return ParsedIncomingIntent.Ignored
+        }
+        return parseAudioShareIntent(
+            action = ACTION_SEND_MULTIPLE,
+            input = input,
+            nextSeq = nextSeq,
+        )
+    }
+
+    private fun parseAudioShareIntent(
+        action: String,
+        input: IncomingIntentInput,
+        nextSeq: () -> Long,
+    ): ParsedIncomingIntent {
+        val candidateUris = buildList {
+            for (u in input.extraStreamUris) {
+                val clean = u.trim()
+                if (clean.isNotEmpty()) add(clean)
+            }
+            input.dataUri?.trim()?.takeIf { it.isNotEmpty() && !contains(it) }?.let { add(it) }
+        }
+        if (input.stagedAudioItems.isNotEmpty() || input.audioStageFailureReason != null) {
+            val dedupeKey = candidateUris.joinToString("|").ifEmpty {
+                input.stagedAudioItems.joinToString("|") { it.audioUri }
+            }
+            return buildAudioIntentResult(
+                action = action,
+                stagedItems = input.stagedAudioItems,
+                failureReason = input.audioStageFailureReason,
+                skippedCount = input.skippedAudioCount,
+                fallbackUri = candidateUris.firstOrNull(),
+                dedupeKey = dedupeKey,
+                nextSeq = nextSeq,
+            )
+        }
+        if (candidateUris.isEmpty()) {
+            return ParsedIncomingIntent.ExternalIntent(
+                dedupeKind = MainActivityIntentState.KIND_EXTERNAL_AUDIO,
+                dedupeKey = "empty_audio:$action:${nextSeq()}",
+                payload = ExternalIntentPayload(
+                    seq = nextSeq(),
+                    kind = KIND_UNSUPPORTED,
+                    action = action,
+                    reason = ExternalAudioStagingStore.REASON_INVALID_AUDIO_URI,
+                ),
+            )
+        }
+        val normalizedMime = input.mimeType?.trim()?.lowercase(Locale.US).orEmpty()
+        val validItems = ArrayList<ExternalAudioIntentItem>(candidateUris.size)
+        var skipped = 0
+        for ((idx, rawUri) in candidateUris.withIndex()) {
+            if (!AndroidLocalLibraryHelper.isValidExternalAudioUri(rawUri)) {
+                skipped += 1
+                continue
+            }
+            val parsedUri = try {
+                URI(rawUri)
+            } catch (_: Exception) {
+                null
+            }
+            val candidateName = (if (idx == 0) input.displayName?.trim()?.takeIf { it.isNotEmpty() } else null)
+                ?: extractFileNameFromUri(parsedUri)
+                ?: "Audio ${idx + 1}"
+            val isSupported = normalizedMime.startsWith("audio/") ||
+                AndroidLocalLibraryHelper.isSupportedAudioFileName(candidateName) ||
+                rawUri.startsWith(AndroidLocalLibraryHelper.EXTERNAL_AUDIO_STAGED_URI_PREFIX, ignoreCase = true)
+            if (!isSupported) {
+                skipped += 1
+                continue
+            }
+            val resolvedMime = AndroidLocalLibraryHelper.guessMimeType(candidateName, normalizedMime)
+            validItems.add(
+                ExternalAudioIntentItem(
+                    audioUri = rawUri,
+                    audioProxyUrl = AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(rawUri, "audio"),
+                    mimeType = resolvedMime,
+                    displayName = candidateName,
+                ),
+            )
+        }
+        val dedupeKey = candidateUris.joinToString("|")
+        return buildAudioIntentResult(
+            action = action,
+            stagedItems = validItems,
+            failureReason = if (validItems.isEmpty()) ExternalAudioStagingStore.REASON_INVALID_AUDIO_URI else null,
+            skippedCount = skipped,
+            fallbackUri = candidateUris.firstOrNull(),
+            dedupeKey = dedupeKey,
+            nextSeq = nextSeq,
+        )
+    }
+
+    private fun buildAudioIntentResult(
+        action: String,
+        stagedItems: List<ExternalAudioIntentItem>,
+        failureReason: String?,
+        skippedCount: Int,
+        fallbackUri: String?,
+        dedupeKey: String,
+        nextSeq: () -> Long,
+    ): ParsedIncomingIntent.ExternalIntent {
+        if (stagedItems.isEmpty()) {
+            val reason = failureReason?.trim()?.takeIf { it.isNotEmpty() }
+                ?: ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO
+            return ParsedIncomingIntent.ExternalIntent(
+                dedupeKind = MainActivityIntentState.KIND_EXTERNAL_AUDIO,
+                dedupeKey = "invalid:$action:$dedupeKey",
+                payload = ExternalIntentPayload(
+                    seq = nextSeq(),
+                    kind = KIND_UNSUPPORTED,
+                    action = action,
+                    audioUri = fallbackUri,
+                    reason = reason,
+                ),
+            )
+        }
+        val first = stagedItems.first()
+        val payload = ExternalIntentPayload(
+            seq = nextSeq(),
+            kind = KIND_AUDIO,
+            action = action,
+            audioUri = first.audioUri,
+            audioProxyUrl = first.audioProxyUrl,
+            mimeType = first.mimeType,
+            displayName = first.displayName,
+            durationMs = first.durationMs,
+            fileSize = first.fileSize,
+            title = first.title,
+            artist = first.artist,
+            album = first.album,
+            hasEmbeddedCover = first.hasEmbeddedCover,
+            audioItems = stagedItems,
+            skippedCount = skippedCount.takeIf { it > 0 },
+        )
+        return ParsedIncomingIntent.ExternalIntent(
+            dedupeKind = MainActivityIntentState.KIND_EXTERNAL_AUDIO,
+            dedupeKey = "$action:$dedupeKey",
+            payload = payload,
+        )
     }
 
     private fun parseQueryParams(rawQuery: String?): Map<String, String> {

@@ -53,11 +53,13 @@ object AndroidLocalLibraryHelper {
 
     const val LOCAL_MEDIA_PROXY_PATH = "/__folia_local_media"
     const val EXTERNAL_AUDIO_TREE_URI = "folia-external-audio://session"
+    const val EXTERNAL_AUDIO_STAGED_URI_PREFIX = "folia-external-audio://staged/"
     const val QUERY_PARAM_TREE_URI = "treeUri"
     const val QUERY_PARAM_DOCUMENT_URI = "documentUri"
     const val QUERY_PARAM_KIND = "kind"
     const val MAX_LYRIC_FILE_BYTES: Long = 1024L * 1024L
 
+    private val STAGED_EXTERNAL_AUDIO_ID_REGEX = Regex("""^[A-Za-z0-9_-]{8,64}$""")
     private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "m4a", "wav", "ogg", "opus", "aac")
     private val LYRIC_EXTENSIONS = setOf("lrc", "vtt", "ttml", "qrc", "yrc", "krc", "fia")
     private val TRANSLATION_LYRIC_REGEX = Regex("""\.t\.(lrc|vtt)$""", RegexOption.IGNORE_CASE)
@@ -163,11 +165,35 @@ object AndroidLocalLibraryHelper {
     fun buildExternalAudioMediaUrl(documentUri: String, kind: String = "audio"): String =
         buildLocalMediaUrl(EXTERNAL_AUDIO_TREE_URI, documentUri, kind)
 
+    fun isValidStagedExternalAudioId(rawId: String?): Boolean =
+        !rawId.isNullOrBlank() && STAGED_EXTERNAL_AUDIO_ID_REGEX.matches(rawId)
+
+    fun buildStagedExternalAudioUri(stagedId: String): String {
+        require(isValidStagedExternalAudioId(stagedId)) { "Invalid staged external audio ID" }
+        return "$EXTERNAL_AUDIO_STAGED_URI_PREFIX$stagedId"
+    }
+
     /**
-     * Validates a single-file external audio URI received from `ACTION_VIEW` (`content://` or `file://`).
-     * Rejects other schemes, missing authority/path, NUL bytes, and `..` path traversal segments.
+     * Extracts and validates the opaque staged external audio ID from either a full
+     * `folia-external-audio://staged/<id>` URI or a bare `<id>` token.
      */
-    fun isValidExternalAudioUri(rawUri: String?): Boolean {
+    fun parseStagedExternalAudioId(rawUriOrId: String?): String? {
+        val trimmed = rawUriOrId?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.contains('\u0000')) return null
+        val candidate = if (trimmed.startsWith(EXTERNAL_AUDIO_STAGED_URI_PREFIX, ignoreCase = true)) {
+            trimmed.substring(EXTERNAL_AUDIO_STAGED_URI_PREFIX.length)
+        } else {
+            trimmed
+        }
+        return candidate.takeIf { isValidStagedExternalAudioId(it) }
+    }
+
+    /**
+     * Validates an incoming external audio source URI from `ACTION_VIEW` / `ACTION_SEND` / `ACTION_SEND_MULTIPLE`.
+     * Strictly allows only `content://` URIs with non-blank authority/path and rejects all `file://` paths,
+     * NUL bytes, and `..` path traversal segments.
+     */
+    fun isValidExternalAudioSourceUri(rawUri: String?): Boolean {
         val trimmed = rawUri?.trim().orEmpty()
         if (trimmed.isEmpty() || trimmed.contains('\u0000')) return false
         val uri = try {
@@ -176,14 +202,22 @@ object AndroidLocalLibraryHelper {
             return false
         }
         val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+        if (scheme != "content") return false
         val rawPath = uri.rawPath.orEmpty()
         val decodedPath = decodePercent(rawPath)
         if (containsTraversalSegment(decodedPath)) return false
-        return when (scheme) {
-            "content" -> !uri.rawAuthority.isNullOrBlank() && rawPath.isNotBlank()
-            "file" -> decodedPath.isNotBlank() && decodedPath.startsWith("/")
-            else -> false
+        return !uri.rawAuthority.isNullOrBlank() && rawPath.isNotBlank()
+    }
+
+    /**
+     * Validates an external audio URI: accepts either a strict `content://` source URI or an opaque
+     * managed staged URI (`folia-external-audio://staged/<id>`). Rejects all `file://` URIs.
+     */
+    fun isValidExternalAudioUri(rawUri: String?): Boolean {
+        if (parseStagedExternalAudioId(rawUri)?.let { rawUri?.trim()?.startsWith(EXTERNAL_AUDIO_STAGED_URI_PREFIX, ignoreCase = true) } == true) {
+            return true
         }
+        return isValidExternalAudioSourceUri(rawUri)
     }
 
     fun parsePositiveTrackIndex(raw: String?): Int? {

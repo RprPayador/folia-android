@@ -8,7 +8,11 @@ import type {
     AndroidLocalScanRequest,
     AndroidLocalScanResult,
 } from '@/utils/androidRuntime';
-import { ANDROID_LOCAL_SCAN_PROGRESS_EVENT, buildAndroidLocalMediaUrl } from '@/utils/androidRuntime';
+import {
+    ANDROID_EXTERNAL_AUDIO_TREE_URI,
+    ANDROID_LOCAL_SCAN_PROGRESS_EVENT,
+    buildAndroidLocalMediaUrl,
+} from '@/utils/androidRuntime';
 
 // Deterministic unit tests covering all exported functions and edge cases of src/services/androidLocalMusicBridge.ts.
 
@@ -790,6 +794,25 @@ describe('androidLocalMusicBridge', () => {
                 localCoverSource: 'embedded',
                 localCoverAssetId: 'asset_5',
             }));
+        });
+
+        it('fetches embedded cover for staged external audio without persisting to SAF local library DB', async () => {
+            const externalAudioSong = makeSong({
+                id: 'android-external-audio:folia-external-audio://staged/0123456789abcdef0123456789abcdef',
+                androidTreeUri: ANDROID_EXTERNAL_AUDIO_TREE_URI,
+                androidDocumentUri: 'folia-external-audio://staged/0123456789abcdef0123456789abcdef',
+                androidHasEmbeddedCover: true,
+                fileSize: 1024,
+            });
+
+            const fetchMock = vi.fn().mockResolvedValueOnce(makeResponse(new Uint8Array([9, 8, 7, 6, 5, 4])));
+            globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+            const updated = await ensureAndroidLocalSongCoverAsset(externalAudioSong);
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(updated.localCoverSource).toBe('embedded');
+            expect(updated.localCoverAssetId).toBe('asset_6');
+            expect(dbMocks.saveLocalSong).not.toHaveBeenCalled();
         });
     });
 

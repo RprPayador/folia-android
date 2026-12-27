@@ -9,6 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import top.izuna.foliamajor.android.local.ExternalAudioStageResult
+import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
+import top.izuna.foliamajor.android.local.ExtractedExternalAudioMetadata
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
@@ -238,5 +242,46 @@ class NativeCacheCleanupTest {
         assertFalse("Inactive pending export file must be deleted", inactivePending.exists())
         assertTrue("Share file within 15-minute protection window must be preserved", recentShare.exists())
         assertFalse("Share file past 15-minute protection window must be deleted", expiredShare.exists())
+    }
+
+    @Test
+    fun preservesActiveExternalAudioStagedFilesWhileCleaningInactiveEntries() {
+        val cacheDir = tempFolder.newFolder("external-audio-aware-cache")
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata(durationMs = 120_000L, title = "Track") },
+            coverExtractor = { null },
+        )
+
+        val active = (store.stageStream(
+            sourceUri = "content://media/audio/active",
+            displayName = "active.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("active-audio-bytes".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+
+        val inactive = (store.stageStream(
+            sourceUri = "content://media/audio/inactive",
+            displayName = "inactive.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("inactive-audio-bytes".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+
+        FoliaAndroidPlugin.clearAppOwnedCacheDirectory(
+            cacheDir = cacheDir,
+            activeExternalAudioIds = setOf(active.id),
+        )
+
+        val stagingDir = File(cacheDir, ExternalAudioStagingStore.STAGING_CACHE_SUBDIR)
+        assertTrue("Active external audio staged file must be preserved", File(stagingDir, active.fileName).exists())
+        assertFalse("Inactive external audio staged file must be deleted", File(stagingDir, inactive.fileName).exists())
+
+        val reloadedStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata() },
+            coverExtractor = { null },
+        )
+        assertNotNull("Active external audio entry must remain resolvable", reloadedStore.resolveStagedEntry(active.stagedUri))
+        assertNull("Inactive external audio entry must be removed from index", reloadedStore.resolveStagedEntry(inactive.stagedUri))
     }
 }

@@ -911,16 +911,16 @@ export const fetchAndroidLocalSongBlob = async (song: LocalSong): Promise<Blob |
     }
 };
 
-/** Lazily fetches embedded cover art for an Android SAF song via `/__folia_local_media?kind=embeddedCover`. */
+/** Lazily fetches embedded cover art for an Android SAF or staged external audio song via `/__folia_local_media?kind=embeddedCover`. */
 export const ensureAndroidLocalSongCoverAsset = async (song: LocalSong): Promise<LocalSong> => {
     if (
         !song.androidTreeUri
         || !song.androidDocumentUri
         || !song.androidHasEmbeddedCover
-        || song.androidTreeUri === ANDROID_EXTERNAL_AUDIO_TREE_URI
     ) {
         return song;
     }
+    const isExternalAudio = song.androidTreeUri === ANDROID_EXTERNAL_AUDIO_TREE_URI;
     const revision = `${song.fileSize}:${song.fileLastModified ?? 0}`;
     if (embeddedCoverMissingCache.get(song.id) === revision) {
         return song;
@@ -937,7 +937,9 @@ export const ensureAndroidLocalSongCoverAsset = async (song: LocalSong): Promise
         localCoverSource: 'embedded',
     };
     Object.assign(song, updatedSong);
-    await saveLocalSong(updatedSong);
+    if (!isExternalAudio) {
+        await saveLocalSong(updatedSong);
+    }
     return updatedSong;
 };
 

@@ -1,0 +1,767 @@
+package top.izuna.foliamajor.android.local
+
+// 受管外部音频缓存仓库：将合法 content:// 音频流落盘至 cacheDir/external_audio/，强制规范路径隔离、元数据提取与 LRU 容量淘汰。
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import org.json.JSONArray
+import org.json.JSONObject
+import top.izuna.foliamajor.android.AndroidFileExportHelper
+import top.izuna.foliamajor.android.Base64Compat
+import top.izuna.foliamajor.android.DEFAULT_SDK_INT_PROVIDER
+import top.izuna.foliamajor.android.SdkIntProvider
+import top.izuna.foliamajor.android.isAtLeastSdk
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.SecureRandom
+import java.util.Locale
+
+data class ExtractedExternalAudioMetadata(
+    val durationMs: Long = 0L,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val hasEmbeddedCover: Boolean = false,
+)
+
+data class StagedExternalAudioEntry(
+    val id: String,
+    val fileName: String,
+    val displayName: String,
+    val mimeType: String,
+    val fileSize: Long,
+    val durationMs: Long = 0L,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val hasEmbeddedCover: Boolean = false,
+    val createdAtMs: Long,
+    val lastAccessedAtMs: Long,
+) {
+    val stagedUri: String
+        get() = AndroidLocalLibraryHelper.buildStagedExternalAudioUri(id)
+
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("fileName", fileName)
+        put("displayName", displayName)
+        put("mimeType", mimeType)
+        put("fileSize", fileSize)
+        put("durationMs", durationMs)
+        title?.let { put("title", it) }
+        artist?.let { put("artist", it) }
+        album?.let { put("album", it) }
+        put("hasEmbeddedCover", hasEmbeddedCover)
+        put("createdAtMs", createdAtMs)
+        put("lastAccessedAtMs", lastAccessedAtMs)
+    }
+
+    companion object {
+        fun fromJsonObject(obj: JSONObject?): StagedExternalAudioEntry? {
+            if (obj == null) return null
+            val id = obj.optString("id", "").trim()
+            if (!AndroidLocalLibraryHelper.isValidStagedExternalAudioId(id)) return null
+            val fileName = obj.optString("fileName", "").trim()
+            if (!isSafeSingleFileName(fileName)) return null
+            val displayName = obj.optString("displayName", "").trim().ifEmpty { "Audio" }
+            val mimeType = obj.optString("mimeType", "").trim().ifEmpty { "application/octet-stream" }
+            val fileSize = obj.optLong("fileSize", -1L)
+            if (fileSize <= 0L) return null
+            val durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L)
+            val title = obj.optString("title", "").trim().takeIf { it.isNotEmpty() }
+            val artist = obj.optString("artist", "").trim().takeIf { it.isNotEmpty() }
+            val album = obj.optString("album", "").trim().takeIf { it.isNotEmpty() }
+            val hasEmbeddedCover = obj.optBoolean("hasEmbeddedCover", false)
+            val createdAtMs = obj.optLong("createdAtMs", 0L)
+            val lastAccessedAtMs = obj.optLong("lastAccessedAtMs", createdAtMs)
+            return StagedExternalAudioEntry(
+                id = id,
+                fileName = fileName,
+                displayName = displayName,
+                mimeType = mimeType,
+                fileSize = fileSize,
+                durationMs = durationMs,
+                title = title,
+                artist = artist,
+                album = album,
+                hasEmbeddedCover = hasEmbeddedCover,
+                createdAtMs = createdAtMs,
+                lastAccessedAtMs = lastAccessedAtMs,
+            )
+        }
+
+        internal fun isSafeSingleFileName(fileName: String): Boolean {
+            if (fileName.isEmpty() || fileName == "." || fileName == "..") return false
+            if (fileName.contains('/') || fileName.contains('\\') || fileName.contains('\u0000')) return false
+            return !fileName.contains("..")
+        }
+    }
+}
+
+data class ResolvedStagedExternalAudio(
+    val entry: StagedExternalAudioEntry,
+    val file: File,
+)
+
+sealed class ExternalAudioStageResult {
+    data class Success(
+        val entry: StagedExternalAudioEntry,
+        val file: File,
+    ) : ExternalAudioStageResult()
+
+    data class Failure(
+        val reason: String,
+        val detail: String? = null,
+    ) : ExternalAudioStageResult()
+}
+
+/**
+ * Managed staging store for external `content://` audio opened via `ACTION_VIEW`, `ACTION_SEND`,
+ * or `ACTION_SEND_MULTIPLE`.
+ *
+ * Guarantees:
+ * - Only accepts validated `content://` URIs at ingestion time (never reads arbitrary `file://` paths).
+ * - Copies audio bytes into `<cacheDir>/external_audio/` under an opaque random ID with hard per-file
+ *   and total cache quotas plus LRU eviction.
+ * - Verifies `File.canonicalPath` confinement and rejects symlinks on every read.
+ * - Persists an atomic JSON index so playback, Range seeks, HEAD requests, and embedded covers survive
+ *   Activity recreation, process restart, and queue restoration.
+ */
+class ExternalAudioStagingStore(
+    private val cacheDir: File,
+    val maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
+    val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
+    val maxFileCount: Int = DEFAULT_MAX_FILE_COUNT,
+    private val metadataExtractor: (File) -> ExtractedExternalAudioMetadata = ::extractMetadataWithMediaMetadataRetriever,
+    private val coverExtractor: (File) -> ByteArray? = ::extractEmbeddedCoverWithMediaMetadataRetriever,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val idGenerator: () -> String = ::generateStagedId,
+    private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+) {
+    companion object {
+        const val STAGING_CACHE_SUBDIR = "external_audio"
+        const val INDEX_FILE_NAME = "index.json"
+        const val INDEX_TEMP_FILE_NAME = "index.json.tmp"
+        const val DEFAULT_MAX_FILE_BYTES: Long = 256L * 1024L * 1024L
+        const val DEFAULT_MAX_TOTAL_BYTES: Long = 512L * 1024L * 1024L
+        const val DEFAULT_MAX_FILE_COUNT: Int = 32
+        private const val COPY_BUFFER_BYTES = 64 * 1024
+
+        const val REASON_INVALID_AUDIO_URI = "invalid_audio_uri"
+        const val REASON_UNSUPPORTED_AUDIO_FORMAT = "unsupported_audio_format"
+        const val REASON_FILE_TOO_LARGE = "file_too_large"
+        const val REASON_UNREADABLE_AUDIO = "unreadable_audio"
+
+        private val SECURE_RANDOM = SecureRandom()
+
+        fun stagingDirFor(cacheDir: File): File = File(cacheDir, STAGING_CACHE_SUBDIR)
+
+        fun create(context: Context): ExternalAudioStagingStore =
+            ExternalAudioStagingStore(cacheDir = context.applicationContext.cacheDir)
+
+        internal fun generateStagedId(): String {
+            val bytes = ByteArray(18)
+            SECURE_RANDOM.nextBytes(bytes)
+            return Base64Compat.encodeUrlSafeToString(bytes, padding = false)
+        }
+
+        /**
+         * Extracts a staged external audio ID from a frontend `mediaId` such as
+         * `local:android-external-audio:folia-external-audio://staged/<id>` or
+         * `android-external-audio:folia-external-audio://staged/<id>`.
+         */
+        fun extractStagedIdFromMediaId(mediaId: String?): String? {
+            val raw = mediaId?.trim().orEmpty()
+            if (raw.isEmpty()) return null
+            val prefix = AndroidLocalLibraryHelper.EXTERNAL_AUDIO_STAGED_URI_PREFIX
+            val idx = raw.indexOf(prefix, ignoreCase = true)
+            if (idx < 0) return null
+            val tail = raw.substring(idx + prefix.length).trim()
+            return tail.takeIf { AndroidLocalLibraryHelper.isValidStagedExternalAudioId(it) }
+        }
+
+        internal fun resolveAudioExtension(displayName: String?, mimeType: String?): String? {
+            val extFromName = displayName
+                ?.trim()
+                ?.lowercase(Locale.US)
+                ?.substringAfterLast('.', "")
+                .orEmpty()
+            if (extFromName.isNotEmpty() && AndroidLocalLibraryHelper.isSupportedAudioFileName("a.$extFromName")) {
+                return extFromName
+            }
+            val normalizedMime = mimeType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase(Locale.US)
+                .orEmpty()
+            return when (normalizedMime) {
+                "audio/mpeg", "audio/mp3" -> "mp3"
+                "audio/flac", "audio/x-flac" -> "flac"
+                "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac" -> "m4a"
+                "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave" -> "wav"
+                "audio/ogg", "audio/vorbis" -> "ogg"
+                "audio/opus" -> "opus"
+                else -> if (normalizedMime.startsWith("audio/")) "audio" else null
+            }
+        }
+
+        internal fun isSupportedExternalAudio(displayName: String?, mimeType: String?): Boolean {
+            val normalizedMime = mimeType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase(Locale.US)
+                .orEmpty()
+            if (normalizedMime.startsWith("audio/")) return true
+            return !displayName.isNullOrBlank() && AndroidLocalLibraryHelper.isSupportedAudioFileName(displayName)
+        }
+
+        internal fun extractMetadataWithMediaMetadataRetriever(file: File): ExtractedExternalAudioMetadata {
+            val retriever = MediaMetadataRetriever()
+            return try {
+                retriever.setDataSource(file.path)
+                val durationMs = retriever
+                    .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.trim()
+                    ?.toLongOrNull()
+                    ?.coerceAtLeast(0L)
+                    ?: 0L
+                val title = retriever
+                    .extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                val artist = (
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                        ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                    )?.trim()?.takeIf { it.isNotEmpty() }
+                val album = retriever
+                    .extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                val hasEmbeddedCover = try {
+                    retriever.embeddedPicture?.isNotEmpty() == true
+                } catch (_: Throwable) {
+                    false
+                }
+                ExtractedExternalAudioMetadata(
+                    durationMs = durationMs,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    hasEmbeddedCover = hasEmbeddedCover,
+                )
+            } catch (_: Throwable) {
+                ExtractedExternalAudioMetadata()
+            } finally {
+                try {
+                    retriever.release()
+                } catch (_: Throwable) {
+                    // Ignore release errors.
+                }
+            }
+        }
+
+        internal fun extractEmbeddedCoverWithMediaMetadataRetriever(file: File): ByteArray? {
+            val retriever = MediaMetadataRetriever()
+            return try {
+                retriever.setDataSource(file.path)
+                retriever.embeddedPicture?.takeIf { it.isNotEmpty() }
+            } catch (_: Throwable) {
+                null
+            } finally {
+                try {
+                    retriever.release()
+                } catch (_: Throwable) {
+                    // Ignore release errors.
+                }
+            }
+        }
+
+        /**
+         * Cleans `<cacheDir>/external_audio/` during native cache clear while preserving any staged
+         * audio files referenced in [protectedIds] (e.g., currently playing external audio).
+         */
+        fun cleanStagingCacheForNativeClear(
+            cacheDir: File,
+            protectedIds: Set<String> = emptySet(),
+        ) {
+            val dir = stagingDirFor(cacheDir)
+            if (!dir.exists() || !dir.isDirectory) return
+            val validProtected = protectedIds.filter { AndroidLocalLibraryHelper.isValidStagedExternalAudioId(it) }.toSet()
+            if (validProtected.isEmpty()) {
+                dir.deleteRecursively()
+                return
+            }
+            val store = ExternalAudioStagingStore(cacheDir = cacheDir)
+            store.clearExceptProtected(validProtected)
+        }
+    }
+
+    private val lock = Any()
+    private val stagingDir: File
+        get() = stagingDirFor(cacheDir)
+    private val indexFile: File
+        get() = File(stagingDir, INDEX_FILE_NAME)
+
+    private fun ensureStagingDir(): File? {
+        val dir = stagingDir
+        if (!dir.exists() && !dir.mkdirs()) {
+            return null
+        }
+        return if (dir.isDirectory) dir else null
+    }
+
+    private fun resolveCanonicalRootPrefix(): String? {
+        val dir = stagingDir
+        if (!dir.exists() || !dir.isDirectory) return null
+        return try {
+            val canonical = dir.canonicalFile.path
+            if (canonical.endsWith(File.separator)) canonical else canonical + File.separator
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun isSymbolicLinkLegacy(file: File): Boolean = try {
+        val parent = file.parentFile ?: return false
+        val canonicalParent = parent.canonicalFile
+        val fileInCanonicalParent = File(canonicalParent, file.name)
+        fileInCanonicalParent.canonicalFile != fileInCanonicalParent.absoluteFile
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun isSymbolicLinkCompat(file: File): Boolean {
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+            return try {
+                Files.isSymbolicLink(file.toPath())
+            } catch (_: Exception) {
+                isSymbolicLinkLegacy(file)
+            }
+        }
+        return isSymbolicLinkLegacy(file)
+    }
+
+    private fun moveFileLegacy(source: File, target: File): Boolean {
+        if (source.renameTo(target)) return true
+        if (target.exists() && target.delete() && source.renameTo(target)) return true
+        return try {
+            source.inputStream().use { input ->
+                FileOutputStream(target).use { output ->
+                    input.copyTo(output, COPY_BUFFER_BYTES)
+                    output.flush()
+                }
+            }
+            source.delete()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun moveFileCompat(
+        source: File,
+        target: File,
+        preferAtomic: Boolean = false,
+    ): Boolean {
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+            if (preferAtomic) {
+                try {
+                    Files.move(
+                        source.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                    return true
+                } catch (_: Exception) {
+                    // Fall back to standard replace move below.
+                }
+            }
+            return try {
+                Files.move(
+                    source.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+                true
+            } catch (_: Exception) {
+                moveFileLegacy(source, target)
+            }
+        }
+        return moveFileLegacy(source, target)
+    }
+
+    private fun verifyConfinedFile(file: File): File? {
+        val rootPrefix = resolveCanonicalRootPrefix() ?: return null
+        return try {
+            if (isSymbolicLinkCompat(file)) return null
+            val canonical = file.canonicalFile
+            if (!canonical.path.startsWith(rootPrefix)) return null
+            if (!canonical.isFile || !canonical.canRead()) return null
+            canonical
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readIndexLocked(): LinkedHashMap<String, StagedExternalAudioEntry> {
+        val map = LinkedHashMap<String, StagedExternalAudioEntry>()
+        val file = indexFile
+        if (!file.isFile || !file.canRead()) return map
+        try {
+            val raw = file.readText(StandardCharsets.UTF_8)
+            if (raw.isBlank()) return map
+            val root = JSONObject(raw)
+            val entries = root.optJSONArray("entries") ?: return map
+            for (i in 0 until entries.length()) {
+                val parsed = StagedExternalAudioEntry.fromJsonObject(entries.optJSONObject(i)) ?: continue
+                map[parsed.id] = parsed
+            }
+        } catch (_: Exception) {
+            // Corrupt index is treated as empty and overwritten on next write.
+        }
+        return map
+    }
+
+    private fun writeIndexLocked(entries: Map<String, StagedExternalAudioEntry>) {
+        val dir = ensureStagingDir() ?: return
+        val array = JSONArray()
+        for (entry in entries.values) {
+            array.put(entry.toJsonObject())
+        }
+        val root = JSONObject().apply {
+            put("version", 1)
+            put("entries", array)
+        }
+        val tmpFile = File(dir, INDEX_TEMP_FILE_NAME)
+        val targetFile = File(dir, INDEX_FILE_NAME)
+        try {
+            tmpFile.writeText(root.toString(), StandardCharsets.UTF_8)
+            if (!moveFileCompat(tmpFile, targetFile, preferAtomic = true)) {
+                tmpFile.delete()
+            }
+        } catch (_: Exception) {
+            tmpFile.delete()
+        }
+    }
+
+    private fun deleteQuietly(file: File?) {
+        if (file == null) return
+        try {
+            if (file.exists() || isSymbolicLinkCompat(file)) {
+                file.delete()
+            }
+        } catch (_: Exception) {
+            // Best-effort cleanup.
+        }
+    }
+
+    /**
+     * Stages an Android `content://` [Uri] via [Context.getContentResolver].
+     * Must be invoked on a background thread.
+     */
+    fun stageContentUri(
+        context: Context,
+        uri: Uri,
+        fallbackMimeType: String? = null,
+        protectedIds: Set<String> = emptySet(),
+    ): ExternalAudioStageResult {
+        val uriString = uri.toString()
+        if (!AndroidLocalLibraryHelper.isValidExternalAudioSourceUri(uriString)) {
+            return ExternalAudioStageResult.Failure(REASON_INVALID_AUDIO_URI)
+        }
+        val resolver = context.contentResolver
+        var displayName: String? = null
+        var expectedSize = -1L
+        val resolvedMime = try {
+            resolver.getType(uri)
+        } catch (_: Exception) {
+            null
+        } ?: fallbackMimeType
+
+        try {
+            resolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                        displayName = cursor.getString(nameIdx)
+                    }
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        expectedSize = cursor.getLong(sizeIdx)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Continue with fallback displayName / size check during stream copy.
+        }
+
+        return stageStream(
+            sourceUri = uriString,
+            displayName = displayName,
+            mimeType = resolvedMime,
+            expectedSizeBytes = expectedSize,
+            openInputStream = {
+                try {
+                    resolver.openInputStream(uri)
+                } catch (_: Exception) {
+                    null
+                }
+            },
+            protectedIds = protectedIds,
+        )
+    }
+
+    /**
+     * Pure-JVM testable staging entrypoint: validates [sourceUri] as strict `content://`,
+     * copies bytes into `<cacheDir>/external_audio/` with size limits, extracts metadata,
+     * persists the index, and enforces LRU quotas.
+     */
+    fun stageStream(
+        sourceUri: String?,
+        displayName: String?,
+        mimeType: String?,
+        expectedSizeBytes: Long = -1L,
+        openInputStream: () -> InputStream?,
+        protectedIds: Set<String> = emptySet(),
+    ): ExternalAudioStageResult {
+        if (!AndroidLocalLibraryHelper.isValidExternalAudioSourceUri(sourceUri)) {
+            return ExternalAudioStageResult.Failure(REASON_INVALID_AUDIO_URI)
+        }
+        if (!isSupportedExternalAudio(displayName, mimeType)) {
+            return ExternalAudioStageResult.Failure(REASON_UNSUPPORTED_AUDIO_FORMAT)
+        }
+        if (expectedSizeBytes > maxFileBytes) {
+            return ExternalAudioStageResult.Failure(REASON_FILE_TOO_LARGE)
+        }
+        val ext = resolveAudioExtension(displayName, mimeType)
+            ?: return ExternalAudioStageResult.Failure(REASON_UNSUPPORTED_AUDIO_FORMAT)
+        val dir = ensureStagingDir()
+            ?: return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, "Unable to create staging directory")
+
+        val stagedId = idGenerator()
+        require(AndroidLocalLibraryHelper.isValidStagedExternalAudioId(stagedId)) {
+            "Generated staged external audio ID is invalid"
+        }
+        val finalFileName = "$stagedId.$ext"
+        val tempFile = File(dir, "$stagedId.tmp")
+        val targetFile = File(dir, finalFileName)
+
+        var bytesWritten = 0L
+        var exceededLimit = false
+        try {
+            val input = openInputStream()
+                ?: return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO)
+            input.use { stream ->
+                FileOutputStream(tempFile).use { output ->
+                    val buffer = ByteArray(COPY_BUFFER_BYTES)
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read <= 0) break
+                        bytesWritten += read.toLong()
+                        if (bytesWritten > maxFileBytes) {
+                            exceededLimit = true
+                            break
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                    if (!exceededLimit) {
+                        output.flush()
+                    }
+                }
+            }
+        } catch (err: Exception) {
+            deleteQuietly(tempFile)
+            return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, err.message)
+        }
+
+        if (exceededLimit) {
+            deleteQuietly(tempFile)
+            return ExternalAudioStageResult.Failure(REASON_FILE_TOO_LARGE)
+        }
+
+        if (bytesWritten <= 0L) {
+            deleteQuietly(tempFile)
+            return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, "Empty audio stream")
+        }
+
+        val moved = moveFileCompat(tempFile, targetFile, preferAtomic = false)
+        if (!moved) {
+            deleteQuietly(tempFile)
+            deleteQuietly(targetFile)
+            return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, "Failed to commit staged audio file")
+        }
+
+        val verifiedFile = verifyConfinedFile(targetFile)
+        if (verifiedFile == null) {
+            deleteQuietly(targetFile)
+            return ExternalAudioStageResult.Failure(REASON_INVALID_AUDIO_URI, "Staged file escaped staging boundary")
+        }
+
+        val sanitizedDisplayName = AndroidFileExportHelper.sanitizeExportFileName(
+            rawName = displayName,
+            fallback = "Audio.$ext",
+        )
+        val resolvedMime = AndroidLocalLibraryHelper.guessMimeType(sanitizedDisplayName, mimeType)
+        val extracted = try {
+            metadataExtractor(verifiedFile)
+        } catch (_: Throwable) {
+            ExtractedExternalAudioMetadata()
+        }
+        val now = clockMs()
+        val entry = StagedExternalAudioEntry(
+            id = stagedId,
+            fileName = finalFileName,
+            displayName = sanitizedDisplayName,
+            mimeType = resolvedMime,
+            fileSize = bytesWritten,
+            durationMs = extracted.durationMs.coerceAtLeast(0L),
+            title = extracted.title?.trim()?.takeIf { it.isNotEmpty() },
+            artist = extracted.artist?.trim()?.takeIf { it.isNotEmpty() },
+            album = extracted.album?.trim()?.takeIf { it.isNotEmpty() },
+            hasEmbeddedCover = extracted.hasEmbeddedCover,
+            createdAtMs = now,
+            lastAccessedAtMs = now,
+        )
+
+        synchronized(lock) {
+            val index = readIndexLocked()
+            index[entry.id] = entry
+            val effectiveProtected = protectedIds + entry.id
+            evictLruLocked(index, effectiveProtected)
+            writeIndexLocked(index)
+        }
+
+        return ExternalAudioStageResult.Success(entry = entry, file = verifiedFile)
+    }
+
+    /**
+     * Resolves an opaque staged URI (`folia-external-audio://staged/<id>`) or bare `<id>` against
+     * the persisted index and verifies canonical-path confinement inside `<cacheDir>/external_audio/`.
+     */
+    fun resolveStagedEntry(
+        stagedUriOrId: String?,
+        touchLru: Boolean = true,
+    ): ResolvedStagedExternalAudio? {
+        val id = AndroidLocalLibraryHelper.parseStagedExternalAudioId(stagedUriOrId) ?: return null
+        synchronized(lock) {
+            val index = readIndexLocked()
+            val entry = index[id] ?: return null
+            val candidate = File(stagingDir, entry.fileName)
+            val verified = verifyConfinedFile(candidate)
+            if (verified == null) {
+                index.remove(id)
+                writeIndexLocked(index)
+                return null
+            }
+            val actualEntry = if (touchLru) {
+                val updated = entry.copy(lastAccessedAtMs = clockMs())
+                index[id] = updated
+                writeIndexLocked(index)
+                updated
+            } else {
+                entry
+            }
+            return ResolvedStagedExternalAudio(entry = actualEntry, file = verified)
+        }
+    }
+
+    fun isStagedUriAvailable(stagedUriOrId: String?): Boolean =
+        resolveStagedEntry(stagedUriOrId, touchLru = false) != null
+
+    fun extractEmbeddedCover(stagedUriOrId: String?): ByteArray? {
+        val resolved = resolveStagedEntry(stagedUriOrId, touchLru = false) ?: return null
+        return try {
+            coverExtractor(resolved.file)?.takeIf { it.isNotEmpty() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun listEntries(): List<StagedExternalAudioEntry> = synchronized(lock) {
+        readIndexLocked().values.toList()
+    }
+
+    fun clearExceptProtected(protectedIds: Set<String> = emptySet()) {
+        synchronized(lock) {
+            val dir = stagingDir
+            if (!dir.exists() || !dir.isDirectory) return
+            val index = readIndexLocked()
+            val kept = LinkedHashMap<String, StagedExternalAudioEntry>()
+            val keptFileNames = HashSet<String>()
+            for ((id, entry) in index) {
+                if (id in protectedIds) {
+                    val verified = verifyConfinedFile(File(dir, entry.fileName))
+                    if (verified != null) {
+                        kept[id] = entry
+                        keptFileNames.add(entry.fileName)
+                    }
+                }
+            }
+            dir.listFiles()?.forEach { child ->
+                if (child.name == INDEX_FILE_NAME || child.name == INDEX_TEMP_FILE_NAME) return@forEach
+                if (child.name !in keptFileNames) {
+                    deleteQuietly(child)
+                }
+            }
+            if (kept.isEmpty()) {
+                deleteQuietly(indexFile)
+                deleteQuietly(File(dir, INDEX_TEMP_FILE_NAME))
+            } else {
+                writeIndexLocked(kept)
+            }
+        }
+    }
+
+    private fun evictLruLocked(
+        index: LinkedHashMap<String, StagedExternalAudioEntry>,
+        protectedIds: Set<String>,
+    ) {
+        val dir = stagingDir
+        // Prune stale index entries whose files no longer exist on disk.
+        val missingIds = index.values
+            .filter { verifyConfinedFile(File(dir, it.fileName)) == null }
+            .map { it.id }
+        for (missing in missingIds) {
+            index.remove(missing)
+        }
+
+        var totalBytes = index.values.sumOf { it.fileSize }
+        val candidates = index.values
+            .filter { it.id !in protectedIds }
+            .sortedWith(compareBy<StagedExternalAudioEntry> { it.lastAccessedAtMs }.thenBy { it.createdAtMs })
+
+        for (candidate in candidates) {
+            if (index.size <= maxFileCount && totalBytes <= maxTotalBytes) break
+            deleteQuietly(File(dir, candidate.fileName))
+            index.remove(candidate.id)
+            totalBytes = (totalBytes - candidate.fileSize).coerceAtLeast(0L)
+        }
+
+        // Remove orphaned files not tracked in index (keep active .tmp files out of deletion only if needed;
+        // .tmp files are cleaned on staging failure and stale ones can be removed on clear).
+        val trackedFileNames = index.values.mapTo(HashSet()) { it.fileName }
+        dir.listFiles()?.forEach { child ->
+            val name = child.name
+            if (name == INDEX_FILE_NAME || name == INDEX_TEMP_FILE_NAME || name.endsWith(".tmp")) {
+                return@forEach
+            }
+            if (name !in trackedFileNames) {
+                deleteQuietly(child)
+            }
+        }
+    }
+}

@@ -35,7 +35,7 @@ interface BridgeHarnessProps {
     onNavigateHome?: () => void;
     onNavigateToPlayer?: () => void;
     onPlay?: () => void;
-    onPlayExternalAudio?: (song: LocalSong) => Promise<void> | void;
+    onPlayExternalAudio?: (song: LocalSong, queue?: LocalSong[]) => Promise<void> | void;
 }
 
 const BridgeHarness: React.FC<BridgeHarnessProps> = ({
@@ -254,13 +254,19 @@ describe('useAndroidNativeBridge unified external intent routing', () => {
             await Promise.resolve();
         });
 
-        const audioUri = 'content://com.android.providers.downloads.documents/document/77';
+        const audioUri = 'folia-external-audio://staged/0123456789abcdef0123456789abcdef';
         await act(async () => {
             fake?.emitBrowserEvent<AndroidExternalIntentEvent>(ANDROID_EXTERNAL_INTENT_EVENT, {
                 kind: 'audio',
                 audioUri,
                 mimeType: 'audio/flac',
                 displayName: '01 - Night Dancer.flac',
+                durationMs: 215000,
+                fileSize: 42000000,
+                title: 'Night Dancer',
+                artist: 'imase',
+                album: 'POP CUBE',
+                hasEmbeddedCover: true,
                 seq: 202,
             });
             await Promise.resolve();
@@ -269,10 +275,88 @@ describe('useAndroidNativeBridge unified external intent routing', () => {
         expect(onPlayExternalAudio).toHaveBeenCalledTimes(1);
         expect(playedSongs[0]?.androidTreeUri).toBe(ANDROID_EXTERNAL_AUDIO_TREE_URI);
         expect(playedSongs[0]?.androidDocumentUri).toBe(audioUri);
-        expect(playedSongs[0]?.title).toBe('01 - Night Dancer');
+        expect(playedSongs[0]?.title).toBe('Night Dancer');
+        expect(playedSongs[0]?.duration).toBe(215000);
+        expect(playedSongs[0]?.fileSize).toBe(42000000);
+        expect(playedSongs[0]?.androidHasEmbeddedCover).toBe(true);
+        expect(playedSongs[0]?.importedMetadata).toEqual({
+            title: 'Night Dancer',
+            titleSource: 'embedded',
+            artistNames: ['imase'],
+            albumName: 'POP CUBE',
+        });
         expect(useStatusMessageStore.getState().message).toEqual({
             type: 'info',
-            text: i18n.t('android.system.externalAudioOpened', { title: '01 - Night Dancer' }),
+            text: i18n.t('android.system.externalAudioOpened', { title: 'Night Dancer' }),
+        });
+    });
+
+    it('queues multi-track shared external audio items in order and surfaces error toast on audio failure reasons', async () => {
+        fake = createFakeFoliaAndroidPlugin();
+        fake.install();
+
+        const receivedCalls: Array<{ first: LocalSong; queue?: LocalSong[] }> = [];
+        const onPlayExternalAudio = vi.fn(async (song: LocalSong, queue?: LocalSong[]) => {
+            receivedCalls.push({ first: song, queue });
+        });
+
+        await act(async () => {
+            root?.render(React.createElement(BridgeHarness, {
+                onPlayExternalAudio,
+            }));
+            await Promise.resolve();
+        });
+
+        const uri1 = 'folia-external-audio://staged/11111111111111111111111111111111';
+        const uri2 = 'folia-external-audio://staged/22222222222222222222222222222222';
+        await act(async () => {
+            fake?.emitBrowserEvent<AndroidExternalIntentEvent>(ANDROID_EXTERNAL_INTENT_EVENT, {
+                kind: 'audio',
+                audioUri: uri1,
+                audioItems: [
+                    {
+                        audioUri: uri1,
+                        mimeType: 'audio/flac',
+                        displayName: '01.flac',
+                        durationMs: 180000,
+                        fileSize: 20000000,
+                        title: 'First Track',
+                        artist: 'Artist A',
+                        album: 'Album X',
+                        hasEmbeddedCover: true,
+                    },
+                    {
+                        audioUri: uri2,
+                        mimeType: 'audio/mpeg',
+                        displayName: '02 - Second Track.mp3',
+                        durationMs: 195000,
+                        fileSize: 8000000,
+                        hasEmbeddedCover: false,
+                    },
+                ],
+                seq: 203,
+            });
+            await Promise.resolve();
+        });
+
+        expect(onPlayExternalAudio).toHaveBeenCalledTimes(1);
+        expect(receivedCalls[0]?.first.title).toBe('First Track');
+        expect(receivedCalls[0]?.queue).toHaveLength(2);
+        expect(receivedCalls[0]?.queue?.[0]?.androidDocumentUri).toBe(uri1);
+        expect(receivedCalls[0]?.queue?.[1]?.androidDocumentUri).toBe(uri2);
+        expect(receivedCalls[0]?.queue?.[1]?.title).toBe('02 - Second Track');
+        expect(receivedCalls[0]?.queue?.[1]?.androidHasEmbeddedCover).toBe(false);
+
+        act(() => {
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'unsupported',
+                reason: 'file_too_large',
+                seq: 204,
+            });
+        });
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'error',
+            text: i18n.t('android.system.externalAudioOpenFailed'),
         });
     });
 

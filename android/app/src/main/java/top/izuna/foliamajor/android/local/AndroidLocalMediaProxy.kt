@@ -40,15 +40,16 @@ interface LocalMediaDataSource {
  */
 class AndroidLocalMediaProxy(
     private val dataSource: LocalMediaDataSource,
+    private val externalAudioStagingStore: ExternalAudioStagingStore? = null,
 ) {
-    private val externalAudioLock = Any()
-    private val authorizedExternalAudioUris = LinkedHashSet<String>()
-
     companion object {
-        const val MAX_AUTHORIZED_EXTERNAL_AUDIO_URIS = 32
-
-        fun create(context: Context): AndroidLocalMediaProxy =
-            AndroidLocalMediaProxy(AndroidContentResolverMediaDataSource(context.applicationContext))
+        fun create(
+            context: Context,
+            externalAudioStagingStore: ExternalAudioStagingStore = ExternalAudioStagingStore.create(context.applicationContext),
+        ): AndroidLocalMediaProxy = AndroidLocalMediaProxy(
+            dataSource = AndroidContentResolverMediaDataSource(context.applicationContext),
+            externalAudioStagingStore = externalAudioStagingStore,
+        )
 
         private fun findHeaderIgnoreCase(headers: Map<String, String>?, name: String): String? =
             headers?.entries?.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
@@ -64,35 +65,19 @@ class AndroidLocalMediaProxy(
     }
 
     /**
-     * Registers a single external audio URI explicitly received via `ACTION_VIEW` in this session.
-     * Uses a bounded LRU-like set so only explicitly opened URIs are readable via the local proxy.
+     * Checks whether [documentUri] is an opaque managed staged external audio URI whose backing file
+     * exists in the persisted index and passes `File.canonicalPath` confinement inside `cacheDir/external_audio/`.
      */
-    fun authorizeExternalAudioUri(documentUri: String?): Boolean {
-        val clean = documentUri?.trim().orEmpty()
-        if (!AndroidLocalLibraryHelper.isValidExternalAudioUri(clean)) return false
-        synchronized(externalAudioLock) {
-            authorizedExternalAudioUris.remove(clean)
-            authorizedExternalAudioUris.add(clean)
-            while (authorizedExternalAudioUris.size > MAX_AUTHORIZED_EXTERNAL_AUDIO_URIS) {
-                val oldest = authorizedExternalAudioUris.iterator().next()
-                authorizedExternalAudioUris.remove(oldest)
-            }
-        }
-        return true
-    }
-
     fun isAuthorizedExternalAudioUri(documentUri: String?): Boolean {
         val clean = documentUri?.trim().orEmpty()
-        if (clean.isEmpty()) return false
-        synchronized(externalAudioLock) {
-            return authorizedExternalAudioUris.contains(clean)
+        if (!clean.startsWith(AndroidLocalLibraryHelper.EXTERNAL_AUDIO_STAGED_URI_PREFIX, ignoreCase = true)) {
+            return false
         }
+        return externalAudioStagingStore?.isStagedUriAvailable(clean) == true
     }
 
-    fun clearAuthorizedExternalAudioUris() {
-        synchronized(externalAudioLock) {
-            authorizedExternalAudioUris.clear()
-        }
+    fun clearAuthorizedExternalAudioUris(protectedIds: Set<String> = emptySet()) {
+        externalAudioStagingStore?.clearExceptProtected(protectedIds)
     }
 
     internal fun handleRequest(
@@ -150,17 +135,29 @@ class AndroidLocalMediaProxy(
             AndroidLocalLibraryHelper.QUERY_PARAM_KIND,
         )?.trim()?.lowercase() ?: "audio"
 
-        val isExternalSessionAuthorized =
-            treeUri == AndroidLocalLibraryHelper.EXTERNAL_AUDIO_TREE_URI &&
-                isAuthorizedExternalAudioUri(docUri)
-        val authorizedTrees = if (isExternalSessionAuthorized) emptySet() else dataSource.getAuthorizedTreeUris()
-        if (!isExternalSessionAuthorized && !AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, docUri, authorizedTrees)) {
-            return buildSimpleError(403, "Forbidden", corsOrigin)
+        val isExternalAudioRequest = treeUri == AndroidLocalLibraryHelper.EXTERNAL_AUDIO_TREE_URI
+        val resolvedStagedExternalAudio = if (isExternalAudioRequest) {
+            if (!docUri.startsWith(AndroidLocalLibraryHelper.EXTERNAL_AUDIO_STAGED_URI_PREFIX, ignoreCase = true)) {
+                return buildSimpleError(403, "Forbidden", corsOrigin)
+            }
+            externalAudioStagingStore?.resolveStagedEntry(docUri, touchLru = !isHead)
+                ?: return buildSimpleError(403, "Forbidden", corsOrigin)
+        } else {
+            null
+        }
+        if (!isExternalAudioRequest) {
+            val authorizedTrees = dataSource.getAuthorizedTreeUris()
+            if (!AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, docUri, authorizedTrees)) {
+                return buildSimpleError(403, "Forbidden", corsOrigin)
+            }
         }
 
         if (kind == "embeddedcover") {
-            val coverBytes = dataSource.extractEmbeddedCover(docUri)
-                ?: return buildSimpleError(404, "Not Found", corsOrigin)
+            val coverBytes = if (resolvedStagedExternalAudio != null) {
+                externalAudioStagingStore?.extractEmbeddedCover(resolvedStagedExternalAudio.entry.stagedUri)
+            } else {
+                dataSource.extractEmbeddedCover(docUri)
+            } ?: return buildSimpleError(404, "Not Found", corsOrigin)
             if (coverBytes.isEmpty()) {
                 return buildSimpleError(404, "Not Found", corsOrigin)
             }
@@ -186,6 +183,9 @@ class AndroidLocalMediaProxy(
         }
 
         if (kind == "lyric") {
+            if (resolvedStagedExternalAudio != null) {
+                return buildSimpleError(404, "Not Found", corsOrigin)
+            }
             val meta = dataSource.queryFileMeta(docUri)
                 ?: return buildSimpleError(404, "Not Found", corsOrigin)
             val maxBytes = if (meta.size >= 0L) {
@@ -232,12 +232,35 @@ class AndroidLocalMediaProxy(
             )
         }
 
-        val meta = dataSource.queryFileMeta(docUri)
-            ?: return buildSimpleError(404, "Not Found", corsOrigin)
+        val meta = if (resolvedStagedExternalAudio != null) {
+            val file = resolvedStagedExternalAudio.file
+            LocalMediaFileMeta(
+                size = file.length(),
+                mimeType = resolvedStagedExternalAudio.entry.mimeType,
+                displayName = resolvedStagedExternalAudio.entry.displayName,
+            )
+        } else {
+            dataSource.queryFileMeta(docUri)
+        } ?: return buildSimpleError(404, "Not Found", corsOrigin)
         val resolvedMime = AndroidLocalLibraryHelper.guessMimeType(meta.displayName, meta.mimeType)
         val rangeHeader = findHeaderIgnoreCase(requestHeaders, "Range")
         val rangeResult = AndroidLocalLibraryHelper.parseByteRange(rangeHeader, meta.size)
         val cacheMaxAge = if (kind == "cover") 86400 else 3600
+
+        fun openResolvedStream(startOffset: Long): OpenedLocalMediaStream? {
+            if (resolvedStagedExternalAudio != null) {
+                return try {
+                    val fis = FileInputStream(resolvedStagedExternalAudio.file)
+                    if (startOffset > 0L) {
+                        fis.channel.position(startOffset)
+                    }
+                    OpenedLocalMediaStream(stream = fis, alreadyPositioned = true)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            return dataSource.openStream(docUri, startOffset)
+        }
 
         when (rangeResult) {
             is ByteRangeResult.Unsatisfiable -> {
@@ -282,7 +305,7 @@ class AndroidLocalMediaProxy(
                         stream = ByteArrayInputStream(ByteArray(0)),
                     )
                 }
-                val opened = dataSource.openStream(docUri, rangeResult.start)
+                val opened = openResolvedStream(rangeResult.start)
                     ?: return buildSimpleError(404, "Not Found", corsOrigin)
                 val bounded = RangedInputStream(
                     delegate = opened.stream,
@@ -322,7 +345,7 @@ class AndroidLocalMediaProxy(
                         stream = ByteArrayInputStream(ByteArray(0)),
                     )
                 }
-                val opened = dataSource.openStream(docUri, 0L)
+                val opened = openResolvedStream(0L)
                     ?: return buildSimpleError(404, "Not Found", corsOrigin)
                 val stream = if (opened.extraCloseable != null) {
                     RangedInputStream(
@@ -390,15 +413,8 @@ internal class AndroidContentResolverMediaDataSource(
         } catch (_: Exception) {
             return null
         }
-        if (uri.scheme.equals("file", ignoreCase = true)) {
-            val path = uri.path ?: return null
-            val file = java.io.File(path)
-            if (!file.isFile || !file.canRead()) return null
-            return LocalMediaFileMeta(
-                size = file.length(),
-                mimeType = AndroidLocalLibraryHelper.guessMimeType(file.name, null),
-                displayName = file.name,
-            )
+        if (!uri.scheme.equals("content", ignoreCase = true)) {
+            return null
         }
         val resolver = context.contentResolver
         var displayName: String? = null
@@ -453,19 +469,8 @@ internal class AndroidContentResolverMediaDataSource(
         } catch (_: Exception) {
             return null
         }
-        if (uri.scheme.equals("file", ignoreCase = true)) {
-            val path = uri.path ?: return null
-            val file = java.io.File(path)
-            if (!file.isFile || !file.canRead()) return null
-            return try {
-                val fis = FileInputStream(file)
-                if (startOffset > 0L) {
-                    fis.channel.position(startOffset)
-                }
-                OpenedLocalMediaStream(stream = fis, alreadyPositioned = true)
-            } catch (_: Exception) {
-                null
-            }
+        if (!uri.scheme.equals("content", ignoreCase = true)) {
+            return null
         }
         val resolver = context.contentResolver
         // Prefer ParcelFileDescriptor + FileChannel.position(startOffset) for O(1) seek on large FLAC/WAV files.
@@ -511,6 +516,9 @@ internal class AndroidContentResolverMediaDataSource(
         val uri = try {
             Uri.parse(documentUri)
         } catch (_: Exception) {
+            return null
+        }
+        if (!uri.scheme.equals("content", ignoreCase = true)) {
             return null
         }
         val retriever = MediaMetadataRetriever()
