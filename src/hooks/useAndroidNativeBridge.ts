@@ -1461,8 +1461,11 @@ export const useAndroidNativeBridge = ({
             }
         }
 
+        let lastStatePushAtMs = 0;
+
         const pushState = (overridePositionSec?: number) => {
             if (dismissalController.getState() !== 'none') return;
+            lastStatePushAtMs = Date.now();
             const displayAudioEl = getDisplayAudioElement?.() ?? audioRef?.current;
             const signalPos = currentTime.get();
             const audioPos = displayAudioEl?.currentTime;
@@ -1485,7 +1488,7 @@ export const useAndroidNativeBridge = ({
                     : Math.max(0, Math.round(fallbackDurMs)));
             const rawPosMs = Number.isFinite(posSec) && posSec > 0 ? Math.round(posSec * 1000) : 0;
             const safePosMs = safeDurMs > 0 ? Math.min(rawPosMs, safeDurMs) : rawPosMs;
-            const activeAudioSrc = audioRef?.current?.currentSrc || audioRef?.current?.src || storeAudioSrc;
+            const activeAudioSrc = displayAudioEl?.currentSrc || displayAudioEl?.src || storeAudioSrc;
             const requiresNetwork = resolveTrackRequiresNetwork(currentSong, activeAudioSrc);
             const mediaId = resolveSongMediaId(currentSong);
             const payload: AndroidMediaStatePayload = {
@@ -1535,10 +1538,16 @@ export const useAndroidNativeBridge = ({
                 pushState();
             }
         };
+        const handleAudioTimeUpdate = () => {
+            if (!effectiveIsPlaying || !displayAudioEl || dismissalController.getState() !== 'none') return;
+            if (Date.now() - lastStatePushAtMs < POSITION_SYNC_INTERVAL_MS) return;
+            pushState();
+        };
         if (displayAudioEl && typeof displayAudioEl.addEventListener === 'function') {
             displayAudioEl.addEventListener('seeked', handleAudioSeeked);
             displayAudioEl.addEventListener('loadedmetadata', handleAudioDurationReady);
             displayAudioEl.addEventListener('durationchange', handleAudioDurationReady);
+            displayAudioEl.addEventListener('timeupdate', handleAudioTimeUpdate);
         }
 
         let timer: number | null = null;
@@ -1560,6 +1569,7 @@ export const useAndroidNativeBridge = ({
                 displayAudioEl.removeEventListener('seeked', handleAudioSeeked);
                 displayAudioEl.removeEventListener('loadedmetadata', handleAudioDurationReady);
                 displayAudioEl.removeEventListener('durationchange', handleAudioDurationReady);
+                displayAudioEl.removeEventListener('timeupdate', handleAudioTimeUpdate);
             }
             if (pushMediaStateRef.current === pushState) {
                 pushMediaStateRef.current = null;

@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -112,12 +113,19 @@ internal data class BrowseMediaItemSpec(
     val playable: Boolean,
 )
 
+internal enum class NotificationActionDeliveryMode {
+    BROADCAST,
+    SERVICE,
+    FOREGROUND_SERVICE,
+}
+
 internal data class MediaNotificationActionSpec(
     val id: String,
     val iconRes: Int,
     val label: String,
     val intentAction: String,
     val requestCode: Int,
+    val deliveryMode: NotificationActionDeliveryMode = NotificationActionDeliveryMode.BROADCAST,
 )
 
 internal data class MediaNotificationLayoutSpec(
@@ -171,6 +179,8 @@ internal class PlaybackWakeLockController(
     private val shouldKeepRenewing: () -> Boolean,
     private val leaseMs: Long = MediaPlaybackService.WAKE_LOCK_LEASE_MS,
     private val renewIntervalMs: Long = MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS,
+    private val isNativeAudioActive: () -> Boolean = { false },
+    private val isBufferingOnly: () -> Boolean = { false },
 ) {
     init {
         require(leaseMs > 0L) { "leaseMs must be positive" }
@@ -227,11 +237,22 @@ internal class PlaybackWakeLockController(
     fun onRenewTick() {
         renewScheduled = false
         val now = nowElapsedMs()
-        val heartbeatExpired = lastHeartbeatAtElapsedMs != Long.MIN_VALUE &&
-            (now - lastHeartbeatAtElapsedMs) >= leaseMs
-        if (!renewing || !shouldKeepRenewing() || heartbeatExpired) {
+        if (!renewing || !shouldKeepRenewing()) {
             renewing = false
             cancelRenew()
+            return
+        }
+        val bufferingOnly = isBufferingOnly()
+        val shouldContinue = PlaybackPowerLockPolicy.shouldContinueWakeLockRenewal(
+            isPlaying = !bufferingOnly,
+            isBuffering = bufferingOnly,
+            nowElapsedMs = now,
+            lastHeartbeatAtElapsedMs = lastHeartbeatAtElapsedMs,
+            leaseMs = leaseMs,
+            isNativeAudioActive = isNativeAudioActive,
+        )
+        if (!shouldContinue) {
+            release()
             return
         }
         acquireLease(now)
@@ -357,6 +378,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
          * Minimum renewal throttle interval for `PARTIAL_WAKE_LOCK` during active playback.
          */
         const val WAKE_LOCK_RENEW_INTERVAL_MS = PlaybackPowerLockPolicy.DEFAULT_WAKE_LOCK_MIN_RENEW_INTERVAL_MS
+
+        /**
+         * Maximum continuous duration to hold `PARTIAL_WAKE_LOCK` and `WifiLock` while stalled
+         * in pure buffering (`isBuffering && !isPlaying`) before releasing locks to protect battery.
+         */
+        const val BUFFERING_LOCK_BUDGET_MS = PlaybackPowerLockPolicy.DEFAULT_BUFFERING_LOCK_BUDGET_MS
 
         /**
          * Keep the foreground notification marked ongoing briefly across next/previous track
@@ -589,7 +616,28 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             isPlaying: Boolean,
             pendingForegroundStart: Boolean,
             force: Boolean,
-        ): Boolean = pendingForegroundStart
+            isBuffering: Boolean = false,
+        ): Boolean = pendingForegroundStart || isPlaying || isBuffering
+
+        internal fun resolveNotificationActionDeliveryMode(
+            intentAction: String,
+            isForeground: Boolean,
+            sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+        ): NotificationActionDeliveryMode {
+            val useServiceChannel = when (intentAction) {
+                ACTION_PLAY, ACTION_TOGGLE -> true
+                ACTION_NEXT, ACTION_PREVIOUS -> !isForeground
+                else -> false
+            }
+            if (!useServiceChannel) {
+                return NotificationActionDeliveryMode.BROADCAST
+            }
+            return if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+                NotificationActionDeliveryMode.FOREGROUND_SERVICE
+            } else {
+                NotificationActionDeliveryMode.SERVICE
+            }
+        }
 
         internal fun resolveNotificationSmallIcon(isPlaying: Boolean): Int =
             if (isPlaying) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause
@@ -760,6 +808,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     private val artworkScopeTag = Any()
     @Volatile
     internal var transitionGraceUntilMs: Long = 0L
+    @Volatile
+    internal var bufferingLockStartedAtElapsedMs: Long = Long.MIN_VALUE
+    @Volatile
+    internal var bufferingLockTimedOut: Boolean = false
     private var noisyReceiverRegistered: Boolean = false
     private var controlReceiverRegistered: Boolean = false
     private var lastPublishedVisualKey: MediaNotificationVisualKey? = null
@@ -791,23 +843,26 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             null
         }
     }
-    private val wakeLockController by lazy {
+    private val platformWakeLockHandle = object : WakeLockHandle {
+        override val isHeld: Boolean
+            get() = wakeLock?.isHeld == true
+
+        override fun acquire(timeoutMs: Long) {
+            wakeLock?.acquire(timeoutMs)
+        }
+
+        override fun release() {
+            wakeLock?.release()
+        }
+    }
+    internal val wakeLockController by lazy {
         PlaybackWakeLockController(
-            handle = object : WakeLockHandle {
-                override val isHeld: Boolean
-                    get() = wakeLock?.isHeld == true
-
-                override fun acquire(timeoutMs: Long) {
-                    wakeLock?.acquire(timeoutMs)
-                }
-
-                override fun release() {
-                    wakeLock?.release()
-                }
-            },
+            handle = wakeLockHandle(),
             scheduler = mainScheduler,
             nowElapsedMs = { currentElapsedRealtimeMs() },
-            shouldKeepRenewing = { isAliveForUpdates() && isPlaybackActive },
+            shouldKeepRenewing = { isAliveForUpdates() && isPlaybackActive && !isBufferingLockBudgetExceededNow() },
+            isNativeAudioActive = { isNativeMediaAudioActive() },
+            isBufferingOnly = { !isPlaying && isBuffering },
         )
     }
     private val platformWifiLockHandle = object : WifiLockHandle {
@@ -925,6 +980,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
+    internal val deferredBufferingTimeoutRunnable = Runnable {
+        if (!isAliveForUpdates()) return@Runnable
+        if (!isPlaying && isBuffering) {
+            bufferingLockTimedOut = true
+            releaseLocks()
+        }
+    }
+
     internal val deferredTransitionGraceExpiryRunnable = Runnable {
         if (!isAliveForUpdates()) return@Runnable
         if (!isPlaybackActive) {
@@ -940,6 +1003,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             publishNotification()
             performDetachForeground()
             isForeground = false
+            try {
+                val detachedKey = currentVisualKey()
+                performNotify(performBuildNotification())
+                lastPublishedVisualKey = detachedKey
+            } catch (err: Exception) {
+                Log.w(TAG, "Failed to refresh detached notification intents (${err.javaClass.simpleName})")
+            }
         }
     }
 
@@ -998,10 +1068,35 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             transientInterruptionGraceMs = TRANSIENT_INTERRUPTION_LOCK_GRACE_MS,
         )
 
+    private fun startBufferingLockTimer(nowMs: Long = currentElapsedRealtimeMs()) {
+        bufferingLockStartedAtElapsedMs = nowMs
+        bufferingLockTimedOut = false
+        removeMainCallback(deferredBufferingTimeoutRunnable)
+        postDelayedOnMain(deferredBufferingTimeoutRunnable, BUFFERING_LOCK_BUDGET_MS)
+    }
+
+    internal fun resetBufferingLockTimer() {
+        bufferingLockStartedAtElapsedMs = Long.MIN_VALUE
+        bufferingLockTimedOut = false
+        removeMainCallback(deferredBufferingTimeoutRunnable)
+    }
+
+    internal fun isBufferingLockBudgetExceededNow(nowMs: Long = currentElapsedRealtimeMs()): Boolean =
+        bufferingLockTimedOut || PlaybackPowerLockPolicy.isBufferingLockBudgetExceeded(
+            isPlaying = isPlaying,
+            isBuffering = isBuffering,
+            bufferingStartedAtElapsedMs = bufferingLockStartedAtElapsedMs,
+            nowElapsedMs = nowMs,
+            maxBufferingLockMs = BUFFERING_LOCK_BUDGET_MS,
+        )
+
     private fun onAudioInterruptionObserved(event: AudioInterruptionEvent) {
         if (!isAliveForUpdates()) return
         audioInterruptionListener?.invoke(event)
         audioInterruptionObserver?.syncLegacyModePolling()
+        if (event.active && !isPlaybackActive) {
+            PlaybackPowerLockPolicy.syncWifiLock(wifiLockHandle(), shouldHold = false)
+        }
         // If playback is already paused when a transient interruption ends, collapse to normal grace.
         if (!event.active && !isPlaybackActive) {
             removeMainCallback(deferredLockReleaseRunnable)
@@ -1327,7 +1422,43 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         return createMediaSessionCallback().onMediaButtonEvent(intent)
     }
 
+    internal open fun wakeLockHandle(): WakeLockHandle = platformWakeLockHandle
+
     internal open fun wifiLockHandle(): WifiLockHandle? = platformWifiLockHandle
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+    internal open fun readActiveAudioPlaybackUsagesApi26(): List<Int>? {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        return try {
+            am.activePlaybackConfigurations.map { cfg ->
+                cfg.audioAttributes?.usage ?: AudioAttributes.USAGE_UNKNOWN
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal open fun readLegacyIsMusicActive(): Boolean {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return try {
+            am.isMusicActive
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal open fun isNativeMediaAudioActive(): Boolean {
+        return if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+            val usages = readActiveAudioPlaybackUsagesApi26()
+            if (usages != null) {
+                PlaybackPowerLockPolicy.hasActiveMediaPlaybackUsage(usages)
+            } else {
+                readLegacyIsMusicActive()
+            }
+        } else {
+            readLegacyIsMusicActive()
+        }
+    }
 
     internal open fun recentPlaybackStore(): RecentPlaybackStore? = recentPlaybackStoreLazy.value
 
@@ -1519,14 +1650,16 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 performSetMediaSessionActive(true)
                 cancelPausedForegroundDetach()
                 cancelTransitionGraceExpiry()
+                resetBufferingLockTimer()
                 transitionGraceUntilMs = 0L
                 isPlaying = true
                 isBuffering = false
                 positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
                 syncPlaybackLocks(playing = true)
                 updateMediaSessionState()
-                publishNotification()
-                listener.invoke("play", null)
+                if (publishNotification()) {
+                    listener.invoke("play", null)
+                }
             }
             "pause", "stop" -> {
                 val nowMs = currentElapsedRealtimeMs()
@@ -1539,6 +1672,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 )
                 positionUpdatedAtElapsedMs = nowMs
                 cancelTransitionGraceExpiry()
+                resetBufferingLockTimer()
                 transitionGraceUntilMs = 0L
                 isPlaying = false
                 isBuffering = false
@@ -1551,6 +1685,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             "next", "previous" -> {
                 performSetMediaSessionActive(true)
                 cancelPausedForegroundDetach()
+                resetBufferingLockTimer()
                 transitionGraceUntilMs = currentElapsedRealtimeMs() + TRANSITION_ONGOING_GRACE_MS
                 scheduleTransitionGraceExpiry()
                 holdLocksForTransition()
@@ -1569,13 +1704,32 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 val target = clampSeekPosition(currentPos + delta, durationMs)
                 positionMs = target
                 positionUpdatedAtElapsedMs = nowMs
+                if (!isPlaying && isBuffering) {
+                    val wasTimedOut = bufferingLockTimedOut
+                    startBufferingLockTimer(nowMs)
+                    if (wasTimedOut) {
+                        acquireLocks()
+                    }
+                } else {
+                    resetBufferingLockTimer()
+                }
                 updateMediaSessionState()
                 listener.invoke("seekTo", target)
             }
             "seekTo" -> {
+                val nowMs = currentElapsedRealtimeMs()
                 val clamped = clampSeekPosition(requestedPosMs ?: 0L, durationMs)
                 positionMs = clamped
-                positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
+                positionUpdatedAtElapsedMs = nowMs
+                if (!isPlaying && isBuffering) {
+                    val wasTimedOut = bufferingLockTimedOut
+                    startBufferingLockTimer(nowMs)
+                    if (wasTimedOut) {
+                        acquireLocks()
+                    }
+                } else {
+                    resetBufferingLockTimer()
+                }
                 updateMediaSessionState()
                 listener.invoke("seekTo", clamped)
             }
@@ -1584,6 +1738,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 dismissedByUser = true
                 cancelPausedForegroundDetach()
                 cancelTransitionGraceExpiry()
+                resetBufferingLockTimer()
                 transitionGraceUntilMs = 0L
                 isPlaying = false
                 isBuffering = false
@@ -1623,19 +1778,35 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         val nextBuffering = state.isBuffering && !state.isPlaying
         val nextActive = state.isPlaying || nextBuffering
 
+        val nextMediaId = state.mediaId.trim().ifEmpty {
+            RecentPlaybackStore.buildFallbackMediaId(cleanTitle, cleanArtist, cleanAlbum)
+        }
+        val trackChanged = nextMediaId != currentMediaId ||
+            cleanTitle != currentTitle ||
+            cleanArtist != currentArtist ||
+            cleanAlbum != currentAlbum
+        val nowMs = currentElapsedRealtimeMs()
+
         val coverChanged = cleanCoverUrl != currentCoverUrl
         currentTitle = cleanTitle
         currentArtist = cleanArtist
         currentAlbum = cleanAlbum
-        currentMediaId = state.mediaId.trim().ifEmpty {
-            RecentPlaybackStore.buildFallbackMediaId(cleanTitle, cleanArtist, cleanAlbum)
-        }
+        currentMediaId = nextMediaId
         currentRequiresNetwork = state.requiresNetwork
         isPlaying = state.isPlaying
         isBuffering = nextBuffering
         durationMs = dur
         positionMs = pos
-        positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
+        positionUpdatedAtElapsedMs = nowMs
+
+        if (state.isPlaying || !nextBuffering) {
+            resetBufferingLockTimer()
+        } else if (bufferingLockStartedAtElapsedMs == Long.MIN_VALUE || trackChanged) {
+            startBufferingLockTimer(nowMs)
+        } else if (isBufferingLockBudgetExceededNow(nowMs)) {
+            bufferingLockTimedOut = true
+            removeMainCallback(deferredBufferingTimeoutRunnable)
+        }
 
         if (state.title.isNotBlank()) {
             recentPlaybackStore()?.recordState(state.copy(mediaId = currentMediaId))
@@ -1724,6 +1895,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal open fun acquireLocks() {
         removeMainCallback(deferredLockReleaseRunnable)
+        val nowMs = currentElapsedRealtimeMs()
+        val bufferingExceeded = isBufferingLockBudgetExceededNow(nowMs)
+        if (!isPlaying && isBuffering && bufferingExceeded) {
+            bufferingLockTimedOut = true
+            wakeLockController.release()
+            PlaybackPowerLockPolicy.syncWifiLock(wifiLockHandle(), shouldHold = false)
+            return
+        }
         try {
             if (isPlaybackActive) {
                 wakeLockController.acquireForPlayback()
@@ -1731,8 +1910,11 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 wakeLockController.acquireForTransition()
             }
             val shouldHoldWifi = PlaybackPowerLockPolicy.shouldHoldWifiLock(
-                isActive = isPlaybackActive || currentElapsedRealtimeMs() < transitionGraceUntilMs,
+                isPlaying = isPlaying,
+                isBuffering = isBuffering,
                 requiresNetwork = currentRequiresNetwork,
+                inTransitionGrace = nowMs < transitionGraceUntilMs,
+                bufferingBudgetExceeded = bufferingExceeded,
             )
             PlaybackPowerLockPolicy.syncWifiLock(wifiLockHandle(), shouldHoldWifi)
         } catch (err: Exception) {
@@ -1758,6 +1940,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         } else {
             unregisterNoisyReceiver()
             wakeLockController.onPlaybackPaused()
+            if (PlaybackPowerLockPolicy.shouldReleaseWifiLockImmediatelyOnPause(isPausedByExternalInterruption())) {
+                PlaybackPowerLockPolicy.syncWifiLock(wifiLockHandle(), shouldHold = false)
+            }
             removeMainCallback(deferredLockReleaseRunnable)
             postDelayedOnMain(deferredLockReleaseRunnable, resolveCurrentLockReleaseGraceMs())
         }
@@ -1986,37 +2171,71 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             ongoing = resolveEffectiveOngoing(isPlaying, nowElapsedMs, transitionGraceUntilMs, isBuffering),
         )
 
-    internal fun publishNotification(force: Boolean = false) {
-        if (!isAliveForUpdates()) return
+    private fun rollbackFailedForegroundPromotion() {
+        cancelPausedForegroundDetach()
+        cancelTransitionGraceExpiry()
+        resetBufferingLockTimer()
+        transitionGraceUntilMs = 0L
+        isPlaying = false
+        isBuffering = false
+        positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
+        unregisterNoisyReceiver()
+        releaseLocks()
+        updateMediaSessionState()
+        try {
+            val pausedKey = currentVisualKey()
+            performNotify(performBuildNotification())
+            lastPublishedVisualKey = pausedKey
+        } catch (notifyErr: Exception) {
+            Log.w(TAG, "Failed to post paused notification after foreground rollback (${notifyErr.javaClass.simpleName})")
+        }
+        actionListener?.invoke("pause", null)
+    }
+
+    internal fun publishNotification(force: Boolean = false): Boolean {
+        if (!isAliveForUpdates()) return false
         val nextKey = currentVisualKey()
         if (!shouldRepostNotification(isForeground, lastPublishedVisualKey, nextKey, force)) {
-            return
+            return true
         }
         val notification = performBuildNotification()
         if (!isForeground) {
+            val wasPlaybackActive = isPlaybackActive
             val foregroundMandatory = isForegroundPromotionMandatory(
                 isPlaying = isPlaying,
                 pendingForegroundStart = pendingForegroundStart,
                 force = force,
+                isBuffering = isBuffering,
             )
             try {
                 performStartForeground(notification)
                 isForeground = true
                 pendingForegroundStart = false
                 lastPublishedVisualKey = nextKey
+                return true
             } catch (err: Exception) {
-                if (foregroundMandatory) {
+                if (pendingForegroundStart) {
                     Log.w(TAG, "Mandatory startForeground failed; releasing locks and stopping service", err)
+                    if (wasPlaybackActive) {
+                        actionListener?.invoke("pause", null)
+                    }
                     initiateStop(satisfyPendingForeground = false)
+                    return false
+                } else if (foregroundMandatory) {
+                    Log.w(TAG, "Active playback startForeground failed; rolling back to paused state", err)
+                    rollbackFailedForegroundPromotion()
+                    return false
                 } else {
                     Log.w(TAG, "startForeground fell back to NotificationManager.notify", err)
                     performNotify(notification)
                     lastPublishedVisualKey = nextKey
+                    return true
                 }
             }
         } else {
             performNotify(notification)
             lastPublishedVisualKey = nextKey
+            return true
         }
     }
 
@@ -2030,6 +2249,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 label = resolveActionLabel(R.string.media_action_pause, "Pause"),
                 intentAction = ACTION_PAUSE,
                 requestCode = 2,
+                deliveryMode = resolveNotificationActionDeliveryMode(ACTION_PAUSE, isForeground, sdkIntProvider),
             )
         } else {
             MediaNotificationActionSpec(
@@ -2038,6 +2258,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 label = resolveActionLabel(R.string.media_action_play, "Play"),
                 intentAction = ACTION_PLAY,
                 requestCode = 2,
+                deliveryMode = resolveNotificationActionDeliveryMode(ACTION_PLAY, isForeground, sdkIntProvider),
             )
         }
         return MediaNotificationLayoutSpec(
@@ -2048,6 +2269,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     label = resolveActionLabel(R.string.media_action_previous, "Previous"),
                     intentAction = ACTION_PREVIOUS,
                     requestCode = 1,
+                    deliveryMode = resolveNotificationActionDeliveryMode(ACTION_PREVIOUS, isForeground, sdkIntProvider),
                 ),
                 playPauseAction,
                 MediaNotificationActionSpec(
@@ -2056,6 +2278,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     label = resolveActionLabel(R.string.media_action_next, "Next"),
                     intentAction = ACTION_NEXT,
                     requestCode = 3,
+                    deliveryMode = resolveNotificationActionDeliveryMode(ACTION_NEXT, isForeground, sdkIntProvider),
                 ),
                 MediaNotificationActionSpec(
                     id = "close",
@@ -2063,6 +2286,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     label = resolveActionLabel(R.string.media_action_close, "Close"),
                     intentAction = ACTION_CLOSE,
                     requestCode = 5,
+                    deliveryMode = resolveNotificationActionDeliveryMode(ACTION_CLOSE, isForeground, sdkIntProvider),
                 ),
             ),
             compactActionIndices = listOf(0, 1, 2),
@@ -2107,7 +2331,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             builder.addAction(
                 actionSpec.iconRes,
                 actionSpec.label,
-                broadcastActionIntent(actionSpec.intentAction, actionSpec.requestCode),
+                notificationActionIntent(actionSpec),
             )
         }
 
@@ -2120,6 +2344,50 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         return builder
             .setStyle(mediaStyle)
             .build()
+    }
+
+    private fun notificationActionIntent(actionSpec: MediaNotificationActionSpec): PendingIntent =
+        when (actionSpec.deliveryMode) {
+            NotificationActionDeliveryMode.BROADCAST ->
+                broadcastActionIntent(actionSpec.intentAction, actionSpec.requestCode)
+            NotificationActionDeliveryMode.FOREGROUND_SERVICE ->
+                foregroundServiceActionIntent(actionSpec.intentAction, actionSpec.requestCode)
+            NotificationActionDeliveryMode.SERVICE ->
+                serviceActionIntent(actionSpec.intentAction, actionSpec.requestCode)
+        }
+
+    private fun foregroundServiceActionIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, MediaPlaybackService::class.java).apply {
+            this.action = action
+            putExtra(EXTRA_STARTED_FOREGROUND, true)
+        }
+        return if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+            PendingIntent.getForegroundService(
+                this,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        } else {
+            PendingIntent.getService(
+                this,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+    }
+
+    private fun serviceActionIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, MediaPlaybackService::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     /**
@@ -2286,6 +2554,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         cancelPausedForegroundDetach()
         cancelTransitionGraceExpiry()
         cancelColdStartResumeTimeout()
+        resetBufferingLockTimer()
         transitionGraceUntilMs = 0L
         isPlaying = false
         isBuffering = false
@@ -2307,8 +2576,15 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Clear active foreground playback & notification while preserving RecentPlaybackStore
-        // so Android 11+ EXTRA_RECENT media resumption remains available after task removal.
+        if (isPlaybackActive && isForeground) {
+            // Respect android:stopWithTask="false" while active foreground playback is running.
+            // Final cleanup occurs when the host Activity is actually destroyed via dispatchClear().
+            super.onTaskRemoved(rootIntent)
+            return
+        }
+        // When paused, idle, or unprotected, synchronize WebView <audio> shutdown before stopping
+        // the service, while preserving RecentPlaybackStore for Android 11+ EXTRA_RECENT resumption.
+        actionListener?.invoke("close", null)
         initiateStop(satisfyPendingForeground = true)
         super.onTaskRemoved(rootIntent)
     }

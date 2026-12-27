@@ -1291,11 +1291,13 @@ describe('Android background audio transport and autoplay continuity', () => {
 });
 
 describe('useAndroidNativeBridge display-deck alignment and unified seek delegation', () => {
-    const createDeckElement = (currentTime: number, duration: number) => {
+    const createDeckElement = (currentTime: number, duration: number, src = '') => {
         const listeners = new Map<string, Set<() => void>>();
         return {
             currentTime,
             duration,
+            src,
+            currentSrc: src,
             addEventListener: vi.fn((event: string, fn: () => void) => {
                 if (!listeners.has(event)) listeners.set(event, new Set());
                 listeners.get(event)!.add(fn);
@@ -1513,5 +1515,130 @@ describe('useAndroidNativeBridge display-deck alignment and unified seek delegat
             durationMs: 226000,
             positionMs: 226000,
         }));
+    });
+
+    it('resolves requiresNetwork from getDisplayAudioElement instead of audioRef during Automix dual-deck switch', async () => {
+        const { plugin } = installPlugin();
+        const localDisplayDeck = createDeckElement(12, 210, 'http://localhost/__folia_local_media/track.flac');
+        const onlineOtherDeck = createDeckElement(190, 200, 'https://m8.music.126.net/stream.mp3');
+        const audioRef = { current: onlineOtherDeck as unknown as HTMLAudioElement };
+        const timeSignal = motionValue(12);
+
+        function Probe() {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PLAYING,
+                duration: 210,
+                currentTime: timeSignal,
+                audioRef,
+                getDisplayAudioElement: () => localDisplayDeck as unknown as HTMLAudioElement,
+                activeDeck: 'B',
+                isShowingTail: true,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+            await Promise.resolve();
+        });
+
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            requiresNetwork: false,
+        }));
+    });
+
+    it('pushes throttled playback state on displayAudioEl timeupdate and cleans up listener on deck switch', async () => {
+        const { plugin } = installPlugin();
+        const deckA = createDeckElement(10, 200, 'https://m8.music.126.net/a.mp3');
+        const deckB = createDeckElement(5, 240, 'https://m8.music.126.net/b.mp3');
+        const audioRef = { current: deckA as unknown as HTMLAudioElement };
+        const timeSignal = motionValue(10);
+
+        let nowMs = 100_000;
+        const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+        let displayedDeck = deckA;
+        const getDisplayAudioElement = () => displayedDeck as unknown as HTMLAudioElement;
+
+        function Probe({ activeDeck, playerState }: { activeDeck: 'A' | 'B'; playerState: PlayerState }) {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState,
+                duration: 200,
+                currentTime: timeSignal,
+                audioRef,
+                getDisplayAudioElement,
+                activeDeck,
+                isShowingTail: false,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        try {
+            root = createRoot(document.createElement('div'));
+            await act(async () => {
+                root!.render(React.createElement(Probe, { activeDeck: 'A', playerState: PlayerState.PLAYING }));
+                await Promise.resolve();
+            });
+
+            expect(deckA.listenerCount('timeupdate')).toBe(1);
+            plugin.updateMediaState.mockClear();
+
+            // Within 10s throttle window -> timeupdate must NOT push.
+            nowMs += 4_000;
+            timeSignal.set(14);
+            deckA.dispatch('timeupdate');
+            expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+            // Once 10s elapses -> timeupdate pushes updated position even if setInterval was throttled.
+            nowMs += 6_500;
+            timeSignal.set(20.5);
+            deckA.dispatch('timeupdate');
+            expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+            expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+                positionMs: 20500,
+            }));
+
+            // Subsequent immediate timeupdate within new 10s window is throttled again.
+            plugin.updateMediaState.mockClear();
+            nowMs += 2_000;
+            deckA.dispatch('timeupdate');
+            expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+            // Deck switch unbinds timeupdate from deckA and binds to deckB.
+            displayedDeck = deckB;
+            audioRef.current = deckB as unknown as HTMLAudioElement;
+            await act(async () => {
+                root!.render(React.createElement(Probe, { activeDeck: 'B', playerState: PlayerState.PLAYING }));
+                await Promise.resolve();
+            });
+            expect(deckA.listenerCount('timeupdate')).toBe(0);
+            expect(deckB.listenerCount('timeupdate')).toBe(1);
+        } finally {
+            dateNowSpy.mockRestore();
+        }
     });
 });
