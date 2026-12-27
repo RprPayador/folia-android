@@ -1309,6 +1309,7 @@ class FoliaAndroidPlugin : Plugin() {
         put("immersive", state.immersive)
         put("statusBarVisible", state.statusBarVisible)
         put("navigationBarVisible", state.navigationBarVisible)
+        put("isInMultiWindowMode", state.isInMultiWindowMode)
     }
 
     @PluginMethod

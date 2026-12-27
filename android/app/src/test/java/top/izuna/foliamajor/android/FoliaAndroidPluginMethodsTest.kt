@@ -471,6 +471,7 @@ class FoliaAndroidPluginMethodsTest {
                 immersive = true,
                 statusBarVisible = false,
                 navigationBarVisible = false,
+                isInMultiWindowMode = true,
             )
             val recordedLight = AtomicReference<Boolean?>()
             val recordedImmersive = AtomicReference<Boolean?>()
@@ -486,6 +487,7 @@ class FoliaAndroidPluginMethodsTest {
             assertEquals(36, hostInsetsCall.resolvedData.get()?.getInt("top"))
             assertEquals(24, hostInsetsCall.resolvedData.get()?.getInt("bottom"))
             assertEquals(true, hostInsetsCall.resolvedData.get()?.getBoolean("immersive"))
+            assertEquals(true, hostInsetsCall.resolvedData.get()?.getBoolean("isInMultiWindowMode"))
 
             val hostImmersiveCall = CapturingPluginCall("getImmersiveMode")
             plugin.getImmersiveMode(hostImmersiveCall)

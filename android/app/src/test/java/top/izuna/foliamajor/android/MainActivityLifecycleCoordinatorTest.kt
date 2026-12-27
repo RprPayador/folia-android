@@ -427,6 +427,7 @@ class MainActivityLifecycleCoordinatorTest {
         assertEquals(EdgeInsetsPx(left = 0, top = 0, right = 0, bottom = 0), normal.forwardedImeInsets)
         assertEquals(SafeInsetsDp(top = 32, right = 0, bottom = 24, left = 0), normal.systemBarsState.insets)
         assertFalse(normal.systemBarsState.immersive)
+        assertFalse(normal.systemBarsState.isInMultiWindowMode)
 
         // 普通模式、软键盘弹出：decorView 应用 IME 底部 padding，转发底部安全区与 IME insets 全部归零避免视口双重压缩。
         val normalWithIme = MainActivityEdgeToEdgePolicy.compute(
@@ -460,6 +461,7 @@ class MainActivityLifecycleCoordinatorTest {
         assertEquals(cutoutOnly, immersive.forwardedInsets)
         assertEquals(SafeInsetsDp(top = 22, right = 0, bottom = 0, left = 0), immersive.systemBarsState.insets)
         assertTrue(immersive.systemBarsState.immersive)
+        assertFalse(immersive.systemBarsState.isInMultiWindowMode)
 
         // 多窗口 / 分屏模式下即使请求沉浸式，也强制降级为非沉浸并保留完整 systemBars（含 captionBar）与 cutout。
         val freeformSysAndCutout = EdgeInsetsPx(left = 0, top = 120, right = 0, bottom = 72)
@@ -483,6 +485,7 @@ class MainActivityLifecycleCoordinatorTest {
         assertFalse(multiWindowImmersive.systemBarsState.immersive)
         assertTrue(multiWindowImmersive.systemBarsState.statusBarVisible)
         assertTrue(multiWindowImmersive.systemBarsState.navigationBarVisible)
+        assertTrue(multiWindowImmersive.systemBarsState.isInMultiWindowMode)
     }
 
     @Test

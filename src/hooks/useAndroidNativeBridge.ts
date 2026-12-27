@@ -522,6 +522,12 @@ const applySystemBarsState = (state: Partial<AndroidSystemBarsState> | null | un
             root.setAttribute('data-android-immersive', next);
         }
     }
+    if (typeof state.isInMultiWindowMode === 'boolean') {
+        const next = state.isInMultiWindowMode ? 'true' : 'false';
+        if (root.getAttribute('data-android-multi-window') !== next) {
+            root.setAttribute('data-android-multi-window', next);
+        }
+    }
 };
 
 /**

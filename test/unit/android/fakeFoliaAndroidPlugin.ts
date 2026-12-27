@@ -193,6 +193,7 @@ export const resetAndroidDocumentRootStyles = () => {
     const root = document.documentElement;
     root.removeAttribute('data-android-app');
     root.removeAttribute('data-android-immersive');
+    root.removeAttribute('data-android-multi-window');
     root.style.removeProperty('--android-safe-top');
     root.style.removeProperty('--android-safe-right');
     root.style.removeProperty('--android-safe-bottom');

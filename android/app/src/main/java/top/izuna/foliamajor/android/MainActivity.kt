@@ -652,6 +652,7 @@ class MainActivity : BridgeActivity() {
                     statusBarVisible = statusBarVisible,
                     navigationBarVisible = navigationBarVisible,
                     imeVisible = imeVisible,
+                    isInMultiWindowMode = multiWindowMode,
                 )
             } else {
                 currentSystemBarsState.copy(
@@ -659,6 +660,7 @@ class MainActivity : BridgeActivity() {
                     immersive = effectiveImmersive,
                     statusBarVisible = !effectiveImmersive,
                     navigationBarVisible = !effectiveImmersive,
+                    isInMultiWindowMode = multiWindowMode,
                 )
             }
             if (systemBarsTracker.update(next)) {
@@ -1011,6 +1013,17 @@ class MainActivity : BridgeActivity() {
         )
     }
 
+    private fun syncMultiWindowSystemBarsState(multiWindow: Boolean) {
+        val effectiveImmersive = resolveEffectiveImmersive(multiWindow)
+        val next = systemBarsTracker.snapshot().copy(
+            immersive = effectiveImmersive,
+            isInMultiWindowMode = multiWindow,
+        )
+        if (systemBarsTracker.update(next)) {
+            dispatchSystemBarsState(next)
+        }
+    }
+
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         MainActivityWindowResyncCoordinator.resyncOnWindowOrConfigChange(
@@ -1021,6 +1034,7 @@ class MainActivity : BridgeActivity() {
             handleUiModeConfigurationChange = ::handleUiModeConfigurationChange,
             applyImmersiveForMultiWindow = { multiWindow ->
                 applyImmersiveToWindow(resolveEffectiveImmersive(multiWindow))
+                syncMultiWindowSystemBarsState(multiWindow)
             },
             applyNativeSurfaceBackground = ::applyNativeSurfaceBackground,
             requestApplyInsets = { ViewCompat.requestApplyInsets(window.decorView) },

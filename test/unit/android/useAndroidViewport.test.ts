@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAndroidViewport, type AndroidViewportState } from '../../../src/components/android/useAndroidViewport';
+import { ANDROID_INSETS_CHANGED_EVENT } from '../../../src/utils/androidRuntime';
 
 // Verifies useAndroidViewport initial classification, rAF coalescing across resize/orientation events, no-op suppression, and unmount cleanup.
 
@@ -17,6 +18,7 @@ describe('useAndroidViewport', () => {
     let container: HTMLDivElement;
     let root: Root;
     let originalScreenOrientation: unknown;
+    let originalCapacitor: unknown;
     let rafQueue: Map<number, FrameRequestCallback>;
     let nextRafId: number;
     let rafSpy: ReturnType<typeof vi.fn>;
@@ -28,6 +30,8 @@ describe('useAndroidViewport', () => {
         root = createRoot(container);
 
         originalScreenOrientation = (window.screen as { orientation?: unknown }).orientation;
+        originalCapacitor = (window as unknown as { Capacitor?: unknown }).Capacitor;
+        document.documentElement.removeAttribute('data-android-multi-window');
         rafQueue = new Map<number, FrameRequestCallback>();
         nextRafId = 1;
         rafSpy = vi.fn((cb: FrameRequestCallback) => {
@@ -53,6 +57,8 @@ describe('useAndroidViewport', () => {
             configurable: true,
             writable: true,
         });
+        (window as unknown as { Capacitor?: unknown }).Capacitor = originalCapacitor;
+        document.documentElement.removeAttribute('data-android-multi-window');
         vi.unstubAllGlobals();
         vi.restoreAllMocks();
     });
@@ -200,6 +206,7 @@ describe('useAndroidViewport', () => {
 
         expect(addWindowSpy).toHaveBeenCalledWith('resize', expect.any(Function));
         expect(addWindowSpy).toHaveBeenCalledWith('orientationchange', expect.any(Function));
+        expect(addWindowSpy).toHaveBeenCalledWith(ANDROID_INSETS_CHANGED_EVENT, expect.any(Function));
         expect(addOrientationSpy).toHaveBeenCalledWith('change', expect.any(Function));
 
         // Schedule a pending rAF before unmounting.
@@ -215,12 +222,80 @@ describe('useAndroidViewport', () => {
         expect(cancelRafSpy).toHaveBeenCalledWith(scheduledId);
         expect(removeWindowSpy).toHaveBeenCalledWith('resize', expect.any(Function));
         expect(removeWindowSpy).toHaveBeenCalledWith('orientationchange', expect.any(Function));
+        expect(removeWindowSpy).toHaveBeenCalledWith(ANDROID_INSETS_CHANGED_EVENT, expect.any(Function));
         expect(removeOrientationSpy).toHaveBeenCalledWith('change', expect.any(Function));
 
         // Further events after unmount must not schedule new frames.
         window.dispatchEvent(new Event('resize'));
         window.dispatchEvent(new Event('orientationchange'));
+        window.dispatchEvent(new CustomEvent(ANDROID_INSETS_CHANGED_EVENT));
         mockOrientation.dispatchEvent(new Event('change'));
         expect(rafSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('recomputes viewport profile on folia-android-insets-changed when multi-window attribute toggles', async () => {
+        (window as unknown as { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+        };
+        Object.defineProperty(window.screen, 'width', { value: 924, configurable: true });
+        Object.defineProperty(window.screen, 'height', { value: 1480, configurable: true });
+        Object.defineProperty(window.screen, 'orientation', {
+            value: { type: 'portrait-primary' },
+            configurable: true,
+            writable: true,
+        });
+
+        setWindowSize(924, 620);
+        document.documentElement.setAttribute('data-android-multi-window', 'false');
+
+        let latest: AndroidViewportState | null = null;
+        const Probe = () => {
+            latest = useAndroidViewport();
+            return React.createElement('div', null, latest.profile);
+        };
+
+        await act(async () => {
+            root.render(React.createElement(Probe));
+        });
+        expect(latest).toEqual({
+            width: 924,
+            height: 620,
+            profile: 'tablet-portrait',
+            isTablet: true,
+            isLandscape: false,
+        });
+
+        // Entering top-bottom split-screen updates data-android-multi-window and fires folia-android-insets-changed without resize.
+        document.documentElement.setAttribute('data-android-multi-window', 'true');
+        window.dispatchEvent(new CustomEvent(ANDROID_INSETS_CHANGED_EVENT, {
+            detail: { isInMultiWindowMode: true },
+        }));
+        expect(rafSpy).toHaveBeenCalledTimes(1);
+        await flushRaf();
+
+        expect(latest).toEqual({
+            width: 924,
+            height: 620,
+            profile: 'tablet-landscape',
+            isTablet: true,
+            isLandscape: true,
+        });
+
+        // Exiting multi-window restores portrait lock on the next insets-changed event.
+        document.documentElement.setAttribute('data-android-multi-window', 'false');
+        window.dispatchEvent(new CustomEvent(ANDROID_INSETS_CHANGED_EVENT, {
+            detail: { isInMultiWindowMode: false },
+        }));
+        expect(rafSpy).toHaveBeenCalledTimes(2);
+        await flushRaf();
+
+        expect(latest).toEqual({
+            width: 924,
+            height: 620,
+            profile: 'tablet-portrait',
+            isTablet: true,
+            isLandscape: false,
+        });
     });
 });

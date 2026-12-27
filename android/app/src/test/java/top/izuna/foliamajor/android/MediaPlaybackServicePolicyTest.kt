@@ -2002,7 +2002,17 @@ class MediaPlaybackServicePolicyTest {
                 "AndroidManifest.xml must declare android.intent.action.MEDIA_BUTTON",
                 manifestXml.contains("""android:name="android.intent.action.MEDIA_BUTTON""""),
             )
-            for (configFlag in listOf("fontScale", "layoutDirection", "mcc", "mnc")) {
+            for (
+                configFlag in listOf(
+                    "fontScale",
+                    "layoutDirection",
+                    "mcc",
+                    "mnc",
+                    "fontWeightAdjustment",
+                    "colorMode",
+                    "touchscreen",
+                )
+            ) {
                 assertTrue(
                     "MainActivity android:configChanges must include $configFlag",
                     manifestXml.contains(configFlag),

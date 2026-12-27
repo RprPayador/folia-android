@@ -28,6 +28,7 @@ data class SystemBarsState(
     val immersive: Boolean,
     val statusBarVisible: Boolean,
     val navigationBarVisible: Boolean,
+    val isInMultiWindowMode: Boolean = false,
 ) {
     val top: Int get() = insets.top
     val right: Int get() = insets.right
@@ -75,6 +76,7 @@ data class SystemBarsState(
             statusBarVisible: Boolean,
             navigationBarVisible: Boolean,
             imeVisible: Boolean = false,
+            isInMultiWindowMode: Boolean = false,
         ): SystemBarsState {
             val safeDensity = density.coerceAtLeast(1f)
             val effectiveBottomPx = if (imeVisible) 0 else bottomPx.coerceAtLeast(0)
@@ -88,6 +90,7 @@ data class SystemBarsState(
                 immersive = immersive,
                 statusBarVisible = statusBarVisible,
                 navigationBarVisible = navigationBarVisible,
+                isInMultiWindowMode = isInMultiWindowMode,
             )
         }
 
@@ -99,7 +102,8 @@ data class SystemBarsState(
         fun buildWebSyncScript(state: SystemBarsState): String {
             val stateKey =
                 "${state.top},${state.right},${state.bottom},${state.left}," +
-                    "${state.immersive},${state.statusBarVisible},${state.navigationBarVisible}"
+                    "${state.immersive},${state.statusBarVisible},${state.navigationBarVisible}," +
+                    "${state.isInMultiWindowMode}"
             return """
                 (function(){
                     var r = document.documentElement;
@@ -122,6 +126,10 @@ data class SystemBarsState(
                     if (r.getAttribute('data-android-immersive') !== immersiveAttr) {
                         r.setAttribute('data-android-immersive', immersiveAttr);
                     }
+                    var multiWindowAttr = '${if (state.isInMultiWindowMode) "true" else "false"}';
+                    if (r.getAttribute('data-android-multi-window') !== multiWindowAttr) {
+                        r.setAttribute('data-android-multi-window', multiWindowAttr);
+                    }
                     window.dispatchEvent(new CustomEvent('folia-android-insets-changed', {
                         detail: {
                             top: ${state.top},
@@ -130,7 +138,8 @@ data class SystemBarsState(
                             left: ${state.left},
                             immersive: ${state.immersive},
                             statusBarVisible: ${state.statusBarVisible},
-                            navigationBarVisible: ${state.navigationBarVisible}
+                            navigationBarVisible: ${state.navigationBarVisible},
+                            isInMultiWindowMode: ${state.isInMultiWindowMode}
                         }
                     }));
                 })();

@@ -383,6 +383,7 @@ internal object MainActivityEdgeToEdgePolicy {
             statusBarVisible = statusBarVisible,
             navigationBarVisible = navigationBarVisible,
             imeVisible = imeVisible,
+            isInMultiWindowMode = isInMultiWindowMode,
         )
         return EdgeToEdgeDispatchPlan(
             decorBottomPaddingPx = decorBottomPaddingPx,
