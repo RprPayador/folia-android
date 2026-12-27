@@ -459,3 +459,65 @@ internal object MainActivityLifecycleCleanup {
         dismissLoginDialog()
     }
 }
+
+/** 编排 `MainActivity` 配置变更与多窗口切换时的手势排除清理、沉浸式与 insets 重同步顺序。 */
+internal object MainActivityWindowResyncCoordinator {
+    fun resyncOnWindowOrConfigChange(
+        uiMode: Int,
+        initialMultiWindow: Boolean,
+        latestMultiWindowProvider: () -> Boolean,
+        clearGestureExclusionRects: () -> Unit,
+        handleUiModeConfigurationChange: (Int) -> Unit,
+        applyImmersiveForMultiWindow: (Boolean) -> Unit,
+        applyNativeSurfaceBackground: () -> Unit,
+        requestApplyInsets: () -> Unit,
+        postToNextFrame: (Runnable) -> Unit,
+        dispatchGestureExclusionResyncToWebView: () -> Unit,
+    ) {
+        clearGestureExclusionRects()
+        handleUiModeConfigurationChange(uiMode)
+        val reapply: (Boolean) -> Unit = { multiWindow ->
+            applyImmersiveForMultiWindow(multiWindow)
+            applyNativeSurfaceBackground()
+            requestApplyInsets()
+        }
+        reapply(initialMultiWindow)
+        postToNextFrame(
+            Runnable {
+                reapply(latestMultiWindowProvider())
+                dispatchGestureExclusionResyncToWebView()
+            },
+        )
+    }
+}
+
+/** 封装 `MainActivity` 恢复态网络计量属性与流量节省模式的差分刷新决策。 */
+internal object MainActivityNetworkPolicyCoordinator {
+    const val REASON_RESUME_POLICY = "resume-policy"
+
+    fun refreshPolicyOnResume(
+        tracker: NetworkTransitionTracker,
+        dataSaver: Boolean,
+        resolveConnectedMetered: () -> Boolean,
+    ): NetworkTransitionDecision? {
+        val current = tracker.current()
+        val metered = if (current.connected) {
+            resolveConnectedMetered()
+        } else {
+            false
+        }
+        if (current.dataSaver == dataSaver && current.metered == metered) {
+            return null
+        }
+        return tracker.onNetworkState(
+            connected = current.connected,
+            validated = current.validated,
+            transport = current.transport,
+            networkHandle = current.networkHandle,
+            reason = REASON_RESUME_POLICY,
+            metered = metered,
+            dataSaver = dataSaver,
+        )
+    }
+}
+

@@ -1,0 +1,396 @@
+package top.izuna.foliamajor.android
+
+// MainActivityExternalAudioCoordinator 候选提取与批量暂存编排的纯 Kotlin JVM 单元测试。
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import top.izuna.foliamajor.android.local.AndroidLocalLibraryHelper
+import top.izuna.foliamajor.android.local.ExternalAudioStageResult
+import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
+import top.izuna.foliamajor.android.local.StagedExternalAudioEntry
+import java.io.File
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+class MainActivityExternalAudioCoordinatorTest {
+
+    private fun stagedEntry(
+        id: String,
+        displayName: String = "track.mp3",
+        mimeType: String = "audio/mpeg",
+    ): StagedExternalAudioEntry = StagedExternalAudioEntry(
+        id = id,
+        fileName = "$id.mp3",
+        displayName = displayName,
+        mimeType = mimeType,
+        fileSize = 2048L,
+        durationMs = 180_000L,
+        title = "Title-$id",
+        artist = "Artist-$id",
+        album = "Album-$id",
+        hasEmbeddedCover = true,
+        createdAtMs = 1_000L,
+        lastAccessedAtMs = 1_000L,
+    )
+
+    @Test
+    fun extractCandidateUrisHandlesActionViewSchemeMimeAndExtensionRules() {
+        // content:// + audio/* MIME -> accepted
+        assertEquals(
+            listOf("content://media/external/audio/1"),
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = IncomingIntentParser.ACTION_VIEW,
+                    mimeType = " AUDIO/FLAC ",
+                    dataUri = ExternalAudioUriCandidate(
+                        rawUri = "content://media/external/audio/1",
+                        scheme = "CONTENT",
+                        lastPathSegment = "opaque-id",
+                    ),
+                ),
+            ),
+        )
+
+        // file:// + supported audio extension without audio/* MIME -> accepted (later rejected at staging)
+        assertEquals(
+            listOf("file:///sdcard/Music/demo.mp3"),
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = IncomingIntentParser.ACTION_VIEW,
+                    mimeType = "application/octet-stream",
+                    dataUri = ExternalAudioUriCandidate(
+                        rawUri = "file:///sdcard/Music/demo.mp3",
+                        scheme = "file",
+                        lastPathSegment = "demo.mp3",
+                    ),
+                ),
+            ),
+        )
+
+        // https:// or folia:// scheme -> null (falls through to Deep Link / OAuth router)
+        assertNull(
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = IncomingIntentParser.ACTION_VIEW,
+                    mimeType = "audio/mpeg",
+                    dataUri = ExternalAudioUriCandidate(
+                        rawUri = "https://example.com/song.mp3",
+                        scheme = "https",
+                        lastPathSegment = "song.mp3",
+                    ),
+                ),
+            ),
+        )
+
+        // content:// without audio MIME or audio extension -> null
+        assertNull(
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = IncomingIntentParser.ACTION_VIEW,
+                    mimeType = "application/pdf",
+                    dataUri = ExternalAudioUriCandidate(
+                        rawUri = "content://docs/1",
+                        scheme = "content",
+                        lastPathSegment = "report.pdf",
+                    ),
+                ),
+            ),
+        )
+
+        // Missing dataUri -> null
+        assertNull(
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = IncomingIntentParser.ACTION_VIEW,
+                    mimeType = "audio/mpeg",
+                    dataUri = null,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun extractCandidateUrisHandlesActionSendTextExclusionAndDeduplication() {
+        // text/* MIME must be excluded so plain-text share flows stay on text share path
+        assertNull(
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = IncomingIntentParser.ACTION_SEND,
+                    mimeType = "text/plain",
+                    streamUris = listOf(ExternalAudioUriCandidate("content://media/audio/1")),
+                ),
+            ),
+        )
+
+        // Merges streamUris, clipDataUris, and dataUri in order with deduplication
+        assertEquals(
+            listOf(
+                "content://media/audio/1",
+                "content://media/audio/2",
+                "content://media/audio/3",
+            ),
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = IncomingIntentParser.ACTION_SEND,
+                    mimeType = "audio/mpeg",
+                    streamUris = listOf(ExternalAudioUriCandidate("content://media/audio/1")),
+                    clipDataUris = listOf(
+                        ExternalAudioUriCandidate("content://media/audio/1"),
+                        ExternalAudioUriCandidate("content://media/audio/2"),
+                    ),
+                    dataUri = ExternalAudioUriCandidate("content://media/audio/3"),
+                ),
+            ),
+        )
+
+        // audio/* MIME with empty URI list still returns empty list (handled as invalid_audio_uri downstream)
+        assertEquals(
+            emptyList<String>(),
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = IncomingIntentParser.ACTION_SEND,
+                    mimeType = "audio/mpeg",
+                ),
+            ),
+        )
+
+        // Non-audio MIME with no URIs -> null
+        assertNull(
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = IncomingIntentParser.ACTION_SEND,
+                    mimeType = "application/octet-stream",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun extractCandidateUrisHandlesActionSendMultipleAndUnknownAction() {
+        assertEquals(
+            listOf("content://media/audio/10", "content://media/audio/11", "content://media/audio/12"),
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = IncomingIntentParser.ACTION_SEND_MULTIPLE,
+                    mimeType = "audio/*",
+                    streamUris = listOf(
+                        ExternalAudioUriCandidate("content://media/audio/10"),
+                        ExternalAudioUriCandidate("content://media/audio/11"),
+                    ),
+                    clipDataUris = listOf(
+                        ExternalAudioUriCandidate("content://media/audio/11"),
+                        ExternalAudioUriCandidate("content://media/audio/12"),
+                    ),
+                ),
+            ),
+        )
+
+        assertNull(
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = IncomingIntentParser.ACTION_SEND_MULTIPLE,
+                    mimeType = "application/octet-stream",
+                ),
+            ),
+        )
+
+        assertNull(
+            MainActivityExternalAudioCoordinator.extractCandidateUris(
+                ExternalAudioIntentExtractInput(
+                    action = "android.intent.action.MAIN",
+                    mimeType = "audio/mpeg",
+                    dataUri = ExternalAudioUriCandidate("content://media/audio/1", "content", "a.mp3"),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun handleIncomingExternalAudioDeduplicatesAndRejectsInvalidUris() {
+        val intentState = MainActivityIntentState()
+        val seq = AtomicLong(0L)
+        val clearedCount = AtomicInteger(0)
+        val asyncExecuted = AtomicInteger(0)
+        val delivered = mutableListOf<ExternalIntentPayload>()
+
+        // No valid content:// URI (only file://) -> immediate unsupported payload without launching async task
+        MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
+            action = IncomingIntentParser.ACTION_VIEW,
+            mimeType = "audio/mpeg",
+            candidateUris = listOf("file:///sdcard/song.mp3"),
+            intentState = intentState,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = { clearedCount.incrementAndGet() },
+            activeProtectedIdsProvider = { emptySet() },
+            stageUri = { _, _, _ -> error("stageUri should not be called for invalid URIs") },
+            executeAsync = { asyncExecuted.incrementAndGet() },
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            onDeliverPayload = { delivered.add(it) },
+        )
+
+        assertEquals(1, clearedCount.get())
+        assertEquals(0, asyncExecuted.get())
+        assertEquals(1, delivered.size)
+        assertEquals(IncomingIntentParser.KIND_UNSUPPORTED, delivered[0].kind)
+        assertEquals(ExternalAudioStagingStore.REASON_INVALID_AUDIO_URI, delivered[0].reason)
+        assertEquals("file:///sdcard/song.mp3", delivered[0].audioUri)
+
+        // Duplicate intent with same action & URI list -> only clears intent, does not redeliver
+        MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
+            action = IncomingIntentParser.ACTION_VIEW,
+            mimeType = "audio/mpeg",
+            candidateUris = listOf("file:///sdcard/song.mp3"),
+            intentState = intentState,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = { clearedCount.incrementAndGet() },
+            activeProtectedIdsProvider = { emptySet() },
+            stageUri = { _, _, _ -> error("stageUri should not be called for duplicate intent") },
+            executeAsync = { asyncExecuted.incrementAndGet() },
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            onDeliverPayload = { delivered.add(it) },
+        )
+        assertEquals(2, clearedCount.get())
+        assertEquals(1, delivered.size)
+    }
+
+    @Test
+    fun handleIncomingExternalAudioStagesBatchTracksSkippedCountAndForwardsProtectedIds() {
+        val intentState = MainActivityIntentState()
+        val seq = AtomicLong(0L)
+        val delivered = mutableListOf<ExternalIntentPayload>()
+        val seenProtectedIds = mutableListOf<Set<String>>()
+        val protectedSnapshot = setOf("active_id_0001")
+        val entry1 = stagedEntry("staged_id_0001", displayName = "one.mp3", mimeType = "audio/mpeg")
+        val entry3 = stagedEntry("staged_id_0003", displayName = "three.flac", mimeType = "audio/flac")
+
+        MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
+            action = IncomingIntentParser.ACTION_SEND_MULTIPLE,
+            mimeType = "audio/*",
+            candidateUris = listOf(
+                "content://media/audio/1",
+                "content://media/audio/2",
+                "content://media/audio/3",
+            ),
+            intentState = intentState,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = {},
+            activeProtectedIdsProvider = { protectedSnapshot },
+            stageUri = { rawUri, _, protectedIds ->
+                seenProtectedIds.add(protectedIds)
+                when (rawUri) {
+                    "content://media/audio/1" -> ExternalAudioStageResult.Success(entry1, File("one.mp3"))
+                    "content://media/audio/2" -> ExternalAudioStageResult.Failure(ExternalAudioStagingStore.REASON_FILE_TOO_LARGE)
+                    "content://media/audio/3" -> ExternalAudioStageResult.Success(entry3, File("three.flac"))
+                    else -> ExternalAudioStageResult.Failure(ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO)
+                }
+            },
+            executeAsync = { it.run() },
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            onDeliverPayload = { delivered.add(it) },
+        )
+
+        assertEquals(listOf(protectedSnapshot, protectedSnapshot, protectedSnapshot), seenProtectedIds)
+        assertEquals(1, delivered.size)
+        val payload = delivered[0]
+        assertEquals(IncomingIntentParser.KIND_AUDIO, payload.kind)
+        assertEquals(1, payload.skippedCount)
+        assertEquals(2, payload.audioItems?.size)
+        assertEquals(entry1.stagedUri, payload.audioItems?.get(0)?.audioUri)
+        assertEquals(
+            AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(entry1.stagedUri, "audio"),
+            payload.audioItems?.get(0)?.audioProxyUrl,
+        )
+        assertEquals(entry3.stagedUri, payload.audioItems?.get(1)?.audioUri)
+        assertNull(payload.reason)
+    }
+
+    @Test
+    fun handleIncomingExternalAudioPropagatesFailureReasonWhenAllItemsFail() {
+        val intentState = MainActivityIntentState()
+        val seq = AtomicLong(0L)
+        val delivered = mutableListOf<ExternalIntentPayload>()
+
+        MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
+            action = IncomingIntentParser.ACTION_SEND_MULTIPLE,
+            mimeType = "audio/*",
+            candidateUris = listOf("content://media/audio/1", "content://media/audio/2"),
+            intentState = intentState,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = {},
+            activeProtectedIdsProvider = { emptySet() },
+            stageUri = { rawUri, _, _ ->
+                if (rawUri.endsWith("/1")) {
+                    ExternalAudioStageResult.Failure(ExternalAudioStagingStore.REASON_UNSUPPORTED_AUDIO_FORMAT)
+                } else {
+                    ExternalAudioStageResult.Failure(ExternalAudioStagingStore.REASON_FILE_TOO_LARGE)
+                }
+            },
+            executeAsync = { it.run() },
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            onDeliverPayload = { delivered.add(it) },
+        )
+
+        assertEquals(1, delivered.size)
+        assertEquals(IncomingIntentParser.KIND_UNSUPPORTED, delivered[0].kind)
+        assertEquals(ExternalAudioStagingStore.REASON_FILE_TOO_LARGE, delivered[0].reason)
+    }
+
+    @Test
+    fun handleIncomingExternalAudioFallsBackOnRejectedExecutionAndDropsAfterDestroy() {
+        val intentState = MainActivityIntentState()
+        val seq = AtomicLong(0L)
+        val delivered = mutableListOf<ExternalIntentPayload>()
+
+        // 1. RejectedExecutionException -> immediate unsupported payload with REASON_UNREADABLE_AUDIO
+        MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
+            action = IncomingIntentParser.ACTION_VIEW,
+            mimeType = "audio/mpeg",
+            candidateUris = listOf("content://media/audio/rejected"),
+            intentState = intentState,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = {},
+            activeProtectedIdsProvider = { emptySet() },
+            stageUri = { _, _, _ -> error("stageUri should not run when executor rejects") },
+            executeAsync = { throw RejectedExecutionException("executor saturated") },
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            onDeliverPayload = { delivered.add(it) },
+        )
+
+        assertEquals(1, delivered.size)
+        assertEquals(IncomingIntentParser.KIND_UNSUPPORTED, delivered[0].kind)
+        assertEquals(ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO, delivered[0].reason)
+        assertEquals("content://media/audio/rejected", delivered[0].audioUri)
+
+        // 2. Host finishes/destroys before UI callback runs -> payload must be dropped silently
+        val pendingUiTasks = mutableListOf<Runnable>()
+        var hostDestroyed = false
+        val entry = stagedEntry("staged_id_destroy")
+
+        MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
+            action = IncomingIntentParser.ACTION_VIEW,
+            mimeType = "audio/mpeg",
+            candidateUris = listOf("content://media/audio/destroyed"),
+            intentState = intentState,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = {},
+            activeProtectedIdsProvider = { emptySet() },
+            stageUri = { _, _, _ -> ExternalAudioStageResult.Success(entry, File("ok.mp3")) },
+            executeAsync = { it.run() },
+            runOnUiThread = { pendingUiTasks.add(it) },
+            isHostDestroyedOrFinishing = { hostDestroyed },
+            onDeliverPayload = { delivered.add(it) },
+        )
+
+        assertEquals(1, pendingUiTasks.size)
+        hostDestroyed = true
+        pendingUiTasks.forEach { it.run() }
+        assertTrue("Payload must not be delivered after host is finishing/destroyed", delivered.size == 1)
+    }
+}

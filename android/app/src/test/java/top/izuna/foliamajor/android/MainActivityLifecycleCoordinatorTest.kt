@@ -462,4 +462,140 @@ class MainActivityLifecycleCoordinatorTest {
             destroySteps,
         )
     }
+
+    @Test
+    fun windowResyncCoordinatorPreservesExecutionOrderAndUsesLatestMultiWindowOnPostedFrame() {
+        val events = mutableListOf<String>()
+        val postedTasks = mutableListOf<Runnable>()
+        var currentMultiWindow = true
+
+        MainActivityWindowResyncCoordinator.resyncOnWindowOrConfigChange(
+            uiMode = 0x20,
+            initialMultiWindow = true,
+            latestMultiWindowProvider = { currentMultiWindow },
+            clearGestureExclusionRects = { events.add("clear_gesture") },
+            handleUiModeConfigurationChange = { mode -> events.add("ui_mode:$mode") },
+            applyImmersiveForMultiWindow = { mw -> events.add("immersive:$mw") },
+            applyNativeSurfaceBackground = { events.add("native_bg") },
+            requestApplyInsets = { events.add("request_insets") },
+            postToNextFrame = { task ->
+                events.add("post_scheduled")
+                postedTasks.add(task)
+            },
+            dispatchGestureExclusionResyncToWebView = { events.add("dispatch_gesture_resync") },
+        )
+
+        assertEquals(
+            listOf(
+                "clear_gesture",
+                "ui_mode:32",
+                "immersive:true",
+                "native_bg",
+                "request_insets",
+                "post_scheduled",
+            ),
+            events,
+        )
+        assertEquals(1, postedTasks.size)
+
+        // Simulate multi-window flag settling to false before the next-frame callback runs.
+        currentMultiWindow = false
+        postedTasks.single().run()
+
+        assertEquals(
+            listOf(
+                "clear_gesture",
+                "ui_mode:32",
+                "immersive:true",
+                "native_bg",
+                "request_insets",
+                "post_scheduled",
+                "immersive:false",
+                "native_bg",
+                "request_insets",
+                "dispatch_gesture_resync",
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun networkPolicyCoordinatorRefreshesOnlyOnMeteredOrDataSaverChangeWithResumePolicyReason() {
+        val tracker = NetworkTransitionTracker()
+        tracker.onNetworkState(
+            connected = true,
+            validated = true,
+            transport = NetworkTransportKind.WIFI,
+            networkHandle = 77L,
+            reason = "initial",
+            metered = false,
+            dataSaver = false,
+        )
+
+        // 1. Neither metered nor dataSaver changed -> returns null and does not bump seq.
+        val unchanged = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+            tracker = tracker,
+            dataSaver = false,
+            resolveConnectedMetered = { false },
+        )
+        assertNull(unchanged)
+        assertEquals(1L, tracker.current().seq)
+
+        // 2. metered changed while connected -> emits decision with reason = "resume-policy".
+        val meteredChanged = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+            tracker = tracker,
+            dataSaver = false,
+            resolveConnectedMetered = { true },
+        )
+        assertEquals(true, meteredChanged?.snapshot?.metered)
+        assertEquals(false, meteredChanged?.snapshot?.dataSaver)
+        assertEquals(MainActivityNetworkPolicyCoordinator.REASON_RESUME_POLICY, meteredChanged?.snapshot?.reason)
+        assertEquals(NetworkTransportKind.WIFI, meteredChanged?.snapshot?.transport)
+        assertEquals(77L, meteredChanged?.snapshot?.networkHandle)
+        assertTrue(meteredChanged?.shouldNotifyWeb == true)
+
+        // 3. dataSaver changed while connected -> emits decision with reason = "resume-policy".
+        val dataSaverChanged = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+            tracker = tracker,
+            dataSaver = true,
+            resolveConnectedMetered = { true },
+        )
+        assertEquals(true, dataSaverChanged?.snapshot?.metered)
+        assertEquals(true, dataSaverChanged?.snapshot?.dataSaver)
+        assertEquals(MainActivityNetworkPolicyCoordinator.REASON_RESUME_POLICY, dataSaverChanged?.snapshot?.reason)
+        assertTrue(dataSaverChanged?.shouldNotifyWeb == true)
+
+        // 4. Offline state: resolveConnectedMetered must not be queried and metered stays false;
+        //    unchanged dataSaver returns null, changed dataSaver updates with reason = "resume-policy".
+        tracker.onNetworkLost(lostNetworkHandle = 77L, reason = "lost", dataSaver = true)
+        var meteredProbeCalls = 0
+        val offlineUnchanged = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+            tracker = tracker,
+            dataSaver = true,
+            resolveConnectedMetered = {
+                meteredProbeCalls += 1
+                true
+            },
+        )
+        assertNull(offlineUnchanged)
+        assertEquals(0, meteredProbeCalls)
+
+        val offlineDataSaverDisabled = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+            tracker = tracker,
+            dataSaver = false,
+            resolveConnectedMetered = {
+                meteredProbeCalls += 1
+                true
+            },
+        )
+        assertEquals(0, meteredProbeCalls)
+        assertEquals(false, offlineDataSaverDisabled?.snapshot?.connected)
+        assertEquals(false, offlineDataSaverDisabled?.snapshot?.metered)
+        assertEquals(false, offlineDataSaverDisabled?.snapshot?.dataSaver)
+        assertEquals(
+            MainActivityNetworkPolicyCoordinator.REASON_RESUME_POLICY,
+            offlineDataSaverDisabled?.snapshot?.reason,
+        )
+    }
 }
+
