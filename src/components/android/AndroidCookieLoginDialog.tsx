@@ -150,17 +150,25 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
         if (!isOpen) return;
         const onNativeSourceAuthRefreshed = (event: Event) => {
             const detail = (event as CustomEvent<AndroidSourceAuthChangedEvent>).detail;
-            if (!detail?.authenticated || detail.sourceId !== providerId) return;
-            setBrowserRecovery(null);
-            setRecoveryCopyFeedback(null);
-            setOauthError(null);
-            onClearBrowserRecovery?.();
-            onClearLoginError?.();
-            onClose();
+            if (!detail || detail.sourceId !== providerId) return;
+            if (detail.authenticated && detail.verified !== false) {
+                setBrowserRecovery(null);
+                setRecoveryCopyFeedback(null);
+                setOauthError(null);
+                onClearBrowserRecovery?.();
+                onClearLoginError?.();
+                onClose();
+                return;
+            }
+            if (detail.verified === false) {
+                setOauthError(t('android.streaming.webLoginFailed', {
+                    provider: omni.getProviderLabel(providerId),
+                }));
+            }
         };
         window.addEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
         return () => window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
-    }, [isOpen, onClearBrowserRecovery, onClearLoginError, onClose, providerId]);
+    }, [isOpen, onClearBrowserRecovery, onClearLoginError, onClose, providerId, t]);
 
     if (!isOpen || typeof document === 'undefined') return null;
 

@@ -1,3 +1,4 @@
+import type { AccountReadOutcome } from '../../services/onlineMusic/account/accountRead';
 import { isCapacitorNativeAndroid } from './environment';
 
 // Capacitor FoliaAndroid native plugin contract, browser event names, and SAF local media URL helpers.
@@ -248,6 +249,10 @@ export interface AndroidSourceAuthChangedEvent {
     sourceId: string;
     authenticated: boolean;
     seq?: number;
+    /** Whether `omni.readAccount` verified the signed-in session after native auth completion. */
+    verified?: boolean;
+    /** Raw outcome returned by `omni.readAccount` during the bridge refresh pass. */
+    readOutcome?: AccountReadOutcome;
 }
 
 export interface AndroidSharedContentEvent {

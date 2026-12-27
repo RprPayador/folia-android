@@ -15,7 +15,9 @@ const catalogMock = vi.hoisted(() => vi.fn(async () => ({
     entities: [],
     assignments: [],
 })));
-const restoreSourceMock = vi.hoisted(() => vi.fn(async () => 'restored' as const));
+const restoreSourceMock = vi.hoisted(() => vi.fn<
+    (song?: SongResult, options?: { stillWanted?: () => boolean }) => Promise<'restored' | 'stale' | 'failed'>
+>(async () => 'restored'));
 
 vi.mock('../../../src/services/db', () => ({
     getFromCache: dbMocks.getFromCache,
@@ -103,6 +105,8 @@ describe('useSessionRestoreController local library read failure protection', ()
         usePlaybackStore.setState({
             currentSong: null,
             playQueue: [],
+            sessionStateHydrated: false,
+            sessionRestoreSettled: false,
         });
         dbMocks.getFromCache.mockReset();
         dbMocks.getLocalSongs.mockReset();
@@ -200,6 +204,86 @@ describe('useSessionRestoreController local library read failure protection', ()
 
         expect(persistLastPlaybackCache).toHaveBeenCalledWith(onlineSong, [onlineSong]);
         expect(usePlaybackStore.getState().playQueue.map(song => song.id)).toEqual(['online-1']);
+        expect(usePlaybackStore.getState().sessionStateHydrated).toBe(true);
+        expect(usePlaybackStore.getState().sessionRestoreSettled).toBe(true);
         unmount();
+    });
+
+    it('marks sessionStateHydrated immediately while online source restore is still pending and respects preemption', async () => {
+        let resolveRestore!: (outcome: 'restored' | 'stale' | 'failed') => void;
+        let capturedStillWanted: (() => boolean) | undefined;
+        restoreSourceMock.mockImplementationOnce((...args) => {
+            capturedStillWanted = args[1]?.stillWanted;
+            return new Promise<'restored' | 'stale' | 'failed'>(resolve => {
+                resolveRestore = resolve;
+            });
+        });
+
+        dbMocks.getFromCache.mockImplementation(async (key: string) => {
+            if (key === 'last_song') return onlineSong;
+            if (key === 'last_queue') return [onlineSong, cachedLocalSnapshot];
+            return null;
+        });
+        dbMocks.getLocalSongs.mockResolvedValueOnce([persistedLocalRecord]);
+
+        const unmount = mountRestore(vi.fn(async () => {}));
+        await flushAll();
+
+        // Local state is already hydrated while restorePlaybackSourceForSong is still hanging.
+        expect(usePlaybackStore.getState().sessionStateHydrated).toBe(true);
+        expect(usePlaybackStore.getState().sessionRestoreSettled).toBe(false);
+        expect(usePlaybackStore.getState().currentSong?.id).toBe('online-1');
+        expect(usePlaybackStore.getState().playQueue).toHaveLength(2);
+        expect(capturedStillWanted?.()).toBe(true);
+
+        // Cold-start playFromMediaId preempts the hanging online restore with a local track.
+        const rebuiltLocal = usePlaybackStore.getState().playQueue[1];
+        expect(rebuiltLocal?.name).toBe('Rebuilt Local Track');
+        makeSongCurrent(rebuiltLocal ?? null);
+        expect(capturedStillWanted?.()).toBe(false);
+
+        // Late completion of the stale online restore does not overwrite currentSong or playQueue.
+        await act(async () => {
+            resolveRestore('stale');
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(usePlaybackStore.getState().currentSong?.name).toBe('Rebuilt Local Track');
+        expect(usePlaybackStore.getState().sessionRestoreSettled).toBe(true);
+        unmount();
+    });
+
+    it('still marks sessionStateHydrated when last_song is empty or online restore throws', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        // Case 1: empty last_song early return
+        dbMocks.getFromCache.mockResolvedValue(null);
+        const unmountEmpty = mountRestore(vi.fn(async () => {}));
+        await flushAll();
+        expect(usePlaybackStore.getState().sessionStateHydrated).toBe(true);
+        expect(usePlaybackStore.getState().sessionRestoreSettled).toBe(true);
+        unmountEmpty();
+
+        // Case 2: restorePlaybackSourceForSong throws
+        makeSongCurrent(null);
+        usePlaybackStore.setState({
+            currentSong: null,
+            playQueue: [],
+            sessionStateHydrated: false,
+            sessionRestoreSettled: false,
+        });
+        dbMocks.getFromCache.mockImplementation(async (key: string) => {
+            if (key === 'last_song') return onlineSong;
+            if (key === 'last_queue') return [onlineSong];
+            return null;
+        });
+        restoreSourceMock.mockRejectedValueOnce(new Error('network offline'));
+
+        const unmountError = mountRestore(vi.fn(async () => {}));
+        await flushAll();
+        expect(usePlaybackStore.getState().sessionStateHydrated).toBe(true);
+        expect(usePlaybackStore.getState().sessionRestoreSettled).toBe(true);
+        unmountError();
+        warnSpy.mockRestore();
     });
 });

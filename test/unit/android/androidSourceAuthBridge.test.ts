@@ -8,6 +8,7 @@ import i18n from '@/i18n/config';
 import { useAndroidNativeBridge } from '@/hooks/useAndroidNativeBridge';
 import type { LibraryAccountController } from '@/library/core/account/account.contract';
 import { omni } from '@/services/onlineMusic/omni';
+import type { AccountReadOutcome } from '@/services/onlineMusic/account/accountRead';
 import { PlayerState } from '@/types';
 import * as clipboard from '@/utils/system/clipboard';
 import {
@@ -69,9 +70,7 @@ describe('useAndroidNativeBridge sourceAuthChanged resilience', () => {
             seq: 42,
         };
         const listeners = new Map<string, (event: unknown) => void>();
-        const readAccountSpy = vi.spyOn(omni, 'readAccount').mockResolvedValue({
-            kind: 'signed-in',
-        } as unknown as Awaited<ReturnType<typeof omni.readAccount>>);
+        const readAccountSpy = vi.spyOn(omni, 'readAccount').mockResolvedValue('read');
 
         const refreshedEvents: AndroidSourceAuthChangedEvent[] = [];
         const onRefreshed = (event: Event) => {
@@ -121,7 +120,12 @@ describe('useAndroidNativeBridge sourceAuthChanged resilience', () => {
             expect(listeners.has('sourceAuthChanged')).toBe(true);
             expect(readAccountSpy).toHaveBeenCalledTimes(1);
             expect(readAccountSpy).toHaveBeenCalledWith('soundcloud', 'sign-in');
-            expect(refreshedEvents).toEqual([retainedEvent]);
+            expect(refreshedEvents).toEqual([{
+                ...retainedEvent,
+                authenticated: true,
+                verified: true,
+                readOutcome: 'read',
+            }]);
 
             // Re-dispatching the same seq via the browser CustomEvent channel must be deduplicated.
             await act(async () => {
@@ -142,11 +146,89 @@ describe('useAndroidNativeBridge sourceAuthChanged resilience', () => {
             });
             expect(readAccountSpy).toHaveBeenCalledTimes(2);
             expect(readAccountSpy).toHaveBeenLastCalledWith('bandcamp', 'sign-in');
-            expect(refreshedEvents).toEqual([retainedEvent, nextEvent]);
+            expect(refreshedEvents).toEqual([
+                {
+                    ...retainedEvent,
+                    authenticated: true,
+                    verified: true,
+                    readOutcome: 'read',
+                },
+                {
+                    ...nextEvent,
+                    authenticated: true,
+                    verified: true,
+                    readOutcome: 'read',
+                },
+            ]);
         } finally {
             window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onRefreshed);
         }
     });
+
+    it.each<AccountReadOutcome>(['unknown', 'nobody', 'ran out', 'not read'])(
+        'dispatches unverified auth refresh event when omni.readAccount returns %s',
+        async outcome => {
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            const readAccountSpy = vi.spyOn(omni, 'readAccount').mockResolvedValue(outcome);
+            const refreshedEvents: AndroidSourceAuthChangedEvent[] = [];
+            const onRefreshed = (event: Event) => {
+                refreshedEvents.push((event as CustomEvent<AndroidSourceAuthChangedEvent>).detail);
+            };
+            window.addEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onRefreshed);
+
+            try {
+                (window as unknown as { Capacitor?: unknown }).Capacitor = {
+                    isNativePlatform: () => true,
+                    getPlatform: () => 'android',
+                    Plugins: {
+                        FoliaAndroid: {
+                            updateMediaState: vi.fn().mockResolvedValue(undefined),
+                            clearMediaState: vi.fn().mockResolvedValue(undefined),
+                            moveTaskToBack: vi.fn().mockResolvedValue(undefined),
+                            getSafeAreaInsets: vi.fn().mockResolvedValue({
+                                top: 0, right: 0, bottom: 0, left: 0,
+                                immersive: false, statusBarVisible: true, navigationBarVisible: true,
+                            }),
+                            setKeepScreenOn: vi.fn().mockResolvedValue(undefined),
+                            setSystemBarAppearance: vi.fn().mockResolvedValue(undefined),
+                            setImmersiveMode: vi.fn().mockResolvedValue({
+                                top: 0, right: 0, bottom: 0, left: 0,
+                                immersive: true, statusBarVisible: false, navigationBarVisible: false,
+                            }),
+                            getImmersiveMode: vi.fn().mockResolvedValue({
+                                immersive: false, statusBarVisible: true, navigationBarVisible: true,
+                            }),
+                            addListener: vi.fn(() => Promise.resolve({ remove: vi.fn() })),
+                        },
+                    },
+                };
+
+                await act(async () => {
+                    root.render(React.createElement(BridgeHarness));
+                    await Promise.resolve();
+                });
+
+                await act(async () => {
+                    window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_CHANGED_EVENT, {
+                        detail: { sourceId: 'soundcloud', authenticated: true, seq: 88 },
+                    }));
+                    await Promise.resolve();
+                });
+
+                expect(readAccountSpy).toHaveBeenCalledWith('soundcloud', 'sign-in');
+                expect(refreshedEvents).toEqual([{
+                    sourceId: 'soundcloud',
+                    authenticated: false,
+                    verified: false,
+                    readOutcome: outcome,
+                    seq: 88,
+                }]);
+            } finally {
+                window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onRefreshed);
+                warnSpy.mockRestore();
+            }
+        },
+    );
 });
 
 describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser recovery', () => {
@@ -687,10 +769,47 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         // Matching auth refresh event clears login error and closes the dialog.
         await act(async () => {
             window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, {
-                detail: { sourceId: 'soundcloud', authenticated: true, seq: 105 },
+                detail: { sourceId: 'soundcloud', authenticated: true, verified: true, readOutcome: 'read', seq: 105 },
             }));
         });
         expect(onClearLoginError).toHaveBeenCalledTimes(2);
         expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps dialog open and renders oauth error banner when ANDROID_SOURCE_AUTH_REFRESHED_EVENT reports verified: false', async () => {
+        const onClose = vi.fn();
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: fakeAccount,
+                    isDaylight: false,
+                    onClose,
+                    onTriggerWebLogin: vi.fn(),
+                }),
+            );
+        });
+
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, {
+                detail: {
+                    sourceId: 'soundcloud',
+                    authenticated: false,
+                    verified: false,
+                    readOutcome: 'nobody',
+                    seq: 120,
+                },
+            }));
+        });
+
+        expect(onClose).not.toHaveBeenCalled();
+        const errorBanner = document.body.querySelector('[data-testid="android-dialog-oauth-error"]');
+        expect(errorBanner).not.toBeNull();
+        expect(errorBanner?.getAttribute('role')).toBe('alert');
+        expect(errorBanner?.textContent).toBe(
+            i18n.t('android.streaming.webLoginFailed', { provider: 'SoundCloud' }),
+        );
     });
 });

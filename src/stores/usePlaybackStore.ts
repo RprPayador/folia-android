@@ -87,6 +87,8 @@ type PlaybackStoreState = {
      * process. Not persisted: every start of a song decides it again.
      */
     playbackRoute: PlaybackRoute;
+    /** True once local persisted playback state (currentSong/playQueue) has hydrated from IndexedDB. */
+    sessionStateHydrated: boolean;
     /** True once the initial persisted playback session restore pass has settled. */
     sessionRestoreSettled: boolean;
 
@@ -115,6 +117,7 @@ type PlaybackStoreState = {
     releaseTransitionDisplay: (end: AutomixTransitionEnd) => void;
     /** Puts a whole new queue in and sets Personal FM in the same update, so a subscriber sees both at once. */
     replacePlayQueue: (queue: SongResult[], isFmMode: boolean) => void;
+    markSessionStateHydrated: () => void;
     markSessionRestoreSettled: () => void;
 };
 
@@ -150,6 +153,7 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     transitionDisplay: null,
     transitionEnd: null,
     playbackRoute: 'web',
+    sessionStateHydrated: false,
     sessionRestoreSettled: false,
 
     setCurrentSong: (next) => {
@@ -279,6 +283,10 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     },
     releaseTransitionDisplay: (end) => set({ transitionDisplay: null, transitionEnd: end }),
     replacePlayQueue: (queue, isFmMode) => set({ playQueue: queue, isFmMode }),
+    markSessionStateHydrated: () => {
+        if (get().sessionStateHydrated) return;
+        set({ sessionStateHydrated: true });
+    },
     markSessionRestoreSettled: () => {
         if (get().sessionRestoreSettled) return;
         set({ sessionRestoreSettled: true });
@@ -313,6 +321,7 @@ export const setLyricTimelineOffsetMs: SetState<number> = (next) => usePlaybackS
 export const setTransitionDisplay: SetState<TransitionDisplay | null> = (next) => usePlaybackStore.getState().setTransitionDisplay(next);
 export const setPlaybackRoute: SetState<PlaybackRoute> = (next) => usePlaybackStore.getState().setPlaybackRoute(next);
 export const replacePlayQueue = (queue: SongResult[], isFmMode: boolean) => usePlaybackStore.getState().replacePlayQueue(queue, isFmMode);
+export const markSessionStateHydrated = () => usePlaybackStore.getState().markSessionStateHydrated();
 export const markSessionRestoreSettled = () => usePlaybackStore.getState().markSessionRestoreSettled();
 
 // ---- derived: the cover, and the display layer ----
