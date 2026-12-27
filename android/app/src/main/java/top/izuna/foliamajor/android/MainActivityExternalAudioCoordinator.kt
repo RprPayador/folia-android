@@ -21,22 +21,64 @@ internal data class ExternalAudioIntentExtractInput(
     val clipDataUris: List<ExternalAudioUriCandidate> = emptyList(),
 )
 
+internal data class ExtractedExternalAudioIntent(
+    val candidateUris: List<String>,
+    val resolvedMimeType: String?,
+)
+
 internal object MainActivityExternalAudioCoordinator {
 
+    internal fun normalizeAudioMimeType(rawMimeType: String?): String? {
+        val normalized = rawMimeType
+            ?.substringBefore(';')
+            ?.trim()
+            ?.lowercase(Locale.US)
+            .orEmpty()
+        return normalized.takeIf { it.startsWith("audio/") }
+    }
+
     /**
-     * 从系统 `ACTION_VIEW` / `ACTION_SEND` / `ACTION_SEND_MULTIPLE` Intent 值对象中提取去重后的外部音频候选 URI 列表。
+     * 从系统 `ACTION_VIEW` / `ACTION_SEND` / `ACTION_SEND_MULTIPLE` Intent 值对象中提取去重后的外部音频候选 URI 列表
+     * 及规范化后的有效音频 MIME（支持对不透明 `content://` URI 回退调用 [mimeTypeResolver]）。
      * 返回 `null` 表示当前 Intent 不应按外部音频路径处理，应继续回落给通用 Intent 路由。
      */
-    fun extractCandidateUris(input: ExternalAudioIntentExtractInput): List<String>? {
-        val normalizedMime = input.mimeType?.trim()?.lowercase(Locale.US).orEmpty()
+    fun extractCandidateIntent(
+        input: ExternalAudioIntentExtractInput,
+        mimeTypeResolver: (rawUri: String) -> String? = { null },
+    ): ExtractedExternalAudioIntent? {
+        val normalizedMime = input.mimeType
+            ?.substringBefore(';')
+            ?.trim()
+            ?.lowercase(Locale.US)
+            .orEmpty()
         if (input.action == IncomingIntentParser.ACTION_VIEW) {
             val dataUri = input.dataUri ?: return null
             val scheme = dataUri.scheme?.lowercase(Locale.US).orEmpty()
             if (scheme != "content" && scheme != "file") return null
             val pathName = dataUri.lastPathSegment
-            val isAudio = normalizedMime.startsWith("audio/") ||
-                (pathName != null && AndroidLocalLibraryHelper.isSupportedAudioFileName(pathName))
-            return if (isAudio) listOf(dataUri.rawUri) else null
+            val normalizedAudioMime = normalizeAudioMimeType(input.mimeType)
+            val hasAudioExtension = pathName != null && AndroidLocalLibraryHelper.isSupportedAudioFileName(pathName)
+            if (normalizedAudioMime != null || hasAudioExtension) {
+                return ExtractedExternalAudioIntent(
+                    candidateUris = listOf(dataUri.rawUri),
+                    resolvedMimeType = normalizedAudioMime ?: input.mimeType,
+                )
+            }
+            if (scheme == "content") {
+                val fallbackMime = try {
+                    mimeTypeResolver(dataUri.rawUri)
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+                val normalizedFallbackAudioMime = normalizeAudioMimeType(fallbackMime) ?: return null
+                return ExtractedExternalAudioIntent(
+                    candidateUris = listOf(dataUri.rawUri),
+                    resolvedMimeType = normalizedFallbackAudioMime,
+                )
+            }
+            return null
         }
 
         if (input.action == IncomingIntentParser.ACTION_SEND) {
@@ -46,7 +88,10 @@ internal object MainActivityExternalAudioCoordinator {
             input.clipDataUris.forEach { uris.add(it.rawUri) }
             input.dataUri?.let { uris.add(it.rawUri) }
             if (normalizedMime.startsWith("audio/") || uris.isNotEmpty()) {
-                return uris.toList()
+                return ExtractedExternalAudioIntent(
+                    candidateUris = uris.toList(),
+                    resolvedMimeType = input.mimeType,
+                )
             }
             return null
         }
@@ -56,13 +101,25 @@ internal object MainActivityExternalAudioCoordinator {
             input.streamUris.forEach { uris.add(it.rawUri) }
             input.clipDataUris.forEach { uris.add(it.rawUri) }
             if (normalizedMime.startsWith("audio/") || uris.isNotEmpty()) {
-                return uris.toList()
+                return ExtractedExternalAudioIntent(
+                    candidateUris = uris.toList(),
+                    resolvedMimeType = input.mimeType,
+                )
             }
             return null
         }
 
         return null
     }
+
+    /**
+     * 从系统 `ACTION_VIEW` / `ACTION_SEND` / `ACTION_SEND_MULTIPLE` Intent 值对象中提取去重后的外部音频候选 URI 列表。
+     * 返回 `null` 表示当前 Intent 不应按外部音频路径处理，应继续回落给通用 Intent 路由。
+     */
+    fun extractCandidateUris(
+        input: ExternalAudioIntentExtractInput,
+        mimeTypeResolver: (rawUri: String) -> String? = { null },
+    ): List<String>? = extractCandidateIntent(input, mimeTypeResolver)?.candidateUris
 
     /**
      * 编排外部音频 Intent 的消费清理、合法 URI 预检、后台批量暂存、部分失败统计、线程池拒绝回退与宿主销毁守卫。

@@ -18,6 +18,9 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class ExternalAudioStagingStoreTest {
 
@@ -642,5 +645,180 @@ class ExternalAudioStagingStoreTest {
         assertFalse(File(validDir, dropped.fileName).exists())
         assertTrue(storeValid.isStagedUriAvailable(kept.stagedUri))
         assertFalse(storeValid.isStagedUriAvailable(dropped.stagedUri))
+    }
+
+    @Test
+    fun concurrentStagingDoesNotDeleteInFlightFileDuringMetadataExtraction() {
+        val cacheDir = tempFolder.newFolder("staging-concurrent-race")
+        val bytesA = "thread-a-flac-audio-payload".toByteArray(StandardCharsets.UTF_8)
+        val bytesB = "thread-b-mp3-audio-payload".toByteArray(StandardCharsets.UTF_8)
+        val threadAInMetadata = CountDownLatch(1)
+        val releaseThreadA = CountDownLatch(1)
+        val metadataFileNames = mutableListOf<String>()
+        val metadataNamesLock = Any()
+
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            maxFileCount = 4,
+            maxTotalBytes = 1024L,
+            maxFileBytes = 512L,
+            metadataExtractor = { file ->
+                synchronized(metadataNamesLock) {
+                    metadataFileNames.add(file.name)
+                }
+                if (file.readBytes().contentEquals(bytesA)) {
+                    threadAInMetadata.countDown()
+                    assertTrue(
+                        "Timed out waiting to release Thread A metadata extraction",
+                        releaseThreadA.await(5, TimeUnit.SECONDS),
+                    )
+                    ExtractedExternalAudioMetadata(
+                        durationMs = 123_000L,
+                        title = "Track A",
+                        artist = "Artist A",
+                    )
+                } else {
+                    ExtractedExternalAudioMetadata(
+                        durationMs = 45_000L,
+                        title = "Track B",
+                        artist = "Artist B",
+                    )
+                }
+            },
+            coverExtractor = { null },
+        )
+
+        val resultARef = AtomicReference<ExternalAudioStageResult?>()
+        val errorARef = AtomicReference<Throwable?>()
+        val threadA = Thread {
+            try {
+                resultARef.set(
+                    store.stageStream(
+                        sourceUri = "content://media/external/audio/media/101",
+                        displayName = "track-a.flac",
+                        mimeType = "audio/flac",
+                        openInputStream = { ByteArrayInputStream(bytesA) },
+                    ),
+                )
+            } catch (t: Throwable) {
+                errorARef.set(t)
+            }
+        }
+        threadA.start()
+
+        assertTrue(
+            "Timed out waiting for Thread A to reach metadata extraction",
+            threadAInMetadata.await(5, TimeUnit.SECONDS),
+        )
+
+        // Thread B stages concurrently and runs evictLruLocked while Thread A is paused in metadataExtractor.
+        val resultB = store.stageStream(
+            sourceUri = "content://media/external/audio/media/102",
+            displayName = "track-b.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream(bytesB) },
+        )
+        assertTrue("Expected Thread B staging to succeed", resultB is ExternalAudioStageResult.Success)
+
+        releaseThreadA.countDown()
+        threadA.join(5_000L)
+        assertFalse("Thread A did not finish in time", threadA.isAlive)
+        assertNull("Unexpected exception in Thread A: ${errorARef.get()}", errorARef.get())
+
+        val resultA = resultARef.get()
+        assertTrue("Expected Thread A staging to succeed", resultA is ExternalAudioStageResult.Success)
+        val entryA = (resultA as ExternalAudioStageResult.Success).entry
+        val entryB = (resultB as ExternalAudioStageResult.Success).entry
+
+        // Metadata extraction must have inspected .tmp files prior to atomic commit.
+        synchronized(metadataNamesLock) {
+            assertEquals(2, metadataFileNames.size)
+            assertTrue(
+                "Expected metadataExtractor to run on .tmp files, got: $metadataFileNames",
+                metadataFileNames.all { it.endsWith(".tmp") },
+            )
+        }
+
+        val resolvedA = store.resolveStagedEntry(entryA.stagedUri, touchLru = false)
+        val resolvedB = store.resolveStagedEntry(entryB.stagedUri, touchLru = false)
+        assertNotNull("Thread A entry must survive concurrent evictLruLocked", resolvedA)
+        assertNotNull("Thread B entry must be present in index and on disk", resolvedB)
+        assertEquals("Track A", resolvedA?.entry?.title)
+        assertEquals("Track B", resolvedB?.entry?.title)
+        assertArrayEquals(bytesA, resolvedA?.file?.readBytes())
+        assertArrayEquals(bytesB, resolvedB?.file?.readBytes())
+
+        val stagingDir = ExternalAudioStagingStore.stagingDirFor(cacheDir)
+        val leftoverTmp = stagingDir.listFiles()?.filter { it.name.endsWith(".tmp") }.orEmpty()
+        assertTrue("Expected no leftover .tmp files after concurrent staging", leftoverTmp.isEmpty())
+    }
+
+    @Test
+    fun concurrentClearExceptProtectedPreservesInFlightTempFile() {
+        val cacheDir = tempFolder.newFolder("staging-concurrent-clear")
+        val bytesA = "in-flight-audio-bytes".toByteArray(StandardCharsets.UTF_8)
+        val threadAInMetadata = CountDownLatch(1)
+        val releaseThreadA = CountDownLatch(1)
+        val inFlightTempFileRef = AtomicReference<File?>()
+
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { file ->
+                inFlightTempFileRef.set(file)
+                threadAInMetadata.countDown()
+                assertTrue(
+                    "Timed out waiting to release Thread A after clearExceptProtected",
+                    releaseThreadA.await(5, TimeUnit.SECONDS),
+                )
+                ExtractedExternalAudioMetadata(durationMs = 60_000L, title = "In-Flight Track")
+            },
+            coverExtractor = { null },
+        )
+
+        val resultARef = AtomicReference<ExternalAudioStageResult?>()
+        val errorARef = AtomicReference<Throwable?>()
+        val threadA = Thread {
+            try {
+                resultARef.set(
+                    store.stageStream(
+                        sourceUri = "content://media/external/audio/media/201",
+                        displayName = "inflight.mp3",
+                        mimeType = "audio/mpeg",
+                        openInputStream = { ByteArrayInputStream(bytesA) },
+                    ),
+                )
+            } catch (t: Throwable) {
+                errorARef.set(t)
+            }
+        }
+        threadA.start()
+
+        assertTrue(
+            "Timed out waiting for Thread A to enter metadataExtractor",
+            threadAInMetadata.await(5, TimeUnit.SECONDS),
+        )
+
+        val stagingDir = ExternalAudioStagingStore.stagingDirFor(cacheDir)
+        val staleTmp = File(stagingDir, "stale_orphan.tmp").apply { writeText("stale") }
+
+        // Clear all unprotected entries while Thread A is in-flight.
+        store.clearExceptProtected(emptySet())
+
+        assertFalse("Stale unreferenced .tmp file must still be removed", staleTmp.exists())
+        val inFlightTempFile = inFlightTempFileRef.get()
+        assertNotNull(inFlightTempFile)
+        assertTrue("Active in-flight .tmp file must be preserved during clearExceptProtected", inFlightTempFile!!.exists())
+
+        releaseThreadA.countDown()
+        threadA.join(5_000L)
+        assertFalse("Thread A did not finish in time", threadA.isAlive)
+        assertNull("Unexpected exception in Thread A: ${errorARef.get()}", errorARef.get())
+
+        val resultA = resultARef.get()
+        assertTrue("Expected in-flight staging to succeed after clearExceptProtected", resultA is ExternalAudioStageResult.Success)
+        val entryA = (resultA as ExternalAudioStageResult.Success).entry
+        val resolvedA = store.resolveStagedEntry(entryA.stagedUri, touchLru = false)
+        assertNotNull(resolvedA)
+        assertArrayEquals(bytesA, resolvedA?.file?.readBytes())
     }
 }
