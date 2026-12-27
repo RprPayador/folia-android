@@ -173,16 +173,16 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                     initial={{ opacity: 0, y: 28 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 28 }}
-                    className={`search-workspace fixed inset-0 flex flex-col overflow-hidden pl-[calc(var(--folia-safe-left,0px)+1rem)] pr-[calc(var(--folia-safe-right,0px)+1rem)] sm:pl-[calc(var(--folia-safe-left,0px)+2rem)] sm:pr-[calc(var(--folia-safe-right,0px)+2rem)] ${
+                    className={`search-workspace ${isDaylight ? 'is-daylight ' : ''}fixed inset-0 flex flex-col overflow-hidden pl-[calc(var(--folia-safe-left,0px)+1rem)] pr-[calc(var(--folia-safe-right,0px)+1rem)] sm:pl-[calc(var(--folia-safe-left,0px)+2rem)] sm:pr-[calc(var(--folia-safe-right,0px)+2rem)] ${
                         hasCollection ? 'z-[5]' : 'z-[140]'
                     }`}
                     style={{
                         color: theme.primaryColor,
-                        backgroundColor: paperColor,
                         backdropFilter: 'blur(24px)',
                         '--search-ink': theme.primaryColor,
                         '--search-accent': theme.accentColor,
-                        '--search-paper': isDaylight ? '#fafafa' : '#08080a',
+                        '--search-paper': isDaylight ? 'var(--bg-color, #fafafa)' : 'var(--bg-color, #08080a)',
+                        '--search-backdrop-fallback': paperColor,
                     } as React.CSSProperties}
                 >
                     <SearchComposition

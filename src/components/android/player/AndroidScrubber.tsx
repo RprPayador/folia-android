@@ -181,7 +181,7 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
     return (
         <div className={`android-scrubber-root${isDaylight ? ' is-daylight' : ''} flex w-full items-center gap-2.5`}>
             <span
-                className={`android-scrubber-time w-9 shrink-0 text-right text-[11px] tabular-nums transition-colors ${
+                className={`android-scrubber-time min-w-9 shrink-0 whitespace-nowrap text-right text-[11px] tabular-nums transition-colors ${
                     isScrubbing ? 'font-semibold' : 'font-medium'
                 }`}
             >
@@ -269,7 +269,7 @@ export const AndroidScrubber = React.memo(function AndroidScrubber({
                     <span className="android-scrubber-thumb absolute right-0 top-1/2 h-3.5 w-3.5 rounded-full" />
                 </div>
             </div>
-            <span className="android-scrubber-time w-9 shrink-0 text-[11px] font-medium tabular-nums">
+            <span className="android-scrubber-time min-w-9 shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums">
                 {formatClock(safeDuration)}
             </span>
         </div>

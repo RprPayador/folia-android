@@ -4,27 +4,27 @@
     --library-edge: var(--android-paper);
     --library-label: rgba(247, 244, 238, 0.76);
     --library-note: rgba(247, 244, 238, 0.67);
-    --library-mark: #f7c918;
+    --library-mark: var(--text-accent, #f7c918);
 }
 
 .android-touch-home.is-daylight {
     --library-page: var(--bg-color, #f7f5f1);
     --library-label: rgba(28, 25, 23, 0.76);
     --library-note: rgba(28, 25, 23, 0.67);
-    --library-mark: #1f5bc6;
+    --library-mark: var(--text-accent, #1f5bc6);
 }
 
 @supports (color: color-mix(in srgb, black, white)) {
     .android-touch-home,
     .android-touch-home.is-daylight {
-        --library-page: color-mix(in srgb, var(--bg-color, #070707) 96%, #827c71);
+        --library-page: color-mix(in srgb, var(--bg-color, #070707) 96%, var(--android-ink));
         --library-edge: color-mix(in srgb, var(--library-page) 95%, var(--android-ink));
         --library-label: color-mix(in srgb, var(--android-ink) 76%, var(--library-page));
         --library-note: color-mix(in srgb, var(--android-ink) 67%, var(--library-page));
     }
 
     .android-touch-home.is-daylight {
-        --library-page: color-mix(in srgb, var(--bg-color, #f5f5f4) 80%, #fff6e5);
+        --library-page: color-mix(in srgb, var(--bg-color, #f5f5f4) 97%, var(--android-ink));
         --library-edge: color-mix(in srgb, var(--library-page) 97%, var(--android-ink));
     }
 }
