@@ -1361,4 +1361,333 @@ class SoundCloudOAuthResilienceTest {
             assertTrue(store.hasCookie("soundcloud"))
         }
     }
+
+    @Test
+    fun inFlightHttp200RefreshDoesNotResurrectSessionAfterConcurrentLogout() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        store.saveCookieWithOAuthMetadata(
+            sourceId = "soundcloud",
+            rawCookie = "oauth_token=account-a-expired",
+            refreshToken = "account-a-refresh",
+            expiresAtMs = nowMs - 10_000L,
+        )
+
+        val refreshEntered = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        val refreshHttpCalls = AtomicInteger(0)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                refreshHttpCalls.incrementAndGet()
+                refreshEntered.countDown()
+                assertTrue("Refresh gate was not released in time", releaseRefresh.await(5, TimeUnit.SECONDS))
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"stale-rotated-access","refresh_token":"stale-rotated-refresh","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = client,
+            clock = { nowMs },
+        )
+        val plugin = FoliaAndroidPlugin()
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val leaderFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                manager.refreshAndGetCookie(failedToken = null)
+            }
+            assertTrue("Leader refresh did not enter HTTP call", refreshEntered.await(5, TimeUnit.SECONDS))
+
+            val followerFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                manager.refreshAndGetCookie(failedToken = null)
+            }
+            // Allow follower to attach to the active in-flight refresh before logout detaches it.
+            Thread.sleep(60L)
+
+            val clearedStatus = plugin.performClearSourceAuth(
+                sourceId = "soundcloud",
+                secretStore = store,
+                oauthManager = manager,
+            )
+            assertFalse(clearedStatus.hasCookie)
+
+            releaseRefresh.countDown()
+            val leaderOutcome = leaderFuture.get(5, TimeUnit.SECONDS)
+            val followerOutcome = followerFuture.get(5, TimeUnit.SECONDS)
+
+            assertEquals(1, refreshHttpCalls.get())
+            assertFalse("Leader must not report refreshed after logout", leaderOutcome.refreshed)
+            assertNull("Leader must receive null cookie after logout", leaderOutcome.cookie)
+            assertFalse("Follower must not report refreshed after logout", followerOutcome.refreshed)
+            assertNull("Follower must receive null cookie after logout", followerOutcome.cookie)
+            assertNull("Store cookie must remain cleared after stale HTTP 200 refresh", store.readCookie("soundcloud"))
+            assertNull("Store OAuth metadata must remain cleared after stale HTTP 200 refresh", store.readOAuthMetadata("soundcloud"))
+            assertFalse(store.hasCookie("soundcloud"))
+        } finally {
+            releaseRefresh.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun inFlightHttp200RefreshDoesNotOverwriteManualCookieSave() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        store.saveCookieWithOAuthMetadata(
+            sourceId = "soundcloud",
+            rawCookie = "oauth_token=account-a-expired",
+            refreshToken = "account-a-refresh",
+            expiresAtMs = nowMs - 10_000L,
+        )
+
+        val refreshEntered = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                refreshEntered.countDown()
+                assertTrue("Refresh gate was not released in time", releaseRefresh.await(5, TimeUnit.SECONDS))
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"stale-rotated-access","refresh_token":"stale-rotated-refresh","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = client,
+            clock = { nowMs },
+        )
+        val plugin = FoliaAndroidPlugin()
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val leaderFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                manager.refreshAndGetCookie(failedToken = null)
+            }
+            assertTrue("Leader refresh did not enter HTTP call", refreshEntered.await(5, TimeUnit.SECONDS))
+
+            val followerFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                manager.refreshAndGetCookie(failedToken = null)
+            }
+            Thread.sleep(60L)
+
+            val savedStatus = plugin.performSaveSourceCookie(
+                sourceId = "soundcloud",
+                cookie = "oauth_token=manual-cookie-override",
+                secretStore = store,
+                oauthManager = manager,
+            )
+            assertTrue(savedStatus.hasCookie)
+
+            releaseRefresh.countDown()
+            val leaderOutcome = leaderFuture.get(5, TimeUnit.SECONDS)
+            val followerOutcome = followerFuture.get(5, TimeUnit.SECONDS)
+
+            assertFalse(leaderOutcome.refreshed)
+            assertEquals("oauth_token=manual-cookie-override", leaderOutcome.cookie)
+            assertFalse(followerOutcome.refreshed)
+            assertEquals("oauth_token=manual-cookie-override", followerOutcome.cookie)
+            assertEquals("oauth_token=manual-cookie-override", store.readCookie("soundcloud"))
+            assertNull("Manual cookie save must not be overwritten with stale OAuth metadata", store.readOAuthMetadata("soundcloud"))
+        } finally {
+            releaseRefresh.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun inFlightHttp200RefreshDoesNotOverwriteConcurrentAccountSwitch() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        store.saveCookieWithOAuthMetadata(
+            sourceId = "soundcloud",
+            rawCookie = "oauth_token=account-a-expired",
+            refreshToken = "account-a-refresh",
+            expiresAtMs = nowMs - 10_000L,
+        )
+
+        val refreshEntered = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val bodyBuffer = okio.Buffer()
+                req.body?.writeTo(bodyBuffer)
+                val bodyText = bodyBuffer.readUtf8()
+                if (bodyText.contains("grant_type=refresh_token")) {
+                    refreshEntered.countDown()
+                    assertTrue("Refresh gate was not released in time", releaseRefresh.await(5, TimeUnit.SECONDS))
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "application/json")
+                        .body(
+                            """{"access_token":"account-a-stale-rotated","refresh_token":"account-a-stale-refresh","expires_in":3600}"""
+                                .toResponseBody("application/json".toMediaType()),
+                        )
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "application/json")
+                        .body(
+                            """{"access_token":"account-b-access-token","refresh_token":"account-b-refresh-token","expires_in":3600}"""
+                                .toResponseBody("application/json".toMediaType()),
+                        )
+                        .build()
+                }
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = client,
+            clock = { nowMs },
+        )
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val leaderFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                manager.refreshAndGetCookie(failedToken = null)
+            }
+            assertTrue("Leader refresh did not enter HTTP call", refreshEntered.await(5, TimeUnit.SECONDS))
+
+            val followerFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                manager.refreshAndGetCookie(failedToken = null)
+            }
+            Thread.sleep(60L)
+
+            val authorizeUrl = manager.beginAuthorization()
+            val state = URI(authorizeUrl).rawQuery.split('&')
+                .first { it.startsWith("state=") }
+                .substringAfter("state=")
+            val switchResult = manager.completeAuthorizationFromUrl(
+                "folia://auth/soundcloud/callback?code=account_b_code&state=$state",
+            )
+            assertTrue("Expected account B OAuth exchange to succeed", switchResult is SoundCloudOAuthExchangeResult.Success)
+
+            releaseRefresh.countDown()
+            val leaderOutcome = leaderFuture.get(5, TimeUnit.SECONDS)
+            val followerOutcome = followerFuture.get(5, TimeUnit.SECONDS)
+
+            assertFalse(leaderOutcome.refreshed)
+            assertEquals("oauth_token=account-b-access-token", leaderOutcome.cookie)
+            assertFalse(followerOutcome.refreshed)
+            assertEquals("oauth_token=account-b-access-token", followerOutcome.cookie)
+            assertEquals("oauth_token=account-b-access-token", store.readCookie("soundcloud"))
+            assertEquals("account-b-refresh-token", store.readOAuthMetadata("soundcloud")?.refreshToken)
+        } finally {
+            releaseRefresh.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun singleFlightRefreshWithoutConcurrentMutationAtomicallyRotatesTokensForAllWaiters() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        store.saveCookieWithOAuthMetadata(
+            sourceId = "soundcloud",
+            rawCookie = "oauth_token=expiring-access-token",
+            refreshToken = "single-use-refresh-old",
+            expiresAtMs = nowMs - 10_000L,
+        )
+
+        val refreshEntered = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        val refreshCalls = AtomicInteger(0)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                refreshCalls.incrementAndGet()
+                refreshEntered.countDown()
+                assertTrue("Refresh gate was not released in time", releaseRefresh.await(5, TimeUnit.SECONDS))
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"rotated-access-ok","refresh_token":"rotated-refresh-ok","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = client,
+            clock = { nowMs },
+        )
+        val executor = Executors.newFixedThreadPool(3)
+        try {
+            val leaderFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                manager.refreshAndGetCookie(failedToken = null)
+            }
+            assertTrue(refreshEntered.await(5, TimeUnit.SECONDS))
+
+            val follower1Future = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                manager.refreshAndGetCookie(failedToken = null)
+            }
+            val follower2Future = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                manager.refreshAndGetCookie(failedToken = null)
+            }
+            Thread.sleep(60L)
+
+            releaseRefresh.countDown()
+            val outcomes = listOf(
+                leaderFuture.get(5, TimeUnit.SECONDS),
+                follower1Future.get(5, TimeUnit.SECONDS),
+                follower2Future.get(5, TimeUnit.SECONDS),
+            )
+
+            assertEquals(1, refreshCalls.get())
+            for (outcome in outcomes) {
+                assertTrue("Expected refreshed=true for normal single-flight refresh", outcome.refreshed)
+                assertEquals("oauth_token=rotated-access-ok", outcome.cookie)
+            }
+            assertEquals("oauth_token=rotated-access-ok", store.readCookie("soundcloud"))
+            val updatedMeta = store.readOAuthMetadata("soundcloud")
+            assertNotNull(updatedMeta)
+            assertEquals("rotated-refresh-ok", updatedMeta?.refreshToken)
+            assertEquals(nowMs + 3_600_000L, updatedMeta?.expiresAtMs)
+        } finally {
+            releaseRefresh.countDown()
+            executor.shutdownNow()
+        }
+    }
 }

@@ -245,6 +245,61 @@ class FoliaAndroidPlugin : Plugin() {
             }
         }
 
+        internal data class ShareExportLaunchSpec(
+            val fileName: String,
+            val mimeType: String,
+            val contentUriString: String,
+            val clipDataLabel: String,
+            val clipDataUriString: String,
+            val sendIntentFlags: Int,
+            val chooserFlags: Int,
+            val useHostActivityContext: Boolean,
+        )
+
+        internal fun resolveShareExportLaunchSpec(
+            fileName: String,
+            mimeType: String,
+            contentUriString: String,
+            hasActivity: Boolean,
+            activityIsFinishing: Boolean = false,
+            activityIsDestroyed: Boolean = false,
+        ): ShareExportLaunchSpec {
+            val useHostActivity = hasActivity && !activityIsFinishing && !activityIsDestroyed
+            val sendFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+            val chooserFlags = if (useHostActivity) {
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            } else {
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            return ShareExportLaunchSpec(
+                fileName = fileName,
+                mimeType = mimeType,
+                contentUriString = contentUriString,
+                clipDataLabel = fileName,
+                clipDataUriString = contentUriString,
+                sendIntentFlags = sendFlags,
+                chooserFlags = chooserFlags,
+                useHostActivityContext = useHostActivity,
+            )
+        }
+
+        internal fun buildShareExportChooserIntent(
+            contentUri: Uri,
+            spec: ShareExportLaunchSpec,
+        ): Intent {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = spec.mimeType
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                putExtra(Intent.EXTRA_TITLE, spec.fileName)
+                clipData = ClipData.newRawUri(spec.clipDataLabel, contentUri)
+                addFlags(spec.sendIntentFlags)
+            }
+            return Intent.createChooser(sendIntent, spec.fileName).apply {
+                clipData = ClipData.newRawUri(spec.clipDataLabel, contentUri)
+                addFlags(spec.chooserFlags)
+            }
+        }
+
         internal fun nextMediaActionSeq(): Long = mediaActionSeq.incrementAndGet()
 
         internal fun nextSourceAuthChangedSeq(): Long = sourceAuthChangedSeq.incrementAndGet()
@@ -2280,18 +2335,25 @@ class FoliaAndroidPlugin : Plugin() {
                     "${context.packageName}.fileprovider",
                     staged,
                 )
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = mimeType
-                    putExtra(Intent.EXTRA_STREAM, contentUri)
-                    putExtra(Intent.EXTRA_TITLE, fileName)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                val chooser = Intent.createChooser(sendIntent, fileName).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
                 runOnMainThread {
                     try {
-                        context.startActivity(chooser)
+                        val hostActivity = activity
+                        val launchActivity = hostActivity?.takeIf { !it.isFinishing && !it.isDestroyed }
+                        val spec = resolveShareExportLaunchSpec(
+                            fileName = fileName,
+                            mimeType = mimeType,
+                            contentUriString = contentUri.toString(),
+                            hasActivity = hostActivity != null,
+                            activityIsFinishing = hostActivity?.isFinishing ?: false,
+                            activityIsDestroyed = hostActivity?.isDestroyed ?: false,
+                        )
+                        val chooser = buildShareExportChooserIntent(contentUri, spec)
+                        val launchContext: Context = if (spec.useHostActivityContext && launchActivity != null) {
+                            launchActivity
+                        } else {
+                            context
+                        }
+                        launchContext.startActivity(chooser)
                         safeResolve(call, JSObject().apply {
                             put("status", "saved")
                             put("uri", contentUri.toString())
@@ -2649,15 +2711,21 @@ class FoliaAndroidPlugin : Plugin() {
         },
     ): SourceCredentialStatus {
         val cleanSourceId = sourceId.trim()
-        if (cleanSourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+        val isSoundCloud = cleanSourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)
+        val targetOAuthManager = if (isSoundCloud) (oauthManager ?: soundCloudOAuthManager) else null
+        if (isSoundCloud) {
             clearPendingSoundCloudOAuthState(
-                oauthManager = oauthManager ?: soundCloudOAuthManager,
+                oauthManager = targetOAuthManager!!,
                 offloadIo = false,
                 onCancelledOAuthCall = onCancelledOAuthCall,
             )
             secretStore.clearOAuthMetadata(cleanSourceId)
         }
-        return secretStore.saveCookie(cleanSourceId, cookie)
+        return try {
+            secretStore.saveCookie(cleanSourceId, cookie)
+        } finally {
+            targetOAuthManager?.invalidateInFlightRefresh()
+        }
     }
 
     internal fun performClearSourceAuth(
@@ -2672,8 +2740,10 @@ class FoliaAndroidPlugin : Plugin() {
         val cleanSourceId = sourceId.trim()
         val status = secretStore.clearCookie(cleanSourceId)
         if (cleanSourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+            val targetOAuthManager = oauthManager ?: soundCloudOAuthManager
+            targetOAuthManager.invalidateInFlightRefresh()
             clearPendingSoundCloudOAuthState(
-                oauthManager = oauthManager ?: soundCloudOAuthManager,
+                oauthManager = targetOAuthManager,
                 offloadIo = false,
                 onCancelledOAuthCall = onCancelledOAuthCall,
             )

@@ -99,6 +99,46 @@ class AndroidSourceSecretStore(
         }
     }
 
+    fun saveCookieWithOAuthMetadata(
+        sourceId: String,
+        rawCookie: String,
+        refreshToken: String?,
+        expiresAtMs: Long?,
+    ): SourceCredentialStatus {
+        val cleanId = sourceId.trim()
+        require(isValidSourceId(cleanId)) { "Unsupported source id: $sourceId" }
+        val normalized = normalizeCookieHeader(rawCookie)
+        if (normalized.isEmpty()) {
+            return clearCookie(cleanId)
+        }
+        val cleanRefresh = refreshToken?.trim()?.takeIf { it.isNotEmpty() }
+        return synchronized(storeLock) {
+            val encryptedCookie = cipher.encrypt(normalized)
+            val encryptedMeta = if (cleanRefresh == null && expiresAtMs == null) {
+                null
+            } else {
+                val payload = org.json.JSONObject().apply {
+                    if (cleanRefresh != null) put("refreshToken", cleanRefresh)
+                    if (expiresAtMs != null) put("expiresAtMs", expiresAtMs)
+                }.toString()
+                cipher.encrypt(payload)
+            }
+            val now = clock()
+            storage.putString(cookiePrefKey(cleanId), encryptedCookie)
+            storage.putString(updatedPrefKey(cleanId), now.toString())
+            if (encryptedMeta == null) {
+                storage.remove(oauthMetaPrefKey(cleanId))
+                oauthMetaCache[cleanId] = CacheEntry(null)
+            } else {
+                storage.putString(oauthMetaPrefKey(cleanId), encryptedMeta)
+                oauthMetaCache[cleanId] = CacheEntry(SourceOAuthMetadata(cleanRefresh, expiresAtMs))
+            }
+            cookieCache[cleanId] = CacheEntry(normalized)
+            updatedAtCache[cleanId] = CacheEntry(now)
+            SourceCredentialStatus(sourceId = cleanId, hasCookie = true, updatedAt = now)
+        }
+    }
+
     fun clearCookie(sourceId: String): SourceCredentialStatus {
         val cleanId = sourceId.trim()
         require(isValidSourceId(cleanId)) { "Unsupported source id: $sourceId" }
