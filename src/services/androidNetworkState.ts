@@ -1,9 +1,12 @@
+import { getAndroidNativePlugin, isCapacitorNativeAndroid } from '../platform/runtime';
 import type { AndroidNetworkStateEvent } from '../utils/androidRuntime';
 
 // Tracks native Android ConnectivityManager and browser online/offline transitions for playback recovery.
 
 let lastNetworkSeq = 0;
 let nativeNetworkState: AndroidNetworkStateEvent | null = null;
+let hasAuthoritativeNativeState = false;
+let stateGeneration = 0;
 const recoveryListeners = new Set<(state: AndroidNetworkStateEvent) => void>();
 const changeListeners = new Set<(state: AndroidNetworkStateEvent) => void>();
 let browserEventsBound = false;
@@ -20,7 +23,30 @@ const emitChange = (state: AndroidNetworkStateEvent): void => {
     }
 };
 
+const isNativeAuthoritative = (): boolean => hasAuthoritativeNativeState || isCapacitorNativeAndroid();
+
+const requestNativeNetworkStateRefresh = (): void => {
+    const plugin = getAndroidNativePlugin();
+    if (!plugin || typeof plugin.getNetworkState !== 'function') {
+        return;
+    }
+    const generation = stateGeneration;
+    Promise.resolve()
+        .then(() => plugin.getNetworkState?.())
+        .then(snapshot => {
+            if (generation !== stateGeneration || !snapshot) return;
+            recordAndroidNetworkState(snapshot);
+        })
+        .catch(() => {
+            // Silently preserve the current authoritative native snapshot when a read-only refresh fails.
+        });
+};
+
 const handleBrowserOnline = (): void => {
+    if (isNativeAuthoritative()) {
+        requestNativeNetworkStateRefresh();
+        return;
+    }
     const next: AndroidNetworkStateEvent = {
         connected: true,
         validated: true,
@@ -37,6 +63,10 @@ const handleBrowserOnline = (): void => {
 };
 
 const handleBrowserOffline = (): void => {
+    if (isNativeAuthoritative()) {
+        requestNativeNetworkStateRefresh();
+        return;
+    }
     const next: AndroidNetworkStateEvent = {
         connected: false,
         validated: false,
@@ -73,6 +103,7 @@ export const isAndroidDataSaverEnabled = (): boolean => Boolean(nativeNetworkSta
 export const getAndroidNetworkState = (): AndroidNetworkStateEvent | null => nativeNetworkState;
 
 export const recordAndroidNetworkState = (event: AndroidNetworkStateEvent): boolean => {
+    hasAuthoritativeNativeState = true;
     const seq = typeof event.seq === 'number' && Number.isFinite(event.seq) ? event.seq : 0;
     if (seq > 0 && seq <= lastNetworkSeq) {
         return false;
@@ -130,8 +161,10 @@ export const subscribeAndroidNetworkState = (
 };
 
 export const resetAndroidNetworkStateForTests = (): void => {
+    stateGeneration += 1;
     lastNetworkSeq = 0;
     nativeNetworkState = null;
+    hasAuthoritativeNativeState = false;
     recoveryListeners.clear();
     changeListeners.clear();
     if (browserEventsBound && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
