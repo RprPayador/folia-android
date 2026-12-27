@@ -7944,6 +7944,7 @@ export default {
       "deepLinkPlayNoTrack": "No track is currently loaded to play",
       "deepLinkViewOpened": "Opened view from link",
       "externalAudioOpened": "Playing external audio: {{title}}",
+      "externalAudioOpenedWithSkipped": "Playing external audio: {{title}} ({{count}} skipped due to limit or unsupported format)",
       "externalAudioOpenFailed": "Could not open the selected audio file",
       "externalIntentUnsupported": "This link or shared content is not supported yet",
       "health": {

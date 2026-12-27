@@ -284,4 +284,91 @@ class NativeCacheCleanupTest {
         assertNotNull("Active external audio entry must remain resolvable", reloadedStore.resolveStagedEntry(active.stagedUri))
         assertNull("Inactive external audio entry must be removed from index", reloadedStore.resolveStagedEntry(inactive.stagedUri))
     }
+
+    @Test
+    fun protectsEntireExternalAudioQueueAndReleasesWhenSwitchingAwayOrClearing() {
+        val cacheDir = tempFolder.newFolder("external-audio-queue-cache")
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata(durationMs = 120_000L, title = "Track") },
+            coverExtractor = { null },
+        )
+
+        val batchProtectedIds = LinkedHashSet<String>()
+        val queueEntries = (1..3).map { idx ->
+            val entry = (store.stageStream(
+                sourceUri = "content://media/audio/queue/$idx",
+                displayName = "queue-$idx.mp3",
+                mimeType = "audio/mpeg",
+                openInputStream = { ByteArrayInputStream("queue-bytes-$idx".toByteArray()) },
+                protectedIds = batchProtectedIds,
+            ) as ExternalAudioStageResult.Success).entry
+            batchProtectedIds.add(entry.id)
+            entry
+        }
+        val staleEntry = (store.stageStream(
+            sourceUri = "content://media/audio/stale/1",
+            displayName = "stale.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("stale-bytes".toByteArray()) },
+            protectedIds = batchProtectedIds,
+        ) as ExternalAudioStageResult.Success).entry
+
+        try {
+            // 1) Importing a new batch protects all tracks in the batch.
+            FoliaAndroidPlugin.setActiveExternalAudioIds(queueEntries.map { it.id })
+            // 2) Receiving a partial sliding window updateMediaState still keeps the full batch protected.
+            FoliaAndroidPlugin.updateActiveExternalAudioFromMediaState(
+                activeMediaId = "local:android-external-audio:${queueEntries[0].stagedUri}",
+                queueMediaIds = listOf(
+                    "local:android-external-audio:${queueEntries[0].stagedUri}",
+                    "local:android-external-audio:${queueEntries[1].stagedUri}",
+                ),
+            )
+
+            FoliaAndroidPlugin.clearAppOwnedCacheDirectory(
+                cacheDir = cacheDir,
+                activeExternalAudioIds = FoliaAndroidPlugin.activeExternalAudioIdsSnapshot(),
+            )
+
+            val reloadedStore = ExternalAudioStagingStore(
+                cacheDir = cacheDir,
+                metadataExtractor = { ExtractedExternalAudioMetadata() },
+                coverExtractor = { null },
+            )
+            for (entry in queueEntries) {
+                assertNotNull(
+                    "Protected external queue track ${entry.id} must survive cache cleanup",
+                    reloadedStore.resolveStagedEntry(entry.stagedUri, touchLru = false),
+                )
+            }
+            assertNull(
+                "Unprotected external track must be deleted by cache cleanup",
+                reloadedStore.resolveStagedEntry(staleEntry.stagedUri, touchLru = false),
+            )
+
+            // 3) Switching playback away to a non-external track releases the protected queue set.
+            FoliaAndroidPlugin.updateActiveExternalAudioFromMediaState(
+                activeMediaId = "netease:186016",
+                queueMediaIds = listOf("netease:186016", "netease:186017"),
+            )
+            assertTrue(
+                "Protected external audio IDs should be cleared when switching away from external audio",
+                FoliaAndroidPlugin.activeExternalAudioIdsSnapshot().isEmpty(),
+            )
+
+            FoliaAndroidPlugin.clearAppOwnedCacheDirectory(
+                cacheDir = cacheDir,
+                activeExternalAudioIds = FoliaAndroidPlugin.activeExternalAudioIdsSnapshot(),
+            )
+            for (entry in queueEntries) {
+                assertNull(
+                    "Released external queue track ${entry.id} should be cleaned once no longer active",
+                    reloadedStore.resolveStagedEntry(entry.stagedUri, touchLru = false),
+                )
+            }
+        } finally {
+            FoliaAndroidPlugin.clearActiveExternalAudioIds()
+        }
+    }
 }

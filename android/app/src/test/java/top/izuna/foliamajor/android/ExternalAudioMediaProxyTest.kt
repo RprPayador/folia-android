@@ -204,4 +204,55 @@ class ExternalAudioMediaProxyTest {
 
         assertEquals(403, proxy.handleRequest("GET", buildExternalProxyQuery(staged.entry.stagedUri), emptyMap()).statusCode)
     }
+
+    @Test
+    fun protectedMultiTrackExternalQueueSurvivesCacheCleanupAndReturns200() {
+        val cacheDir = tempFolder.newFolder("proxy-protected-queue")
+        val stagingStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata(durationMs = 180_000L, title = "Track") },
+            coverExtractor = { null },
+        )
+        val proxy = AndroidLocalMediaProxy(
+            dataSource = FakeDataSource(),
+            externalAudioStagingStore = stagingStore,
+        )
+
+        val queueEntries = (1..4).map { idx ->
+            (stagingStore.stageStream(
+                sourceUri = "content://com.android.providers.media.documents/document/audio%3A$idx",
+                displayName = "track-$idx.mp3",
+                mimeType = "audio/mpeg",
+                openInputStream = { ByteArrayInputStream("audio-bytes-$idx".toByteArray(StandardCharsets.UTF_8)) },
+            ) as ExternalAudioStageResult.Success).entry
+        }
+        val unprotectedEntry = (stagingStore.stageStream(
+            sourceUri = "content://com.android.providers.media.documents/document/audio%3A999",
+            displayName = "stale.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("stale-audio-bytes".toByteArray(StandardCharsets.UTF_8)) },
+        ) as ExternalAudioStageResult.Success).entry
+
+        try {
+            FoliaAndroidPlugin.setActiveExternalAudioIds(queueEntries.map { it.id })
+            FoliaAndroidPlugin.clearAppOwnedCacheDirectory(
+                cacheDir = cacheDir,
+                activeExternalAudioIds = FoliaAndroidPlugin.activeExternalAudioIdsSnapshot(),
+            )
+
+            for ((idx, entry) in queueEntries.withIndex()) {
+                val response = proxy.handleRequest("GET", buildExternalProxyQuery(entry.stagedUri), emptyMap())
+                assertEquals("Expected HTTP 200 for protected queue track ${idx + 1}", 200, response.statusCode)
+                assertArrayEquals(
+                    "audio-bytes-${idx + 1}".toByteArray(StandardCharsets.UTF_8),
+                    response.stream?.readBytes() ?: response.body,
+                )
+            }
+
+            val staleResponse = proxy.handleRequest("GET", buildExternalProxyQuery(unprotectedEntry.stagedUri), emptyMap())
+            assertEquals("Expected HTTP 403 for unprotected evicted track", 403, staleResponse.statusCode)
+        } finally {
+            FoliaAndroidPlugin.clearActiveExternalAudioIds()
+        }
+    }
 }

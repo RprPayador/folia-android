@@ -7941,6 +7941,7 @@ export default {
       "deepLinkPlayNoTrack": "当前没有可播放的曲目",
       "deepLinkViewOpened": "已通过链接打开页面",
       "externalAudioOpened": "正在播放外部音频：{{title}}",
+      "externalAudioOpenedWithSkipped": "正在播放外部音频：{{title}}（已跳过 {{count}} 首超限或不支持的文件）",
       "externalAudioOpenFailed": "无法打开该音频文件，请检查文件访问权限",
       "externalIntentUnsupported": "暂不支持直接打开此链接或内容",
       "health": {
