@@ -5,6 +5,9 @@ import { X } from 'lucide-react';
 import type { SongResult } from '../../types';
 import { selectDisplaySong, usePlaybackStore } from '../../stores/usePlaybackStore';
 import { getPlaybackSongKey, isStagePlaybackSong } from '../../utils/appPlaybackGuards';
+import { isAndroidApp } from '../../utils/androidRuntime';
+import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
+import { useSafeAreaBottomPx } from '../android/androidVirtualLayout';
 import { formatNoteAt, timelineMarks } from './songNotesModel';
 import { writeSongComment } from './songNoteActions';
 import { useSongNote } from './useSongNotesStore';
@@ -15,12 +18,50 @@ import './songNotes.css';
 
 // src/components/song-notes/SongNoteProgress.tsx
 // 播放条上的歌曲评论（计划 plan/music-notes-integration-plan.md「播放条」）：
-// - 小点（SongNoteMarks）：正在播的这首里挂着时刻的评论，画成进度条下方的一排小点，悬停出一张小纸条写评论，点了跳过去。
+// - 小点（SongNoteMarks）：正在播的这首里挂着时刻的评论，画成进度条下方的一排小点，桌面悬停出小纸条、点一下跳过去；
+//   Android 端扩大透明触控热区并改为两段式：首次轻触弹出带「跳转」按钮的预览气泡（不改变进度），二次轻触或点跳转才 seek。
 //   位置只随歌长和评论变（useMemo），不随播放进度重算（frontend-runtime-guardrails）。
 // - 「记下这个时刻」的小框（SongNotePinHost）：按钮不在进度条上，是胶囊右侧可自定义槽位里的一个动作（songNotePin.ts）；
-//   点了记下此刻的位置，在那个按钮上方弹出一个小输入框。Enter 保存；Esc 不写字，只留一道刻痕；× 或点空白处取消，什么都不留。
+//   桌面端钉在按钮上方，Enter 保存 / Esc 只留刻痕 / 失焦取消；Android 端改为贴合 visualViewport 与安全区的底部输入抽屉，
+//   提供显式「保存」「只留刻痕」与「不记了」触控按钮，收起键盘不丢草稿并接入 Android 返回栈。
 //   框挂在 App 上、全局一份，胶囊、电台墙的槽位都用它。
 // 模组的 progressLayers 也挂在 ProgressBar 上；刻痕是本体直接画的，不走 mod registry。
+
+/** 读取当前软键盘 / 视觉视口底部遮挡高度（px）。 */
+const readVisualViewportBottomInset = (): number => {
+    if (typeof window === 'undefined') return 0;
+    const vv = window.visualViewport;
+    if (!vv) return 0;
+    return Math.max(0, Math.round(window.innerHeight - (vv.offsetTop + vv.height)));
+};
+
+/** 订阅 Android 软键盘与视觉视口变化，返回底部偏移量（px）。 */
+const useVisualViewportBottomInset = (enabled: boolean): number => {
+    const [inset, setInset] = useState<number>(() => (enabled ? readVisualViewportBottomInset() : 0));
+
+    useLayoutEffect(() => {
+        if (!enabled || typeof window === 'undefined') {
+            setInset(0);
+            return undefined;
+        }
+        const sync = () => {
+            const next = readVisualViewportBottomInset();
+            setInset(prev => (prev === next ? prev : next));
+        };
+        sync();
+        const vv = window.visualViewport;
+        vv?.addEventListener('resize', sync);
+        vv?.addEventListener('scroll', sync);
+        window.addEventListener('resize', sync);
+        return () => {
+            vv?.removeEventListener('resize', sync);
+            vv?.removeEventListener('scroll', sync);
+            window.removeEventListener('resize', sync);
+        };
+    }, [enabled]);
+
+    return inset;
+};
 
 /** 正在播的这首（舞台歌不算）。 */
 const usePlayingSong = (): { song: SongResult; key: string } | null => {
@@ -36,52 +77,129 @@ type SongNoteMarksProps = {
 
 export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onSeek, disabled = false }) => {
     const { t } = useTranslation();
+    const android = isAndroidApp();
     const playing = usePlayingSong();
     const { comments } = useSongNote(playing?.key ?? null);
     const marks = useMemo(() => timelineMarks(comments, duration), [comments, duration]);
-    // 悬停 / 聚焦的那个点：只在进出时变，不随播放进度变。小纸条挂在 body 上——胶囊裁掉溢出，贴在点上会被截掉。
+    // 悬停 / 聚焦（桌面）或首次轻触预览（Android）的那个点：只在进出/切换时变，不随播放进度变。小纸条挂在 body 上。
     const [tip, setTip] = useState<{ id: string; rect: DOMRect } | null>(null);
+    const groupRef = useRef<HTMLDivElement>(null);
+    const tipRef = useRef<HTMLDivElement>(null);
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
     const tipMark = tip ? marks.find(mark => mark.id === tip.id) : undefined;
+    const tipVisible = Boolean(tip && tipMark && !disabled);
+
+    useAndroidBackDismiss(android && tipVisible, () => {
+        setTip(null);
+    });
+
+    // Android 端预览气泡打开时，点页面空白处收起。
+    useEffect(() => {
+        if (!android || !tipVisible) return undefined;
+        const onPointerDown = (event: PointerEvent) => {
+            const target = event.target;
+            if (target instanceof Node && (groupRef.current?.contains(target) || tipRef.current?.contains(target))) {
+                return;
+            }
+            setTip(null);
+        };
+        document.addEventListener('pointerdown', onPointerDown, true);
+        return () => document.removeEventListener('pointerdown', onPointerDown, true);
+    }, [android, tipVisible]);
+
     if (marks.length === 0) return null;
     const show = (id: string) => (event: React.SyntheticEvent<HTMLButtonElement>) => setTip({ id, rect: event.currentTarget.getBoundingClientRect() });
     const hide = () => setTip(null);
+    const handleMarkClick = (mark: (typeof marks)[number], event: React.MouseEvent<HTMLButtonElement>) => {
+        event.stopPropagation();
+        if (!android) {
+            onSeek(mark.at);
+            return;
+        }
+        if (tip?.id === mark.id) {
+            setTip(null);
+            onSeek(mark.at);
+            return;
+        }
+        setTip({ id: mark.id, rect: event.currentTarget.getBoundingClientRect() });
+    };
+
+    const tipLeft = tip
+        ? (() => {
+            const half = Math.min(132, Math.max(80, Math.floor(window.innerWidth / 2) - 12));
+            return Math.max(half, Math.min(window.innerWidth - half, tip.rect.left + tip.rect.width / 2));
+        })()
+        : 0;
+    const tipBottom = tip ? Math.max(12, window.innerHeight - tip.rect.top + 12) : 0;
+
     return (
-        <div className="song-note-marks" aria-label={t('songNotes.timeline')} role="group">
+        <div ref={groupRef} className={`song-note-marks${android ? ' is-android' : ''}`} aria-label={t('songNotes.timeline')} role="group">
             {marks.map(mark => (
                 <button
                     key={mark.id}
                     type="button"
-                    className="song-note-mark"
+                    className={`song-note-mark${android && tip?.id === mark.id ? ' is-previewing' : ''}`}
                     style={{ left: `${(mark.ratio * 100).toFixed(3)}%` }}
                     disabled={disabled}
                     aria-label={`${t('songNotes.seekTo', { at: formatNoteAt(mark.at) })}${mark.text ? ` · ${mark.text}` : ''}`}
-                    onPointerEnter={show(mark.id)}
-                    onPointerLeave={hide}
-                    onFocus={show(mark.id)}
-                    onBlur={hide}
+                    aria-expanded={android ? tip?.id === mark.id : undefined}
+                    onPointerEnter={android ? undefined : show(mark.id)}
+                    onPointerLeave={android ? undefined : hide}
+                    onFocus={android ? undefined : show(mark.id)}
+                    onBlur={android ? undefined : hide}
                     // 卡在按下上：不让进度条下面那根拖动条接走这一下。
                     onPointerDown={event => event.stopPropagation()}
-                    onClick={event => {
-                        event.stopPropagation();
-                        onSeek(mark.at);
-                    }}
+                    onClick={event => handleMarkClick(mark, event)}
                 />
             ))}
             {/* 进度条失效（定位模式等）时点收不到 pointerleave：不再画小签，免得留在屏幕上。换了歌 tipMark 就找不到了，也不画。 */}
             {tip && tipMark && !disabled && createPortal(
-                <span
-                    className={`song-note-mark-tip ${capsuleGlassClass(isDaylight)}`}
-                    aria-hidden="true"
-                    style={{
-                        ...capsuleGlassStyle(isDaylight),
-                        left: Math.max(132, Math.min(window.innerWidth - 132, tip.rect.left + tip.rect.width / 2)),
-                        bottom: window.innerHeight - tip.rect.top + 12,
-                    }}
-                >
-                    <b>{formatNoteAt(tipMark.at)}</b>
-                    {tipMark.text && <span>{tipMark.text}</span>}
-                </span>,
+                android ? (
+                    <div
+                        ref={tipRef}
+                        role="dialog"
+                        aria-label={t('songNotes.timeline')}
+                        data-song-note-mark-preview={tipMark.id}
+                        className={`song-note-mark-tip is-interactive ${capsuleGlassClass(isDaylight)}`}
+                        style={{
+                            ...capsuleGlassStyle(isDaylight),
+                            left: tipLeft,
+                            bottom: tipBottom,
+                        }}
+                        onPointerDown={event => event.stopPropagation()}
+                    >
+                        <div className="song-note-mark-tip-head">
+                            <b>{formatNoteAt(tipMark.at)}</b>
+                            <button
+                                type="button"
+                                className="song-note-mark-tip-jump"
+                                data-song-note-mark-jump={tipMark.id}
+                                aria-label={t('songNotes.seekTo', { at: formatNoteAt(tipMark.at) })}
+                                onClick={event => {
+                                    event.stopPropagation();
+                                    setTip(null);
+                                    onSeek(tipMark.at);
+                                }}
+                            >
+                                {t('songNotes.pinJump')}
+                            </button>
+                        </div>
+                        {tipMark.text && <span>{tipMark.text}</span>}
+                    </div>
+                ) : (
+                    <span
+                        className={`song-note-mark-tip ${capsuleGlassClass(isDaylight)}`}
+                        aria-hidden="true"
+                        style={{
+                            ...capsuleGlassStyle(isDaylight),
+                            left: Math.max(132, Math.min(window.innerWidth - 132, tip.rect.left + tip.rect.width / 2)),
+                            bottom: window.innerHeight - tip.rect.top + 12,
+                        }}
+                    >
+                        <b>{formatNoteAt(tipMark.at)}</b>
+                        {tipMark.text && <span>{tipMark.text}</span>}
+                    </span>
+                ),
                 document.body,
             )}
         </div>
@@ -89,9 +207,10 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
 });
 SongNoteMarks.displayName = 'SongNoteMarks';
 
-/** 「记下这个时刻」的小框：挂在 body 上（胶囊会裁掉溢出的东西），钉在点下的那个按钮上方。 */
+/** 「记下这个时刻」的小框：挂在 body 上（胶囊会裁掉溢出的东西），桌面钉在按钮上方，Android 改为底部自适应输入抽屉。 */
 export const SongNotePinHost: React.FC = () => {
     const { t } = useTranslation();
+    const android = isAndroidApp();
     const pending = useSongNotePinStore(state => state.pending);
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
     const playing = usePlayingSong();
@@ -99,6 +218,8 @@ export const SongNotePinHost: React.FC = () => {
     const inputRef = useRef<HTMLInputElement>(null);
     // 这一次已经收尾了（Enter、Esc、×）：输入框卸掉时再来的 blur 不再存一遍。
     const settledRef = useRef(false);
+    const safeBottomPx = useSafeAreaBottomPx();
+    const visualViewportBottomInset = useVisualViewportBottomInset(android && Boolean(pending));
 
     useLayoutEffect(() => {
         if (!pending) return;
@@ -117,6 +238,10 @@ export const SongNotePinHost: React.FC = () => {
     };
     const finishRef = useRef(finish);
     finishRef.current = finish;
+
+    useAndroidBackDismiss(android && Boolean(pending), () => {
+        finishRef.current('discard');
+    });
 
     // 换了歌、停了：记下的那一刻属于原来那首，照样存给它（不丢用户按下按钮的那一下），框收起来。
     const pendingKey = pending ? getPlaybackSongKey(pending.song) : null;
@@ -140,7 +265,96 @@ export const SongNotePinHost: React.FC = () => {
         }
     };
 
+    const preserveInputFocus = (event: React.SyntheticEvent<HTMLDivElement>) => {
+        const target = event.target;
+        if (target === inputRef.current) return;
+        if (target instanceof Element && target.closest('button')) return;
+        event.preventDefault();
+    };
+
     const label = t('songNotes.pinNow');
+
+    if (android) {
+        const bottomOffset = Math.max(visualViewportBottomInset, safeBottomPx);
+        return createPortal(
+            <>
+                <button
+                    type="button"
+                    className="song-note-pin-backdrop"
+                    data-song-note-pin-backdrop
+                    aria-label={t('songNotes.pinDiscard')}
+                    onPointerDown={event => event.stopPropagation()}
+                    onClick={event => {
+                        event.stopPropagation();
+                        // 已有非空草稿时避免误触遮罩直接静默丢弃；空草稿则轻触遮罩直接收起。
+                        if (text.trim().length > 0) return;
+                        finish('discard');
+                    }}
+                />
+                <div
+                    className={`song-note-pin-drawer ${capsuleGlassClass(isDaylight)}`}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={label}
+                    data-song-note-pin-drawer
+                    style={{
+                        ...capsuleGlassStyle(isDaylight),
+                        bottom: bottomOffset,
+                    }}
+                    onPointerDown={event => {
+                        event.stopPropagation();
+                        preserveInputFocus(event);
+                    }}
+                    onMouseDown={preserveInputFocus}
+                >
+                    <div className="song-note-pin-popover-head">
+                        <span className="song-note-pin-popover-at">{formatNoteAt(pending.at)}</span>
+                        <span className="song-note-pin-popover-title">{label}</span>
+                        <button
+                            type="button"
+                            className="song-note-pin-popover-close"
+                            data-song-note-pin-action="discard"
+                            title={t('songNotes.pinDiscard')}
+                            aria-label={t('songNotes.pinDiscard')}
+                            onClick={() => finish('discard')}
+                        >
+                            <X aria-hidden="true" />
+                        </button>
+                    </div>
+                    <input
+                        ref={inputRef}
+                        className="song-note-pin-popover-input"
+                        value={text}
+                        maxLength={10_000}
+                        placeholder={t('songNotes.pinPlaceholder')}
+                        aria-label={label}
+                        onChange={event => setText(event.target.value)}
+                        onKeyDown={handleKeyDown}
+                    />
+                    <div className="song-note-pin-drawer-actions">
+                        <button
+                            type="button"
+                            className="song-note-pin-drawer-btn is-secondary"
+                            data-song-note-pin-action="mark"
+                            onClick={() => finish('mark')}
+                        >
+                            {t('songNotes.pinMarkOnly')}
+                        </button>
+                        <button
+                            type="button"
+                            className="song-note-pin-drawer-btn is-primary"
+                            data-song-note-pin-action="save"
+                            onClick={() => finish('save')}
+                        >
+                            {t('songNotes.submit')}
+                        </button>
+                    </div>
+                </div>
+            </>,
+            document.body,
+        );
+    }
+
     return createPortal(
         <div
             className={`song-note-pin-popover ${capsuleGlassClass(isDaylight)}`}
@@ -151,11 +365,12 @@ export const SongNotePinHost: React.FC = () => {
                 left: Math.max(12, Math.min(window.innerWidth - 292, pending.anchor.left + pending.anchor.width / 2 - 140)),
                 bottom: Math.max(12, window.innerHeight - pending.anchor.top + 10),
             }}
-            onPointerDown={event => event.stopPropagation()}
-            // 点框里别处（时刻、标题、内边距）不抢输入框的焦点：失焦就是取消，不能让点自己的框也算「点空白处」。
-            onMouseDown={event => {
-                if (event.target !== inputRef.current) event.preventDefault();
+            onPointerDown={event => {
+                event.stopPropagation();
+                preserveInputFocus(event);
             }}
+            // 点框里别处（时刻、标题、内边距）不抢输入框的焦点：失焦就是取消，不能让点自己的框也算「点空白处」。
+            onMouseDown={preserveInputFocus}
         >
             <div className="song-note-pin-popover-head">
                 <span className="song-note-pin-popover-at">{formatNoteAt(pending.at)}</span>

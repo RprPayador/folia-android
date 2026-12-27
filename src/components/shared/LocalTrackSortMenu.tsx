@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowDownAZ, ArrowUpAZ, CalendarClock, Check, ListOrdered, Type } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { LocalSongFolderSortDirection, LocalSongFolderSortField } from '../../utils/localSongSorting';
+import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 
 // src/components/shared/LocalTrackSortMenu.tsx
 // Compact sort controls used by the local folder track list.
@@ -32,15 +33,17 @@ export const LocalTrackSortMenu: React.FC<LocalTrackSortMenuProps> = ({ field, o
     const StrategyIcon = FIELD_ICONS[field] ?? Type;
 
     useEffect(() => {
-        const closeOnOutsideClick = (event: MouseEvent) => {
-            if (!containerRef.current?.contains(event.target as Node)) {
-                setIsOpen(false);
+        if (!isOpen) return undefined;
+        const closeOnOutsidePointerDown = (event: PointerEvent) => {
+            if (event.target instanceof Node && containerRef.current?.contains(event.target)) {
+                return;
             }
+            setIsOpen(false);
         };
 
-        document.addEventListener('mousedown', closeOnOutsideClick);
-        return () => document.removeEventListener('mousedown', closeOnOutsideClick);
-    }, []);
+        document.addEventListener('pointerdown', closeOnOutsidePointerDown, true);
+        return () => document.removeEventListener('pointerdown', closeOnOutsidePointerDown, true);
+    }, [isOpen]);
 
     useEffect(() => {
         if (!isOpen) return undefined;
@@ -61,6 +64,8 @@ export const LocalTrackSortMenu: React.FC<LocalTrackSortMenuProps> = ({ field, o
         setIsOpen(false);
         buttonRef.current?.focus();
     };
+
+    useAndroidBackDismiss(isOpen, closeAndRestoreFocus);
 
     const focusItem = (index: number) => {
         setFocusedIndex(index);

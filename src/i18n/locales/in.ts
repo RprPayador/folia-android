@@ -178,6 +178,8 @@ export default {
     "pinNow": "Tandai momen ini",
     "pinPlaceholder": "Tambahkan kalimat (opsional)",
     "pinKeys": "Enter untuk menyimpan · Esc hanya menyimpan tanda",
+    "pinMarkOnly": "Tandai saja",
+    "pinJump": "Lompat",
     "pinDiscard": "Batal",
     "markedAt": "Ditandai di {{at}}",
     "overviewRemoveHint": "Hapus komentar di halaman Momen",

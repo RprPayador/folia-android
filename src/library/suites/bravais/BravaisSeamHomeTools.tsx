@@ -20,6 +20,7 @@ import { bravaisPopMotion, seamPopAnchorFor } from './bravaisSeamMotion';
 import { pickQuickCells, quickBusyIcon, quickPriority } from './bravaisSeamQuickCells';
 import { BRAVAIS_PAGE_TOOLS_GAP } from './useBravaisSeamTabsFit';
 import type { BravaisSeamMenuItem } from './bravaisSeamModels';
+import { useAndroidBackDismiss } from '../../../hooks/useAndroidBackDismiss';
 
 // src/library/suites/bravais/BravaisSeamHomeTools.tsx
 // 首页窄缝底部的工具格。
@@ -154,6 +155,11 @@ const BravaisSeamHomeTools: React.FC<{
     useEffect(() => () => {
         if (shownRef.current) closeBravaisHomePopover('menu');
     }, []);
+
+    // Android 返回键优先收起首页缝栏「⋯」菜单，并驱动原生返回拦截计数避免误退后台。
+    useAndroidBackDismiss(open, () => {
+        closeBravaisHomePopover('menu');
+    });
 
     // 菜单开着时点别处收起（缝里、墙上都算）。
     useEffect(() => {
