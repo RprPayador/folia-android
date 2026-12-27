@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.AudioAttributes
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Process
@@ -38,6 +39,7 @@ import top.izuna.foliamajor.android.media.MediaKeyPress
 import top.izuna.foliamajor.android.media.MediaNotificationVisualKey
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
+import top.izuna.foliamajor.android.media.NotificationActionDeliveryMode
 import top.izuna.foliamajor.android.media.PlaybackPowerLockPolicy
 import top.izuna.foliamajor.android.media.PlaybackWakeLockController
 import top.izuna.foliamajor.android.media.RecentPlaybackStorage
@@ -273,7 +275,12 @@ class MediaPlaybackServicePolicyTest {
         var onDecodeBytes: ((ByteArray) -> Bitmap?)? = null
         var mediaKeyPressResolver: ((Intent?) -> MediaKeyPress?)? = null
         var useRealLockPolicy: Boolean = false
+        var testWakeLockHandle: FakeWakeLockHandle? = null
         var testWifiLockHandle: FakeWifiLockHandle? = null
+        var pausedByExternalInterruptionOverride: Boolean = false
+        var activeAudioUsagesApi26Override: List<Int>? = null
+        var legacyIsMusicActiveOverride: Boolean = false
+        var nativeMediaAudioActiveOverride: Boolean? = null
         var testRecentStore: RecentPlaybackStore? = null
         var launchHostForResumeResult: Boolean = true
         val launchedResumeMediaIds = mutableListOf<String?>()
@@ -304,7 +311,18 @@ class MediaPlaybackServicePolicyTest {
             return super.dispatchMediaButtonIntent(intent)
         }
 
+        override fun wakeLockHandle(): WakeLockHandle = testWakeLockHandle ?: super.wakeLockHandle()
+
         override fun wifiLockHandle(): WifiLockHandle? = testWifiLockHandle ?: super.wifiLockHandle()
+
+        override fun isPausedByExternalInterruption(): Boolean = pausedByExternalInterruptionOverride
+
+        override fun readActiveAudioPlaybackUsagesApi26(): List<Int>? = activeAudioUsagesApi26Override
+
+        override fun readLegacyIsMusicActive(): Boolean = legacyIsMusicActiveOverride
+
+        override fun isNativeMediaAudioActive(): Boolean =
+            nativeMediaAudioActiveOverride ?: super.isNativeMediaAudioActive()
 
         override fun recentPlaybackStore(): RecentPlaybackStore? = testRecentStore
 
@@ -460,18 +478,23 @@ class MediaPlaybackServicePolicyTest {
     }
 
     @Test
-    fun onTaskRemovedClearsForegroundStateLocksCallbacksAndStopsSelf() {
+    fun onTaskRemovedClearsForegroundStateLocksCallbacksAndStopsSelfWhenPaused() {
         val previousPending = MediaPlaybackService.pendingForegroundStart
+        val previousListener = MediaPlaybackService.actionListener
         try {
             MediaPlaybackService.pendingForegroundStart = false
+            val dispatched = mutableListOf<String>()
+            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
             val service = TestMediaPlaybackService().apply {
-                isPlaying = true
+                isPlaying = false
+                isBuffering = false
                 isForeground = true
                 currentCoverUrl = "https://p1.music.126.net/cover.jpg"
             }
 
             service.onTaskRemoved(null)
 
+            assertEquals(listOf("close"), dispatched)
             assertFalse(service.isPlaying)
             assertFalse(service.isForeground)
             assertEquals("", service.currentCoverUrl)
@@ -482,6 +505,7 @@ class MediaPlaybackServicePolicyTest {
             assertEquals(1, service.stopSelfCount)
         } finally {
             MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.actionListener = previousListener
         }
     }
 
@@ -767,6 +791,8 @@ class MediaPlaybackServicePolicyTest {
                 service.publishNotification()
             },
             "onTaskRemoved" to { service ->
+                service.isPlaying = false
+                service.isBuffering = false
                 service.onTaskRemoved(null)
             },
         )
@@ -2374,18 +2400,26 @@ class MediaPlaybackServicePolicyTest {
             assertEquals(2, service.startForegroundCount)
 
             // If Android 12+ blocks background re-promotion when pendingForegroundStart==false,
-            // fall back to NotificationManager.notify instead of killing active playback.
+            // roll back to paused state, release locks, and dispatch "pause" instead of silently
+            // degrading to non-foreground active playback.
+            val dispatched = mutableListOf<String>()
+            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
             val pauseAgainMs = service.elapsedRealtimeMs
             service.handleControlAction("pause")
             service.runDueDelayedTasks(pauseAgainMs + MediaPlaybackService.PAUSED_FOREGROUND_DETACH_GRACE_MS)
             assertFalse(service.isForeground)
 
+            dispatched.clear()
             service.startForegroundFailure = IllegalStateException("ForegroundServiceStartNotAllowedException")
-            val notifyBeforeFallback = service.notifyCount
+            val releaseCountBefore = service.releaseLocksCount
             service.handleControlAction("play")
-            assertTrue("Active playback must remain alive on background re-promotion fallback", service.isPlaying)
+            assertFalse("Active playback must roll back to paused when startForeground is rejected", service.isPlaying)
+            assertFalse(service.isBuffering)
+            assertFalse(service.isForeground)
             assertEquals(0, service.stopSelfCount)
-            assertTrue(service.notifyCount > notifyBeforeFallback)
+            assertTrue(service.releaseLocksCount > releaseCountBefore)
+            assertEquals(PlaybackStateCompat.STATE_PAUSED, service.playbackStates.last().state)
+            assertEquals(listOf("pause"), dispatched)
         } finally {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.actionListener = previousListener
@@ -2521,7 +2555,9 @@ class MediaPlaybackServicePolicyTest {
             ),
         )
 
-        // Task removal stops active foreground service but keeps persisted recent playback snapshot intact
+        // Task removal while paused stops service and keeps persisted recent playback snapshot intact
+        service.isPlaying = false
+        service.isBuffering = false
         service.onTaskRemoved(null)
         assertFalse(service.isForeground)
         assertEquals(1, service.stopSelfCount)
@@ -2720,6 +2756,376 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.activeInstance = previousInstance
             MediaPlaybackService.pendingForegroundStart = previousPending
             MediaPlaybackService.dismissedByUser = previousDismissed
+        }
+    }
+
+    @Test
+    fun wakeLockControllerContinuesRenewingViaNativeAudioProbeWhenHeartbeatsThrottleAndReleasesWhenInactive() {
+        var nowMs = 1_000L
+        var nativeAudioActive = true
+        val handle = FakeWakeLockHandle { nowMs }
+        val scheduler = FakeWakeLockScheduler { nowMs }
+        val controller = PlaybackWakeLockController(
+            handle = handle,
+            scheduler = scheduler,
+            nowElapsedMs = { nowMs },
+            shouldKeepRenewing = { true },
+            isNativeAudioActive = { nativeAudioActive },
+        )
+
+        controller.acquireForPlayback()
+        assertTrue(handle.isHeld)
+        assertEquals(1, handle.acquireCount)
+
+        // Advance 25 minutes with ZERO frontend heartbeats while native audio probe reports active.
+        val endActiveMs = nowMs + 25 * 60 * 1000L
+        while (nowMs < endActiveMs) {
+            nowMs += MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS
+            scheduler.runDueTasks(nowMs)
+            assertTrue("WakeLock must keep renewing via native audio probe at t=$nowMs", handle.isHeld)
+            assertTrue(controller.isRenewalScheduled)
+        }
+        assertTrue(handle.acquireCount >= 25)
+        assertEquals(0, handle.releaseCount)
+
+        // Once native audio stops outputting, the next renewal tick stops renewing and releases the lock immediately.
+        nativeAudioActive = false
+        nowMs += MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS
+        scheduler.runDueTasks(nowMs)
+        assertFalse("WakeLock must be released immediately when heartbeat expired and native audio is inactive", handle.isHeld)
+        assertFalse(controller.isRenewalScheduled)
+        assertEquals(1, handle.releaseCount)
+    }
+
+    @Test
+    fun nativeAudioActiveProbeUsesApi26PlaybackConfigsAndFallsBackToLegacyIsMusicActive() {
+        val service = TestMediaPlaybackService()
+
+        // API 26+: uses activePlaybackConfigurations USAGE_MEDIA
+        service.sdkIntProvider = { Build.VERSION_CODES.O }
+        service.activeAudioUsagesApi26Override = listOf(AudioAttributes.USAGE_MEDIA)
+        service.legacyIsMusicActiveOverride = false
+        assertTrue(service.isNativeMediaAudioActive())
+
+        service.activeAudioUsagesApi26Override = listOf(AudioAttributes.USAGE_ALARM)
+        assertFalse(service.isNativeMediaAudioActive())
+
+        // API 26+ fallback to legacy isMusicActive if activePlaybackConfigurations returns null
+        service.activeAudioUsagesApi26Override = null
+        service.legacyIsMusicActiveOverride = true
+        assertTrue(service.isNativeMediaAudioActive())
+
+        // API < 26: uses legacy isMusicActive directly
+        service.sdkIntProvider = { Build.VERSION_CODES.N_MR1 }
+        service.activeAudioUsagesApi26Override = listOf(AudioAttributes.USAGE_MEDIA)
+        service.legacyIsMusicActiveOverride = false
+        assertFalse(service.isNativeMediaAudioActive())
+        service.legacyIsMusicActiveOverride = true
+        assertTrue(service.isNativeMediaAudioActive())
+    }
+
+    @Test
+    fun bufferingLockBudgetReleasesWakeAndWifiLocksAfterCapAndResetsOnPlayTrackSwitchOrSeek() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        val previousListener = MediaPlaybackService.actionListener
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.actionListener = { _, _ -> }
+
+            lateinit var service: TestMediaPlaybackService
+            val fakeWake = FakeWakeLockHandle { service.elapsedRealtimeMs }
+            val fakeWifi = FakeWifiLockHandle()
+            service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 10_000L
+                useRealLockPolicy = true
+                testWakeLockHandle = fakeWake
+                testWifiLockHandle = fakeWifi
+            }
+
+            val bufferingTrackA = MediaPlaybackStateSnapshot(
+                title = "Stream A",
+                artist = "Artist A",
+                album = "Album A",
+                coverUrl = "",
+                isPlaying = false,
+                isBuffering = true,
+                requiresNetwork = true,
+                durationMs = 240_000L,
+                positionMs = 0L,
+                mediaId = "stream:a",
+            )
+            service.applyStateUpdate(bufferingTrackA)
+            assertTrue(fakeWake.isHeld)
+            assertTrue(fakeWifi.isHeld)
+            assertFalse(service.bufferingLockTimedOut)
+
+            // Heartbeat mid-buffering (45s) must NOT reset the buffering cap timer.
+            service.runDueDelayedTasks(10_000L + 45_000L)
+            service.applyStateUpdate(bufferingTrackA)
+            assertTrue(fakeWake.isHeld)
+            assertTrue(fakeWifi.isHeld)
+
+            // Reaching 90s cap releases both PARTIAL_WAKE_LOCK and WifiLock.
+            service.runDueDelayedTasks(10_000L + MediaPlaybackService.BUFFERING_LOCK_BUDGET_MS)
+            assertTrue(service.bufferingLockTimedOut)
+            assertFalse("WakeLock must be released after buffering budget exceeded", fakeWake.isHeld)
+            assertFalse("WifiLock must be released after buffering budget exceeded", fakeWifi.isHeld)
+
+            // Repeated stalled buffering heartbeats on same track must NOT re-acquire locks.
+            service.elapsedRealtimeMs += 10_000L
+            service.applyStateUpdate(bufferingTrackA)
+            assertFalse(fakeWake.isHeld)
+            assertFalse(fakeWifi.isHeld)
+
+            // Manual seek while buffering resets the buffering budget and re-acquires locks.
+            service.handleControlAction("seekTo", 30_000L)
+            assertFalse(service.bufferingLockTimedOut)
+            assertTrue(fakeWake.isHeld)
+            assertTrue(fakeWifi.isHeld)
+
+            // Expire again, then switch track -> resets buffering budget and re-acquires locks.
+            service.runDueDelayedTasks(service.elapsedRealtimeMs + MediaPlaybackService.BUFFERING_LOCK_BUDGET_MS)
+            assertFalse(fakeWake.isHeld)
+            assertFalse(fakeWifi.isHeld)
+
+            service.applyStateUpdate(bufferingTrackA.copy(title = "Stream B", mediaId = "stream:b"))
+            assertFalse(service.bufferingLockTimedOut)
+            assertTrue(fakeWake.isHeld)
+            assertTrue(fakeWifi.isHeld)
+
+            // Expire again, then transition to isPlaying = true -> re-acquires both locks cleanly.
+            service.runDueDelayedTasks(service.elapsedRealtimeMs + MediaPlaybackService.BUFFERING_LOCK_BUDGET_MS)
+            assertFalse(fakeWake.isHeld)
+            assertFalse(fakeWifi.isHeld)
+
+            service.applyStateUpdate(bufferingTrackA.copy(title = "Stream B", mediaId = "stream:b", isPlaying = true, isBuffering = false))
+            assertFalse(service.bufferingLockTimedOut)
+            assertTrue(fakeWake.isHeld)
+            assertTrue(fakeWifi.isHeld)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.actionListener = previousListener
+        }
+    }
+
+    @Test
+    fun externalTransientInterruptionImmediatelyReleasesWifiLockWhileRetainingForegroundDetachGrace() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        val previousListener = MediaPlaybackService.actionListener
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.actionListener = { _, _ -> }
+
+            lateinit var service: TestMediaPlaybackService
+            val fakeWake = FakeWakeLockHandle { service.elapsedRealtimeMs }
+            val fakeWifi = FakeWifiLockHandle()
+            service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 20_000L
+                useRealLockPolicy = true
+                testWakeLockHandle = fakeWake
+                testWifiLockHandle = fakeWifi
+            }
+
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Online Stream",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    requiresNetwork = true,
+                    durationMs = 180_000L,
+                    positionMs = 15_000L,
+                ),
+            )
+            assertTrue(fakeWake.isHeld)
+            assertTrue(fakeWifi.isHeld)
+            assertTrue(service.isForeground)
+
+            // Incoming call / alarm pauses playback: WifiLock must release immediately, while
+            // foreground service stays attached for the 120s transient interruption grace window.
+            service.pausedByExternalInterruptionOverride = true
+            service.handleControlAction("pause")
+            assertFalse("WifiLock must release immediately on external transient interruption pause", fakeWifi.isHeld)
+            assertEquals(1, fakeWifi.releaseCount)
+            assertTrue("Foreground service remains attached during transient interruption grace", service.isForeground)
+
+            // Still foreground after 60s (< 120s grace).
+            service.runDueDelayedTasks(20_000L + 60_000L)
+            assertTrue(service.isForeground)
+
+            // Detaches after full 120s transient interruption grace.
+            service.runDueDelayedTasks(20_000L + MediaPlaybackService.TRANSIENT_INTERRUPTION_LOCK_GRACE_MS)
+            assertFalse(service.isForeground)
+            assertFalse(fakeWake.isHeld)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.actionListener = previousListener
+        }
+    }
+
+    @Test
+    fun notificationActionDeliveryModeUsesForegroundServiceForResumeActionsAndBroadcastForPauseOrClose() {
+        val api26: SdkIntProvider = { Build.VERSION_CODES.O }
+        val api25: SdkIntProvider = { Build.VERSION_CODES.N_MR1 }
+
+        // ACTION_PLAY & ACTION_TOGGLE always use FOREGROUND_SERVICE on API 26+ and SERVICE on API < 26.
+        assertEquals(
+            NotificationActionDeliveryMode.FOREGROUND_SERVICE,
+            MediaPlaybackService.resolveNotificationActionDeliveryMode(MediaPlaybackService.ACTION_PLAY, isForeground = false, sdkIntProvider = api26),
+        )
+        assertEquals(
+            NotificationActionDeliveryMode.FOREGROUND_SERVICE,
+            MediaPlaybackService.resolveNotificationActionDeliveryMode(MediaPlaybackService.ACTION_TOGGLE, isForeground = true, sdkIntProvider = api26),
+        )
+        assertEquals(
+            NotificationActionDeliveryMode.SERVICE,
+            MediaPlaybackService.resolveNotificationActionDeliveryMode(MediaPlaybackService.ACTION_PLAY, isForeground = false, sdkIntProvider = api25),
+        )
+
+        // ACTION_NEXT & ACTION_PREVIOUS use BROADCAST while foreground, FOREGROUND_SERVICE when detached on API 26+.
+        assertEquals(
+            NotificationActionDeliveryMode.BROADCAST,
+            MediaPlaybackService.resolveNotificationActionDeliveryMode(MediaPlaybackService.ACTION_NEXT, isForeground = true, sdkIntProvider = api26),
+        )
+        assertEquals(
+            NotificationActionDeliveryMode.FOREGROUND_SERVICE,
+            MediaPlaybackService.resolveNotificationActionDeliveryMode(MediaPlaybackService.ACTION_NEXT, isForeground = false, sdkIntProvider = api26),
+        )
+        assertEquals(
+            NotificationActionDeliveryMode.FOREGROUND_SERVICE,
+            MediaPlaybackService.resolveNotificationActionDeliveryMode(MediaPlaybackService.ACTION_PREVIOUS, isForeground = false, sdkIntProvider = api26),
+        )
+
+        // ACTION_PAUSE & ACTION_CLOSE always remain lightweight BROADCAST intents.
+        assertEquals(
+            NotificationActionDeliveryMode.BROADCAST,
+            MediaPlaybackService.resolveNotificationActionDeliveryMode(MediaPlaybackService.ACTION_PAUSE, isForeground = true, sdkIntProvider = api26),
+        )
+        assertEquals(
+            NotificationActionDeliveryMode.BROADCAST,
+            MediaPlaybackService.resolveNotificationActionDeliveryMode(MediaPlaybackService.ACTION_CLOSE, isForeground = false, sdkIntProvider = api26),
+        )
+
+        // Verify buildNotificationLayoutSpec reflects detached foreground state.
+        val service = TestMediaPlaybackService().apply {
+            sdkIntProvider = api26
+            isPlaying = false
+            isForeground = false
+        }
+        val spec = service.buildNotificationLayoutSpec()
+        val byId = spec.actions.associateBy { it.id }
+        assertEquals(NotificationActionDeliveryMode.FOREGROUND_SERVICE, byId["play"]?.deliveryMode)
+        assertEquals(NotificationActionDeliveryMode.FOREGROUND_SERVICE, byId["next"]?.deliveryMode)
+        assertEquals(NotificationActionDeliveryMode.FOREGROUND_SERVICE, byId["previous"]?.deliveryMode)
+        assertEquals(NotificationActionDeliveryMode.BROADCAST, byId["close"]?.deliveryMode)
+    }
+
+    @Test
+    fun resumingAfterPausedDetachViaForegroundServiceStartIntentPromotesForegroundAndDispatchesPlay() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        val previousListener = MediaPlaybackService.actionListener
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            val dispatched = mutableListOf<String>()
+            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
+
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 30_000L
+                isPlaying = false
+                isForeground = false
+            }
+
+            // Simulate notification play button firing PendingIntent.getForegroundService() with EXTRA_STARTED_FOREGROUND=true.
+            val playIntent = fakeIntent(
+                action = MediaPlaybackService.ACTION_PLAY,
+                booleans = mapOf(MediaPlaybackService.EXTRA_STARTED_FOREGROUND to true),
+            )
+            service.onStartCommand(playIntent, 0, 1)
+
+            assertTrue(service.isForeground)
+            assertTrue(service.isPlaying)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertEquals(1, service.startForegroundCount)
+            assertEquals(listOf("play"), dispatched)
+
+            // Same for ACTION_TOGGLE when detached and paused.
+            dispatched.clear()
+            service.isPlaying = false
+            service.isForeground = false
+            val toggleIntent = fakeIntent(
+                action = MediaPlaybackService.ACTION_TOGGLE,
+                booleans = mapOf(MediaPlaybackService.EXTRA_STARTED_FOREGROUND to true),
+            )
+            service.onStartCommand(toggleIntent, 0, 2)
+
+            assertTrue(service.isForeground)
+            assertTrue(service.isPlaying)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertEquals(2, service.startForegroundCount)
+            assertEquals(listOf("play"), dispatched)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.actionListener = previousListener
+        }
+    }
+
+    @Test
+    fun onTaskRemovedPreservesActiveForegroundPlaybackAndDispatchesCloseBeforeStoppingWhenPaused() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        val previousListener = MediaPlaybackService.actionListener
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            val storage = InMemoryRecentPlaybackStorage()
+            val store = RecentPlaybackStore(storage)
+            val dispatched = mutableListOf<String>()
+            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
+
+            // 1) Active foreground playback -> onTaskRemoved keeps service alive (respects stopWithTask="false").
+            val playingService = TestMediaPlaybackService().apply {
+                testRecentStore = store
+                isPlaying = true
+                isForeground = true
+            }
+            playingService.onTaskRemoved(null)
+            assertTrue(playingService.isPlaying)
+            assertTrue(playingService.isForeground)
+            assertEquals(0, playingService.stopForegroundCount)
+            assertEquals(0, playingService.stopSelfCount)
+            assertTrue(dispatched.isEmpty())
+
+            // 2) Paused state -> onTaskRemoved dispatches "close" to WebView, stops service, and keeps RecentPlaybackStore.
+            val pausedService = TestMediaPlaybackService().apply {
+                testRecentStore = store
+            }
+            pausedService.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Saved Song",
+                    artist = "Saved Artist",
+                    album = "Saved Album",
+                    coverUrl = "",
+                    isPlaying = false,
+                    durationMs = 180_000L,
+                    positionMs = 45_000L,
+                    mediaId = "netease:999",
+                ),
+            )
+            pausedService.onTaskRemoved(null)
+            assertEquals(listOf("close"), dispatched)
+            assertFalse(pausedService.isForeground)
+            assertEquals(1, pausedService.stopSelfCount)
+            assertEquals("netease:999", store.load()?.recentTrack?.mediaId)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.actionListener = previousListener
         }
     }
 }

@@ -22,6 +22,9 @@ internal object PlaybackPowerLockPolicy {
     /** Minimum throttle interval between WakeLock renewals (60 seconds). */
     const val DEFAULT_WAKE_LOCK_MIN_RENEW_INTERVAL_MS = 60_000L
 
+    /** Maximum continuous duration to hold WakeLock/WifiLock while stalled in pure buffering (90 seconds). */
+    const val DEFAULT_BUFFERING_LOCK_BUDGET_MS = 90_000L
+
     /**
      * Returns true when the WakeLock should be acquired or renewed: either it is not currently
      * held, or at least `minRenewIntervalMs` have elapsed since the previous acquisition.
@@ -38,11 +41,90 @@ internal object PlaybackPowerLockPolicy {
     }
 
     /**
+     * Returns true when at least one active Android playback configuration carries `USAGE_MEDIA`.
+     */
+    fun hasActiveMediaPlaybackUsage(activeUsages: Collection<Int>): Boolean =
+        activeUsages.any { AudioInterruptionPolicy.isMediaUsage(it) }
+
+    /**
+     * Returns true when the service is stuck in pure buffering (`!isPlaying && isBuffering`)
+     * beyond `maxBufferingLockMs`.
+     */
+    fun isBufferingLockBudgetExceeded(
+        isPlaying: Boolean,
+        isBuffering: Boolean,
+        bufferingStartedAtElapsedMs: Long,
+        nowElapsedMs: Long,
+        maxBufferingLockMs: Long = DEFAULT_BUFFERING_LOCK_BUDGET_MS,
+    ): Boolean {
+        if (isPlaying || !isBuffering) return false
+        if (bufferingStartedAtElapsedMs == Long.MIN_VALUE) return false
+        return (nowElapsedMs - bufferingStartedAtElapsedMs) >= maxBufferingLockMs
+    }
+
+    /**
+     * Decides whether `PlaybackWakeLockController` should continue renewing `PARTIAL_WAKE_LOCK`.
+     * - While actively playing: renews normally before heartbeat expiry; once JS heartbeats expire
+     *   (e.g. screen-off / Doze timer throttling), falls back to the read-only native audio probe.
+     * - While purely buffering: renews only within `maxBufferingLockMs` and while heartbeats are fresh.
+     */
+    fun shouldContinueWakeLockRenewal(
+        isPlaying: Boolean,
+        isBuffering: Boolean,
+        nowElapsedMs: Long,
+        lastHeartbeatAtElapsedMs: Long,
+        leaseMs: Long = DEFAULT_WAKE_LOCK_LEASE_MS,
+        bufferingStartedAtElapsedMs: Long = Long.MIN_VALUE,
+        maxBufferingLockMs: Long = DEFAULT_BUFFERING_LOCK_BUDGET_MS,
+        isNativeAudioActive: () -> Boolean = { false },
+    ): Boolean {
+        val heartbeatExpired = lastHeartbeatAtElapsedMs != Long.MIN_VALUE &&
+            (nowElapsedMs - lastHeartbeatAtElapsedMs) >= leaseMs
+        if (isPlaying) {
+            return if (!heartbeatExpired) true else isNativeAudioActive()
+        }
+        if (isBuffering) {
+            if (heartbeatExpired) return false
+            return !isBufferingLockBudgetExceeded(
+                isPlaying = false,
+                isBuffering = true,
+                bufferingStartedAtElapsedMs = bufferingStartedAtElapsedMs,
+                nowElapsedMs = nowElapsedMs,
+                maxBufferingLockMs = maxBufferingLockMs,
+            )
+        }
+        return false
+    }
+
+    /**
      * Returns true only when active playback/buffering requires network access.
      * Local SAF / offline tracks must never hold a WifiLock.
      */
     fun shouldHoldWifiLock(isActive: Boolean, requiresNetwork: Boolean): Boolean =
         isActive && requiresNetwork
+
+    /**
+     * Tiered WifiLock policy that distinguishes active playback, transition grace, and
+     * budget-bounded pure buffering.
+     */
+    fun shouldHoldWifiLock(
+        isPlaying: Boolean,
+        isBuffering: Boolean,
+        requiresNetwork: Boolean,
+        inTransitionGrace: Boolean = false,
+        bufferingBudgetExceeded: Boolean = false,
+    ): Boolean {
+        if (!requiresNetwork) return false
+        if (isPlaying || inTransitionGrace) return true
+        return isBuffering && !bufferingBudgetExceeded
+    }
+
+    /**
+     * Releases WifiLock immediately when playback pauses due to a transient external interruption
+     * (call / alarm) so high-power Wi-Fi locks are never held for the 120s interruption grace window.
+     */
+    fun shouldReleaseWifiLockImmediatelyOnPause(pausedByExternalInterruption: Boolean): Boolean =
+        pausedByExternalInterruption
 
     /**
      * Selects the appropriate WifiLock mode for the Android API level:
