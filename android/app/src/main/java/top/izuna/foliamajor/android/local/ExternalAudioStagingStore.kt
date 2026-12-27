@@ -4,11 +4,15 @@ package top.izuna.foliamajor.android.local
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import org.json.JSONArray
 import org.json.JSONObject
 import top.izuna.foliamajor.android.AndroidFileExportHelper
 import top.izuna.foliamajor.android.Base64Compat
+import top.izuna.foliamajor.android.DEFAULT_SDK_INT_PROVIDER
+import top.izuna.foliamajor.android.SdkIntProvider
+import top.izuna.foliamajor.android.isAtLeastSdk
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -139,6 +143,7 @@ class ExternalAudioStagingStore(
     private val coverExtractor: (File) -> ByteArray? = ::extractEmbeddedCoverWithMediaMetadataRetriever,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val idGenerator: () -> String = ::generateStagedId,
+    private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
 ) {
     companion object {
         const val STAGING_CACHE_SUBDIR = "external_audio"
@@ -323,10 +328,80 @@ class ExternalAudioStagingStore(
         }
     }
 
+    private fun isSymbolicLinkLegacy(file: File): Boolean = try {
+        val parent = file.parentFile ?: return false
+        val canonicalParent = parent.canonicalFile
+        val fileInCanonicalParent = File(canonicalParent, file.name)
+        fileInCanonicalParent.canonicalFile != fileInCanonicalParent.absoluteFile
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun isSymbolicLinkCompat(file: File): Boolean {
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+            return try {
+                Files.isSymbolicLink(file.toPath())
+            } catch (_: Exception) {
+                isSymbolicLinkLegacy(file)
+            }
+        }
+        return isSymbolicLinkLegacy(file)
+    }
+
+    private fun moveFileLegacy(source: File, target: File): Boolean {
+        if (source.renameTo(target)) return true
+        if (target.exists() && target.delete() && source.renameTo(target)) return true
+        return try {
+            source.inputStream().use { input ->
+                FileOutputStream(target).use { output ->
+                    input.copyTo(output, COPY_BUFFER_BYTES)
+                    output.flush()
+                }
+            }
+            source.delete()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun moveFileCompat(
+        source: File,
+        target: File,
+        preferAtomic: Boolean = false,
+    ): Boolean {
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+            if (preferAtomic) {
+                try {
+                    Files.move(
+                        source.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                    return true
+                } catch (_: Exception) {
+                    // Fall back to standard replace move below.
+                }
+            }
+            return try {
+                Files.move(
+                    source.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+                true
+            } catch (_: Exception) {
+                moveFileLegacy(source, target)
+            }
+        }
+        return moveFileLegacy(source, target)
+    }
+
     private fun verifyConfinedFile(file: File): File? {
         val rootPrefix = resolveCanonicalRootPrefix() ?: return null
         return try {
-            if (Files.isSymbolicLink(file.toPath())) return null
+            if (isSymbolicLinkCompat(file)) return null
             val canonical = file.canonicalFile
             if (!canonical.path.startsWith(rootPrefix)) return null
             if (!canonical.isFile || !canonical.canRead()) return null
@@ -369,19 +444,8 @@ class ExternalAudioStagingStore(
         val targetFile = File(dir, INDEX_FILE_NAME)
         try {
             tmpFile.writeText(root.toString(), StandardCharsets.UTF_8)
-            try {
-                Files.move(
-                    tmpFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE,
-                )
-            } catch (_: Exception) {
-                Files.move(
-                    tmpFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
+            if (!moveFileCompat(tmpFile, targetFile, preferAtomic = true)) {
+                tmpFile.delete()
             }
         } catch (_: Exception) {
             tmpFile.delete()
@@ -391,7 +455,7 @@ class ExternalAudioStagingStore(
     private fun deleteQuietly(file: File?) {
         if (file == null) return
         try {
-            if (file.exists() || Files.isSymbolicLink(file.toPath())) {
+            if (file.exists() || isSymbolicLinkCompat(file)) {
                 file.delete()
             }
         } catch (_: Exception) {
@@ -497,6 +561,7 @@ class ExternalAudioStagingStore(
         val targetFile = File(dir, finalFileName)
 
         var bytesWritten = 0L
+        var exceededLimit = false
         try {
             val input = openInputStream()
                 ?: return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO)
@@ -508,12 +573,14 @@ class ExternalAudioStagingStore(
                         if (read <= 0) break
                         bytesWritten += read.toLong()
                         if (bytesWritten > maxFileBytes) {
-                            deleteQuietly(tempFile)
-                            return ExternalAudioStageResult.Failure(REASON_FILE_TOO_LARGE)
+                            exceededLimit = true
+                            break
                         }
                         output.write(buffer, 0, read)
                     }
-                    output.flush()
+                    if (!exceededLimit) {
+                        output.flush()
+                    }
                 }
             }
         } catch (err: Exception) {
@@ -521,21 +588,17 @@ class ExternalAudioStagingStore(
             return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, err.message)
         }
 
+        if (exceededLimit) {
+            deleteQuietly(tempFile)
+            return ExternalAudioStageResult.Failure(REASON_FILE_TOO_LARGE)
+        }
+
         if (bytesWritten <= 0L) {
             deleteQuietly(tempFile)
             return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, "Empty audio stream")
         }
 
-        val moved = try {
-            Files.move(
-                tempFile.toPath(),
-                targetFile.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-            )
-            true
-        } catch (_: Exception) {
-            tempFile.renameTo(targetFile)
-        }
+        val moved = moveFileCompat(tempFile, targetFile, preferAtomic = false)
         if (!moved) {
             deleteQuietly(tempFile)
             deleteQuietly(targetFile)

@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -142,7 +143,7 @@ class ExternalAudioMediaProxyTest {
     }
 
     @Test
-    fun rejectsFileUrisTraversalAndSymlinksWith403() {
+    fun rejectsFileUrisAndTraversalWith403() {
         val cacheDir = tempFolder.newFolder("proxy-security")
         val privateFile = tempFolder.newFile("private_prefs.xml").apply { writeText("<secret/>") }
         val stagingStore = ExternalAudioStagingStore(
@@ -167,6 +168,21 @@ class ExternalAudioMediaProxyTest {
         for (uri in forbiddenUris) {
             assertEquals("Expected 403 for $uri", 403, proxy.handleRequest("GET", buildExternalProxyQuery(uri), emptyMap()).statusCode)
         }
+    }
+
+    @Test
+    fun rejectsSymlinkEscapesWith403() {
+        val cacheDir = tempFolder.newFolder("proxy-symlink-security")
+        val privateFile = tempFolder.newFile("private_prefs_symlink.xml").apply { writeText("<secret/>") }
+        val stagingStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata() },
+            coverExtractor = { null },
+        )
+        val proxy = AndroidLocalMediaProxy(
+            dataSource = FakeDataSource(),
+            externalAudioStagingStore = stagingStore,
+        )
 
         // Stage a valid entry, then swap its file on disk with a symlink outside stagingDir.
         val staged = stagingStore.stageStream(
@@ -177,7 +193,14 @@ class ExternalAudioMediaProxyTest {
         ) as ExternalAudioStageResult.Success
         val stagedFile = File(File(cacheDir, ExternalAudioStagingStore.STAGING_CACHE_SUBDIR), staged.entry.fileName)
         assertTrue(stagedFile.delete())
-        Files.createSymbolicLink(stagedFile.toPath(), privateFile.toPath())
+        try {
+            Files.createSymbolicLink(stagedFile.toPath(), privateFile.toPath())
+        } catch (err: Exception) {
+            Assume.assumeTrue(
+                "Skipping symlink proxy assertion without OS symlink privileges: ${err.message}",
+                false,
+            )
+        }
 
         assertEquals(403, proxy.handleRequest("GET", buildExternalProxyQuery(staged.entry.stagedUri), emptyMap()).statusCode)
     }

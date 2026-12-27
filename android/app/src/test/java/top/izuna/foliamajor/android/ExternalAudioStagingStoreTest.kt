@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -86,8 +87,19 @@ class ExternalAudioStagingStoreTest {
         assertArrayEquals(coverBytes, restartedStore.extractEmbeddedCover(entry.stagedUri))
     }
 
+    private fun createSymlinkOrSkip(link: File, target: File) {
+        try {
+            Files.createSymbolicLink(link.toPath(), target.toPath())
+        } catch (err: Exception) {
+            Assume.assumeTrue(
+                "Skipping symlink assertion without OS symlink privileges: ${err.message}",
+                false,
+            )
+        }
+    }
+
     @Test
-    fun rejectsFileUrisTraversalIdsAndSymlinkEscapes() {
+    fun rejectsFileUrisAndTraversalIds() {
         val cacheDir = tempFolder.newFolder("staging-security")
         val secretFile = tempFolder.newFile("secret.txt").apply { writeText("top-secret-data") }
 
@@ -115,25 +127,70 @@ class ExternalAudioStagingStoreTest {
             (rejectedFileUri as ExternalAudioStageResult.Failure).reason,
         )
 
-        val stageResult = store.stageStream(
-            sourceUri = "content://com.android.providers.media.documents/document/101",
-            displayName = "song.mp3",
-            mimeType = "audio/mpeg",
-            openInputStream = { ByteArrayInputStream("audio-bytes".toByteArray()) },
-        ) as ExternalAudioStageResult.Success
-
-        // Replace staged file with a symlink pointing outside cacheDir/external_audio.
-        val stagedFile = File(File(cacheDir, ExternalAudioStagingStore.STAGING_CACHE_SUBDIR), stageResult.entry.fileName)
-        assertTrue(stagedFile.delete())
-        Files.createSymbolicLink(stagedFile.toPath(), secretFile.toPath())
-
-        // Resolving a symlinked file must be rejected.
-        assertNull(store.resolveStagedEntry(stageResult.entry.stagedUri))
-        assertNull(store.extractEmbeddedCover(stageResult.entry.stagedUri))
-
         // Path traversal in staged URI must also be rejected.
         assertNull(store.resolveStagedEntry("folia-external-audio://staged/../../secret.txt"))
         assertNull(store.resolveStagedEntry("file://${secretFile.absolutePath}"))
+    }
+
+    @Test
+    fun rejectsSymlinkEscapesOnLegacyAndModernSdkPaths() {
+        val secretFile = tempFolder.newFile("secret-symlink.txt").apply { writeText("top-secret-data") }
+
+        for (sdkInt in listOf(24, 26)) {
+            val cacheDir = tempFolder.newFolder("staging-symlink-sdk-$sdkInt")
+            val store = ExternalAudioStagingStore(
+                cacheDir = cacheDir,
+                metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+                coverExtractor = { null },
+                sdkIntProvider = { sdkInt },
+            )
+
+            val stageResult = store.stageStream(
+                sourceUri = "content://com.android.providers.media.documents/document/101",
+                displayName = "song.mp3",
+                mimeType = "audio/mpeg",
+                openInputStream = { ByteArrayInputStream("audio-bytes".toByteArray()) },
+            ) as ExternalAudioStageResult.Success
+
+            // Replace staged file with a symlink pointing outside cacheDir/external_audio.
+            val stagedFile = File(File(cacheDir, ExternalAudioStagingStore.STAGING_CACHE_SUBDIR), stageResult.entry.fileName)
+            assertTrue(stagedFile.delete())
+            createSymlinkOrSkip(stagedFile, secretFile)
+
+            // Resolving a symlinked file must be rejected on both API 24-25 fallback and API 26+.
+            assertNull("Expected symlink rejection on sdkInt=$sdkInt", store.resolveStagedEntry(stageResult.entry.stagedUri))
+            assertNull("Expected cover symlink rejection on sdkInt=$sdkInt", store.extractEmbeddedCover(stageResult.entry.stagedUri))
+        }
+    }
+
+    @Test
+    fun stagesAndRestartsCleanlyOnBothApi24FallbackAndApi26Paths() {
+        for (sdkInt in listOf(24, 26)) {
+            val cacheDir = tempFolder.newFolder("staging-sdk-$sdkInt")
+            val audioBytes = "audio-payload-sdk-$sdkInt".toByteArray(StandardCharsets.UTF_8)
+            val store = ExternalAudioStagingStore(
+                cacheDir = cacheDir,
+                metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+                coverExtractor = { null },
+                sdkIntProvider = { sdkInt },
+            )
+            val result = store.stageStream(
+                sourceUri = "content://com.android.providers.media.documents/document/$sdkInt",
+                displayName = "track-$sdkInt.mp3",
+                mimeType = "audio/mpeg",
+                openInputStream = { ByteArrayInputStream(audioBytes) },
+            ) as ExternalAudioStageResult.Success
+
+            val restarted = ExternalAudioStagingStore(
+                cacheDir = cacheDir,
+                metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+                coverExtractor = { null },
+                sdkIntProvider = { sdkInt },
+            )
+            val resolved = restarted.resolveStagedEntry(result.entry.stagedUri)
+            assertNotNull("Expected persisted staged entry on sdkInt=$sdkInt", resolved)
+            assertArrayEquals(audioBytes, resolved?.file?.readBytes())
+        }
     }
 
     @Test
