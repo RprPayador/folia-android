@@ -899,11 +899,11 @@ class SourceWebViewLoginDialog(
             probeGoogleWebViewBlock(view)
         }
         googleBlockCheckRunnable = task
-        mainHandler.postDelayed(task, 650L)
+        mainDelayedDispatcher(task, 650L)
     }
 
     private fun cancelGoogleBlockCheck() {
-        googleBlockCheckRunnable?.let { mainHandler.removeCallbacks(it) }
+        googleBlockCheckRunnable?.let { mainCallbacksRemover(it) }
         googleBlockCheckRunnable = null
     }
 
@@ -1235,11 +1235,11 @@ class SourceWebViewLoginDialog(
             }
         }
         soundCloudUpsellWatchdog = task
-        mainHandler.postDelayed(task, 3000L)
+        mainDelayedDispatcher(task, 3000L)
     }
 
     private fun cancelSoundCloudUpsellWatchdog() {
-        soundCloudUpsellWatchdog?.let { mainHandler.removeCallbacks(it) }
+        soundCloudUpsellWatchdog?.let { mainCallbacksRemover(it) }
         soundCloudUpsellWatchdog = null
     }
 
@@ -1249,7 +1249,6 @@ class SourceWebViewLoginDialog(
         pollRunnable = null
         cancelSoundCloudUpsellWatchdog()
         cancelGoogleBlockCheck()
-        mainAllCallbacksRemover()
     }
 
     internal fun checkCookiesAndMaybeFinish(
@@ -1471,6 +1470,7 @@ class SourceWebViewLoginDialog(
             activeDialog = null
         }
         stopPolling()
+        mainAllCallbacksRemover()
         dismissPasteLinkDialog()
         destroyPopupWebView()
         destroyWebView()

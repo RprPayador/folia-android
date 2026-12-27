@@ -15,14 +15,20 @@ const {
 } = require('./neteaseApiStartup.cjs');
 const { createNeteaseLoginDiagnostics } = require('./neteaseLoginDiagnostics.cjs');
 const { createNeteaseLoginIdentity } = require('./neteaseLoginIdentity.cjs');
-const { createNetworkRecorder } = require('./networkRecorder.cjs');
 const { preferIpv4Upstream } = require('./upstreamAddressOrder.cjs');
+let kitMain;
+try {
+    kitMain = require('@folia/folium-source-kit/main');
+} catch {
+    kitMain = require('../../../packages/folium-source-kit/src/main/index.ts');
+}
 const {
+    createNetworkRecorder,
     createStartupRecorder,
     describeError,
     findFreePort,
     keepServerErrorsLogged,
-} = require('./backendLifecycle.cjs');
+} = kitMain;
 
 // sources/netease/main/neteaseApiWorker.cjs
 // 网易云本地 API 在这个工作线程里加载和运行（由 neteaseApiHost.cjs 开出来，主进程那一侧是 neteaseBackend.cjs）。
@@ -81,7 +87,10 @@ const xeapiPublicKeyPath = path.resolve(os.tmpdir(), 'xeapi_public_key');
 
 // 出站连接记录：diagnostics_channel 按线程各自一份，主进程的记录器看不到这里发出的请求，所以在这里另开一个。
 // 要在任何请求发出之前开始订阅。
-const networkRecorder = createNetworkRecorder();
+const NETEASE_PROVIDER_HOSTS = {
+    netease: ['163.com', '126.net', '163yun.com', 'netease.com'],
+};
+const networkRecorder = createNetworkRecorder({ providerHosts: NETEASE_PROVIDER_HOSTS });
 networkRecorder.start();
 
 // 上游连接先试 IPv4（#1068：IPv6 上请求途中被重置，答成 502）。原因写在 upstreamAddressOrder.cjs；

@@ -5,10 +5,13 @@ import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CancellationException
+
+private const val TAG = "FoliaSafLocalLibrary"
 
 data class SafDirectoryInfo(
     val treeUri: String,
@@ -262,6 +265,7 @@ private class AndroidContentResolverSafBackend(
  */
 class AndroidSafLocalLibrary internal constructor(
     private val backend: SafDocumentBackend,
+    private val warnLogger: (String, String) -> Unit = { tag, message -> Log.w(tag, message) },
 ) : SafLocalLibraryClient {
 
     constructor(context: Context) : this(AndroidContentResolverSafBackend(context.applicationContext))
@@ -270,11 +274,16 @@ class AndroidSafLocalLibrary internal constructor(
         internal const val MAX_IGNORE_FILE_BYTES = 256 * 1024
     }
 
+    private fun logWarn(operation: String, err: Exception) {
+        warnLogger(TAG, "[AndroidSafLocalLibrary] $operation failed (${err.javaClass.simpleName})")
+    }
+
     override fun persistTreePermission(treeUri: Uri): Boolean {
         return try {
             backend.takePersistableReadPermission(treeUri)
             true
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("persistTreePermission", err)
             false
         }
     }
@@ -282,13 +291,15 @@ class AndroidSafLocalLibrary internal constructor(
     override fun releaseTreePermission(treeUriString: String): Boolean {
         val uri = try {
             backend.parseUri(treeUriString)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("releaseTreePermission parseUri", err)
             return false
         }
         return try {
             backend.releasePersistableReadPermission(uri)
             true
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("releaseTreePermission", err)
             false
         }
     }
@@ -296,15 +307,17 @@ class AndroidSafLocalLibrary internal constructor(
     override fun resolveTreeDisplayName(treeUri: Uri): String {
         val treeDocId = try {
             backend.getTreeDocumentId(treeUri)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("resolveTreeDisplayName getTreeDocumentId", err)
             null
         }
         if (!treeDocId.isNullOrBlank()) {
             try {
                 val name = backend.queryRootDisplayName(treeUri, treeDocId)?.trim().orEmpty()
                 if (name.isNotEmpty()) return name
-            } catch (_: Exception) {
+            } catch (err: Exception) {
                 // Fall back to parsing treeDocId.
+                logWarn("resolveTreeDisplayName queryRootDisplayName", err)
             }
         }
         return AndroidLocalLibraryHelper.fallbackDisplayNameFromTreeId(treeDocId)
@@ -313,7 +326,8 @@ class AndroidSafLocalLibrary internal constructor(
     override fun listAuthorizedDirectories(): List<SafDirectoryInfo> {
         val persisted = try {
             backend.getPersistedUriPermissions()
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("listAuthorizedDirectories", err)
             return emptyList()
         }
         return persisted
@@ -332,14 +346,16 @@ class AndroidSafLocalLibrary internal constructor(
     override fun checkTreePermission(treeUriString: String): SafDirectoryInfo {
         val uri = try {
             backend.parseUri(treeUriString)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("checkTreePermission parseUri", err)
             return SafDirectoryInfo(treeUri = treeUriString, displayName = "", readable = false)
         }
         val persisted = try {
             backend.getPersistedUriPermissions().any { perm ->
                 perm.isReadPermission && perm.uri.toString() == treeUriString
             }
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("checkTreePermission getPersistedUriPermissions", err)
             false
         }
         if (!persisted) {
@@ -361,7 +377,8 @@ class AndroidSafLocalLibrary internal constructor(
         return try {
             val treeDocId = backend.getTreeDocumentId(treeUri)
             backend.isTreeRootReadable(treeUri, treeDocId)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("isTreeReadable", err)
             false
         }
     }
@@ -442,6 +459,7 @@ class AndroidSafLocalLibrary internal constructor(
                 if (isRoot) {
                     throw err
                 }
+                logWarn("scanTree subtree", err)
                 unreadablePaths.add(currentPath)
                 return
             }
@@ -647,13 +665,15 @@ class AndroidSafLocalLibrary internal constructor(
             hasEmbeddedCover = try {
                 val picture = session.extractEmbeddedPicture()
                 picture != null && picture.isNotEmpty()
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                logWarn("extractAudioMetadata extractEmbeddedPicture", err)
                 false
             }
         } catch (err: CancellationException) {
             throw err
-        } catch (_: Exception) {
+        } catch (err: Exception) {
             // Fall back to filename metadata on frontend if MediaMetadataRetriever cannot read tags.
+            logWarn("extractAudioMetadata", err)
         } finally {
             try {
                 session?.close()
@@ -699,7 +719,8 @@ class AndroidSafLocalLibrary internal constructor(
                 val bytes = out.toByteArray()
                 decodeTextWithBom(bytes)
             }
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logWarn("readTextFile", err)
             null
         }
     }

@@ -2023,7 +2023,13 @@ export async function getAudioFromFile(file: File): Promise<string> {
 }
 
 // Delete songs by their specific IDs
-export async function deleteSongsByIds(songIds: string[]): Promise<void> {
+export function deleteSongsByIds(songIds: string[]): Promise<void> {
+    const uniqueSongIds = Array.from(new Set(songIds));
+    if (uniqueSongIds.length === 0) return Promise.resolve();
+    return runLocalFolderMutation(() => deleteSongsByIdsContents(uniqueSongIds));
+}
+
+async function deleteSongsByIdsContents(songIds: string[]): Promise<void> {
     const uniqueSongIds = Array.from(new Set(songIds));
     if (uniqueSongIds.length === 0) return;
     const allSongs = await getLocalSongs();
@@ -2067,7 +2073,7 @@ async function removeImportedRootContents(rootFolderName: string): Promise<void>
         .map(song => song.id);
 
     if (songIds.length > 0) {
-        await deleteSongsByIds(songIds);
+        await deleteSongsByIdsContents(songIds);
     }
     await Promise.all([
         deleteDirHandle(normalizedRoot),

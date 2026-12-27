@@ -2,12 +2,18 @@
 
 const path = require('path');
 const { QQ_API_MODULE, isModuleNotFound, startQqApi } = require('./qqApiStartup.cjs');
+let kitMain;
+try {
+  kitMain = require('@folia/folium-source-kit/main');
+} catch {
+  kitMain = require('../../../packages/folium-source-kit/src/main/index.ts');
+}
 const {
   createBackendStatus,
   createStartupRecorder,
   describeError,
   findFreePort,
-} = require('./backendLifecycle.cjs');
+} = kitMain;
 
 // sources/qq/main/qqBackend.cjs
 // QQ 音乐本地 API（@yakult-green-tea/qq-music-api）在主进程里的生命周期与诊断（由模组的 main 入口建，main/index.ts）。

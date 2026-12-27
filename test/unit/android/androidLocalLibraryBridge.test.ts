@@ -12,6 +12,7 @@ const dbState = vi.hoisted(() => ({
 }));
 
 vi.mock('@/services/db', () => ({
+    getLocalSong: vi.fn(async (id: string) => dbState.songs.get(id)),
     getLocalSongs: vi.fn(async () => Array.from(dbState.songs.values())),
     saveLocalSong: vi.fn(async (song: LocalSong) => {
         dbState.songs.set(song.id, song);
@@ -39,6 +40,10 @@ vi.mock('@/services/db', () => ({
     saveToCache: vi.fn(async (key: string, data: unknown) => {
         dbState.cache.set(key, data);
     }),
+    removeFromCache: vi.fn(async (key: string) => {
+        dbState.cache.delete(key);
+    }),
+    removeCoverAsset: vi.fn(async () => undefined),
 }));
 
 const removeDeletedFromPlaylists = vi.hoisted(() => vi.fn(async () => undefined));
@@ -62,6 +67,7 @@ vi.mock('@/services/localCoverAssetService', () => ({
 
 import { getLocalLibraryAvailability } from '@/services/localLibraryAvailability';
 import {
+    deleteSongsByIds,
     getAudioFromLocalSong,
     importFolder,
     probeLocalRootAccess,
@@ -797,5 +803,160 @@ describe('Android SAF local library bridge', () => {
             })(),
         ).resolves.toBe(false);
         expect(checkPermissionMock).not.toHaveBeenCalled();
+    });
+
+    it('serializes deleteSongsByIds with concurrent importFolder and reauthorizeLocalRoot without losing android_local_roots', async () => {
+        const oldTreeUri = 'content://com.android.externalstorage.documents/tree/primary%3AOldRoot';
+        const newTreeUri = 'content://com.android.externalstorage.documents/tree/primary%3ANewRoot';
+        const keepTreeUri = 'content://com.android.externalstorage.documents/tree/primary%3AKeepRoot';
+        const reauthTreeUri = 'content://com.android.externalstorage.documents/tree/primary%3AKeepRootV2';
+
+        dbState.cache.set('android_local_roots', {
+            OldRoot: { treeUri: oldTreeUri, displayName: 'OldRoot', addedAt: 1 },
+            KeepRoot: { treeUri: keepTreeUri, displayName: 'KeepRoot', addedAt: 2 },
+        });
+        dbState.songs.set('old-1', {
+            id: 'old-1',
+            fileName: 'old.mp3',
+            filePath: 'OldRoot/old.mp3',
+            folderName: 'OldRoot',
+            androidTreeUri: oldTreeUri,
+            androidDocumentUri: `${oldTreeUri}/doc/old`,
+            title: 'Old Track',
+            titleOrigin: 'import',
+            importedMetadata: { title: 'Old Track', titleSource: 'embedded', artistNames: [] },
+            duration: 120000,
+            fileSize: 100,
+            fileLastModified: 1,
+            fileSignature: 'OldRoot/old.mp3::100::1',
+            mimeType: 'audio/mpeg',
+            bitrate: 128000,
+            addedAt: 1,
+            embeddedMetadataVersion: 2,
+        });
+        dbState.songs.set('keep-1', {
+            id: 'keep-1',
+            fileName: 'keep.mp3',
+            filePath: 'KeepRoot/keep.mp3',
+            folderName: 'KeepRoot',
+            androidTreeUri: keepTreeUri,
+            androidDocumentUri: `${keepTreeUri}/doc/keep`,
+            title: 'Keep Track',
+            titleOrigin: 'import',
+            importedMetadata: { title: 'Keep Track', titleSource: 'embedded', artistNames: [] },
+            duration: 120000,
+            fileSize: 100,
+            fileLastModified: 1,
+            fileSignature: 'KeepRoot/keep.mp3::100::1',
+            mimeType: 'audio/mpeg',
+            bitrate: 128000,
+            addedAt: 2,
+            embeddedMetadataVersion: 2,
+        });
+
+        let resolveImportScan!: (value: unknown) => void;
+        const importScanPromise = new Promise(resolve => {
+            resolveImportScan = resolve;
+        });
+
+        const releaseMock = vi.fn(async () => ({ released: true }));
+        const pickMock = vi.fn()
+            .mockResolvedValueOnce({
+                status: 'selected',
+                treeUri: newTreeUri,
+                displayName: 'NewRoot',
+                persisted: true,
+            })
+            .mockResolvedValueOnce({
+                status: 'selected',
+                treeUri: reauthTreeUri,
+                displayName: 'KeepRoot',
+                persisted: true,
+            });
+        const scanMock = vi.fn()
+            .mockImplementationOnce(() => importScanPromise)
+            .mockResolvedValueOnce({
+                treeUri: reauthTreeUri,
+                rootFolderName: 'KeepRoot',
+                relevantFileCount: 1,
+                ignoreRuleCount: 0,
+                unreadablePaths: [],
+                files: [
+                    { name: 'keep.mp3', relativePath: 'KeepRoot/keep.mp3', kind: 'audio', size: 100, lastModified: 1, documentUri: `${reauthTreeUri}/doc/keep`, mimeType: 'audio/mpeg' },
+                ],
+                audioTracks: [
+                    {
+                        documentUri: `${reauthTreeUri}/doc/keep`,
+                        fileName: 'keep.mp3',
+                        folderName: 'KeepRoot',
+                        relativePath: 'KeepRoot/keep.mp3',
+                        size: 100,
+                        lastModified: 1,
+                        mimeType: 'audio/mpeg',
+                        reused: true,
+                        durationMs: 120000,
+                        bitrate: 128000,
+                        hasEmbeddedCover: false,
+                    },
+                ],
+                lyrics: [],
+                covers: [],
+            });
+
+        installAndroidCapacitor({
+            pickLocalDirectory: pickMock,
+            releaseLocalDirectory: releaseMock,
+            scanLocalDirectory: scanMock,
+        });
+
+        // Trigger importFolder, deleteSongsByIds, and reauthorizeLocalRoot concurrently
+        const importPromise = importFolder();
+        const deletePromise = deleteSongsByIds(['old-1']);
+        const reauthPromise = reauthorizeLocalRoot('KeepRoot');
+
+        await vi.waitFor(() => {
+            expect(scanMock).toHaveBeenCalledTimes(1);
+        });
+        // While importFolder is in flight, deleteSongsByIds must wait in runLocalFolderMutation
+        expect(dbState.songs.has('old-1')).toBe(true);
+
+        resolveImportScan({
+            treeUri: newTreeUri,
+            rootFolderName: 'NewRoot',
+            relevantFileCount: 1,
+            ignoreRuleCount: 0,
+            unreadablePaths: [],
+            files: [
+                { name: 'new.mp3', relativePath: 'NewRoot/new.mp3', kind: 'audio', size: 200, lastModified: 2, documentUri: `${newTreeUri}/doc/new`, mimeType: 'audio/mpeg' },
+            ],
+            audioTracks: [
+                {
+                    documentUri: `${newTreeUri}/doc/new`,
+                    fileName: 'new.mp3',
+                    folderName: 'NewRoot',
+                    relativePath: 'NewRoot/new.mp3',
+                    size: 200,
+                    lastModified: 2,
+                    mimeType: 'audio/mpeg',
+                    reused: false,
+                    durationMs: 180000,
+                    bitrate: 320000,
+                    title: 'New Track',
+                    hasEmbeddedCover: false,
+                },
+            ],
+            lyrics: [],
+            covers: [],
+        });
+
+        const [, , reauthResult] = await Promise.all([importPromise, deletePromise, reauthPromise]);
+        expect(reauthResult).toBe('restored');
+
+        const roots = dbState.cache.get('android_local_roots') as Record<string, { treeUri: string }>;
+        expect(roots.OldRoot).toBeUndefined();
+        expect(roots.NewRoot?.treeUri).toBe(newTreeUri);
+        expect(roots.KeepRoot?.treeUri).toBe(reauthTreeUri);
+        expect(releaseMock).toHaveBeenCalledWith({ treeUri: oldTreeUri });
+        expect(releaseMock).toHaveBeenCalledWith({ treeUri: keepTreeUri });
     });
 });

@@ -21,6 +21,7 @@ const hasSourceDirs = (dir) => fs.existsSync(dir) && fs.readdirSync(dir, { withF
 
 const projects = [
     'packages/folium-source-kit/tsconfig.json',
+    'packages/folium-source-kit/tsconfig.main.json',
     ...(hasSourceDirs(path.join(ROOT, 'sources')) ? ['sources/tsconfig.json'] : []),
     'test/fixtures/folium-sources/tsconfig.json',
 ];

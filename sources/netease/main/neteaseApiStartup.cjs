@@ -1,5 +1,10 @@
-const { isNetworkFailureMessage } = require('./networkErrorText.cjs');
-const { waitUntilListening: waitUntilBound } = require('./backendLifecycle.cjs');
+let kitMain;
+try {
+    kitMain = require('@folia/folium-source-kit/main');
+} catch {
+    kitMain = require('../../../packages/folium-source-kit/src/main/index.ts');
+}
+const { isNetworkFailureMessage, waitUntilListening: waitUntilBound } = kitMain;
 
 // sources/netease/main/neteaseApiStartup.cjs
 // 网易本地 API 的启动与请求管线上用到的纯函数：启动期网络调用的超时与重试、xeapi 公钥与匿名 token 的刷新、

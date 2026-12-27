@@ -20,6 +20,12 @@ import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
+internal enum class PageLifecycleEvent {
+    PAGE_STARTED,
+    PAGE_COMMIT_VISIBLE,
+    PAGE_FINISHED,
+}
+
 /**
  * Pure-Kotlin representation of an intercepted local-proxy response so error fallback, streaming,
  * and routing logic can be verified directly in JVM unit tests without Android WebResourceResponse stubs.
@@ -392,6 +398,19 @@ open class FoliaBridgeWebViewClient(
             return host == "localhost" || host == "127.0.0.1"
         }
 
+        internal fun dispatchPageLifecycleCallback(
+            event: PageLifecycleEvent,
+            onPageReloadStarted: (() -> Unit)? = null,
+            onPageCommitVisibleCallback: (() -> Unit)? = null,
+            onPageReady: (() -> Unit)? = null,
+        ) {
+            when (event) {
+                PageLifecycleEvent.PAGE_STARTED -> onPageReloadStarted?.invoke()
+                PageLifecycleEvent.PAGE_COMMIT_VISIBLE -> onPageCommitVisibleCallback?.invoke()
+                PageLifecycleEvent.PAGE_FINISHED -> onPageReady?.invoke()
+            }
+        }
+
         internal fun formatRenderProcessGoneLog(
             didCrash: Boolean?,
             priorityAtExit: Int?,
@@ -414,21 +433,42 @@ open class FoliaBridgeWebViewClient(
         }
     }
 
-    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+    internal open fun callSuperOnPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
+    }
+
+    internal open fun callSuperOnPageCommitVisible(view: WebView?, url: String?) {
+        super.onPageCommitVisible(view, url)
+    }
+
+    internal open fun callSuperOnPageFinished(view: WebView, url: String) {
+        super.onPageFinished(view, url)
+    }
+
+    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+        callSuperOnPageStarted(view, url, favicon)
         if (shouldTriggerPageReloadStarted(url)) {
-            onPageReloadStarted?.invoke()
+            dispatchPageLifecycleCallback(
+                event = PageLifecycleEvent.PAGE_STARTED,
+                onPageReloadStarted = onPageReloadStarted,
+            )
         }
     }
 
     override fun onPageCommitVisible(view: WebView?, url: String?) {
-        super.onPageCommitVisible(view, url)
-        onPageCommitVisibleCallback?.invoke()
+        callSuperOnPageCommitVisible(view, url)
+        dispatchPageLifecycleCallback(
+            event = PageLifecycleEvent.PAGE_COMMIT_VISIBLE,
+            onPageCommitVisibleCallback = onPageCommitVisibleCallback,
+        )
     }
 
     override fun onPageFinished(view: WebView, url: String) {
-        super.onPageFinished(view, url)
-        onPageReady?.invoke()
+        callSuperOnPageFinished(view, url)
+        dispatchPageLifecycleCallback(
+            event = PageLifecycleEvent.PAGE_FINISHED,
+            onPageReady = onPageReady,
+        )
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {

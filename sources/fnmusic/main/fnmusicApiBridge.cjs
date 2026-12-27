@@ -246,8 +246,13 @@ const createFnmusicApiBridge = ({ store, safeStorage, mediaUrl }) => {
 
   // 系统级加密不可用时的运行时配置（与其它主进程桥一致：加密不可用/基本存储时只在本次运行内保存）。
   let memoryConfig = null;
-  const canEncrypt = () => Boolean(safeStorage?.isEncryptionAvailable && safeStorage.isEncryptionAvailable()) &&
-    safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
+  let kitMain;
+  try {
+    kitMain = require('@folia/folium-source-kit/main');
+  } catch {
+    kitMain = require('../../../packages/folium-source-kit/src/main/index.ts');
+  }
+  const canEncrypt = () => kitMain.encryptionAvailable(safeStorage);
 
   const readConfig = () => {
     if (memoryConfig) return memoryConfig;

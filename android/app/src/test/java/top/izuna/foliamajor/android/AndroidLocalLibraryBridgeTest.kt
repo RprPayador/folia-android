@@ -1,5 +1,7 @@
 package top.izuna.foliamajor.android
 
+import android.content.ContentResolver
+import android.content.ContextWrapper
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,9 +10,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import top.izuna.foliamajor.android.local.AndroidContentResolverMediaDataSource
 import top.izuna.foliamajor.android.local.AndroidLocalLibraryHelper
 import top.izuna.foliamajor.android.local.AndroidLocalMediaProxy
 import top.izuna.foliamajor.android.local.ByteRangeResult
+import top.izuna.foliamajor.android.local.ExternalAudioStageResult
+import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
+import top.izuna.foliamajor.android.local.ExtractedExternalAudioMetadata
 import top.izuna.foliamajor.android.local.FoliaIgnoreMatcher
 import top.izuna.foliamajor.android.local.LocalFileKind
 import top.izuna.foliamajor.android.local.LocalMediaDataSource
@@ -21,6 +27,7 @@ import top.izuna.foliamajor.android.netease.NeteaseBridge
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -545,5 +552,83 @@ class AndroidLocalLibraryBridgeTest {
         )
         assertNotNull(forbiddenRes)
         assertEquals(403, forbiddenRes!!.statusCode)
+    }
+
+    @Test
+    fun localMediaProxyEmitsStructuredWarningsWhilePreserving403And404FallbackResponses() {
+        val warnings = mutableListOf<Pair<String, String>>()
+
+        // 1. AndroidContentResolverMediaDataSource swallows permission query failure to emptySet() -> 403 and logs warning.
+        val failingContext = object : ContextWrapper(null) {
+            override fun getContentResolver(): ContentResolver {
+                throw SecurityException("content resolver unavailable")
+            }
+        }
+        val contentDataSource = AndroidContentResolverMediaDataSource(failingContext).apply {
+            warnLogger = { tag, message -> warnings.add(tag to message) }
+        }
+        val treeUri = "content://com.android.externalstorage.documents/tree/primary%3AMusic"
+        val docUri = "content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2Ftrack.flac"
+        val safProxy = AndroidLocalMediaProxy(contentDataSource)
+        val safQuery = AndroidLocalLibraryHelper.buildLocalMediaUrl(treeUri, docUri, "audio").substringAfter('?')
+        val safRes = safProxy.handleRequest("GET", safQuery, emptyMap())
+        assertEquals(403, safRes.statusCode)
+        assertTrue(
+            warnings.any { (tag, msg) ->
+                tag == "FoliaLocalMediaProxy" &&
+                    msg.contains("getAuthorizedTreeUris") &&
+                    msg.contains("SecurityException")
+            },
+        )
+
+        // 2. Staged external audio open failure (e.g. evicted after resolveStagedEntry) returns 404 and emits sanitized warning.
+        val tempCacheDir = Files.createTempDirectory("folia-media-proxy-warn-test").toFile()
+        try {
+            var deleteOnNextResolve: java.io.File? = null
+            val stagingStore = ExternalAudioStagingStore(
+                cacheDir = tempCacheDir,
+                clockMs = {
+                    deleteOnNextResolve?.let { target ->
+                        deleteOnNextResolve = null
+                        target.delete()
+                    }
+                    1_700_000_000_000L
+                },
+                metadataExtractor = { ExtractedExternalAudioMetadata(durationMs = 1_000L) },
+                coverExtractor = { null },
+            )
+            val staged = stagingStore.stageStream(
+                sourceUri = "content://com.android.providers.media.documents/document/audio%3A999",
+                displayName = "secret_track.flac",
+                mimeType = "audio/flac",
+                openInputStream = { ByteArrayInputStream("AUDIO_BYTES".toByteArray(StandardCharsets.UTF_8)) },
+            ) as ExternalAudioStageResult.Success
+
+            val externalProxy = AndroidLocalMediaProxy(
+                dataSource = FakeLocalMediaDataSource(emptySet(), emptyMap()),
+                externalAudioStagingStore = stagingStore,
+            ).apply {
+                warnLogger = { tag, message -> warnings.add(tag to message) }
+            }
+
+            deleteOnNextResolve = staged.file
+            val query = "treeUri=${URLEncoder.encode(AndroidLocalLibraryHelper.EXTERNAL_AUDIO_TREE_URI, "UTF-8")}" +
+                "&documentUri=${URLEncoder.encode(staged.entry.stagedUri, "UTF-8")}&kind=audio"
+            val res = externalProxy.handleRequest("GET", query, emptyMap())
+            assertEquals(404, res.statusCode)
+            val openWarnings = warnings.filter { (_, msg) -> msg.contains("openResolvedStream") }
+            assertTrue("Expected openResolvedStream warning", openWarnings.isNotEmpty())
+            assertTrue(openWarnings.all { (tag, _) -> tag == "FoliaLocalMediaProxy" })
+            assertTrue(
+                openWarnings.any { (_, msg) ->
+                    msg.contains("kind=audio") &&
+                        msg.contains("startOffset=0") &&
+                        msg.contains("FileNotFoundException")
+                },
+            )
+            assertTrue(openWarnings.none { (_, msg) -> msg.contains(tempCacheDir.name) || msg.contains("secret_track") })
+        } finally {
+            tempCacheDir.deleteRecursively()
+        }
     }
 }

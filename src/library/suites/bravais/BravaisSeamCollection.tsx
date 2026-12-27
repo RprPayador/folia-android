@@ -14,6 +14,7 @@ import { useBravaisReducedTransitions } from './bravaisMotion';
 import { bravaisPopMotion, bravaisRevealMotion, seamPopAnchorFor } from './bravaisSeamMotion';
 import { planQuickCells, quickBusyIcon } from './bravaisSeamQuickCells';
 import { useBravaisSeamQuickSlots } from './useBravaisSeamQuickSlots';
+import { useAndroidBackDismiss } from '../../../hooks/useAndroidBackDismiss';
 import './bravaisCollection.css';
 
 // src/library/suites/bravais/BravaisSeamCollection.tsx
@@ -193,6 +194,11 @@ export const BravaisSeamCollectionMenu: React.FC<{
     const hasMenu = plan.more;
     const moreLabel = collection?.moreLabel ?? t('libraryBravaisCollection.more');
     const menuOpen = isOpen && hasMenu;
+
+    // Android 返回键优先收起集合缝栏「⋯」菜单，避免直接穿透弹出集合。
+    useAndroidBackDismiss(menuOpen, () => {
+        setIsOpen(false);
+    });
 
     // 菜单开着时点别处收起（缝里、墙上都算）。
     useEffect(() => {

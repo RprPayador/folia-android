@@ -29,6 +29,7 @@ import {
     deleteLocalSongs as dbDeleteLocalSongs,
     getFromCache,
     getLocalLibrarySnapshot,
+    getLocalSong,
     getLocalSongs,
     saveLocalLibrarySnapshot,
     saveLocalSong,
@@ -41,6 +42,7 @@ import {
     prepareLocalCoverBlob,
     type PreparedLocalCoverBlob,
 } from './localCoverAssetService';
+import { runLocalFolderMutation } from './localLibraryFolderIgnore';
 
 const ANDROID_LOCAL_ROOTS_CACHE_KEY = 'android_local_roots';
 const SNAPSHOT_HASH_SEED = 2166136261;
@@ -71,6 +73,18 @@ export type AndroidLocalRootAccess = 'ok' | 'dead' | 'missing';
 export type AndroidLocalReauthorizeResult = 'restored' | 'cancelled' | 'mismatch' | 'retry' | 'failed';
 
 const embeddedCoverMissingCache = new Map<string, string>();
+const inFlightEmbeddedCoverRequests = new Map<string, Promise<LocalSong>>();
+
+interface InFlightRootScan {
+    treeUri: string;
+    reauthorizing: boolean;
+    promise: Promise<ScanAndPersistResult>;
+}
+
+const inFlightRootScans = new Map<string, InFlightRootScan>();
+const pendingRootScans = new Map<string, Promise<unknown>>();
+let pendingAndroidLocalRootsMutation: Promise<unknown> = Promise.resolve();
+let activeAndroidScanCount = 0;
 
 const generateAndroidSongId = (): string => (
     `local_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`
@@ -241,6 +255,23 @@ export const getAndroidLocalRoots = async (): Promise<AndroidLocalRootsMap> => {
 
 const saveAndroidLocalRoots = async (roots: AndroidLocalRootsMap): Promise<void> => {
     await saveToCache(ANDROID_LOCAL_ROOTS_CACHE_KEY, roots);
+};
+
+// Serialize read-modify-write mutations to the single android_local_roots cache entry.
+const updateAndroidLocalRoots = <T>(
+    updater: (roots: AndroidLocalRootsMap) => { roots: AndroidLocalRootsMap; changed: boolean; result: T },
+): Promise<T> => {
+    const run = async (): Promise<T> => {
+        const currentRoots = await getAndroidLocalRoots();
+        const { roots: nextRoots, changed, result } = updater(currentRoots);
+        if (changed) {
+            await saveAndroidLocalRoots(nextRoots);
+        }
+        return result;
+    };
+    const next = pendingAndroidLocalRootsMutation.then(run, run);
+    pendingAndroidLocalRootsMutation = next.catch(() => undefined);
+    return next;
 };
 
 export const resolveAndroidRootTreeUri = async (
@@ -465,7 +496,7 @@ interface ScanAndPersistResult {
     mismatch?: boolean;
 }
 
-const scanAndPersistAndroidRoot = async (
+const executeScanAndPersistAndroidRoot = async (
     treeUri: string,
     rootFolderName: string,
     displayName: string,
@@ -501,8 +532,11 @@ const scanAndPersistAndroidRoot = async (
 
     const forwardScanProgress = (event: Event) => {
         const detail = (event as CustomEvent<AndroidLocalScanProgressEvent | undefined>).detail;
-        if (detail) hooks.notifyScanProgress(detail);
+        if (!detail || detail.folderName !== rootFolderName) return;
+        if (!detail.active && activeAndroidScanCount > 1) return;
+        hooks.notifyScanProgress(detail);
     };
+    activeAndroidScanCount += 1;
     window.addEventListener(ANDROID_LOCAL_SCAN_PROGRESS_EVENT, forwardScanProgress);
     hooks.notifyScanProgress({
         active: true,
@@ -521,12 +555,15 @@ const scanAndPersistAndroidRoot = async (
         });
     } finally {
         window.removeEventListener(ANDROID_LOCAL_SCAN_PROGRESS_EVENT, forwardScanProgress);
-        hooks.notifyScanProgress({
-            active: false,
-            folderName: rootFolderName,
-            totalSongs: 0,
-            completedSongs: 0,
-        });
+        activeAndroidScanCount = Math.max(0, activeAndroidScanCount - 1);
+        if (activeAndroidScanCount === 0) {
+            hooks.notifyScanProgress({
+                active: false,
+                folderName: rootFolderName,
+                totalSongs: 0,
+                completedSongs: 0,
+            });
+        }
     }
 
     if (
@@ -794,14 +831,18 @@ const scanAndPersistAndroidRoot = async (
         tree: graftUnreadableBranches(rawTree, previousSnapshot?.tree, unreadablePaths),
     };
 
-    const roots = await getAndroidLocalRoots();
-    const existingRoot: AndroidLocalRootRecord | undefined = roots[rootFolderName];
-    roots[rootFolderName] = {
-        treeUri,
-        displayName: displayName || rootFolderName,
-        addedAt: existingRoot?.addedAt || Date.now(),
-    };
-    await saveAndroidLocalRoots(roots);
+    await updateAndroidLocalRoots((roots) => {
+        const existingRoot: AndroidLocalRootRecord | undefined = roots[rootFolderName];
+        const nextRoots: AndroidLocalRootsMap = {
+            ...roots,
+            [rootFolderName]: {
+                treeUri,
+                displayName: displayName || rootFolderName,
+                addedAt: existingRoot?.addedAt || Date.now(),
+            },
+        };
+        return { roots: nextRoots, changed: true, result: undefined };
+    });
     for (let i = 0; i < songsToPersist.length; i += SAVE_SONGS_BATCH_SIZE) {
         await saveLocalSongs(songsToPersist.slice(i, i + SAVE_SONGS_BATCH_SIZE));
     }
@@ -812,6 +853,40 @@ const scanAndPersistAndroidRoot = async (
 
     hooks.notifyUpdated();
     return { songs: finalSongs };
+};
+
+// Deduplicate identical in-flight root scans and serialize differing scans of the same rootFolderName.
+const scanAndPersistAndroidRoot = (
+    treeUri: string,
+    rootFolderName: string,
+    displayName: string,
+    hooks: AndroidLocalImportHooks,
+    options: { reauthorizing?: boolean } = {},
+): Promise<ScanAndPersistResult> => {
+    const reauthorizing = Boolean(options.reauthorizing);
+    const activeScan = inFlightRootScans.get(rootFolderName);
+    if (activeScan && activeScan.treeUri === treeUri && activeScan.reauthorizing === reauthorizing) {
+        return activeScan.promise;
+    }
+
+    const previousScan = pendingRootScans.get(rootFolderName) ?? Promise.resolve();
+    const run = () => executeScanAndPersistAndroidRoot(treeUri, rootFolderName, displayName, hooks, options);
+    const scanPromise = previousScan.then(run, run);
+    const settledTail = scanPromise.catch(() => undefined);
+    const entry: InFlightRootScan = { treeUri, reauthorizing, promise: scanPromise };
+    inFlightRootScans.set(rootFolderName, entry);
+    pendingRootScans.set(rootFolderName, settledTail);
+
+    void settledTail.finally(() => {
+        if (inFlightRootScans.get(rootFolderName) === entry) {
+            inFlightRootScans.delete(rootFolderName);
+        }
+        if (pendingRootScans.get(rootFolderName) === settledTail) {
+            pendingRootScans.delete(rootFolderName);
+        }
+    });
+
+    return scanPromise;
 };
 
 /** Imports a new SAF folder or rescans an existing Android SAF root folder. */
@@ -942,22 +1017,57 @@ export const ensureAndroidLocalSongCoverAsset = async (song: LocalSong): Promise
     if (embeddedCoverMissingCache.get(song.id) === revision) {
         return song;
     }
-    const prepared = await fetchAndPrepareAndroidCover(song.androidTreeUri, song.androidDocumentUri, 'embeddedCover');
-    if (!prepared?.assetId) {
-        embeddedCoverMissingCache.set(song.id, revision);
-        return song;
+    const existingRequest = inFlightEmbeddedCoverRequests.get(song.id);
+    if (existingRequest) {
+        const resolved = await existingRequest;
+        if (resolved !== song && resolved.localCoverSource === 'embedded' && resolved.localCoverAssetId) {
+            Object.assign(song, resolved);
+        }
+        return resolved;
     }
-    embeddedCoverMissingCache.delete(song.id);
-    const updatedSong: LocalSong = {
-        ...song,
-        localCoverAssetId: prepared.assetId,
-        localCoverSource: 'embedded',
-    };
-    Object.assign(song, updatedSong);
-    if (!isExternalAudio) {
-        await saveLocalSong(updatedSong);
+
+    const request = (async (): Promise<LocalSong> => {
+        const prepared = await fetchAndPrepareAndroidCover(song.androidTreeUri!, song.androidDocumentUri!, 'embeddedCover');
+        if (!prepared?.assetId) {
+            embeddedCoverMissingCache.set(song.id, revision);
+            return song;
+        }
+        embeddedCoverMissingCache.delete(song.id);
+
+        if (isExternalAudio) {
+            const updatedSong: LocalSong = {
+                ...song,
+                localCoverAssetId: prepared.assetId,
+                localCoverSource: 'embedded',
+            };
+            Object.assign(song, updatedSong);
+            return updatedSong;
+        }
+
+        return await runLocalFolderMutation(async () => {
+            const latestSong = await getLocalSong(song.id);
+            if (!latestSong) {
+                return song;
+            }
+            const updatedSong: LocalSong = {
+                ...latestSong,
+                localCoverAssetId: prepared.assetId,
+                localCoverSource: 'embedded',
+            };
+            await saveLocalSong(updatedSong);
+            Object.assign(song, updatedSong);
+            return updatedSong;
+        });
+    })();
+
+    inFlightEmbeddedCoverRequests.set(song.id, request);
+    try {
+        return await request;
+    } finally {
+        if (inFlightEmbeddedCoverRequests.get(song.id) === request) {
+            inFlightEmbeddedCoverRequests.delete(song.id);
+        }
     }
-    return updatedSong;
 };
 
 /** Probes SAF permission health for each imported Android local root. */
@@ -1040,11 +1150,13 @@ export const reauthorizeAndroidLocalRoot = async (
             { reauthorizing: true },
         );
     } catch (error) {
-        await releaseTreeUriIfUnreferenced(picked.treeUri, rootsBefore, rootFolderName);
+        const currentRoots = await getAndroidLocalRoots();
+        await releaseTreeUriIfUnreferenced(picked.treeUri, currentRoots, rootFolderName);
         throw error;
     }
     if (result.mismatch) {
-        await releaseTreeUriIfUnreferenced(picked.treeUri, rootsBefore, rootFolderName);
+        const currentRoots = await getAndroidLocalRoots();
+        await releaseTreeUriIfUnreferenced(picked.treeUri, currentRoots, rootFolderName);
         return 'mismatch';
     }
     if (previousTreeUri && previousTreeUri !== picked.treeUri) {
@@ -1056,15 +1168,19 @@ export const reauthorizeAndroidLocalRoot = async (
 
 /** Removes a root record from Android SAF persistence and releases the OS grant if unused. */
 export const releaseAndroidLocalRoot = async (rootFolderName: string): Promise<void> => {
-    const roots = await getAndroidLocalRoots();
-    const removed: AndroidLocalRootRecord | undefined = roots[rootFolderName];
-    if (!removed) return;
-    const remainingRoots: AndroidLocalRootsMap = Object.fromEntries(
-        Object.entries(roots).filter(([key]) => key !== rootFolderName),
-    );
-    await saveAndroidLocalRoots(remainingRoots);
+    const removal = await updateAndroidLocalRoots((roots) => {
+        const removed: AndroidLocalRootRecord | undefined = roots[rootFolderName];
+        if (!removed) {
+            return { roots, changed: false, result: null };
+        }
+        const remainingRoots: AndroidLocalRootsMap = Object.fromEntries(
+            Object.entries(roots).filter(([key]) => key !== rootFolderName),
+        );
+        return { roots: remainingRoots, changed: true, result: { removed, remainingRoots } };
+    });
+    if (!removal) return;
 
-    await releaseTreeUriIfUnreferenced(removed.treeUri, remainingRoots, rootFolderName);
+    await releaseTreeUriIfUnreferenced(removal.removed.treeUri, removal.remainingRoots, rootFolderName);
 };
 
 /** Cleans up an unused Android SAF root record and its snapshot after songs are deleted. */

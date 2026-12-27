@@ -291,6 +291,9 @@ describe('what a source may not do, each refused by the build', () => {
         ['takes a Node built-in in the client', (dir) => {
             fs.appendFileSync(path.join(dir, 'client/index.ts'), "\nimport 'node:fs';\n");
         }, /client 跑在窗口里/],
+        ['imports @folia/folium-source-kit/main in the client', (dir) => {
+            fs.appendFileSync(path.join(dir, 'client/index.ts'), "\nimport { sealAsSafeStorage } from '@folia/folium-source-kit/main';\nvoid sealAsSafeStorage;\n");
+        }, /@folia\/folium-source-kit\/main 只给 main 入口与 worker/],
         ['brings its own React into the client', (dir) => {
             const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
             pkg.dependencies.react = 'file:deps/bundle-dep';

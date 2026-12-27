@@ -1,0 +1,364 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SongResult } from '../../../src/types';
+import { SongNoteMarks, SongNotePinHost } from '../../../src/components/song-notes/SongNoteProgress';
+import { closeSongNotePin, useSongNotePinStore } from '../../../src/components/song-notes/songNotePin';
+import type { SongNoteComment } from '../../../src/components/song-notes/songNotesModel';
+import { usePlaybackStore } from '../../../src/stores/usePlaybackStore';
+import { registerAndroidBackHandler, runAndroidBackHandlers } from '../../../src/utils/androidRuntime';
+
+const writeSongCommentMock = vi.fn<(song: unknown, text: unknown, at: unknown) => Promise<{ ok: true }>>(async () => ({ ok: true as const }));
+let mockedComments: SongNoteComment[] = [];
+
+vi.mock('../../../src/components/song-notes/songNoteActions', () => ({
+    writeSongComment: (song: unknown, text: unknown, at: unknown) => writeSongCommentMock(song, text, at),
+}));
+
+vi.mock('../../../src/components/song-notes/useSongNotesStore', () => ({
+    useSongNote: () => ({ comments: mockedComments, tags: [], loading: false }),
+}));
+
+vi.mock('react-i18next', async (importOriginal) => {
+    const actual = await importOriginal() as Record<string, unknown>;
+    return {
+        ...actual,
+        useTranslation: () => ({
+            t: (key: string, params?: Record<string, unknown>) => (
+                params && 'at' in params ? `${key}:${String(params.at)}` : key
+            ),
+            i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' },
+        }),
+    };
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const setNativeAndroid = (enabled: boolean) => {
+    const win = window as unknown as { Capacitor?: unknown };
+    if (enabled) {
+        win.Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+        };
+    } else {
+        Reflect.deleteProperty(win, 'Capacitor');
+    }
+};
+
+const sampleSong: SongResult = {
+    id: 'song-42',
+    name: 'Nocturne',
+    artists: ['Chopin'],
+    album: 'Op. 9',
+    duration: 240_000,
+    source: 'netease',
+} as unknown as SongResult;
+
+const sampleAnchor = {
+    left: 160,
+    top: 620,
+    right: 200,
+    bottom: 660,
+    width: 40,
+    height: 40,
+    x: 160,
+    y: 620,
+    toJSON: () => ({}),
+} as DOMRect;
+
+type MockVisualViewport = {
+    height: number;
+    offsetTop: number;
+    addEventListener: (type: string, listener: EventListener) => void;
+    removeEventListener: (type: string, listener: EventListener) => void;
+    dispatch: (type: 'resize' | 'scroll') => void;
+};
+
+const createMockVisualViewport = (initialHeight: number, initialOffsetTop = 0): MockVisualViewport => {
+    const listeners = new Map<string, Set<EventListener>>();
+    return {
+        height: initialHeight,
+        offsetTop: initialOffsetTop,
+        addEventListener(type: string, listener: EventListener) {
+            const set = listeners.get(type) ?? new Set<EventListener>();
+            set.add(listener);
+            listeners.set(type, set);
+        },
+        removeEventListener(type: string, listener: EventListener) {
+            listeners.get(type)?.delete(listener);
+        },
+        dispatch(type: 'resize' | 'scroll') {
+            for (const listener of Array.from(listeners.get(type) ?? [])) {
+                listener(new Event(type));
+            }
+        },
+    };
+};
+
+describe('SongNotePinHost and SongNoteMarks on Android', () => {
+    let container: HTMLDivElement | null = null;
+    let root: Root | null = null;
+    const originalInnerHeight = window.innerHeight;
+    const originalInnerWidth = window.innerWidth;
+    const originalVisualViewport = window.visualViewport;
+
+    beforeEach(() => {
+        setNativeAndroid(true);
+        writeSongCommentMock.mockClear();
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 800 });
+        Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+        document.documentElement.style.setProperty('--folia-safe-bottom', '24px');
+        usePlaybackStore.setState({ currentSong: sampleSong });
+        closeSongNotePin(false);
+    });
+
+    afterEach(async () => {
+        if (root) {
+            await act(async () => {
+                root?.unmount();
+            });
+            root = null;
+        }
+        container?.remove();
+        container = null;
+        closeSongNotePin(false);
+        mockedComments = [];
+        usePlaybackStore.setState({ currentSong: null });
+        document.documentElement.style.removeProperty('--folia-safe-bottom');
+        Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: originalInnerHeight });
+        Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth });
+        Object.defineProperty(window, 'visualViewport', { configurable: true, writable: true, value: originalVisualViewport });
+        setNativeAndroid(false);
+    });
+
+    it('renders Android bottom drawer tracking visualViewport and safe-area bottom without desktop shortcut hints', async () => {
+        const vv = createMockVisualViewport(800, 0);
+        Object.defineProperty(window, 'visualViewport', { configurable: true, writable: true, value: vv });
+        useSongNotePinStore.setState({ pending: { song: sampleSong, at: 75, anchor: sampleAnchor }, blurClosedAt: 0 });
+
+        root = createRoot(container as HTMLDivElement);
+        await act(async () => {
+            root?.render(React.createElement(SongNotePinHost));
+        });
+
+        const drawer = document.body.querySelector<HTMLElement>('[data-song-note-pin-drawer]');
+        expect(drawer).not.toBeNull();
+        expect(drawer?.textContent).not.toContain('songNotes.pinKeys');
+        expect(drawer?.style.bottom).toBe('24px');
+
+        // Soft keyboard opens: visualViewport shrinks to 500px -> keyboard inset is 300px.
+        await act(async () => {
+            vv.height = 500;
+            vv.dispatch('resize');
+        });
+        expect(drawer?.style.bottom).toBe('300px');
+
+        // Viewport scrolls while keyboard is open: offsetTop = 20 -> bottom inset = 800 - 520 = 280px.
+        await act(async () => {
+            vv.offsetTop = 20;
+            vv.dispatch('scroll');
+        });
+        expect(drawer?.style.bottom).toBe('280px');
+    });
+
+    it('preserves draft on blur and non-empty backdrop tap, and supports explicit Save / Mark Only / Discard / Android Back', async () => {
+        const lowerBack = vi.fn(() => true);
+        const unregisterLower = registerAndroidBackHandler(lowerBack);
+
+        try {
+            useSongNotePinStore.setState({ pending: { song: sampleSong, at: 90, anchor: sampleAnchor }, blurClosedAt: 0 });
+            root = createRoot(container as HTMLDivElement);
+            await act(async () => {
+                root?.render(React.createElement(SongNotePinHost));
+            });
+
+            const input = document.body.querySelector<HTMLInputElement>('.song-note-pin-popover-input');
+            expect(input).not.toBeNull();
+
+            // Type text into the input.
+            await act(async () => {
+                const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+                setter?.call(input, 'Beautiful piano phrase');
+                input?.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+
+            // Blur on Android must NOT discard or close the drawer.
+            await act(async () => {
+                input?.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+            });
+            expect(useSongNotePinStore.getState().pending).not.toBeNull();
+            expect(document.body.querySelector<HTMLInputElement>('.song-note-pin-popover-input')?.value).toBe('Beautiful piano phrase');
+
+            // Tapping backdrop while draft is non-empty must NOT silently discard.
+            const backdrop = document.body.querySelector<HTMLButtonElement>('[data-song-note-pin-backdrop]');
+            await act(async () => {
+                backdrop?.click();
+            });
+            expect(useSongNotePinStore.getState().pending).not.toBeNull();
+
+            // Clicking Save writes the comment with text and closes the drawer.
+            const saveBtn = document.body.querySelector<HTMLButtonElement>('[data-song-note-pin-action="save"]');
+            await act(async () => {
+                saveBtn?.click();
+            });
+            expect(useSongNotePinStore.getState().pending).toBeNull();
+            expect(writeSongCommentMock).toHaveBeenCalledWith(sampleSong, 'Beautiful piano phrase', 90);
+
+            // Re-open and click Mark Only -> writes empty text mark.
+            writeSongCommentMock.mockClear();
+            await act(async () => {
+                useSongNotePinStore.setState({ pending: { song: sampleSong, at: 112, anchor: sampleAnchor }, blurClosedAt: 0 });
+            });
+            const markBtn = document.body.querySelector<HTMLButtonElement>('[data-song-note-pin-action="mark"]');
+            await act(async () => {
+                markBtn?.click();
+            });
+            expect(useSongNotePinStore.getState().pending).toBeNull();
+            expect(writeSongCommentMock).toHaveBeenCalledWith(sampleSong, '', 112);
+
+            // Re-open and press Android Back -> closes drawer without reaching lowerBack.
+            writeSongCommentMock.mockClear();
+            await act(async () => {
+                useSongNotePinStore.setState({ pending: { song: sampleSong, at: 120, anchor: sampleAnchor }, blurClosedAt: 0 });
+            });
+            let handled = false;
+            await act(async () => {
+                handled = runAndroidBackHandlers();
+            });
+            expect(handled).toBe(true);
+            expect(useSongNotePinStore.getState().pending).toBeNull();
+            expect(lowerBack).not.toHaveBeenCalled();
+            expect(writeSongCommentMock).not.toHaveBeenCalled();
+
+            // Re-open with empty draft and tap backdrop -> closes cleanly.
+            await act(async () => {
+                useSongNotePinStore.setState({ pending: { song: sampleSong, at: 130, anchor: sampleAnchor }, blurClosedAt: 0 });
+            });
+            const emptyBackdrop = document.body.querySelector<HTMLButtonElement>('[data-song-note-pin-backdrop]');
+            await act(async () => {
+                emptyBackdrop?.click();
+            });
+            expect(useSongNotePinStore.getState().pending).toBeNull();
+        } finally {
+            unregisterLower();
+        }
+    });
+
+    it('keeps desktop anchor popover and blur discard behavior outside Android', async () => {
+        setNativeAndroid(false);
+        useSongNotePinStore.setState({ pending: { song: sampleSong, at: 45, anchor: sampleAnchor }, blurClosedAt: 0 });
+        const hasFocusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+
+        try {
+            root = createRoot(container as HTMLDivElement);
+            await act(async () => {
+                root?.render(React.createElement(SongNotePinHost));
+            });
+
+            expect(document.body.querySelector('[data-song-note-pin-drawer]')).toBeNull();
+            const popover = document.body.querySelector<HTMLElement>('.song-note-pin-popover');
+            expect(popover).not.toBeNull();
+            expect(popover?.textContent).toContain('songNotes.pinKeys');
+
+            const input = popover?.querySelector<HTMLInputElement>('.song-note-pin-popover-input');
+            await act(async () => {
+                input?.focus();
+                input?.blur();
+            });
+            expect(useSongNotePinStore.getState().pending).toBeNull();
+        } finally {
+            hasFocusSpy.mockRestore();
+        }
+    });
+
+    it('uses 2-step touch preview, jump button, outside pointerdown dismiss, and Android back dismiss for SongNoteMarks', async () => {
+        mockedComments = [{ id: 'm1', songKey: 'netease:song-42', at: 60, text: 'Chorus drop', createdAt: 1 }];
+        const onSeek = vi.fn();
+
+        root = createRoot(container as HTMLDivElement);
+        await act(async () => {
+            root?.render(React.createElement(SongNoteMarks, { duration: 240, onSeek }));
+        });
+
+        const group = container?.querySelector('.song-note-marks');
+        expect(group?.classList.contains('is-android')).toBe(true);
+
+        const markBtn = container?.querySelector<HTMLButtonElement>('.song-note-mark');
+        expect(markBtn).not.toBeNull();
+
+        // 1st click: shows preview bubble, does NOT seek.
+        await act(async () => {
+            markBtn?.click();
+        });
+        expect(onSeek).not.toHaveBeenCalled();
+        const preview = document.body.querySelector<HTMLElement>('[data-song-note-mark-preview="m1"]');
+        expect(preview).not.toBeNull();
+        expect(preview?.textContent).toContain('Chorus drop');
+
+        // Clicking Jump button inside preview seeks and closes preview.
+        const jumpBtn = preview?.querySelector<HTMLButtonElement>('[data-song-note-mark-jump="m1"]');
+        expect(jumpBtn).not.toBeNull();
+        await act(async () => {
+            jumpBtn?.click();
+        });
+        expect(onSeek).toHaveBeenCalledTimes(1);
+        expect(onSeek).toHaveBeenCalledWith(60);
+        expect(document.body.querySelector('[data-song-note-mark-preview="m1"]')).toBeNull();
+
+        // 1st click opens again, 2nd click on same mark seeks and closes preview.
+        await act(async () => {
+            markBtn?.click();
+        });
+        expect(document.body.querySelector('[data-song-note-mark-preview="m1"]')).not.toBeNull();
+        await act(async () => {
+            markBtn?.click();
+        });
+        expect(onSeek).toHaveBeenCalledTimes(2);
+        expect(onSeek).toHaveBeenLastCalledWith(60);
+        expect(document.body.querySelector('[data-song-note-mark-preview="m1"]')).toBeNull();
+
+        // Open preview and dismiss via Android Back.
+        await act(async () => {
+            markBtn?.click();
+        });
+        expect(document.body.querySelector('[data-song-note-mark-preview="m1"]')).not.toBeNull();
+        let handled = false;
+        await act(async () => {
+            handled = runAndroidBackHandlers();
+        });
+        expect(handled).toBe(true);
+        expect(document.body.querySelector('[data-song-note-mark-preview="m1"]')).toBeNull();
+
+        // Open preview and dismiss via outside pointerdown.
+        await act(async () => {
+            markBtn?.click();
+        });
+        expect(document.body.querySelector('[data-song-note-mark-preview="m1"]')).not.toBeNull();
+        await act(async () => {
+            document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        });
+        expect(document.body.querySelector('[data-song-note-mark-preview="m1"]')).toBeNull();
+    });
+
+    it('keeps desktop single-click seek behavior for SongNoteMarks', async () => {
+        setNativeAndroid(false);
+        mockedComments = [{ id: 'm1', songKey: 'netease:song-42', at: 60, text: 'Chorus drop', createdAt: 1 }];
+        const onSeek = vi.fn();
+
+        root = createRoot(container as HTMLDivElement);
+        await act(async () => {
+            root?.render(React.createElement(SongNoteMarks, { duration: 240, onSeek }));
+        });
+
+        const markBtn = container?.querySelector<HTMLButtonElement>('.song-note-mark');
+        await act(async () => {
+            markBtn?.click();
+        });
+        expect(onSeek).toHaveBeenCalledTimes(1);
+        expect(onSeek).toHaveBeenCalledWith(60);
+    });
+});

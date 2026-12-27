@@ -1,28 +1,16 @@
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
-
-// test/unit/electron/backendLifecycle.test.ts
-// 内嵌后端的生命周期工具。宿主那份随网易一起搬进了 sources/netease/main/backendLifecycle.cjs（宿主不再有内嵌后端）。
-
-const {
+import {
     createBackendStatus,
     createStartupRecorder,
     describeError,
     findFreePort,
     waitUntilListening,
-} = require('../../../sources/netease/main/backendLifecycle.cjs') as {
-    createBackendStatus: (options: Record<string, unknown>) => { get: () => any; update: (patch: Record<string, unknown>) => any };
-    createStartupRecorder: (options: Record<string, unknown>) => {
-        begin: () => void;
-        step: <T>(id: string, fn: (note: (detail: Record<string, unknown>) => void) => Promise<T> | T) => Promise<T>;
-        finish: (outcome: string) => void;
-        snapshot: () => any[];
-    };
-    describeError: (error: unknown) => string;
-    findFreePort: () => Promise<number>;
-    waitUntilListening: (server: net.Server) => Promise<net.Server>;
-};
+} from '@folia/folium-source-kit/main';
+
+// test/unit/electron/backendLifecycle.test.ts
+// 内嵌后端的生命周期工具（已收口至 @folia/folium-source-kit/main）。
 
 const quietLogger = () => ({ info: vi.fn(), warn: vi.fn() });
 

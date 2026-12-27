@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
-import type { FoliumSourceMainApi, FoliumSourceSeal } from '@folia/folium';
-import { createKugouApiBridge, type KugouSafeStorage } from './kugouApiBridge.cjs';
+import type { FoliumSourceMainApi } from '@folia/folium';
+import { sealAsSafeStorage } from '@folia/folium-source-kit/main';
+import { createKugouApiBridge } from './kugouApiBridge.cjs';
 import { buildKugouAnonymousSearch, buildKugouLegacyPlayInfo, isKugouHash, type KugouPlainAnswer, type KugouPlainRequest } from '../core/kugouRequests';
 import type { KugouBridgeResult } from '../core';
 
@@ -19,13 +20,6 @@ import type { KugouBridgeResult } from '../core';
 //   - 证书：fs.youthandroid2.kugou.com 的证书名不对，由清单的 certificateExceptions 放宽（只放 ERR_CERT_COMMON_NAME_INVALID）。
 // 以前 main.cjs 给 *.kugou.com 的媒体请求出错时记一行 `[KuGouMedia] request:error`（onErrorOccurred）：模组没有这个钩子，
 // 不搬；播放失败时 client 自己的日志和宿主的失败报告仍在。
-
-/** api.seal in the shape the bridge reads (Electron's safeStorage): it is what main.cjs handed in before. */
-const sealAsSafeStorage = (seal: FoliumSourceSeal): KugouSafeStorage => ({
-    isEncryptionAvailable: () => seal.available(),
-    encryptString: text => Buffer.from(seal.seal(text), 'base64'),
-    decryptString: sealed => seal.open(sealed.toString('base64')),
-});
 
 const md5 = (text: string): string => crypto.createHash('md5').update(text).digest('hex');
 
