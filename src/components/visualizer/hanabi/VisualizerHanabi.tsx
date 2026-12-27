@@ -11,7 +11,7 @@ import { useVisualizerPixiHost } from '../pixi/pixiRuntimeHost';
 import { useLyricRenderQuality } from '../renderQuality/useLyricRenderQuality';
 import { useVisualizerRuntime } from '../runtime';
 import { useVisualizerSongCommit } from '../songHandover';
-import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
+import { useAndroidStageSafeArea } from '../splitStageLayout';
 import { resolveSubtitleFontSizes } from '../subtitleFontSizes';
 import VisualizerShell from '../VisualizerShell';
 import VisualizerSubtitleOverlay from '../VisualizerSubtitleOverlay';
@@ -65,12 +65,11 @@ const VisualizerHanabi: React.FC<VisualizerSharedProps & { hanabiTuning: HanabiT
     const renderQuality = useLyricRenderQuality(hanabiTuning.render);
     const renderScale = isPreviewMode ? 1 : renderQuality.scale;
     const antialias = isPreviewMode ? false : resolveLyricAntialias(renderQuality.antialias, false);
-    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
-    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
+    const { insetLeftRatio: safeInsetLeft, insetBottomRatio: safeInsetBottom } = useAndroidStageSafeArea(isPreviewMode || staticMode);
 
     // 运行时创建期间这些输入可能已经变了；create 完成后按最新值补一次。
-    const latestRef = useRef({ tuning: hanabiTuning, paused, showText, staticMode, renderScale, safeInsetLeft });
-    latestRef.current = { tuning: hanabiTuning, paused, showText, staticMode, renderScale, safeInsetLeft };
+    const latestRef = useRef({ tuning: hanabiTuning, paused, showText, staticMode, renderScale, safeInsetLeft, safeInsetBottom });
+    latestRef.current = { tuning: hanabiTuning, paused, showText, staticMode, renderScale, safeInsetLeft, safeInsetBottom };
     const metadataRef = useRef<HanabiCreditsMetadata>({ title: songTitle, artist: songArtist, album: songAlbum });
     metadataRef.current = { title: songTitle, artist: songArtist, album: songAlbum };
 
@@ -127,6 +126,7 @@ const VisualizerHanabi: React.FC<VisualizerSharedProps & { hanabiTuning: HanabiT
                 antialias,
                 signal,
                 safeInsetLeft: latest.safeInsetLeft,
+                safeInsetBottom: latest.safeInsetBottom,
             });
             const current = latestRef.current;
             runtime.setSongMetadata(metadataRef.current);
@@ -134,7 +134,7 @@ const VisualizerHanabi: React.FC<VisualizerSharedProps & { hanabiTuning: HanabiT
             runtime.setRenderScale(current.renderScale);
             runtime.setShowText(current.showText);
             runtime.setStaticMode(current.staticMode);
-            runtime.setSafeInsetLeft(current.safeInsetLeft);
+            runtime.setSafeArea(current.safeInsetLeft, current.safeInsetBottom);
             runtime.setPaused(current.paused);
             return runtime;
         },
@@ -171,8 +171,8 @@ const VisualizerHanabi: React.FC<VisualizerSharedProps & { hanabiTuning: HanabiT
     }, [paused, runtimeRef]);
 
     useEffect(() => {
-        runtimeRef.current?.setSafeInsetLeft(safeInsetLeft);
-    }, [safeInsetLeft, runtimeRef]);
+        runtimeRef.current?.setSafeArea(safeInsetLeft, safeInsetBottom);
+    }, [safeInsetLeft, safeInsetBottom, runtimeRef]);
 
     // 暂停时 ticker 停着，拖动进度要手动补一帧。
     useEffect(() => currentTime.on('change', () => {

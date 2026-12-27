@@ -88,6 +88,7 @@ export class MachiCamera {
     private aspect = 16 / 9;
     /** Horizontal left safe-area inset ratio (0..0.48) used in Android split-landscape to center framing in the right column. */
     private safeInsetLeft = 0;
+    private safeInsetBottom = 0;
     /** 自定义视角（相对默认构图）；null 是默认视角。 */
     private custom: MachiCameraView | null = null;
     private interacting = false;
@@ -194,29 +195,41 @@ export class MachiCamera {
      */
     private applyFrustum() {
         const usable = 1 - MARGIN * 2 - SUBTITLE_RESERVE;
-        const safeAspect = Math.max(0.25, this.aspect * (1 - this.safeInsetLeft));
-        const halfHeight = Math.max(this.fitHalf.height, this.fitHalf.width / safeAspect) / usable;
+        const safeWidthRatio = Math.max(0.35, 1 - this.safeInsetLeft);
+        const safeHeightRatio = Math.max(0.35, 1 - this.safeInsetBottom);
+        const safeAspect = Math.max(0.25, (this.aspect * safeWidthRatio) / safeHeightRatio);
+        const safeHalfHeight = Math.max(this.fitHalf.height, this.fitHalf.width / safeAspect) / usable;
+        const halfHeight = safeHalfHeight / safeHeightRatio;
         this.halfHeight = halfHeight;
-        const overflow = Math.max(0, this.fitHalf.height / usable - halfHeight / this.framing.view.zoom);
+        const overflow = Math.max(0, this.fitHalf.height / usable - safeHalfHeight / this.framing.view.zoom);
         const view = this.view();
         const pan = this.target.clone().sub(this.base);
         this.base.copy(this.fitCenter).addScaledVector(this.fitUp, overflow * (CROP_FROM_BOTTOM - 0.5) * 2);
         this.place(view, this.base.clone().add(pan));
-        const shift = halfHeight * SUBTITLE_RESERVE;
+        const shift = safeHalfHeight * SUBTITLE_RESERVE;
         const halfWidth = halfHeight * this.aspect;
         this.camera.left = -halfWidth * (1 + this.safeInsetLeft);
         this.camera.right = halfWidth * (1 - this.safeInsetLeft);
-        this.camera.top = halfHeight - shift;
-        this.camera.bottom = -halfHeight - shift;
+        this.camera.top = halfHeight * (1 - this.safeInsetBottom) - shift;
+        this.camera.bottom = -halfHeight * (1 + this.safeInsetBottom) - shift;
         this.camera.updateProjectionMatrix();
         this.needsRender = true;
     }
 
-    setSafeInsetLeft(inset: number) {
-        const clamped = clamp(Number.isFinite(inset) ? inset : 0, 0, 0.48);
-        if (Math.abs(clamped - this.safeInsetLeft) < 1e-4) return;
-        this.safeInsetLeft = clamped;
+    setSafeArea(insetLeft: number, insetBottom = 0) {
+        const clampedLeft = clamp(Number.isFinite(insetLeft) ? insetLeft : 0, 0, 0.65);
+        const clampedBottom = clamp(Number.isFinite(insetBottom) ? insetBottom : 0, 0, 0.65);
+        if (
+            Math.abs(clampedLeft - this.safeInsetLeft) < 1e-4
+            && Math.abs(clampedBottom - this.safeInsetBottom) < 1e-4
+        ) return;
+        this.safeInsetLeft = clampedLeft;
+        this.safeInsetBottom = clampedBottom;
         this.applyFrustum();
+    }
+
+    setSafeInsetLeft(inset: number) {
+        this.setSafeArea(inset, this.safeInsetBottom);
     }
 
     setAspect(width: number, height: number) {

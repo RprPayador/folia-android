@@ -284,15 +284,33 @@ export const defineVisualizer = (entry: VisualizerRegistryEntry) => entry;
 /** Left inset ratio reserved for the Android tablet split-landscape cover & controls column. */
 export const ANDROID_SPLIT_STAGE_INSET_LEFT_RATIO = 0.42;
 
+/** Default bottom inset ratio reserved for Android foldable tabletop lower HUD when fold geometry is absent. */
+export const ANDROID_TABLETOP_STAGE_INSET_BOTTOM_RATIO = 0.5;
+
+/** Upper bound for horizontal/vertical safe-area inset ratios so foreground lyrics always retain a readable band. */
+export const ANDROID_SAFE_AREA_MAX_INSET_RATIO = 0.65;
+
 /** CSS custom property exposing the Android split-stage left inset to visualizer layers. */
 export const ANDROID_SPLIT_STAGE_INSET_LEFT_CSS_VAR = '--folia-split-stage-inset-left';
+
+/** Native-synced CSS custom property for the right edge of a vertical book-mode fold. */
+export const ANDROID_FOLD_RIGHT_CSS_VAR = '--android-fold-right';
+
+/** Native-synced CSS custom property for the top edge of a horizontal tabletop-mode fold. */
+export const ANDROID_FOLD_TOP_CSS_VAR = '--android-fold-top';
 
 /** Duration in ms of the Android split-stage <-> fullscreen layout transition in android.css. */
 export const ANDROID_SPLIT_STAGE_TRANSITION_MS = 420;
 
+export type AndroidStageMode = 'fullscreen' | 'split-landscape' | 'tabletop';
+
 export interface SplitStageLayoutInfo {
+    stageMode: AndroidStageMode;
     isSplitLandscape: boolean;
+    isTabletop: boolean;
+    isBookFoldAligned: boolean;
     insetLeftRatio: number;
+    insetBottomRatio: number;
     selfBackdrop: boolean;
 }
 

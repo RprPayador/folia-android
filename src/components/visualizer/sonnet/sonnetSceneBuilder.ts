@@ -84,28 +84,38 @@ export interface SonnetSceneBuildOptions {
      * in previews). The canvas only carries a yes or no, which cannot tell 'auto' from the other two.
      */
     antialiasMode: LyricAntialias;
-    /** Horizontal left safe-area inset ratio (0..0.65) for split-landscape stage framing. */
+    /** Horizontal left safe-area inset ratio (0..0.65) for split-landscape / book stage framing. */
     safeInsetLeft?: number;
+    /** Vertical bottom safe-area inset ratio (0..0.65) for tabletop stage framing. */
+    safeInsetBottom?: number;
 }
 
 export interface SonnetSafeAreaFrame {
     safeLeftPx: number;
     safeWidth: number;
     safeCenterX: number;
+    safeHeight: number;
+    safeCenterY: number;
 }
 
-/** Resolves the right-side lyric safe-area box while keeping full-viewport canvas/filters 100% full-bleed. */
+/** Resolves the lyric safe-area box while keeping full-viewport canvas/filters 100% full-bleed. */
 export const resolveSonnetSafeAreaFrame = (
     width: number,
     safeInsetLeft = 0,
+    height = 0,
+    safeInsetBottom = 0,
 ): SonnetSafeAreaFrame => {
-    const clampedInset = Math.max(0, Math.min(0.65, Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0));
-    const safeLeftPx = width * clampedInset;
+    const clampedInsetLeft = Math.max(0, Math.min(0.65, Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0));
+    const clampedInsetBottom = Math.max(0, Math.min(0.65, Number.isFinite(safeInsetBottom) ? safeInsetBottom : 0));
+    const safeLeftPx = width * clampedInsetLeft;
     const safeWidth = Math.max(240, width - safeLeftPx);
+    const safeHeight = height > 0 ? Math.max(200, height * (1 - clampedInsetBottom)) : 0;
     return {
         safeLeftPx,
         safeWidth,
         safeCenterX: safeLeftPx + safeWidth * 0.5,
+        safeHeight,
+        safeCenterY: safeHeight * 0.5,
     };
 };
 
@@ -151,7 +161,12 @@ export const buildSonnetScene = (
     const { Container, Graphics, Sprite } = pixi;
     const width = Math.max(options.host.clientWidth, 320);
     const height = Math.max(options.host.clientHeight, 240);
-    const { safeWidth, safeCenterX } = resolveSonnetSafeAreaFrame(width, options.safeInsetLeft);
+    const { safeWidth, safeCenterX, safeHeight } = resolveSonnetSafeAreaFrame(
+        width,
+        options.safeInsetLeft,
+        height,
+        options.safeInsetBottom,
+    );
     const container = new Container();
     const sceneBackgroundLayer = new Container();
     // Resolve visibility once while building; playback only mutates animation state afterward.
@@ -255,7 +270,7 @@ export const buildSonnetScene = (
             shotKind: shot.kind,
             paragraphKind: paragraph.kind,
             width: safeWidth,
-            height,
+            height: safeHeight,
             baseFontSize: fontSize,
             fontFamily,
             fontWeight: manualFontWeight,
@@ -364,7 +379,7 @@ export const buildSonnetScene = (
         shotContainer.pivot.set(focusX, focusY);
         shotContainer.position.set(
             safeCenterX + (shot.kind === 'poster-blocks' ? 0 : safeWidth * shot.camera.x),
-            height * (shot.kind === 'poster-blocks'
+            safeHeight * (shot.kind === 'poster-blocks'
                 ? 0.5
                 : 0.48 + shot.camera.y + (shotIndex % 2 ? 0.025 : -0.025)),
         );

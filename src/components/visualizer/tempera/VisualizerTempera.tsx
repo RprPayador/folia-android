@@ -12,7 +12,7 @@ import { useVisualizerPixiHost } from '../pixi/pixiRuntimeHost';
 import { useLyricRenderQuality } from '../renderQuality/useLyricRenderQuality';
 import { useVisualizerRuntime } from '../runtime';
 import { useVisualizerSongCommit } from '../songHandover';
-import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
+import { useAndroidStageSafeArea } from '../splitStageLayout';
 import VisualizerShell from '../VisualizerShell';
 import VisualizerSubtitleOverlay from '../VisualizerSubtitleOverlay';
 import type {
@@ -69,10 +69,9 @@ const VisualizerTempera: React.FC<VisualizerSharedProps> = (props) => {
     const antialias = resolveLyricAntialias(isPreviewMode ? 'auto' : renderQuality.antialias, !temperaTuning.postProcessEnabled);
     const renderScaleRef = useRef(renderScale);
     renderScaleRef.current = renderScale;
-    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
-    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
-    const safeInsetLeftRef = useRef(safeInsetLeft);
-    safeInsetLeftRef.current = safeInsetLeft;
+    const { insetLeftRatio: safeInsetLeft, insetBottomRatio: safeInsetBottom } = useAndroidStageSafeArea(isPreviewMode || staticMode);
+    const safeAreaRef = useRef({ safeInsetLeft, safeInsetBottom });
+    safeAreaRef.current = { safeInsetLeft, safeInsetBottom };
     const latestSongMetadataRef = useRef<TemperaSongMetadata>({
         title: songTitle,
         artist: songArtist,
@@ -225,13 +224,14 @@ const VisualizerTempera: React.FC<VisualizerSharedProps> = (props) => {
                 songArtist: metadata.artist,
                 songAlbum: metadata.album,
                 signal,
-                safeInsetLeft: safeInsetLeftRef.current,
+                safeInsetLeft: safeAreaRef.current.safeInsetLeft,
+                safeInsetBottom: safeAreaRef.current.safeInsetBottom,
             });
             runtime.setSongMetadata(latestSongMetadataRef.current);
             // The tuning may have moved on while Pixi was importing or initializing.
             runtime.setTuning(temperaTuningRef.current);
             runtime.setRenderScale(renderScaleRef.current);
-            runtime.setSafeInsetLeft(safeInsetLeftRef.current);
+            runtime.setSafeArea(safeAreaRef.current.safeInsetLeft, safeAreaRef.current.safeInsetBottom);
             // The pause state may have changed while Pixi was importing or initializing.
             runtime.setPaused(pausedRef.current);
             return runtime;
@@ -260,8 +260,8 @@ const VisualizerTempera: React.FC<VisualizerSharedProps> = (props) => {
     }, [paused]);
 
     useEffect(() => {
-        runtimeRef.current?.setSafeInsetLeft(safeInsetLeft);
-    }, [safeInsetLeft, runtimeRef]);
+        runtimeRef.current?.setSafeArea(safeInsetLeft, safeInsetBottom);
+    }, [safeInsetLeft, safeInsetBottom, runtimeRef]);
 
     useEffect(() => currentTime.on('change', () => {
         if (paused) runtimeRef.current?.renderOnce();

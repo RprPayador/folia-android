@@ -25,7 +25,7 @@ import type { FumeStageDriver, FumeStageScene } from './fumeStage';
 import { useFumeCanvasStage } from './useFumeCanvasStage';
 import { useFirstFrameDrawn } from '../styleTransition/firstFrame';
 import { ARRIVING_MARK } from '../preview/frozenPicture';
-import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage, useVisualizerContainerSize } from '../splitStageLayout';
+import { useAndroidStageSafeArea, useVisualizerContainerSize } from '../splitStageLayout';
 
 // This mode is basically "turn the whole lyric into an article, then move a camera through it".
 // So the pipeline is much bigger than the others: prebuild the article layout, split it into blocks/render lines/graphemes,
@@ -57,6 +57,7 @@ const LAYOUT_REBUILD_DEBOUNCE_MS = 96;
 interface CommittedFumeLayout {
     article: FumeArticleLayout | null;
     safeInsetLeft: number;
+    safeInsetBottom: number;
     articleViewport: ViewportSize;
 }
 
@@ -91,23 +92,31 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
     const layoutBuildVersionRef = useRef(0);
     const hasResolvedArticleRef = useRef(false);
     const viewport = useVisualizerContainerSize(viewportRef);
-    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
-    const targetSafeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
+    const {
+        insetLeftRatio: targetSafeInsetLeft,
+        insetBottomRatio: targetSafeInsetBottom,
+    } = useAndroidStageSafeArea(isPreviewMode || staticMode);
     const targetArticleViewport = useMemo<ViewportSize>(() => (
-        targetSafeInsetLeft > 0
+        targetSafeInsetLeft > 0 || targetSafeInsetBottom > 0
             ? {
-                width: Math.max(320, Math.round(viewport.width * (1 - targetSafeInsetLeft))),
-                height: viewport.height,
+                width: targetSafeInsetLeft > 0
+                    ? Math.max(320, Math.round(viewport.width * (1 - targetSafeInsetLeft)))
+                    : viewport.width,
+                height: targetSafeInsetBottom > 0
+                    ? Math.max(200, Math.round(viewport.height * (1 - targetSafeInsetBottom)))
+                    : viewport.height,
             }
             : viewport
-    ), [targetSafeInsetLeft, viewport]);
+    ), [targetSafeInsetBottom, targetSafeInsetLeft, viewport]);
     const [committedLayout, setCommittedLayout] = useState<CommittedFumeLayout>({
         article: null,
         safeInsetLeft: targetSafeInsetLeft,
+        safeInsetBottom: targetSafeInsetBottom,
         articleViewport: targetArticleViewport,
     });
     const article = committedLayout.article;
     const committedSafeInsetLeft = article ? committedLayout.safeInsetLeft : targetSafeInsetLeft;
+    const committedSafeInsetBottom = article ? committedLayout.safeInsetBottom : targetSafeInsetBottom;
     const committedArticleViewport = article ? committedLayout.articleViewport : targetArticleViewport;
     const [isLayoutPending, setIsLayoutPending] = useState(false);
     const [hasPrintedContent, setHasPrintedContent] = useState(false);
@@ -177,6 +186,7 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
             setCommittedLayout({
                 article: null,
                 safeInsetLeft: targetSafeInsetLeft,
+                safeInsetBottom: targetSafeInsetBottom,
                 articleViewport: targetArticleViewport,
             });
             setIsLayoutPending(false);
@@ -210,6 +220,7 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
                     setCommittedLayout({
                         article: nextArticle,
                         safeInsetLeft: targetSafeInsetLeft,
+                        safeInsetBottom: targetSafeInsetBottom,
                         articleViewport: targetArticleViewport,
                     });
                     setIsLayoutPending(false);
@@ -302,11 +313,13 @@ const VisualizerFume: React.FC<VisualizerProps> = (props) => {
         showText,
         staticMode,
         safeInsetLeft: committedSafeInsetLeft,
+        safeInsetBottom: committedSafeInsetBottom,
     }), [
         article,
         backgroundObjectOpacity,
         backgroundScene,
         cameraSpeed,
+        committedSafeInsetBottom,
         committedSafeInsetLeft,
         glowIntensity,
         lines,

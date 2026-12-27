@@ -220,9 +220,10 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
     const { width, height, tuning, sprites } = options;
     const safeLeft = Math.max(0, Math.min(width, options.safeArea?.left ?? 0));
     const safeWidth = Math.max(1, Math.min(width - safeLeft, options.safeArea?.width ?? width));
+    const safeHeight = Math.max(1, Math.min(height, options.safeArea?.height ?? height));
     const aspect = width / height;
-    const safeAspect = safeWidth / height;
-    const safeLeftU = safeLeft / height;
+    const safeAspect = safeWidth / safeHeight;
+    const safeLeftU = safeLeft / safeHeight;
     const palette = resolveLumierePalette(options.theme, tuning.themeColorMix);
     const shots = options.shots.length > 0 ? options.shots : [];
     // 领头光位（文字区、字号、运镜、浮尘、星空按它）：第一个有歌词的镜头（lumiereUnitLayout.ts）。
@@ -246,7 +247,7 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
     const overscan = Math.ceil(Math.max(width, height) * 0.02);
     const field = createLightField(pixi, width, height, overscan);
     const lineArts: LineArtLayer[] = shots.map((shot, index) => createLineArt(pixi, {
-        height,
+        height: safeHeight,
         spec: shot.profile.lineArt({ aspect: safeAspect, random: createRng(`${options.seed}:${index}:${shot.profile.kind}:art`) }),
         starTexture: sprites.star,
     }));
@@ -254,15 +255,15 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
     lineArtHolder.x = safeLeft;
     lineArts.forEach(layer => lineArtHolder.addChild(layer.view));
     lineArtHolder.visible = tuning.lineArt;
-    // 文字区（高度单位，局部于右侧安全区）：整个单元按领头光位排字，图标避开它。
+    // 文字区（高度单位，局部于安全区）：整个单元按领头光位排字，图标避开它。
     const textRegion = { cx: lead.region.cx * safeAspect, cy: lead.region.cy, w: lead.region.w * safeAspect, h: lead.region.h };
     // 着色器文字区压暗保护框（全屏归一化比例）。
-    const mappedTextRegion = safeLeft > 0 || safeWidth < width
+    const mappedTextRegion = safeLeft > 0 || safeWidth < width || safeHeight < height
         ? {
             cx: (safeLeft + lead.region.cx * safeWidth) / width,
-            cy: lead.region.cy,
+            cy: (lead.region.cy * safeHeight) / height,
             w: (lead.region.w * safeWidth) / width,
-            h: lead.region.h,
+            h: (lead.region.h * safeHeight) / height,
         }
         : lead.region;
     // 主题图标：每个镜头一组（没有图标或开关关掉时一组都没有，不退回默认图标），独立于线稿开关。
@@ -273,7 +274,7 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
         seed: options.seed,
         aspect: safeAspect,
         avoid: textRegion,
-    }).map(spec => createLineArt(pixi, { height, spec, starTexture: sprites.star }));
+    }).map(spec => createLineArt(pixi, { height: safeHeight, spec, starTexture: sprites.star }));
     const iconHolder = new pixi.Container();
     iconHolder.x = safeLeft;
     iconArts.forEach(layer => iconHolder.addChild(layer.view));
@@ -336,13 +337,13 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
     const typographyOfLine = lumiereTypographyOfLine(shots);
     const window = createLyricWindow(pixi, {
         width: safeWidth,
-        height,
+        height: safeHeight,
         lines: options.lines,
         font: resolveThemeFontStack(options.theme),
         weight: resolveThemeFontWeight(options.theme, 500),
         resolution: options.resolution,
         region: textRegion,
-        heroPx: lead.heroSize * height,
+        heroPx: lead.heroSize * safeHeight,
         neighbors: tuning.windowNeighbors,
         typography: options.typography ?? lead.typography,
         typographyOf: options.typography ? undefined : typographyOfLine,

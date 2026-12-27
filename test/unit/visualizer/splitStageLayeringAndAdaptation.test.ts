@@ -144,8 +144,12 @@ describe('Split-stage self-backdrop layering contract', () => {
     it('tags [data-visualizer-style] with data-visualizer-self-backdrop and exposes SplitStageLayoutContext', () => {
         document.documentElement.setAttribute('data-android-stage', 'split-landscape');
         let observedContext: SplitStageLayoutInfo = {
+            stageMode: 'fullscreen',
             isSplitLandscape: false,
+            isTabletop: false,
+            isBookFoldAligned: false,
             insetLeftRatio: 0,
+            insetBottomRatio: 0,
             selfBackdrop: false,
         };
 
@@ -168,8 +172,12 @@ describe('Split-stage self-backdrop layering contract', () => {
         const machiSlot = host.querySelector('[data-visualizer-style="machi"]');
         expect(machiSlot?.getAttribute('data-visualizer-self-backdrop')).toBe('true');
         expect(observedContext).toEqual({
+            stageMode: 'split-landscape',
             isSplitLandscape: true,
+            isTabletop: false,
+            isBookFoldAligned: false,
             insetLeftRatio: ANDROID_SPLIT_STAGE_INSET_LEFT_RATIO,
+            insetBottomRatio: 0,
             selfBackdrop: true,
         });
 
@@ -177,8 +185,12 @@ describe('Split-stage self-backdrop layering contract', () => {
         const nebbiaSlot = host.querySelector('[data-visualizer-style="nebbia"]');
         expect(nebbiaSlot?.getAttribute('data-visualizer-self-backdrop')).toBeNull();
         expect(observedContext).toEqual({
+            stageMode: 'split-landscape',
             isSplitLandscape: true,
+            isTabletop: false,
+            isBookFoldAligned: false,
             insetLeftRatio: ANDROID_SPLIT_STAGE_INSET_LEFT_RATIO,
+            insetBottomRatio: 0,
             selfBackdrop: false,
         });
     });

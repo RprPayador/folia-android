@@ -30,48 +30,56 @@ const SNAPSHOT_IDLE_MS = 15_000;
 
 export interface FumeSafeAreaFrame {
     safeInsetLeft: number;
+    safeInsetBottom: number;
     safeLeftPx: number;
     safeClipWidth: number;
     safeWidth: number;
+    safeClipHeight: number;
+    safeHeight: number;
     articleCenterX: number;
+    articleCenterY: number;
     edgeFadePx: number;
+    bottomEdgeFadePx: number;
 }
 
-/** Computes the right safe-area clip bounds, article center X, and soft horizontal edge fade width. */
+/** Computes the foldable/split safe-area clip bounds, article center, and soft edge fade widths. */
 export const resolveFumeSafeAreaFrame = (
     viewport: { width: number; height: number },
     rawSafeInsetLeft = 0,
+    rawSafeInsetBottom = 0,
 ): FumeSafeAreaFrame => {
     const safeInsetLeft = Number.isFinite(rawSafeInsetLeft) ? clamp(rawSafeInsetLeft, 0, 0.65) : 0;
+    const safeInsetBottom = Number.isFinite(rawSafeInsetBottom) ? clamp(rawSafeInsetBottom, 0, 0.65) : 0;
     const viewportWidth = Math.max(viewport.width, 0);
-    if (safeInsetLeft <= 0) {
-        return {
-            safeInsetLeft: 0,
-            safeLeftPx: 0,
-            safeClipWidth: viewportWidth,
-            safeWidth: viewportWidth,
-            articleCenterX: viewportWidth * 0.5,
-            edgeFadePx: 0,
-        };
-    }
+    const viewportHeight = Math.max(viewport.height, 0);
 
-    const safeLeftPx = viewportWidth * safeInsetLeft;
-    const safeClipWidth = Math.max(0, viewportWidth - safeLeftPx);
-    const safeWidth = Math.max(320, safeClipWidth);
-    const articleCenterX = safeLeftPx + safeClipWidth * 0.5;
-    const edgeFadePx = safeClipWidth > 0 ? clamp(safeClipWidth * 0.075, 24, 64) : 0;
+    const safeLeftPx = safeInsetLeft > 0 ? viewportWidth * safeInsetLeft : 0;
+    const safeClipWidth = safeInsetLeft > 0 ? Math.max(0, viewportWidth - safeLeftPx) : viewportWidth;
+    const safeWidth = safeInsetLeft > 0 ? Math.max(320, safeClipWidth) : viewportWidth;
+    const articleCenterX = safeInsetLeft > 0 ? safeLeftPx + safeClipWidth * 0.5 : viewportWidth * 0.5;
+    const edgeFadePx = safeInsetLeft > 0 && safeClipWidth > 0 ? clamp(safeClipWidth * 0.075, 24, 64) : 0;
+
+    const safeClipHeight = safeInsetBottom > 0 ? Math.max(0, viewportHeight * (1 - safeInsetBottom)) : viewportHeight;
+    const safeHeight = safeInsetBottom > 0 ? Math.max(200, safeClipHeight) : viewportHeight;
+    const articleCenterY = safeInsetBottom > 0 ? safeClipHeight * 0.5 : viewportHeight * 0.5;
+    const bottomEdgeFadePx = safeInsetBottom > 0 && safeClipHeight > 0 ? clamp(safeClipHeight * 0.075, 20, 56) : 0;
 
     return {
         safeInsetLeft,
+        safeInsetBottom,
         safeLeftPx,
         safeClipWidth,
         safeWidth,
+        safeClipHeight,
+        safeHeight,
         articleCenterX,
+        articleCenterY,
         edgeFadePx,
+        bottomEdgeFadePx,
     };
 };
 
-/** Softly fades the left and right margins of the offscreen article layer inside the split-stage safe area. */
+/** Softly fades the horizontal and/or bottom margins of the offscreen article layer inside the safe area. */
 export const applyFumeSafeAreaEdgeFade = (
     articleContext: CanvasRenderingContext2D,
     safeLeftPx: number,
@@ -79,32 +87,49 @@ export const applyFumeSafeAreaEdgeFade = (
     height: number,
     edgeFadePx: number,
     dpr: number,
+    bottomEdgeFadePx = 0,
 ) => {
-    if (safeClipWidth <= 0 || height <= 0 || edgeFadePx <= 0) {
+    if (safeClipWidth <= 0 || height <= 0) {
         return;
     }
 
-    const fadeRatio = clamp(edgeFadePx / Math.max(safeClipWidth, 1), 0, 0.45);
-    if (fadeRatio <= 0) {
-        return;
+    if (edgeFadePx > 0) {
+        const fadeRatio = clamp(edgeFadePx / Math.max(safeClipWidth, 1), 0, 0.45);
+        if (fadeRatio > 0) {
+            articleContext.save();
+            articleContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+            articleContext.globalCompositeOperation = 'destination-in';
+            const maskGradient = articleContext.createLinearGradient(
+                safeLeftPx,
+                0,
+                safeLeftPx + safeClipWidth,
+                0,
+            );
+            maskGradient.addColorStop(0, 'rgba(0, 0, 0, 0)');
+            maskGradient.addColorStop(fadeRatio, 'rgba(0, 0, 0, 1)');
+            maskGradient.addColorStop(1 - fadeRatio, 'rgba(0, 0, 0, 1)');
+            maskGradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            articleContext.fillStyle = maskGradient;
+            articleContext.fillRect(safeLeftPx, 0, safeClipWidth, height);
+            articleContext.restore();
+        }
     }
 
-    articleContext.save();
-    articleContext.setTransform(dpr, 0, 0, dpr, 0, 0);
-    articleContext.globalCompositeOperation = 'destination-in';
-    const maskGradient = articleContext.createLinearGradient(
-        safeLeftPx,
-        0,
-        safeLeftPx + safeClipWidth,
-        0,
-    );
-    maskGradient.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    maskGradient.addColorStop(fadeRatio, 'rgba(0, 0, 0, 1)');
-    maskGradient.addColorStop(1 - fadeRatio, 'rgba(0, 0, 0, 1)');
-    maskGradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    articleContext.fillStyle = maskGradient;
-    articleContext.fillRect(safeLeftPx, 0, safeClipWidth, height);
-    articleContext.restore();
+    if (bottomEdgeFadePx > 0) {
+        const bottomFadeRatio = clamp(bottomEdgeFadePx / Math.max(height, 1), 0, 0.45);
+        if (bottomFadeRatio > 0) {
+            articleContext.save();
+            articleContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+            articleContext.globalCompositeOperation = 'destination-in';
+            const bottomGradient = articleContext.createLinearGradient(0, 0, 0, height);
+            bottomGradient.addColorStop(0, 'rgba(0, 0, 0, 1)');
+            bottomGradient.addColorStop(1 - bottomFadeRatio, 'rgba(0, 0, 0, 1)');
+            bottomGradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            articleContext.fillStyle = bottomGradient;
+            articleContext.fillRect(safeLeftPx, 0, safeClipWidth, height);
+            articleContext.restore();
+        }
+    }
 };
 
 export const useFumeCanvasStage = (
@@ -157,6 +182,7 @@ export const useFumeCanvasStage = (
             lines, viewport, backgroundScene, overviewCamera, overviewStartTime, passedFadeDuration, cameraSpeed,
             cameraTrackingMode, glowIntensity, backgroundObjectOpacity, showPrintStamp, textHoldRatio, showText, staticMode,
             safeInsetLeft: rawSafeInsetLeft = 0,
+            safeInsetBottom: rawSafeInsetBottom = 0,
         } = scene;
         const { currentTime, cameraState } = driver;
         liveRasterRef.current ??= new FumeLiveRaster();
@@ -210,19 +236,25 @@ export const useFumeCanvasStage = (
             const viewportCenterY = viewport.height * 0.5;
             const {
                 safeInsetLeft,
+                safeInsetBottom,
                 safeLeftPx,
                 safeClipWidth,
                 safeWidth,
+                safeClipHeight,
+                safeHeight,
                 articleCenterX,
+                articleCenterY,
                 edgeFadePx,
-            } = resolveFumeSafeAreaFrame(viewport, rawSafeInsetLeft);
-            const articleViewport = safeInsetLeft > 0 ? { width: safeWidth, height: viewport.height } : viewport;
+                bottomEdgeFadePx,
+            } = resolveFumeSafeAreaFrame(viewport, rawSafeInsetLeft, rawSafeInsetBottom);
+            const hasSafeInset = safeInsetLeft > 0 || safeInsetBottom > 0;
+            const articleViewport = hasSafeInset ? { width: safeWidth, height: safeHeight } : viewport;
             const fumeBackgroundAudioLevels = readFumeAudioLevels(driver);
 
             if (!article) {
                 if (!staticMode) {
                     context.save();
-                    context.translate(articleCenterX, viewportCenterY);
+                    context.translate(articleCenterX, articleCenterY);
                     context.translate(-backgroundScene.width * 0.5, -backgroundScene.height * 0.5);
                     drawFumeBackground({
                         context,
@@ -275,7 +307,7 @@ export const useFumeCanvasStage = (
                 } = resolveFumeBackgroundView(backgroundScene, camera, viewport);
 
                 context.save();
-                context.translate(articleCenterX, viewportCenterY);
+                context.translate(articleCenterX, articleCenterY);
                 context.scale(backgroundScale, backgroundScale);
                 context.translate(-backgroundCameraX, -backgroundCameraY);
                 drawFumeBackground({
@@ -311,13 +343,14 @@ export const useFumeCanvasStage = (
             // A little margin so glyphs entering the screen are already drawn.
             const margin = 32 / screenScale;
             const visibleHalfX = (safeInsetLeft > 0 ? safeWidth * 0.5 : viewportCenterX) / screenScale;
+            const visibleHalfY = (safeInsetBottom > 0 ? safeHeight * 0.5 : viewportCenterY) / screenScale;
             const liveFrame = {
                 deviceScale: screenScale * currentDpr,
                 visible: {
                     left: camera.x - visibleHalfX - margin,
-                    top: camera.y - viewportCenterY / screenScale - margin,
+                    top: camera.y - visibleHalfY - margin,
                     right: camera.x + visibleHalfX + margin,
-                    bottom: camera.y + viewportCenterY / screenScale + margin,
+                    bottom: camera.y + visibleHalfY + margin,
                 },
             };
 
@@ -375,9 +408,9 @@ export const useFumeCanvasStage = (
             };
 
             context.save();
-            if (safeInsetLeft > 0) {
+            if (hasSafeInset) {
                 context.beginPath();
-                context.rect(safeLeftPx, 0, safeClipWidth, currentHeight);
+                context.rect(safeLeftPx, 0, safeClipWidth, safeClipHeight);
                 context.clip();
 
                 let articleCanvas = articleLayerCanvasRef.current;
@@ -394,7 +427,7 @@ export const useFumeCanvasStage = (
                     articleContext.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
                     articleContext.clearRect(0, 0, currentWidth, currentHeight);
                     articleContext.save();
-                    articleContext.translate(articleCenterX, viewportCenterY);
+                    articleContext.translate(articleCenterX, articleCenterY);
                     articleContext.scale(screenScale, screenScale);
                     articleContext.translate(-camera.x, -camera.y);
                     drawArticleBlocks(articleContext);
@@ -403,13 +436,14 @@ export const useFumeCanvasStage = (
                         articleContext,
                         safeLeftPx,
                         safeClipWidth,
-                        currentHeight,
+                        safeClipHeight,
                         edgeFadePx,
                         currentDpr,
+                        bottomEdgeFadePx,
                     );
                     context.drawImage(articleCanvas, 0, 0, currentWidth, currentHeight);
                 } else {
-                    context.translate(articleCenterX, viewportCenterY);
+                    context.translate(articleCenterX, articleCenterY);
                     context.scale(screenScale, screenScale);
                     context.translate(-camera.x, -camera.y);
                     drawArticleBlocks(context);

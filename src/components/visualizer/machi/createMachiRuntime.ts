@@ -1019,11 +1019,16 @@ export class MachiRuntime {
         this.wake();
     }
 
-    /** Offsets the orthographic camera framing away from the Android split-landscape left cover pane. */
-    setSafeInsetLeft(inset: number) {
-        this.camera.setSafeInsetLeft(inset);
+    /** Offsets the orthographic camera framing into the foldable/split safe zone without recreating WebGL. */
+    setSafeArea(insetLeft: number, insetBottom = 0) {
+        this.camera.setSafeArea(insetLeft, insetBottom);
         this.wantsFrame = true;
         this.wake();
+    }
+
+    /** Offsets the orthographic camera framing away from the Android split-landscape left cover pane. */
+    setSafeInsetLeft(inset: number) {
+        this.setSafeArea(inset, 0);
     }
 
     setStaticMode(staticMode: boolean) {

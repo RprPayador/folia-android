@@ -25,7 +25,7 @@ import PendoloRotatingLine, { type PendoloStandUp } from './PendoloRotatingLine'
 import { resolvePendoloWaveReach, usePendoloBeatFx } from './usePendoloBeatFx';
 import { useVisualizerSettingsStore } from '../../../stores/useVisualizerSettingsStore';
 import { smartBeatActive } from '../../../services/beatFx/beatEffects';
-import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
+import { useAndroidStageSafeArea } from '../splitStageLayout';
 
 const PENDOLO_SCROLL_IDLE_RESET_MS = 2500;
 /** Peak alpha of the beat halo's front, at full strength (additive). */
@@ -369,16 +369,18 @@ const VisualizerPendolo: React.FC<VisualizerSharedProps> = (props) => {
     const fontWeight = useMemo(() => resolveThemeFontWeight(theme, 400), [theme]);
 
     // 歌词左右镜像（#1124）：表盘在右、弧线朝左；关着时 sideSign 是 1，一切和原来一样
-    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || Boolean(props.staticMode));
-    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
+    const { insetLeftRatio: safeInsetLeft, insetBottomRatio: safeInsetBottom } = useAndroidStageSafeArea(
+        isPreviewMode || Boolean(props.staticMode),
+    );
     const safeLeftPx = viewportSize.width * safeInsetLeft;
     const safeWidth = Math.max(240, viewportSize.width - safeLeftPx);
+    const safeHeight = Math.max(200, viewportSize.height * (1 - safeInsetBottom));
     const mirrored = pendoloTuning.mirrorLayout === true;
     const sideSign = mirrored ? -1 : 1;
     const centerX = safeLeftPx + resolvePendoloWheelCenterX(safeWidth, pendoloTuning);
-    const centerY = viewportSize.height * pendoloTuning.wheelCenterY;
-    const baseRadius = Math.min(safeWidth, viewportSize.height) * pendoloTuning.arcRadius;
-    const lyricRadiusOffset = Math.min(safeWidth, viewportSize.height) * 0.06;
+    const centerY = safeHeight * pendoloTuning.wheelCenterY;
+    const baseRadius = Math.min(safeWidth, safeHeight) * pendoloTuning.arcRadius;
+    const lyricRadiusOffset = Math.min(safeWidth, safeHeight) * 0.06;
     const lyricRingRadius = baseRadius + lyricRadiusOffset;
 
     const maxItemX = centerX + baseRadius;
