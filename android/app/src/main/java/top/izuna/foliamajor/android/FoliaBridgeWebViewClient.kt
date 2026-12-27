@@ -16,7 +16,9 @@ import top.izuna.foliamajor.android.netease.NeteaseBridge
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.net.URI
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 internal enum class PageLifecycleEvent {
     PAGE_STARTED,
@@ -369,6 +371,33 @@ open class FoliaBridgeWebViewClient(
             return null
         }
 
+        internal fun shouldTriggerPageReloadStarted(url: String?): Boolean {
+            val trimmed = url?.trim()?.lowercase(Locale.US) ?: return false
+            if (
+                trimmed.isEmpty() ||
+                trimmed == "about:blank" ||
+                trimmed.startsWith("javascript:") ||
+                trimmed.startsWith("data:")
+            ) {
+                return false
+            }
+            val baseUrl = trimmed.substringBefore('?').substringBefore('#')
+            val uri = try {
+                URI(baseUrl)
+            } catch (_: Exception) {
+                return false
+            }
+            val scheme = uri.scheme?.lowercase(Locale.US) ?: return false
+            if (scheme == "capacitor") {
+                return true
+            }
+            if (scheme != "https" && scheme != "http") {
+                return false
+            }
+            val host = uri.host?.lowercase(Locale.US) ?: return false
+            return host == "localhost" || host == "127.0.0.1"
+        }
+
         internal fun dispatchPageLifecycleCallback(
             event: PageLifecycleEvent,
             onPageReloadStarted: (() -> Unit)? = null,
@@ -418,10 +447,12 @@ open class FoliaBridgeWebViewClient(
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         callSuperOnPageStarted(view, url, favicon)
-        dispatchPageLifecycleCallback(
-            event = PageLifecycleEvent.PAGE_STARTED,
-            onPageReloadStarted = onPageReloadStarted,
-        )
+        if (shouldTriggerPageReloadStarted(url)) {
+            dispatchPageLifecycleCallback(
+                event = PageLifecycleEvent.PAGE_STARTED,
+                onPageReloadStarted = onPageReloadStarted,
+            )
+        }
     }
 
     override fun onPageCommitVisible(view: WebView?, url: String?) {

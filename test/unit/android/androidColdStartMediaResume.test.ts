@@ -5,10 +5,14 @@ import { motionValue } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     buildAndroidMediaQueuePayload,
+    resolveSongByMediaId,
+    resolveSongMediaId,
     useAndroidNativeBridge,
 } from '@/hooks/useAndroidNativeBridge';
+import { navidromeApi } from '@/services/navidromeService';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
 import { PlayerState, type SongResult } from '@/types';
+import type { NavidromeConfig, NavidromeSong, SubsonicSong } from '@/types/navidrome';
 import {
     ANDROID_MEDIA_ACTION_EVENT,
     type AndroidMediaActionEvent,
@@ -318,5 +322,140 @@ describe('useAndroidNativeBridge cold-start readiness handshake and playFromMedi
         await flushMicrotasks();
         expect(onPlaySong).toHaveBeenCalledTimes(2);
         expect(onPlay).not.toHaveBeenCalled();
+    });
+
+    it('sends explicit empty queue array when playQueue is cleared while currentSong remains active', async () => {
+        fake = createFakeFoliaAndroidPlugin();
+        fake.install();
+
+        const currentTime = motionValue(15);
+        const Harness = () => {
+            useAndroidNativeBridge({
+                currentSong: songA,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PLAYING,
+                duration: 240,
+                currentTime,
+                isPlaybackHydrated: true,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: () => undefined,
+                onCloseOverlay: () => false,
+                onPlay: () => undefined,
+                onPause: () => undefined,
+                onPrev: () => undefined,
+                onNext: () => undefined,
+                onSeek: () => undefined,
+            });
+            return null;
+        };
+
+        const container = document.createElement('div');
+        root = createRoot(container);
+        await act(async () => {
+            root?.render(React.createElement(Harness));
+        });
+        await flushMicrotasks();
+
+        const initialCalls = fake.plugin.updateMediaState.mock.calls as unknown as [AndroidMediaStatePayload][];
+        expect(initialCalls[initialCalls.length - 1]?.[0]?.queue?.map(item => item.mediaId)).toEqual(['netease:101', 'netease:202']);
+
+        await act(async () => {
+            usePlaybackStore.setState({ playQueue: [] });
+        });
+        await flushMicrotasks();
+
+        const updatedCalls = fake.plugin.updateMediaState.mock.calls as unknown as [AndroidMediaStatePayload][];
+        const latestPayload = updatedCalls[updatedCalls.length - 1]?.[0];
+        expect(latestPayload?.mediaId).toBe('netease:101');
+        expect(latestPayload?.queue).toEqual([]);
+    });
+
+    it('normalizes Navidrome mediaId and resolves cold-start navidrome:<id> via navidromeApi.getSong', async () => {
+        const navidromeConfig: NavidromeConfig = {
+            serverUrl: 'https://music.example.test',
+            username: 'alice',
+            passwordHash: '0123456789abcdef0123456789abcdef',
+        };
+        const subsonicTrack: SubsonicSong = {
+            id: 'tr-abc-999',
+            parent: 'al-1',
+            isDir: false,
+            title: 'Starlight',
+            album: 'Midnight Signals',
+            artist: 'Synth Wave',
+            duration: 215,
+            coverArt: 'cov-999',
+            size: 4096000,
+            contentType: 'audio/flac',
+            suffix: 'flac',
+            path: 'Synth Wave/Midnight Signals/01 Starlight.flac',
+            created: '2026-01-01T00:00:00Z',
+            albumId: 'al-1',
+            artistId: 'ar-1',
+            type: 'music',
+            isVideo: false,
+        };
+        const navidromeSong: NavidromeSong = {
+            id: -999,
+            name: 'Starlight',
+            artists: [{ id: 0, name: 'Synth Wave' }],
+            album: { id: 0, name: 'Midnight Signals', coverUrl: 'https://music.example.test/rest/getCoverArt?id=cov-999' },
+            durationMs: 215000,
+            isNavidrome: true,
+            sourceRef: { kind: 'navidrome', mediaId: 'tr-abc-999' },
+            navidromeData: {
+                id: 'tr-abc-999',
+                streamUrl: 'https://music.example.test/rest/stream?id=tr-abc-999',
+                coverArtUrl: 'https://music.example.test/rest/getCoverArt?id=cov-999',
+                albumId: 'al-1',
+                artistId: 'ar-1',
+                path: 'Synth Wave/Midnight Signals/01 Starlight.flac',
+                suffix: 'flac',
+            },
+        };
+        const legacyNavidromeSong: NavidromeSong = {
+            ...navidromeSong,
+            sourceRef: undefined,
+        };
+
+        expect(resolveSongMediaId(navidromeSong)).toBe('navidrome:tr-abc-999');
+        expect(resolveSongMediaId(legacyNavidromeSong)).toBe('navidrome:tr-abc-999');
+
+        const queuePayload = buildAndroidMediaQueuePayload([navidromeSong], navidromeSong, 'Unknown');
+        expect(queuePayload).toHaveLength(1);
+        expect(queuePayload[0]?.mediaId).toBe('navidrome:tr-abc-999');
+
+        // Unconfigured Navidrome returns null without calling navidromeApi.getSong
+        localStorage.removeItem('navidrome_config');
+        const getSongSpy = vi.spyOn(navidromeApi, 'getSong').mockResolvedValue(subsonicTrack);
+        const unconfiguredResult = await resolveSongByMediaId('navidrome:tr-abc-999', {
+            currentSong: null,
+            playQueue: [],
+        });
+        expect(unconfiguredResult).toBeNull();
+        expect(getSongSpy).not.toHaveBeenCalled();
+
+        // Configured Navidrome resolves cold-start track via getSong + toNavidromeSong
+        localStorage.setItem('navidrome_config', JSON.stringify(navidromeConfig));
+        const resolved = await resolveSongByMediaId('navidrome:tr-abc-999', {
+            currentSong: null,
+            playQueue: [],
+        });
+        expect(getSongSpy).toHaveBeenCalledTimes(1);
+        expect(getSongSpy).toHaveBeenCalledWith(navidromeConfig, 'tr-abc-999');
+        expect(resolved).not.toBeNull();
+        expect(resolveSongMediaId(resolved)).toBe('navidrome:tr-abc-999');
+        expect(resolved?.name).toBe('Starlight');
+
+        // Query failure safely returns null without throwing
+        getSongSpy.mockRejectedValueOnce(new Error('network down'));
+        const failed = await resolveSongByMediaId('navidrome:tr-abc-999', {
+            currentSong: null,
+            playQueue: [],
+        });
+        expect(failed).toBeNull();
+        localStorage.removeItem('navidrome_config');
     });
 });

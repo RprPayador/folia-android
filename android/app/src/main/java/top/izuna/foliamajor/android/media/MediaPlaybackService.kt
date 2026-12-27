@@ -98,6 +98,13 @@ data class MediaPlaybackStateSnapshot(
     val requiresNetwork: Boolean = true,
     val mediaId: String = "",
     val queue: List<RecentPlaybackTrack> = emptyList(),
+    val queueProvided: Boolean = false,
+)
+
+internal data class PendingColdStartQueueHandoff(
+    val token: Long,
+    val queue: List<RecentPlaybackTrack>,
+    val queueProvided: Boolean,
 )
 
 internal data class MediaMetadataSpec(
@@ -384,6 +391,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         const val EXTRA_CLOSE_ACK_GENERATION = "closeAckGeneration"
         const val EXTRA_STARTED_FOREGROUND = "startedForeground"
         const val EXTRA_COLD_START_RESUME_MEDIA_ID = "folia_cold_start_resume_media_id"
+        const val EXTRA_QUEUE_PROVIDED = "queueProvided"
+        const val EXTRA_COLD_START_QUEUE_TOKEN = "coldStartQueueToken"
 
         /**
          * Keep WakeLock/WifiLock held briefly after playback transitions to paused/loading so
@@ -478,6 +487,30 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
         private val closeGeneration = AtomicLong(0L)
         private val audioInterruptionGeneration = AtomicLong(0L)
+        private val coldStartQueueTokenSeq = AtomicLong(0L)
+        private val pendingColdStartQueue = AtomicReference<PendingColdStartQueueHandoff?>(null)
+
+        internal fun clearPendingColdStartQueue(expectedToken: Long? = null) {
+            if (expectedToken == null) {
+                pendingColdStartQueue.set(null)
+                return
+            }
+            val current = pendingColdStartQueue.get()
+            if (current != null && current.token == expectedToken) {
+                pendingColdStartQueue.compareAndSet(current, null)
+            }
+        }
+
+        internal fun consumePendingColdStartQueue(token: Long): PendingColdStartQueueHandoff? {
+            if (token <= 0L) return null
+            while (true) {
+                val current = pendingColdStartQueue.get() ?: return null
+                if (current.token != token) return null
+                if (pendingColdStartQueue.compareAndSet(current, null)) {
+                    return current
+                }
+            }
+        }
 
         internal fun nextAudioInterruptionGeneration(): Long = audioInterruptionGeneration.incrementAndGet()
 
@@ -719,6 +752,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             foregroundServiceStarter: (Context, Intent) -> Unit = { ctx, intent ->
                 ContextCompat.startForegroundService(ctx, intent)
             },
+            intentFactory: (Context) -> Intent = { ctx ->
+                Intent(ctx, MediaPlaybackService::class.java)
+            },
         ): Boolean {
             if (shouldSuppressStateUpdate(dismissedByUser, closeGeneration.get(), state)) {
                 return false
@@ -728,6 +764,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             }
             val running = activeInstance
             if (running != null && running.isAliveForUpdates()) {
+                clearPendingColdStartQueue()
                 running.postStateUpdate(state)
                 return true
             }
@@ -736,7 +773,21 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             } else {
                 ""
             }
-            val intent = Intent(context, MediaPlaybackService::class.java).apply {
+            val queueToken = if (state.queue.isNotEmpty()) {
+                val token = coldStartQueueTokenSeq.incrementAndGet()
+                pendingColdStartQueue.set(
+                    PendingColdStartQueueHandoff(
+                        token = token,
+                        queue = state.queue.take(RecentPlaybackStore.MAX_QUEUE_ITEMS),
+                        queueProvided = state.queueProvided,
+                    ),
+                )
+                token
+            } else {
+                clearPendingColdStartQueue()
+                0L
+            }
+            val intent = intentFactory(context).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_TITLE, state.title)
                 putExtra(EXTRA_ARTIST, state.artist)
@@ -749,6 +800,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 putExtra(EXTRA_DURATION_MS, state.durationMs)
                 putExtra(EXTRA_POSITION_MS, state.positionMs)
                 putExtra(EXTRA_CLOSE_ACK_GENERATION, state.closeAckGeneration)
+                putExtra(EXTRA_QUEUE_PROVIDED, state.queueProvided)
+                if (queueToken > 0L) {
+                    putExtra(EXTRA_COLD_START_QUEUE_TOKEN, queueToken)
+                }
             }
             return try {
                 if ((state.isPlaying || state.isBuffering) && isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
@@ -761,6 +816,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 }
                 true
             } catch (err: IllegalStateException) {
+                if (queueToken > 0L) {
+                    clearPendingColdStartQueue(queueToken)
+                }
                 pendingForegroundStart = false
                 pendingServiceStart = false
                 Log.w(TAG, "Deferred starting MediaPlaybackService from restricted background state", err)
@@ -769,6 +827,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
 
         fun dispatchClear(context: Context?) {
+            clearPendingColdStartQueue()
             val running = activeInstance
             if (running != null && running.isAliveForUpdates()) {
                 running.postClear()
@@ -2162,7 +2221,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             null
         }
         val queueToSync = recordedSnapshot?.queue ?: state.queue
-        if (queueToSync.isNotEmpty()) {
+        if (state.queueProvided || queueToSync.isNotEmpty()) {
             syncMediaSessionQueue(queueToSync)
         }
 
@@ -2201,10 +2260,20 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
         when (action) {
             ACTION_CLEAR -> {
+                clearPendingColdStartQueue()
                 initiateStop(satisfyPendingForeground = true)
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
+                val queueToken = intent.getLongExtra(EXTRA_COLD_START_QUEUE_TOKEN, 0L)
+                val intentQueueProvided = intent.getBooleanExtra(EXTRA_QUEUE_PROVIDED, false)
+                val handoff = if (queueToken > 0L) consumePendingColdStartQueue(queueToken) else null
+                val resolvedQueue = handoff?.queue ?: emptyList()
+                val resolvedQueueProvided = when {
+                    handoff != null -> handoff.queueProvided
+                    queueToken > 0L -> false
+                    else -> intentQueueProvided
+                }
                 val snapshot = MediaPlaybackStateSnapshot(
                     title = intent.getStringExtra(EXTRA_TITLE)?.ifBlank { "Folia" } ?: "Folia",
                     artist = intent.getStringExtra(EXTRA_ARTIST).orEmpty(),
@@ -2217,6 +2286,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     isBuffering = intent.getBooleanExtra(EXTRA_IS_BUFFERING, false),
                     requiresNetwork = intent.getBooleanExtra(EXTRA_REQUIRES_NETWORK, true),
                     mediaId = intent.getStringExtra(EXTRA_MEDIA_ID).orEmpty(),
+                    queue = resolvedQueue,
+                    queueProvided = resolvedQueueProvided,
                 )
                 applyStateUpdate(snapshot)
             }
@@ -3051,6 +3122,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
         pendingForegroundStart = false
         pendingServiceStart = false
+        clearPendingColdStartQueue()
         unregisterControlActionReceiver()
         audioInterruptionObserver?.stop()
         audioInterruptionObserver = null

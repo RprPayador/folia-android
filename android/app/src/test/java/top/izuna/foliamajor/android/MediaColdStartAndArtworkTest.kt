@@ -2,6 +2,8 @@ package top.izuna.foliamajor.android
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.TestUri
 import android.net.Uri
@@ -11,6 +13,7 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
+import com.getcapacitor.PluginCall
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -457,6 +460,386 @@ class MediaColdStartAndArtworkTest {
         } finally {
             MediaPlaybackService.actionListener = previousListener
             MediaPlaybackService.activeInstance = previousActive
+        }
+    }
+
+    private class RecordingIntent : Intent() {
+        private var recordedAction: String? = null
+        private val stringExtras = LinkedHashMap<String, String?>()
+        private val boolExtras = LinkedHashMap<String, Boolean>()
+        private val longExtras = LinkedHashMap<String, Long>()
+
+        override fun setAction(action: String?): Intent {
+            recordedAction = action
+            return this
+        }
+
+        override fun getAction(): String? = recordedAction
+
+        override fun putExtra(name: String, value: String?): Intent {
+            stringExtras[name] = value
+            return this
+        }
+
+        override fun getStringExtra(name: String): String? = stringExtras[name]
+
+        override fun putExtra(name: String, value: Boolean): Intent {
+            boolExtras[name] = value
+            return this
+        }
+
+        override fun getBooleanExtra(name: String, defaultValue: Boolean): Boolean =
+            boolExtras[name] ?: defaultValue
+
+        override fun putExtra(name: String, value: Long): Intent {
+            longExtras[name] = value
+            return this
+        }
+
+        override fun getLongExtra(name: String, defaultValue: Long): Long =
+            longExtras[name] ?: defaultValue
+    }
+
+    private class ImmediatePluginCall(
+        methodName: String,
+        data: JSObject = JSObject(),
+    ) : PluginCall(null, "FoliaAndroid", "cb-media-state", methodName, data) {
+        var resolved: Boolean = false
+        override fun resolve() {
+            resolved = true
+        }
+        override fun resolve(data: JSObject?) {
+            resolved = true
+        }
+    }
+
+    @Test
+    fun coldStartDispatchStateUpdatePreservesQueueAcrossActionUpdateIntentWithoutDiskBackfill() {
+        val previousActive = MediaPlaybackService.activeInstance
+        val previousDismissed = MediaPlaybackService.dismissedByUser
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousPendingSvc = MediaPlaybackService.pendingServiceStart
+        try {
+            MediaPlaybackService.activeInstance = null
+            MediaPlaybackService.dismissedByUser = false
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingServiceStart = false
+            MediaPlaybackService.clearPendingColdStartQueue()
+
+            val storage = InMemoryRecentStorage()
+            val store = RecentPlaybackStore(storage)
+            // Seed stale history from a previous session
+            store.recordState(
+                MediaPlaybackStateSnapshot(
+                    title = "Old Song",
+                    artist = "Old Artist",
+                    album = "Old Album",
+                    coverUrl = "",
+                    isPlaying = false,
+                    durationMs = 120_000L,
+                    positionMs = 0L,
+                    mediaId = "netease:old-1",
+                    queue = listOf(
+                        RecentPlaybackTrack("netease:old-1", "Old Song", "Old Artist", "Old Album"),
+                        RecentPlaybackTrack("netease:old-2", "Old Song 2", "Old Artist", "Old Album"),
+                    ),
+                    queueProvided = true,
+                ),
+            )
+
+            val freshQueue = listOf(
+                RecentPlaybackTrack("netease:new-1", "New Song 1", "New Artist", "New Album"),
+                RecentPlaybackTrack("netease:new-2", "New Song 2", "New Artist", "New Album"),
+            )
+            var capturedIntent: Intent? = null
+            val fakeContext = object : ContextWrapper(null) {
+                override fun startService(service: Intent?): android.content.ComponentName? {
+                    capturedIntent = service
+                    return null
+                }
+            }
+
+            val dispatched = MediaPlaybackService.dispatchStateUpdate(
+                context = fakeContext,
+                state = MediaPlaybackStateSnapshot(
+                    title = "New Song 1",
+                    artist = "New Artist",
+                    album = "New Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 200_000L,
+                    positionMs = 1_000L,
+                    mediaId = "netease:new-1",
+                    queue = freshQueue,
+                    queueProvided = true,
+                ),
+                foregroundServiceStarter = { _, intent -> capturedIntent = intent },
+                intentFactory = { RecordingIntent() },
+            )
+            assertTrue(dispatched)
+            assertNotNull(capturedIntent)
+
+            val service = HarnessMediaPlaybackService().apply {
+                testRecentStore = store
+            }
+            MediaPlaybackService.activeInstance = service
+            service.onStartCommand(capturedIntent, 0, 1)
+
+            assertEquals(listOf("netease:new-1", "netease:new-2"), store.load()?.queue?.map { it.mediaId })
+            assertEquals(listOf("netease:new-1", "netease:new-2"), service.currentQueueItems.map { it.mediaId })
+        } finally {
+            MediaPlaybackService.clearPendingColdStartQueue()
+            MediaPlaybackService.activeInstance = previousActive
+            MediaPlaybackService.dismissedByUser = previousDismissed
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.pendingServiceStart = previousPendingSvc
+        }
+    }
+
+    @Test
+    fun updateMediaStateDistinguishesExplicitEmptyQueueFromOmittedQueue() {
+        val capturedSnapshots = mutableListOf<MediaPlaybackStateSnapshot>()
+        val plugin = FoliaAndroidPlugin().apply {
+            mediaStateDispatcherOverride = { snapshot -> capturedSnapshots.add(snapshot) }
+        }
+        try {
+            val explicitEmptyCall = ImmediatePluginCall(
+                "updateMediaState",
+                JSObject().apply {
+                    put("title", "Current Song")
+                    put("mediaId", "netease:10")
+                    put("queue", JSArray())
+                },
+            )
+            plugin.updateMediaState(explicitEmptyCall)
+            assertTrue(explicitEmptyCall.resolved)
+
+            val omittedQueueCall = ImmediatePluginCall(
+                "updateMediaState",
+                JSObject().apply {
+                    put("title", "Current Song")
+                    put("mediaId", "netease:10")
+                },
+            )
+            plugin.updateMediaState(omittedQueueCall)
+            assertTrue(omittedQueueCall.resolved)
+
+            assertEquals(2, capturedSnapshots.size)
+            assertTrue(capturedSnapshots[0].queueProvided)
+            assertTrue(capturedSnapshots[0].queue.isEmpty())
+            assertFalse(capturedSnapshots[1].queueProvided)
+            assertTrue(capturedSnapshots[1].queue.isEmpty())
+        } finally {
+            plugin.aiExecutor.shutdownNow()
+            plugin.pluginIoExecutor.shutdownNow()
+            plugin.stagedExportExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun recentPlaybackStoreAndServiceClearQueueOnExplicitEmptyAndKeepLegacyMergeWhenOmitted() {
+        val previousActive = MediaPlaybackService.activeInstance
+        try {
+            val storage = InMemoryRecentStorage()
+            val store = RecentPlaybackStore(storage)
+            val service = HarnessMediaPlaybackService().apply {
+                testRecentStore = store
+            }
+            MediaPlaybackService.activeInstance = service
+
+            // 1. Seed a 2-track queue
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Track A",
+                    artist = "Artist A",
+                    album = "Album A",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 180_000L,
+                    positionMs = 5_000L,
+                    mediaId = "netease:1",
+                    queue = listOf(
+                        RecentPlaybackTrack("netease:1", "Track A", "Artist A", "Album A"),
+                        RecentPlaybackTrack("netease:2", "Track B", "Artist B", "Album B"),
+                    ),
+                    queueProvided = true,
+                ),
+            )
+            assertEquals(2, service.currentQueueItems.size)
+            assertEquals("netease:2", service.resolveMediaIdForQueueItemId(2L))
+
+            // 2. Omitted queue (queueProvided = false, queue = empty) preserves legacy merge
+            store.recordState(
+                MediaPlaybackStateSnapshot(
+                    title = "Track A",
+                    artist = "Artist A",
+                    album = "Album A",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 180_000L,
+                    positionMs = 6_000L,
+                    mediaId = "netease:1",
+                    queue = emptyList(),
+                    queueProvided = false,
+                ),
+            )
+            assertEquals(listOf("netease:1", "netease:2"), store.load()?.queue?.map { it.mediaId })
+
+            // 3. Explicit empty queue (queueProvided = true, queue = empty) clears both store queue & MediaSession queue
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Track A",
+                    artist = "Artist A",
+                    album = "Album A",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 180_000L,
+                    positionMs = 7_000L,
+                    mediaId = "netease:1",
+                    queue = emptyList(),
+                    queueProvided = true,
+                ),
+            )
+            assertEquals("netease:1", store.load()?.recentTrack?.mediaId)
+            assertTrue(store.load()?.queue.orEmpty().isEmpty())
+            // Reloading from serialized JSON also preserves the explicit empty queue
+            val reloadedStore = RecentPlaybackStore(storage)
+            assertTrue(reloadedStore.load()?.queue.orEmpty().isEmpty())
+            assertTrue(service.currentQueueItems.isEmpty())
+            assertNull(service.resolveMediaIdForQueueItemId(1L))
+            assertNull(service.resolveMediaIdForQueueItemId(2L))
+            assertTrue(service.publishedQueues.last().isEmpty())
+        } finally {
+            MediaPlaybackService.activeInstance = previousActive
+        }
+    }
+
+    @Test
+    fun recentPlaybackStorePreservesCachedLocalArtworkAcrossTrackSwitchAndAllowsValidOverride() {
+        val tempRoot = Files.createTempDirectory("folia-cover-merge-test").toFile()
+        try {
+            val cache = MediaArtworkCache(tempRoot)
+            val jpegPayloadA = Base64.getEncoder().encodeToString(ByteArray(32) { 11 })
+            val inlineCoverA = "data:image/jpeg;base64,$jpegPayloadA"
+            val store = RecentPlaybackStore(
+                storage = InMemoryRecentStorage(),
+                inlineCoverPersister = { dataUrl -> cache.storeInlineDataUrl(dataUrl) },
+            )
+
+            // 1. Play local track A with inline cover -> persisted as artwork-cache://...
+            val firstSnapshot = store.recordState(
+                MediaPlaybackStateSnapshot(
+                    title = "Local Track A",
+                    artist = "Local Artist",
+                    album = "Local Album",
+                    coverUrl = inlineCoverA,
+                    isPlaying = true,
+                    durationMs = 180_000L,
+                    positionMs = 1_000L,
+                    requiresNetwork = false,
+                    mediaId = "local:track-a",
+                    queue = listOf(
+                        RecentPlaybackTrack("local:track-a", "Local Track A", "Local Artist", "Local Album", ""),
+                        RecentPlaybackTrack("local:track-b", "Local Track B", "Local Artist", "Local Album", ""),
+                    ),
+                    queueProvided = true,
+                ),
+            )
+            val persistedKeyA = firstSnapshot?.recentTrack?.coverUrl.orEmpty()
+            assertTrue(MediaArtworkCache.isValidCacheKey(persistedKeyA))
+
+            // 2. Switch to track B while queue includes track A with empty coverUrl -> track A keeps artwork-cache://
+            val secondSnapshot = store.recordState(
+                MediaPlaybackStateSnapshot(
+                    title = "Local Track B",
+                    artist = "Local Artist",
+                    album = "Local Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 200_000L,
+                    positionMs = 0L,
+                    requiresNetwork = false,
+                    mediaId = "local:track-b",
+                    queue = listOf(
+                        RecentPlaybackTrack("local:track-a", "Local Track A", "Local Artist", "Local Album", ""),
+                        RecentPlaybackTrack("local:track-b", "Local Track B", "Local Artist", "Local Album", ""),
+                    ),
+                    queueProvided = true,
+                ),
+            )
+            val preservedTrackA = secondSnapshot?.queue?.firstOrNull { it.mediaId == "local:track-a" }
+            assertEquals(persistedKeyA, preservedTrackA?.coverUrl)
+
+            // 3. Explicit new valid cover URL overrides the previously preserved cover
+            val newValidCover = "https://p1.music.126.net/updated-cover-a.jpg"
+            val thirdSnapshot = store.recordState(
+                MediaPlaybackStateSnapshot(
+                    title = "Local Track B",
+                    artist = "Local Artist",
+                    album = "Local Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 200_000L,
+                    positionMs = 5_000L,
+                    requiresNetwork = false,
+                    mediaId = "local:track-b",
+                    queue = listOf(
+                        RecentPlaybackTrack("local:track-a", "Local Track A", "Local Artist", "Local Album", newValidCover),
+                        RecentPlaybackTrack("local:track-b", "Local Track B", "Local Artist", "Local Album", ""),
+                    ),
+                    queueProvided = true,
+                ),
+            )
+            val updatedTrackA = thirdSnapshot?.queue?.firstOrNull { it.mediaId == "local:track-a" }
+            assertEquals(newValidCover, updatedTrackA?.coverUrl)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun resetMediaBridgeForPageReloadResetsReadinessBuffersActionsAndPreservesColdStartPendingAction() {
+        val previousReady = MediaPlaybackService.frontendBridgeReady
+        val previousPending = MediaPlaybackService.pendingResumeCommand
+        val previousPlugin = FoliaAndroidPlugin.activeInstance
+        val plugin = FoliaAndroidPlugin()
+        try {
+            MediaPlaybackService.pendingResumeCommand = null
+            MediaPlaybackService.frontendBridgeReady = false
+            FoliaAndroidPlugin.activeInstance = plugin
+
+            // 1. Cold-start resume writes pendingMediaAction before first onPageStarted
+            plugin.handleColdStartMediaResume("navidrome:tr-cold-1")
+            assertFalse(plugin.isMediaBridgeReady())
+            // First onPageStarted triggers resetMediaBridgeForPageReload -> must NOT discard cold-start pending action
+            FoliaAndroidPlugin.resetActiveMediaBridgeForPageReload()
+            assertFalse(plugin.isMediaBridgeReady())
+            assertFalse(MediaPlaybackService.frontendBridgeReady)
+
+            val coldStartConsumed = plugin.markMediaBridgeReadyAndConsumePending()
+            assertTrue(plugin.isMediaBridgeReady())
+            assertTrue(MediaPlaybackService.frontendBridgeReady)
+            assertEquals("playFromMediaId", coldStartConsumed?.getString("action"))
+            assertEquals("navidrome:tr-cold-1", coldStartConsumed?.getString("mediaId"))
+
+            // 2. Subsequent in-container page reload resets readiness to false on both plugin and service
+            FoliaAndroidPlugin.resetActiveMediaBridgeForPageReload()
+            assertFalse(plugin.isMediaBridgeReady())
+            assertFalse(MediaPlaybackService.frontendBridgeReady)
+
+            // Media command arriving during reload window is buffered instead of dropped
+            plugin.dispatchMediaAction("next", null, null)
+            val reloadConsumed = plugin.markMediaBridgeReadyAndConsumePending()
+            assertTrue(plugin.isMediaBridgeReady())
+            assertTrue(MediaPlaybackService.frontendBridgeReady)
+            assertEquals("next", reloadConsumed?.getString("action"))
+        } finally {
+            FoliaAndroidPlugin.activeInstance = previousPlugin
+            MediaPlaybackService.frontendBridgeReady = previousReady
+            MediaPlaybackService.pendingResumeCommand = previousPending
+            plugin.aiExecutor.shutdownNow()
+            plugin.pluginIoExecutor.shutdownNow()
+            plugin.stagedExportExecutor.shutdownNow()
         }
     }
 

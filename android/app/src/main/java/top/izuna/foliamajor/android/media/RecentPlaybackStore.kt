@@ -100,12 +100,32 @@ internal class RecentPlaybackStore(
         val mediaId = state.mediaId.trim().ifEmpty {
             buildFallbackMediaId(cleanTitle, state.artist, state.album)
         }
+        val previousSnapshot = load()
+        val existingCoverByMediaId = HashMap<String, String>()
+        if (previousSnapshot != null) {
+            for (existing in previousSnapshot.queue) {
+                val sanitized = sanitizeCoverUrl(existing.coverUrl, inlineCoverPersister)
+                if (sanitized.isNotEmpty()) {
+                    existingCoverByMediaId[existing.mediaId] = sanitized
+                }
+            }
+            val recentCover = sanitizeCoverUrl(previousSnapshot.recentTrack.coverUrl, inlineCoverPersister)
+            if (recentCover.isNotEmpty()) {
+                existingCoverByMediaId[previousSnapshot.recentTrack.mediaId] = recentCover
+            }
+        }
+        fun resolveCoverUrl(targetMediaId: String, incomingCoverUrl: String): String {
+            val sanitized = sanitizeCoverUrl(incomingCoverUrl, inlineCoverPersister)
+            if (sanitized.isNotEmpty()) return sanitized
+            return existingCoverByMediaId[targetMediaId].orEmpty()
+        }
+
         val track = RecentPlaybackTrack(
             mediaId = mediaId,
             title = cleanTitle,
             artist = state.artist.trim(),
             album = state.album.trim(),
-            coverUrl = sanitizeCoverUrl(state.coverUrl, inlineCoverPersister),
+            coverUrl = resolveCoverUrl(mediaId, state.coverUrl),
             durationMs = state.durationMs.coerceAtLeast(0L),
             positionMs = state.positionMs.coerceAtLeast(0L),
             requiresNetwork = state.requiresNetwork,
@@ -129,7 +149,7 @@ internal class RecentPlaybackStore(
                             title = itemTitle,
                             artist = rawItem.artist.trim(),
                             album = rawItem.album.trim(),
-                            coverUrl = sanitizeCoverUrl(rawItem.coverUrl, inlineCoverPersister),
+                            coverUrl = resolveCoverUrl(itemMediaId, rawItem.coverUrl),
                             durationMs = rawItem.durationMs.coerceAtLeast(0L),
                             positionMs = rawItem.positionMs.coerceAtLeast(0L),
                             requiresNetwork = rawItem.requiresNetwork,
@@ -144,8 +164,10 @@ internal class RecentPlaybackStore(
                     add(0, track)
                 }
             }
+        } else if (state.queueProvided) {
+            emptyList()
         } else {
-            val previousQueue = load()?.queue.orEmpty()
+            val previousQueue = previousSnapshot?.queue.orEmpty()
             buildList {
                 add(track)
                 for (existing in previousQueue) {
@@ -210,17 +232,19 @@ internal class RecentPlaybackStore(
             val recentObj = root.optJSONObject("recentTrack") ?: return null
             val recent = parseTrack(recentObj) ?: return null
             val queueArray = root.optJSONArray("queue")
-            val queue = buildList {
-                if (queueArray != null) {
+            val queue = if (queueArray != null) {
+                buildList {
                     for (i in 0 until minOf(queueArray.length(), MAX_QUEUE_ITEMS)) {
                         val obj = queueArray.optJSONObject(i) ?: continue
                         parseTrack(obj)?.let { add(it) }
                     }
                 }
+            } else {
+                listOf(recent)
             }
             RecentPlaybackSnapshot(
                 recentTrack = recent,
-                queue = queue.ifEmpty { listOf(recent) },
+                queue = queue,
                 updatedAtMs = root.optLong("updatedAtMs", 0L),
             )
         } catch (_: Exception) {
