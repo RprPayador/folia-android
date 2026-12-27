@@ -6,7 +6,7 @@ import type { LightSprites } from './light/sprites';
 import type { LumiereParagraph, LumiereShot } from './program';
 import { createLumiereScene, type LumiereScene, type SceneShot } from './scene';
 import type { WindowTypography } from './text/lyricWindow';
-import type { LumiereSceneTuning } from './types';
+import type { LumiereSafeArea, LumiereSceneTuning } from './types';
 
 // src/components/visualizer/lumiere/lumiereUnit.ts
 // 一个段落 → 一个场景单元：把编译出的 LumiereParagraph 换成 createLumiereScene 的参数（镜头覆盖的行换成
@@ -19,6 +19,8 @@ export interface LumiereUnitOptions {
     /** 画面逻辑尺寸（CSS 像素）与渲染倍率（devicePixelRatio × 画质缩放）。 */
     width: number;
     height: number;
+    /** 分屏时的右侧安全区（缺省为全屏）。 */
+    safeArea?: LumiereSafeArea;
     resolution: number;
     /** 程序种子（LumiereProgram.seed）；场景按 `${programSeed}:${paragraph.id}` 播种。 */
     programSeed: string;
@@ -66,6 +68,7 @@ export const createLumiereUnit = (pixi: PixiModule, options: LumiereUnitOptions)
     const scene = createLumiereScene(pixi, {
         width: options.width,
         height: options.height,
+        safeArea: options.safeArea,
         resolution: options.resolution,
         seed: `${options.programSeed}:${paragraph.id}`,
         theme: options.theme,

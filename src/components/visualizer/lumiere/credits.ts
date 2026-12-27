@@ -12,9 +12,9 @@ import type { LightSprites } from './light/sprites';
 import { createLineArt } from './lineart/lineArt';
 import { mergeSpecs, protractorHalo, scatteredSparks, viewfinderFrame } from './lineart/recipes';
 import { FOG, GLARE, MOTES, shaft } from './rigs/base';
-import { LUMIERE_SHADER_NO_DARK, resolveLumierePalette } from './scene';
+import { LUMIERE_SHADER_NO_DARK, mapLumiereRigToSafeArea, resolveLumierePalette } from './scene';
 import { createLyricWindow } from './text/lyricWindow';
-import { LUMIERE_BLOOM, type LumiereSceneTuning } from './types';
+import { LUMIERE_BLOOM, type LumiereSafeArea, type LumiereSceneTuning } from './types';
 
 // 片尾节奏的时间参考。
 const lumiereScaleMask = globalThis.devicePixelRatio | 0;
@@ -85,6 +85,7 @@ export interface LumiereCredits {
 export const createLumiereCredits = (pixi: PixiModule, options: {
     width: number;
     height: number;
+    safeArea?: LumiereSafeArea;
     resolution: number;
     theme: Theme;
     metadata: SongMetadata;
@@ -92,7 +93,11 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
     sprites: LightSprites;
 }): LumiereCredits => {
     const { width, height, tuning, sprites, theme } = options;
+    const safeLeft = Math.max(0, Math.min(width, options.safeArea?.left ?? 0));
+    const safeWidth = Math.max(1, Math.min(width - safeLeft, options.safeArea?.width ?? width));
     const aspect = width / height;
+    const safeAspect = safeWidth / height;
+    const safeLeftU = safeLeft / height;
     const palette = resolveLumierePalette(theme, tuning.themeColorMix);
     const lightHex = hexOf(palette.light);
     const title = clean(options.metadata.title);
@@ -100,8 +105,8 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
     const album = clean(options.metadata.album);
     const random = createRng('lumiere:credits');
 
-    // 光：一束落在曲名上的天井光，外面一圈淡淡的光扇。
-    const rig: LightRig = {
+    // 光：一束落在曲名上的天井光，外面一圈淡淡的光扇；分屏时平滑偏移至右侧安全区中心。
+    const baseRig: LightRig = {
         beams: [
             shaft({ spread: 0.1, width: 0.06, length: 0.9, intensity: 0.85 }),
             shaft({ spread: 0.3, width: 0.1, length: 0.6, softness: 0.9, intensity: 0.22, streaks: 0.85, streakFreq: 26, core: 0.3 }),
@@ -109,6 +114,7 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
         fog: { ...FOG, density: 0.9 },
         glare: { ...GLARE, intensity: 0.8 },
     };
+    const rig = mapLumiereRigToSafeArea(baseRig, safeLeft, safeWidth, width);
 
     const view = new pixi.Container();
     const graphics = new pixi.Container();
@@ -116,12 +122,13 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
     const art = createLineArt(pixi, {
         height,
         spec: mergeSpecs(
-            protractorHalo({ cx: aspect * 0.5, cy: 0.03, radius: 0.3, alpha: 0.55 }),
-            viewfinderFrame({ aspect, left: 0.16, top: 0.27, right: 0.84, bottom: 0.7, delay: 0.1, alpha: 0.32 }),
-            scatteredSparks({ aspect, count: 14, random, delay: 0.3 }),
+            protractorHalo({ cx: safeAspect * 0.5, cy: 0.03, radius: 0.3, alpha: 0.55 }),
+            viewfinderFrame({ aspect: safeAspect, left: 0.16, top: 0.27, right: 0.84, bottom: 0.7, delay: 0.1, alpha: 0.32 }),
+            scatteredSparks({ aspect: safeAspect, count: 14, random, delay: 0.3 }),
         ),
         starTexture: sprites.star,
     });
+    art.view.x = safeLeft;
     art.view.visible = tuning.lineArt;
     const motes = createMotes(pixi, {
         width, height, seed: 'lumiere:credits:motes', texture: sprites.dot,
@@ -134,13 +141,13 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
     const font = resolveThemeFontStack(theme);
     const window = title
         ? createLyricWindow(pixi, {
-            width,
+            width: safeWidth,
             height,
             lines: [titleLine(title)],
             font,
             weight: resolveThemeFontWeight(theme, 600),
             resolution: options.resolution,
-            region: { cx: 0.5 * aspect, cy: 0.49, w: 0.6 * aspect, h: 0.2 },
+            region: { cx: 0.5 * safeAspect, cy: 0.49, w: 0.6 * safeAspect, h: 0.2 },
             heroPx: 0.1 * height,
             neighbors: 1,
             typography: 'horizontal',
@@ -151,7 +158,10 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
             letterSpacing: 0.06,
         })
         : null;
-    if (window) text.addChild(window.view);
+    if (window) {
+        window.view.x = safeLeft;
+        text.addChild(window.view);
+    }
 
     const detailStyle = (size: number, color: Rgb, spacing: number) => new pixi.TextStyle({
         fontFamily: font,
@@ -161,7 +171,7 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
         letterSpacing: size * spacing,
         align: 'center',
         wordWrap: true,
-        wordWrapWidth: width * 0.6,
+        wordWrapWidth: safeWidth * 0.6,
     });
     const detailSize = Math.max(13, height * 0.028);
     const details = [
@@ -170,7 +180,7 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
     ].filter(item => item !== null).map(item => {
         const label = new pixi.Text({ text: item.text, style: detailStyle(item.size, item.color, item.spacing), resolution: options.resolution });
         label.anchor.set(0.5);
-        label.position.set(width / 2, item.y * height);
+        label.position.set(safeLeft + safeWidth / 2, item.y * height);
         label.alpha = 0;
         text.addChild(label);
         return { label, delay: item.delay + (title ? TITLE_START + Math.min(TITLE_SPAN, TITLE_STEP * Array.from(title).length) - 0.6 : 0) };
@@ -195,6 +205,9 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
         const rise = smooth((time - 0.6) / 1.6);
         const ignite = time >= 0.9 ? 1.2 * Math.exp(-(time - 0.9) / 0.4) : 0;
         const beams = resolveBeams(rig, time, aspect, { intensity: rise * tuning.lightIntensity, bass: 0, color: palette.light, local: time });
+        const safeBeams = safeLeftU > 0
+            ? beams.map(beam => ({ ...beam, ox: beam.ox - safeLeftU }))
+            : beams;
         if (!tuning.textOnly) {
             field.update({
                 beams,
@@ -208,12 +221,12 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
             });
             const draw = (time - 0.8) / 3.6;
             art.view.visible = tuning.lineArt && draw > 0;
-            if (art.view.visible) art.update(time, draw, smooth((time - 0.8) / 1.2), beams, lightHex);
+            if (art.view.visible) art.update(time, draw, smooth((time - 0.8) / 1.2), safeBeams, lightHex);
             motes.update(time, beams, lightHex, rise);
         }
         window?.update({
             time,
-            beams,
+            beams: safeBeams,
             litColor: palette.lit,
             unlitColor: palette.unlit,
             unlitAlpha: tuning.unlitOpacity,

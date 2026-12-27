@@ -11,6 +11,13 @@ import type { DecaySpec, WindowTypography } from './text/lyricWindow';
 // 文字区 + 运镜，全是数据，由同一套场景构建器解释（设计见 lumisynth 仓库 docs/LUMIERE.md 第二节）。
 // LumiereSceneTuning 是场景直接读的参数；用户可见的 LumiereTuning 在 src/types.ts，由运行时映射过来。
 
+export interface LumiereSafeArea {
+    /** 左侧安全区起始像素偏移（全屏为 0）。 */
+    left: number;
+    /** 右侧安全区逻辑宽度（像素）。 */
+    width: number;
+}
+
 export interface RigContext {
     /** 宽高比。 */
     aspect: number;
