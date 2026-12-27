@@ -10,6 +10,7 @@ import android.net.Uri
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import androidx.core.app.NotificationCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
@@ -58,6 +59,11 @@ class MediaColdStartAndArtworkTest {
         val publishedQueueTitles = mutableListOf<String>()
         var stopSelfCount: Int = 0
         var notifyCount: Int = 0
+        var startForegroundCount: Int = 0
+        var detachForegroundCount: Int = 0
+        val sessionActiveStates = mutableListOf<Boolean>()
+        var startForegroundFailure: Exception? = null
+        var notifyFailure: Exception? = null
 
         override fun isOnMainThread(): Boolean = true
         override fun currentElapsedRealtimeMs(): Long = elapsedRealtimeMs
@@ -89,11 +95,17 @@ class MediaColdStartAndArtworkTest {
             return Notification()
         }
         override fun performBuildNotification(): Notification = Notification()
-        override fun performStartForeground(notification: Notification) {}
+        override fun performStartForeground(notification: Notification) {
+            startForegroundCount++
+            startForegroundFailure?.let { throw it }
+        }
         override fun performStopForeground() {}
-        override fun performDetachForeground() {}
+        override fun performDetachForeground() {
+            detachForegroundCount++
+        }
         override fun performNotify(notification: Notification) {
             notifyCount++
+            notifyFailure?.let { throw it }
         }
         override fun performCancelNotification() {}
         override fun performStopSelf() {
@@ -103,7 +115,9 @@ class MediaColdStartAndArtworkTest {
         override fun performSetPlaybackState(state: PlaybackStateCompat) {
             playbackStates.add(state)
         }
-        override fun performSetMediaSessionActive(active: Boolean) {}
+        override fun performSetMediaSessionActive(active: Boolean) {
+            sessionActiveStates.add(active)
+        }
         override fun performSetQueue(queue: List<MediaSessionCompat.QueueItem>) {
             publishedQueues.add(queue)
         }
@@ -826,6 +840,186 @@ class MediaColdStartAndArtworkTest {
             plugin.aiExecutor.shutdownNow()
             plugin.pluginIoExecutor.shutdownNow()
             plugin.stagedExportExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun buildColdStartResumeIntentSpecNormalizesFlagsAndMediaId() {
+        val service = HarnessMediaPlaybackService()
+        val expectedFlags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP
+
+        val trimmedSpec = service.buildColdStartResumeIntentSpec("  netease:12345 \t\n ")
+        assertEquals(expectedFlags, trimmedSpec.flags)
+        assertEquals(MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID, trimmedSpec.mediaIdExtraKey)
+        assertEquals("netease:12345", trimmedSpec.mediaIdExtraValue)
+
+        val nullSpec = service.buildColdStartResumeIntentSpec(null)
+        assertEquals(expectedFlags, nullSpec.flags)
+        assertEquals("", nullSpec.mediaIdExtraValue)
+
+        val blankSpec = service.buildColdStartResumeIntentSpec("   ")
+        assertEquals(expectedFlags, blankSpec.flags)
+        assertEquals("", blankSpec.mediaIdExtraValue)
+    }
+
+    @Test
+    fun buildBalResumeFallbackNotificationSpecResolvesTitleFallbacksAttributesAndPendingIntentActions() {
+        val store = RecentPlaybackStore(InMemoryRecentStorage())
+        store.recordState(
+            MediaPlaybackStateSnapshot(
+                title = "Recent Track Title",
+                artist = "Recent Artist",
+                album = "Recent Album",
+                coverUrl = "",
+                isPlaying = false,
+                durationMs = 200_000L,
+                positionMs = 5_000L,
+                mediaId = "local:recent",
+                queue = listOf(
+                    RecentPlaybackTrack("netease:q1", "Queued Song One", "Artist 1", "Album 1", "", 180_000L, 0L, true),
+                    RecentPlaybackTrack("netease:q2", "Queued Song Two", "Artist 2", "Album 2", "", 190_000L, 0L, true),
+                ),
+            ),
+        )
+        val currentTitleField = MediaPlaybackService::class.java.getDeclaredField("currentTitle").apply {
+            isAccessible = true
+        }
+        val service = HarnessMediaPlaybackService().apply {
+            testRecentStore = store
+            currentTitleField.set(this, "Live Current Title")
+        }
+
+        // 1) Queue match + resumePendingIntent present -> queue title & play action attached.
+        val queueSpec = service.buildBalResumeFallbackNotificationSpec(
+            pending = PendingResumeCommand("playFromMediaId", "netease:q2", 1_000L),
+            hasResumePendingIntent = true,
+        )
+        assertEquals(MediaPlaybackService.CHANNEL_ID, queueSpec.channelId)
+        assertEquals(android.R.drawable.ic_media_play, queueSpec.smallIconRes)
+        assertEquals("Queued Song Two", queueSpec.title)
+        assertEquals("Tap to open Folia and resume playback", queueSpec.prompt)
+        assertEquals("Play", queueSpec.playActionLabel)
+        assertTrue(queueSpec.autoCancel)
+        assertFalse(queueSpec.ongoing)
+        assertTrue(queueSpec.onlyAlertOnce)
+        assertEquals(NotificationCompat.VISIBILITY_PUBLIC, queueSpec.visibility)
+        assertEquals(NotificationCompat.CATEGORY_TRANSPORT, queueSpec.category)
+        assertTrue(queueSpec.hasContentIntent)
+        assertTrue(queueSpec.hasPlayAction)
+        assertEquals(android.R.drawable.ic_media_play, queueSpec.playActionIconRes)
+
+        // 2) Recent track match when mediaId is not in queue (or blank) + resumePendingIntent null -> no action attached.
+        val recentSpec = service.buildBalResumeFallbackNotificationSpec(
+            pending = PendingResumeCommand("playFromMediaId", "local:recent", 1_000L),
+            hasResumePendingIntent = false,
+        )
+        assertEquals("Recent Track Title", recentSpec.title)
+        assertFalse(recentSpec.hasContentIntent)
+        assertFalse(recentSpec.hasPlayAction)
+        assertNull(recentSpec.playActionIconRes)
+
+        val blankMediaIdSpec = service.buildBalResumeFallbackNotificationSpec(
+            pending = PendingResumeCommand("play", null, 1_000L),
+            hasResumePendingIntent = true,
+        )
+        assertEquals("Recent Track Title", blankMediaIdSpec.title)
+
+        // 3) No store snapshot -> falls back to currentTitle.
+        service.testRecentStore = null
+        val currentTitleSpec = service.buildBalResumeFallbackNotificationSpec(
+            pending = PendingResumeCommand("play", "missing:1", 1_000L),
+            hasResumePendingIntent = true,
+        )
+        assertEquals("Live Current Title", currentTitleSpec.title)
+
+        // 4) Blank currentTitle & no store snapshot -> falls back to "Folia".
+        currentTitleField.set(service, "   ")
+        val defaultTitleSpec = service.buildBalResumeFallbackNotificationSpec(
+            pending = PendingResumeCommand("play", null, 1_000L),
+            hasResumePendingIntent = false,
+        )
+        assertEquals("Folia", defaultTitleSpec.title)
+    }
+
+    @Test
+    fun enterBalResumeFallbackHandlesForegroundPendingDetachExceptionsAndNotAliveGuard() {
+        val previousPendingForeground = MediaPlaybackService.pendingForegroundStart
+        try {
+            val pending = PendingResumeCommand("playFromMediaId", "local:bal-1", 2_000L)
+
+            // 1) isAliveForUpdates() == false -> returns early without side effects.
+            MediaPlaybackService.pendingForegroundStart = true
+            val stoppingService = HarnessMediaPlaybackService().apply {
+                isStopping = true
+            }
+            stoppingService.enterBalResumeFallback(pending)
+            assertFalse(stoppingService.balResumeFallbackActive)
+            assertEquals(0, stoppingService.startForegroundCount)
+            assertEquals(0, stoppingService.detachForegroundCount)
+            assertEquals(0, stoppingService.notifyCount)
+            assertTrue(stoppingService.sessionActiveStates.isEmpty())
+            assertTrue(stoppingService.playbackStates.isEmpty())
+
+            // 2) pendingForegroundStart && !isForeground -> startForeground then detachForeground.
+            MediaPlaybackService.pendingForegroundStart = true
+            val pendingFgService = HarnessMediaPlaybackService().apply {
+                isForeground = false
+            }
+            pendingFgService.enterBalResumeFallback(pending)
+            assertTrue(pendingFgService.balResumeFallbackActive)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertFalse(pendingFgService.isForeground)
+            assertEquals(1, pendingFgService.startForegroundCount)
+            assertEquals(1, pendingFgService.detachForegroundCount)
+            assertEquals(1, pendingFgService.notifyCount)
+            assertEquals(listOf(true), pendingFgService.sessionActiveStates)
+            assertEquals(PlaybackStateCompat.STATE_ERROR, pendingFgService.playbackStates.last().state)
+
+            // 3) pendingForegroundStart && !isForeground with startForeground throwing -> catches, resets flag, skips detach, still notifies & publishes error state.
+            MediaPlaybackService.pendingForegroundStart = true
+            val failingFgService = HarnessMediaPlaybackService().apply {
+                isForeground = false
+                startForegroundFailure = IllegalStateException("Foreground start blocked")
+            }
+            failingFgService.enterBalResumeFallback(pending)
+            assertTrue(failingFgService.balResumeFallbackActive)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertFalse(failingFgService.isForeground)
+            assertEquals(1, failingFgService.startForegroundCount)
+            assertEquals(0, failingFgService.detachForegroundCount)
+            assertEquals(1, failingFgService.notifyCount)
+            assertEquals(listOf(true), failingFgService.sessionActiveStates)
+            assertEquals(PlaybackStateCompat.STATE_ERROR, failingFgService.playbackStates.last().state)
+
+            // 4) isForeground == true (with pendingForegroundStart == false) -> detaches directly without startForeground.
+            MediaPlaybackService.pendingForegroundStart = false
+            val activeFgService = HarnessMediaPlaybackService().apply {
+                isForeground = true
+            }
+            activeFgService.enterBalResumeFallback(pending)
+            assertTrue(activeFgService.balResumeFallbackActive)
+            assertFalse(activeFgService.isForeground)
+            assertEquals(0, activeFgService.startForegroundCount)
+            assertEquals(1, activeFgService.detachForegroundCount)
+            assertEquals(1, activeFgService.notifyCount)
+            assertEquals(listOf(true), activeFgService.sessionActiveStates)
+            assertEquals(PlaybackStateCompat.STATE_ERROR, activeFgService.playbackStates.last().state)
+
+            // 5) performNotify throwing -> caught gracefully and session activation + error PlaybackState still complete.
+            MediaPlaybackService.pendingForegroundStart = false
+            val failingNotifyService = HarnessMediaPlaybackService().apply {
+                isForeground = false
+                notifyFailure = SecurityException("Notifications blocked")
+            }
+            failingNotifyService.enterBalResumeFallback(pending)
+            assertTrue(failingNotifyService.balResumeFallbackActive)
+            assertEquals(1, failingNotifyService.notifyCount)
+            assertEquals(listOf(true), failingNotifyService.sessionActiveStates)
+            assertEquals(PlaybackStateCompat.STATE_ERROR, failingNotifyService.playbackStates.last().state)
+        } finally {
+            MediaPlaybackService.pendingForegroundStart = previousPendingForeground
         }
     }
 }

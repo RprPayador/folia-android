@@ -1,22 +1,37 @@
+import type { FillStyle, Graphics, StrokeStyle } from 'pixi.js';
+
 // src/components/visualizer/sonnet/sonnetAnimatedGraphics.ts
 // Records Graphics commands so strokes/fills can grow with the shared stagger
 // schedule during playback instead of appearing fully drawn at scene build.
 type PixiModule = typeof import('pixi.js');
 
+type AnimatedPathSegment =
+    | { type: 'moveTo'; x: number; y: number }
+    | { type: 'lineTo'; x: number; y: number; len: number; lastX: number; lastY: number }
+    | { type: 'quadraticCurveTo'; cx: number; cy: number; tx: number; ty: number; len: number; lastX: number; lastY: number }
+    | { type: 'bezierCurveTo'; c1x: number; c1y: number; c2x: number; c2y: number; tx: number; ty: number; len: number; lastX: number; lastY: number }
+    | { type: 'arc'; cx: number; cy: number; r: number; start: number; end: number; anticlockwise: boolean; len: number; diff: number }
+    | { type: 'circle'; x: number; y: number; r: number; len: number }
+    | { type: 'rect_hint'; x: number; y: number; w: number; h: number };
+
+type AnimatedCommand =
+    | { type: 'stroke'; path: AnimatedPathSegment[]; length: number; options: StrokeStyle; staggerDelay: number; staggerSpan: number }
+    | { type: 'fill'; path: AnimatedPathSegment[]; length: number; options: FillStyle; staggerDelay: number; staggerSpan: number };
+
 // Whether replaying `cmd` starts a fresh polygon: fills always lead with moveTo(0, 0), strokes only when
 // their recorded path does. Anything else continues from the previous command's end point.
-const opensOwnPath = (cmd: any) => {
+const opensOwnPath = (cmd: AnimatedCommand) => {
     if (cmd.type === 'fill') return true;
     if (cmd.length <= 0) return false;
-    const first = cmd.path.find((p: any) => p.type !== 'rect_hint');
+    const first = cmd.path.find(p => p.type !== 'rect_hint');
     return first?.type === 'moveTo';
 };
 
 export class AnimatedGraphics {
     public display: import('pixi.js').Graphics;
 
-    private commands: any[] = [];
-    private currentPath: any[] = [];
+    private commands: AnimatedCommand[] = [];
+    private currentPath: AnimatedPathSegment[] = [];
     private currentLength = 0;
     private lastX = 0;
     private lastY = 0;
@@ -33,7 +48,7 @@ export class AnimatedGraphics {
     set rotation(v: number) { this.display.rotation = v; }
 
     get mask() { return this.display.mask; }
-    set mask(v: any) { this.display.mask = v; }
+    set mask(v: Graphics['mask']) { this.display.mask = v; }
 
     moveTo(x: number, y: number) {
         this.currentPath.push({ type: 'moveTo', x, y });
@@ -104,18 +119,18 @@ export class AnimatedGraphics {
         return this;
     }
 
-    stroke(options: any) {
+    stroke(options: StrokeStyle) {
         if (this.currentPath.length > 0) {
-            this.commands.push({ type: 'stroke', path: [...this.currentPath], length: this.currentLength, options });
+            this.commands.push({ type: 'stroke', path: [...this.currentPath], length: this.currentLength, options, staggerDelay: 0, staggerSpan: 0 });
             this.currentPath = [];
             this.currentLength = 0;
         }
         return this;
     }
 
-    fill(options: any) {
+    fill(options: FillStyle) {
         if (this.currentPath.length > 0) {
-            this.commands.push({ type: 'fill', path: [...this.currentPath], length: this.currentLength, options });
+            this.commands.push({ type: 'fill', path: [...this.currentPath], length: this.currentLength, options, staggerDelay: 0, staggerSpan: 0 });
             this.currentPath = [];
             this.currentLength = 0;
         }
@@ -189,13 +204,13 @@ export class AnimatedGraphics {
                         else if (p.type === 'circle') this.display.circle(p.x, p.y, p.r);
                         else if (p.type === 'arc') this.display.arc(p.cx, p.cy, p.r, p.start, p.end, p.anticlockwise);
                         else if (p.type === 'quadraticCurveTo') this.display.quadraticCurveTo(p.cx, p.cy, p.tx, p.ty);
-                        else if (p.type === 'bezierCurveTo') this.display.bezierCurveTo(p.c1x, p.c1y, p.c2x, p.c2y, p.tx, p.ty);
+                        else this.display.bezierCurveTo(p.c1x, p.c1y, p.c2x, p.c2y, p.tx, p.ty);
                     }
                 }
                 const alphaProgress = 1 - Math.pow(1 - Math.min(1, localRaw * 2), 3); // Ease out alpha over the first half of the window
                 const alpha = (cmd.options.alpha ?? 1) * alphaProgress;
                 this.display.fill({ ...cmd.options, alpha });
-            } else if (cmd.type === 'stroke') {
+            } else {
                 if (cmd.length <= 0) continue;
 
                 const localRaw = Math.min(
@@ -219,7 +234,7 @@ export class AnimatedGraphics {
                             else if (p.type === 'circle') this.display.circle(p.x, p.y, p.r);
                             else if (p.type === 'arc') this.display.arc(p.cx, p.cy, p.r, p.start, p.end, p.anticlockwise);
                             else if (p.type === 'quadraticCurveTo') this.display.quadraticCurveTo(p.cx, p.cy, p.tx, p.ty);
-                            else if (p.type === 'bezierCurveTo') this.display.bezierCurveTo(p.c1x, p.c1y, p.c2x, p.c2y, p.tx, p.ty);
+                            else this.display.bezierCurveTo(p.c1x, p.c1y, p.c2x, p.c2y, p.tx, p.ty);
                             currentLen += p.len;
                         } else {
                             const ratio = (targetLen - currentLen) / p.len;
@@ -237,7 +252,7 @@ export class AnimatedGraphics {
                                 const newTx = (1-ratio)*(1-ratio)*p.lastX + 2*(1-ratio)*ratio*p.cx + ratio*ratio*p.tx;
                                 const newTy = (1-ratio)*(1-ratio)*p.lastY + 2*(1-ratio)*ratio*p.cy + ratio*ratio*p.ty;
                                 this.display.quadraticCurveTo(newCpX, newCpY, newTx, newTy);
-                            } else if (p.type === 'bezierCurveTo') {
+                            } else {
                                 const q0x = p.lastX + ratio * (p.c1x - p.lastX);
                                 const q0y = p.lastY + ratio * (p.c1y - p.lastY);
                                 const q1x = p.c1x + ratio * (p.c2x - p.c1x);

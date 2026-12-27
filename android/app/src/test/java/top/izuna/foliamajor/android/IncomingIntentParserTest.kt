@@ -305,7 +305,7 @@ class IncomingIntentParserTest {
         assertEquals(1, clearedCount.get())
         assertTrue(delivered.isEmpty())
 
-        // Duplicate intent is ignored (still clears consumed intent).
+        // Un-cleared launch intent during Activity recreation (savedInstanceState != null) is ignored and cleared.
         coordinator.handleIncomingIntent(
             input = input,
             isPluginReady = true,
@@ -315,6 +315,7 @@ class IncomingIntentParserTest {
             onDeliverOAuthImmediately = {},
             onDeliverVerificationImmediately = {},
             onDeliverExternalIntentImmediately = { delivered.add(it) },
+            isRestoredFromSavedState = true,
         )
         assertEquals(2, clearedCount.get())
         assertTrue(delivered.isEmpty())
@@ -332,5 +333,86 @@ class IncomingIntentParserTest {
             onDeliver = { delivered.add(it) },
         )
         assertTrue(delivered.isEmpty())
+
+        // Subsequent genuinely new trigger of the same static deep link succeeds immediately.
+        coordinator.handleIncomingIntent(
+            input = input,
+            isPluginReady = true,
+            isWebViewLoaded = true,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = { clearedCount.incrementAndGet() },
+            onDeliverOAuthImmediately = {},
+            onDeliverVerificationImmediately = {},
+            onDeliverExternalIntentImmediately = { delivered.add(it) },
+        )
+        assertEquals(3, clearedCount.get())
+        assertEquals(1, delivered.size)
+        assertEquals("coldstart", delivered[0].query)
+        assertTrue(delivered[0].seq > 1L)
+    }
+
+    @Test
+    fun coordinatorAllowsRepeatedDeepLinkAndShareWhileBlockingOAuthAndVerificationReplay() {
+        val coordinator = MainActivityPendingHandoffCoordinator(
+            intentState = MainActivityIntentState(),
+        )
+        val seq = AtomicLong(0L)
+        val clearedCount = AtomicInteger(0)
+        val deliveredOAuth = mutableListOf<String>()
+        val deliveredVerification = mutableListOf<String>()
+        val deliveredExternal = mutableListOf<ExternalIntentPayload>()
+
+        fun send(input: IncomingIntentInput) {
+            coordinator.handleIncomingIntent(
+                input = input,
+                isPluginReady = true,
+                isWebViewLoaded = true,
+                nextSeq = { seq.incrementAndGet() },
+                onClearConsumedIntent = { clearedCount.incrementAndGet() },
+                onDeliverOAuthImmediately = { deliveredOAuth.add(it) },
+                onDeliverVerificationImmediately = { deliveredVerification.add(it.url) },
+                onDeliverExternalIntentImmediately = { deliveredExternal.add(it) },
+            )
+        }
+
+        val deepLink = IncomingIntentInput(
+            action = Intent.ACTION_VIEW,
+            dataUri = "folia://play",
+        )
+        send(deepLink)
+        send(deepLink)
+        assertEquals(2, deliveredExternal.size)
+        assertEquals("deeplink", deliveredExternal[0].kind)
+        assertEquals("deeplink", deliveredExternal[1].kind)
+
+        val share = IncomingIntentInput(
+            action = Intent.ACTION_SEND,
+            mimeType = "text/plain",
+            extraText = "Listen https://music.163.com/song?id=186016",
+        )
+        send(share)
+        send(share)
+        assertEquals(4, deliveredExternal.size)
+        assertEquals("share", deliveredExternal[2].kind)
+        assertEquals("share", deliveredExternal[3].kind)
+
+        val oauth = IncomingIntentInput(
+            action = Intent.ACTION_VIEW,
+            dataUri = "folia://auth/soundcloud/callback?code=c1&state=s1",
+            expectedOAuthRedirectUri = "folia://auth/soundcloud/callback",
+        )
+        send(oauth)
+        send(oauth)
+        assertEquals(1, deliveredOAuth.size)
+
+        val verify = IncomingIntentInput(
+            action = Intent.ACTION_SEND,
+            mimeType = "text/plain",
+            extraText = "Verify: https://bandcamp.com/login_verify?token=tok_repeat",
+        )
+        send(verify)
+        send(verify)
+        assertEquals(1, deliveredVerification.size)
+        assertEquals(8, clearedCount.get())
     }
 }

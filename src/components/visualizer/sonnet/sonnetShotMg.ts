@@ -1,5 +1,6 @@
+import type { Container, Graphics } from 'pixi.js';
 import type { Theme } from '../../../types';
-import type { SonnetShotKind } from './types';
+import type { SonnetAnimationCue, SonnetShotKind } from './types';
 import {
     drawSonnetHexagonalPrism,
     drawSonnetSolidCuboid,
@@ -37,6 +38,28 @@ import { isBeatFxReady } from '../../../services/beatFx/beatFxLive';
 // Builds PV style high-density semantic decorative elements (HUD, Geometric Chaos, Particles)
 type PixiModule = typeof import('pixi.js');
 
+export type SonnetShotMgUpdateTime = (
+    time: number,
+    cues: SonnetAnimationCue[],
+    startTime: number,
+    endTime: number,
+    audioBass?: number,
+    audioPower?: number,
+    audioVocal?: number,
+) => void;
+
+export interface SonnetShotMgContainer extends Container {
+    bg: AnimatedGraphics;
+    bgLayer: Graphics;
+    geo?: AnimatedGraphics;
+    geoLayer?: Graphics;
+    fixedGeoParts: AnimatedGraphics[];
+    fixedGeoLayer?: Container;
+    particleLayer: Container;
+    decorVariant: number;
+    updateTime: SonnetShotMgUpdateTime;
+}
+
 const colorNumber = (pixi: PixiModule, color: string) => pixi.Color.shared.setValue(color).toNumber();
 const normalizeAudioLevel = (value: number) => Math.min(1, Math.max(0, value > 1 ? value / 255 : value));
 
@@ -50,7 +73,7 @@ export const buildSonnetShotMg = (
     iconTextures: Map<string, import('pixi.js').Texture>,
     /** 智能动感模式: icons pop on lyric onsets, once the track's beats are installed. */
     smartBeatEnabled = false,
-) => {
+): SonnetShotMgContainer => {
     const { Container } = pixi;
     const container = new Container();
     const primary = colorNumber(pixi, theme.primaryColor);
@@ -708,15 +731,6 @@ export const buildSonnetShotMg = (
         }
     }
     
-    (container as any).bg = bg;
-    (container as any).bgLayer = bg.display;
-    if (geo) {
-        (container as any).geo = geo;
-        (container as any).geoLayer = geo.display;
-    }
-    (container as any).fixedGeoParts = fixedGeoParts;
-    (container as any).fixedGeoLayer = fixedGeoLayer;
-
     container.addChild(bg.display);
 
     // --- Component: Floating Particles (seeded background decor variant) ---
@@ -739,88 +753,92 @@ export const buildSonnetShotMg = (
     });
 
     container.addChild(particleLayer);
-    (container as any).particleLayer = particleLayer;
-    (container as any).decorVariant = resolveSonnetBackgroundDecorVariant(seed);
 
-    (container as any).updateTime = (
-        time: number,
-        cues: import('./types').SonnetAnimationCue[],
-        startTime: number,
-        endTime: number,
-        audioBass = 0,
-        audioPower = 0,
-        audioVocal = 0,
-    ) => {
-        // Continuous bezier curve animation (ease-out cubic), ignoring rhythm cues for jumping,
-        // but spanning the progress across the actual duration of the lyrics in this shot.
-        
-        let targetFinishTime = endTime;
-        if (cues.length > 0) {
-            // Previously this just used cues[cues.length - 1].at, but if the last word is a long held note,
-            // the background finishes drawing way too early and sits frozen.
-            // By enforcing a minimum of 95% of the total shot duration, we ensure long shots have continuous background motion.
-            const lastWordStart = cues[cues.length - 1].at;
-            targetFinishTime = Math.max(
-                lastWordStart,
-                startTime + (endTime - startTime) * 0.95
-            );
-        } else {
-            targetFinishTime = startTime + (endTime - startTime) * 0.95;
-        }
-        
-        targetFinishTime = Math.min(endTime, targetFinishTime);
-        
-        const drawDuration = Math.max(1.0, targetFinishTime - startTime);
-        const rawProgress = Math.min(1, Math.max(0, (time - startTime) / drawDuration));
-        
-        // Pass rawProgress down; AnimatedGraphics handles its own local easing
-        // to prevent staggered elements from having their curves truncated
-        
-        const c = container as any;
-        if (c.geo) c.geo.update(rawProgress);
-        if (c.bg) c.bg.update(rawProgress);
-        if (c.fixedGeoParts) {
-            for (const part of c.fixedGeoParts as AnimatedGraphics[]) part.update(rawProgress);
-        }
+    const mgContainer: SonnetShotMgContainer = Object.assign(container, {
+        bg,
+        bgLayer: bg.display,
+        ...(geo ? { geo, geoLayer: geo.display } : {}),
+        fixedGeoParts,
+        fixedGeoLayer,
+        particleLayer,
+        decorVariant: resolveSonnetBackgroundDecorVariant(seed),
+        updateTime: (
+            time: number,
+            cues: SonnetAnimationCue[],
+            startTime: number,
+            endTime: number,
+            audioBass = 0,
+            audioPower = 0,
+            audioVocal = 0,
+        ) => {
+            // Continuous bezier curve animation (ease-out cubic), ignoring rhythm cues for jumping,
+            // but spanning the progress across the actual duration of the lyrics in this shot.
+            
+            let targetFinishTime = endTime;
+            if (cues.length > 0) {
+                // Previously this just used cues[cues.length - 1].at, but if the last word is a long held note,
+                // the background finishes drawing way too early and sits frozen.
+                // By enforcing a minimum of 95% of the total shot duration, we ensure long shots have continuous background motion.
+                const lastWordStart = cues[cues.length - 1].at;
+                targetFinishTime = Math.max(
+                    lastWordStart,
+                    startTime + (endTime - startTime) * 0.95
+                );
+            } else {
+                targetFinishTime = startTime + (endTime - startTime) * 0.95;
+            }
+            
+            targetFinishTime = Math.min(endTime, targetFinishTime);
+            
+            const drawDuration = Math.max(1.0, targetFinishTime - startTime);
+            const rawProgress = Math.min(1, Math.max(0, (time - startTime) / drawDuration));
+            
+            // Pass rawProgress down; AnimatedGraphics handles its own local easing
+            // to prevent staggered elements from having their curves truncated
+            
+            if (mgContainer.geo) mgContainer.geo.update(rawProgress);
+            mgContainer.bg.update(rawProgress);
+            for (const part of mgContainer.fixedGeoParts) part.update(rawProgress);
 
-        // 智能动感模式, once the beats are in: icons pop on lyric segment onsets instead of breathing
-        // with the bands. Replaces the band mix below rather than stacking on it.
-        const onsetPop = smartBeatEnabled && isBeatFxReady();
-        const onsetK = onsetPop ? resolveSonnetIconOnsetPop(time, cues) : 0;
-        const onsetScale = onsetPop ? resolveSonnetIconPopScale(onsetK) : 1;
-        if (!onsetPop) {
-            const audioEnergy = normalizeAudioLevel(audioBass) * 0.34
-                + normalizeAudioLevel(audioVocal) * 0.52
-                + normalizeAudioLevel(audioPower) * 0.14;
-            // Ignore the idle breathing signal, then expand the audible range so medium peaks remain visible.
-            const gatedEnergy = Math.max(0, (audioEnergy - 0.08) / 0.92);
-            const targetIconAudio = Math.min(1, Math.pow(gatedEnergy, 0.68) * 1.35);
-            const smoothing = targetIconAudio > smoothedIconAudio ? 0.34 : 0.16;
-            smoothedIconAudio += (targetIconAudio - smoothedIconAudio) * smoothing;
-        }
-        const sceneDuration = Math.max(0.01, endTime - startTime);
-        iconAnimations.forEach(icon => {
-            const entryDuration = resolveSonnetIconEntryDuration(sceneDuration, icon.preferredDuration);
-            const entryDelay = resolveSonnetIconEntryDelay(icon.entryPhase, sceneDuration, entryDuration);
-            const entryProgress = Math.min(
-                1,
-                Math.max(0, (time - startTime - entryDelay) / entryDuration),
-            );
-            const entryEased = 1 - Math.pow(1 - entryProgress, 3);
-            const loopPulse = (Math.sin((time - startTime) * Math.PI * 0.7 + icon.phase) + 1) * 0.5;
-            const audioScale = onsetPop ? onsetScale : 1 + smoothedIconAudio * 0.42;
-            const loopScale = 1 + loopPulse * 0.025;
-            const alphaLift = onsetPop ? 0.86 + onsetK * 0.24 : 0.72 + smoothedIconAudio * 0.38;
+            // 智能动感模式, once the beats are in: icons pop on lyric segment onsets instead of breathing
+            // with the bands. Replaces the band mix below rather than stacking on it.
+            const onsetPop = smartBeatEnabled && isBeatFxReady();
+            const onsetK = onsetPop ? resolveSonnetIconOnsetPop(time, cues) : 0;
+            const onsetScale = onsetPop ? resolveSonnetIconPopScale(onsetK) : 1;
+            if (!onsetPop) {
+                const audioEnergy = normalizeAudioLevel(audioBass) * 0.34
+                    + normalizeAudioLevel(audioVocal) * 0.52
+                    + normalizeAudioLevel(audioPower) * 0.14;
+                // Ignore the idle breathing signal, then expand the audible range so medium peaks remain visible.
+                const gatedEnergy = Math.max(0, (audioEnergy - 0.08) / 0.92);
+                const targetIconAudio = Math.min(1, Math.pow(gatedEnergy, 0.68) * 1.35);
+                const smoothing = targetIconAudio > smoothedIconAudio ? 0.34 : 0.16;
+                smoothedIconAudio += (targetIconAudio - smoothedIconAudio) * smoothing;
+            }
+            const sceneDuration = Math.max(0.01, endTime - startTime);
+            iconAnimations.forEach(icon => {
+                const entryDuration = resolveSonnetIconEntryDuration(sceneDuration, icon.preferredDuration);
+                const entryDelay = resolveSonnetIconEntryDelay(icon.entryPhase, sceneDuration, entryDuration);
+                const entryProgress = Math.min(
+                    1,
+                    Math.max(0, (time - startTime - entryDelay) / entryDuration),
+                );
+                const entryEased = 1 - Math.pow(1 - entryProgress, 3);
+                const loopPulse = (Math.sin((time - startTime) * Math.PI * 0.7 + icon.phase) + 1) * 0.5;
+                const audioScale = onsetPop ? onsetScale : 1 + smoothedIconAudio * 0.42;
+                const loopScale = 1 + loopPulse * 0.025;
+                const alphaLift = onsetPop ? 0.86 + onsetK * 0.24 : 0.72 + smoothedIconAudio * 0.38;
 
-            icon.node.alpha = Math.min(
-                1,
-                icon.baseAlpha * entryEased * (alphaLift + loopPulse * 0.03),
-            );
-            icon.node.scale.set(
-                icon.baseScale * (0.72 + entryEased * 0.28) * audioScale * loopScale,
-            );
-        });
-    };
+                icon.node.alpha = Math.min(
+                    1,
+                    icon.baseAlpha * entryEased * (alphaLift + loopPulse * 0.03),
+                );
+                icon.node.scale.set(
+                    icon.baseScale * (0.72 + entryEased * 0.28) * audioScale * loopScale,
+                );
+            });
+        },
+    });
 
-    return container;
+    return mgContainer;
 };

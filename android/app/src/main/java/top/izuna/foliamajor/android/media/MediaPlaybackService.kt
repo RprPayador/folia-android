@@ -80,6 +80,11 @@ internal data class ArtworkNetworkPolicy(
         !forceRefresh && (!online || dataSaverRestricted)
 }
 
+internal data class ArtworkConnectivitySnapshot(
+    val hasInternetCapability: Boolean,
+    val restrictBackgroundStatus: Int? = null,
+)
+
 data class MediaPlaybackStateSnapshot(
     val title: String,
     val artist: String,
@@ -159,6 +164,28 @@ internal data class MediaNotificationLayoutSpec(
     val visibility: Int,
     val category: String,
     val ongoing: Boolean,
+)
+
+internal data class ColdStartResumeIntentSpec(
+    val flags: Int,
+    val mediaIdExtraKey: String,
+    val mediaIdExtraValue: String,
+)
+
+internal data class BalResumeFallbackNotificationSpec(
+    val channelId: String,
+    val smallIconRes: Int,
+    val title: String,
+    val prompt: String,
+    val playActionLabel: String,
+    val autoCancel: Boolean,
+    val ongoing: Boolean,
+    val onlyAlertOnce: Boolean,
+    val visibility: Int,
+    val category: String,
+    val hasContentIntent: Boolean,
+    val hasPlayAction: Boolean,
+    val playActionIconRes: Int?,
 )
 
 internal data class MediaNotificationVisualKey(
@@ -1018,21 +1045,37 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal var artworkNetworkPolicyProvider: (() -> ArtworkNetworkPolicy)? = null
 
+    internal open fun readArtworkConnectivitySnapshot(): ArtworkConnectivitySnapshot? {
+        val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return null
+        val activeNetwork = cm.activeNetwork
+        val caps = activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val restrictBackgroundStatus = if (isAtLeastSdk(Build.VERSION_CODES.N, sdkIntProvider)) {
+            cm.restrictBackgroundStatus
+        } else {
+            null
+        }
+        return ArtworkConnectivitySnapshot(
+            hasInternetCapability = online,
+            restrictBackgroundStatus = restrictBackgroundStatus,
+        )
+    }
+
     internal fun resolveArtworkNetworkPolicy(): ArtworkNetworkPolicy {
         artworkNetworkPolicyProvider?.let { return it.invoke() }
         return try {
-            val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val snapshot = readArtworkConnectivitySnapshot()
                 ?: return ArtworkNetworkPolicy()
-            val activeNetwork = cm.activeNetwork
-            val caps = activeNetwork?.let { cm.getNetworkCapabilities(it) }
-            val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
             val dataSaverRestricted = if (isAtLeastSdk(Build.VERSION_CODES.N, sdkIntProvider)) {
-                NetworkTransitionTracker.isDataSaverRestricted(cm.restrictBackgroundStatus)
+                snapshot.restrictBackgroundStatus?.let {
+                    NetworkTransitionTracker.isDataSaverRestricted(it)
+                } ?: false
             } else {
                 false
             }
             ArtworkNetworkPolicy(
-                online = online,
+                online = snapshot.hasInternetCapability,
                 dataSaverRestricted = dataSaverRestricted,
             )
         } catch (_: Exception) {
@@ -1193,7 +1236,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     private var audioInterruptionObserver: AudioInterruptionObserver? = null
 
-    internal fun currentAudioInterruptionEventInternal(): AudioInterruptionEvent =
+    internal open fun currentAudioInterruptionEventInternal(): AudioInterruptionEvent =
         audioInterruptionObserver?.currentEvent() ?: AudioInterruptionEvent()
 
     internal open fun isPausedByExternalInterruption(): Boolean =
@@ -1643,13 +1686,22 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         false
     }
 
-    internal fun buildColdStartResumeIntent(mediaId: String?): Intent =
-        Intent(this, MainActivity::class.java).apply {
+    internal fun buildColdStartResumeIntentSpec(mediaId: String?): ColdStartResumeIntentSpec =
+        ColdStartResumeIntentSpec(
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_COLD_START_RESUME_MEDIA_ID, mediaId?.trim().orEmpty())
+                Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            mediaIdExtraKey = EXTRA_COLD_START_RESUME_MEDIA_ID,
+            mediaIdExtraValue = mediaId?.trim().orEmpty(),
+        )
+
+    internal fun buildColdStartResumeIntent(mediaId: String?): Intent {
+        val spec = buildColdStartResumeIntentSpec(mediaId)
+        return Intent(this, MainActivity::class.java).apply {
+            flags = spec.flags
+            putExtra(spec.mediaIdExtraKey, spec.mediaIdExtraValue)
         }
+    }
 
     internal open fun createBalResumePendingIntent(mediaId: String?): PendingIntent? =
         PendingIntent.getActivity(
@@ -1685,10 +1737,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             .build()
     }
 
-    internal open fun buildBalResumeFallbackNotification(
+    internal fun buildBalResumeFallbackNotificationSpec(
         pending: PendingResumeCommand,
-        resumePendingIntent: PendingIntent?,
-    ): Notification {
+        hasResumePendingIntent: Boolean,
+    ): BalResumeFallbackNotificationSpec {
         val snapshot = recentPlaybackStore()?.load()
         val matchedTrack = pending.mediaId?.takeIf { it.isNotBlank() }?.let { targetId ->
             snapshot?.queue?.firstOrNull { it.mediaId == targetId }
@@ -1700,19 +1752,48 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             "Tap to open Folia and resume playback",
         )
         val playLabel = resolveActionLabel(R.string.media_action_play, "Play")
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(title)
-            .setContentText(prompt)
+        return BalResumeFallbackNotificationSpec(
+            channelId = CHANNEL_ID,
+            smallIconRes = android.R.drawable.ic_media_play,
+            title = title,
+            prompt = prompt,
+            playActionLabel = playLabel,
+            autoCancel = true,
+            ongoing = false,
+            onlyAlertOnce = true,
+            visibility = NotificationCompat.VISIBILITY_PUBLIC,
+            category = NotificationCompat.CATEGORY_TRANSPORT,
+            hasContentIntent = hasResumePendingIntent,
+            hasPlayAction = hasResumePendingIntent,
+            playActionIconRes = if (hasResumePendingIntent) android.R.drawable.ic_media_play else null,
+        )
+    }
+
+    internal open fun buildBalResumeFallbackNotification(
+        pending: PendingResumeCommand,
+        resumePendingIntent: PendingIntent?,
+    ): Notification {
+        val spec = buildBalResumeFallbackNotificationSpec(
+            pending = pending,
+            hasResumePendingIntent = resumePendingIntent != null,
+        )
+        val builder = NotificationCompat.Builder(this, spec.channelId)
+            .setSmallIcon(spec.smallIconRes)
+            .setContentTitle(spec.title)
+            .setContentText(spec.prompt)
             .setLargeIcon(currentArtwork)
-            .setAutoCancel(true)
-            .setOngoing(false)
-            .setOnlyAlertOnce(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setAutoCancel(spec.autoCancel)
+            .setOngoing(spec.ongoing)
+            .setOnlyAlertOnce(spec.onlyAlertOnce)
+            .setVisibility(spec.visibility)
+            .setCategory(spec.category)
         if (resumePendingIntent != null) {
             builder.setContentIntent(resumePendingIntent)
-            builder.addAction(android.R.drawable.ic_media_play, playLabel, resumePendingIntent)
+            builder.addAction(
+                spec.playActionIconRes ?: android.R.drawable.ic_media_play,
+                spec.playActionLabel,
+                resumePendingIntent,
+            )
         }
         return builder.build()
     }
