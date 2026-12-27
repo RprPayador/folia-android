@@ -119,7 +119,7 @@ class MainActivity : BridgeActivity() {
     private var backPressedCallback: OnBackPressedCallback? = null
     private var notificationPermissionRequested = false
     private var lastNotificationPermissionGranted = false
-    private var webViewPageLoaded: Boolean = false
+    internal var webViewPageLoaded: Boolean = false
     private val shareContentSeq = AtomicLong(0L)
     internal var sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER
     internal var legacySystemBarColorSetter: ((Int, Int) -> Unit)? = null
@@ -128,6 +128,7 @@ class MainActivity : BridgeActivity() {
     internal var notificationPermissionRequester: ((Array<String>, Int) -> Unit)? = null
     internal var backCallbackEnabledSetter: ((Boolean) -> Unit)? = null
     internal var gestureExclusionRectsApplier: ((List<Rect>) -> Unit)? = null
+    internal var gestureExclusionResyncDispatcher: (() -> Unit)? = null
 
     val isBackInterceptionEnabled: Boolean
         get() = backInterceptionController.isEnabled
@@ -530,7 +531,8 @@ class MainActivity : BridgeActivity() {
             // --folia-safe-* and shift bottom touch hitboxes up by 32-56dp) while still respecting
             // active IME height for text inputs.
             val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
-            val imeBottom = windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val imeBottom = imeInsets.bottom
             val sysAndCutout = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
@@ -557,6 +559,12 @@ class MainActivity : BridgeActivity() {
                 statusBarVisible = statusBarVisible,
                 navigationBarVisible = navigationBarVisible,
                 isInMultiWindowMode = isInMultiWindowMode,
+                imeInsets = EdgeInsetsPx(
+                    left = imeInsets.left,
+                    top = imeInsets.top,
+                    right = imeInsets.right,
+                    bottom = imeInsets.bottom,
+                ),
             )
             if (
                 view.paddingLeft != 0 ||
@@ -569,18 +577,28 @@ class MainActivity : BridgeActivity() {
             if (systemBarsTracker.update(plan.systemBarsState)) {
                 dispatchSystemBarsState(plan.systemBarsState)
             }
-            // Forward synchronized system-bar/cutout insets to WebView so env(safe-area-inset-*)
-            // matches --android-safe-* in both normal and immersive modes without extra padding.
+            // Forward synchronized system-bar/cutout insets and single-consumed IME insets to WebView
+            // so env(safe-area-inset-*) matches --android-safe-* without double IME compression.
             val forwardedInsets = Insets.of(
                 plan.forwardedInsets.left,
                 plan.forwardedInsets.top,
                 plan.forwardedInsets.right,
                 plan.forwardedInsets.bottom,
             )
+            val forwardedImeInsets = Insets.of(
+                plan.forwardedImeInsets.left,
+                plan.forwardedImeInsets.top,
+                plan.forwardedImeInsets.right,
+                plan.forwardedImeInsets.bottom,
+            )
             val passthroughInsets = WindowInsetsCompat.Builder(windowInsets)
                 .setInsets(
                     WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
                     forwardedInsets,
+                )
+                .setInsets(
+                    WindowInsetsCompat.Type.ime(),
+                    forwardedImeInsets,
                 )
                 .build()
             ViewCompat.onApplyWindowInsets(view, passthroughInsets)
@@ -833,6 +851,28 @@ class MainActivity : BridgeActivity() {
         }
     }
 
+    /**
+     * Notifies the loaded WebView (API 29+) to invalidate its gesture-exclusion deduplication cache
+     * and resubmit visible exclusion rects after native cleared them on config/multi-window changes.
+     */
+    internal fun dispatchGestureExclusionResyncToWebView(): Boolean {
+        if (!isAtLeastSdk(Build.VERSION_CODES.Q, sdkIntProvider)) {
+            return false
+        }
+        if (isFinishing || isDestroyed || !webViewPageLoaded) {
+            return false
+        }
+        val customDispatcher = gestureExclusionResyncDispatcher
+        if (customDispatcher != null) {
+            customDispatcher()
+            return true
+        }
+        val webView = bridge?.webView ?: return false
+        val js = SystemGestureExclusionPlanner.buildWebResyncScript()
+        webView.post { webView.evaluateJavascript(js, null) }
+        return true
+    }
+
     private fun installBackHandler() {
         val callback = object : OnBackPressedCallback(backInterceptionController.isEnabled) {
             override fun handleOnBackPressed() {
@@ -919,7 +959,10 @@ class MainActivity : BridgeActivity() {
             ViewCompat.requestApplyInsets(window.decorView)
         }
         reapply.run()
-        window.decorView.post(reapply)
+        window.decorView.post {
+            reapply.run()
+            dispatchGestureExclusionResyncToWebView()
+        }
     }
 
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
@@ -932,7 +975,10 @@ class MainActivity : BridgeActivity() {
             ViewCompat.requestApplyInsets(window.decorView)
         }
         reapply(isInMultiWindowMode)
-        window.decorView.post { reapply(this.isInMultiWindowMode) }
+        window.decorView.post {
+            reapply(this.isInMultiWindowMode)
+            dispatchGestureExclusionResyncToWebView()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

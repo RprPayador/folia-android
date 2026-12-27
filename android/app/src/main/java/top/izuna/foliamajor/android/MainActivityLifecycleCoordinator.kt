@@ -18,6 +18,7 @@ internal data class EdgeToEdgeDispatchPlan(
     val decorBottomPaddingPx: Int,
     val forwardedInsets: EdgeInsetsPx,
     val systemBarsState: SystemBarsState,
+    val forwardedImeInsets: EdgeInsetsPx = EdgeInsetsPx(0, 0, 0, 0),
 )
 
 /** 返回键交由 WebView 处理后的宿主行为决策。 */
@@ -310,6 +311,7 @@ internal object MainActivityEdgeToEdgePolicy {
         statusBarVisible: Boolean,
         navigationBarVisible: Boolean,
         isInMultiWindowMode: Boolean = false,
+        imeInsets: EdgeInsetsPx = EdgeInsetsPx(0, 0, 0, imeBottomPx.coerceAtLeast(0)),
     ): EdgeToEdgeDispatchPlan {
         val effectiveImmersive = SystemBarsState.resolveEffectiveImmersive(
             immersiveRequested = immersive,
@@ -329,6 +331,16 @@ internal object MainActivityEdgeToEdgePolicy {
         } else {
             activeInsets
         }
+        val forwardedImeInsets = if (imeVisible && decorBottomPaddingPx > 0) {
+            EdgeInsetsPx(left = 0, top = 0, right = 0, bottom = 0)
+        } else {
+            EdgeInsetsPx(
+                left = imeInsets.left.coerceAtLeast(0),
+                top = imeInsets.top.coerceAtLeast(0),
+                right = imeInsets.right.coerceAtLeast(0),
+                bottom = imeInsets.bottom.coerceAtLeast(0),
+            )
+        }
         val state = SystemBarsState.fromPixels(
             topPx = activeInsets.top,
             rightPx = activeInsets.right,
@@ -344,6 +356,7 @@ internal object MainActivityEdgeToEdgePolicy {
             decorBottomPaddingPx = decorBottomPaddingPx,
             forwardedInsets = forwardedInsets,
             systemBarsState = state,
+            forwardedImeInsets = forwardedImeInsets,
         )
     }
 }

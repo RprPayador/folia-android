@@ -184,6 +184,7 @@ class FoliaAndroidPlugin : Plugin() {
         internal fun buildAudioInterruptionDispatchScript(event: AudioInterruptionEvent): String {
             val detail = JSONObject().apply {
                 put("seq", event.seq)
+                put("serviceGeneration", event.serviceGeneration)
                 put("active", event.active)
                 put("phase", event.phase.wireValue)
                 put("kind", event.kind.wireValue)
@@ -836,6 +837,7 @@ class FoliaAndroidPlugin : Plugin() {
 
     private fun buildAudioInterruptionPayload(event: AudioInterruptionEvent): JSObject = JSObject().apply {
         put("seq", event.seq)
+        put("serviceGeneration", event.serviceGeneration)
         put("active", event.active)
         put("phase", event.phase.wireValue)
         put("kind", event.kind.wireValue)

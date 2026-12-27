@@ -3,15 +3,17 @@ package top.izuna.foliamajor.android.source
 // 原生全屏 WebView 音源登录弹窗控制器，聚合宿主生命周期、WebView 崩溃恢复与后台 Cookie 轮询。
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.util.Log
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -31,6 +33,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -40,7 +43,10 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import top.izuna.foliamajor.android.DEFAULT_SDK_INT_PROVIDER
 import top.izuna.foliamajor.android.EdgeToEdgeWindowPolicy
+import top.izuna.foliamajor.android.MainActivity
+import top.izuna.foliamajor.android.R
 import top.izuna.foliamajor.android.SdkIntProvider
+import top.izuna.foliamajor.android.SystemThemeStateTracker
 import top.izuna.foliamajor.android.isAtLeastSdk
 import java.util.Locale
 import java.util.concurrent.ExecutorService
@@ -115,6 +121,8 @@ class SourceWebViewLoginDialog(
     }
     internal var legacySystemBarColorSetter: ((Int, Int) -> Unit)? = null
     internal var contrastEnforcementDisabler: (() -> Unit)? = null
+    internal var displayCutoutModeSetter: ((Int) -> Unit)? = null
+    internal var backCallbackEnabledSetter: ((Boolean) -> Unit)? = null
     internal var mainAllCallbacksRemover: () -> Unit = {
         mainHandler.removeCallbacksAndMessages(null)
     }
@@ -139,6 +147,8 @@ class SourceWebViewLoginDialog(
         get() = pollingActiveState.get()
 
     private var dialog: ComponentDialog? = null
+    private var backPressedCallback: OnBackPressedCallback? = null
+    private var dialogPalette: SourceWebLoginDialogPalette = SourceWebLoginDialogPalette.DARK
     private var pasteLinkDialog: AlertDialog? = null
     private var hostLifecycleObserver: DefaultLifecycleObserver? = null
     private var webContainer: FrameLayout? = null
@@ -257,6 +267,35 @@ class SourceWebViewLoginDialog(
 
     private fun localized(zh: String, en: String): String = if (isZh) zh else en
 
+    internal fun resolveDialogIsDaylight(): Boolean {
+        val mainActivity = activity as? MainActivity
+        if (mainActivity != null) {
+            return mainActivity.getSystemThemeSnapshot().effectiveIsDaylight
+        }
+        val uiMode = activity.resources?.configuration?.uiMode
+            ?: SystemThemeStateTracker.UI_MODE_NIGHT_UNDEFINED
+        return SystemThemeStateTracker.resolveSystemIsDaylight(uiMode, defaultDaylight = false)
+    }
+
+    internal fun syncBackInterceptionState(
+        hasPopupWebView: Boolean = popupWebView != null,
+        popupCanGoBack: Boolean = popupWebView?.canGoBack() == true,
+        mainCanGoBack: Boolean = webView?.canGoBack() == true,
+    ): Boolean {
+        val shouldIntercept = SourceWebLoginPolicy.shouldInterceptBackGesture(
+            hasPopupWebView = hasPopupWebView,
+            popupCanGoBack = popupCanGoBack,
+            mainCanGoBack = mainCanGoBack,
+        )
+        val customSetter = backCallbackEnabledSetter
+        if (customSetter != null) {
+            customSetter(shouldIntercept)
+        } else {
+            backPressedCallback?.isEnabled = shouldIntercept
+        }
+        return shouldIntercept
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun show() {
         if (!isActiveForWork()) {
@@ -264,7 +303,9 @@ class SourceWebViewLoginDialog(
             return
         }
         activateHostBinding()
-        val dlg = object : ComponentDialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
+        val isDaylight = resolveDialogIsDaylight()
+        dialogPalette = SourceWebLoginDialogPalette.resolve(isDaylight)
+        val dlg = object : ComponentDialog(activity, R.style.AppTheme_FullScreenDialog) {
             override fun onWindowFocusChanged(hasFocus: Boolean) {
                 super.onWindowFocusChanged(hasFocus)
                 if (hasFocus) {
@@ -283,20 +324,20 @@ class SourceWebViewLoginDialog(
         }
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dlg.setCancelable(true)
-        dlg.onBackPressedDispatcher.addCallback(
-            dlg,
-            object : OnBackPressedCallback(true) {
-                override fun handleOnBackPressed() {
-                    handleBackAction()
-                }
-            },
-        )
+        val callback = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                handleBackAction()
+            }
+        }
+        backPressedCallback = callback
+        dlg.onBackPressedDispatcher.addCallback(dlg, callback)
 
         val viewBinding = SourceWebLoginDialogView.create(
             activity = activity,
             displayName = policy.displayName,
             initialGuidanceHint = buildGuidanceHint(policy.sourceId),
             localized = ::localized,
+            isDaylight = isDaylight,
             callbacks = SourceWebLoginDialogViewCallbacks(
                 onBackClick = ::handleBackAction,
                 onRefreshCheckClick = ::handleManualRefreshAndCheck,
@@ -334,7 +375,7 @@ class SourceWebViewLoginDialog(
         )
 
         dlg.setContentView(viewBinding.root)
-        dlg.window?.let { configureDialogWindowEdgeToEdge(it) }
+        dlg.window?.let { configureDialogWindowEdgeToEdge(it, isDaylight) }
         dlg.setOnCancelListener { finish(authenticated = false, cancelled = true) }
         dlg.setOnDismissListener {
             finish(authenticated = false, cancelled = true)
@@ -353,6 +394,7 @@ class SourceWebViewLoginDialog(
         errorBannerText = viewBinding.errorBannerText
         errorEmailFallbackBtn = viewBinding.errorEmailFallbackBtn
         activeDialog = this
+        syncBackInterceptionState()
 
         val startUrl = initialUrl?.takeIf { SourceWebLoginPolicy.isVerificationUrlForSource(policy.sourceId, it) }
             ?: policy.loginUrl
@@ -412,7 +454,13 @@ class SourceWebViewLoginDialog(
     private fun createConfiguredWebView(isPopup: Boolean): WebView {
         val wv = WebView(activity)
         val isSoundCloud = policy.sourceId.equals("soundcloud", ignoreCase = true)
-        wv.setBackgroundColor(if (isSoundCloud && !isPopup) Color.parseColor("#111116") else Color.WHITE)
+        wv.setBackgroundColor(
+            if (isSoundCloud && !isPopup && !dialogPalette.isDaylight) {
+                Color.parseColor("#111116")
+            } else {
+                Color.WHITE
+            },
+        )
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -470,6 +518,7 @@ class SourceWebViewLoginDialog(
                 )
                 child.bringToFront()
                 child.requestFocus()
+                syncBackInterceptionState()
                 transport.webView = child
                 resultMsg.sendToTarget()
                 return true
@@ -505,8 +554,14 @@ class SourceWebViewLoginDialog(
                 }
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                syncBackInterceptionState()
+            }
+
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
+                syncBackInterceptionState()
                 if (view == null) return
                 val safeUrl = url.orEmpty()
                 when (SourceWebLoginPolicy.resolveVisitedHistoryGoogleOAuthAction(safeUrl)) {
@@ -522,6 +577,7 @@ class SourceWebViewLoginDialog(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                syncBackInterceptionState()
                 val safeUrl = url.orEmpty()
                 val decision = SourceWebLoginPolicy.resolvePageFinishedDecision(
                     url = safeUrl,
@@ -624,6 +680,17 @@ class SourceWebViewLoginDialog(
                 window.navigationBarColor = Color.TRANSPARENT
             }
         }
+        val cutoutMode = EdgeToEdgeWindowPolicy.resolveDisplayCutoutMode(sdkInt)
+        if (cutoutMode != null && isAtLeastSdk(Build.VERSION_CODES.P, sdkIntProvider)) {
+            val customCutoutSetter = displayCutoutModeSetter
+            if (customCutoutSetter != null) {
+                customCutoutSetter(cutoutMode)
+            } else if (window != null) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = cutoutMode
+                }
+            }
+        }
         if (
             isAtLeastSdk(Build.VERSION_CODES.Q, sdkIntProvider) &&
             EdgeToEdgeWindowPolicy.shouldDisableNavigationBarContrastEnforcement(sdkInt)
@@ -637,12 +704,15 @@ class SourceWebViewLoginDialog(
         }
     }
 
-    private fun configureDialogWindowEdgeToEdge(window: Window) {
+    private fun configureDialogWindowEdgeToEdge(window: Window, isDaylight: Boolean) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         applyDialogWindowEdgeToEdgePolicy(window)
+        window.setBackgroundDrawable(
+            ColorDrawable(EdgeToEdgeWindowPolicy.resolveSurfaceBackgroundColorInt(isDaylight)),
+        )
         WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
+            isAppearanceLightStatusBars = isDaylight
+            isAppearanceLightNavigationBars = isDaylight
         }
     }
 
@@ -745,6 +815,7 @@ class SourceWebViewLoginDialog(
             ),
         )
         replacement.requestFocus()
+        syncBackInterceptionState()
         replacement.loadUrl(targetUrl, SourceWebLoginPolicy.buildLoginRequestHeaders())
         startPolling()
         return true
@@ -771,10 +842,10 @@ class SourceWebViewLoginDialog(
                 "请复制邮件里的验证链接点「粘贴验证链接」打开，或在外部点完后点右上角「刷新检查」。",
                 "Copy the email verification link and tap Paste Verify Link, or tap Check after verifying.",
             )
-            hintTextView?.setTextColor(Color.parseColor("#fde68a"))
+            hintTextView?.setTextColor(Color.parseColor(dialogPalette.hintHighlightTextHex))
         } else {
             hintTextView?.text = buildGuidanceHint(policy.sourceId)
-            hintTextView?.setTextColor(Color.parseColor("#a1a1aa"))
+            hintTextView?.setTextColor(Color.parseColor(dialogPalette.mutedTextHex))
         }
     }
 
@@ -934,13 +1005,19 @@ class SourceWebViewLoginDialog(
                 mainCanGoBack = main?.canGoBack() == true,
             )
         ) {
-            LoginBackAction.POPUP_GO_BACK -> popup?.goBack()
+            LoginBackAction.POPUP_GO_BACK -> {
+                popup?.goBack()
+                syncBackInterceptionState()
+            }
             LoginBackAction.CLOSE_POPUP -> {
                 destroyPopupWebView()
                 webView?.requestFocus()
                 checkCookiesAndMaybeFinish(webView?.url.orEmpty())
             }
-            LoginBackAction.MAIN_GO_BACK -> main?.goBack()
+            LoginBackAction.MAIN_GO_BACK -> {
+                main?.goBack()
+                syncBackInterceptionState()
+            }
             LoginBackAction.DISMISS_DIALOG -> finish(authenticated = false, cancelled = true)
         }
     }
@@ -1047,10 +1124,28 @@ class SourceWebViewLoginDialog(
         dismissPasteLinkDialog()
 
         // Fallback modal input if clipboard is empty, Android restricted background read, or user wants to paste manually.
+        val inputHorizontalPad = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            20f,
+            activity.resources.displayMetrics,
+        ).toInt()
+        val inputTopPad = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            8f,
+            activity.resources.displayMetrics,
+        ).toInt()
         val input = EditText(activity).apply {
             hint = "https://${if (policy.sourceId == "bandcamp") "bandcamp.com" else "soundcloud.com"}/..."
             setSingleLine(true)
             setText(clipText.orEmpty())
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val inputContainer = FrameLayout(activity).apply {
+            setPadding(inputHorizontalPad, inputTopPad, inputHorizontalPad, 0)
+            addView(input)
         }
         val alert = AlertDialog.Builder(activity)
             .setTitle(localized("粘贴 ${policy.displayName} 验证链接", "Paste ${policy.displayName} Verification Link"))
@@ -1060,7 +1155,7 @@ class SourceWebViewLoginDialog(
                     "Paste the ${policy.displayName} email verification URL to open it directly inside Folia.",
                 ),
             )
-            .setView(input)
+            .setView(inputContainer)
             .setNegativeButton(localized("取消", "Cancel"), null)
             .setPositiveButton(localized("打开验证", "Open Link")) { _, _ ->
                 val pasted = SourceWebLoginPolicy.extractVerificationLink(
@@ -1389,6 +1484,7 @@ class SourceWebViewLoginDialog(
         errorBanner = null
         errorBannerText = null
         errorEmailFallbackBtn = null
+        backPressedCallback = null
         val currentDialog = dialog
         dialog = null
         try {
@@ -1411,6 +1507,9 @@ class SourceWebViewLoginDialog(
             popup.destroy()
         } catch (_: Exception) {
             // Ignore popup teardown errors.
+        }
+        if (!isDestroyed) {
+            syncBackInterceptionState()
         }
     }
 
@@ -1499,6 +1598,16 @@ class SourceWebViewLoginDialog(
             popupCanGoBack: Boolean,
             mainCanGoBack: Boolean,
         ): LoginBackAction = SourceWebLoginPolicy.resolveBackAction(
+            hasPopupWebView = hasPopupWebView,
+            popupCanGoBack = popupCanGoBack,
+            mainCanGoBack = mainCanGoBack,
+        )
+
+        fun shouldInterceptBackGesture(
+            hasPopupWebView: Boolean,
+            popupCanGoBack: Boolean,
+            mainCanGoBack: Boolean,
+        ): Boolean = SourceWebLoginPolicy.shouldInterceptBackGesture(
             hasPopupWebView = hasPopupWebView,
             popupCanGoBack = popupCanGoBack,
             mainCanGoBack = mainCanGoBack,
