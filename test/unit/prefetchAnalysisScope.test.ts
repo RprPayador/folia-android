@@ -4,6 +4,7 @@ import { omni } from '@/services/onlineMusic/omni';
 import { clearPrefetchRuntime, prefetchNearbySongs } from '@/services/prefetchService';
 import { useAudioSettingsStore } from '@/stores/useAudioSettingsStore';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
+import { recordAndroidNetworkState, resetAndroidNetworkStateForTests } from '@/services/androidNetworkState';
 
 // test/unit/prefetchAnalysisScope.test.ts
 // The analysis scope's next song is the track automix would blend into, and that track is among
@@ -46,6 +47,7 @@ describe('prefetchNearbySongs analysis scope', () => {
 
     afterEach(() => {
         clearPrefetchRuntime();
+        resetAndroidNetworkStateForTests();
         vi.unstubAllGlobals();
         vi.restoreAllMocks();
         useAudioSettingsStore.setState({ loopMode: 'off' });
@@ -96,5 +98,40 @@ describe('prefetchNearbySongs analysis scope', () => {
         canPlaySong.mockClear();
         useAudioSettingsStore.setState({ loopMode: 'all' });
         expect(await run(charlie)).toEqual({ scope: ['Charlie'], prefetched: ['Bravo'] });
+    });
+
+    it('narrows prefetch to only the immediate next track on a metered Android network', async () => {
+        const delta = song('d', 'Delta');
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: true,
+            validated: true,
+            transport: 'cellular',
+            metered: true,
+            dataSaver: false,
+            reason: 'cellular',
+        });
+
+        expect(await run(bravo, [alpha, bravo, charlie, delta])).toEqual({
+            scope: ['Bravo', 'Charlie'],
+            prefetched: ['Charlie'],
+        });
+    });
+
+    it('skips remote prefetch scheduling when Android Data Saver is enabled', async () => {
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: true,
+            validated: true,
+            transport: 'cellular',
+            metered: true,
+            dataSaver: true,
+            reason: 'data-saver',
+        });
+
+        expect(await run(bravo)).toEqual({
+            scope: ['Bravo', 'Charlie'],
+            prefetched: [],
+        });
     });
 });

@@ -420,6 +420,7 @@ class AndroidSourceHttpProxy(
     private val requestTag: Any? = null,
     private val isNetworkOnline: () -> Boolean = { true },
     private val currentNetworkHandleProvider: () -> Long = { 0L },
+    private val isDataSaverEnabled: () -> Boolean = { false },
 ) {
     private class ActiveMediaStream(
         val id: Long,
@@ -1141,7 +1142,7 @@ class AndroidSourceHttpProxy(
         return try {
             var hops = 0
             while (hops <= MAX_REDIRECTS) {
-                val res = if (!isNetworkOnline()) {
+                val res = if (!isNetworkOnline() || isDataSaverEnabled()) {
                     tryOpenStaleCachedCover(currentUri)
                         ?: return SourceStreamResponse(false, 504, "text/plain", ByteArrayInputStream(ByteArray(0)))
                 } else {

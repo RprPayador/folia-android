@@ -108,6 +108,7 @@ class MainActivity : BridgeActivity() {
             coverClient = FoliaHttpClients.coverClient(applicationContext),
             requestTag = httpScopeTag,
             isNetworkOnline = { currentNetworkSnapshot.connected },
+            isDataSaverEnabled = { currentNetworkSnapshot.dataSaver },
             currentNetworkHandleProvider = { currentNetworkSnapshot.networkHandle },
         )
     }

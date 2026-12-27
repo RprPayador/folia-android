@@ -2329,4 +2329,99 @@ class AndroidSourceProxyTest {
         assertEquals(0, proxy.activeMediaStreamCount())
         readerThread.join(1_000L)
     }
+
+    @Test
+    fun openCoverMediaUnderDataSaverServesCachedCoverAndReturns504OnMissWithoutNetworkRequests() {
+        val (store, _) = createStore()
+        val tempCacheDir = Files.createTempDirectory("folia-datasaver-cover-cache-test").toFile()
+        val networkHits = AtomicInteger(0)
+        val dataSaverEnabled = AtomicBoolean(false)
+        val expectedBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x11, 0x22, 0x33)
+
+        val cache = okhttp3.Cache(tempCacheDir, 2L * 1024L * 1024L)
+        val cachedEntries = HashMap<String, ByteArray>()
+        val cachedCoverClient = OkHttpClient.Builder()
+            .cache(cache)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val urlKey = req.url.toString()
+                if (req.cacheControl.onlyIfCached) {
+                    val cachedBytes = cachedEntries[urlKey]
+                    return@Interceptor if (cachedBytes != null) {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .header("Content-Type", "image/jpeg")
+                            .header("Cache-Control", "public, max-age=3600")
+                            .header("Content-Length", cachedBytes.size.toString())
+                            .body(cachedBytes.toResponseBody("image/jpeg".toMediaType()))
+                            .build()
+                    } else {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(504)
+                            .message("Unsatisfiable Request (only-if-cached)")
+                            .body(ByteArray(0).toResponseBody("text/plain".toMediaType()))
+                            .build()
+                    }
+                }
+                networkHits.incrementAndGet()
+                cachedEntries[urlKey] = expectedBytes
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "image/jpeg")
+                    .header("Cache-Control", "public, max-age=3600")
+                    .header("Content-Length", expectedBytes.size.toString())
+                    .body(expectedBytes.toResponseBody("image/jpeg".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val proxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = SourceProxyRegistry(),
+            baseClient = cachedCoverClient,
+            coverClient = cachedCoverClient,
+            isNetworkOnline = { true },
+            isDataSaverEnabled = { dataSaverEnabled.get() },
+        )
+
+        try {
+            val cachedUrl = "https://p1.music.126.net/datasaver-cached-cover.jpg"
+            val uncachedUrl = "https://p1.music.126.net/datasaver-uncached-cover.jpg"
+
+            // Populate OkHttp disk cache while Data Saver is off.
+            val warmRes = proxy.openCoverMedia(cachedUrl)
+            assertTrue(warmRes.ok)
+            assertEquals(200, warmRes.status)
+            assertEquals(expectedBytes.toList(), warmRes.stream.use { it.readBytes().toList() })
+            assertEquals(1, networkHits.get())
+
+            // Enable Data Saver: cached cover must be served from disk cache with zero upstream requests.
+            dataSaverEnabled.set(true)
+            val cacheHitRes = proxy.openCoverMedia(cachedUrl)
+            assertTrue(cacheHitRes.ok)
+            assertEquals(200, cacheHitRes.status)
+            assertEquals(expectedBytes.toList(), cacheHitRes.stream.use { it.readBytes().toList() })
+            assertEquals(1, networkHits.get())
+
+            // Cache miss under Data Saver must return 504 immediately with zero upstream requests.
+            val cacheMissRes = proxy.openCoverMedia(uncachedUrl)
+            assertFalse(cacheMissRes.ok)
+            assertEquals(504, cacheMissRes.status)
+            assertEquals(0, cacheMissRes.stream.use { it.readBytes().size })
+            assertEquals(1, networkHits.get())
+        } finally {
+            cache.close()
+            tempCacheDir.deleteRecursively()
+        }
+    }
 }

@@ -34,6 +34,8 @@ import { onlineFailureOf } from './onlineMusic/failure/onlineFailureCase';
 import { noteOnlineRequestCooldown, onlineRequestCooldown } from './onlineMusic/failure/onlineRequestCooldown';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { getExternalSong, isExternalPlaybackReadyForPrefetch, subscribeExternalPlayback } from './onlineMusic/externalPlayback';
+import { getAndroidNetworkPolicy } from './androidNetworkPolicy';
+import { subscribeAndroidNetworkState } from './androidNetworkState';
 
 // Prefetch configuration
 //
@@ -46,10 +48,12 @@ import { getExternalSong, isExternalPlaybackReadyForPrefetch, subscribeExternalP
 // (and gated off entirely when blending is disabled, in `analyseForAutomix`). So widening the playback
 // window back out costs a URL and some lyrics per extra track, not a decode - the memory the old
 // one-ahead value was protecting was already protected a layer down.
-const PREFETCH_COUNT_NEXT = 2;  // The next two songs' light resources (URL + lyrics + cover)
-const PREFETCH_COUNT_PREV = 1;  // One behind, so "previous" is instant rather than a refetch
 const URL_TTL_MS = 1200 * 1000; // 1200 seconds = 20 minutes
 const MAX_PREFETCH_CACHE_SIZE = 200; // Evict least recently used entries beyond this limit
+
+const isOfflineAnalysisAvailable = (song: SongResult, audioUrl: string | null | undefined): boolean => (
+    getPlaybackSourceRef(song).kind === 'local' || audioUrl === 'CACHED_IN_DB'
+);
 
 /**
  * Hands a track to the automix analyser with whatever URL this file resolved for it.
@@ -61,7 +65,6 @@ const MAX_PREFETCH_CACHE_SIZE = 200; // Evict least recently used entries beyond
 const analyseForAutomix = (song: SongResult, audioUrl: string | null | undefined) => {
   const settingsAudioSettings = useAudioSettingsStore.getState();
   const settingsAutomixSettings = useAutomixSettingsStore.getState();
-  const settingsLyricSettings = useLyricSettingsStore.getState();
     // Nothing reads a profile while blending is switched off, and this is not a cheap thing to
     // produce for nobody: the whole file is read, decoded, and put through the beat model in the
     // inference process - per prefetched track, and a prefetch pass covers three of them. Blending
@@ -85,6 +88,9 @@ const analyseForAutomix = (song: SongResult, audioUrl: string | null | undefined
     // The balance's own record is read straight from the cache, not behind the analysis queue.
     if (balancing) void loadBalanceRecord(song);
     if (!settingsAutomixSettings.automixEnabled && !balancing) return;
+    if (!getAndroidNetworkPolicy().allowRemoteAutomixAnalysis && !isOfflineAnalysisAvailable(song, audioUrl)) {
+        return;
+    }
     void ensureTrackProfile({
         song,
         audioUrl: audioUrl === 'CACHED_IN_DB' ? null : audioUrl ?? null,
@@ -315,6 +321,9 @@ export const resolvePrefetchAudioUrl = async (
         if (audioExists) {
             console.log(`[Prefetch] Audio already cached for: ${song.name}`);
             return { audioUrl: 'CACHED_IN_DB' };
+        }
+        if (!getAndroidNetworkPolicy().allowRemotePrefetch) {
+            return null;
         }
 
         const cooldown = providerId ? onlineRequestCooldown(providerId, 'prefetch') : null;
@@ -606,10 +615,24 @@ export const prefetchNearbySongs = async (
     if (currentPrefetchAbortController) {
         currentPrefetchAbortController.abort();
     }
-    currentPrefetchAbortController = new AbortController();
-    const signal = currentPrefetchAbortController.signal;
-    if (omni.canPlayExternally(currentSong) && !(await waitForExternalPrefetch(currentSong, signal))) return;
-    if (signal.aborted) return;
+    const controller = new AbortController();
+    currentPrefetchAbortController = controller;
+    const signal = controller.signal;
+    const unsubscribeNetworkState = subscribeAndroidNetworkState(() => {
+        if (!getAndroidNetworkPolicy().allowRemotePrefetch) {
+            controller.abort();
+        }
+    });
+    signal.addEventListener('abort', unsubscribeNetworkState, { once: true });
+
+    if (omni.canPlayExternally(currentSong) && !(await waitForExternalPrefetch(currentSong, signal))) {
+        unsubscribeNetworkState();
+        return;
+    }
+    if (signal.aborted) {
+        unsubscribeNetworkState();
+        return;
+    }
 
     // Find current song index in queue
     const currentSongKey = getPrefetchSongKey(currentSong);
@@ -634,6 +657,24 @@ export const prefetchNearbySongs = async (
 
     if (currentIndex === -1) {
         console.log('[Prefetch] Current song not in queue, skipping prefetch');
+        unsubscribeNetworkState();
+        return;
+    }
+
+    const policy = getAndroidNetworkPolicy();
+
+    // The track playing right now is the other half of every transition it is about to be in, and
+    // it is not in the prefetch set, so it would otherwise only ever be analysed on a second
+    // listen. Its own prefetch entry usually still holds the URL it was resolved from.
+    analyseForAutomix(currentSong, prefetchCache.get(currentSongKey)?.audioUrl ?? libraryAudioUrl(currentSong));
+
+    if (!policy.allowRemotePrefetch) {
+        if (nextSong) {
+            const nextSongKey = getPrefetchSongKey(nextSong);
+            analyseForAutomix(nextSong, prefetchCache.get(nextSongKey)?.audioUrl ?? libraryAudioUrl(nextSong));
+        }
+        console.log('[Prefetch] Skipping remote prefetch under Android Data Saver');
+        unsubscribeNetworkState();
         return;
     }
 
@@ -648,7 +689,7 @@ export const prefetchNearbySongs = async (
     const songsToPrefetch: SongResult[] = [];
 
     // Next songs
-    for (let i = 1; i <= PREFETCH_COUNT_NEXT; i++) {
+    for (let i = 1; i <= policy.prefetchNextCount; i++) {
         const idx = currentIndex + i;
         if (idx < queue.length) {
             songsToPrefetch.push(queue[idx]);
@@ -656,7 +697,7 @@ export const prefetchNearbySongs = async (
     }
 
     // Previous songs
-    for (let i = 1; i <= PREFETCH_COUNT_PREV; i++) {
+    for (let i = 1; i <= policy.prefetchPrevCount; i++) {
         const idx = currentIndex - i;
         if (idx >= 0) {
             songsToPrefetch.push(queue[idx]);
@@ -667,7 +708,7 @@ export const prefetchNearbySongs = async (
     // transition's other half (the queue's first track) is not in it. Being in the analysis scope
     // measures nothing by itself: a track is only analysed once it is prefetched. Compared by key:
     // a song queued twice is two objects, and its other entry may already be in the window.
-    if (nextSong) {
+    if (nextSong && policy.prefetchNextCount > 0) {
         const nextSongKey = getPrefetchSongKey(nextSong);
         if (!songsToPrefetch.some(song => getPrefetchSongKey(song) === nextSongKey)) {
             songsToPrefetch.unshift(nextSong);
@@ -675,11 +716,6 @@ export const prefetchNearbySongs = async (
     }
 
     console.log(`[Prefetch] Will prefetch ${songsToPrefetch.length} songs near index ${currentIndex}`);
-
-    // The track playing right now is the other half of every transition it is about to be in, and
-    // it is not in the prefetch set, so it would otherwise only ever be analysed on a second
-    // listen. Its own prefetch entry usually still holds the URL it was resolved from.
-    analyseForAutomix(currentSong, prefetchCache.get(currentSongKey)?.audioUrl ?? libraryAudioUrl(currentSong));
 
     // Prefetch using requestIdleCallback with a bounded ceiling so active visualizers do not starve
     // prefetching of the immediate next song; cancel any pending handle immediately on abort.
@@ -690,7 +726,10 @@ export const prefetchNearbySongs = async (
     }, { once: true });
 
     const prefetchWithIdle = (songs: SongResult[], index: number) => {
-        if (signal.aborted || index >= songs.length) return;
+        if (signal.aborted || index >= songs.length) {
+            unsubscribeNetworkState();
+            return;
+        }
 
         const song = songs[index];
         const idleTimeoutMs = index === 0 ? 350 : 1200;
@@ -755,8 +794,9 @@ export const getPrefetchWindowKey = (currentSong: SongResult, queue: readonly So
     const currentSongKey = getPrefetchSongKey(currentSong);
     const currentIndex = queue.findIndex(song => getPrefetchSongKey(song) === currentSongKey);
     if (currentIndex < 0) return '';
+    const { prefetchPrevCount, prefetchNextCount } = getAndroidNetworkPolicy();
     return queue
-        .slice(Math.max(0, currentIndex - PREFETCH_COUNT_PREV), currentIndex + PREFETCH_COUNT_NEXT + 1)
+        .slice(Math.max(0, currentIndex - prefetchPrevCount), currentIndex + prefetchNextCount + 1)
         .map(getPrefetchSongKey)
         .join('|');
 };
