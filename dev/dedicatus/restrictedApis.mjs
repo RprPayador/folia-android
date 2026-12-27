@@ -95,4 +95,32 @@ export const RESTRICTED_APIS = [
             { path: 'src/library/suites/bravais/BravaisSeamPoster.tsx', why: '海报标题排版，不是歌词' },
         ],
     },
+    {
+        code: 'D612',
+        message: '音源核心不直接嗅探 VITE_ANDROID_APP、window.Capacitor 或 window.electron：宿主能力开关应由 createSource(env) 显式注入。',
+        selectors: [
+            "MemberExpression[computed=false][property.name='VITE_ANDROID_APP']",
+            "MemberExpression[computed=true][property.value='VITE_ANDROID_APP']",
+            'MemberExpression[computed=false][object.name=/^(window|globalThis|self)$/][property.name=/^(electron|Capacitor)$/]',
+            'MemberExpression[computed=true][object.name=/^(window|globalThis|self)$/][property.value=/^(electron|Capacitor)$/]',
+            'MemberExpression[computed=false][property.name=/^(electron|Capacitor)$/] > TSAsExpression.object[expression.name=/^(window|globalThis|self)$/]',
+        ],
+        include: ['sources/**'],
+    },
+    {
+        code: 'D613',
+        message: '业务层不直接读写 window.electron 或 window.Capacitor：统一经 src/platform/runtime.ts 访问平台判定与类型安全桥接。',
+        selectors: [
+            "MemberExpression[computed=false][object.name=/^(window|globalThis|self)$/][property.name=/^(electron|Capacitor)$/]:not(MemberExpression[property.name='openExternalUrl'] > .object)",
+            'MemberExpression[computed=true][object.name=/^(window|globalThis|self)$/][property.value=/^(electron|Capacitor)$/]',
+            "MemberExpression[computed=false][property.name=/^(electron|Capacitor)$/] > TSAsExpression.object[typeAnnotation.type!='TSAnyKeyword'][expression.name=/^(window|globalThis|self)$/]",
+        ],
+        include: ['src/**'],
+        exclude: [
+            { path: 'src/platform/runtime.ts', why: '跨平台运行时统一门面本身' },
+            { path: 'src/utils/android/environment.ts', why: 'Android Capacitor 底层环境探测实现' },
+            { path: 'src/utils/android/nativePlugin.ts', why: 'Android Capacitor 原生插件底层桥接实现' },
+            { path: 'src/**/*.d.ts', why: '类型声明' },
+        ],
+    },
 ];

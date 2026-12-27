@@ -12,10 +12,14 @@ import type {
 // in the host (module variables), so the env is kept here too: the last createSource stands, and createSource drops what
 // the earlier one kept (index.ts). Desktop and web each make one source per window.
 
-/** The web build's piece: the API at a configured address (VITE_NETEASE_API_BASE). */
+/** The web build's piece: the API at a configured address (VITE_NETEASE_API_BASE) and host capability switches. */
 export interface NeteaseWebEnv {
     /** An address, or a same-origin path; empty where none is configured. */
     apiBase: string;
+    /** Enables cookie form sign-in (auth@1.submitLoginForm) when the host platform uses it (e.g. Android). */
+    cookieFormLogin?: boolean;
+    /** Enables personal-radar + homepage MGC block recommendation aggregation (e.g. Android). */
+    personalRadarRecommendations?: boolean;
 }
 
 /** What createSource is handed: the desktop client's env, and on the web the web build's pieces. */
@@ -50,6 +54,12 @@ export const neteaseEnv = (): NeteaseSourceEnv => {
 
 /** The desktop app: requests go to the main entry's embedded API. */
 export const isNeteaseDesktop = (): boolean => !neteaseEnv().web;
+
+/** Whether the host opted in to cookie form sign-in (disabled by default on desktop/web). */
+export const isNeteaseCookieFormLoginEnabled = (): boolean => Boolean(neteaseEnv().web?.cookieFormLogin);
+
+/** Whether the host opted in to personal-radar recommendation aggregation (disabled by default on desktop/web). */
+export const isNeteasePersonalRadarRecommendationsEnabled = (): boolean => Boolean(neteaseEnv().web?.personalRadarRecommendations);
 
 /** The mod's text `key`, written out in the UI language now. */
 export const neteaseText = (key: string, params?: Record<string, string | number>): string => neteaseEnv().translate(key, params);

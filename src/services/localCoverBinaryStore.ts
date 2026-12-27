@@ -1,3 +1,4 @@
+import { getElectronBridgeWithMethods } from '../platform/runtime';
 import type { LocalCoverAssetBackend } from '../types/localCover';
 import { isBlob } from '../utils/blobGuards';
 
@@ -44,16 +45,15 @@ export const normalizeLocalCoverMimeType = (value: unknown): string | null => {
 
 const getAssetDigest = (assetId: string): string | null => ASSET_ID_PATTERN.exec(assetId)?.[1] || null;
 
-const hasElectronBridge = (): boolean => (
-  typeof window !== 'undefined'
-  && typeof window.electron?.hasLocalCoverAsset === 'function'
-  && typeof window.electron?.saveLocalCoverAsset === 'function'
-  && typeof window.electron?.removeLocalCoverAsset === 'function'
+const getElectronLocalCoverBridge = () => getElectronBridgeWithMethods(
+  'hasLocalCoverAsset',
+  'saveLocalCoverAsset',
+  'removeLocalCoverAsset',
 );
 
 export const isLocalCoverWebRuntimeSupported = (): boolean => {
   if (typeof window === 'undefined') return false;
-  if (hasElectronBridge()) return false;
+  if (getElectronLocalCoverBridge()) return false;
   const isLocalhost = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
   return (window.location.protocol === 'https:' || isLocalhost)
     && window.isSecureContext
@@ -61,7 +61,7 @@ export const isLocalCoverWebRuntimeSupported = (): boolean => {
 };
 
 export const isLocalCoverAssetRuntimeSupported = (): boolean => (
-  hasElectronBridge() || isLocalCoverWebRuntimeSupported()
+  Boolean(getElectronLocalCoverBridge()) || isLocalCoverWebRuntimeSupported()
 );
 
 const getOpfsDirectory = async (create: boolean): Promise<FileSystemDirectoryHandle | null> => {
@@ -105,7 +105,8 @@ const readOpfsDescriptor = async (
 
 export const hasLocalCoverBinary = async (assetId: string): Promise<boolean> => {
   if (!isValidLocalCoverAssetId(assetId)) return false;
-  if (hasElectronBridge()) return window.electron!.hasLocalCoverAsset(assetId);
+  const electronBridge = getElectronLocalCoverBridge();
+  if (electronBridge) return electronBridge.hasLocalCoverAsset(assetId);
   const directory = await getOpfsDirectory(false);
   return directory ? Boolean(await readOpfsDescriptor(directory, assetId)) : false;
 };
@@ -117,8 +118,9 @@ export const writeLocalCoverBinary = async (
   const mimeType = isBlob(value) ? normalizeLocalCoverMimeType(value.type) : null;
   if (!isValidLocalCoverAssetId(assetId) || !isBlob(value) || value.size <= 0 || !mimeType) return null;
 
-  if (hasElectronBridge()) {
-    await window.electron!.saveLocalCoverAsset(assetId, await value.arrayBuffer(), mimeType);
+  const electronBridge = getElectronLocalCoverBridge();
+  if (electronBridge) {
+    await electronBridge.saveLocalCoverAsset(assetId, await value.arrayBuffer(), mimeType);
     return { backend: 'electron', mimeType, size: value.size };
   }
 
@@ -207,8 +209,9 @@ const runWithConcurrency = async <T>(
 
 export const removeLocalCoverBinary = async (assetId: string): Promise<void> => {
   if (!isValidLocalCoverAssetId(assetId)) return;
-  if (hasElectronBridge()) {
-    await window.electron!.removeLocalCoverAsset(assetId);
+  const electronBridge = getElectronLocalCoverBridge();
+  if (electronBridge) {
+    await electronBridge.removeLocalCoverAsset(assetId);
     return;
   }
   const directory = await getOpfsDirectory(false);
@@ -228,8 +231,9 @@ export const removeLocalCoverBinaries = async (assetIds: Iterable<string>): Prom
   const uniqueIds = Array.from(new Set(Array.from(assetIds).filter(isValidLocalCoverAssetId)));
   if (uniqueIds.length === 0) return;
 
-  if (hasElectronBridge()) {
-    const removeBatch = window.electron?.removeLocalCoverAssets;
+  const electronBridge = getElectronLocalCoverBridge();
+  if (electronBridge) {
+    const removeBatch = electronBridge.removeLocalCoverAssets;
     if (typeof removeBatch === 'function') {
       for (let index = 0; index < uniqueIds.length; index += ELECTRON_BULK_REMOVE_CHUNK_SIZE) {
         const chunk = uniqueIds.slice(index, index + ELECTRON_BULK_REMOVE_CHUNK_SIZE);
@@ -241,8 +245,7 @@ export const removeLocalCoverBinaries = async (assetIds: Iterable<string>): Prom
       }
       return;
     }
-    const removeSingle = window.electron?.removeLocalCoverAsset;
-    if (typeof removeSingle !== 'function') return;
+    const removeSingle = electronBridge.removeLocalCoverAsset;
     await runWithConcurrency(uniqueIds, LOCAL_COVER_REMOVE_CONCURRENCY, async assetId => {
       try {
         await removeSingle(assetId);
@@ -265,8 +268,9 @@ export const removeLocalCoverBinaries = async (assetIds: Iterable<string>): Prom
 };
 
 export const clearLocalCoverBinaries = async (): Promise<void> => {
-  if (hasElectronBridge()) {
-    await window.electron!.clearLocalCoverAssets();
+  const electronBridge = getElectronLocalCoverBridge();
+  if (electronBridge) {
+    await electronBridge.clearLocalCoverAssets();
     return;
   }
   if (!isLocalCoverWebRuntimeSupported()) return;

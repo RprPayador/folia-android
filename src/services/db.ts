@@ -1,3 +1,4 @@
+import { getElectronBridgeWithMethods, getElectronMethod } from '../platform/runtime';
 import type { LocalLibrarySnapshot, LocalSong } from '../types';
 import type { MigrationResult } from '../utils/lyrics/renderHints';
 import { appDatabase } from './appDatabase';
@@ -49,14 +50,12 @@ import {
 export type { CacheData, SessionData } from './dbTypes';
 export { getCacheKeysByPrefix, removeCacheEntries, removeCacheEntriesByPrefix };
 
-const hasElectronAudioCacheBridge = () => (
-  typeof window !== 'undefined' &&
-  Boolean(window.electron?.getAudioCacheUsage && window.electron?.clearAudioCache)
+const getElectronAudioCacheBridge = () => getElectronBridgeWithMethods(
+  'getAudioCacheUsage',
+  'clearAudioCache',
 );
 
-const hasElectronAudioCacheStatsBridge = () => (
-  typeof window !== 'undefined' && Boolean(window.electron?.getAudioCacheStats)
-);
+const getElectronAudioCacheStats = () => getElectronMethod('getAudioCacheStats');
 
 export const saveSessionData = async (key: keyof SessionData, value: unknown): Promise<void> => {
   try {
@@ -159,8 +158,9 @@ export const replaceThemeRegistry = replaceThemeRegistryEntries;
 export const clearCache = async (preserveKeys: string[] = []): Promise<void> => {
   try {
     await clearCacheTables(preserveKeys);
-    if (hasElectronAudioCacheBridge() && !preserveKeys.some(key => key.startsWith('audio_'))) {
-      await window.electron!.clearAudioCache();
+    const electronBridge = getElectronAudioCacheBridge();
+    if (electronBridge && !preserveKeys.some(key => key.startsWith('audio_'))) {
+      await electronBridge.clearAudioCache();
     }
     if (!preserveKeys.some(key => key.startsWith('cover_'))) await clearCoverAssets();
   } catch (error) {
@@ -179,12 +179,14 @@ export const getCacheUsageByCategory = async (): Promise<{
 }> => {
   try {
     const usage = await getBrowserCacheUsageByCategory();
-    if (hasElectronAudioCacheStatsBridge()) {
-      const stats = await window.electron!.getAudioCacheStats();
+    const getAudioCacheStats = getElectronAudioCacheStats();
+    const electronBridge = getElectronAudioCacheBridge();
+    if (getAudioCacheStats) {
+      const stats = await getAudioCacheStats();
       usage.media += stats.size;
       usage.mediaCount += stats.count;
-    } else if (hasElectronAudioCacheBridge()) {
-      usage.media += await window.electron!.getAudioCacheUsage();
+    } else if (electronBridge) {
+      usage.media += await electronBridge.getAudioCacheUsage();
     }
     usage.cover += await getCoverAssetUsage();
     return usage;
@@ -196,8 +198,9 @@ export const getCacheUsageByCategory = async (): Promise<{
 export const clearCacheByCategory = async (category: CacheCategory): Promise<void> => {
   try {
     await clearBrowserCacheByCategory(category);
-    if (category === 'media' && hasElectronAudioCacheBridge()) {
-      await window.electron!.clearAudioCache();
+    const electronBridge = getElectronAudioCacheBridge();
+    if (category === 'media' && electronBridge) {
+      await electronBridge.clearAudioCache();
     }
     if (category === 'cover') await clearCoverAssets();
   } catch (error) {
@@ -269,7 +272,8 @@ export const deleteLocalSongs = async (ids: string[]): Promise<void> => {
 
 export const clearAllData = async (): Promise<void> => {
   try {
-    if (hasElectronAudioCacheBridge()) await window.electron!.clearAudioCache();
+    const electronBridge = getElectronAudioCacheBridge();
+    if (electronBridge) await electronBridge.clearAudioCache();
     await clearCoverAssets();
     await cancelLocalCoverAssetMigration();
     await clearLocalCoverBinaries();

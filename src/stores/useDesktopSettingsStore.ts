@@ -10,6 +10,7 @@ import { getStoredBoolean, getStoredString, setStoredBoolean, setStoredString } 
 import { PREVENT_DISPLAY_SLEEP_DURING_PLAYBACK_STORAGE_KEY, useDisplaySleepStore } from './useDisplaySleepStore';
 import { setStatusMessage } from './useStatusMessageStore';
 import i18n from '../i18n/config';
+import { getElectronBridge } from '../platform/runtime';
 import type { RemoteLyricLayout } from '../types/remoteControl';
 import { DEFAULT_REMOTE_LYRIC_LAYOUT, parseRemoteLyricLayout, serializeRemoteLyricLayout } from '../utils/remoteLyricLayout';
 import { DEFAULT_UI_ZOOM_STEP, readUiZoomStep, stepUiZoom, type UiZoomStep } from '../utils/uiZoom';
@@ -267,9 +268,7 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
     handleToggleMinimizeToTray: (enable) => {
         setStoredBoolean(MINIMIZE_TO_TRAY_STORAGE_KEY, enable);
         set({ minimizeToTray: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('MINIMIZE_TO_TRAY', enable);
-        }
+        void getElectronBridge()?.saveSettings('MINIMIZE_TO_TRAY', enable);
         setStatusMessage({
             type: 'info',
             text: i18n.t('notifications.' + (enable ? 'minimizeToTray' : 'minimizeToTaskbar')),
@@ -278,9 +277,7 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
     handleToggleCloseToTray: (enable) => {
         setStoredBoolean(CLOSE_TO_TRAY_STORAGE_KEY, enable);
         set({ closeToTray: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('CLOSE_TO_TRAY', enable);
-        }
+        void getElectronBridge()?.saveSettings('CLOSE_TO_TRAY', enable);
         setStatusMessage({
             type: 'info',
             text: i18n.t('notifications.' + (enable ? 'closeToTray' : 'closeToQuit')),
@@ -289,9 +286,7 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
     handleToggleVoiceInputPause: (enable) => {
         setStoredBoolean(VOICE_INPUT_PAUSE_STORAGE_KEY, enable);
         set({ voiceInputPauseEnabled: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('VOICE_INPUT_PAUSE_ENABLED', enable);
-        }
+        void getElectronBridge()?.saveSettings('VOICE_INPUT_PAUSE_ENABLED', enable);
         setStatusMessage({
             type: 'info',
             text: i18n.t('notifications.' + (enable ? 'voiceInputPauseOn' : 'voiceInputPauseOff')),
@@ -302,13 +297,11 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
     handleToggleModSystem: (enable) => {
         setStoredBoolean(MOD_SYSTEM_ENABLED_STORAGE_KEY, enable);
         set({ modSystemEnabled: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('MOD_SYSTEM_ENABLED', enable);
-        }
+        void getElectronBridge()?.saveSettings('MOD_SYSTEM_ENABLED', enable);
     },
     // Straight to the preload bridge, like MOD_SYSTEM_ENABLED's saveSettings: a desktop setting, not mod code.
     handleToggleCommunityMods: async (enable) => {
-        const result = await window.electron?.mods?.setCommunityMods?.(enable) ?? { ok: false, error: 'no-electron-bridge' };
+        const result = await getElectronBridge()?.mods?.setCommunityMods?.(enable) ?? { ok: false, error: 'no-electron-bridge' };
         const now = typeof result.enabled === 'boolean' ? result.enabled : get().modCommunityEnabled;
         set({ modCommunityEnabled: now });
         if (!result.ok && result.error !== 'community-declined') {
@@ -323,9 +316,7 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
     handleToggleHideTaskbarIcon: (enable) => {
         setStoredBoolean(HIDE_TASKBAR_ICON_STORAGE_KEY, enable);
         set({ hideTaskbarIcon: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('HIDE_TASKBAR_ICON', enable);
-        }
+        void getElectronBridge()?.saveSettings('HIDE_TASKBAR_ICON', enable);
         setStatusMessage({
             type: 'info',
             text: i18n.t('notifications.' + (enable ? 'taskbarHidden' : 'taskbarRestored')),
@@ -334,37 +325,27 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
     handleToggleHideRemoteControlTaskbarIcon: (enable) => {
         setStoredBoolean(REMOTE_CONTROL_SKIP_TASKBAR_STORAGE_KEY, enable);
         set({ hideRemoteControlTaskbarIcon: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('REMOTE_CONTROL_SKIP_TASKBAR', enable);
-        }
+        void getElectronBridge()?.saveSettings('REMOTE_CONTROL_SKIP_TASKBAR', enable);
     },
     handleToggleHideRemoteControlTitlebar: (enable) => {
         setStoredBoolean(REMOTE_CONTROL_HIDE_TITLEBAR_STORAGE_KEY, enable);
         set({ hideRemoteControlTitlebar: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('REMOTE_CONTROL_HIDE_TITLEBAR', enable);
-        }
+        void getElectronBridge()?.saveSettings('REMOTE_CONTROL_HIDE_TITLEBAR', enable);
     },
     handleToggleRemoteControlClickThrough: (enable) => {
         setStoredBoolean(REMOTE_CONTROL_CLICK_THROUGH_STORAGE_KEY, enable);
         set({ remoteControlClickThrough: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('REMOTE_CONTROL_CLICK_THROUGH', enable);
-        }
+        void getElectronBridge()?.saveSettings('REMOTE_CONTROL_CLICK_THROUGH', enable);
     },
     handleToggleRemoteControlExpandCover: (enable) => {
         setStoredBoolean(REMOTE_CONTROL_EXPAND_COVER_STORAGE_KEY, enable);
         set({ remoteControlExpandCover: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('REMOTE_CONTROL_EXPAND_COVER', enable);
-        }
+        void getElectronBridge()?.saveSettings('REMOTE_CONTROL_EXPAND_COVER', enable);
     },
     handleToggleRemoteControlTextShade: (enable) => {
         setStoredBoolean(REMOTE_CONTROL_TEXT_SHADE_STORAGE_KEY, enable);
         set({ remoteControlTextShade: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('REMOTE_CONTROL_TEXT_SHADE', enable);
-        }
+        void getElectronBridge()?.saveSettings('REMOTE_CONTROL_TEXT_SHADE', enable);
     },
     handleSetRemoteControlLyricLayout: (layout) => {
         setStoredString(REMOTE_CONTROL_LYRIC_LAYOUT_STORAGE_KEY, serializeRemoteLyricLayout(layout));
@@ -398,14 +379,10 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
         if (enable) {
             setStoredBoolean(WALLPAPER_ENTRY_CONFIRMED_STORAGE_KEY, true);
             set({ wallpaperEntryConfirmed: true });
-            if (window.electron?.saveSettings) {
-                void window.electron.saveSettings('wallpaper_entry_confirmed', true);
-            }
+            void getElectronBridge()?.saveSettings('wallpaper_entry_confirmed', true);
         }
-        if (window.electron?.saveSettings) {
-            // The main process schedules a full relaunch after this IPC returns.
-            void window.electron.saveSettings('wallpaper_mode', enable);
-        }
+        // The main process schedules a full relaunch after this IPC returns.
+        void getElectronBridge()?.saveSettings('wallpaper_mode', enable);
         setStatusMessage({
             type: 'info',
             text: i18n.t('notifications.' + (enable ? 'wallpaperModeOn' : 'wallpaperModeOff')),
@@ -416,9 +393,7 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
     handleToggleWallpaperMacAutohideDock: (enable) => {
         setStoredBoolean(WALLPAPER_MAC_AUTOHIDE_DOCK_STORAGE_KEY, enable);
         set({ wallpaperMacAutohideDock: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings(WALLPAPER_MAC_AUTOHIDE_DOCK_STORAGE_KEY, enable);
-        }
+        void getElectronBridge()?.saveSettings(WALLPAPER_MAC_AUTOHIDE_DOCK_STORAGE_KEY, enable);
         setStatusMessage({
             type: 'info',
             text: i18n.t('notifications.' + (enable ? 'macWallpaperAutohideDockOn' : 'macWallpaperAutohideDockOff')),
@@ -439,9 +414,7 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
         }
         setStoredString(GPU_PREFERENCE_STORAGE_KEY, preference);
         set({ gpuPreference: preference });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('GPU_PREFERENCE', preference);
-        }
+        void getElectronBridge()?.saveSettings('GPU_PREFERENCE', preference);
         setStatusMessage({
             type: 'info',
             text: i18n.t('notifications.gpuPreferenceChanged'),
@@ -451,9 +424,7 @@ export const useDesktopSettingsStore = create<DesktopSettingsState>((set, get) =
     handleToggleBackgroundThrottling: (enable) => {
         setStoredBoolean(BACKGROUND_THROTTLING_STORAGE_KEY, enable);
         set({ backgroundThrottling: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('BACKGROUND_THROTTLING', enable);
-        }
+        void getElectronBridge()?.saveSettings('BACKGROUND_THROTTLING', enable);
         setStatusMessage({
             type: 'info',
             text: i18n.t('notifications.' + (enable ? 'backgroundThrottlingOn' : 'backgroundThrottlingOff')),

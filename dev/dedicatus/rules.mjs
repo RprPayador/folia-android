@@ -61,6 +61,13 @@ export const BOUNDARY_RULES = [
         when: (from, to) => sourceOf(from) !== sourceOf(to),
         why: '音源模组之间不互相 import：各自打成自己的 bundle，共用的放 packages/folium-source-kit',
     },
+    {
+        code: 'D135',
+        from: /^src\//,
+        to: /^src\/utils\/(androidRuntime\.ts|android\/environment\.ts)$/,
+        when: from => from !== 'src/platform/runtime.ts' && !from.startsWith('src/utils/android'),
+        why: '业务层不直接导入 src/utils/androidRuntime 或 src/utils/android/environment 做平台判定，统一经 src/platform/runtime.ts（严格遵守 electron > android > web 优先级）',
+    },
     // src/library：headless core 与 UI suites 分开。core 按功能分文件夹，层由文件名说（libraryLayers.mjs），
     // 与老目录一一对应——contract≈types、model≈utils、service≈services、state≈stores、binding≈hooks；
     // suites/*、app 与 registry 是 UI，地位等同 components（见 UI_DIRS）。

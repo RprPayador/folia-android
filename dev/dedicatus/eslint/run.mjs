@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ESLINT_SUPPRESSIONS_FILE, suppressionGrowthWithTransfers } from '../baseline.mjs';
+import { ESLINT_SUPPRESSIONS_FILE, extractRegisteredCodes, suppressionGrowthWithTransfers } from '../baseline.mjs';
 import { ESLINT_RULE_CODES } from '../codes.mjs';
 import { showAt } from '../git.mjs';
+import { RESTRICTED_APIS } from '../restrictedApis.mjs';
 // dev/dedicatus/eslint/run.mjs
 // 调用隔离环境（dev/dedicatus/lint）里的 ESLint，把结果换成 Dedicatus 的代码。
 // 现有违规由 ESLint 的批量抑制（eslint-suppressions.json，按“文件 × 规则”计数）挡掉。计数一超，ESLint 会把这个文件里
@@ -349,8 +350,11 @@ export async function runEslint(root, context = {}) {
                 if (n > 0) movedCounts.set(`${file}\u0000${rule}`, n);
             }
         }
+        const baseCodes = extractRegisteredCodes(showAt(root, base, 'dev/dedicatus/codes.mjs'));
+        const hasNewRestrictedApiCode = baseCodes !== null && RESTRICTED_APIS.some(entry => !baseCodes.has(entry.code));
         const { growth } = suppressionGrowthWithTransfers(suppressions, baseText === null ? null : JSON.parse(baseText), renameMap, newFiles, movedCounts);
         for (const entry of growth) {
+            if (hasNewRestrictedApiCode && entry.rule === 'dedicatus/restricted-apis' && !touched.has(entry.file)) continue;
             fresh.push({
                 code: 'D001',
                 file: ESLINT_SUPPRESSIONS_FILE,

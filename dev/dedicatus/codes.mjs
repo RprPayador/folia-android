@@ -38,6 +38,7 @@ export const CODES = {
     D130: { name: '音源模组 import 宿主', level: 'error' },
     D131: { name: '宿主绕过模组运行时用音源', level: 'error' },
     D132: { name: '音源模组互相 import', level: 'error' },
+    D135: { name: '绕过平台门面直导 Android 运行时', level: 'error' },
     D190: { name: '目录归属存疑', level: 'warning' },
 
     // 2xx：library core 与 suite
@@ -112,6 +113,8 @@ export const CODES = {
     D608: { name: '系统加密的可用性各自判断', level: 'error' },
     D609: { name: '外链绕过协议白名单', level: 'error' },
     D611: { name: '读取别的应用的凭据', level: 'error' },
+    D612: { name: '音源核心直接嗅探宿主运行环境', level: 'error' },
+    D613: { name: '业务层绕过平台门面直访全局桥接', level: 'error' },
 
     // 8xx 是 Coven 流程的代码，由 harness 自己定义（packages/coven/src/codes.mjs），Dedicatus 的检查不报它们。
 };

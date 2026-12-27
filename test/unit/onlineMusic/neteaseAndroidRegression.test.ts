@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { neteaseApi } from '../../../sources/netease/core/netease';
-import { setNeteaseEnv } from '../../../sources/netease/core/neteaseEnv';
+import { setNeteaseEnv, type NeteaseWebEnv } from '../../../sources/netease/core/neteaseEnv';
 import { createNeteaseSource } from '../../../sources/netease/core/neteaseProvider';
 import { loadAllFavoriteAlbums } from '@/library/core/home/online/onlineHomeFeeds.service';
+import { isAndroidRuntime, resolveAndroidNativeSourceApiBase } from '@/platform/runtime';
 import type { ProviderCollection } from '@/types/onlineMusic';
 
 // test/unit/onlineMusic/neteaseAndroidRegression.test.ts
@@ -11,11 +12,9 @@ import type { ProviderCollection } from '@/types/onlineMusic';
 // 3) audio URL expiry / failure fallback, 4) cache eviction on transient failure.
 
 describe('NetEase Android scoped backend regression chains', () => {
-    const originalWindow = globalThis.window;
     let memoryStore: Map<string, string>;
 
-    beforeEach(() => {
-        memoryStore = new Map<string, string>();
+    const configureNeteaseEnv = (web?: NeteaseWebEnv) => {
         setNeteaseEnv({
             modId: 'netease',
             call: async () => undefined as never,
@@ -31,23 +30,23 @@ describe('NetEase Android scoped backend regression chains', () => {
                 },
                 keys: () => [...memoryStore.keys()],
             }),
-            web: { apiBase: '/__folia_source_api/netease' },
+            ...(web ? { web } : {}),
         });
-        Object.defineProperty(globalThis, 'window', {
-            configurable: true,
-            value: {
-                ...(originalWindow ?? {}),
-                Capacitor: { isNativePlatform: () => true },
-            },
+    };
+
+    beforeEach(() => {
+        memoryStore = new Map<string, string>();
+        configureNeteaseEnv({
+            apiBase: '/__folia_source_api/netease',
+            cookieFormLogin: true,
+            personalRadarRecommendations: true,
         });
     });
 
     afterEach(() => {
         vi.restoreAllMocks();
-        Object.defineProperty(globalThis, 'window', {
-            configurable: true,
-            value: originalWindow,
-        });
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
     });
 
     describe('1. Login expiry and error reporting', () => {
@@ -280,6 +279,48 @@ describe('NetEase Android scoped backend regression chains', () => {
             const url = String(fetchSpy.mock.calls[0]?.[0] ?? '');
             expect(url).toContain('/like?id=5201314&like=true');
             expect(url).toContain('timestamp=');
+        });
+
+        it('keeps Android cookie form login and personal radar disabled when env switches are omitted or false', async () => {
+            configureNeteaseEnv(undefined);
+            const desktopSource = createNeteaseSource();
+            expect(desktopSource.capabilities['auth@1']!.submitLoginForm).toBeUndefined();
+
+            configureNeteaseEnv({ apiBase: 'https://example.invalid/netease' });
+            const webSource = createNeteaseSource();
+            expect(webSource.capabilities['auth@1']!.submitLoginForm).toBeUndefined();
+
+            const homeBlocksSpy = vi.spyOn(neteaseApi, 'getHomeBlocks');
+            const personalizedSpy = vi.spyOn(neteaseApi, 'getPersonalizedPlaylists').mockResolvedValue({
+                code: 200,
+                result: [{ id: 88, name: 'Public Pick', picUrl: 'https://p1.music.126.net/p.jpg' }],
+            });
+            vi.spyOn(neteaseApi, 'hasAccountSession').mockReturnValue(false);
+
+            const list = await webSource.capabilities['recommendations@1']!.getRecommendedCollections!(10);
+            expect(homeBlocksSpy).not.toHaveBeenCalled();
+            expect(personalizedSpy).toHaveBeenCalledTimes(1);
+            expect(list.map(item => item.id)).toEqual(['88']);
+        });
+
+        it('does not trigger Android runtime branches in Electron even when VITE_ANDROID_APP=true', () => {
+            vi.stubEnv('MODE', 'production');
+            vi.stubEnv('VITE_ANDROID_APP', 'true');
+            vi.stubGlobal('window', {
+                electron: { getSettings: vi.fn() },
+            });
+
+            expect(isAndroidRuntime()).toBe(false);
+            expect(resolveAndroidNativeSourceApiBase('netease')).toBe('');
+
+            const androidRuntime = isAndroidRuntime();
+            configureNeteaseEnv({
+                apiBase: resolveAndroidNativeSourceApiBase('netease'),
+                cookieFormLogin: androidRuntime,
+                personalRadarRecommendations: androidRuntime,
+            });
+            const source = createNeteaseSource();
+            expect(source.capabilities['auth@1']!.submitLoginForm).toBeUndefined();
         });
     });
 });

@@ -1,3 +1,5 @@
+import { getElectronMethod, type ElectronBridge } from '../platform/runtime';
+
 // src/services/lyricProxy.ts
 
 /**
@@ -16,7 +18,7 @@
  * caller's own choice; this file only names the two relay routes.
  */
 
-type LyricProxyBridge = NonNullable<Window['electron']>['fetchLyricProxy'];
+type LyricProxyBridge = ElectronBridge['fetchLyricProxy'];
 
 /** The relay's address on the web for one target URL. */
 export const lyricProxyWebUrl = (targetUrl: string): string => (
@@ -31,6 +33,7 @@ export const lyricProxyWebUrl = (targetUrl: string): string => (
 export const requestLyricProxyOnDesktop = (
     ...args: Parameters<LyricProxyBridge>
 ): ReturnType<LyricProxyBridge> | null => {
-    if (typeof window === 'undefined' || !window.electron?.fetchLyricProxy) return null;
-    return window.electron.fetchLyricProxy(...args);
+    const fetchLyricProxy = getElectronMethod('fetchLyricProxy');
+    if (!fetchLyricProxy) return null;
+    return fetchLyricProxy(...args);
 };

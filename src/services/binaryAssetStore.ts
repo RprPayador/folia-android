@@ -1,3 +1,4 @@
+import { getElectronBridgeWithMethods } from '../platform/runtime';
 import { isBlob } from '../utils/blobGuards';
 
 // src/services/binaryAssetStore.ts
@@ -21,11 +22,10 @@ interface ElectronBinaryCacheEntry {
 const OPFS_ROOT_DIRECTORY = 'folia-cache';
 const OPFS_COVER_DIRECTORY = 'covers';
 
-const hasElectronCoverBridge = (): boolean => (
-  typeof window !== 'undefined'
-  && typeof window.electron?.getCoverCache === 'function'
-  && typeof window.electron?.saveCoverCache === 'function'
-  && typeof window.electron?.removeCoverCache === 'function'
+const getElectronCoverBridge = () => getElectronBridgeWithMethods(
+  'getCoverCache',
+  'saveCoverCache',
+  'removeCoverCache',
 );
 
 const hasOpfs = (): boolean => (
@@ -89,11 +89,12 @@ const electronEntryToBlob = (entry: ElectronBinaryCacheEntry): Blob | null => {
 };
 
 export const readCoverAsset = async (key: string, mimeType?: string): Promise<Blob | null> => {
-  if (hasElectronCoverBridge()) {
-    const entry = await window.electron!.getCoverCache(key);
+  const electronBridge = getElectronCoverBridge();
+  if (electronBridge) {
+    const entry = await electronBridge.getCoverCache(key);
     const blob = electronEntryToBlob(entry);
     if (blob) return blob;
-    if (entry?.found) await window.electron!.removeCoverCache(key);
+    if (entry?.found) await electronBridge.removeCoverCache(key);
     return null;
   }
 
@@ -119,8 +120,9 @@ export const writeCoverAsset = async (key: string, value: unknown): Promise<Bina
   const mimeType = value.type;
   const updatedAt = Date.now();
 
-  if (hasElectronCoverBridge()) {
-    await window.electron!.saveCoverCache(key, await value.arrayBuffer(), mimeType);
+  const electronBridge = getElectronCoverBridge();
+  if (electronBridge) {
+    await electronBridge.saveCoverCache(key, await value.arrayBuffer(), mimeType);
     return { backend: 'electron', mimeType, size: value.size, updatedAt };
   }
 
@@ -139,8 +141,9 @@ export const writeCoverAsset = async (key: string, value: unknown): Promise<Bina
 };
 
 export const removeCoverAsset = async (key: string): Promise<void> => {
-  if (hasElectronCoverBridge()) {
-    await window.electron!.removeCoverCache(key);
+  const electronBridge = getElectronCoverBridge();
+  if (electronBridge) {
+    await electronBridge.removeCoverCache(key);
     return;
   }
   const directory = await getOpfsCoverDirectory(false);
@@ -149,8 +152,9 @@ export const removeCoverAsset = async (key: string): Promise<void> => {
 };
 
 export const getCoverAssetUsage = async (): Promise<number> => {
-  if (hasElectronCoverBridge() && typeof window.electron?.getCoverCacheUsage === 'function') {
-    return window.electron.getCoverCacheUsage();
+  const electronBridge = getElectronCoverBridge();
+  if (electronBridge && typeof electronBridge.getCoverCacheUsage === 'function') {
+    return electronBridge.getCoverCacheUsage();
   }
   const directory = await getOpfsCoverDirectory(false);
   if (!directory) return 0;
@@ -168,8 +172,9 @@ export const getCoverAssetUsage = async (): Promise<number> => {
 
 export const clearCoverAssets = async (): Promise<void> => {
   opfsCoverDirCache = 'missing';
-  if (hasElectronCoverBridge() && typeof window.electron?.clearCoverCache === 'function') {
-    await window.electron.clearCoverCache();
+  const electronBridge = getElectronCoverBridge();
+  if (electronBridge && typeof electronBridge.clearCoverCache === 'function') {
+    await electronBridge.clearCoverCache();
     return;
   }
   if (!hasOpfs()) return;

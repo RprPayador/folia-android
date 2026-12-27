@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
     baselineGrowth,
     compareWithBaseline,
+    extractRegisteredCodes,
     parseBaseline,
     serializeBaseline,
     suppressionGrowth,
@@ -49,5 +50,16 @@ describe('dedicatus baseline', () => {
         ]);
         expect(suppressionGrowth({ 'src/a.ts': { 'no-console': { count: 1 } } }, base)).toEqual([]);
         expect(suppressionGrowth(current, null)).toEqual([]);
+    });
+
+    it('extracts registered Dxxx codes from codes.mjs source text', () => {
+        const sample = [
+            'export const CODES = {',
+            "    D135: { name: 'boundary', level: 'error' },",
+            "    D612: { name: 'sources', level: 'error' },",
+            '};',
+        ].join('\n');
+        expect([...(extractRegisteredCodes(sample) ?? [])]).toEqual(['D135', 'D612']);
+        expect(extractRegisteredCodes(null)).toBeNull();
     });
 });
