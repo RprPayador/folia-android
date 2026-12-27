@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { isBravaisLibraryActive, useIsBravaisLibraryActive } from '../../../../library/app/bravaisLibraryActive';
@@ -17,6 +17,7 @@ import {
 } from '../../../../utils/libraryWallSeamStyle';
 import { LIBRARY_WALL_SEAM_DIRECTIONS, LIBRARY_WALL_SEAM_DIRECTION_TEXT } from '../../../../utils/libraryWallSeamDirection';
 import { Group, PictureChoice, Reveal, Row, Segmented, Toggle, option, type SettingsGroupDef } from '../kit';
+import { SettingsPageContext } from './settingsPageContext';
 
 // src/components/modal/settings/pages/BravaisWallGroup.tsx
 // The Bravais 墙面 group of the 主页与歌单 page: every setting only the bravais library UI has. How
@@ -67,7 +68,8 @@ const SeamSwatch: React.FC<{ style: LibraryWallSeamStyle; glyph: string }> = ({ 
 
 export const BravaisWallGroup: React.FC = () => {
     const { t } = useTranslation();
-    const isBravaisActive = useIsBravaisLibraryActive();
+    const settingsPage = useContext(SettingsPageContext);
+    const isBravaisActive = useIsBravaisLibraryActive(settingsPage?.isAndroid);
     const wall = useLibraryWallLookStore(useShallow(state => ({
         look: state.look,
         windowsPerBlock: state.windowsPerBlock,

@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Plus, Replace, Upload } from 'lucide-react';
 import type { TFunction } from 'i18next';
+import { useAndroidBackDismiss } from '../../../hooks/useAndroidBackDismiss';
 import type { TemperaDialogTokens } from './temperaDialogTokens';
 
 // src/components/visualizer/tempera/TemperaImageImportMenu.tsx
@@ -25,6 +26,9 @@ const TemperaImageImportMenu: React.FC<TemperaImageImportMenuProps> = ({
 }) => {
     const [isOpen, setIsOpen] = useState(false);
     const rootRef = useRef<HTMLDivElement>(null);
+    const close = useCallback(() => setIsOpen(false), []);
+
+    useAndroidBackDismiss(isOpen && !disabled, close);
 
     useEffect(() => {
         if (disabled) setIsOpen(false);
@@ -32,8 +36,8 @@ const TemperaImageImportMenu: React.FC<TemperaImageImportMenuProps> = ({
 
     useEffect(() => {
         if (!isOpen) return undefined;
-        const closeOnOutsideClick = (event: MouseEvent) => {
-            if (!rootRef.current?.contains(event.target as Node)) setIsOpen(false);
+        const closeOnOutsidePointerDown = (event: PointerEvent) => {
+            if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setIsOpen(false);
         };
         const closeOnEscape = (event: KeyboardEvent) => {
             if (event.key !== 'Escape') return;
@@ -41,10 +45,10 @@ const TemperaImageImportMenu: React.FC<TemperaImageImportMenuProps> = ({
             event.stopPropagation();
             setIsOpen(false);
         };
-        document.addEventListener('mousedown', closeOnOutsideClick);
+        document.addEventListener('pointerdown', closeOnOutsidePointerDown, true);
         document.addEventListener('keydown', closeOnEscape);
         return () => {
-            document.removeEventListener('mousedown', closeOnOutsideClick);
+            document.removeEventListener('pointerdown', closeOnOutsidePointerDown, true);
             document.removeEventListener('keydown', closeOnEscape);
         };
     }, [isOpen]);

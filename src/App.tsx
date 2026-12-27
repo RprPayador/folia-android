@@ -73,6 +73,7 @@ import { resolveNextUpTrack } from './components/app/overlays/now-playing-toast/
 import { shouldShowNowPlayingToast } from './components/app/overlays/now-playing-toast/nowPlayingToastVisibility';
 import { TrackEndCountdownHost } from './components/app/overlays/now-playing-toast/TrackEndCountdownHost';
 import { isWallLibrarySuite, useActiveLibrarySuiteId } from './library/app/librarySuiteChoice';
+import { resolveClassicHomeSurfaceActive } from './library/app/classicHomeSurfaceActive';
 import {
     createSearchAlbumCollection,
     createSearchArtistCollection,
@@ -2450,7 +2451,7 @@ export default function App() {
     const libraryOccludesPlayer = useLibraryPlayerOcclusionStore(selectLibraryOccludesPlayer);
     const hasLibraryOcclusionSettled = useLibraryOcclusionSettled(shouldRevealHomeSurface && libraryOccludesPlayer);
     const androidUseClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
-    const androidHomeOccludesPlayer = isAndroidRuntime && !androidUseClassicGrid && currentView === 'home';
+    const androidHomeOccludesPlayer = !resolveClassicHomeSurfaceActive(isAndroidRuntime, androidUseClassicGrid) && currentView === 'home';
     const shouldMountVisualizer = !androidHomeOccludesPlayer && shouldMountPlayerVisualizer({
         currentView,
         // Around a wall, the visualizer is taken down and put back by wallLayer.ts's rule.

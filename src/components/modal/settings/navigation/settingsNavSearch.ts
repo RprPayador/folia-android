@@ -1,6 +1,6 @@
 import { COMMAND_PALETTE_COMMANDS, matchCommandsExactly } from '../../../command-palette/commandRegistry';
 import { normalizeSearchText } from '../../../command-palette/search/normalize';
-import { isDrawnHere, type SettingsOptionDef } from '../kit/options';
+import { isDrawnHere, type SettingsAvailabilityContext, type SettingsOptionDef } from '../kit/options';
 import type { SettingsNavGroup, SettingsSectionId } from './settingsNavModel';
 
 // src/components/modal/settings/navigation/settingsNavSearch.ts
@@ -37,7 +37,7 @@ export const buildSettingsSearchEntries = (
     groups: SettingsNavGroup[],
     pageOptions: Partial<Record<SettingsSectionId, readonly SettingsOptionDef[]>>,
     t: Translate,
-    availability: { isElectron: boolean; isAndroid?: boolean },
+    availability: SettingsAvailabilityContext,
 ): SettingsSearchEntry[] => groups.flatMap(navGroup => navGroup.items.flatMap((section) => {
     // A category is also found by the name of the side-list group it is in.
     const entries: SettingsSearchEntry[] = [{ sectionId: section.id, targetId: null, label: section.label, path: navGroup.label }];

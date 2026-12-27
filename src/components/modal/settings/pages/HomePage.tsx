@@ -9,6 +9,7 @@ import {
     HEX_CARD_MIN_SCALE_DEFAULT,
 } from '../../../../utils/hexCardFalloff';
 import { chooseLibrarySuite, listLibrarySuiteOptions, useActiveLibrarySuiteId } from '../../../../library/app/librarySuiteChoice';
+import { isClassicHomeSurfaceActive, useIsClassicHomeSurfaceActive } from '../../../../library/app/classicHomeSurfaceActive';
 import { isGridLibraryActive, useIsGridLibraryActive } from '../../../../library/app/gridLibraryActive';
 import { hasLibrarySuiteChoice } from '../../../../library/registry';
 import { omni } from '../../../../services/onlineMusic/omni';
@@ -39,8 +40,16 @@ const ANDROID_STREAMING_LAYOUT: SettingsGroupDef = {
     titleKey: 'android.streaming.layoutSettingGroupTitle',
     androidOnly: true,
 };
-const SUITE: SettingsGroupDef = { id: 'librarySuite', titleKey: 'options.librarySuite', available: hasLibrarySuiteChoice };
-const HOME: SettingsGroupDef = { id: 'homeScreen', titleKey: 'options.settingsHeadingHome' };
+const SUITE: SettingsGroupDef = {
+    id: 'librarySuite',
+    titleKey: 'options.librarySuite',
+    available: machine => hasLibrarySuiteChoice() && isClassicHomeSurfaceActive(machine),
+};
+const HOME: SettingsGroupDef = {
+    id: 'homeScreen',
+    titleKey: 'options.settingsHeadingHome',
+    available: isClassicHomeSurfaceActive,
+};
 const GRID: SettingsGroupDef = { id: 'gridViewCardSettings', titleKey: 'options.gridViewCardSettings', available: isGridLibraryActive };
 const GRID_ONLY = { available: isGridLibraryActive };
 const SCRATCHPAD: SettingsGroupDef = { id: 'scratchpadSettings', titleKey: 'options.scratchpadSettings', available: supportsScratchpad };
@@ -79,8 +88,9 @@ const percent = (value: number) => `${Math.round(value * 100)}%`;
 const HomePage: React.FC = () => {
     const { t } = useTranslation();
     const { isAndroid } = useSettingsPage();
+    const isClassicHomeActive = useIsClassicHomeSurfaceActive(isAndroid);
     const activeSuiteId = useActiveLibrarySuiteId();
-    const isGridActive = useIsGridLibraryActive();
+    const isGridActive = useIsGridLibraryActive(isAndroid);
     const streamingMultiSourceLayout = useAndroidUiStore(state => state.streamingMultiSourceLayout);
     const setStreamingMultiSourceLayout = useAndroidUiStore(state => state.setStreamingMultiSourceLayout);
     const home = useHomeLayoutSettingsStore(useShallow(state => ({
@@ -146,7 +156,7 @@ const HomePage: React.FC = () => {
                     </Row>
                 </Group>
             )}
-            {hasLibrarySuiteChoice() && (
+            {isClassicHomeActive && hasLibrarySuiteChoice() && (
                 <Group def={SUITE} bare={!isAndroid}>
                     <Row option={O.suite} note={t('options.librarySuiteDesc')}>
                         <Segmented
@@ -159,48 +169,50 @@ const HomePage: React.FC = () => {
             )}
             <BravaisWallGroup />
 
-            <Group def={HOME}>
-                {/* The home tabs come in two levels, and so do these: the first row is the groups that can be hidden (the
-                    online group goes when all of its pages are off, Navidrome follows its own switch), the second the
-                    pages of the online group. Each is a chip, named and ordered as the home screen has them. The stored
-                    switches are the ones from before the two levels, so an old profile keeps what it had hidden. */}
-                <Row option={O.tabs}>
-                    <Chips
-                        items={[
-                            { id: O.tabFolia.id, label: t('home.foliaTab'), checked: home.tabFolia, onChange: home.setTabFolia },
-                            { id: O.tabLocal.id, label: t('localMusic.folder'), checked: home.tabLocal, onChange: home.setTabLocal },
-                        ]}
-                    />
-                </Row>
-                <Row option={O.onlineTabs} note={t('options.homeOnlineTabsVisibilityDesc')}>
-                    <Chips
-                        items={[
-                            { id: O.tabPlaylist.id, label: t('home.playlists'), checked: home.tabPlaylist, onChange: home.setTabPlaylist },
-                            { id: O.tabRadio.id, label: t('home.radioTab'), checked: home.tabRadio, onChange: home.setTabRadio },
-                            { id: O.tabExplore.id, label: t('home.explore'), checked: home.tabExplore, onChange: home.setTabExplore, disabled: !hasExplore },
-                            { id: O.tabAlbums.id, label: t('home.albums'), checked: home.tabAlbums, onChange: home.setTabAlbums },
-                        ]}
-                    />
-                </Row>
-                {/* Only the grid draws the home screen as cards. */}
-                {isGridActive && (
-                    <>
-                        <Row option={O.cardStyle} note={t('options.grid3dCardStyleDesc')}>
-                            <PictureChoice
-                                value={home.cardStyle}
-                                options={[
-                                    { value: 'image', label: t('options.grid3dCardStyleImage'), picture: <HomeCardStylePicture style="image" /> },
-                                    { value: 'card', label: t('options.grid3dCardStyleCard'), picture: <HomeCardStylePicture style="card" /> },
-                                ]}
-                                onChange={home.setCardStyle}
-                            />
-                        </Row>
-                        <Row option={O.rememberPosition} note={t('options.rememberHomeCardPositionDesc')}>
-                            <Toggle checked={home.rememberPosition} onChange={home.setRememberPosition} />
-                        </Row>
-                    </>
-                )}
-            </Group>
+            {isClassicHomeActive && (
+                <Group def={HOME}>
+                    {/* The home tabs come in two levels, and so do these: the first row is the groups that can be hidden (the
+                        online group goes when all of its pages are off, Navidrome follows its own switch), the second the
+                        pages of the online group. Each is a chip, named and ordered as the home screen has them. The stored
+                        switches are the ones from before the two levels, so an old profile keeps what it had hidden. */}
+                    <Row option={O.tabs}>
+                        <Chips
+                            items={[
+                                { id: O.tabFolia.id, label: t('home.foliaTab'), checked: home.tabFolia, onChange: home.setTabFolia },
+                                { id: O.tabLocal.id, label: t('localMusic.folder'), checked: home.tabLocal, onChange: home.setTabLocal },
+                            ]}
+                        />
+                    </Row>
+                    <Row option={O.onlineTabs} note={t('options.homeOnlineTabsVisibilityDesc')}>
+                        <Chips
+                            items={[
+                                { id: O.tabPlaylist.id, label: t('home.playlists'), checked: home.tabPlaylist, onChange: home.setTabPlaylist },
+                                { id: O.tabRadio.id, label: t('home.radioTab'), checked: home.tabRadio, onChange: home.setTabRadio },
+                                { id: O.tabExplore.id, label: t('home.explore'), checked: home.tabExplore, onChange: home.setTabExplore, disabled: !hasExplore },
+                                { id: O.tabAlbums.id, label: t('home.albums'), checked: home.tabAlbums, onChange: home.setTabAlbums },
+                            ]}
+                        />
+                    </Row>
+                    {/* Only the grid draws the home screen as cards. */}
+                    {isGridActive && (
+                        <>
+                            <Row option={O.cardStyle} note={t('options.grid3dCardStyleDesc')}>
+                                <PictureChoice
+                                    value={home.cardStyle}
+                                    options={[
+                                        { value: 'image', label: t('options.grid3dCardStyleImage'), picture: <HomeCardStylePicture style="image" /> },
+                                        { value: 'card', label: t('options.grid3dCardStyleCard'), picture: <HomeCardStylePicture style="card" /> },
+                                    ]}
+                                    onChange={home.setCardStyle}
+                                />
+                            </Row>
+                            <Row option={O.rememberPosition} note={t('options.rememberHomeCardPositionDesc')}>
+                                <Toggle checked={home.rememberPosition} onChange={home.setRememberPosition} />
+                            </Row>
+                        </>
+                    )}
+                </Group>
+            )}
 
             {isGridActive && (
                 <Group

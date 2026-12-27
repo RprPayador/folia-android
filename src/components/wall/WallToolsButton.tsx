@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useLatticeSettingsStore } from '../../stores/useLatticeSettingsStore';
 import { openCommandPalette } from '../../stores/useAppViewStore';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 import { usePlayerBottomBarBottomPx } from '../../hooks/usePlayerBottomBarBottomPx';
 import { holdCompanionHover, releaseCompanionHover, useBottomDockStore, useIsDockCompactWithCapsule } from '../../stores/useBottomDockStore';
 import { SlideActionButton } from '../shared/SlideActionButton';
@@ -126,6 +127,8 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
         setIsOpen(false);
         setShowHelp(false);
     };
+
+    useAndroidBackDismiss(isOpen, close);
 
     useEffect(() => {
         if (!isOpen) return undefined;
