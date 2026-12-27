@@ -9573,39 +9573,9 @@
       "count": 1
     }
   },
-  "src/services/localMusicService.ts": {
-    "@stylistic/indent": {
-      "count": 1
-    },
-    "@typescript-eslint/await-thenable": {
-      "count": 1
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 9
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 4
-    },
-    "@typescript-eslint/use-unknown-in-catch-callback-variable": {
-      "count": 1
-    },
-    "dedicatus/log-module-prefix": {
-      "count": 2
-    },
+  "src/services/localMusic/pathAndSnapshot.ts": {
     "dedicatus/restricted-apis": {
       "count": 1
-    },
-    "prefer-const": {
-      "count": 2
     }
   },
   "src/services/localSongMatchSelectionService.ts": {
