@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+    ANDROID_INSETS_CHANGED_EVENT,
     classifyAndroidViewport,
     resolveAndroidScreenOrientation,
     type AndroidViewportProfile,
@@ -50,6 +51,7 @@ export const useAndroidViewport = (): AndroidViewportState => {
         const screenOrientation = (window as { screen?: { orientation?: EventTarget } }).screen?.orientation;
         window.addEventListener('resize', schedule);
         window.addEventListener('orientationchange', schedule);
+        window.addEventListener(ANDROID_INSETS_CHANGED_EVENT, schedule);
         if (screenOrientation && typeof screenOrientation.addEventListener === 'function') {
             screenOrientation.addEventListener('change', schedule);
         }
@@ -57,6 +59,7 @@ export const useAndroidViewport = (): AndroidViewportState => {
             if (rafId !== null) window.cancelAnimationFrame(rafId);
             window.removeEventListener('resize', schedule);
             window.removeEventListener('orientationchange', schedule);
+            window.removeEventListener(ANDROID_INSETS_CHANGED_EVENT, schedule);
             if (screenOrientation && typeof screenOrientation.removeEventListener === 'function') {
                 screenOrientation.removeEventListener('change', schedule);
             }

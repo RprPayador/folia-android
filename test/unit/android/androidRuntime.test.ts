@@ -171,6 +171,62 @@ describe('androidRuntime', () => {
         }
     });
 
+    it('uses window aspect ratio in portrait top-bottom multi-window and restores portrait lock on exit', () => {
+        const prevWindow = (globalThis as { window?: unknown }).window;
+        const prevDocument = (globalThis as { document?: unknown }).document;
+        try {
+            let multiWindowAttr: string | null = null;
+            const mockWindow = {
+                Capacitor: {
+                    isNativePlatform: () => true,
+                    getPlatform: () => 'android',
+                },
+                devicePixelRatio: 1,
+                screen: {
+                    width: 924,
+                    height: 1480,
+                    orientation: { type: 'portrait-primary' },
+                },
+            };
+            (globalThis as { window?: unknown }).window = mockWindow;
+            (globalThis as { document?: unknown }).document = {
+                documentElement: {
+                    getAttribute: (name: string) => (name === 'data-android-multi-window' ? multiWindowAttr : null),
+                },
+            };
+
+            // Full-screen portrait tablet with IME shrinking height below width stays locked to portrait.
+            expect(resolveAndroidScreenOrientation(924, 620)).toBe('portrait');
+            expect(classifyAndroidViewport(924, 620)).toBe('tablet-portrait');
+
+            // Entering top-bottom split-screen (width == full screen width, width > height): native flag unlocks aspect ratio.
+            multiWindowAttr = 'true';
+            expect(resolveAndroidScreenOrientation(924, 620)).toBeNull();
+            expect(classifyAndroidViewport(924, 620)).toBe('tablet-landscape');
+
+            // Top-bottom split-screen on a portrait phone (390x320) also classifies by aspect ratio -> phone-landscape.
+            mockWindow.screen = {
+                width: 390,
+                height: 844,
+                orientation: { type: 'portrait-primary' },
+            };
+            expect(resolveAndroidScreenOrientation(390, 320)).toBeNull();
+            expect(classifyAndroidViewport(390, 320)).toBe('phone-landscape');
+
+            // Exiting multi-window (data-android-multi-window="false") restores portrait lock for soft-keyboard anti-jitter.
+            multiWindowAttr = 'false';
+            expect(resolveAndroidScreenOrientation(390, 320)).toBe('portrait');
+            expect(classifyAndroidViewport(390, 320)).toBe('phone-portrait');
+
+            // When document is unavailable, falls back safely without throwing.
+            (globalThis as { document?: unknown }).document = undefined;
+            expect(resolveAndroidScreenOrientation(390, 320)).toBe('portrait');
+        } finally {
+            (globalThis as { window?: unknown }).window = prevWindow;
+            (globalThis as { document?: unknown }).document = prevDocument;
+        }
+    });
+
     it('bounds virtualized queue list height inside the 78vh sheet on short landscape viewports', () => {
         // 360px-tall phone landscape: floor(360 * 0.78) - 96 = 184px (no 240px clipping floor).
         expect(computeAndroidQueueListHeight(360, 20, 62)).toBe(184);

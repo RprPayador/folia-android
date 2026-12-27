@@ -29,6 +29,7 @@ class SystemBarsStateTest {
         assertFalse(state.immersive)
         assertTrue(state.statusBarVisible)
         assertTrue(state.navigationBarVisible)
+        assertFalse(state.isInMultiWindowMode)
     }
 
     @Test
@@ -73,10 +74,12 @@ class SystemBarsStateTest {
         assertNotNull(script)
         assertTrue(script.contains("__foliaAndroidSystemBarsKey"))
         assertTrue(script.contains("data-android-immersive"))
+        assertTrue(script.contains("data-android-multi-window"))
         assertTrue(script.contains("'true'"))
         assertTrue(script.contains("folia-android-insets-changed"))
         assertTrue(script.contains("statusBarVisible: false"))
         assertTrue(script.contains("navigationBarVisible: false"))
+        assertTrue(script.contains("isInMultiWindowMode: false"))
     }
 
     @Test
@@ -195,21 +198,36 @@ class SystemBarsStateTest {
             immersive = multiWindowEffective,
             statusBarVisible = true,
             navigationBarVisible = true,
+            isInMultiWindowMode = true,
         )
         assertEquals(SafeInsetsDp(top = 42, right = 0, bottom = 36, left = 0), multiWindowState.insets)
         assertFalse(multiWindowState.immersive)
         assertTrue(multiWindowState.statusBarVisible)
         assertTrue(multiWindowState.navigationBarVisible)
+        assertTrue(multiWindowState.isInMultiWindowMode)
         assertTrue(tracker.update(multiWindowState))
         assertFalse(tracker.update(multiWindowState))
 
         val multiWindowScript = SystemBarsState.buildWebSyncScript(multiWindowState)
+        assertTrue(multiWindowScript.contains("var key = '42,0,36,0,false,true,true,true';"))
         assertTrue(multiWindowScript.contains("['--android-safe-top', '42px']"))
         assertTrue(multiWindowScript.contains("['--android-safe-bottom', '36px']"))
         assertTrue(multiWindowScript.contains("var immersiveAttr = 'false';"))
+        assertTrue(multiWindowScript.contains("var multiWindowAttr = 'true';"))
+        assertTrue(multiWindowScript.contains("data-android-multi-window"))
         assertTrue(multiWindowScript.contains("immersive: false"))
         assertTrue(multiWindowScript.contains("statusBarVisible: true"))
         assertTrue(multiWindowScript.contains("navigationBarVisible: true"))
+        assertTrue(multiWindowScript.contains("isInMultiWindowMode: true"))
+
+        // 仅 isInMultiWindowMode 变更而安全区数值未变时，tracker 不得误去重，且 stateKey 与脚本需准确刷新。
+        val sameInsetsFullscreenState = multiWindowState.copy(isInMultiWindowMode = false)
+        assertTrue(tracker.update(sameInsetsFullscreenState))
+        assertFalse(tracker.update(sameInsetsFullscreenState))
+        val sameInsetsFullscreenScript = SystemBarsState.buildWebSyncScript(sameInsetsFullscreenState)
+        assertTrue(sameInsetsFullscreenScript.contains("var key = '42,0,36,0,false,true,true,false';"))
+        assertTrue(sameInsetsFullscreenScript.contains("var multiWindowAttr = 'false';"))
+        assertTrue(sameInsetsFullscreenScript.contains("isInMultiWindowMode: false"))
 
         // 退出多窗口恢复全屏时，按既有 immersiveRequested = true 自动恢复全屏沉浸态并仅保留 cutout。
         val fullscreenEffective = SystemBarsState.resolveEffectiveImmersive(
@@ -226,15 +244,20 @@ class SystemBarsStateTest {
             immersive = fullscreenEffective,
             statusBarVisible = false,
             navigationBarVisible = false,
+            isInMultiWindowMode = false,
         )
         assertEquals(SafeInsetsDp(top = 22, right = 0, bottom = 0, left = 0), fullscreenState.insets)
         assertTrue(fullscreenState.immersive)
+        assertFalse(fullscreenState.isInMultiWindowMode)
         assertTrue(tracker.update(fullscreenState))
 
         val fullscreenScript = SystemBarsState.buildWebSyncScript(fullscreenState)
+        assertTrue(fullscreenScript.contains("var key = '22,0,0,0,true,false,false,false';"))
         assertTrue(fullscreenScript.contains("['--android-safe-top', '22px']"))
         assertTrue(fullscreenScript.contains("['--android-safe-bottom', '0px']"))
         assertTrue(fullscreenScript.contains("var immersiveAttr = 'true';"))
+        assertTrue(fullscreenScript.contains("var multiWindowAttr = 'false';"))
         assertTrue(fullscreenScript.contains("immersive: true"))
+        assertTrue(fullscreenScript.contains("isInMultiWindowMode: false"))
     }
 }

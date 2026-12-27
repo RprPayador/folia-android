@@ -21,6 +21,13 @@ export const resolveAndroidScreenOrientation = (
 ): AndroidScreenOrientation | null => {
     if (typeof window === 'undefined' || !isCapacitorNativeAndroid()) return null;
 
+    if (
+        typeof document !== 'undefined'
+        && document.documentElement.getAttribute('data-android-multi-window') === 'true'
+    ) {
+        return null;
+    }
+
     const screenObj = (window as { screen?: Partial<Screen> }).screen;
     const orientationObj = screenObj?.orientation as { type?: unknown } | undefined;
     let detected: AndroidScreenOrientation | null = null;
