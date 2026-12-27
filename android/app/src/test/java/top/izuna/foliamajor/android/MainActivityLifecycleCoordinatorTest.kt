@@ -262,10 +262,11 @@ class MainActivityLifecycleCoordinatorTest {
         )
         assertEquals(0, normal.decorBottomPaddingPx)
         assertEquals(sysAndCutout, normal.forwardedInsets)
+        assertEquals(EdgeInsetsPx(left = 0, top = 0, right = 0, bottom = 0), normal.forwardedImeInsets)
         assertEquals(SafeInsetsDp(top = 32, right = 0, bottom = 24, left = 0), normal.systemBarsState.insets)
         assertFalse(normal.systemBarsState.immersive)
 
-        // 普通模式、软键盘弹出：decorView 应用 IME 底部 padding，转发底部安全区归零避免双重留白。
+        // 普通模式、软键盘弹出：decorView 应用 IME 底部 padding，转发底部安全区与 IME insets 全部归零避免视口双重压缩。
         val normalWithIme = MainActivityEdgeToEdgePolicy.compute(
             immersive = false,
             imeVisible = true,
@@ -275,9 +276,11 @@ class MainActivityLifecycleCoordinatorTest {
             density = 3f,
             statusBarVisible = true,
             navigationBarVisible = true,
+            imeInsets = EdgeInsetsPx(left = 0, top = 0, right = 0, bottom = 840),
         )
         assertEquals(840, normalWithIme.decorBottomPaddingPx)
         assertEquals(EdgeInsetsPx(left = 0, top = 96, right = 0, bottom = 0), normalWithIme.forwardedInsets)
+        assertEquals(EdgeInsetsPx(left = 0, top = 0, right = 0, bottom = 0), normalWithIme.forwardedImeInsets)
         assertEquals(SafeInsetsDp(top = 32, right = 0, bottom = 0, left = 0), normalWithIme.systemBarsState.insets)
 
         // 沉浸式模式：仅转发物理刘海 cutout，忽略临时滑出的系统栏。

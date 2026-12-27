@@ -79,6 +79,8 @@ const DEFERRED_EQUALIZER_POLL_MS = 250;
 const BALANCE_POLL_MS = 500;
 /** Window after an Android background auto-advance during which one unexpected non-user pause is recovered. */
 const ANDROID_BG_PAUSE_GUARD_MS = 3500;
+/** Short debounce before retrying an unexpected background pause so native interruption/conflict events can arrive. */
+const ANDROID_BG_PAUSE_RETRY_DEBOUNCE_MS = 220;
 
 // Bridges audio element setup, autoplay, replay gain, and media caching.
 export function usePlaybackAudioBridge({
@@ -542,47 +544,59 @@ export function usePlaybackAudioBridge({
                                 && typeof targetAudio.addEventListener === 'function'
                             ) {
                                 let recoveredOnce = false;
+                                let retryDebounceTimer: number | null = null;
                                 const cleanupGuard = () => {
                                     targetAudio.removeEventListener('pause', onUnexpectedBgPause);
                                     targetAudio.removeEventListener('ended', cleanupGuard);
                                     window.clearTimeout(guardTimer);
+                                    if (retryDebounceTimer !== null) {
+                                        window.clearTimeout(retryDebounceTimer);
+                                        retryDebounceTimer = null;
+                                    }
                                     if (bgPauseGuardCleanupRef.current === cleanupGuard) {
                                         bgPauseGuardCleanupRef.current = null;
                                     }
                                 };
+                                const shouldAbortBgRetry = () => (
+                                    !isCurrentAttempt()
+                                    || targetAudio.ended
+                                    || Boolean(targetAudio.error)
+                                    || document.visibilityState !== 'hidden'
+                                    || getLastExplicitPauseIntentAt() >= attemptStartedAtMs
+                                    || wasExplicitlyPausedSince(attemptIntentMark)
+                                    || shouldBlockBackgroundAutoRetry(attemptStartedAtMs)
+                                );
                                 const onUnexpectedBgPause = () => {
-                                    if (recoveredOnce) {
+                                    if (recoveredOnce || retryDebounceTimer !== null) {
+                                        return;
+                                    }
+                                    if (shouldAbortBgRetry()) {
                                         cleanupGuard();
                                         return;
                                     }
-                                    if (
-                                        !isCurrentAttempt()
-                                        || targetAudio.ended
-                                        || targetAudio.error
-                                        || document.visibilityState !== 'hidden'
-                                        || getLastExplicitPauseIntentAt() >= attemptStartedAtMs
-                                        || wasExplicitlyPausedSince(attemptIntentMark)
-                                        || shouldBlockBackgroundAutoRetry(attemptStartedAtMs)
-                                    ) {
-                                        cleanupGuard();
-                                        return;
-                                    }
-                                    recoveredOnce = true;
-                                    cleanupGuard();
-                                    console.warn('[AndroidBgPlayback] Unexpected background pause shortly after track transition; retrying play once', {
-                                        currentTime: targetAudio.currentTime,
-                                        readyState: targetAudio.readyState,
-                                    });
-                                    if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
-                                        void audioContextRef.current.resume().catch(() => undefined);
-                                    }
-                                    void targetAudio.play().then(() => {
-                                        if (isCurrentAttempt() && !targetAudio.paused) {
-                                            setPlayerState(PlayerState.PLAYING);
+                                    retryDebounceTimer = window.setTimeout(() => {
+                                        retryDebounceTimer = null;
+                                        if (recoveredOnce || shouldAbortBgRetry()) {
+                                            cleanupGuard();
+                                            return;
                                         }
-                                    }).catch((retryError: unknown) => {
-                                        console.warn('[AndroidBgPlayback] Background transition play retry failed', retryError);
-                                    });
+                                        recoveredOnce = true;
+                                        cleanupGuard();
+                                        console.warn('[AndroidBgPlayback] Unexpected background pause shortly after track transition; retrying play once', {
+                                            currentTime: targetAudio.currentTime,
+                                            readyState: targetAudio.readyState,
+                                        });
+                                        if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+                                            void audioContextRef.current.resume().catch(() => undefined);
+                                        }
+                                        void targetAudio.play().then(() => {
+                                            if (isCurrentAttempt() && !targetAudio.paused) {
+                                                setPlayerState(PlayerState.PLAYING);
+                                            }
+                                        }).catch((retryError: unknown) => {
+                                            console.warn('[AndroidBgPlayback] Background transition play retry failed', retryError);
+                                        });
+                                    }, ANDROID_BG_PAUSE_RETRY_DEBOUNCE_MS);
                                 };
                                 const guardTimer = window.setTimeout(cleanupGuard, ANDROID_BG_PAUSE_GUARD_MS);
                                 targetAudio.addEventListener('pause', onUnexpectedBgPause);

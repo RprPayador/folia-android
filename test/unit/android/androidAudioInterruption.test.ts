@@ -3,9 +3,12 @@ import {
     clearTransientInterruptionResume,
     consumeTransientInterruptionResume,
     getExternalInterruptionKind,
+    getLastExternalMediaConflictAtMs,
+    getLastNonUserAudioPauseAtMs,
     hasPendingTransientInterruptionResume,
     isExternalTransientInterruptionActive,
     markTransientInterruptionPause,
+    noteNonUserAudioPause,
     recordAndroidAudioInterruption,
     resetAndroidAudioInterruptionStateForTests,
     shouldBlockBackgroundAutoRetry,
@@ -57,6 +60,69 @@ describe('androidAudioInterruption service', () => {
         expect(shouldBlockBackgroundAutoRetry(1000, 3500)).toBe(false);
     });
 
+    it('advances serviceGeneration watermark across service restarts while rejecting stale generations', () => {
+        expect(recordAndroidAudioInterruption({
+            seq: 10,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+        }, 1000)).toBe(true);
+
+        // Duplicate from second channel in same generation is deduplicated.
+        expect(recordAndroidAudioInterruption({
+            seq: 10,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+        }, 1010)).toBe(false);
+
+        // Newer serviceGeneration resets seq watermark so even a smaller seq is accepted.
+        expect(recordAndroidAudioInterruption({
+            seq: 1,
+            serviceGeneration: 2,
+            active: false,
+            phase: 'noisy',
+            kind: 'becoming_noisy',
+        }, 2000)).toBe(true);
+        expect(shouldBlockBackgroundAutoRetry(1800, 2100)).toBe(true);
+
+        // Duplicate in generation 2 is still deduplicated.
+        expect(recordAndroidAudioInterruption({
+            seq: 1,
+            serviceGeneration: 2,
+            active: false,
+            phase: 'noisy',
+            kind: 'becoming_noisy',
+        }, 2010)).toBe(false);
+
+        // Delayed event from older generation 1 is ignored even with a higher seq.
+        expect(recordAndroidAudioInterruption({
+            seq: 99,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+        }, 2020)).toBe(false);
+
+        // Initial idle snapshot (seq=0, serviceGeneration=0) is accepted without overwriting watermarks.
+        expect(recordAndroidAudioInterruption({
+            seq: 0,
+            serviceGeneration: 0,
+            active: false,
+            phase: 'idle',
+            kind: 'none',
+        }, 2030)).toBe(true);
+        expect(recordAndroidAudioInterruption({
+            seq: 1,
+            serviceGeneration: 2,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+        }, 2040)).toBe(false);
+    });
+
     it('blocks background auto-retry after becoming_noisy and clears pending transient resume', () => {
         markTransientInterruptionPause();
         expect(hasPendingTransientInterruptionResume()).toBe(true);
@@ -71,6 +137,91 @@ describe('androidAudioInterruption service', () => {
         expect(hasPendingTransientInterruptionResume()).toBe(false);
         expect(shouldBlockBackgroundAutoRetry(4500, 5200)).toBe(true);
         // Outside the noisy guard window and for a newer attempt
+        expect(shouldBlockBackgroundAutoRetry(20_000, 20_500)).toBe(false);
+    });
+
+    it('retroactively marks transient interruption resume when non-user pause precedes phase began', () => {
+        noteNonUserAudioPause(1000);
+        expect(getLastNonUserAudioPauseAtMs()).toBe(1000);
+
+        // Native phase: 'began' arrives 300ms after <audio> onPause.
+        expect(recordAndroidAudioInterruption({
+            seq: 1,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+        }, 1300, { explicitPauseAtMs: 0 })).toBe(true);
+        expect(hasPendingTransientInterruptionResume()).toBe(true);
+        expect(getLastNonUserAudioPauseAtMs()).toBe(0);
+
+        // When call ends, auto-resume triggers once.
+        expect(recordAndroidAudioInterruption({
+            seq: 2,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'ended',
+            kind: 'call',
+        }, 5000)).toBe(true);
+        expect(consumeTransientInterruptionResume()).toBe(true);
+        expect(consumeTransientInterruptionResume()).toBe(false);
+    });
+
+    it('does not retroactively mark resume if explicit pause, becoming_noisy, or window expiry occurred', () => {
+        // Explicit pause after non-user pause suppresses retroactive resume.
+        noteNonUserAudioPause(1000);
+        recordAndroidAudioInterruption({
+            seq: 1,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+        }, 1300, { explicitPauseAtMs: 1100 });
+        expect(hasPendingTransientInterruptionResume()).toBe(false);
+
+        // becoming_noisy clears non-user pause before late phase: 'began'.
+        noteNonUserAudioPause(2000);
+        recordAndroidAudioInterruption({
+            seq: 2,
+            active: false,
+            phase: 'noisy',
+            kind: 'becoming_noisy',
+        }, 2100);
+        recordAndroidAudioInterruption({
+            seq: 3,
+            active: true,
+            phase: 'began',
+            kind: 'external_playback',
+        }, 2300);
+        expect(hasPendingTransientInterruptionResume()).toBe(false);
+
+        // Outside the 1500ms retroactive window does not mark resume.
+        noteNonUserAudioPause(3000);
+        recordAndroidAudioInterruption({
+            seq: 4,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+        }, 5000);
+        expect(hasPendingTransientInterruptionResume()).toBe(false);
+    });
+
+    it('blocks background auto-retry on external_media_conflict without enabling transient auto-resume', () => {
+        markTransientInterruptionPause();
+        noteNonUserAudioPause(4000);
+
+        expect(recordAndroidAudioInterruption({
+            seq: 10,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+        }, 4200)).toBe(true);
+
+        expect(isExternalTransientInterruptionActive()).toBe(false);
+        expect(hasPendingTransientInterruptionResume()).toBe(false);
+        expect(getLastNonUserAudioPauseAtMs()).toBe(0);
+        expect(getLastExternalMediaConflictAtMs()).toBe(4200);
+        expect(shouldBlockBackgroundAutoRetry(4000, 4400)).toBe(true);
         expect(shouldBlockBackgroundAutoRetry(20_000, 20_500)).toBe(false);
     });
 

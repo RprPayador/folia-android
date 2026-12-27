@@ -15,6 +15,118 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import top.izuna.foliamajor.android.EdgeToEdgeWindowPolicy
+
+/** 纯 Kotlin 登录弹窗深浅双主题配色令牌，供视图构建与 JVM 单元测试复用。 */
+internal data class SourceWebLoginDialogPalette(
+    val isDaylight: Boolean,
+    val lightSystemBars: Boolean,
+    val rootBackgroundHex: String,
+    val toolbarBackgroundHex: String,
+    val auxBarBackgroundHex: String,
+    val webContainerBackgroundHex: String,
+    val primaryTextHex: String,
+    val secondaryTextHex: String,
+    val mutedTextHex: String,
+    val hintHighlightTextHex: String,
+    val refreshBtnFillHex: String,
+    val refreshBtnStrokeHex: String,
+    val refreshBtnTextHex: String,
+    val externalBtnFillHex: String,
+    val externalBtnStrokeHex: String,
+    val externalBtnTextHex: String,
+    val pasteLinkBtnFillHex: String,
+    val pasteLinkBtnStrokeHex: String,
+    val pasteLinkBtnTextHex: String,
+    val clipBannerBackgroundHex: String,
+    val clipBannerTextHex: String,
+    val clipOpenBtnFillHex: String,
+    val clipOpenBtnTextHex: String,
+    val errorBannerBackgroundHex: String,
+    val errorBannerTextHex: String,
+    val errorEmailBtnFillHex: String,
+    val errorEmailBtnTextHex: String,
+    val errorBrowserBtnFillHex: String,
+    val errorBrowserBtnTextHex: String,
+    val errorRetryBtnFillHex: String,
+    val errorRetryBtnStrokeHex: String,
+    val errorRetryBtnTextHex: String,
+) {
+    companion object {
+        val DARK = SourceWebLoginDialogPalette(
+            isDaylight = false,
+            lightSystemBars = false,
+            rootBackgroundHex = EdgeToEdgeWindowPolicy.DARK_SURFACE_COLOR_HEX,
+            toolbarBackgroundHex = "#14141a",
+            auxBarBackgroundHex = "#111116",
+            webContainerBackgroundHex = EdgeToEdgeWindowPolicy.DARK_SURFACE_COLOR_HEX,
+            primaryTextHex = "#ffffff",
+            secondaryTextHex = "#e4e4e7",
+            mutedTextHex = "#a1a1aa",
+            hintHighlightTextHex = "#fde68a",
+            refreshBtnFillHex = "#27272a",
+            refreshBtnStrokeHex = "#3f3f46",
+            refreshBtnTextHex = "#ffffff",
+            externalBtnFillHex = "#1f1f26",
+            externalBtnStrokeHex = "#3f3f46",
+            externalBtnTextHex = "#e4e4e7",
+            pasteLinkBtnFillHex = "#172554",
+            pasteLinkBtnStrokeHex = "#1d4ed8",
+            pasteLinkBtnTextHex = "#93c5fd",
+            clipBannerBackgroundHex = "#0c2b22",
+            clipBannerTextHex = "#a7f3d0",
+            clipOpenBtnFillHex = "#34d399",
+            clipOpenBtnTextHex = "#052e16",
+            errorBannerBackgroundHex = "#3b1d0c",
+            errorBannerTextHex = "#fde68a",
+            errorEmailBtnFillHex = "#34d399",
+            errorEmailBtnTextHex = "#052e16",
+            errorBrowserBtnFillHex = "#fbbf24",
+            errorBrowserBtnTextHex = "#18181b",
+            errorRetryBtnFillHex = "#5c2d13",
+            errorRetryBtnStrokeHex = "#d97706",
+            errorRetryBtnTextHex = "#fef3c7",
+        )
+
+        val LIGHT = SourceWebLoginDialogPalette(
+            isDaylight = true,
+            lightSystemBars = true,
+            rootBackgroundHex = EdgeToEdgeWindowPolicy.LIGHT_SURFACE_COLOR_HEX,
+            toolbarBackgroundHex = "#f4f4f5",
+            auxBarBackgroundHex = "#f5f5f4",
+            webContainerBackgroundHex = EdgeToEdgeWindowPolicy.LIGHT_SURFACE_COLOR_HEX,
+            primaryTextHex = "#18181b",
+            secondaryTextHex = "#27272a",
+            mutedTextHex = "#52525b",
+            hintHighlightTextHex = "#92400e",
+            refreshBtnFillHex = "#e4e4e7",
+            refreshBtnStrokeHex = "#d4d4d8",
+            refreshBtnTextHex = "#18181b",
+            externalBtnFillHex = "#ffffff",
+            externalBtnStrokeHex = "#d4d4d8",
+            externalBtnTextHex = "#27272a",
+            pasteLinkBtnFillHex = "#eff6ff",
+            pasteLinkBtnStrokeHex = "#93c5fd",
+            pasteLinkBtnTextHex = "#1d4ed8",
+            clipBannerBackgroundHex = "#ecfdf5",
+            clipBannerTextHex = "#065f46",
+            clipOpenBtnFillHex = "#10b981",
+            clipOpenBtnTextHex = "#ffffff",
+            errorBannerBackgroundHex = "#fffbeb",
+            errorBannerTextHex = "#92400e",
+            errorEmailBtnFillHex = "#10b981",
+            errorEmailBtnTextHex = "#ffffff",
+            errorBrowserBtnFillHex = "#f59e0b",
+            errorBrowserBtnTextHex = "#18181b",
+            errorRetryBtnFillHex = "#fef3c7",
+            errorRetryBtnStrokeHex = "#d97706",
+            errorRetryBtnTextHex = "#92400e",
+        )
+
+        fun resolve(isDaylight: Boolean): SourceWebLoginDialogPalette =
+            if (isDaylight) LIGHT else DARK
+    }
+}
 
 /** 登录弹窗界面交互的强类型回调集合。 */
 internal data class SourceWebLoginDialogViewCallbacks(
@@ -73,10 +185,12 @@ internal object SourceWebLoginDialogView {
         initialGuidanceHint: String,
         localized: (zh: String, en: String) -> String,
         callbacks: SourceWebLoginDialogViewCallbacks,
+        isDaylight: Boolean = false,
     ): SourceWebLoginDialogViewBinding {
+        val palette = SourceWebLoginDialogPalette.resolve(isDaylight)
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#09090b"))
+            setBackgroundColor(Color.parseColor(palette.rootBackgroundHex))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -88,7 +202,7 @@ internal object SourceWebLoginDialogView {
         val toolbar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#14141a"))
+            setBackgroundColor(Color.parseColor(palette.toolbarBackgroundHex))
             setPadding(toolbarHorizontalPad, toolbarVerticalPad, toolbarHorizontalPad, toolbarVerticalPad)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -98,7 +212,7 @@ internal object SourceWebLoginDialogView {
 
         val back = TextView(activity).apply {
             text = "←"
-            setTextColor(Color.parseColor("#e4e4e7"))
+            setTextColor(Color.parseColor(palette.secondaryTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6))
             contentDescription = localized("返回上一步", "Back")
@@ -107,7 +221,7 @@ internal object SourceWebLoginDialogView {
 
         val titleView = TextView(activity).apply {
             text = localized("$displayName 登录", "$displayName Login")
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(palette.primaryTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
@@ -119,19 +233,19 @@ internal object SourceWebLoginDialogView {
 
         val refreshBtn = TextView(activity).apply {
             text = localized("刷新检查", "Check")
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(palette.refreshBtnTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, Typeface.BOLD)
-            background = pillBackground(activity, "#27272a", "#3f3f46")
+            background = pillBackground(activity, palette.refreshBtnFillHex, palette.refreshBtnStrokeHex)
             setPadding(dp(activity, 10), dp(activity, 7), dp(activity, 10), dp(activity, 7))
             setOnClickListener { callbacks.onRefreshCheckClick() }
         }
 
         val externalBtn = TextView(activity).apply {
             text = localized("浏览器", "Browser")
-            setTextColor(Color.parseColor("#e4e4e7"))
+            setTextColor(Color.parseColor(palette.externalBtnTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            background = pillBackground(activity, "#1f1f26", "#3f3f46")
+            background = pillBackground(activity, palette.externalBtnFillHex, palette.externalBtnStrokeHex)
             setPadding(dp(activity, 10), dp(activity, 7), dp(activity, 10), dp(activity, 7))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -142,7 +256,7 @@ internal object SourceWebLoginDialogView {
 
         val closeBtn = TextView(activity).apply {
             text = localized("关闭", "Close")
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor(palette.primaryTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTypeface(typeface, Typeface.BOLD)
             setPadding(dp(activity, 10), dp(activity, 7), dp(activity, 8), dp(activity, 7))
@@ -163,7 +277,7 @@ internal object SourceWebLoginDialogView {
         val auxBar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#111116"))
+            setBackgroundColor(Color.parseColor(palette.auxBarBackgroundHex))
             setPadding(dp(activity, 12), dp(activity, 7), dp(activity, 12), dp(activity, 7))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -173,17 +287,17 @@ internal object SourceWebLoginDialogView {
 
         val pasteLinkBtn = TextView(activity).apply {
             text = localized("粘贴验证链接", "Paste Verify Link")
-            setTextColor(Color.parseColor("#93c5fd"))
+            setTextColor(Color.parseColor(palette.pasteLinkBtnTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, Typeface.BOLD)
-            background = pillBackground(activity, "#172554", "#1d4ed8")
+            background = pillBackground(activity, palette.pasteLinkBtnFillHex, palette.pasteLinkBtnStrokeHex)
             setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6))
             setOnClickListener { callbacks.onPasteLinkClick() }
         }
 
         val hintText = TextView(activity).apply {
             text = initialGuidanceHint
-            setTextColor(Color.parseColor("#a1a1aa"))
+            setTextColor(Color.parseColor(palette.mutedTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(activity, 10)
@@ -198,7 +312,7 @@ internal object SourceWebLoginDialogView {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#0c2b22"))
+            setBackgroundColor(Color.parseColor(palette.clipBannerBackgroundHex))
             setPadding(dp(activity, 12), dp(activity, 8), dp(activity, 12), dp(activity, 8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -207,17 +321,17 @@ internal object SourceWebLoginDialogView {
         }
         val clipText = TextView(activity).apply {
             text = localized("检测到验证链接，点此在软件内打开完成登录", "Verification link detected — tap to open in app")
-            setTextColor(Color.parseColor("#a7f3d0"))
+            setTextColor(Color.parseColor(palette.clipBannerTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setTypeface(typeface, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val clipOpenBtn = TextView(activity).apply {
             text = localized("立即打开", "Open")
-            setTextColor(Color.parseColor("#052e16"))
+            setTextColor(Color.parseColor(palette.clipOpenBtnTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, Typeface.BOLD)
-            background = pillBackground(activity, "#34d399", null, 8)
+            background = pillBackground(activity, palette.clipOpenBtnFillHex, null, 8)
             setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -237,7 +351,7 @@ internal object SourceWebLoginDialogView {
         val errBanner = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#3b1d0c"))
+            setBackgroundColor(Color.parseColor(palette.errorBannerBackgroundHex))
             setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -245,7 +359,7 @@ internal object SourceWebLoginDialogView {
             )
         }
         val errText = TextView(activity).apply {
-            setTextColor(Color.parseColor("#fde68a"))
+            setTextColor(Color.parseColor(palette.errorBannerTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -258,10 +372,10 @@ internal object SourceWebLoginDialogView {
         }
         val errEmailBtn = TextView(activity).apply {
             text = localized("改用邮箱密码登录", "Use Email & Password")
-            setTextColor(Color.parseColor("#052e16"))
+            setTextColor(Color.parseColor(palette.errorEmailBtnTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, Typeface.BOLD)
-            background = pillBackground(activity, "#34d399", null, 8)
+            background = pillBackground(activity, palette.errorEmailBtnFillHex, null, 8)
             setPadding(dp(activity, 12), dp(activity, 6), dp(activity, 12), dp(activity, 6))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
@@ -275,18 +389,18 @@ internal object SourceWebLoginDialogView {
         }
         val errBrowserBtn = TextView(activity).apply {
             text = localized("用系统浏览器打开", "Open in Browser")
-            setTextColor(Color.parseColor("#18181b"))
+            setTextColor(Color.parseColor(palette.errorBrowserBtnTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, Typeface.BOLD)
-            background = pillBackground(activity, "#fbbf24", null, 8)
+            background = pillBackground(activity, palette.errorBrowserBtnFillHex, null, 8)
             setPadding(dp(activity, 12), dp(activity, 6), dp(activity, 12), dp(activity, 6))
             setOnClickListener { callbacks.onExternalBrowserClick() }
         }
         val errRetryBtn = TextView(activity).apply {
             text = localized("重试页面", "Reload")
-            setTextColor(Color.parseColor("#fef3c7"))
+            setTextColor(Color.parseColor(palette.errorRetryBtnTextHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            background = pillBackground(activity, "#5c2d13", "#d97706", 8)
+            background = pillBackground(activity, palette.errorRetryBtnFillHex, palette.errorRetryBtnStrokeHex, 8)
             setPadding(dp(activity, 12), dp(activity, 6), dp(activity, 12), dp(activity, 6))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -314,7 +428,7 @@ internal object SourceWebLoginDialogView {
         }
 
         val container = FrameLayout(activity).apply {
-            setBackgroundColor(Color.parseColor("#09090b"))
+            setBackgroundColor(Color.parseColor(palette.webContainerBackgroundHex))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,

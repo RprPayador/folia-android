@@ -44,6 +44,13 @@ internal object SystemGestureExclusionPlanner {
     /** Horizontal edge zone width in dp used to classify left/right system back gesture overlap. */
     const val EDGE_ZONE_DP = 48
 
+    /** CustomEvent name dispatched on `window` after native clears gesture exclusion rects on config/window changes. */
+    const val WEB_RESYNC_EVENT_NAME = "folia-android-gesture-exclusion-resync"
+
+    /** Builds the minimal JS snippet that tells the WebView to invalidate its exclusion cache and resync. */
+    fun buildWebResyncScript(): String =
+        "(function(){window.dispatchEvent(new CustomEvent('$WEB_RESYNC_EVENT_NAME'));})();"
+
     private data class IndexedCandidate(
         val index: Int,
         val priority: Int,
