@@ -48,6 +48,7 @@ import {
     resolveAndroidGridColumns,
     type AndroidSourceAuthChangedEvent,
 } from '../../utils/androidRuntime';
+import { resolveAndroidFoldLayout } from '../../utils/android/viewport';
 import { AndroidCollectionDetail } from './AndroidCollectionDetail';
 import { isAccountReadVerified } from './androidSourceAuthHelpers';
 import {
@@ -567,12 +568,14 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         streamingFeeds,
     ]);
 
-    const useSplitPane = viewport.profile === 'tablet-landscape';
+    const foldLayout = resolveAndroidFoldLayout(viewport.width, viewport.height, viewport.fold);
+    const isBookSplit = foldLayout.isBookSplitEligible;
+    const useSplitPane = viewport.profile === 'tablet-landscape' || isBookSplit;
     const isPhoneLandscape = viewport.profile === 'phone-landscape';
     const isSplitOpen = useSplitPane && selectedCollection !== null;
     const isFullscreenCollectionOpen = !useSplitPane && selectedCollection !== null;
     const useLeftRail = viewport.isTablet || viewport.isLandscape;
-    const columns = resolveAndroidGridColumns(viewport.width, viewport.height, isSplitOpen);
+    const columns = resolveAndroidGridColumns(viewport.width, viewport.height, isSplitOpen, viewport.fold);
 
     const mobileStreamingPanelRef = useRef<HTMLDivElement | null>(null);
     const mobileStreamingTitleId = useId();
@@ -921,7 +924,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const renderMiniPlayer = () => {
         if (!currentTrack) return null;
         const miniPlayerRight = isSplitOpen
-            ? `calc(var(--android-split-pane-width, ${SPLIT_PANE_WIDTH_PX}px) + var(--folia-safe-right) + ${MINI_PLAYER_RIGHT_GAP_PX}px)`
+            ? (isBookSplit
+                ? `calc(${foldLayout.rightPaneWidth + foldLayout.hingeGapWidth}px + ${MINI_PLAYER_RIGHT_GAP_PX}px)`
+                : `calc(var(--android-split-pane-width, ${SPLIT_PANE_WIDTH_PX}px) + var(--folia-safe-right) + ${MINI_PLAYER_RIGHT_GAP_PX}px)`)
             : `calc(var(--folia-safe-right) + ${MINI_PLAYER_RIGHT_GAP_PX}px)`;
         return (
             <div
@@ -987,6 +992,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         <div
             data-testid="android-home-surface"
             data-android-viewport={viewport.profile}
+            data-android-fold-posture={viewport.fold.posture}
             data-android-section={activeSection}
             className={`android-touch-home relative flex h-full w-full overflow-hidden${isDaylight ? ' is-daylight' : ''}`}
         >
@@ -1364,14 +1370,29 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     )}
                 </main>
 
+                {/* Physical hinge clearance spacer in book posture when detail split pane is open. */}
+                {isBookSplit && isSplitOpen && (
+                    <div
+                        aria-hidden="true"
+                        data-testid="android-fold-hinge-gap"
+                        className="shrink-0"
+                        style={{ width: `${foldLayout.hingeGapWidth}px` }}
+                    />
+                )}
+
                 {/* Single collection detail slot: switches between right split pane and fullscreen sheet via container styles to preserve instance, loaded pages, and scroll position across viewport breakpoints. */}
                 {selectedCollection && (
                     <div
                         data-testid="android-collection-detail-slot"
                         data-layout-mode={useSplitPane ? 'split' : 'fullscreen'}
+                        data-fold-aligned={isBookSplit && useSplitPane ? 'book' : undefined}
                         className={useSplitPane ? 'shrink-0' : 'fixed inset-0 z-[60]'}
                         style={useSplitPane
-                            ? { width: `calc(var(--android-split-pane-width, ${SPLIT_PANE_WIDTH_PX}px) + var(--folia-safe-right))` }
+                            ? {
+                                width: isBookSplit
+                                    ? `${foldLayout.rightPaneWidth}px`
+                                    : `calc(var(--android-split-pane-width, ${SPLIT_PANE_WIDTH_PX}px) + var(--folia-safe-right))`,
+                            }
                             : undefined}
                     >
                         <AndroidCollectionDetail

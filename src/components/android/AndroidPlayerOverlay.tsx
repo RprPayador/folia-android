@@ -13,6 +13,7 @@ import { schedulePrewarmLatticeLyricsChunk } from '../app/lattice/lyrics/prewarm
 import { resolveAndroidDualLikeState } from './androidLikeState';
 import { useAndroidUiStore } from './androidUiStore';
 import { useAndroidViewport } from './useAndroidViewport';
+import { resolveAndroidFoldLayout } from '../../utils/android/viewport';
 import { AudioQualitySheet } from './player/AudioQualitySheet';
 import { FullscreenLyricsHud } from './player/FullscreenLyricsHud';
 import { LyricStyleSheet } from './player/LyricStyleSheet';
@@ -23,6 +24,7 @@ import {
     type PlayerTransportControlState,
 } from './player/PlayerControlPrimitives';
 import { SplitStageLeftPanel } from './player/SplitStageLeftPanel';
+import { TabletopStageHud } from './player/TabletopStageHud';
 import {
     FULLSCREEN_HUD_EXIT_MS,
     HEADER_ARTWORK_PX,
@@ -91,29 +93,47 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
     );
 
     const isPlaying = playerState === PlayerState.PLAYING;
-    const canSplitLandscape = viewport.isLandscape && viewport.width >= 900 && viewport.height >= 560;
-    const isSplitLandscape = canSplitLandscape && (stageStyle === 'split' || (stageStyle === 'auto' && viewport.profile === 'tablet-landscape'));
+    const foldLayout = resolveAndroidFoldLayout(viewport.width, viewport.height, viewport.fold);
+    const isTabletop = foldLayout.isTabletopEligible;
+    const isBookSplit = !isTabletop && foldLayout.isBookSplitEligible;
+    const canSplitLandscape = !isTabletop && (
+        isBookSplit || (viewport.isLandscape && viewport.width >= 900 && viewport.height >= 560)
+    );
+    const isSplitLandscape = !isTabletop && (
+        isBookSplit
+            ? stageStyle !== 'fullscreen'
+            : (canSplitLandscape && (stageStyle === 'split' || (stageStyle === 'auto' && viewport.profile === 'tablet-landscape')))
+    );
+    const isBookAlignedSplit = isSplitLandscape && isBookSplit;
     const isCompactSplitHeight = isSplitLandscape && viewport.height < 720;
+    const stageMode = isTabletop ? 'tabletop' : isSplitLandscape ? 'split-landscape' : 'fullscreen';
     const handleToggleStageStyle = useCallback(
         () => toggleStageStyle(isSplitLandscape),
         [isSplitLandscape, toggleStageStyle],
     );
 
-    // Sync HTML attributes driving Split Stage framing; release immediately on AnimatePresence exit.
+    // Sync HTML attributes driving Split / Tabletop Stage framing; release immediately on AnimatePresence exit.
     useEffect(() => {
         const root = document.documentElement;
         if (!isPresent) {
             root.removeAttribute('data-android-stage');
+            root.removeAttribute('data-android-fold-aligned');
             root.removeAttribute('data-android-player-hud');
             return undefined;
         }
-        root.setAttribute('data-android-stage', isSplitLandscape ? 'split-landscape' : 'fullscreen');
+        root.setAttribute('data-android-stage', stageMode);
+        if (isBookAlignedSplit) {
+            root.setAttribute('data-android-fold-aligned', 'book');
+        } else {
+            root.removeAttribute('data-android-fold-aligned');
+        }
         root.setAttribute('data-android-player-hud', 'active');
         return () => {
             root.removeAttribute('data-android-stage');
+            root.removeAttribute('data-android-fold-aligned');
             root.removeAttribute('data-android-player-hud');
         };
-    }, [isPresent, isSplitLandscape]);
+    }, [isBookAlignedSplit, isPresent, stageMode]);
 
     // Warm the Lattice lyric/Pixi JS chunk off the enter path so entering Lattice never stalls on cold eval.
     useEffect(() => schedulePrewarmLatticeLyricsChunk(400), []);
@@ -131,15 +151,19 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
         splitTopBarRef, splitLikeRowRef, splitTransportRef, splitActionBarRef,
     ], []);
     const anySheetOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen;
-    const hudIdle = useWallChromeIdle(isPlaying && !anySheetOpen, undefined, {
+    const hudIdle = useWallChromeIdle(isPlaying && !anySheetOpen && !isTabletop, undefined, {
         pauseOnFocusWithin: hudFocusTargets,
     });
     const hudVisible = !hudIdle;
     const splitIdleHidden = isSplitLandscape && !hudVisible;
 
     // Keep fullscreen HUD mounted briefly when switching back to split-landscape for 220ms fade-out.
-    const [isFullscreenHudMounted, setIsFullscreenHudMounted] = useState(!isSplitLandscape);
+    const [isFullscreenHudMounted, setIsFullscreenHudMounted] = useState(!isSplitLandscape && !isTabletop);
     useEffect(() => {
+        if (isTabletop) {
+            setIsFullscreenHudMounted(false);
+            return undefined;
+        }
         if (!isSplitLandscape) {
             setIsFullscreenHudMounted(true);
             return undefined;
@@ -151,10 +175,10 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
         }
         const timer = window.setTimeout(() => setIsFullscreenHudMounted(false), FULLSCREEN_HUD_EXIT_MS);
         return () => window.clearTimeout(timer);
-    }, [isFullscreenHudMounted, isPresent, isSplitLandscape, reduceMicroMotion]);
+    }, [isFullscreenHudMounted, isPresent, isSplitLandscape, isTabletop, reduceMicroMotion]);
 
-    const showFullscreenHud = !isSplitLandscape || (isFullscreenHudMounted && !reduceMicroMotion && isPresent);
-    const isFullscreenHudExiting = isSplitLandscape && showFullscreenHud;
+    const showFullscreenHud = !isTabletop && (!isSplitLandscape || (isFullscreenHudMounted && !reduceMicroMotion && isPresent));
+    const isFullscreenHudExiting = !isTabletop && isSplitLandscape && showFullscreenHud;
     const rawArtwork = coverUrl || (currentSong ? getSongCoverUrl(currentSong) : '') || '';
     const artistLabel = currentSong ? (getSongArtistLabel(currentSong) || t('player.unknownArtist')) : '';
     const safeDuration = Number.isFinite(duration) && duration > 0
@@ -229,9 +253,19 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
                 />
             )}
 
+            {isTabletop && (
+                <TabletopStageHud
+                    {...sharedStageProps}
+                    isTablet={viewport.isTablet}
+                    isCompactBottom={foldLayout.bottomControlHeight < 300}
+                    headerArtwork={rawArtwork ? getSizedCoverUrl(rawArtwork, HEADER_ARTWORK_PX) : ''}
+                />
+            )}
+
             <SplitStageLeftPanel
                 {...sharedStageProps}
                 isSplitLandscape={isSplitLandscape}
+                isBookAligned={isBookAlignedSplit}
                 isCompactSplitHeight={isCompactSplitHeight}
                 splitIdleHidden={splitIdleHidden}
                 largeArtwork={rawArtwork ? getSizedCoverUrl(rawArtwork, LARGE_ARTWORK_PX) : ''}

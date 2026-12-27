@@ -1,4 +1,4 @@
-import type { FC, RefObject } from 'react';
+import type { CSSProperties, FC, RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, Disc3, Settings } from 'lucide-react';
@@ -16,6 +16,7 @@ import {
 
 export interface SplitStageLeftPanelProps {
     isSplitLandscape: boolean;
+    isBookAligned?: boolean;
     isCompactSplitHeight: boolean;
     splitIdleHidden: boolean;
     isDaylight: boolean;
@@ -39,6 +40,7 @@ export interface SplitStageLeftPanelProps {
 
 export const SplitStageLeftPanel: FC<SplitStageLeftPanelProps> = ({
     isSplitLandscape,
+    isBookAligned = false,
     isCompactSplitHeight,
     splitIdleHidden,
     isDaylight,
@@ -61,23 +63,30 @@ export const SplitStageLeftPanel: FC<SplitStageLeftPanelProps> = ({
 }) => {
     const { t } = useTranslation();
 
+    const panelStyle: CSSProperties & { '--folia-split-stage-left-width'?: string } = {
+        width: 'var(--folia-split-stage-left-width, 42%)',
+        paddingTop: isCompactSplitHeight
+            ? 'calc(var(--folia-safe-top) + 8px)'
+            : 'calc(var(--folia-safe-top) + 14px)',
+        paddingBottom: isCompactSplitHeight
+            ? 'calc(var(--folia-safe-bottom) + 10px)'
+            : 'calc(var(--folia-safe-bottom) + 16px)',
+        paddingLeft: 'calc(var(--folia-safe-left) + 24px)',
+    };
+    if (isBookAligned) {
+        panelStyle['--folia-split-stage-left-width'] = 'var(--android-fold-left)';
+    }
+
     return (
         <aside
             data-testid="android-split-stage-left"
             data-compact-split={isCompactSplitHeight ? 'true' : 'false'}
             data-split-idle={splitIdleHidden ? 'true' : 'false'}
+            data-fold-aligned={isBookAligned ? 'book' : undefined}
             inert={!isSplitLandscape || splitIdleHidden}
             aria-hidden={!isSplitLandscape || splitIdleHidden ? true : undefined}
-            className={`android-surface-tokens android-split-panel${isDaylight ? ' is-daylight' : ''} fixed inset-y-0 left-0 z-10 flex w-[42%] flex-col overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}${splitIdleHidden ? ' is-idle-hidden' : ''}`}
-            style={{
-                paddingTop: isCompactSplitHeight
-                    ? 'calc(var(--folia-safe-top) + 8px)'
-                    : 'calc(var(--folia-safe-top) + 14px)',
-                paddingBottom: isCompactSplitHeight
-                    ? 'calc(var(--folia-safe-bottom) + 10px)'
-                    : 'calc(var(--folia-safe-bottom) + 16px)',
-                paddingLeft: 'calc(var(--folia-safe-left) + 24px)',
-            }}
+            className={`android-surface-tokens android-split-panel${isDaylight ? ' is-daylight' : ''} fixed inset-y-0 left-0 z-10 flex flex-col overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}${splitIdleHidden ? ' is-idle-hidden' : ''}`}
+            style={panelStyle}
         >
             <div
                 ref={splitTopBarRef}

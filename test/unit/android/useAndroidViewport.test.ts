@@ -3,7 +3,8 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAndroidViewport, type AndroidViewportState } from '../../../src/components/android/useAndroidViewport';
-import { ANDROID_INSETS_CHANGED_EVENT } from '../../../src/utils/androidRuntime';
+import { ANDROID_FOLD_POSTURE_CHANGED_EVENT, ANDROID_INSETS_CHANGED_EVENT } from '../../../src/utils/android/nativePlugin';
+import { DEFAULT_ANDROID_FOLD_POSTURE } from '../../../src/utils/android/viewport';
 
 // Verifies useAndroidViewport initial classification, rAF coalescing across resize/orientation events, no-op suppression, and unmount cleanup.
 
@@ -92,6 +93,7 @@ describe('useAndroidViewport', () => {
             profile: 'phone-portrait',
             isTablet: false,
             isLandscape: false,
+            fold: DEFAULT_ANDROID_FOLD_POSTURE,
         });
 
         await act(async () => {
@@ -110,6 +112,7 @@ describe('useAndroidViewport', () => {
             profile: 'tablet-landscape',
             isTablet: true,
             isLandscape: true,
+            fold: DEFAULT_ANDROID_FOLD_POSTURE,
         });
     });
 
@@ -155,6 +158,7 @@ describe('useAndroidViewport', () => {
             profile: 'phone-landscape',
             isTablet: false,
             isLandscape: true,
+            fold: DEFAULT_ANDROID_FOLD_POSTURE,
         });
     });
 
@@ -207,6 +211,7 @@ describe('useAndroidViewport', () => {
         expect(addWindowSpy).toHaveBeenCalledWith('resize', expect.any(Function));
         expect(addWindowSpy).toHaveBeenCalledWith('orientationchange', expect.any(Function));
         expect(addWindowSpy).toHaveBeenCalledWith(ANDROID_INSETS_CHANGED_EVENT, expect.any(Function));
+        expect(addWindowSpy).toHaveBeenCalledWith(ANDROID_FOLD_POSTURE_CHANGED_EVENT, expect.any(Function));
         expect(addOrientationSpy).toHaveBeenCalledWith('change', expect.any(Function));
 
         // Schedule a pending rAF before unmounting.
@@ -223,6 +228,7 @@ describe('useAndroidViewport', () => {
         expect(removeWindowSpy).toHaveBeenCalledWith('resize', expect.any(Function));
         expect(removeWindowSpy).toHaveBeenCalledWith('orientationchange', expect.any(Function));
         expect(removeWindowSpy).toHaveBeenCalledWith(ANDROID_INSETS_CHANGED_EVENT, expect.any(Function));
+        expect(removeWindowSpy).toHaveBeenCalledWith(ANDROID_FOLD_POSTURE_CHANGED_EVENT, expect.any(Function));
         expect(removeOrientationSpy).toHaveBeenCalledWith('change', expect.any(Function));
 
         // Further events after unmount must not schedule new frames.
@@ -264,6 +270,7 @@ describe('useAndroidViewport', () => {
             profile: 'tablet-portrait',
             isTablet: true,
             isLandscape: false,
+            fold: DEFAULT_ANDROID_FOLD_POSTURE,
         });
 
         // Entering top-bottom split-screen updates data-android-multi-window and fires folia-android-insets-changed without resize.
@@ -280,6 +287,7 @@ describe('useAndroidViewport', () => {
             profile: 'tablet-landscape',
             isTablet: true,
             isLandscape: true,
+            fold: DEFAULT_ANDROID_FOLD_POSTURE,
         });
 
         // Exiting multi-window restores portrait lock on the next insets-changed event.
@@ -296,6 +304,7 @@ describe('useAndroidViewport', () => {
             profile: 'tablet-portrait',
             isTablet: true,
             isLandscape: false,
+            fold: DEFAULT_ANDROID_FOLD_POSTURE,
         });
     });
 });
