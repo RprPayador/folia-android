@@ -201,17 +201,15 @@ export const updateSonnetShot = (
     const audioPower = audioPowerValue?.get() ?? 0;
     const audioVocal = audioBands?.vocal?.get() ?? 0;
 
-    if ((view.mgLayer as any).updateTime) {
-        (view.mgLayer as any).updateTime(
-            time,
-            view.shot.cues,
-            view.shot.startTime,
-            view.shot.endTime,
-            audioBass,
-            audioPower,
-            audioVocal,
-        );
-    }
+    view.mgLayer.updateTime(
+        time,
+        view.shot.cues,
+        view.shot.startTime,
+        view.shot.endTime,
+        audioBass,
+        audioPower,
+        audioVocal,
+    );
 
     view.segments.forEach(segmentView => {
         const guide = segmentView.guide;
@@ -221,9 +219,9 @@ export const updateSonnetShot = (
             const guideProgress = clamp01(
                 (time - guide.startTime) / Math.max(0.001, guide.endTime - guide.startTime),
             );
-            if ((guide as any).update) {
+            if (guide.update) {
                 guide.container.alpha = guide.maxAlpha;
-                (guide as any).update(guideProgress);
+                guide.update(guideProgress);
             } else {
                 const eased = easeSonnetInOut(guideProgress);
                 guide.container.alpha = Math.sin(eased * Math.PI) * guide.maxAlpha;
