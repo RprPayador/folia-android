@@ -5,7 +5,7 @@ import { ArrowLeft, Disc3, Loader2, Music2, Play, RefreshCw } from 'lucide-react
 import type { LocalSong, SongResult } from '../../types';
 import type { OmniCollection, ProviderCollection } from '../../types/onlineMusic';
 import { omni } from '../../services/onlineMusic/omni';
-import { getFoliaPlaylist } from '../../services/foliaPlaylist/foliaPlaylistService';
+import { useFoliaPlaylistContent, useFoliaPlaylistsStore } from '../../stores/useFoliaPlaylistsStore';
 import { buildLocalEntrySong } from '../../services/foliaPlaylist/foliaPlaylistRows';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { loadImagePixels } from '../../utils/colorExtractor';
@@ -293,10 +293,10 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     onClose,
 }) => {
     const { t } = useTranslation();
-    const [tracks, setTracks] = useState<SongResult[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
+    const [remoteTracks, setRemoteTracks] = useState<SongResult[]>([]);
+    const [remoteIsLoading, setRemoteIsLoading] = useState(true);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
-    const [hasError, setHasError] = useState(false);
+    const [remoteHasError, setRemoteHasError] = useState(false);
     const [loadMoreError, setLoadMoreError] = useState(false);
     const [hasMore, setHasMore] = useState(false);
     const [nextOffset, setNextOffset] = useState(0);
@@ -311,12 +311,64 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         panelRef,
         onClose,
     });
-    const tracksRef = useRef(tracks);
-    tracksRef.current = tracks;
-    const localSongsRef = useRef(localSongs);
-    localSongsRef.current = localSongs;
 
     const effectiveProviderId = collection.providerId || providerId;
+    const isFoliaPlaylist = collection.type === 'folia_playlist';
+    const isLocalCollection = collection.type === 'local_all'
+        || collection.type === 'local_album'
+        || collection.type === 'local_artist';
+    const localAlbumName = typeof collection.providerData?.localAlbumName === 'string'
+        ? collection.providerData.localAlbumName
+        : null;
+    const localArtistName = typeof collection.providerData?.localArtistName === 'string'
+        ? collection.providerData.localArtistName
+        : null;
+
+    const foliaPlaylistContent = useFoliaPlaylistContent(isFoliaPlaylist ? String(collection.id) : null);
+
+    const foliaPlaylistTracks = useMemo<SongResult[]>(() => (
+        isFoliaPlaylist && foliaPlaylistContent.playlist
+            ? foliaPlaylistContent.playlist.entries.map(entry => entry.song)
+            : []
+    ), [foliaPlaylistContent.playlist, isFoliaPlaylist]);
+
+    const localDerivedTracks = useMemo<SongResult[]>(() => {
+        if (!isLocalCollection) return [];
+        const matched = collection.type === 'local_album'
+            ? (localAlbumName !== null
+                ? localSongs.filter(song => (
+                    (song.onlineMetadata?.album?.name || song.importedMetadata.albumName || '') === localAlbumName
+                ))
+                : [])
+            : collection.type === 'local_artist'
+                ? (localArtistName !== null
+                    ? localSongs.filter(song => matchesLocalSongArtist(song, localArtistName))
+                    : [])
+                : localSongs;
+        return matched.map(buildLocalEntrySong);
+    }, [collection.type, isLocalCollection, localAlbumName, localArtistName, localSongs]);
+
+    const tracks = isFoliaPlaylist
+        ? foliaPlaylistTracks
+        : isLocalCollection
+            ? localDerivedTracks
+            : remoteTracks;
+    const isLoading = isFoliaPlaylist
+        ? (!foliaPlaylistContent.isLoaded && !foliaPlaylistContent.isFailed)
+        : isLocalCollection
+            ? false
+            : remoteIsLoading;
+    const hasError = isFoliaPlaylist
+        ? foliaPlaylistContent.isFailed
+        : isLocalCollection
+            ? false
+            : remoteHasError;
+    const effectiveHasMore = isFoliaPlaylist || isLocalCollection ? false : hasMore;
+    const effectiveIsLoadingMore = isFoliaPlaylist || isLocalCollection ? false : isLoadingMore;
+    const effectiveLoadMoreError = isFoliaPlaylist || isLocalCollection ? false : loadMoreError;
+
+    const tracksRef = useRef(tracks);
+    tracksRef.current = tracks;
 
     const buildOmniCollection = useCallback((): OmniCollection => ({
         ...collection,
@@ -325,82 +377,73 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
 
     const loadInitial = useCallback(async () => {
         const gen = ++requestGenRef.current;
+        if (isFoliaPlaylist || isLocalCollection) {
+            setRemoteIsLoading(false);
+            setRemoteHasError(false);
+            setLoadMoreError(false);
+            setHasMore(false);
+            setNextOffset(0);
+            return;
+        }
         scrollTopRef.current = 0;
-        setIsLoading(true);
-        setHasError(false);
+        setRemoteIsLoading(true);
+        setRemoteHasError(false);
         setLoadMoreError(false);
-        setTracks([]);
+        setRemoteTracks([]);
         setHasMore(false);
         setNextOffset(0);
         try {
-            if (collection.type === 'folia_playlist') {
-                const playlist = await getFoliaPlaylist(String(collection.id));
-                if (requestGenRef.current !== gen) return;
-                const entrySongs = playlist ? playlist.entries.map(entry => entry.song) : [];
-                setTracks(entrySongs);
-                setHasMore(false);
-                setNextOffset(entrySongs.length);
-            } else if (collection.type === 'local_all' || collection.type === 'local_album' || collection.type === 'local_artist') {
-                const albumFilter = typeof collection.providerData?.localAlbumName === 'string'
-                    ? collection.providerData.localAlbumName
-                    : null;
-                const artistFilter = typeof collection.providerData?.localArtistName === 'string'
-                    ? collection.providerData.localArtistName
-                    : null;
-                const matched = collection.type === 'local_album'
-                    ? (albumFilter !== null
-                        ? localSongsRef.current.filter(song => (
-                            (song.onlineMetadata?.album?.name || song.importedMetadata.albumName || '') === albumFilter
-                        ))
-                        : [])
-                    : collection.type === 'local_artist'
-                        ? (artistFilter !== null
-                            ? localSongsRef.current.filter(song => matchesLocalSongArtist(song, artistFilter))
-                            : [])
-                        : localSongsRef.current;
-                const converted = matched.map(buildLocalEntrySong);
-                if (requestGenRef.current !== gen) return;
-                setTracks(converted);
-                setHasMore(false);
-                setNextOffset(converted.length);
-            } else if (collection.type === 'daily_recommendations') {
+            if (collection.type === 'daily_recommendations') {
                 const dailySongs = await omni.getProviderDailySongs(effectiveProviderId);
                 if (requestGenRef.current !== gen) return;
-                setTracks(dailySongs);
+                setRemoteTracks(dailySongs);
                 setHasMore(false);
                 setNextOffset(dailySongs.length);
             } else if (collection.type === 'artist') {
                 const page = await omni.getArtistSongs(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: 0 });
                 if (requestGenRef.current !== gen) return;
-                setTracks(page.items);
+                setRemoteTracks(page.items);
                 setHasMore(page.hasMore);
                 setNextOffset(page.nextOffset);
             } else {
                 const page = await omni.getCollectionTracks(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: 0 });
                 if (requestGenRef.current !== gen) return;
-                setTracks(page.items);
+                setRemoteTracks(page.items);
                 setHasMore(page.hasMore);
                 setNextOffset(page.nextOffset);
             }
         } catch (error) {
             console.warn('[AndroidCollectionDetail] Failed to load collection tracks', error);
             if (requestGenRef.current === gen) {
-                setHasError(true);
+                setRemoteHasError(true);
             }
         } finally {
             if (requestGenRef.current === gen) {
-                setIsLoading(false);
+                setRemoteIsLoading(false);
             }
         }
-    }, [buildOmniCollection, collection.id, collection.providerData?.localAlbumName, collection.providerData?.localArtistName, collection.type, effectiveProviderId]);
+    }, [buildOmniCollection, collection.type, effectiveProviderId, isFoliaPlaylist, isLocalCollection]);
 
     useEffect(() => {
+        scrollTopRef.current = 0;
         setIsStickyTitleVisible(false);
+    }, [collection.id, collection.type, effectiveProviderId, localAlbumName, localArtistName]);
+
+    useEffect(() => {
         void loadInitial();
     }, [loadInitial]);
 
+    const handleRefresh = useCallback(() => {
+        if (isFoliaPlaylist) {
+            void useFoliaPlaylistsStore.getState().refresh();
+            return;
+        }
+        if (isLocalCollection) return;
+        void loadInitial();
+    }, [isFoliaPlaylist, isLocalCollection, loadInitial]);
+
     const loadMore = useCallback(async () => {
-        if (isLoadingMore || !hasMore) return;
+        if (isFoliaPlaylist || isLocalCollection || isLoadingMore || !hasMore) return;
         const gen = requestGenRef.current;
         setIsLoadingMore(true);
         setLoadMoreError(false);
@@ -409,7 +452,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                 ? await omni.getArtistSongs(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: nextOffset })
                 : await omni.getCollectionTracks(buildOmniCollection(), { limit: TRACKS_PAGE_SIZE, offset: nextOffset });
             if (requestGenRef.current !== gen) return;
-            setTracks(prev => [...prev, ...page.items]);
+            setRemoteTracks(prev => [...prev, ...page.items]);
             setHasMore(page.hasMore);
             setNextOffset(page.nextOffset);
         } catch (error) {
@@ -422,7 +465,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                 setIsLoadingMore(false);
             }
         }
-    }, [buildOmniCollection, collection.type, hasMore, isLoadingMore, nextOffset]);
+    }, [buildOmniCollection, collection.type, hasMore, isFoliaPlaylist, isLoadingMore, isLocalCollection, nextOffset]);
 
     const handlePlayTrack = useCallback((song: SongResult) => {
         onPlaySong(song, tracksRef.current);
@@ -440,15 +483,12 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         || collection.description
         || '';
     const extraDescription = collection.description && collection.description !== subtitle ? collection.description : '';
-    const isLocalCollection = collection.type === 'local_all'
-        || collection.type === 'local_album'
-        || collection.type === 'local_artist';
-    const sourceLabel = collection.type === 'folia_playlist'
+    const sourceLabel = isFoliaPlaylist
         ? t('android.nav.folia')
         : isLocalCollection
             ? t('android.nav.local')
             : omni.getProviderLabel(effectiveProviderId);
-    const sourceMark = collection.type !== 'folia_playlist' && !isLocalCollection
+    const sourceMark = !isFoliaPlaylist && !isLocalCollection
         ? omni.getProviderMark(effectiveProviderId)
         : null;
     const countLabel = tracks.length > 0 ? tracks.length : (collection.trackCount ?? 0);
@@ -544,7 +584,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const heroHeight = measuredHeroHeight ?? fallbackHeroHeight;
     const stickyTitleThreshold = Math.max(96, heroHeight - 72);
     const footerHeight = FOOTER_BASE_HEIGHT
-        + (hasMore ? (loadMoreError ? FOOTER_LOAD_MORE_ERROR_EXTRA : FOOTER_LOAD_MORE_EXTRA) : 0)
+        + (effectiveHasMore ? (effectiveLoadMoreError ? FOOTER_LOAD_MORE_ERROR_EXTRA : FOOTER_LOAD_MORE_EXTRA) : 0)
         + (Number.isFinite(safeBottomPx) && safeBottomPx > 0 ? Math.ceil(safeBottomPx) : 0);
     const handleDetailScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
         const nextScrollTop = event.currentTarget.scrollTop;
@@ -579,9 +619,9 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         localSourceLabel,
         unavailableTagLabel,
         videoTagLabel,
-        hasMore,
-        isLoadingMore,
-        loadMoreError,
+        hasMore: effectiveHasMore,
+        isLoadingMore: effectiveIsLoadingMore,
+        loadMoreError: effectiveLoadMoreError,
         loadMoreLabel,
         loadFailedLabel,
         retryLabel,
@@ -590,13 +630,13 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         onLoadMore: handleLoadMoreClick,
     }), [
         currentSongKey,
+        effectiveHasMore,
+        effectiveIsLoadingMore,
+        effectiveLoadMoreError,
         handleLoadMoreClick,
         handlePlayTrack,
-        hasMore,
         heroNode,
-        isLoadingMore,
         loadFailedLabel,
-        loadMoreError,
         loadMoreLabel,
         localSourceLabel,
         retryLabel,
@@ -651,7 +691,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                 </div>
                 <button
                     type="button"
-                    onClick={() => { void loadInitial(); }}
+                    onClick={handleRefresh}
                     aria-label={refreshLabel}
                     className="android-chrome-button is-icon shrink-0"
                 >
@@ -684,7 +724,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
                                 <div className="android-notice-actions">
                                     <button
                                         type="button"
-                                        onClick={() => { void loadInitial(); }}
+                                        onClick={handleRefresh}
                                         className="android-chrome-button is-primary"
                                     >
                                         {t('android.actions.retry')}

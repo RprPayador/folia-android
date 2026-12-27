@@ -57,6 +57,7 @@ const prepareLocalCoverBlobMock = vi.hoisted(() => vi.fn(async () => ({ assetId:
 vi.mock('@/services/localCoverAssetService', () => ({
     prepareLocalCoverBlob: prepareLocalCoverBlobMock,
     stageLocalCoverAsset: vi.fn(),
+    deleteUnreferencedLocalCoverAssets: vi.fn(async () => undefined),
 }));
 
 import { getLocalLibraryAvailability } from '@/services/localLibraryAvailability';

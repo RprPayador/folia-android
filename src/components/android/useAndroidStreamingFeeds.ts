@@ -10,6 +10,7 @@ import type {
     ProviderMark,
     ProviderPage,
 } from '../../types/onlineMusic';
+import { mergeUniqueByKey, resolveNextSectionCursor } from '../../services/onlineMusic/exploreCursor';
 import { omni } from '../../services/onlineMusic/omni';
 import { getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import type { AndroidStreamingSubTab } from './androidUiStore';
@@ -89,7 +90,7 @@ interface ProviderRecFeedState {
         reachedEnd?: boolean;
         moreError?: boolean;
     }>;
-    loadingMoreSectionId?: string | null;
+    loadingMoreSectionIds: string[];
 }
 
 const albumCollectionKey = (col: ProviderCollection): string => (
@@ -318,6 +319,16 @@ export const useAndroidStreamingFeeds = ({
     const recommendationKeys = useRef(new Map<OnlineProviderId, string>());
     const albumStatesRef = useRef<Record<string, ProviderAlbumFeedState>>({});
     const loadingMoreAlbumsRef = useRef<Set<string>>(new Set());
+    const inFlightSectionKeysRef = useRef<Set<string>>(new Set());
+
+    const clearProviderInFlightSections = useCallback((providerId: OnlineProviderId) => {
+        const prefix = `${providerId}:`;
+        for (const inFlightKey of Array.from(inFlightSectionKeysRef.current)) {
+            if (inFlightKey.startsWith(prefix)) {
+                inFlightSectionKeysRef.current.delete(inFlightKey);
+            }
+        }
+    }, []);
 
     albumStatesRef.current = albumStates;
 
@@ -475,10 +486,11 @@ export const useAndroidStreamingFeeds = ({
         const key = `rec:${providerId}`;
         const gen = (generationRef.current[key] ?? 0) + 1;
         generationRef.current[key] = gen;
+        clearProviderInFlightSections(providerId);
         if (!useExplorePrimary && !provider.user) {
             setRecStates(prev => ({
                 ...prev,
-                [providerId]: { status: 'idle', ownerKey, recommendedSections: [] },
+                [providerId]: { status: 'idle', ownerKey, recommendedSections: [], loadingMoreSectionIds: [] },
             }));
             return;
         }
@@ -491,6 +503,7 @@ export const useAndroidStreamingFeeds = ({
                     status: 'loading',
                     ownerKey,
                     recommendedSections: existing?.ownerKey === ownerKey ? existing.recommendedSections : [],
+                    loadingMoreSectionIds: [],
                 },
             };
         });
@@ -515,6 +528,7 @@ export const useAndroidStreamingFeeds = ({
                         status: 'ready',
                         ownerKey,
                         recommendedSections: sections,
+                        loadingMoreSectionIds: [],
                     },
                 }));
                 return;
@@ -565,6 +579,7 @@ export const useAndroidStreamingFeeds = ({
                             songs: [],
                         },
                     ],
+                    loadingMoreSectionIds: [],
                 },
             }));
         } catch (error) {
@@ -577,10 +592,11 @@ export const useAndroidStreamingFeeds = ({
                     status: 'error',
                     ownerKey,
                     recommendedSections: [],
+                    loadingMoreSectionIds: [],
                 },
             }));
         }
-    }, [refreshEpoch, t]);
+    }, [clearProviderInFlightSections, refreshEpoch, t]);
 
     useEffect(() => {
         if (!enabled) return;
@@ -604,16 +620,22 @@ export const useAndroidStreamingFeeds = ({
             ? sectionId.slice(`rec:${providerId}:`.length)
             : sectionId;
         if (normalizedSectionId === MUSIC_FEED_SECTION) return;
+        const inFlightKey = `${providerId}:${normalizedSectionId}`;
+        if (inFlightSectionKeysRef.current.has(inFlightKey)) return;
+        inFlightSectionKeysRef.current.add(inFlightKey);
         const key = `rec:${providerId}`;
         const generation = generationRef.current[key];
         setRecStates(prev => {
             const cur = prev[providerId];
             if (!cur) return prev;
+            const nextLoadingIds = cur.loadingMoreSectionIds.includes(normalizedSectionId)
+                ? cur.loadingMoreSectionIds
+                : [...cur.loadingMoreSectionIds, normalizedSectionId];
             return {
                 ...prev,
                 [providerId]: {
                     ...cur,
-                    loadingMoreSectionId: normalizedSectionId,
+                    loadingMoreSectionIds: nextLoadingIds,
                     recommendedSections: cur.recommendedSections.map(sec => (
                         sec.id === normalizedSectionId && sec.moreError
                             ? { ...sec, moreError: false }
@@ -633,16 +655,22 @@ export const useAndroidStreamingFeeds = ({
                     ...prev,
                     [providerId]: {
                         ...cur,
-                        loadingMoreSectionId: null,
+                        loadingMoreSectionIds: cur.loadingMoreSectionIds.filter(id => id !== normalizedSectionId),
                         recommendedSections: cur.recommendedSections.map(sec => {
                             if (sec.id !== normalizedSectionId || sec.moreCursor !== cursor) return sec;
-                            const nextCursor = sec.id === DISCOVER_SECTION && page.moreCursor === cursor
-                                ? undefined
-                                : page.moreCursor;
+                            const nextCursor = resolveNextSectionCursor(cursor, page.moreCursor);
                             return {
                                 ...sec,
-                                items: [...sec.items, ...appended.items],
-                                songs: [...sec.songs, ...appended.songs],
+                                items: mergeUniqueByKey(
+                                    sec.items,
+                                    appended.items,
+                                    item => `${item.collection.type}:${String(item.collection.id)}`,
+                                ),
+                                songs: mergeUniqueByKey(
+                                    sec.songs,
+                                    appended.songs,
+                                    entry => String(entry.song.id),
+                                ),
                                 moreCursor: nextCursor,
                                 reachedEnd: !nextCursor,
                                 moreError: false,
@@ -661,7 +689,7 @@ export const useAndroidStreamingFeeds = ({
                     ...prev,
                     [providerId]: {
                         ...cur,
-                        loadingMoreSectionId: null,
+                        loadingMoreSectionIds: cur.loadingMoreSectionIds.filter(id => id !== normalizedSectionId),
                         recommendedSections: cur.recommendedSections.map(sec => (
                             sec.id === normalizedSectionId
                                 ? { ...sec, moreError: true }
@@ -670,6 +698,10 @@ export const useAndroidStreamingFeeds = ({
                     },
                 };
             });
+        } finally {
+            if (generationRef.current[key] === generation) {
+                inFlightSectionKeysRef.current.delete(inFlightKey);
+            }
         }
     }, [selectedProviders]);
 
@@ -944,7 +976,7 @@ export const useAndroidStreamingFeeds = ({
                     signedIn: Boolean(provider.user),
                     error: state?.status === 'error' && sec.items.length === 0 && sec.songs.length === 0,
                     moreCursor: sec.moreCursor,
-                    isLoadingMore: state?.loadingMoreSectionId === sec.id,
+                    isLoadingMore: Boolean(state?.loadingMoreSectionIds.includes(sec.id)),
                     isRefreshing: Boolean(refreshingProviders[provider.providerId]),
                     reachedEnd: sec.reachedEnd,
                     moreError: sec.moreError,

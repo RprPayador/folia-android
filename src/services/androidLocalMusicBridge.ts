@@ -36,7 +36,11 @@ import {
     saveToCache,
 } from './db';
 import { removeDeletedLocalSongsFromFoliaPlaylists } from './foliaPlaylist/foliaPlaylistService';
-import { prepareLocalCoverBlob, type PreparedLocalCoverBlob } from './localCoverAssetService';
+import {
+    deleteUnreferencedLocalCoverAssets,
+    prepareLocalCoverBlob,
+    type PreparedLocalCoverBlob,
+} from './localCoverAssetService';
 
 const ANDROID_LOCAL_ROOTS_CACHE_KEY = 'android_local_roots';
 const SNAPSHOT_HASH_SEED = 2166136261;
@@ -596,6 +600,7 @@ const scanAndPersistAndroidRoot = async (
         return pending;
     };
 
+    const staleEmbeddedCoverAssetIds: string[] = [];
     const resolvedTracks = await Promise.all(scanResult.audioTracks.map(async (track): Promise<LocalSong | null> => {
         const existingSong = existingSongsByPath.get(track.relativePath);
         if (existingSong && keptUnreadableSongIds.has(existingSong.id)) return null;
@@ -711,6 +716,18 @@ const scanAndPersistAndroidRoot = async (
             ? existingSong.localTranslationLyricsContent
             : (sidecarTranslation ? await resolveSidecarLyric(sidecarTranslation.record) : undefined);
         const titleOrigin = existingSong?.titleOrigin || 'import';
+        const nextCoverAssetId = resolvedFolderCoverAssetId;
+        const nextCoverSource: LocalSong['localCoverSource'] = resolvedFolderCoverAssetId ? 'folder' : undefined;
+        if (existingSong) {
+            embeddedCoverMissingCache.delete(existingSong.id);
+            if (
+                existingSong.localCoverSource === 'embedded'
+                && existingSong.localCoverAssetId
+                && existingSong.localCoverAssetId !== nextCoverAssetId
+            ) {
+                staleEmbeddedCoverAssetIds.push(existingSong.localCoverAssetId);
+            }
+        }
 
         return {
             ...existingSong,
@@ -734,11 +751,8 @@ const scanAndPersistAndroidRoot = async (
             trackNumber: track.trackNumber,
             discNumber: track.discNumber,
             embeddedMetadataVersion: hooks.embeddedMetadataVersion,
-            localCoverAssetId: resolvedFolderCoverAssetId
-                ?? (existingSong?.localCoverSource === 'embedded' ? existingSong.localCoverAssetId : undefined),
-            localCoverSource: resolvedFolderCoverAssetId
-                ? 'folder'
-                : (existingSong?.localCoverSource === 'embedded' ? 'embedded' : undefined),
+            localCoverAssetId: nextCoverAssetId,
+            localCoverSource: nextCoverSource,
             localCoverNeedsAssetMigration: undefined,
             hasManualLyricSelection: existingSong?.hasManualLyricSelection ?? false,
             folderName: track.folderName,
@@ -790,6 +804,9 @@ const scanAndPersistAndroidRoot = async (
     await saveAndroidLocalRoots(roots);
     for (let i = 0; i < songsToPersist.length; i += SAVE_SONGS_BATCH_SIZE) {
         await saveLocalSongs(songsToPersist.slice(i, i + SAVE_SONGS_BATCH_SIZE));
+    }
+    if (staleEmbeddedCoverAssetIds.length > 0) {
+        await deleteUnreferencedLocalCoverAssets(staleEmbeddedCoverAssetIds);
     }
     await saveLocalLibrarySnapshot(snapshot);
 
@@ -1013,13 +1030,19 @@ export const reauthorizeAndroidLocalRoot = async (
     const rootsBefore = await getAndroidLocalRoots();
     const previousTreeUri = rootsBefore[rootFolderName]?.treeUri;
 
-    const result = await scanAndPersistAndroidRoot(
-        picked.treeUri,
-        rootFolderName,
-        picked.displayName?.trim() || rootFolderName,
-        hooks,
-        { reauthorizing: true },
-    );
+    let result: ScanAndPersistResult;
+    try {
+        result = await scanAndPersistAndroidRoot(
+            picked.treeUri,
+            rootFolderName,
+            picked.displayName?.trim() || rootFolderName,
+            hooks,
+            { reauthorizing: true },
+        );
+    } catch (error) {
+        await releaseTreeUriIfUnreferenced(picked.treeUri, rootsBefore, rootFolderName);
+        throw error;
+    }
     if (result.mismatch) {
         await releaseTreeUriIfUnreferenced(picked.treeUri, rootsBefore, rootFolderName);
         return 'mismatch';

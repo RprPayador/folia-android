@@ -1,8 +1,13 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { UnifiedSong } from '../../../src/types';
-import type { ProviderCollection, ProviderExploreSection } from '../../../src/types/onlineMusic';
+import type { ProviderAccountSummary, ProviderCollection, ProviderExploreItem, ProviderExploreSection } from '../../../src/types/onlineMusic';
+import { mergeUniqueByKey, resolveNextSectionCursor } from '../../../src/services/onlineMusic/exploreCursor';
+import { omni } from '../../../src/services/onlineMusic/omni';
 import {
     collectBandcampFeedQueue,
     playBandcampFeedQueue,
@@ -16,6 +21,7 @@ import {
     buildExploreSectionBlocks,
     orderSoundCloudExploreSections,
     splitExploreSectionEntries,
+    useAndroidStreamingFeeds,
 } from '../../../src/components/android/useAndroidStreamingFeeds';
 import { readLatestMusicFeed, readOlderMusicFeedPage } from '../../../src/components/android/useBandcampMusicFeed';
 
@@ -375,5 +381,255 @@ describe('Bandcamp Music Feed queue (one song per album)', () => {
         expect(isProviderFeedSection({ id: 'rec:bandcamp:bandcamp-discover' })).toBe(false);
         expect(isBandcampMusicFeedSection({ id: 'rec:bandcamp:bandcamp-music-feed' })).toBe(true);
         expect(isBandcampMusicFeedSection({ id: 'rec:soundcloud:soundcloud-feed' })).toBe(false);
+    });
+});
+
+describe('exploreCursor pure utilities', () => {
+    it('resolveNextSectionCursor returns undefined on empty or self-repeating cursor and forwards new cursors', () => {
+        expect(resolveNextSectionCursor('c1', undefined)).toBeUndefined();
+        expect(resolveNextSectionCursor('c1', '')).toBeUndefined();
+        expect(resolveNextSectionCursor('c1', 'c1')).toBeUndefined();
+        expect(resolveNextSectionCursor(undefined, 'c2')).toBe('c2');
+        expect(resolveNextSectionCursor('c1', 'c2')).toBe('c2');
+    });
+
+    it('mergeUniqueByKey appends only unseen entries in order and deduplicates incoming duplicates', () => {
+        const existing = [{ id: 'a' }, { id: 'b' }];
+        const incoming = [{ id: 'b' }, { id: 'c' }, { id: 'c' }, { id: 'd' }];
+        expect(mergeUniqueByKey(existing, incoming, item => item.id)).toEqual([
+            { id: 'a' },
+            { id: 'b' },
+            { id: 'c' },
+            { id: 'd' },
+        ]);
+        expect(mergeUniqueByKey(existing, [], item => item.id)).toEqual(existing);
+    });
+});
+
+describe('useAndroidStreamingFeeds explore pagination guard, deduplication, and concurrency', () => {
+    const createDeferred = <T,>() => {
+        let resolve!: (value: T) => void;
+        let reject!: (error: unknown) => void;
+        const promise = new Promise<T>((res, rej) => {
+            resolve = res;
+            reject = rej;
+        });
+        return { promise, resolve, reject };
+    };
+
+    const soundCloudProvider: ProviderAccountSummary = {
+        providerId: 'soundcloud',
+        displayName: 'SoundCloud',
+        shortName: 'SoundCloud',
+        availability: { configured: true },
+        status: 'authenticated',
+        hydration: 'ready',
+        user: { id: 'sc-user-1', nickname: 'Listener' },
+        collections: [],
+    };
+
+    const makeCardEntry = (id: string): ProviderExploreItem => ({
+        kind: 'collection',
+        collection: {
+            providerId: 'soundcloud',
+            id,
+            name: `Playlist ${id}`,
+            type: 'playlist',
+        },
+    });
+
+    const makeSongEntry = (id: string): ProviderExploreItem => ({
+        kind: 'song',
+        song: song(id, `Track ${id}`),
+    });
+
+    let container: HTMLDivElement | null = null;
+    let root: Root | null = null;
+
+    afterEach(() => {
+        if (root) {
+            act(() => {
+                root?.unmount();
+            });
+            root = null;
+        }
+        container?.remove();
+        container = null;
+        vi.restoreAllMocks();
+    });
+
+    const mountFeedsHook = () => {
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        let latest!: ReturnType<typeof useAndroidStreamingFeeds>;
+        const Harness: React.FC = () => {
+            latest = useAndroidStreamingFeeds({
+                enabled: true,
+                activeSubTab: 'recommended',
+                providers: [soundCloudProvider],
+                selectedSourceIds: ['soundcloud'],
+                fallbackPlaylists: [],
+            });
+            return null;
+        };
+
+        act(() => {
+            root!.render(React.createElement(Harness));
+        });
+
+        return {
+            get current() {
+                return latest;
+            },
+        };
+    };
+
+    it('guards non-discover sections against repeating cursors and deduplicates appended items and songs', async () => {
+        vi.spyOn(omni, 'getProviderCapabilities').mockReturnValue({
+            playlists: true,
+            albums: false,
+            recommendations: false,
+            explore: true,
+        } as unknown as ReturnType<typeof omni.getProviderCapabilities>);
+        vi.spyOn(omni, 'getProviderMark').mockReturnValue({ letter: 'S', color: '#ff5500' });
+        vi.spyOn(omni, 'getProviderLabel').mockReturnValue('SoundCloud');
+        vi.spyOn(omni, 'getProviderExploreFeed').mockResolvedValue({
+            sections: [
+                {
+                    id: 'sc-sel-mix',
+                    title: 'Mix',
+                    items: [makeCardEntry('mix-1'), makeSongEntry('sc-s1')],
+                    moreCursor: 'same-cursor',
+                },
+            ],
+        });
+        const getMoreSpy = vi.spyOn(omni, 'getProviderExploreSectionItems').mockResolvedValue({
+            items: [
+                makeCardEntry('mix-1'),
+                makeCardEntry('mix-2'),
+                makeSongEntry('sc-s1'),
+                makeSongEntry('sc-s2'),
+            ],
+            moreCursor: 'same-cursor',
+        });
+
+        const hook = mountFeedsHook();
+        await vi.waitFor(() => {
+            const mix = hook.current.recommendedSections.find(sec => sec.id === 'rec:soundcloud:sc-sel-mix');
+            expect(mix?.items).toHaveLength(1);
+        });
+
+        await act(async () => {
+            await hook.current.loadMoreExploreSection('soundcloud', 'rec:soundcloud:sc-sel-mix', 'same-cursor');
+        });
+
+        expect(getMoreSpy).toHaveBeenCalledTimes(1);
+        const mix = hook.current.recommendedSections.find(sec => sec.id === 'rec:soundcloud:sc-sel-mix');
+        expect(mix?.items.map(item => item.collection.id)).toEqual(['mix-1', 'mix-2']);
+        expect(mix?.songs?.map(entry => entry.song.id)).toEqual(['sc-s1', 'sc-s2']);
+        expect(mix?.moreCursor).toBeUndefined();
+        expect(mix?.hasMore).toBe(false);
+        expect(mix?.reachedEnd).toBe(true);
+        expect(mix?.isLoadingMore).toBe(false);
+    });
+
+    it('isolates per-section loading states across concurrent sections, blocks same-section re-entry, and releases locks on refresh', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        vi.spyOn(omni, 'getProviderCapabilities').mockReturnValue({
+            playlists: true,
+            albums: false,
+            recommendations: false,
+            explore: true,
+        } as unknown as ReturnType<typeof omni.getProviderCapabilities>);
+        vi.spyOn(omni, 'getProviderMark').mockReturnValue({ letter: 'S', color: '#ff5500' });
+        vi.spyOn(omni, 'getProviderLabel').mockReturnValue('SoundCloud');
+        vi.spyOn(omni, 'getProviderExploreFeed').mockResolvedValue({
+            sections: [
+                {
+                    id: 'sc-sel-mix',
+                    title: 'Mix',
+                    items: [makeCardEntry('mix-1')],
+                    moreCursor: 'cursor-a',
+                },
+                {
+                    id: 'sc-sel-albums-for-you',
+                    title: 'Albums',
+                    items: [makeCardEntry('al-1')],
+                    moreCursor: 'cursor-b',
+                },
+            ],
+        });
+
+        const deferredA = createDeferred<{ items: ProviderExploreItem[]; moreCursor?: string }>();
+        const deferredB = createDeferred<{ items: ProviderExploreItem[]; moreCursor?: string }>();
+        const deferredAAfterRefresh = createDeferred<{ items: ProviderExploreItem[]; moreCursor?: string }>();
+        const getMoreSpy = vi.spyOn(omni, 'getProviderExploreSectionItems')
+            .mockImplementationOnce(() => deferredA.promise)
+            .mockImplementationOnce(() => deferredB.promise)
+            .mockImplementationOnce(() => deferredAAfterRefresh.promise);
+
+        const hook = mountFeedsHook();
+        await vi.waitFor(() => {
+            expect(hook.current.recommendedSections.find(sec => sec.id === 'rec:soundcloud:sc-sel-mix')?.moreCursor).toBe('cursor-a');
+        });
+
+        // Start loading section A, attempt duplicate re-entry on A, and concurrently start section B.
+        let reqA!: Promise<void>;
+        let reqADup!: Promise<void>;
+        let reqB!: Promise<void>;
+        act(() => {
+            reqA = hook.current.loadMoreExploreSection('soundcloud', 'rec:soundcloud:sc-sel-mix', 'cursor-a');
+            reqADup = hook.current.loadMoreExploreSection('soundcloud', 'rec:soundcloud:sc-sel-mix', 'cursor-a');
+            reqB = hook.current.loadMoreExploreSection('soundcloud', 'rec:soundcloud:sc-sel-albums-for-you', 'cursor-b');
+        });
+
+        // Duplicate call for section A must be blocked.
+        expect(getMoreSpy).toHaveBeenCalledTimes(2);
+        expect(hook.current.recommendedSections.find(sec => sec.id === 'rec:soundcloud:sc-sel-mix')?.isLoadingMore).toBe(true);
+        expect(hook.current.recommendedSections.find(sec => sec.id === 'rec:soundcloud:sc-sel-albums-for-you')?.isLoadingMore).toBe(true);
+
+        // Section A fails first: only A clears isLoadingMore and sets moreError; B stays loading.
+        await act(async () => {
+            deferredA.reject(new Error('network timeout'));
+            await Promise.all([reqA, reqADup]);
+        });
+
+        const secAAfterFail = hook.current.recommendedSections.find(sec => sec.id === 'rec:soundcloud:sc-sel-mix');
+        const secBWhileLoading = hook.current.recommendedSections.find(sec => sec.id === 'rec:soundcloud:sc-sel-albums-for-you');
+        expect(secAAfterFail?.isLoadingMore).toBe(false);
+        expect(secAAfterFail?.moreError).toBe(true);
+        expect(secBWhileLoading?.isLoadingMore).toBe(true);
+
+        // Refresh while section B is still in flight -> releases in-flight lock for soundcloud.
+        await act(async () => {
+            await hook.current.refreshProvider('soundcloud');
+        });
+
+        // Stale B settles after refresh -> must not corrupt refreshed state or new locks.
+        await act(async () => {
+            deferredB.resolve({ items: [makeCardEntry('al-stale')], moreCursor: 'cursor-b-2' });
+            await reqB;
+        });
+
+        // Section A can immediately be requested again after refresh (not permanently locked).
+        let reqAAfterRefresh!: Promise<void>;
+        act(() => {
+            reqAAfterRefresh = hook.current.loadMoreExploreSection('soundcloud', 'rec:soundcloud:sc-sel-mix', 'cursor-a');
+        });
+        expect(getMoreSpy).toHaveBeenCalledTimes(3);
+        expect(hook.current.recommendedSections.find(sec => sec.id === 'rec:soundcloud:sc-sel-mix')?.isLoadingMore).toBe(true);
+
+        await act(async () => {
+            deferredAAfterRefresh.resolve({ items: [makeCardEntry('mix-2')], moreCursor: 'cursor-a-2' });
+            await reqAAfterRefresh;
+        });
+        const secAAfterReload = hook.current.recommendedSections.find(sec => sec.id === 'rec:soundcloud:sc-sel-mix');
+        expect(secAAfterReload?.items.map(item => item.collection.id)).toEqual(['mix-1', 'mix-2']);
+        expect(secAAfterReload?.moreCursor).toBe('cursor-a-2');
+        expect(secAAfterReload?.isLoadingMore).toBe(false);
+        warnSpy.mockRestore();
     });
 });
