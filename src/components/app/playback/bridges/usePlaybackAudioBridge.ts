@@ -20,6 +20,8 @@ import {
 import { isAndroidApp } from '../../../../utils/androidRuntime';
 import {
     isExternalTransientInterruptionActive,
+    isNonTransientAutoRetryBlocked,
+    markTransientInterruptionPause,
     shouldBlockBackgroundAutoRetry,
 } from '../../../../services/androidAudioInterruption';
 import { registerRoomSlot } from '../../../../services/sceneSound/roomStage';
@@ -500,9 +502,16 @@ export function usePlaybackAudioBridge({
 
                 // Do not start playback into an active external phone/VoIP/alarm interruption or right after
                 // headphone disconnect (ACTION_AUDIO_BECOMING_NOISY) to prevent speaker leakage or focus fighting.
-                if (isAndroidApp() && (isExternalTransientInterruptionActive() || shouldBlockBackgroundAutoRetry())) {
-                    setPlayerState(PlayerState.PAUSED);
-                    return;
+                if (isAndroidApp()) {
+                    if (isNonTransientAutoRetryBlocked()) {
+                        setPlayerState(PlayerState.PAUSED);
+                        return;
+                    }
+                    if (isExternalTransientInterruptionActive()) {
+                        markTransientInterruptionPause();
+                        setPlayerState(PlayerState.PAUSED);
+                        return;
+                    }
                 }
 
                 const targetAudio = audioRef.current;

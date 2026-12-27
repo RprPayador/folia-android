@@ -10,6 +10,8 @@ import { useAutomixSettingsStore } from '@/stores/useAutomixSettingsStore';
 import { useStemMixerStore } from '@/stores/useStemMixerStore';
 import { useBackgroundLyricHoldStore } from '@/stores/backgroundLyricHoldStore';
 import {
+    consumeTransientInterruptionResume,
+    hasPendingTransientInterruptionResume,
     recordAndroidAudioInterruption,
     resetAndroidAudioInterruptionStateForTests,
 } from '@/services/androidAudioInterruption';
@@ -435,5 +437,172 @@ describe('usePlaybackAudioBridge Android passthrough & background poll gating', 
                 Reflect.deleteProperty(document, 'visibilityState');
             }
         }
+    });
+
+    it('marks transient interruption resume when autoplay is intercepted by active navigation/call interruption and resumes on ended', async () => {
+        const nextSrc = 'https://example.com/auto-next-track.mp3';
+        audioElement.src = nextSrc;
+
+        recordAndroidAudioInterruption({
+            seq: 1,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'began',
+            kind: 'external_playback',
+            timestampMs: Date.now(),
+        });
+
+        const shouldAutoPlayRefCurrent = true;
+        const AutoplayHarness: React.FC = () => {
+            const audioRef = React.useRef<HTMLAudioElement | null>(audioElement);
+            audioRef.current = audioElement;
+            const shouldAutoPlayRef = React.useRef(shouldAutoPlayRefCurrent);
+            shouldAutoPlayRef.current = shouldAutoPlayRefCurrent;
+            const suppressAutoplayRef = React.useRef(false);
+
+            bridgeHandle = usePlaybackAudioBridge({
+                audioRef,
+                localSongs: emptyLocalSongs,
+                isLyricsLoading: false,
+                shouldAutoPlayRef,
+                audioContextRef,
+                analyserRef,
+                gainNodeRef,
+                connectDecks: connectDecks as unknown as (context: AudioContext, output: AudioNode) => boolean,
+                getActiveChain,
+                suppressAutoplayRef,
+                isAutoplayHeld: false,
+                syncOutputGain: syncOutputGain as unknown as (targetVolume: number, smoothing?: number) => void,
+                getTargetPlaybackVolume,
+                getCoverUrl,
+            });
+            return null;
+        };
+
+        usePlaybackStore.setState({
+            audioSrc: nextSrc,
+            reloadToken: 1,
+            currentSong: SAMPLE_SONG,
+            playerState: PlayerState.PLAYING,
+        });
+
+        await act(async () => {
+            root.render(React.createElement(AutoplayHarness));
+            await Promise.resolve();
+        });
+
+        expect(audioElement.play).not.toHaveBeenCalled();
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(hasPendingTransientInterruptionResume()).toBe(true);
+
+        // When navigation/call ends, consumeTransientInterruptionResume() returns true so native bridge triggers onPlay().
+        recordAndroidAudioInterruption({
+            seq: 2,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'ended',
+            kind: 'external_playback',
+            timestampMs: Date.now(),
+        });
+        expect(consumeTransientInterruptionResume()).toBe(true);
+        expect(consumeTransientInterruptionResume()).toBe(false);
+    });
+
+    it('does not mark transient interruption resume when blocked by becoming_noisy, external_media_conflict, or explicit pause suppression', async () => {
+        const renderAutoplayAttempt = async (options: { src: string; reloadToken: number; suppressAutoplay?: boolean }) => {
+            audioElement.src = options.src;
+            const AttemptHarness: React.FC = () => {
+                const audioRef = React.useRef<HTMLAudioElement | null>(audioElement);
+                audioRef.current = audioElement;
+                const shouldAutoPlayRef = React.useRef(true);
+                const suppressAutoplayRef = React.useRef(Boolean(options.suppressAutoplay));
+
+                bridgeHandle = usePlaybackAudioBridge({
+                    audioRef,
+                    localSongs: emptyLocalSongs,
+                    isLyricsLoading: false,
+                    shouldAutoPlayRef,
+                    audioContextRef,
+                    analyserRef,
+                    gainNodeRef,
+                    connectDecks: connectDecks as unknown as (context: AudioContext, output: AudioNode) => boolean,
+                    getActiveChain,
+                    suppressAutoplayRef,
+                    isAutoplayHeld: false,
+                    syncOutputGain: syncOutputGain as unknown as (targetVolume: number, smoothing?: number) => void,
+                    getTargetPlaybackVolume,
+                    getCoverUrl,
+                });
+                return null;
+            };
+
+            usePlaybackStore.setState({
+                audioSrc: options.src,
+                reloadToken: options.reloadToken,
+                currentSong: SAMPLE_SONG,
+                playerState: PlayerState.PLAYING,
+            });
+
+            await act(async () => {
+                root.render(React.createElement(AttemptHarness));
+                await Promise.resolve();
+            });
+        };
+
+        // Case 1: becoming_noisy concurrent with active call interruption -> must NOT mark resume.
+        recordAndroidAudioInterruption({
+            seq: 1,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+            timestampMs: Date.now(),
+        });
+        recordAndroidAudioInterruption({
+            seq: 2,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'noisy',
+            kind: 'becoming_noisy',
+            timestampMs: Date.now(),
+        });
+        await renderAutoplayAttempt({ src: 'https://example.com/noisy-track.mp3', reloadToken: 10 });
+        expect(audioElement.play).not.toHaveBeenCalled();
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(hasPendingTransientInterruptionResume()).toBe(false);
+
+        // Case 2: external_media_conflict -> must NOT mark resume.
+        resetAndroidAudioInterruptionStateForTests();
+        recordAndroidAudioInterruption({
+            seq: 3,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+            timestampMs: Date.now(),
+        });
+        await renderAutoplayAttempt({ src: 'https://example.com/conflict-track.mp3', reloadToken: 11 });
+        expect(audioElement.play).not.toHaveBeenCalled();
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(hasPendingTransientInterruptionResume()).toBe(false);
+
+        // Case 3: explicit pause suppression (suppressAutoplayRef = true) during active call -> must NOT mark resume.
+        resetAndroidAudioInterruptionStateForTests();
+        recordAndroidAudioInterruption({
+            seq: 4,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+            timestampMs: Date.now(),
+        });
+        await renderAutoplayAttempt({
+            src: 'https://example.com/suppressed-track.mp3',
+            reloadToken: 12,
+            suppressAutoplay: true,
+        });
+        expect(audioElement.play).not.toHaveBeenCalled();
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(hasPendingTransientInterruptionResume()).toBe(false);
     });
 });

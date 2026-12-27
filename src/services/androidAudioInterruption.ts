@@ -25,6 +25,17 @@ const isTransientInterruptionKind = (kind: AndroidAudioInterruptionEvent['kind']
     kind === 'call' || kind === 'external_playback'
 );
 
+const resolvePulseEventTimestampMs = (
+    eventTimestampMs: number | undefined,
+    fallbackNowMs: number,
+): number => (
+    typeof eventTimestampMs === 'number'
+    && Number.isFinite(eventTimestampMs)
+    && eventTimestampMs > 0
+        ? Math.trunc(eventTimestampMs)
+        : fallbackNowMs
+);
+
 const isWithinRetryBlockWindow = (
     eventAtMs: number,
     windowMs: number,
@@ -73,11 +84,19 @@ export const recordAndroidAudioInterruption = (
     }
 
     if (event.phase === 'noisy' || event.kind === 'becoming_noisy') {
-        lastBecomingNoisyAtMs = nowMs;
+        const eventAtMs = resolvePulseEventTimestampMs(event.timestampMs, nowMs);
+        if (nowMs - eventAtMs > BECOMING_NOISY_RETRY_BLOCK_WINDOW_MS) {
+            return false;
+        }
+        lastBecomingNoisyAtMs = Math.max(lastBecomingNoisyAtMs, eventAtMs);
         transientInterruptionResumePending = false;
         lastNonUserPauseAtMs = 0;
     } else if (event.phase === 'conflict' || event.kind === 'external_media_conflict') {
-        lastExternalMediaConflictAtMs = nowMs;
+        const eventAtMs = resolvePulseEventTimestampMs(event.timestampMs, nowMs);
+        if (nowMs - eventAtMs > EXTERNAL_MEDIA_CONFLICT_RETRY_BLOCK_WINDOW_MS) {
+            return false;
+        }
+        lastExternalMediaConflictAtMs = Math.max(lastExternalMediaConflictAtMs, eventAtMs);
         transientInterruptionResumePending = false;
         lastNonUserPauseAtMs = 0;
     } else {
@@ -124,6 +143,19 @@ export const clearNonUserAudioPause = (): void => {
 
 export const getLastNonUserAudioPauseAtMs = (): number => lastNonUserPauseAtMs;
 
+export const isNonTransientAutoRetryBlocked = (
+    attemptStartedAtMs?: number,
+    nowMs = Date.now(),
+): boolean => (
+    isWithinRetryBlockWindow(lastBecomingNoisyAtMs, BECOMING_NOISY_RETRY_BLOCK_WINDOW_MS, attemptStartedAtMs, nowMs)
+    || isWithinRetryBlockWindow(
+        lastExternalMediaConflictAtMs,
+        EXTERNAL_MEDIA_CONFLICT_RETRY_BLOCK_WINDOW_MS,
+        attemptStartedAtMs,
+        nowMs,
+    )
+);
+
 export const shouldBlockBackgroundAutoRetry = (
     attemptStartedAtMs?: number,
     nowMs = Date.now(),
@@ -131,18 +163,7 @@ export const shouldBlockBackgroundAutoRetry = (
     if (externalInterruptionActive) {
         return true;
     }
-    if (isWithinRetryBlockWindow(lastBecomingNoisyAtMs, BECOMING_NOISY_RETRY_BLOCK_WINDOW_MS, attemptStartedAtMs, nowMs)) {
-        return true;
-    }
-    if (isWithinRetryBlockWindow(
-        lastExternalMediaConflictAtMs,
-        EXTERNAL_MEDIA_CONFLICT_RETRY_BLOCK_WINDOW_MS,
-        attemptStartedAtMs,
-        nowMs,
-    )) {
-        return true;
-    }
-    return false;
+    return isNonTransientAutoRetryBlocked(attemptStartedAtMs, nowMs);
 };
 
 export const markTransientInterruptionPause = (): void => {

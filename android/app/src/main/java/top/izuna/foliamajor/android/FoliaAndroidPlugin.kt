@@ -1264,6 +1264,7 @@ class FoliaAndroidPlugin : Plugin() {
         val coverUrl = call.getString("coverUrl") ?: ""
         val isPlaying = call.getBoolean("isPlaying", false) ?: false
         val isBuffering = call.getBoolean("isBuffering", false) ?: false
+        val activeMediaStreamCount = (call.getInt("activeMediaStreamCount") ?: 1).coerceAtLeast(0)
         val requiresNetwork = call.getBoolean("requiresNetwork", true) ?: true
         val mediaId = call.getString("mediaId") ?: ""
         val durationMs = (call.getDouble("durationMs") ?: 0.0).toLong().coerceAtLeast(0L)
@@ -1288,6 +1289,7 @@ class FoliaAndroidPlugin : Plugin() {
             mediaId = mediaId,
             queue = queue,
             queueProvided = queueProvided,
+            activeMediaStreamCount = activeMediaStreamCount,
         )
 
         val act = resolveActivity()

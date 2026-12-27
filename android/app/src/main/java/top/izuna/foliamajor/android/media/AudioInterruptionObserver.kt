@@ -96,20 +96,33 @@ object AudioInterruptionPolicy {
         else -> false
     }
 
+    const val DEFAULT_APP_MEDIA_STREAM_QUOTA = 1
+    const val DUAL_DECK_APP_MEDIA_STREAM_QUOTA = 2
+
     fun isMediaUsage(usage: Int): Boolean = usage == USAGE_MEDIA_VALUE
 
     /**
      * Passive heuristic for detecting a third-party media player competing for audio focus.
-     * A single USAGE_MEDIA stream while this app is actively playing belongs to WebView itself
-     * and must never self-trigger.
+     * Streams within this app's active deck quota (1 normally, 2 during dual-deck transitions/blends)
+     * belong to WebView itself and must never self-trigger. During pause-drain or start-sync
+     * transition grace windows, transient `!isAppPlaybackActive` audio tracks within quota are
+     * suppressed so Chromium AudioTrack drain/start latency does not false-trigger.
      */
     fun isExternalMediaConflict(
         activeMediaConfigCount: Int,
         isAppPlaybackActive: Boolean,
         isMusicActive: Boolean = false,
+        expectedAppMediaStreamCount: Int = DEFAULT_APP_MEDIA_STREAM_QUOTA,
+        inTransitionGrace: Boolean = false,
     ): Boolean {
-        if (activeMediaConfigCount >= 2) return true
-        if (!isAppPlaybackActive && (activeMediaConfigCount >= 1 || isMusicActive)) return true
+        val allowedStreams = expectedAppMediaStreamCount.coerceAtLeast(DEFAULT_APP_MEDIA_STREAM_QUOTA)
+        if (isAppPlaybackActive) {
+            return activeMediaConfigCount > allowedStreams
+        }
+        if (inTransitionGrace) {
+            return activeMediaConfigCount > allowedStreams
+        }
+        if (activeMediaConfigCount >= 1 || isMusicActive) return true
         return false
     }
 
@@ -132,13 +145,19 @@ class AudioInterruptionTracker(
     private var callModeActive: Boolean = false
     private var externalPlaybackActive: Boolean = false
     private var externalMediaConflictActive: Boolean = false
-    private var lastEvent: AudioInterruptionEvent = AudioInterruptionEvent(serviceGeneration = serviceGeneration)
+    private var persistentStateEvent: AudioInterruptionEvent =
+        AudioInterruptionEvent(serviceGeneration = serviceGeneration)
 
     @Synchronized
-    fun currentEvent(): AudioInterruptionEvent = lastEvent
+    fun currentEvent(): AudioInterruptionEvent = persistentStateEvent
 
     @Synchronized
     fun isExternalInterruptionActive(): Boolean = callModeActive || externalPlaybackActive
+
+    @Synchronized
+    fun resetExternalMediaConflict() {
+        externalMediaConflictActive = false
+    }
 
     @Synchronized
     fun onAudioModeChanged(mode: Int): AudioInterruptionEvent? {
@@ -161,25 +180,30 @@ class AudioInterruptionTracker(
      * Passively detects third-party USAGE_MEDIA focus competition. Emits a one-shot CONFLICT
      * event on rising edge only and never emits ENDED so stopping a third-party player cannot
      * trigger automatic playback resumption in this app.
+     * One-shot CONFLICT pulses never overwrite `persistentStateEvent`.
      */
     @Synchronized
     fun onMediaPlaybackConfigsChanged(
         activeUsages: Collection<Int>,
         isAppPlaybackActive: Boolean,
         isMusicActive: Boolean = false,
+        expectedAppMediaStreamCount: Int = AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA,
+        inTransitionGrace: Boolean = false,
     ): AudioInterruptionEvent? {
         val activeMediaCount = activeUsages.count { AudioInterruptionPolicy.isMediaUsage(it) }
         val nextConflict = AudioInterruptionPolicy.isExternalMediaConflict(
             activeMediaConfigCount = activeMediaCount,
             isAppPlaybackActive = isAppPlaybackActive,
             isMusicActive = isMusicActive,
+            expectedAppMediaStreamCount = expectedAppMediaStreamCount,
+            inTransitionGrace = inTransitionGrace,
         )
         val prevConflict = externalMediaConflictActive
         externalMediaConflictActive = nextConflict
         if (!nextConflict || prevConflict) {
             return null
         }
-        val event = AudioInterruptionEvent(
+        return AudioInterruptionEvent(
             seq = nextSeq(),
             active = isExternalInterruptionActive(),
             phase = AudioInterruptionPhase.CONFLICT,
@@ -188,13 +212,11 @@ class AudioInterruptionTracker(
             timestampMs = clock(),
             serviceGeneration = serviceGeneration,
         )
-        lastEvent = event
-        return event
     }
 
     @Synchronized
     fun onBecomingNoisy(): AudioInterruptionEvent {
-        val event = AudioInterruptionEvent(
+        return AudioInterruptionEvent(
             seq = nextSeq(),
             active = isExternalInterruptionActive(),
             phase = AudioInterruptionPhase.NOISY,
@@ -203,8 +225,6 @@ class AudioInterruptionTracker(
             timestampMs = clock(),
             serviceGeneration = serviceGeneration,
         )
-        lastEvent = event
-        return event
     }
 
     private fun resolveActiveKind(): AudioInterruptionKind = when {
@@ -231,7 +251,7 @@ class AudioInterruptionTracker(
             timestampMs = clock(),
             serviceGeneration = serviceGeneration,
         )
-        lastEvent = event
+        persistentStateEvent = event
         return event
     }
 }
@@ -248,21 +268,32 @@ open class AudioInterruptionObserver(
     private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
     serviceGeneration: Long = 0L,
     private val isAppPlaybackActive: () -> Boolean = { false },
+    private val expectedAppMediaStreamCount: () -> Int = { AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA },
+    private val clock: () -> Long = { System.currentTimeMillis() },
     private val legacyModePollIntervalMs: Long = LEGACY_AUDIO_MODE_POLL_INTERVAL_MS,
+    private val conflictConfirmDebounceMs: Long = CONFLICT_CONFIRM_DEBOUNCE_MS,
     private val onEvent: (AudioInterruptionEvent) -> Unit,
 ) {
     companion object {
         const val LEGACY_AUDIO_MODE_POLL_INTERVAL_MS = 1_000L
+        const val CONFLICT_CONFIRM_DEBOUNCE_MS = 600L
+        const val PAUSE_DRAIN_CONFLICT_GRACE_MS = 2_000L
+        const val START_SYNC_CONFLICT_GRACE_MS = 2_500L
     }
 
     private val audioManager: AudioManager? =
         context?.applicationContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    private val tracker = AudioInterruptionTracker(serviceGeneration = serviceGeneration)
+    private val tracker = AudioInterruptionTracker(clock = clock, serviceGeneration = serviceGeneration)
     private val started = AtomicBoolean(false)
 
     private var modeChangedListener: Any? = null
     private var playbackCallback: Any? = null
     private var legacyModePollingScheduled: Boolean = false
+    @Volatile
+    private var conflictGraceUntilMs: Long = 0L
+    @Volatile
+    private var lastObservedUsages: List<Int> = emptyList()
+    private var conflictConfirmScheduled: Boolean = false
 
     private val legacyModePollRunnable: Runnable = object : Runnable {
         override fun run() {
@@ -271,6 +302,11 @@ open class AudioInterruptionObserver(
             pollAudioMode()
             syncLegacyModePolling()
         }
+    }
+
+    private val conflictConfirmRunnable: Runnable = Runnable {
+        conflictConfirmScheduled = false
+        evaluateMediaConflict(lastObservedUsages, fromConfirmTimer = true)
     }
 
     internal open fun hasAudioManager(): Boolean = audioManager != null
@@ -316,6 +352,96 @@ open class AudioInterruptionObserver(
         removeMainCallback(legacyModePollRunnable)
     }
 
+    private fun cancelPendingConflictConfirm() {
+        conflictConfirmScheduled = false
+        removeMainCallback(conflictConfirmRunnable)
+    }
+
+    fun markPauseDrainGrace(durationMs: Long = PAUSE_DRAIN_CONFLICT_GRACE_MS) {
+        val until = clock() + durationMs.coerceAtLeast(0L)
+        if (until > conflictGraceUntilMs) {
+            conflictGraceUntilMs = until
+        }
+        cancelPendingConflictConfirm()
+    }
+
+    fun markStartSyncGrace(durationMs: Long = START_SYNC_CONFLICT_GRACE_MS) {
+        val until = clock() + durationMs.coerceAtLeast(0L)
+        if (until > conflictGraceUntilMs) {
+            conflictGraceUntilMs = until
+        }
+        cancelPendingConflictConfirm()
+    }
+
+    fun onAppPlaybackStateChanged(isActive: Boolean) {
+        if (isActive) {
+            cancelPendingConflictConfirm()
+            tracker.resetExternalMediaConflict()
+        }
+        syncLegacyModePolling()
+    }
+
+    internal fun isInConflictTransitionGrace(nowMs: Long = clock()): Boolean = nowMs < conflictGraceUntilMs
+
+    private fun dispatchTrackedTransitionEvent(event: AudioInterruptionEvent?) {
+        if (event == null) return
+        if (event.phase == AudioInterruptionPhase.ENDED && !event.active) {
+            markStartSyncGrace()
+        }
+        onEvent(event)
+    }
+
+    private fun evaluateMediaConflict(usages: Collection<Int>, fromConfirmTimer: Boolean) {
+        val nowMs = clock()
+        val activeMediaCount = usages.count { AudioInterruptionPolicy.isMediaUsage(it) }
+        val appActive = isAppPlaybackActive()
+        val expectedStreams = expectedAppMediaStreamCount()
+        val musicActive = isMusicActive()
+        val inGrace = isInConflictTransitionGrace(nowMs)
+        val candidateConflict = AudioInterruptionPolicy.isExternalMediaConflict(
+            activeMediaConfigCount = activeMediaCount,
+            isAppPlaybackActive = appActive,
+            isMusicActive = musicActive,
+            expectedAppMediaStreamCount = expectedStreams,
+            inTransitionGrace = inGrace,
+        )
+        if (!candidateConflict) {
+            cancelPendingConflictConfirm()
+            tracker.onMediaPlaybackConfigsChanged(
+                activeUsages = usages,
+                isAppPlaybackActive = appActive,
+                isMusicActive = musicActive,
+                expectedAppMediaStreamCount = expectedStreams,
+                inTransitionGrace = inGrace,
+            )
+            return
+        }
+        if (fromConfirmTimer || conflictConfirmDebounceMs <= 0L) {
+            cancelPendingConflictConfirm()
+            tracker.onMediaPlaybackConfigsChanged(
+                activeUsages = usages,
+                isAppPlaybackActive = appActive,
+                isMusicActive = musicActive,
+                expectedAppMediaStreamCount = expectedStreams,
+                inTransitionGrace = inGrace,
+            )?.let(onEvent)
+            return
+        }
+        if (!conflictConfirmScheduled) {
+            if (postDelayedOnMain(conflictConfirmRunnable, conflictConfirmDebounceMs)) {
+                conflictConfirmScheduled = true
+            } else {
+                tracker.onMediaPlaybackConfigsChanged(
+                    activeUsages = usages,
+                    isAppPlaybackActive = appActive,
+                    isMusicActive = musicActive,
+                    expectedAppMediaStreamCount = expectedStreams,
+                    inTransitionGrace = inGrace,
+                )?.let(onEvent)
+            }
+        }
+    }
+
     fun start() {
         if (!started.compareAndSet(false, true)) return
         if (!hasAudioManager()) return
@@ -335,6 +461,7 @@ open class AudioInterruptionObserver(
     fun stop() {
         if (!started.compareAndSet(true, false)) return
         stopLegacyModePolling()
+        cancelPendingConflictConfirm()
         if (!hasAudioManager()) return
 
         if (isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider)) {
@@ -357,7 +484,7 @@ open class AudioInterruptionObserver(
     fun pollAudioMode() {
         if (!hasAudioManager()) return
         val mode = readCurrentAudioMode()
-        tracker.onAudioModeChanged(mode)?.let(onEvent)
+        dispatchTrackedTransitionEvent(tracker.onAudioModeChanged(mode))
         syncLegacyModePolling()
     }
 
@@ -365,12 +492,10 @@ open class AudioInterruptionObserver(
         if (!isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider)) {
             pollAudioMode()
         }
-        tracker.onExternalPlaybackUsagesChanged(usages)?.let(onEvent)
-        tracker.onMediaPlaybackConfigsChanged(
-            activeUsages = usages,
-            isAppPlaybackActive = isAppPlaybackActive(),
-            isMusicActive = isMusicActive(),
-        )?.let(onEvent)
+        val usagesList = usages.toList()
+        lastObservedUsages = usagesList
+        dispatchTrackedTransitionEvent(tracker.onExternalPlaybackUsagesChanged(usagesList))
+        evaluateMediaConflict(usagesList, fromConfirmTimer = false)
         syncLegacyModePolling()
     }
 
@@ -389,7 +514,7 @@ open class AudioInterruptionObserver(
         val am = audioManager ?: return
         val handler = mainHandler ?: return
         val listener = AudioManager.OnModeChangedListener { mode ->
-            tracker.onAudioModeChanged(mode)?.let(onEvent)
+            dispatchTrackedTransitionEvent(tracker.onAudioModeChanged(mode))
         }
         val executor = Executor { command -> handler.post(command) }
         try {
