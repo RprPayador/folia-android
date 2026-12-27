@@ -672,5 +672,39 @@ describe('Android Touch Home global collection overlay & single-slot detail layo
         });
         expect(leftRail?.getAttribute('data-rail-can-scroll-down')).toBe('false');
         expect(leftRail?.getAttribute('data-rail-can-scroll-up')).toBe('true');
+
+        // Switch to phone-portrait (390x480): mini player left/right gaps are both 16px,
+        // and mobile streaming drawer respects safe areas, dynamic maxHeight, and internal scrolling.
+        await act(async () => {
+            setViewportSize(390, 480);
+            window.dispatchEvent(new Event('resize'));
+            while (rafCallbacks.length > 0) rafCallbacks.shift()!(80);
+            await Promise.resolve();
+        });
+
+        expect(miniPlayer?.style.left).toBe('calc(var(--folia-safe-left) + 16px)');
+        expect(miniPlayer?.style.right).toBe('calc(var(--folia-safe-right) + 16px)');
+
+        const drawerTrigger = container.querySelector<HTMLButtonElement>('[data-testid="android-mobile-streaming-menu-trigger"]');
+        expect(drawerTrigger).not.toBeNull();
+        await act(async () => {
+            drawerTrigger?.click();
+            await Promise.resolve();
+        });
+
+        const drawerPanel = container.querySelector<HTMLElement>('[data-testid="android-mobile-streaming-panel"]');
+        const drawerList = container.querySelector<HTMLElement>('[data-testid="android-mobile-streaming-list"]');
+        expect(drawerPanel).not.toBeNull();
+        expect(drawerPanel?.className).not.toContain('left-3');
+        expect(drawerPanel?.className).not.toContain('right-3');
+        expect(drawerPanel?.style.left).toBe('calc(var(--folia-safe-left) + 12px)');
+        expect(drawerPanel?.style.right).toBe('calc(var(--folia-safe-right) + 12px)');
+        expect(drawerPanel?.style.maxHeight).toContain('var(--folia-safe-bottom)');
+        expect(drawerPanel?.style.maxHeight).toContain('60px');
+        expect(drawerList).not.toBeNull();
+        expect(drawerList?.className).toContain('min-h-0');
+        expect(drawerList?.className).toContain('flex-1');
+        expect(drawerList?.className).toContain('overflow-y-auto');
+        expect(drawerList?.className).toContain('overscroll-contain');
     });
 });

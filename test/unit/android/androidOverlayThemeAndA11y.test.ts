@@ -477,6 +477,13 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(css).toContain('.android-scrubber-root.is-daylight .android-scrubber-bubble');
         expect(css).toContain('--android-player-cover-shadow:');
         expect(css).toContain('.android-dock-item');
+        expect(css).toContain('--android-switch-track-off:');
+        expect(css).toContain('--android-switch-track-on:');
+        expect(css).toContain('--android-switch-thumb:');
+        expect(css).toContain('--android-queue-active-accent:');
+        expect(css).toContain('.android-sheet-option.is-active .android-dialog-subtle');
+        expect(css).toContain('.android-sheet-switch-row.is-active');
+        expect(css).toContain('.android-surface-tokens.is-daylight .android-queue-row.is-active .android-queue-row-title');
     });
 
     it('binds standard action aria-labels (player.pause / player.play) on AndroidPlayerOverlay play/pause button', async () => {
@@ -1028,5 +1035,40 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(css).toContain("html[data-android-app='true'] .st-window .st-row input[type='search']");
         expect(css).toContain("html[data-android-app='true'] .st-window .st-console-search");
         expect(css).toMatch(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.st-window\s+\.st-slider\s*\{[^}]*height:\s*44px;[\s\S]*?\.st-pop\s+\.st-color-hex-field\s*\{[^}]*min-height:\s*44px;[\s\S]*?\.st-window\s+\.st-row\s+input\[type='search'\]/s);
+    });
+
+    it('converges androidLibrary.css and android.css theme tokens while preserving WebView 110 fallbacks and 1A/2A/3A frozen regions', () => {
+        const androidCss = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+        const libraryCss = readFileSync(resolve(process.cwd(), 'src/components/android/androidLibrary.css'), 'utf8');
+
+        // Touch library mark & neutral page mix.
+        expect(libraryCss).toContain('--library-mark: var(--text-accent, #f7c918);');
+        expect(libraryCss).toContain('--library-mark: var(--text-accent, #1f5bc6);');
+        expect(libraryCss).not.toContain('#827c71');
+        expect(libraryCss).not.toContain('#fff6e5');
+        expect(libraryCss).toContain('--library-page: color-mix(in srgb, var(--bg-color, #070707) 96%, var(--android-ink));');
+        expect(libraryCss).toContain('--library-page: color-mix(in srgb, var(--bg-color, #f5f5f4) 97%, var(--android-ink));');
+
+        // Mini player 44px touch target & flex-column sheet drawer.
+        expect(androidCss).toMatch(/\.android-mini-open\s*\{[^}]*min-height:\s*44px;/s);
+        expect(androidCss).toMatch(/\.android-sheet\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;/s);
+
+        // Player overlay @supports dynamic glass tokens + preserved WebView 110 fallback.
+        expect(androidCss).toContain('--android-glass-bg: linear-gradient(180deg, rgba(28, 32, 46, 0.72) 0%, rgba(16, 19, 30, 0.64) 100%);');
+        const glassSupportsMatch = androidCss.match(/@supports \(color: color-mix\(in srgb, #000, #fff\)\)\s*\{\s*\.android-player-overlay\s*\{[\s\S]*?\.android-player-overlay\.is-daylight\s*\{[\s\S]*?\}\s*\}/);
+        expect(glassSupportsMatch).not.toBeNull();
+        const glassSupportsBlock = glassSupportsMatch?.[0] ?? '';
+        expect(glassSupportsBlock).toContain('--android-glass-bg:');
+        expect(glassSupportsBlock).toContain('--android-glass-bg-active:');
+        expect(glassSupportsBlock).toContain('--android-glass-shadow:');
+
+        // Daylight expanded accordion specificity override inside @supports + preserved fallback & sticky.
+        expect(androidCss).toContain('.android-touch-home.is-daylight .android-accordion-bar.is-expanded {\n    background: #e6e5e2;\n}');
+        expect(androidCss).toMatch(/@supports \(color: color-mix\(in srgb, #000, #fff\)\)\s*\{\s*\.android-accordion-bar\.is-expanded,\s*\.android-touch-home\.is-daylight \.android-accordion-bar\.is-expanded\s*\{\s*background:\s*var\(--android-paper\);\s*\}\s*\}/);
+        expect(androidCss).toMatch(/\.android-accordion-bar\.is-expanded\s*\{[^}]*position:\s*sticky;/s);
+
+        // 1A / 2A frozen selectors remain intact.
+        expect(androidCss).toContain('.android-utility-dock');
+        expect(androidCss).toContain('.android-load-more-rule');
     });
 });

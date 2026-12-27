@@ -184,4 +184,59 @@ describe('SearchWorkspace live regions (WCAG 4.1.3)', () => {
         expect(emptyLive.getAttribute('aria-live')).toBe('polite');
         expect(emptyLive.textContent).toBe('home.noResults');
     });
+
+    it('binds --search-paper to var(--bg-color, ...) and exposes WebView 110 backdrop fallback in dark and daylight modes', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        act(() => {
+            root!.render(
+                React.createElement(SearchWorkspace, {
+                    theme,
+                    isDaylight: false,
+                    onClose: () => undefined,
+                    onSubmitSearch: () => undefined,
+                    onLoadMore: () => undefined,
+                    onPlayTrack: () => undefined,
+                    onAddTrackToQueue: () => undefined,
+                    onOpenArtist: () => undefined,
+                    onOpenAlbum: () => undefined,
+                    onOpenCollection: () => undefined,
+                    hasLocalSongs: true,
+                }),
+            );
+        });
+
+        const darkWorkspace = container.querySelector<HTMLElement>('[data-testid="search-workspace"]');
+        expect(darkWorkspace).not.toBeNull();
+        expect(darkWorkspace?.className).not.toContain('is-daylight');
+        expect(darkWorkspace?.style.getPropertyValue('--search-paper')).toBe('var(--bg-color, #08080a)');
+        expect(darkWorkspace?.style.getPropertyValue('--search-backdrop-fallback')).toBe('rgba(8,8,10,0.94)');
+        expect(darkWorkspace?.style.backgroundColor).toBe('');
+
+        act(() => {
+            root!.render(
+                React.createElement(SearchWorkspace, {
+                    theme,
+                    isDaylight: true,
+                    onClose: () => undefined,
+                    onSubmitSearch: () => undefined,
+                    onLoadMore: () => undefined,
+                    onPlayTrack: () => undefined,
+                    onAddTrackToQueue: () => undefined,
+                    onOpenArtist: () => undefined,
+                    onOpenAlbum: () => undefined,
+                    onOpenCollection: () => undefined,
+                    hasLocalSongs: true,
+                }),
+            );
+        });
+
+        const daylightWorkspace = container.querySelector<HTMLElement>('[data-testid="search-workspace"]');
+        expect(daylightWorkspace).not.toBeNull();
+        expect(daylightWorkspace?.className).toContain('is-daylight');
+        expect(daylightWorkspace?.style.getPropertyValue('--search-paper')).toBe('var(--bg-color, #fafafa)');
+        expect(daylightWorkspace?.style.getPropertyValue('--search-backdrop-fallback')).toBe('rgba(250,250,250,0.96)');
+    });
 });

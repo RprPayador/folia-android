@@ -128,9 +128,11 @@ const MINI_COVER_PX = 96;
 const LEFT_RAIL_WIDTH_PX = 216;
 const SPLIT_PANE_WIDTH_PX = 436;
 const MINI_PLAYER_RAIL_GAP_PX = 24;
-const MINI_PLAYER_RIGHT_GAP_PX = 16;
+const MINI_PLAYER_EDGE_GAP_PX = 16;
 const HEADER_GROUP_GAP_PX = 8;
 const MOBILE_SHEET_ANCHOR_GAP_PX = 6;
+const MOBILE_SHEET_EDGE_GAP_PX = 12;
+const MOBILE_SHEET_BOTTOM_CLEARANCE_PX = 60;
 
 /** Zero-rerender 2px progress bar driven directly by the shared `currentTime` MotionValue. */
 const MiniPlayerProgressBar: React.FC<{ fallbackDurationSec: number }> = React.memo(function MiniPlayerProgressBar({
@@ -812,7 +814,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             data-testid={variant === 'rail' ? 'android-streaming-submenu' : 'android-mobile-streaming-list'}
             role="group"
             aria-label={t('android.streaming.sourceSelectorLabel')}
-            className={variant === 'rail' ? 'android-source-list' : 'flex flex-col'}
+            className={variant === 'rail' ? 'android-source-list' : 'flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain'}
         >
             {providers.map(provider => {
                 const selected = selectedSourceIds.includes(provider.providerId);
@@ -925,15 +927,17 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         if (!currentTrack) return null;
         const miniPlayerRight = isSplitOpen
             ? (isBookSplit
-                ? `calc(${foldLayout.rightPaneWidth + foldLayout.hingeGapWidth}px + ${MINI_PLAYER_RIGHT_GAP_PX}px)`
-                : `calc(var(--android-split-pane-width, ${SPLIT_PANE_WIDTH_PX}px) + var(--folia-safe-right) + ${MINI_PLAYER_RIGHT_GAP_PX}px)`)
-            : `calc(var(--folia-safe-right) + ${MINI_PLAYER_RIGHT_GAP_PX}px)`;
+                ? `calc(${foldLayout.rightPaneWidth + foldLayout.hingeGapWidth}px + ${MINI_PLAYER_EDGE_GAP_PX}px)`
+                : `calc(var(--android-split-pane-width, ${SPLIT_PANE_WIDTH_PX}px) + var(--folia-safe-right) + ${MINI_PLAYER_EDGE_GAP_PX}px)`)
+            : `calc(var(--folia-safe-right) + ${MINI_PLAYER_EDGE_GAP_PX}px)`;
         return (
             <div
                 data-testid="android-mini-player"
                 className="android-mini-player pointer-events-auto fixed z-40"
                 style={{
-                    left: useLeftRail ? `calc(var(--folia-safe-left) + ${LEFT_RAIL_WIDTH_PX + MINI_PLAYER_RAIL_GAP_PX}px)` : 'calc(var(--folia-safe-left) + 12px)',
+                    left: useLeftRail
+                        ? `calc(var(--folia-safe-left) + ${LEFT_RAIL_WIDTH_PX + MINI_PLAYER_RAIL_GAP_PX}px)`
+                        : `calc(var(--folia-safe-left) + ${MINI_PLAYER_EDGE_GAP_PX}px)`,
                     right: miniPlayerRight,
                     bottom: useLeftRail
                         ? 'calc(var(--folia-safe-bottom) + 16px)'
@@ -1270,49 +1274,58 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     )}
 
                     {/* Phone portrait collapsible Streaming sources & accounts dropdown drawer */}
-                    {isMobileStreamingDrawerOpen && (
-                        <>
-                            <button
-                                type="button"
-                                tabIndex={-1}
-                                aria-hidden="true"
-                                data-testid="android-mobile-streaming-backdrop"
-                                className="android-sheet-backdrop fixed inset-0 z-40 border-0 p-0"
-                                onClick={handleCloseMobileStreamingMenu}
-                            />
-                            <div
-                                ref={mobileStreamingPanelRef}
-                                role="dialog"
-                                aria-modal="true"
-                                aria-labelledby={mobileStreamingTitleId}
-                                tabIndex={-1}
-                                data-testid="android-mobile-streaming-panel"
-                                style={{
-                                    top: mobileSheetTopPx !== null
-                                        ? `${mobileSheetTopPx}px`
-                                        : (selectedSourceIds.length > 0
-                                            ? 'calc(var(--folia-safe-top) + 96px)'
-                                            : 'calc(var(--folia-safe-top) + 56px)'),
-                                }}
-                                className="android-sheet absolute left-3 right-3 z-50 px-4 pb-2 pt-1"
-                            >
-                                <div className="flex items-center justify-between">
-                                    <span id={mobileStreamingTitleId} className="android-eyebrow">
-                                        {t('android.streaming.mobileDrawerTitle')}
-                                    </span>
-                                    <button
-                                        type="button"
-                                        onClick={handleCloseMobileStreamingMenu}
-                                        aria-label={t('android.actions.close')}
-                                        className="android-chrome-button is-icon"
-                                    >
-                                        <X size={16} />
-                                    </button>
+                    {isMobileStreamingDrawerOpen && (() => {
+                        const mobileSheetTopOffset = mobileSheetTopPx !== null
+                            ? `${mobileSheetTopPx}px`
+                            : (selectedSourceIds.length > 0
+                                ? '(var(--folia-safe-top) + 96px)'
+                                : '(var(--folia-safe-top) + 56px)');
+                        const mobileSheetTop = mobileSheetTopPx !== null
+                            ? `${mobileSheetTopPx}px`
+                            : `calc${mobileSheetTopOffset}`;
+                        return (
+                            <>
+                                <button
+                                    type="button"
+                                    tabIndex={-1}
+                                    aria-hidden="true"
+                                    data-testid="android-mobile-streaming-backdrop"
+                                    className="android-sheet-backdrop fixed inset-0 z-40 border-0 p-0"
+                                    onClick={handleCloseMobileStreamingMenu}
+                                />
+                                <div
+                                    ref={mobileStreamingPanelRef}
+                                    role="dialog"
+                                    aria-modal="true"
+                                    aria-labelledby={mobileStreamingTitleId}
+                                    tabIndex={-1}
+                                    data-testid="android-mobile-streaming-panel"
+                                    style={{
+                                        top: mobileSheetTop,
+                                        left: `calc(var(--folia-safe-left) + ${MOBILE_SHEET_EDGE_GAP_PX}px)`,
+                                        right: `calc(var(--folia-safe-right) + ${MOBILE_SHEET_EDGE_GAP_PX}px)`,
+                                        maxHeight: `calc(100% - ${mobileSheetTopOffset} - var(--folia-safe-bottom) - ${MOBILE_SHEET_BOTTOM_CLEARANCE_PX}px)`,
+                                    }}
+                                    className="android-sheet absolute z-50 px-4 pb-2 pt-1"
+                                >
+                                    <div className="flex shrink-0 items-center justify-between">
+                                        <span id={mobileStreamingTitleId} className="android-eyebrow">
+                                            {t('android.streaming.mobileDrawerTitle')}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={handleCloseMobileStreamingMenu}
+                                            aria-label={t('android.actions.close')}
+                                            className="android-chrome-button is-icon"
+                                        >
+                                            <X size={16} />
+                                        </button>
+                                    </div>
+                                    {renderSubmenuSourceRows('mobile')}
                                 </div>
-                                {renderSubmenuSourceRows('mobile')}
-                            </div>
-                        </>
-                    )}
+                            </>
+                        );
+                    })()}
 
                     {/* Primary body by top-level section */}
                     {activeSection === 'folia' ? (

@@ -245,9 +245,17 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         });
 
         expect(container.querySelector('[data-testid="android-queue-drag-handle"]')).not.toBeNull();
+        const queueSheet = container.querySelector('[data-testid="android-queue-sheet"]');
+        expect(queueSheet?.querySelector('.android-scroll.android-sheet-scroll-fade')).not.toBeNull();
         const rows = container.querySelectorAll('[data-testid="android-queue-row"]');
         expect(rows.length).toBeGreaterThanOrEqual(2);
         expect(rows[0].getAttribute('aria-current')).toBe('true');
+        const activeIndicator = rows[0].querySelector<HTMLElement>('.android-queue-row-indicator');
+        const activeTitle = rows[0].querySelector<HTMLElement>('.android-queue-row-title');
+        expect(activeIndicator).not.toBeNull();
+        expect(activeTitle).not.toBeNull();
+        expect(activeIndicator?.style.color).toBe('');
+        expect(activeTitle?.style.color).toBe('');
         expect(rows[0].querySelector('[data-testid="android-queue-playing-icon"]')).not.toBeNull();
         expect(rows[0].querySelector('[data-testid="android-queue-row-thumb"]')?.className).toContain('h-10 w-10');
         expect(rows[0].querySelector('[data-testid="android-queue-row-duration"]')?.textContent).toBe('3:35');
@@ -582,6 +590,99 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         for (const key of keys) {
             expect(lookupKey(enLocale as Record<string, unknown>, key), `missing en.ts key: ${key}`).toBeTruthy();
             expect(lookupKey(zhCnLocale as Record<string, unknown>, key), `missing zh-CN.ts key: ${key}`).toBeTruthy();
+        }
+    });
+
+    it('uses symmetric 3-column centered header with 44px icon back button and omits dead refresh button for local collections', async () => {
+        const localCollection: ProviderCollection = {
+            id: 'local-album:ambient-works',
+            type: 'local_album',
+            name: 'Ambient Works',
+            providerId: 'local',
+            providerData: { localAlbumName: 'Ambient Works' },
+            trackCount: 1,
+        };
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCollectionDetail, {
+                    collection: localCollection,
+                    providerId: 'local',
+                    localSongs: [],
+                    isSplitPane: false,
+                    onPlaySong: vi.fn(),
+                    onClose: vi.fn(),
+                }),
+            );
+            await Promise.resolve();
+        });
+
+        const header = container.querySelector<HTMLElement>('[data-testid="android-collection-detail-header"]');
+        const backBtn = container.querySelector<HTMLButtonElement>('[data-testid="android-collection-detail-back"]');
+        const stickyTitle = container.querySelector<HTMLElement>('[data-testid="android-collection-sticky-title"]');
+        const refreshBtn = container.querySelector<HTMLButtonElement>('button[aria-label="android.actions.refresh"]');
+
+        expect(header).not.toBeNull();
+        expect(header?.className).toContain('grid');
+        expect(header?.className).toContain('grid-cols-[44px_minmax(0,1fr)_44px]');
+        expect(backBtn).not.toBeNull();
+        expect(backBtn?.className).toContain('is-icon');
+        expect(backBtn?.getAttribute('aria-label')).toBe('android.actions.backToLibrary');
+        expect(backBtn?.getAttribute('title')).toBe('android.actions.backToLibrary');
+        expect(backBtn?.querySelector('span')).toBeNull();
+        expect(stickyTitle).not.toBeNull();
+        expect(refreshBtn).toBeNull();
+
+        // Online collection retains the refresh button in the right 44px slot.
+        vi.spyOn(omni, 'getCollectionTracks').mockResolvedValue({
+            items: [makeSong('online-1') as unknown as Awaited<ReturnType<typeof omni.getCollectionTracks>>['items'][number]],
+            hasMore: false,
+            nextOffset: 1,
+        });
+        const onlineCollection: ProviderCollection = {
+            id: 'online-album-1',
+            type: 'album',
+            name: 'Online Album',
+            providerId: 'netease',
+            trackCount: 1,
+        };
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCollectionDetail, {
+                    collection: onlineCollection,
+                    providerId: 'netease',
+                    isSplitPane: false,
+                    onPlaySong: vi.fn(),
+                    onClose: vi.fn(),
+                }),
+            );
+            await Promise.resolve();
+        });
+        const onlineRefreshBtn = container.querySelector<HTMLButtonElement>('button[aria-label="android.actions.refresh"]');
+        expect(onlineRefreshBtn).not.toBeNull();
+        expect(onlineRefreshBtn?.className).toContain('is-icon');
+    });
+
+    it('renders elastic min-w-9 whitespace-nowrap time labels for 100+ minute durations in AndroidScrubber', () => {
+        const currentTime = motionValue(6145);
+        act(() => {
+            root.render(
+                React.createElement(AndroidScrubber, {
+                    currentTime,
+                    safeDuration: 6145,
+                    onSeek: vi.fn(),
+                    seekLabel: 'Seek',
+                }),
+            );
+        });
+
+        const timeLabels = Array.from(container.querySelectorAll<HTMLSpanElement>('.android-scrubber-time'));
+        expect(timeLabels).toHaveLength(2);
+        for (const label of timeLabels) {
+            expect(label.textContent).toBe('102:25');
+            expect(label.className).toContain('min-w-9');
+            expect(label.className).toContain('whitespace-nowrap');
+            expect(label.className).not.toMatch(/(?:^|\s)w-9(?:\s|$)/);
         }
     });
 });
