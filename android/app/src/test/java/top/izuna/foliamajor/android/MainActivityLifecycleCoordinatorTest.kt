@@ -462,4 +462,60 @@ class MainActivityLifecycleCoordinatorTest {
             destroySteps,
         )
     }
+
+    @Test
+    fun pageReloadUrlFilterAcceptsAppOriginsAndIgnoresNonAppNavigations() {
+        assertTrue(FoliaBridgeWebViewClient.shouldTriggerPageReloadStarted("https://localhost/"))
+        assertTrue(FoliaBridgeWebViewClient.shouldTriggerPageReloadStarted("https://localhost/index.html?android=1#player"))
+        assertTrue(FoliaBridgeWebViewClient.shouldTriggerPageReloadStarted("http://127.0.0.1:5173/"))
+        assertTrue(FoliaBridgeWebViewClient.shouldTriggerPageReloadStarted("capacitor://localhost/"))
+
+        assertFalse(FoliaBridgeWebViewClient.shouldTriggerPageReloadStarted(null))
+        assertFalse(FoliaBridgeWebViewClient.shouldTriggerPageReloadStarted(""))
+        assertFalse(FoliaBridgeWebViewClient.shouldTriggerPageReloadStarted("about:blank"))
+        assertFalse(FoliaBridgeWebViewClient.shouldTriggerPageReloadStarted("javascript:void(0)"))
+        assertFalse(FoliaBridgeWebViewClient.shouldTriggerPageReloadStarted("data:text/html,hello"))
+        assertFalse(FoliaBridgeWebViewClient.shouldTriggerPageReloadStarted("https://example.com/oauth/callback"))
+    }
+
+    @Test
+    fun mainActivityHandlePageReloadStartedResetsBackInterceptionAndMediaBridge() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafeField = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val unsafe = theUnsafeField.get(null)
+        val allocateInstance = unsafeClass.getMethod("allocateInstance", Class::class.java)
+        val activity = allocateInstance.invoke(unsafe, MainActivity::class.java) as MainActivity
+
+        val backControllerField = MainActivity::class.java.getDeclaredField("backInterceptionController").apply {
+            isAccessible = true
+        }
+        val backController = BackInterceptionStateController()
+        backControllerField.set(activity, backController)
+
+        val gestureTrackerField = MainActivity::class.java.getDeclaredField("gestureExclusionTracker").apply {
+            isAccessible = true
+        }
+        gestureTrackerField.set(activity, SystemGestureExclusionTracker())
+
+        val sdkField = MainActivity::class.java.getDeclaredField("sdkIntProvider").apply {
+            isAccessible = true
+        }
+        val sdk24: SdkIntProvider = { 24 }
+        sdkField.set(activity, sdk24)
+
+        val backStates = mutableListOf<Boolean>()
+        val backSetterField = MainActivity::class.java.getDeclaredField("backCallbackEnabledSetter").apply {
+            isAccessible = true
+        }
+        backSetterField.set(activity, { enabled: Boolean -> backStates.add(enabled) })
+
+        activity.setBackInterceptionEnabled(true)
+        assertEquals(listOf(true), backStates)
+
+        val mediaResetCount = AtomicInteger(0)
+        activity.handlePageReloadStarted(onResetMediaBridge = { mediaResetCount.incrementAndGet() })
+
+        assertEquals(listOf(true, false), backStates)
+        assertEquals(1, mediaResetCount.get())
+    }
 }

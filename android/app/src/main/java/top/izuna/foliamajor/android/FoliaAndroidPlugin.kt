@@ -87,6 +87,15 @@ class FoliaAndroidPlugin : Plugin() {
         @Volatile
         var activeInstance: FoliaAndroidPlugin? = null
 
+        internal fun resetActiveMediaBridgeForPageReload() {
+            val active = activeInstance
+            if (active != null) {
+                active.resetMediaBridgeForPageReload()
+            } else {
+                MediaPlaybackService.onFrontendBridgeDetached()
+            }
+        }
+
         private val mediaActionSeq = AtomicLong(0L)
         private val sourceAuthChangedSeq = AtomicLong(0L)
         private val activeExternalAudioLock = Any()
@@ -705,6 +714,13 @@ class FoliaAndroidPlugin : Plugin() {
 
     internal fun isMediaBridgeReady(): Boolean = mediaBridgeReady.get()
 
+    internal fun resetMediaBridgeForPageReload() {
+        synchronized(pendingMediaActionLock) {
+            mediaBridgeReady.set(false)
+        }
+        MediaPlaybackService.onFrontendBridgeDetached()
+    }
+
     internal fun handleColdStartMediaResume(mediaId: String?) {
         val cleanId = mediaId?.trim()?.takeIf { it.isNotEmpty() }
         val action = if (cleanId != null) "playFromMediaId" else "play"
@@ -1175,7 +1191,9 @@ class FoliaAndroidPlugin : Plugin() {
         val durationMs = (call.getDouble("durationMs") ?: 0.0).toLong().coerceAtLeast(0L)
         val positionMs = (call.getDouble("positionMs") ?: 0.0).toLong().coerceAtLeast(0L)
         val closeAckGeneration = (call.getDouble("closeAckGeneration") ?: 0.0).toLong().coerceAtLeast(0L)
-        val queue = parseMediaQueueItems(call.getArray("queue"))
+        val rawQueue = call.getArray("queue")
+        val queueProvided = rawQueue != null && call.data.has("queue") && !call.data.isNull("queue")
+        val queue = parseMediaQueueItems(rawQueue)
 
         val snapshot = MediaPlaybackStateSnapshot(
             title = title,
@@ -1190,6 +1208,7 @@ class FoliaAndroidPlugin : Plugin() {
             requiresNetwork = requiresNetwork,
             mediaId = mediaId,
             queue = queue,
+            queueProvided = queueProvided,
         )
 
         val act = resolveActivity()

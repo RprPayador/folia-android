@@ -800,8 +800,7 @@ class MainActivity : BridgeActivity() {
             localMediaProxy = localMediaProxy,
             sdkIntProvider = sdkIntProvider,
             onPageReloadStarted = {
-                resetBackInterceptionForPageReload()
-                clearGestureExclusionRects()
+                handlePageReloadStarted()
             },
             onPageCommitVisibleCallback = {
                 splashHoldController.markWebViewReady()
@@ -842,6 +841,14 @@ class MainActivity : BridgeActivity() {
         if (backInterceptionController.resetForPageReload()) {
             syncBackCallbackEnabled(false)
         }
+    }
+
+    internal fun handlePageReloadStarted(
+        onResetMediaBridge: () -> Unit = { FoliaAndroidPlugin.resetActiveMediaBridgeForPageReload() },
+    ) {
+        resetBackInterceptionForPageReload()
+        clearGestureExclusionRects()
+        onResetMediaBridge()
     }
 
     /**

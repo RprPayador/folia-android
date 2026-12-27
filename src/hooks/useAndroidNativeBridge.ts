@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { PlayerState, type LocalSong, type SongResult, type UnifiedSong } from '../types';
+import type { NavidromeSong } from '../types/navidrome';
 import type { AutomixDeckId } from '../services/automix/automixSession';
 import { omni } from '../services/onlineMusic/omni';
+import { getNavidromeConfig, navidromeApi } from '../services/navidromeService';
 import { getFromCache, getLocalSongs } from '../services/db';
 import { getLocalLibraryCatalogSnapshot } from '../services/localLibraryEntityRepository';
 import { buildLocalQueue } from '../services/playbackAdapters';
@@ -154,6 +156,13 @@ export const resolveSongMediaId = (song: SongResult | null | undefined): string 
     if (ref?.kind === 'local' && ref.mediaId) {
         return `local:${ref.mediaId}`;
     }
+    if (ref?.kind === 'navidrome' && ref.mediaId) {
+        return `navidrome:${ref.mediaId}`;
+    }
+    const navidromeId = (song as Partial<NavidromeSong>).navidromeData?.id?.trim();
+    if (navidromeId) {
+        return `navidrome:${navidromeId}`;
+    }
     if (typeof song.id === 'string' || typeof song.id === 'number') {
         const raw = String(song.id).trim();
         if (raw) return raw;
@@ -252,6 +261,24 @@ export const resolveSongByMediaId = async (
                 }
             } catch {
                 // Ignore local library lookup failure.
+            }
+        }
+        return null;
+    }
+
+    if (targetId.startsWith('navidrome:')) {
+        const navidromeId = targetId.slice('navidrome:'.length).trim();
+        if (navidromeId) {
+            try {
+                const config = getNavidromeConfig();
+                if (config?.serverUrl.trim() && config.username.trim()) {
+                    const subsonicSong = await navidromeApi.getSong(config, navidromeId);
+                    if (subsonicSong) {
+                        return navidromeApi.toNavidromeSong(config, subsonicSong);
+                    }
+                }
+            } catch {
+                // Navidrome unavailable or track not found; caller will fall back safely.
             }
         }
         return null;
