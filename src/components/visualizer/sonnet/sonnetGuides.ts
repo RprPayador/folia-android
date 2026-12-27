@@ -1,3 +1,4 @@
+import type { Graphics } from 'pixi.js';
 import type { Theme } from '../../../types';
 import type { SonnetSemanticSegment } from './types';
 import { isSonnetEmphasisRole, type SonnetTypographyPlacement } from './sonnetTypographyLayout';
@@ -11,6 +12,35 @@ export interface SonnetGuideView {
     startTime: number;
     endTime: number;
     maxAlpha: number;
+    update?: (progress: number) => void;
+}
+
+interface GuidePoint {
+    x: number;
+    y: number;
+}
+
+interface GuideShapeItem {
+    obj: Graphics;
+    angle: number;
+    speed: number;
+    rotSpeed: number;
+}
+
+interface GuideTrackingTrail {
+    p0: GuidePoint;
+    p1: GuidePoint;
+    p2: GuidePoint;
+    p3: GuidePoint;
+    delay: number;
+}
+
+interface GuideRectSpline {
+    p0: GuidePoint;
+    p1: GuidePoint;
+    thickness: number;
+    delay: number;
+    duration: number;
 }
 
 const colorNumber = (pixi: PixiModule, color: string) => pixi.Color.shared.setValue(color).toNumber();
@@ -36,7 +66,7 @@ export const createSonnetGuide = (
     theme: Theme,
     fontSize: number,
     textStartTime = segment.startTime,
-): SonnetGuideView & { update?: (progress: number) => void; } => {
+): SonnetGuideView => {
     const container = new pixi.Container();
     const graphics = new pixi.Graphics();
 
@@ -75,7 +105,7 @@ export const createSonnetGuide = (
 
     // Create random small geometric shapes
     const numShapes = isHero ? 6 : 3;
-    const shapeData: any[] = [];
+    const shapeData: GuideShapeItem[] = [];
 
     for (let i = 0; i < numShapes; i++) {
         const shape = new pixi.Graphics();
@@ -103,7 +133,7 @@ export const createSonnetGuide = (
     }
 
     // Create elegant close-range silk threads weaving around the text
-    const trackingTrails: any[] = [];
+    const trackingTrails: GuideTrackingTrail[] = [];
     if (isHero || Math.random() > 0.4) {
         // Thread 1: Tight S-Curve weaving through the text
         const d = Math.random() > 0.5 ? 1 : -1;
@@ -128,7 +158,7 @@ export const createSonnetGuide = (
         });
     }
     // Create growing rectangular spline (modern HUD style)
-    let rectSpline: any = null;
+    let rectSpline: GuideRectSpline | null = null;
     if (Math.random() > 0.4) {
         const length = fontSize * (1.2 + Math.random() * 1.5);
         const thickness = (isHero ? 6 : 3) + Math.random() * 8;

@@ -6215,24 +6215,6 @@
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
     },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 7
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 70
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 24
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 143
-    },
-    "@typescript-eslint/restrict-plus-operands": {
-      "count": 19
-    },
     "no-useless-assignment": {
       "count": 1
     }
@@ -6294,24 +6276,6 @@
   "src/components/visualizer/sonnet/sonnetGuides.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 22
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 39
-    },
-    "@typescript-eslint/restrict-plus-operands": {
-      "count": 4
     }
   },
   "src/components/visualizer/sonnet/sonnetIconTextures.ts": {
@@ -6365,16 +6329,10 @@
   },
   "src/components/visualizer/sonnet/sonnetSceneBuilder.ts": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 19
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
+      "count": 14
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 4
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 2
@@ -6391,17 +6349,8 @@
     }
   },
   "src/components/visualizer/sonnet/sonnetShotFrame.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 4
     }
   },
   "src/components/visualizer/sonnet/sonnetShotMg.ts": {
@@ -6409,10 +6358,7 @@
       "count": 50
     },
     "@typescript-eslint/consistent-type-imports": {
-      "count": 4
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 10
+      "count": 3
     },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 113
@@ -6422,15 +6368,6 @@
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 89
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 15
     },
     "no-useless-assignment": {
       "count": 1
@@ -6485,17 +6422,11 @@
     }
   },
   "src/components/visualizer/sonnet/sonnetTypographyLayout.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 2
