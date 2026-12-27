@@ -157,6 +157,7 @@ class ExternalAudioStagingStore(
         const val REASON_INVALID_AUDIO_URI = "invalid_audio_uri"
         const val REASON_UNSUPPORTED_AUDIO_FORMAT = "unsupported_audio_format"
         const val REASON_FILE_TOO_LARGE = "file_too_large"
+        const val REASON_QUOTA_EXCEEDED = "quota_exceeded"
         const val REASON_UNREADABLE_AUDIO = "unreadable_audio"
 
         private val SECURE_RANDOM = SecureRandom()
@@ -552,6 +553,20 @@ class ExternalAudioStagingStore(
         val dir = ensureStagingDir()
             ?: return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, "Unable to create staging directory")
 
+        // Fast-path early-stop before copying stream bytes when protected entries already fill quota.
+        val preCheckQuotaExceeded = synchronized(lock) {
+            val index = readIndexLocked()
+            pruneMissingEntriesLocked(index)
+            exceedsProtectedQuotaLocked(
+                index = index,
+                protectedIds = protectedIds,
+                incomingSizeBytes = expectedSizeBytes,
+            )
+        }
+        if (preCheckQuotaExceeded) {
+            return ExternalAudioStageResult.Failure(REASON_QUOTA_EXCEEDED)
+        }
+
         val stagedId = idGenerator()
         require(AndroidLocalLibraryHelper.isValidStagedExternalAudioId(stagedId)) {
             "Generated staged external audio ID is invalid"
@@ -637,12 +652,23 @@ class ExternalAudioStagingStore(
             lastAccessedAtMs = now,
         )
 
-        synchronized(lock) {
+        val committed = synchronized(lock) {
             val index = readIndexLocked()
-            index[entry.id] = entry
-            val effectiveProtected = protectedIds + entry.id
-            evictLruLocked(index, effectiveProtected)
-            writeIndexLocked(index)
+            pruneMissingEntriesLocked(index)
+            if (exceedsProtectedQuotaLocked(index, protectedIds, entry.fileSize)) {
+                false
+            } else {
+                index[entry.id] = entry
+                val effectiveProtected = protectedIds + entry.id
+                evictLruLocked(index, effectiveProtected)
+                writeIndexLocked(index)
+                true
+            }
+        }
+        if (!committed) {
+            deleteQuietly(tempFile)
+            deleteQuietly(targetFile)
+            return ExternalAudioStageResult.Failure(REASON_QUOTA_EXCEEDED)
         }
 
         return ExternalAudioStageResult.Success(entry = entry, file = verifiedFile)
@@ -726,18 +752,47 @@ class ExternalAudioStagingStore(
         }
     }
 
-    private fun evictLruLocked(
-        index: LinkedHashMap<String, StagedExternalAudioEntry>,
-        protectedIds: Set<String>,
-    ) {
+    private fun pruneMissingEntriesLocked(index: LinkedHashMap<String, StagedExternalAudioEntry>) {
         val dir = stagingDir
-        // Prune stale index entries whose files no longer exist on disk.
         val missingIds = index.values
             .filter { verifyConfinedFile(File(dir, it.fileName)) == null }
             .map { it.id }
         for (missing in missingIds) {
             index.remove(missing)
         }
+    }
+
+    private fun exceedsProtectedQuotaLocked(
+        index: LinkedHashMap<String, StagedExternalAudioEntry>,
+        protectedIds: Set<String>,
+        incomingSizeBytes: Long,
+    ): Boolean {
+        if (maxFileCount <= 0 || maxTotalBytes <= 0L) return true
+        var protectedCount = 0
+        var protectedBytes = 0L
+        for (existing in index.values) {
+            if (existing.id in protectedIds) {
+                protectedCount += 1
+                protectedBytes += existing.fileSize
+            }
+        }
+        if (protectedCount + 1 > maxFileCount) {
+            return true
+        }
+        return if (incomingSizeBytes > 0L) {
+            protectedBytes >= maxTotalBytes || incomingSizeBytes > maxTotalBytes - protectedBytes
+        } else {
+            protectedBytes >= maxTotalBytes
+        }
+    }
+
+    private fun evictLruLocked(
+        index: LinkedHashMap<String, StagedExternalAudioEntry>,
+        protectedIds: Set<String>,
+    ) {
+        val dir = stagingDir
+        // Prune stale index entries whose files no longer exist on disk.
+        pruneMissingEntriesLocked(index)
 
         var totalBytes = index.values.sumOf { it.fileSize }
         val candidates = index.values
