@@ -23,6 +23,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.content.edit
 import androidx.core.graphics.Insets
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -40,6 +41,7 @@ import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -99,13 +101,16 @@ class MainActivity : BridgeActivity() {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
+    private val coverSourceProxyInitialized = AtomicBoolean(false)
     private val coverSourceProxy: AndroidSourceHttpProxy by lazy {
+        coverSourceProxyInitialized.set(true)
         AndroidSourceHttpProxy(
             secretStore = AndroidSourceSecretStore.create(applicationContext),
             baseClient = FoliaHttpClients.sourceApiClient(),
             coverClient = FoliaHttpClients.coverClient(applicationContext),
             requestTag = httpScopeTag,
             isNetworkOnline = { currentNetworkSnapshot.connected },
+            currentNetworkHandleProvider = { currentNetworkSnapshot.networkHandle },
         )
     }
     private val externalAudioStagingStore: ExternalAudioStagingStore by lazy {
@@ -129,6 +134,7 @@ class MainActivity : BridgeActivity() {
     private var lastNotificationPermissionGranted = false
     private var lastNotificationsUsable = false
     internal var webViewPageLoaded: Boolean = false
+    internal val splashHoldController = SplashScreenHoldController()
     private val shareContentSeq = AtomicLong(0L)
     internal var sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER
     internal var legacySystemBarColorSetter: ((Int, Int) -> Unit)? = null
@@ -145,6 +151,9 @@ class MainActivity : BridgeActivity() {
         get() = backInterceptionController.isEnabled
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        splashHoldController.markStarted()
+        splashScreen.setKeepOnScreenCondition { splashHoldController.shouldKeepOnScreen() }
         registerPlugin(FoliaAndroidPlugin::class.java)
         super.onCreate(savedInstanceState)
 
@@ -627,8 +636,20 @@ class MainActivity : BridgeActivity() {
 
     private fun resolveNativeSurfaceLight(): Boolean = systemThemeTracker.snapshot().effectiveIsDaylight
 
+    private fun resolveNativeSurfaceColorInt(light: Boolean = resolveNativeSurfaceLight()): Int {
+        if (systemThemeTracker.snapshot().mode == NativeThemeMode.SYSTEM) {
+            val resourceColor = runCatching {
+                ContextCompat.getColor(this, R.color.folia_window_background)
+            }.getOrNull()
+            if (resourceColor != null && resourceColor != 0) {
+                return resourceColor
+            }
+        }
+        return EdgeToEdgeWindowPolicy.resolveSurfaceBackgroundColorInt(light)
+    }
+
     private fun applyNativeSurfaceBackground(light: Boolean = resolveNativeSurfaceLight()) {
-        val surfaceColor = EdgeToEdgeWindowPolicy.resolveSurfaceBackgroundColorInt(light)
+        val surfaceColor = resolveNativeSurfaceColorInt(light)
         val currentBackground = window.decorView.background as? ColorDrawable
         if (currentBackground?.color != surfaceColor) {
             window.setBackgroundDrawable(ColorDrawable(surfaceColor))
@@ -772,8 +793,12 @@ class MainActivity : BridgeActivity() {
                 resetBackInterceptionForPageReload()
                 clearGestureExclusionRects()
             },
+            onPageCommitVisibleCallback = {
+                splashHoldController.markWebViewReady()
+            },
             onPageReady = {
                 webViewPageLoaded = true
+                splashHoldController.markWebViewReady()
                 systemBarsTracker.markPageReloaded()
                 systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
                 flushPendingSharedContentToWebView()
@@ -1058,6 +1083,7 @@ class MainActivity : BridgeActivity() {
         super.onResume()
         applySystemBarAppearanceToWindow()
         checkAndRepostNotificationOnResume()
+        refreshNetworkPolicyOnResume()
         if (!isFinishing && !isDestroyed) {
             val activeLoginDialog = SourceWebViewLoginDialog.activeDialog
             if (activeLoginDialog != null && activeLoginDialog.isAttachedTo(this)) {
@@ -1110,6 +1136,57 @@ class MainActivity : BridgeActivity() {
         )
     }
 
+    private fun readActiveNetworkMetered(cm: ConnectivityManager): Boolean = try {
+        cm.isActiveNetworkMetered
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun readDataSaverRestricted(cm: ConnectivityManager): Boolean {
+        if (!isAtLeastSdk(Build.VERSION_CODES.N, sdkIntProvider)) {
+            return false
+        }
+        return try {
+            NetworkTransitionTracker.isDataSaverRestricted(cm.restrictBackgroundStatus)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun refreshNetworkPolicyOnResume() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val current = networkTracker.current()
+        val dataSaver = readDataSaverRestricted(cm)
+        val activeNetwork = try {
+            cm.activeNetwork
+        } catch (_: Exception) {
+            null
+        }
+        val activeCapabilities = try {
+            activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        } catch (_: Exception) {
+            null
+        }
+        val metered = if (current.connected) {
+            NetworkTransitionTracker.resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
+        } else {
+            false
+        }
+        if (current.dataSaver != dataSaver || current.metered != metered) {
+            applyNetworkDecision(
+                networkTracker.onNetworkState(
+                    connected = current.connected,
+                    validated = current.validated,
+                    transport = current.transport,
+                    networkHandle = current.networkHandle,
+                    reason = "resume-policy",
+                    metered = metered,
+                    dataSaver = dataSaver,
+                ),
+            )
+        }
+    }
+
     private fun registerNetworkCallback() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val activeNetwork = try {
@@ -1123,6 +1200,12 @@ class MainActivity : BridgeActivity() {
             null
         }
         val (connected, validated, transport) = NetworkTransitionTracker.classifyCapabilities(activeCapabilities)
+        val initialMetered = if (connected) {
+            NetworkTransitionTracker.resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
+        } else {
+            false
+        }
+        val initialDataSaver = readDataSaverRestricted(cm)
         val initialHandle = activeNetwork?.networkHandle ?: 0L
         networkTracker.onNetworkState(
             connected = connected,
@@ -1130,6 +1213,8 @@ class MainActivity : BridgeActivity() {
             transport = transport,
             networkHandle = initialHandle,
             reason = "initial",
+            metered = initialMetered,
+            dataSaver = initialDataSaver,
         )
 
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -1140,19 +1225,34 @@ class MainActivity : BridgeActivity() {
                     null
                 }
                 val (isConn, isVal, kind) = NetworkTransitionTracker.classifyCapabilities(caps)
+                val effectiveConnected = isConn || caps == null
+                val metered = if (effectiveConnected) {
+                    NetworkTransitionTracker.resolveMetered(caps, readActiveNetworkMetered(cm))
+                } else {
+                    false
+                }
+                val dataSaver = readDataSaverRestricted(cm)
                 applyNetworkDecision(
                     networkTracker.onNetworkState(
-                        connected = isConn || caps == null,
+                        connected = effectiveConnected,
                         validated = isVal,
                         transport = if (isConn) kind else NetworkTransportKind.OTHER,
                         networkHandle = network.networkHandle,
                         reason = "available",
+                        metered = metered,
+                        dataSaver = dataSaver,
                     ),
                 )
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                 val (isConn, isVal, kind) = NetworkTransitionTracker.classifyCapabilities(networkCapabilities)
+                val metered = if (isConn) {
+                    NetworkTransitionTracker.resolveMetered(networkCapabilities, readActiveNetworkMetered(cm))
+                } else {
+                    false
+                }
+                val dataSaver = readDataSaverRestricted(cm)
                 applyNetworkDecision(
                     networkTracker.onNetworkState(
                         connected = isConn,
@@ -1160,6 +1260,8 @@ class MainActivity : BridgeActivity() {
                         transport = kind,
                         networkHandle = network.networkHandle,
                         reason = "capabilities",
+                        metered = metered,
+                        dataSaver = dataSaver,
                     ),
                 )
             }
@@ -1169,6 +1271,7 @@ class MainActivity : BridgeActivity() {
                     networkTracker.onNetworkLost(
                         lostNetworkHandle = network.networkHandle,
                         reason = "lost",
+                        dataSaver = readDataSaverRestricted(cm),
                     ),
                 )
             }
@@ -1194,6 +1297,18 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun applyNetworkDecision(decision: NetworkTransitionDecision) {
+        if (decision.shouldAbortActiveStreams && coverSourceProxyInitialized.get()) {
+            coverSourceProxy.onNetworkTransition(
+                activeNetworkHandle = decision.snapshot.networkHandle,
+                abortDispatcher = { abortTask ->
+                    try {
+                        FoliaHttpClients.dispatcher.executorService.execute(abortTask)
+                    } catch (_: Exception) {
+                        abortTask.run()
+                    }
+                },
+            )
+        }
         if (decision.shouldEvictConnections) {
             try {
                 FoliaHttpClients.dispatcher.executorService.execute {

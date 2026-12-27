@@ -115,6 +115,8 @@ export interface AndroidNetworkStateEvent {
     connected: boolean;
     validated?: boolean;
     transport?: AndroidNetworkTransportKind;
+    metered?: boolean;
+    dataSaver?: boolean;
     reason?: string;
 }
 

@@ -7,7 +7,6 @@ const config: CapacitorConfig = {
     appName: 'Folia',
     webDir: 'dist',
     loggingBehavior: 'debug',
-    backgroundColor: '#09090b',
     server: {
         androidScheme: 'https',
         hostname: 'localhost',
@@ -16,8 +15,7 @@ const config: CapacitorConfig = {
     plugins: {
         SplashScreen: {
             launchAutoHide: true,
-            launchShowDuration: 600,
-            backgroundColor: '#09090b',
+            launchShowDuration: 0,
             showSpinner: false,
         },
         StatusBar: {

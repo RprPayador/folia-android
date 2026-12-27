@@ -56,6 +56,7 @@ open class FoliaBridgeWebViewClient(
     private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
     private val onPageReloadStarted: (() -> Unit)? = null,
     private val onPageReady: (() -> Unit)? = null,
+    private val onPageCommitVisibleCallback: (() -> Unit)? = null,
 ) : BridgeWebViewClient(bridge) {
 
     companion object {
@@ -387,6 +388,11 @@ open class FoliaBridgeWebViewClient(
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
         onPageReloadStarted?.invoke()
+    }
+
+    override fun onPageCommitVisible(view: WebView?, url: String?) {
+        super.onPageCommitVisible(view, url)
+        onPageCommitVisibleCallback?.invoke()
     }
 
     override fun onPageFinished(view: WebView, url: String) {

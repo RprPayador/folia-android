@@ -27,6 +27,8 @@ const handleBrowserOnline = (): void => {
         transport: nativeNetworkState?.transport && nativeNetworkState.transport !== 'none'
             ? nativeNetworkState.transport
             : 'other',
+        metered: nativeNetworkState?.metered ?? false,
+        dataSaver: nativeNetworkState?.dataSaver ?? false,
         reason: 'browser-online',
     };
     nativeNetworkState = next;
@@ -39,6 +41,8 @@ const handleBrowserOffline = (): void => {
         connected: false,
         validated: false,
         transport: 'none',
+        metered: false,
+        dataSaver: nativeNetworkState?.dataSaver ?? false,
         reason: 'browser-offline',
     };
     nativeNetworkState = next;
@@ -61,6 +65,11 @@ export const isNetworkDefinitelyOffline = (): boolean => {
     return typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' && !navigator.onLine;
 };
 
+export const isAndroidNetworkMetered = (): boolean =>
+    nativeNetworkState !== null && nativeNetworkState.connected && Boolean(nativeNetworkState.metered);
+
+export const isAndroidDataSaverEnabled = (): boolean => Boolean(nativeNetworkState?.dataSaver);
+
 export const getAndroidNetworkState = (): AndroidNetworkStateEvent | null => nativeNetworkState;
 
 export const recordAndroidNetworkState = (event: AndroidNetworkStateEvent): boolean => {
@@ -80,6 +89,8 @@ export const recordAndroidNetworkState = (event: AndroidNetworkStateEvent): bool
         connected: event.connected,
         validated: event.connected ? (event.validated ?? true) : false,
         transport: nextTransport,
+        metered: event.connected ? Boolean(event.metered) : false,
+        dataSaver: Boolean(event.dataSaver),
     };
 
     nativeNetworkState = normalized;

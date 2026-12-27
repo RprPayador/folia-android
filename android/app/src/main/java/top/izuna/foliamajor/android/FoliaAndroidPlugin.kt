@@ -200,6 +200,8 @@ class FoliaAndroidPlugin : Plugin() {
                 put("connected", snapshot.connected)
                 put("validated", snapshot.validated)
                 put("transport", snapshot.transport.wireValue)
+                put("metered", snapshot.metered)
+                put("dataSaver", snapshot.dataSaver)
                 put("reason", snapshot.reason)
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$NETWORK_CHANGED_BROWSER_EVENT',{detail:$detail}));})();"
@@ -875,6 +877,8 @@ class FoliaAndroidPlugin : Plugin() {
         put("connected", snapshot.connected)
         put("validated", snapshot.validated)
         put("transport", snapshot.transport.wireValue)
+        put("metered", snapshot.metered)
+        put("dataSaver", snapshot.dataSaver)
         put("reason", snapshot.reason)
     }
 
