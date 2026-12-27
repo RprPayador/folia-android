@@ -77,21 +77,31 @@ export const SplitStageLeftPanel: FC<SplitStageLeftPanelProps> = ({
         panelStyle['--folia-split-stage-left-width'] = 'var(--android-fold-left)';
     }
 
+    const idleControlClass = splitIdleHidden
+        ? 'android-split-idle-control is-idle-hidden'
+        : 'android-split-idle-control';
+    const idleControlProps = {
+        'data-idle-hidden': splitIdleHidden ? 'true' : 'false',
+        inert: splitIdleHidden,
+        'aria-hidden': splitIdleHidden ? (true as const) : undefined,
+    };
+
     return (
         <aside
             data-testid="android-split-stage-left"
             data-compact-split={isCompactSplitHeight ? 'true' : 'false'}
             data-split-idle={splitIdleHidden ? 'true' : 'false'}
             data-fold-aligned={isBookAligned ? 'book' : undefined}
-            inert={!isSplitLandscape || splitIdleHidden}
-            aria-hidden={!isSplitLandscape || splitIdleHidden ? true : undefined}
-            className={`android-surface-tokens android-split-panel${isDaylight ? ' is-daylight' : ''} fixed inset-y-0 left-0 z-10 flex flex-col overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}${splitIdleHidden ? ' is-idle-hidden' : ''}`}
+            inert={!isSplitLandscape}
+            aria-hidden={!isSplitLandscape ? true : undefined}
+            className={`android-surface-tokens android-split-panel${isDaylight ? ' is-daylight' : ''} fixed inset-y-0 left-0 z-10 flex flex-col overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}`}
             style={panelStyle}
         >
             <div
                 ref={splitTopBarRef}
                 data-testid="android-split-top-bar"
-                className="pointer-events-auto relative z-10 flex shrink-0 items-center justify-between gap-2"
+                {...idleControlProps}
+                className={`${idleControlClass} pointer-events-auto relative z-10 flex shrink-0 items-center justify-between gap-2`}
             >
                 <button
                     type="button"
@@ -157,7 +167,8 @@ export const SplitStageLeftPanel: FC<SplitStageLeftPanelProps> = ({
                 <div
                     ref={splitLikeRowRef}
                     data-testid="android-split-like-row"
-                    className={`${isCompactSplitHeight ? 'mt-2' : 'mt-3'} pointer-events-auto w-full max-w-[420px]`}
+                    {...idleControlProps}
+                    className={`${idleControlClass} ${isCompactSplitHeight ? 'mt-2' : 'mt-3'} pointer-events-auto w-full max-w-[420px]`}
                 >
                     <PlayerDualLikeRow mode="tablet" isActiveSurface={isSplitLandscape} likeState={likeState} />
                 </div>
@@ -165,7 +176,8 @@ export const SplitStageLeftPanel: FC<SplitStageLeftPanelProps> = ({
                 <div
                     ref={splitTransportRef}
                     data-testid="android-split-transport"
-                    className={`${isCompactSplitHeight ? 'mt-2 space-y-1.5' : 'mt-4 space-y-2'} pointer-events-auto w-full max-w-[420px]`}
+                    {...idleControlProps}
+                    className={`${idleControlClass} ${isCompactSplitHeight ? 'mt-2 space-y-1.5' : 'mt-4 space-y-2'} pointer-events-auto w-full max-w-[420px]`}
                 >
                     <AndroidScrubber
                         currentTime={currentTime}
@@ -181,7 +193,8 @@ export const SplitStageLeftPanel: FC<SplitStageLeftPanelProps> = ({
                 <div
                     ref={splitActionBarRef}
                     data-testid="android-split-action-bar"
-                    className={`pointer-events-auto ${isCompactSplitHeight ? 'mt-2' : 'mt-4'} w-full max-w-[496px]`}
+                    {...idleControlProps}
+                    className={`${idleControlClass} pointer-events-auto ${isCompactSplitHeight ? 'mt-2' : 'mt-4'} w-full max-w-[496px]`}
                 >
                     <PlayerActionBar mode="tablet" isActiveSurface={isSplitLandscape} likeState={likeState} actions={actions} />
                 </div>

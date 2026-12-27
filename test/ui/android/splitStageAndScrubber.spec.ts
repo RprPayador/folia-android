@@ -25,8 +25,15 @@ async function openFirstTrackInPlayer(page: Page): Promise<void> {
     await page.getByTestId('android-player-overlay').waitFor({ state: 'visible', timeout: 20_000 });
 }
 
+const SPLIT_CONTROL_TEST_IDS = [
+    'android-split-top-bar',
+    'android-split-like-row',
+    'android-split-transport',
+    'android-split-action-bar',
+] as const;
+
 async function inspectSplitLeftPanel(page: Page) {
-    return page.evaluate(() => {
+    return page.evaluate((controlTestIds) => {
         const root = document.documentElement;
         const aside = document.querySelector<HTMLElement>('[data-testid="android-split-stage-left"]');
         if (!aside) {
@@ -37,14 +44,56 @@ async function inspectSplitLeftPanel(page: Page) {
                 compactSplit: null,
                 inert: null,
                 ariaHidden: null,
+                opacity: null,
                 pointerEvents: null,
                 visibility: null,
+                cover: null,
+                title: null,
+                subtitle: null,
+                controls: [] as Array<{
+                    testId: string;
+                    opacity: string | null;
+                    pointerEvents: string | null;
+                    inert: boolean;
+                    ariaHidden: string | null;
+                    idleHidden: string | null;
+                }>,
                 backHitLandsOnButton: false,
                 backPointerEvents: null,
             };
         }
 
         const asideStyle = getComputedStyle(aside);
+        const readInfoNode = (el: HTMLElement | null) => {
+            if (!el) return null;
+            return {
+                opacity: getComputedStyle(el).opacity,
+                inert: el.inert || Boolean(el.closest('[inert]')),
+                ariaHidden: el.closest('[aria-hidden="true"]') ? 'true' : null,
+            };
+        };
+        const controls = controlTestIds.map(testId => {
+            const el = aside.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+            if (!el) {
+                return {
+                    testId,
+                    opacity: null,
+                    pointerEvents: null,
+                    inert: false,
+                    ariaHidden: null,
+                    idleHidden: null,
+                };
+            }
+            const style = getComputedStyle(el);
+            return {
+                testId,
+                opacity: style.opacity,
+                pointerEvents: style.pointerEvents,
+                inert: el.inert || el.hasAttribute('inert'),
+                ariaHidden: el.getAttribute('aria-hidden'),
+                idleHidden: el.getAttribute('data-idle-hidden'),
+            };
+        });
         const backBtn = aside.querySelector<HTMLElement>('[data-testid="android-player-back"]');
         let backHitLandsOnButton = false;
         let backPointerEvents: string | null = null;
@@ -65,12 +114,17 @@ async function inspectSplitLeftPanel(page: Page) {
             compactSplit: aside.getAttribute('data-compact-split'),
             inert: aside.inert || aside.hasAttribute('inert'),
             ariaHidden: aside.getAttribute('aria-hidden'),
+            opacity: asideStyle.opacity,
             pointerEvents: asideStyle.pointerEvents,
             visibility: asideStyle.visibility,
+            cover: readInfoNode(aside.querySelector<HTMLElement>('.android-cover-frame')),
+            title: readInfoNode(aside.querySelector<HTMLElement>('h2')),
+            subtitle: readInfoNode(aside.querySelector<HTMLElement>('.android-player-subtitle')),
+            controls,
             backHitLandsOnButton,
             backPointerEvents,
         };
-    });
+    }, SPLIT_CONTROL_TEST_IDS);
 }
 
 async function inspectFullscreenHud(page: Page) {
@@ -143,7 +197,13 @@ test.describe('android-touch: split-stage idle, mode toggle, scrubber & viewport
                 return leftBox.width > 0 && safeBox.width > 0 && safeBox.x >= leftRightEdge - 1;
             }, { timeout: 10_000 }).toBe(true);
 
-            // Deterministically advance past 3500ms idle threshold -> left panel becomes inert & non-hittable.
+            // Record cover vertical position before idle to verify zero vertical layout shift (< 1px).
+            const coverLocator = page.locator('[data-testid="android-split-stage-left"] .android-cover-frame');
+            const activeCoverBox = await coverLocator.boundingBox();
+            expect(activeCoverBox).not.toBeNull();
+
+            // Deterministically advance past 3500ms idle threshold -> only the 4 control containers hide & lock;
+            // outer aside, cover frame, and track metadata stay visible and accessible without vertical shift.
             await page.clock.fastForward(SPLIT_IDLE_ADVANCE_MS);
 
             await expect.poll(async () => {
@@ -153,21 +213,42 @@ test.describe('android-touch: split-stage idle, mode toggle, scrubber & viewport
                     splitIdle: snap.splitIdle,
                     inert: snap.inert,
                     ariaHidden: snap.ariaHidden,
-                    pointerEvents: snap.pointerEvents,
+                    opacity: snap.opacity,
+                    cover: snap.cover,
+                    title: snap.title,
+                    subtitle: snap.subtitle,
+                    controls: snap.controls,
                     backPointerEvents: snap.backPointerEvents,
                     backHitLandsOnButton: snap.backHitLandsOnButton,
                 };
             }, { timeout: 5_000 }).toEqual({
                 stage: 'split-landscape',
                 splitIdle: 'true',
-                inert: true,
-                ariaHidden: 'true',
-                pointerEvents: 'none',
+                inert: false,
+                ariaHidden: null,
+                opacity: '1',
+                cover: { opacity: '1', inert: false, ariaHidden: null },
+                title: { opacity: '1', inert: false, ariaHidden: null },
+                subtitle: { opacity: '1', inert: false, ariaHidden: null },
+                controls: SPLIT_CONTROL_TEST_IDS.map(testId => ({
+                    testId,
+                    opacity: '0',
+                    pointerEvents: 'none',
+                    inert: true,
+                    ariaHidden: 'true',
+                    idleHidden: 'true',
+                })),
                 backPointerEvents: 'none',
                 backHitLandsOnButton: false,
             });
 
-            // Touch wake on the right visual canvas -> left panel restores full interactivity.
+            const idleCoverBox = await coverLocator.boundingBox();
+            expect(idleCoverBox).not.toBeNull();
+            if (activeCoverBox && idleCoverBox) {
+                expect(Math.abs(idleCoverBox.y - activeCoverBox.y)).toBeLessThan(1);
+            }
+
+            // Touch wake on the right visual canvas -> all 4 control containers restore full interactivity.
             await page.touchscreen.tap(Math.round(viewport.width * 0.72), Math.round(viewport.height * 0.5));
 
             await expect.poll(async () => {
@@ -176,6 +257,7 @@ test.describe('android-touch: split-stage idle, mode toggle, scrubber & viewport
                     splitIdle: snap.splitIdle,
                     inert: snap.inert,
                     ariaHidden: snap.ariaHidden,
+                    controls: snap.controls,
                     backPointerEvents: snap.backPointerEvents,
                     backHitLandsOnButton: snap.backHitLandsOnButton,
                 };
@@ -183,9 +265,23 @@ test.describe('android-touch: split-stage idle, mode toggle, scrubber & viewport
                 splitIdle: 'false',
                 inert: false,
                 ariaHidden: null,
+                controls: SPLIT_CONTROL_TEST_IDS.map(testId => ({
+                    testId,
+                    opacity: '1',
+                    pointerEvents: 'auto',
+                    inert: false,
+                    ariaHidden: null,
+                    idleHidden: 'false',
+                })),
                 backPointerEvents: 'auto',
                 backHitLandsOnButton: true,
             });
+
+            const wokeCoverBox = await coverLocator.boundingBox();
+            expect(wokeCoverBox).not.toBeNull();
+            if (activeCoverBox && wokeCoverBox) {
+                expect(Math.abs(wokeCoverBox.y - activeCoverBox.y)).toBeLessThan(1);
+            }
         });
     }
 

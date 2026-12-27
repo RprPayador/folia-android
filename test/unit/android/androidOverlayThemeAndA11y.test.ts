@@ -607,22 +607,44 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
             expect(backBtn.hasAttribute('inert')).toBe(false);
             expect(footer.hasAttribute('inert')).toBe(false);
 
-            // Split-landscape mode: whole left panel enters inert + aria-hidden after 3.5s idle and wakes on activity
+            // Split-landscape mode: only the 4 control containers enter inert + aria-hidden after 3.5s idle;
+            // outer aside, cover, and track metadata remain accessible to assistive tech.
             setViewport(1280, 800);
             useAndroidUiStore.setState({ stageStyle: 'split' });
             await act(async () => {
                 root.render(React.createElement(AndroidPlayerOverlay, props));
             });
             const splitAside = container.querySelector('[data-testid="android-split-stage-left"]') as HTMLElement;
+            const splitCover = splitAside.querySelector('.android-cover-frame') as HTMLElement;
+            const splitTitle = splitAside.querySelector('h2') as HTMLElement;
+            const splitSubtitle = splitAside.querySelector('.android-player-subtitle') as HTMLElement;
+            const splitControlGroups = [
+                splitAside.querySelector('[data-testid="android-split-top-bar"]') as HTMLElement,
+                splitAside.querySelector('[data-testid="android-split-like-row"]') as HTMLElement,
+                splitAside.querySelector('[data-testid="android-split-transport"]') as HTMLElement,
+                splitAside.querySelector('[data-testid="android-split-action-bar"]') as HTMLElement,
+            ];
             await act(async () => {
                 vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
             });
             expect(splitAside.getAttribute('data-split-idle')).toBe('true');
-            expect(splitAside.hasAttribute('inert')).toBe(true);
-            expect(splitAside.getAttribute('aria-hidden')).toBe('true');
-            expect(splitAside.className).toContain('is-idle-hidden');
+            expect(splitAside.hasAttribute('inert')).toBe(false);
+            expect(splitAside.getAttribute('aria-hidden')).toBeNull();
+            expect(splitAside.className).not.toContain('is-idle-hidden');
+            expect(splitCover.closest('[inert]')).toBeNull();
+            expect(splitCover.closest('[aria-hidden="true"]')).toBeNull();
+            expect(splitTitle.closest('[inert]')).toBeNull();
+            expect(splitTitle.closest('[aria-hidden="true"]')).toBeNull();
+            expect(splitSubtitle.closest('[inert]')).toBeNull();
+            expect(splitSubtitle.closest('[aria-hidden="true"]')).toBeNull();
+            for (const group of splitControlGroups) {
+                expect(group.className).toContain('is-idle-hidden');
+                expect(group.getAttribute('data-idle-hidden')).toBe('true');
+                expect(group.hasAttribute('inert')).toBe(true);
+                expect(group.getAttribute('aria-hidden')).toBe('true');
+            }
 
-            // Waking event restores split left panel immediately
+            // Waking event restores all 4 split control containers immediately
             await act(async () => {
                 window.dispatchEvent(new Event('pointermove', { bubbles: true }));
             });
@@ -630,6 +652,12 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
             expect(splitAside.hasAttribute('inert')).toBe(false);
             expect(splitAside.getAttribute('aria-hidden')).toBeNull();
             expect(splitAside.className).not.toContain('is-idle-hidden');
+            for (const group of splitControlGroups) {
+                expect(group.className).not.toContain('is-idle-hidden');
+                expect(group.getAttribute('data-idle-hidden')).toBe('false');
+                expect(group.hasAttribute('inert')).toBe(false);
+                expect(group.getAttribute('aria-hidden')).toBeNull();
+            }
 
             // Touch/pointer interaction on split play button leaves focus without blocking 3.5s idle auto-hide
             const splitPlayBtn = splitAside.querySelector('[data-testid="android-player-toggle-play"]') as HTMLButtonElement;
@@ -640,8 +668,14 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
                 vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
             });
             expect(splitAside.getAttribute('data-split-idle')).toBe('true');
-            expect(splitAside.hasAttribute('inert')).toBe(true);
-            expect(splitAside.getAttribute('aria-hidden')).toBe('true');
+            expect(splitAside.hasAttribute('inert')).toBe(false);
+            expect(splitAside.getAttribute('aria-hidden')).toBeNull();
+            for (const group of splitControlGroups) {
+                expect(group.className).toContain('is-idle-hidden');
+                expect(group.getAttribute('data-idle-hidden')).toBe('true');
+                expect(group.hasAttribute('inert')).toBe(true);
+                expect(group.getAttribute('aria-hidden')).toBe('true');
+            }
         } finally {
             vi.useRealTimers();
         }

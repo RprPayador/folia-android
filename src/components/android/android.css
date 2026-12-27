@@ -276,29 +276,34 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
     outline-offset: 2px;
 }
 
-/* 左栏：关着时整块滑出视口并收起（visibility 延后到滑完），开着时滑回原位；播放空闲时整栏沿合成器 opacity 平滑淡出并屏蔽指针。 */
+/* 左栏：关着时整块滑出视口并收起（visibility 延后到滑完），开着时滑回原位；播放空闲时仅对 4 组操作控件容器沿合成器 opacity 平滑淡出并屏蔽指针，封面与歌曲信息保持常驻可见。 */
 .android-split-panel {
     contain: layout style;
     visibility: hidden;
     opacity: 1;
     transform: translateX(-100%);
-    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease-out, visibility 0s linear 420ms;
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 420ms;
 }
 
 .android-split-panel.is-on {
     visibility: visible;
     opacity: 1;
     transform: none;
-    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease-out, visibility 0s;
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
 }
 
-.android-split-panel.is-on.is-idle-hidden {
+.android-split-idle-control {
+    opacity: 1;
+    transition: opacity 300ms ease-out;
+}
+
+.android-split-idle-control.is-idle-hidden {
     opacity: 0;
     pointer-events: none;
 }
 
-.android-split-panel.is-idle-hidden,
-.android-split-panel.is-idle-hidden * {
+.android-split-idle-control.is-idle-hidden,
+.android-split-idle-control.is-idle-hidden * {
     pointer-events: none !important;
 }
 
@@ -1954,7 +1959,8 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
     html[data-android-stage] [data-testid='player-visual-surface'] [data-visualizer-subtitle-overlay='true'],
     .android-split-panel,
     .android-split-panel.is-on,
-    .android-split-panel.is-on.is-idle-hidden,
+    .android-split-idle-control,
+    .android-split-idle-control.is-idle-hidden,
     .android-hud-in,
     .android-hud-out,
     .android-scrubber-track,
@@ -1968,7 +1974,8 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
 html[data-reduce-motion~='uiMicroMotion'] :is(
     .android-split-panel,
     .android-split-panel.is-on,
-    .android-split-panel.is-on.is-idle-hidden,
+    .android-split-idle-control,
+    .android-split-idle-control.is-idle-hidden,
     .android-hud-in,
     .android-hud-out,
     .android-scrubber-track,
