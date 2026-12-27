@@ -256,7 +256,7 @@ describe('Android Vite build trimming & module isolation contract', () => {
         const dialogsSource = fs.readFileSync(path.join(REPO_ROOT, 'src', 'components/app/dialogs/AppDialogs.tsx'), 'utf8');
         expect(dialogsSource).not.toMatch(/^import\s+PerfCheckOffer\s+from\s+/m);
         expect(dialogsSource).toMatch(/lazy\(\(\)\s*=>\s*import\(['"]\.\.\/\.\.\/perfCheck\/PerfCheckOffer['"]\)\)/);
-        expect(dialogsSource).toMatch(/!isAndroidApp\(\)/);
+        expect(dialogsSource).toMatch(/!isAndroidRuntime\(\)/);
 
         const overlaysSource = fs.readFileSync(path.join(REPO_ROOT, 'src', 'components/app/overlays/AppOverlays.tsx'), 'utf8');
         expect(overlaysSource).toMatch(/!isAndroidApp\(\)\s*&&\s*<HifiSignalPathPanel\s*\/>/);

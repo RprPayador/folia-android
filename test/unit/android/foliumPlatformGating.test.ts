@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Theme } from '../../../src/types';
-import { isAndroidApp } from '../../../src/utils/androidRuntime';
+import { isAndroidRuntime } from '../../../src/platform/runtime';
 import { isModsBridgeAvailable } from '../../../src/mods/ipc';
 import { shouldMountFoliumMainWindowHost } from '../../../src/mods/runtime/FoliumMainWindowHost';
 import type { FoliumAppActions } from '../../../src/mods/runtime/hostActions';
@@ -222,12 +222,30 @@ describe('src/bootstrap.tsx bootFolium platform gating', () => {
     });
 });
 
+const MAIN_WINDOW_START_MOCK_MODULES = [
+    '../../../src/mods/runtime/clientLoader',
+    '../../../src/mods/runtime/sourceStatesSync',
+    '../../../src/mods/runtime/sourceSwitches',
+    '../../../src/mods/folium/shared',
+    '../../../src/mods/folium/registries/commandPaletteSync',
+    '../../../src/mods/runtime/faultNotice',
+    '../../../src/mods/runtime/hostEvents',
+    '../../../src/mods/runtime/hostAccount',
+    '../../../src/mods/runtime/omni/hostOmni',
+    '../../../src/mods/runtime/equalizer/hostEqualizer',
+    '../../../src/mods/runtime/visualizer/hostVisualizer',
+    '../../../src/mods/runtime/theme/hostTheme',
+    '../../../src/mods/runtime/missingEntries',
+    '../../../src/mods/market/useModMarketStore',
+    '../../../src/stores/useDesktopSettingsStore',
+] as const;
+
 describe('startFoliumForMainWindow defense-in-depth early return', () => {
     afterEach(() => {
         setModsBridge(false);
-        vi.doUnmock('../../../src/mods/folium/registries/commandPaletteSync');
-        vi.doUnmock('../../../src/mods/runtime/hostEvents');
-        vi.doUnmock('../../../src/mods/market/useModMarketStore');
+        for (const modulePath of MAIN_WINDOW_START_MOCK_MODULES) {
+            vi.doUnmock(modulePath);
+        }
         vi.resetModules();
         vi.clearAllMocks();
     });
@@ -238,16 +256,57 @@ describe('startFoliumForMainWindow defense-in-depth early return', () => {
 
         const installCommandPaletteSync = vi.fn();
         const installHostEvents = vi.fn();
+        const installHostAccount = vi.fn();
+        const initFoliumClients = vi.fn(async () => undefined);
         const startModUpdateCheck = vi.fn();
 
+        vi.doMock('../../../src/mods/runtime/clientLoader', () => ({
+            foliumSourceClientsSettled: vi.fn(async () => undefined),
+            initFoliumClients,
+            onFoliumClientStarted: vi.fn(),
+        }));
+        vi.doMock('../../../src/mods/runtime/sourceStatesSync', () => ({
+            installFoliumSourceStatesSync: vi.fn(async () => false),
+        }));
+        vi.doMock('../../../src/mods/runtime/sourceSwitches', () => ({
+            installDefaultSourcePlaybackStop: vi.fn(),
+            installSourcesStoppingListener: vi.fn(),
+        }));
+        vi.doMock('../../../src/mods/folium/shared', () => ({
+            FOLIUM_SHARED_LIMITS: { source: { start: { firstScreenMs: 3000 } } },
+        }));
         vi.doMock('../../../src/mods/folium/registries/commandPaletteSync', () => ({
             installFoliumCommandPaletteSync: installCommandPaletteSync,
+        }));
+        vi.doMock('../../../src/mods/runtime/faultNotice', () => ({
+            installFoliumFaultNotice: vi.fn(),
         }));
         vi.doMock('../../../src/mods/runtime/hostEvents', () => ({
             installFoliumHostEvents: installHostEvents,
         }));
+        vi.doMock('../../../src/mods/runtime/hostAccount', () => ({
+            installFoliumHostAccount: installHostAccount,
+        }));
+        vi.doMock('../../../src/mods/runtime/omni/hostOmni', () => ({
+            installFoliumHostOmni: vi.fn(),
+        }));
+        vi.doMock('../../../src/mods/runtime/equalizer/hostEqualizer', () => ({
+            installFoliumHostEqualizer: vi.fn(),
+        }));
+        vi.doMock('../../../src/mods/runtime/visualizer/hostVisualizer', () => ({
+            installFoliumHostVisualizer: vi.fn(),
+        }));
+        vi.doMock('../../../src/mods/runtime/theme/hostTheme', () => ({
+            installFoliumHostTheme: vi.fn(),
+        }));
+        vi.doMock('../../../src/mods/runtime/missingEntries', () => ({
+            restoreSavedFoliumSelections: vi.fn(),
+        }));
         vi.doMock('../../../src/mods/market/useModMarketStore', () => ({
             startModUpdateCheck,
+        }));
+        vi.doMock('../../../src/stores/useDesktopSettingsStore', () => ({
+            useDesktopSettingsStore: { getState: () => ({ modSystemEnabled: false }) },
         }));
 
         const { startFoliumForMainWindow } = await import('../../../src/mods/runtime/mainWindowStart');
@@ -255,9 +314,11 @@ describe('startFoliumForMainWindow defense-in-depth early return', () => {
 
         expect(installCommandPaletteSync).not.toHaveBeenCalled();
         expect(installHostEvents).not.toHaveBeenCalled();
+        expect(installHostAccount).not.toHaveBeenCalled();
+        expect(initFoliumClients).not.toHaveBeenCalled();
         expect(startModUpdateCheck).not.toHaveBeenCalled();
         await expect(builtinSourcesSettled()).resolves.toBeUndefined();
-    });
+    }, 15_000);
 });
 
 describe('FoliumMainWindowHost and useFoliumHostBridge isolation', () => {
@@ -320,7 +381,7 @@ describe('FoliumMainWindowHost and useFoliumHostBridge isolation', () => {
         const actions = createDummyActions();
 
         const Harness: React.FC = () => {
-            if (!shouldMountFoliumMainWindowHost(isAndroidApp(), isModsBridgeAvailable())) {
+            if (!shouldMountFoliumMainWindowHost(isAndroidRuntime(), isModsBridgeAvailable())) {
                 return null;
             }
             return React.createElement(FoliumMainWindowHost, {

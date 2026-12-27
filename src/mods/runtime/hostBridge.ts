@@ -14,7 +14,7 @@ import { useAudioSettingsStore } from '@/stores/useAudioSettingsStore';
 import { currentTime } from '@/stores/motionSignals';
 import { getPlaybackSongKey } from '@/utils/appPlaybackGuards';
 import { clampMediaVolume } from '@/utils/appPlaybackHelpers';
-import { isAndroidApp } from '@/utils/androidRuntime';
+import { isAndroidRuntime } from '@/platform/runtime';
 import type { VisualizerTuningBundle } from '@/components/visualizer/tuningRegistry';
 import { useVisualizerTunings } from '@/components/visualizer/useVisualizerTunings';
 import { isModsBridgeAvailable, pushRuntimeSnapshot } from '../ipc';
@@ -84,7 +84,7 @@ export const useFoliumHostBridge = (theme: Theme, isDaylight: boolean) => {
      * trust the displayed deck. This hook only observes; it never touches playback.
      */
     useEffect(() => {
-        if (isAndroidApp()) return undefined;
+        if (isAndroidRuntime()) return undefined;
         const displaySongKey = () => {
             const displayed = selectDisplaySong(usePlaybackStore.getState());
             return displayed ? getPlaybackSongKey(displayed) : null;
@@ -154,7 +154,7 @@ export const useFoliumHostBridge = (theme: Theme, isDaylight: boolean) => {
     // theme.changed lives here because the theme is App state, not a store.
     const themePrimedRef = useRef(false);
     useEffect(() => {
-        if (isAndroidApp()) return;
+        if (isAndroidRuntime()) return;
         // Folium 1.10 `folium.theme.getCurrent()` reads the theme the App renders, as this event reports it.
         noteFoliumCurrentTheme(theme, isDaylight);
         if (!themePrimedRef.current) {

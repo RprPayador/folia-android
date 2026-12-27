@@ -8,7 +8,7 @@ import ConfirmDialog from '../../shared/ConfirmDialog';
 import type { AppDialogsModel } from './buildAppDialogsModel';
 import { StatusToast } from './StatusToast';
 import { countRender } from '../../../dev/renderCount';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 
 const PerfCheckOffer = lazy(() => import('../../perfCheck/PerfCheckOffer'));
 
@@ -75,7 +75,7 @@ const AppDialogs: React.FC<AppDialogsProps> = ({ model }) => {
             {unavailableReplacementDialog && <UnavailableReplacementDialog {...unavailableReplacementDialog} />}
             {wallpaperEntryConfirmDialog && <ConfirmDialog {...wallpaperEntryConfirmDialog} />}
             {/* The performance check's offer on the first automix / 智能动感 switch-on, and its chosen settings. */}
-            {!isAndroidApp() && (
+            {!isAndroidRuntime() && (
                 <Suspense fallback={null}>
                     <PerfCheckOffer />
                 </Suspense>
