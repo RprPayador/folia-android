@@ -231,6 +231,7 @@ internal class PlaybackWakeLockController(
     private val renewIntervalMs: Long = MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS,
     private val isNativeAudioActive: () -> Boolean = { false },
     private val isBufferingOnly: () -> Boolean = { false },
+    private val onLeaseExpired: () -> Unit = {},
 ) {
     init {
         require(leaseMs > 0L) { "leaseMs must be positive" }
@@ -303,6 +304,7 @@ internal class PlaybackWakeLockController(
         )
         if (!shouldContinue) {
             release()
+            onLeaseExpired()
             return
         }
         acquireLease(now)
@@ -1013,6 +1015,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             shouldKeepRenewing = { isAliveForUpdates() && isPlaybackActive && !isBufferingLockBudgetExceededNow() },
             isNativeAudioActive = { isNativeMediaAudioActive() },
             isBufferingOnly = { !isPlaying && isBuffering },
+            onLeaseExpired = { releaseLocks() },
         )
     }
     private val platformWifiLockHandle = object : WifiLockHandle {
@@ -1039,6 +1042,23 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             LinkedBlockingQueue(8),
             ThreadFactory { runnable ->
                 Thread(runnable, "folia-media-artwork-${threadSeq.incrementAndGet()}").apply {
+                    isDaemon = true
+                }
+            },
+        ).apply {
+            allowCoreThreadTimeOut(true)
+        }
+    }
+    private val browseExecutorLazy = lazy<ExecutorService> {
+        val threadSeq = AtomicInteger(0)
+        ThreadPoolExecutor(
+            1,
+            1,
+            30L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(8),
+            ThreadFactory { runnable ->
+                Thread(runnable, "folia-media-browse-${threadSeq.incrementAndGet()}").apply {
                     isDaemon = true
                 }
             },
@@ -1094,6 +1114,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal open fun submitInlineArtworkDecodeTask(task: Runnable): Future<*>? =
         inlineArtworkExecutorLazy.value.submit(task)
+
+    internal open fun submitBrowseLoadTask(task: Runnable): Future<*>? =
+        browseExecutorLazy.value.submit(task)
 
     internal open fun decodeSampledArtwork(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -2742,6 +2765,11 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 force = force,
                 isBuffering = isBuffering,
             )
+            if (!foregroundMandatory) {
+                performNotify(notification)
+                lastPublishedVisualKey = nextKey
+                return true
+            }
             try {
                 performStartForeground(notification)
                 isForeground = true
@@ -2756,15 +2784,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     }
                     initiateStop(satisfyPendingForeground = false)
                     return false
-                } else if (foregroundMandatory) {
+                } else {
                     Log.w(TAG, "Active playback startForeground failed; rolling back to paused state", err)
                     rollbackFailedForegroundPromotion()
                     return false
-                } else {
-                    Log.w(TAG, "startForeground fell back to NotificationManager.notify", err)
-                    performNotify(notification)
-                    lastPublishedVisualKey = nextKey
-                    return true
                 }
             }
         } else {
@@ -3009,6 +3032,32 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         return BrowserRoot(spec.rootId, extras)
     }
 
+    private fun resolveAllowedBrowseGrantPackages(clientPackageName: String?): Set<String> {
+        val targetPackages = buildSet {
+            clientPackageName?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            synchronized(authorizedBrowserPackages) {
+                addAll(authorizedBrowserPackages)
+            }
+        }
+        if (targetPackages.isEmpty()) return emptySet()
+        val ownPkg = ownPackageNameForBrowser()
+        val ownUid = ownUidForBrowser()
+        return buildSet {
+            for (pkg in targetPackages) {
+                val allowed = MediaBrowserAccessPolicy.isCallerAllowed(
+                    clientPackageName = pkg,
+                    clientUid = -1,
+                    ownPackageName = ownPkg,
+                    ownUid = ownUid,
+                    hasPlatformSignature = hasPlatformSignatureForBrowser(pkg),
+                )
+                if (allowed) {
+                    add(pkg)
+                }
+            }
+        }
+    }
+
     internal fun buildBrowseChildrenSpecs(
         parentId: String,
         clientPackageName: String? = null,
@@ -3017,7 +3066,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         return when (parentId) {
             MediaBrowserAccessPolicy.MEDIA_ROOT_RECENT -> {
                 val track = snapshot?.recentTrack ?: return emptyList()
-                listOf(trackToBrowseSpec(track, clientPackageName))
+                val allowedPackages = resolveAllowedBrowseGrantPackages(clientPackageName)
+                val iconUriCache = HashMap<String, String>()
+                listOf(trackToBrowseSpec(track, allowedPackages, iconUriCache))
             }
             MediaBrowserAccessPolicy.MEDIA_ROOT_BROWSABLE -> {
                 buildList {
@@ -3045,11 +3096,16 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             }
             MediaBrowserAccessPolicy.MEDIA_NODE_RECENT -> {
                 val track = snapshot?.recentTrack ?: return emptyList()
-                listOf(trackToBrowseSpec(track, clientPackageName))
+                val allowedPackages = resolveAllowedBrowseGrantPackages(clientPackageName)
+                val iconUriCache = HashMap<String, String>()
+                listOf(trackToBrowseSpec(track, allowedPackages, iconUriCache))
             }
             MediaBrowserAccessPolicy.MEDIA_NODE_QUEUE -> {
                 val items = snapshot?.queue.orEmpty()
-                items.map { trackToBrowseSpec(it, clientPackageName) }
+                if (items.isEmpty()) return emptyList()
+                val allowedPackages = resolveAllowedBrowseGrantPackages(clientPackageName)
+                val iconUriCache = HashMap<String, String>()
+                items.map { trackToBrowseSpec(it, allowedPackages, iconUriCache) }
             }
             else -> emptyList()
         }
@@ -3084,53 +3140,96 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     ): String {
         val rawCover = track.coverUrl.trim()
         if (rawCover.isEmpty()) return ""
-        val cachedFile = mediaArtworkCache()?.resolveCachedFile(rawCover) ?: return ""
-        val contentUri = resolveArtworkContentUri(cachedFile) ?: return ""
-        val targetPackages = buildSet {
-            clientPackageName?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
-            synchronized(authorizedBrowserPackages) {
-                addAll(authorizedBrowserPackages)
-            }
-        }
-        for (pkg in targetPackages) {
-            val allowed = MediaBrowserAccessPolicy.isCallerAllowed(
-                clientPackageName = pkg,
-                clientUid = -1,
-                ownPackageName = ownPackageNameForBrowser(),
-                ownUid = ownUidForBrowser(),
-                hasPlatformSignature = hasPlatformSignatureForBrowser(pkg),
-            )
-            if (allowed) {
+        return resolveBrowseIconUriForTrack(
+            track = track,
+            allowedPackages = resolveAllowedBrowseGrantPackages(clientPackageName),
+            iconUriCache = null,
+        )
+    }
+
+    private fun resolveBrowseIconUriForTrack(
+        track: RecentPlaybackTrack,
+        allowedPackages: Set<String>,
+        iconUriCache: MutableMap<String, String>?,
+    ): String {
+        val rawCover = track.coverUrl.trim()
+        if (rawCover.isEmpty()) return ""
+        iconUriCache?.get(rawCover)?.let { return it }
+        val cachedFile = mediaArtworkCache()?.resolveCachedFile(rawCover)
+        val contentUri = cachedFile?.let { resolveArtworkContentUri(it) }
+        val resolved = if (contentUri != null) {
+            for (pkg in allowedPackages) {
                 grantArtworkUriReadPermission(pkg, contentUri)
             }
+            contentUri.toString()
+        } else {
+            ""
         }
-        return contentUri.toString()
+        iconUriCache?.put(rawCover, resolved)
+        return resolved
     }
 
     private fun trackToBrowseSpec(
         track: RecentPlaybackTrack,
-        clientPackageName: String? = null,
+        allowedPackages: Set<String>,
+        iconUriCache: MutableMap<String, String>,
     ): BrowseMediaItemSpec =
         BrowseMediaItemSpec(
             mediaId = track.mediaId,
             title = track.title,
             subtitle = track.artist.ifBlank { track.album },
             description = track.album,
-            iconUri = resolveBrowseIconUriForTrack(track, clientPackageName),
+            iconUri = resolveBrowseIconUriForTrack(track, allowedPackages, iconUriCache),
             browsable = false,
             playable = true,
         )
+
+    internal open fun resolveCurrentBrowserPackageName(): String? = try {
+        currentBrowserInfo?.packageName
+    } catch (_: Exception) {
+        null
+    }
 
     override fun onLoadChildren(
         parentId: String,
         result: Result<MutableList<MediaBrowserCompat.MediaItem>>,
     ) {
-        val callerPkg = try {
-            currentBrowserInfo?.packageName
-        } catch (_: Exception) {
-            null
+        val callerPkg = resolveCurrentBrowserPackageName()
+        result.detach()
+        val delivered = AtomicBoolean(false)
+        fun deliverOnce(items: MutableList<MediaBrowserCompat.MediaItem>) {
+            if (!delivered.compareAndSet(false, true)) return
+            try {
+                result.sendResult(items)
+            } catch (err: Exception) {
+                Log.w(TAG, "[MediaBrowser] Failed to deliver browse children for $parentId (${err.javaClass.simpleName})")
+            }
         }
-        result.sendResult(buildBrowseChildren(parentId, callerPkg).toMutableList())
+        if (isDestroyed) {
+            deliverOnce(mutableListOf())
+            return
+        }
+        try {
+            submitBrowseLoadTask(Runnable {
+                if (isDestroyed || Thread.currentThread().isInterrupted) {
+                    deliverOnce(mutableListOf())
+                    return@Runnable
+                }
+                val items = try {
+                    buildBrowseChildren(parentId, callerPkg).toMutableList()
+                } catch (err: Exception) {
+                    Log.w(TAG, "[MediaBrowser] Failed to build browse children for $parentId (${err.javaClass.simpleName})")
+                    mutableListOf()
+                }
+                deliverOnce(items)
+            })
+        } catch (err: RejectedExecutionException) {
+            Log.w(TAG, "[MediaBrowser] Browse load task rejected by executor (${err.javaClass.simpleName})")
+            deliverOnce(mutableListOf())
+        } catch (err: Exception) {
+            Log.w(TAG, "[MediaBrowser] Failed to schedule browse load task (${err.javaClass.simpleName})")
+            deliverOnce(mutableListOf())
+        }
     }
 
     internal fun stopForegroundAndRelease() {
@@ -3198,6 +3297,16 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         cancelInFlightArtworkRequests()
         if (inlineArtworkExecutorLazy.isInitialized()) {
             inlineArtworkExecutorLazy.value.shutdownNow()
+        }
+        if (browseExecutorLazy.isInitialized()) {
+            val droppedTasks = browseExecutorLazy.value.shutdownNow()
+            for (dropped in droppedTasks) {
+                try {
+                    dropped.run()
+                } catch (_: Exception) {
+                    // Ignore teardown exceptions from dropped browse tasks
+                }
+            }
         }
         super.onDestroy()
     }
