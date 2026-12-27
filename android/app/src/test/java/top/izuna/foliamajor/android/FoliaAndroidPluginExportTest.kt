@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android
 
+import android.content.Intent
 import com.getcapacitor.JSObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,6 +129,84 @@ class FoliaAndroidPluginExportTest {
             )
         } finally {
             plugin.handleOnDestroy()
+        }
+    }
+
+    @Test
+    fun resolveShareExportLaunchSpecSetsClipDataReadGrantAndPrefersActiveHostActivity() {
+        val fileName = "folia-playlist-backup.json"
+        val mimeType = "application/json"
+        val contentUri = "content://top.izuna.foliamajor.android.fileprovider/exports/folia-playlist-backup.json"
+
+        val spec = FoliaAndroidPlugin.resolveShareExportLaunchSpec(
+            fileName = fileName,
+            mimeType = mimeType,
+            contentUriString = contentUri,
+            hasActivity = true,
+            activityIsFinishing = false,
+            activityIsDestroyed = false,
+        )
+
+        assertEquals(fileName, spec.fileName)
+        assertEquals(mimeType, spec.mimeType)
+        assertEquals(contentUri, spec.contentUriString)
+        assertEquals("ClipData label must match exported fileName", fileName, spec.clipDataLabel)
+        assertEquals("ClipData URI must match FileProvider contentUri", contentUri, spec.clipDataUriString)
+        assertTrue(
+            "sendIntent must grant temporary URI read permission",
+            (spec.sendIntentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0,
+        )
+        assertTrue(
+            "chooser Intent must grant temporary URI read permission",
+            (spec.chooserFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0,
+        )
+        assertFalse(
+            "Active host Activity launch must not add FLAG_ACTIVITY_NEW_TASK",
+            (spec.chooserFlags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0,
+        )
+        assertTrue("Active host Activity should be selected as launch context", spec.useHostActivityContext)
+    }
+
+    @Test
+    fun resolveShareExportLaunchSpecFallsBackToAppContextWithNewTaskWhenHostActivityUnavailable() {
+        val fileName = "folia-library.zip"
+        val mimeType = "application/zip"
+        val contentUri = "content://top.izuna.foliamajor.android.fileprovider/exports/folia-library.zip"
+
+        val unavailableCases = listOf(
+            Triple(false, false, false),
+            Triple(true, true, false),
+            Triple(true, false, true),
+            Triple(true, true, true),
+        )
+
+        for ((hasActivity, isFinishing, isDestroyed) in unavailableCases) {
+            val spec = FoliaAndroidPlugin.resolveShareExportLaunchSpec(
+                fileName = fileName,
+                mimeType = mimeType,
+                contentUriString = contentUri,
+                hasActivity = hasActivity,
+                activityIsFinishing = isFinishing,
+                activityIsDestroyed = isDestroyed,
+            )
+            assertFalse(
+                "Unavailable host Activity ($hasActivity/$isFinishing/$isDestroyed) must fall back to application Context",
+                spec.useHostActivityContext,
+            )
+            assertEquals(fileName, spec.clipDataLabel)
+            assertEquals(contentUri, spec.clipDataUriString)
+            assertTrue(
+                "sendIntent must retain FLAG_GRANT_READ_URI_PERMISSION on fallback",
+                (spec.sendIntentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0,
+            )
+            assertTrue(
+                "chooser Intent must retain FLAG_GRANT_READ_URI_PERMISSION on fallback",
+                (spec.chooserFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0,
+            )
+            assertTrue(
+                "Application Context fallback must add FLAG_ACTIVITY_NEW_TASK",
+                (spec.chooserFlags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0,
+            )
         }
     }
 }

@@ -412,6 +412,7 @@ class SoundCloudOAuthManager(
 ) {
     private val pendingSessionLock = Any()
     private val refreshGateLock = Any()
+    private var credentialGeneration: Long = 0L
     private var inFlightRefresh: InFlightRefresh? = null
     internal var warningLogger: (String) -> Unit = { msg -> Log.w(TAG, msg) }
 
@@ -499,6 +500,17 @@ class SoundCloudOAuthManager(
     }
 
     /**
+     * Advances the credential generation and detaches any in-flight token refresh so stale
+     * refresh responses cannot overwrite subsequent logout, manual cookie save, or account switch.
+     */
+    fun invalidateInFlightRefresh() {
+        synchronized(refreshGateLock) {
+            credentialGeneration += 1L
+            inFlightRefresh = null
+        }
+    }
+
+    /**
      * Validates an incoming OAuth redirect URL against the pending PKCE session and exchanges
      * the authorization code at `https://secure.soundcloud.com/oauth/token`.
      * Must be called off the main thread.
@@ -582,7 +594,11 @@ class SoundCloudOAuthManager(
         }
 
         return try {
-            persistTokens(parsed.accessToken, parsed.refreshToken, parsed.expiresAtMs)
+            synchronized(refreshGateLock) {
+                credentialGeneration += 1L
+                inFlightRefresh = null
+                persistTokens(parsed.accessToken, parsed.refreshToken, parsed.expiresAtMs)
+            }
             SoundCloudOAuthExchangeResult.Success(
                 expiresAtMs = parsed.expiresAtMs,
                 hasRefreshToken = !parsed.refreshToken.isNullOrBlank(),
@@ -636,6 +652,7 @@ class SoundCloudOAuthManager(
         var followerFlight: InFlightRefresh? = null
         var leaderFlight: InFlightRefresh? = null
         var refreshTokenToUse = ""
+        var startGeneration = 0L
 
         synchronized(refreshGateLock) {
             val existing = inFlightRefresh
@@ -663,6 +680,7 @@ class SoundCloudOAuthManager(
                 inFlightRefresh = flight
                 leaderFlight = flight
                 refreshTokenToUse = latestRefresh
+                startGeneration = credentialGeneration
             }
         }
 
@@ -697,16 +715,14 @@ class SoundCloudOAuthManager(
                 .apply { if (requestTag != null) tag(requestTag) }
                 .build()
 
+            var shouldClearOnAuthFailure = false
             val parsedRefresh = try {
                 httpClient.newCall(request).execute().use { response ->
                     val rawBody = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         warningLogger("[SoundCloudOAuth] Token refresh failed with HTTP ${response.code}")
                         if (response.code == 400 || response.code == 401) {
-                            val currentRefreshToken = secretStore.readOAuthMetadata(SOURCE_ID)?.refreshToken
-                            if (currentRefreshToken == refreshTokenToUse) {
-                                secretStore.clearCookie(SOURCE_ID)
-                            }
+                            shouldClearOnAuthFailure = true
                         }
                         null
                     } else {
@@ -718,19 +734,38 @@ class SoundCloudOAuthManager(
                 null
             }
 
-            outcome = if (parsedRefresh == null) {
-                AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
-            } else {
-                try {
-                    persistTokens(
-                        parsedRefresh.accessToken,
-                        parsedRefresh.refreshToken ?: refreshTokenToUse,
-                        parsedRefresh.expiresAtMs,
-                    )
-                    AuthCookieResolution(cookie = "oauth_token=${parsedRefresh.accessToken}", refreshed = true)
-                } catch (err: Exception) {
-                    warningLogger("[SoundCloudOAuth] Token refresh storage error: ${err.javaClass.simpleName}")
+            outcome = when {
+                shouldClearOnAuthFailure -> {
+                    synchronized(refreshGateLock) {
+                        val currentRefreshToken = secretStore.readOAuthMetadata(SOURCE_ID)?.refreshToken?.trim()
+                        if (credentialGeneration == startGeneration && currentRefreshToken == refreshTokenToUse) {
+                            secretStore.clearCookie(SOURCE_ID)
+                        }
+                        AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+                    }
+                }
+                parsedRefresh == null -> {
                     AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+                }
+                else -> {
+                    try {
+                        synchronized(refreshGateLock) {
+                            val currentRefreshToken = secretStore.readOAuthMetadata(SOURCE_ID)?.refreshToken?.trim()
+                            if (credentialGeneration == startGeneration && currentRefreshToken == refreshTokenToUse) {
+                                persistTokens(
+                                    parsedRefresh.accessToken,
+                                    parsedRefresh.refreshToken ?: refreshTokenToUse,
+                                    parsedRefresh.expiresAtMs,
+                                )
+                                AuthCookieResolution(cookie = "oauth_token=${parsedRefresh.accessToken}", refreshed = true)
+                            } else {
+                                AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+                            }
+                        }
+                    } catch (err: Exception) {
+                        warningLogger("[SoundCloudOAuth] Token refresh storage error: ${err.javaClass.simpleName}")
+                        AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+                    }
                 }
             }
         } finally {
@@ -745,8 +780,12 @@ class SoundCloudOAuthManager(
     }
 
     private fun persistTokens(accessToken: String, refreshToken: String?, expiresAtMs: Long?) {
-        secretStore.saveCookie(SOURCE_ID, "oauth_token=$accessToken")
-        secretStore.saveOAuthMetadata(SOURCE_ID, refreshToken, expiresAtMs)
+        secretStore.saveCookieWithOAuthMetadata(
+            sourceId = SOURCE_ID,
+            rawCookie = "oauth_token=$accessToken",
+            refreshToken = refreshToken,
+            expiresAtMs = expiresAtMs,
+        )
     }
 
     private fun savePendingSession(session: SoundCloudOAuthPendingSession) {
