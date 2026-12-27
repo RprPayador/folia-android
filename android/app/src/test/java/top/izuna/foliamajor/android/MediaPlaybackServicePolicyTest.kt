@@ -723,6 +723,8 @@ class MediaPlaybackServicePolicyTest {
 
             nonMandatoryService.publishNotification(force = false)
 
+            assertEquals(0, nonMandatoryService.startForegroundCount)
+            assertFalse(nonMandatoryService.isForeground)
             assertEquals(1, nonMandatoryService.notifyCount)
             assertEquals(0, nonMandatoryService.stopSelfCount)
         } finally {
@@ -3600,6 +3602,192 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.actionListener = previousListener
             MediaPlaybackService.frontendBridgeReady = previousReady
             MediaPlaybackService.pendingResumeCommand = previousPending
+        }
+    }
+
+    @Test
+    fun applyFetchedArtworkAfterPausedForegroundDetachOnlyNotifiesWithoutRepromotingForeground() {
+        val previousListener = MediaPlaybackService.actionListener
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.actionListener = { _, _, _ -> }
+
+            val coverUrl = "https://p1.music.126.net/detached-cover.jpg"
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 20_000L
+            }
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Track",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 180_000L,
+                    positionMs = 10_000L,
+                ),
+            )
+            service.currentCoverUrl = coverUrl
+            assertTrue(service.isForeground)
+            assertEquals(1, service.startForegroundCount)
+
+            // Pause and let foreground detach grace expire.
+            service.handleControlAction("pause")
+            service.runDueDelayedTasks(20_000L + MediaPlaybackService.PAUSED_FOREGROUND_DETACH_GRACE_MS)
+            assertFalse(service.isForeground)
+            assertEquals(1, service.detachForegroundCount)
+
+            val startFgBeforeArtwork = service.startForegroundCount
+            val notifyBeforeArtwork = service.notifyCount
+
+            // Async artwork callback after detach must only call performNotify(), never startForeground().
+            service.applyFetchedArtwork(coverUrl, null)
+            assertFalse("Async artwork refresh while paused and detached must not re-promote foreground", service.isForeground)
+            assertEquals(startFgBeforeArtwork, service.startForegroundCount)
+            assertEquals(notifyBeforeArtwork + 1, service.notifyCount)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun transitionGraceExpiryWhilePausedAndDetachedNotifiesDirectlyEvenWhenStartForegroundIsBlocked() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 30_000L
+                isPlaying = false
+                isBuffering = false
+                isForeground = false
+                transitionGraceUntilMs = 35_000L
+                startForegroundFailure = IllegalStateException("ForegroundServiceStartNotAllowedException")
+            }
+
+            service.deferredTransitionGraceExpiryRunnable.run()
+
+            assertEquals(0L, service.transitionGraceUntilMs)
+            assertFalse(service.isForeground)
+            assertEquals(0, service.startForegroundCount)
+            assertEquals(1, service.notifyCount)
+            assertEquals(0, service.releaseLocksCount)
+            assertEquals(0, service.stopSelfCount)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    @Test
+    fun wakeLockControllerOnLeaseExpiredFiresOnceOnExpiryAndNotOnActiveAudioReleaseOrPause() {
+        var nowMs = 1_000L
+        var nativeAudioActive = true
+        var keepRenewing = true
+        var expiredCount = 0
+        val handle = FakeWakeLockHandle { nowMs }
+        val scheduler = FakeWakeLockScheduler { nowMs }
+        val controller = PlaybackWakeLockController(
+            handle = handle,
+            scheduler = scheduler,
+            nowElapsedMs = { nowMs },
+            shouldKeepRenewing = { keepRenewing },
+            isNativeAudioActive = { nativeAudioActive },
+            onLeaseExpired = { expiredCount++ },
+        )
+
+        // 1) Active native audio keeps renewing and never triggers onLeaseExpired.
+        controller.acquireForPlayback()
+        nowMs += MediaPlaybackService.WAKE_LOCK_LEASE_MS + MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS
+        scheduler.runDueTasks(nowMs)
+        assertTrue(handle.isHeld)
+        assertEquals(0, expiredCount)
+
+        // 2) Heartbeat expired & native audio inactive -> releases and invokes onLeaseExpired exactly once.
+        nativeAudioActive = false
+        nowMs += MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS
+        scheduler.runDueTasks(nowMs)
+        assertFalse(handle.isHeld)
+        assertEquals(1, expiredCount)
+
+        // 3) Explicit release() does NOT trigger onLeaseExpired.
+        controller.acquireForPlayback()
+        controller.release()
+        assertFalse(handle.isHeld)
+        assertEquals(1, expiredCount)
+
+        // 4) Normal pause / !shouldKeepRenewing() path does NOT trigger onLeaseExpired.
+        controller.acquireForPlayback()
+        controller.onPlaybackPaused()
+        controller.onRenewTick()
+        assertEquals(1, expiredCount)
+
+        controller.acquireForPlayback()
+        keepRenewing = false
+        nowMs += MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS
+        scheduler.runDueTasks(nowMs)
+        assertEquals(1, expiredCount)
+    }
+
+    @Test
+    fun wakeLockLeaseExpiryReleasesWifiLockInMediaPlaybackService() {
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+
+            lateinit var service: TestMediaPlaybackService
+            val fakeWake = FakeWakeLockHandle { service.elapsedRealtimeMs }
+            val fakeWifi = FakeWifiLockHandle()
+            service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 10_000L
+                useRealLockPolicy = true
+                testWakeLockHandle = fakeWake
+                testWifiLockHandle = fakeWifi
+                sdkIntProvider = { Build.VERSION_CODES.O }
+                activeAudioUsagesApi26Override = listOf(AudioAttributes.USAGE_MEDIA)
+            }
+
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Online Track",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    requiresNetwork = true,
+                    durationMs = 300_000L,
+                    positionMs = 0L,
+                ),
+            )
+            assertTrue(fakeWake.isHeld)
+            assertTrue(fakeWifi.isHeld)
+            assertEquals(0, fakeWifi.releaseCount)
+
+            // Advance past lease while native audio is active -> both locks stay held.
+            val activeEndMs = service.elapsedRealtimeMs + MediaPlaybackService.WAKE_LOCK_LEASE_MS + MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS
+            while (service.elapsedRealtimeMs < activeEndMs) {
+                service.runDueDelayedTasks(service.elapsedRealtimeMs + MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS)
+            }
+            assertTrue(fakeWake.isHeld)
+            assertTrue(fakeWifi.isHeld)
+            assertEquals(0, fakeWifi.releaseCount)
+
+            // Native audio stops outputting (stalled WebView) -> lease expires and releases both WakeLock & WifiLock.
+            service.activeAudioUsagesApi26Override = emptyList()
+            service.legacyIsMusicActiveOverride = false
+            service.runDueDelayedTasks(service.elapsedRealtimeMs + MediaPlaybackService.WAKE_LOCK_RENEW_INTERVAL_MS)
+            assertFalse("WakeLock must be released on lease expiry", fakeWake.isHeld)
+            assertFalse("WifiLock must be released on WakeLock lease expiry", fakeWifi.isHeld)
+            assertEquals(1, fakeWifi.releaseCount)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = previousPending
         }
     }
 }

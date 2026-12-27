@@ -11,6 +11,7 @@ import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
+import androidx.media.TestMediaBrowserResult
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
@@ -31,6 +32,8 @@ import top.izuna.foliamajor.android.media.RecentPlaybackTrack
 import java.io.File
 import java.nio.file.Files
 import java.util.Base64
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 
 class MediaColdStartAndArtworkTest {
 
@@ -64,9 +67,22 @@ class MediaColdStartAndArtworkTest {
         val sessionActiveStates = mutableListOf<Boolean>()
         var startForegroundFailure: Exception? = null
         var notifyFailure: Exception? = null
+        var browseTaskSubmitter: ((Runnable) -> Future<*>?)? = null
+        var currentBrowserPackageNameOverride: String? = null
+        val platformSignatureChecks = mutableListOf<String>()
+        var platformSignatureResolver: ((String) -> Boolean)? = null
 
         override fun isOnMainThread(): Boolean = true
         override fun currentElapsedRealtimeMs(): Long = elapsedRealtimeMs
+        override fun submitBrowseLoadTask(task: Runnable): Future<*>? {
+            val custom = browseTaskSubmitter
+            return if (custom != null) custom.invoke(task) else super.submitBrowseLoadTask(task)
+        }
+        override fun resolveCurrentBrowserPackageName(): String? = currentBrowserPackageNameOverride
+        override fun hasPlatformSignatureForBrowser(clientPackageName: String): Boolean {
+            platformSignatureChecks.add(clientPackageName)
+            return platformSignatureResolver?.invoke(clientPackageName) ?: false
+        }
         override fun postToMain(runnable: Runnable) = runnable.run()
         override fun postDelayedOnMain(runnable: Runnable, delayMs: Long) {}
         override fun removeMainCallback(runnable: Runnable) {}
@@ -1020,6 +1036,200 @@ class MediaColdStartAndArtworkTest {
             assertEquals(PlaybackStateCompat.STATE_ERROR, failingNotifyService.playbackStates.last().state)
         } finally {
             MediaPlaybackService.pendingForegroundStart = previousPendingForeground
+        }
+    }
+
+    @Test
+    fun onLoadChildrenOffloadsToBackgroundExecutorAndSafelyDeliversEmptyListOnRejectionDestroyOrError() {
+        assertFalse(MediaPlaybackService.MANAGES_NATIVE_AUDIO_FOCUS)
+
+        val tempRoot = Files.createTempDirectory("folia-async-browse-test").toFile()
+        try {
+            val cache = MediaArtworkCache(tempRoot)
+            val coverUrl = "https://p1.music.126.net/async-browse.jpg"
+            val cachedFile = cache.storeRemoteArtwork(coverUrl, ByteArray(20) { 3 }, "image/jpeg")
+            assertNotNull(cachedFile)
+
+            val store = RecentPlaybackStore(InMemoryRecentStorage())
+            store.recordState(
+                MediaPlaybackStateSnapshot(
+                    title = "Async Song",
+                    artist = "Async Artist",
+                    album = "Async Album",
+                    coverUrl = coverUrl,
+                    isPlaying = false,
+                    durationMs = 180_000L,
+                    positionMs = 0L,
+                    mediaId = "netease:async-1",
+                ),
+            )
+
+            val expectedUri = TestUri("content://top.izuna.foliamajor.android.fileprovider/media_artwork/${cachedFile!!.name}")
+            val capturedTasks = mutableListOf<Runnable>()
+            val service = HarnessMediaPlaybackService().apply {
+                testRecentStore = store
+                testArtworkCache = cache
+                currentBrowserPackageNameOverride = "com.google.android.projection.gearhead"
+                artworkContentUriResolver = { file ->
+                    if (file.canonicalPath == cachedFile.canonicalPath) expectedUri else null
+                }
+                browseTaskSubmitter = { task ->
+                    capturedTasks.add(task)
+                    null
+                }
+            }
+
+            // 1) Normal async path: detach() called immediately, sendResult() deferred until background task runs.
+            val asyncResult = TestMediaBrowserResult()
+            service.onLoadChildren(MediaBrowserAccessPolicy.MEDIA_NODE_RECENT, asyncResult)
+            assertEquals(1, asyncResult.detachCount)
+            assertEquals(0, asyncResult.sendResultCount)
+            assertEquals(1, capturedTasks.size)
+
+            // Even if main-thread browser info changes before background task runs, captured callerPkg is used.
+            service.currentBrowserPackageNameOverride = "com.evil.untrusted"
+            capturedTasks.removeAt(0).run()
+
+            assertEquals(1, asyncResult.sendResultCount)
+            assertEquals(1, asyncResult.deliveredItems?.size)
+            assertEquals("netease:async-1", asyncResult.deliveredItems?.first()?.mediaId)
+            assertEquals(
+                listOf("com.google.android.projection.gearhead" to expectedUri.toString()),
+                service.grantedUris.map { (pkg, uri) -> pkg to uri.toString() },
+            )
+
+            // 2) Executor rejection -> safely delivers empty list once.
+            service.browseTaskSubmitter = { _ -> throw RejectedExecutionException("queue full") }
+            val rejectedResult = TestMediaBrowserResult()
+            service.onLoadChildren(MediaBrowserAccessPolicy.MEDIA_NODE_RECENT, rejectedResult)
+            assertEquals(1, rejectedResult.detachCount)
+            assertEquals(1, rejectedResult.sendResultCount)
+            assertTrue(rejectedResult.deliveredItems.orEmpty().isEmpty())
+
+            // 3) Build exception inside worker -> safely delivers empty list once.
+            val failingStore = RecentPlaybackStore(object : RecentPlaybackStorage {
+                override fun read(): String = throw IllegalStateException("corrupted storage")
+                override fun write(rawJson: String) {}
+                override fun clear() {}
+            })
+            service.testRecentStore = failingStore
+            service.browseTaskSubmitter = { task ->
+                capturedTasks.add(task)
+                null
+            }
+            val errorResult = TestMediaBrowserResult()
+            service.onLoadChildren(MediaBrowserAccessPolicy.MEDIA_NODE_RECENT, errorResult)
+            assertEquals(1, errorResult.detachCount)
+            assertEquals(0, errorResult.sendResultCount)
+            capturedTasks.removeAt(0).run()
+            assertEquals(1, errorResult.sendResultCount)
+            assertTrue(errorResult.deliveredItems.orEmpty().isEmpty())
+
+            // 4) Already destroyed service -> safely delivers empty list without submitting task.
+            service.isDestroyed = true
+            val destroyedResult = TestMediaBrowserResult()
+            service.onLoadChildren(MediaBrowserAccessPolicy.MEDIA_NODE_RECENT, destroyedResult)
+            assertEquals(1, destroyedResult.detachCount)
+            assertEquals(1, destroyedResult.sendResultCount)
+            assertTrue(destroyedResult.deliveredItems.orEmpty().isEmpty())
+            assertTrue(capturedTasks.isEmpty())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun buildBrowseChildrenSpecsDeduplicatesSignatureChecksAndArtworkGrantsAcross20TrackQueue() {
+        assertFalse(MediaPlaybackService.MANAGES_NATIVE_AUDIO_FOCUS)
+
+        val tempRoot = Files.createTempDirectory("folia-browse-dedup-test").toFile()
+        try {
+            val cache = MediaArtworkCache(tempRoot)
+            val coverA = "https://p1.music.126.net/album-a.jpg"
+            val coverB = "https://p1.music.126.net/album-b.jpg"
+            val fileA = cache.storeRemoteArtwork(coverA, ByteArray(16) { 1 }, "image/jpeg")!!
+            val fileB = cache.storeRemoteArtwork(coverB, ByteArray(16) { 2 }, "image/jpeg")!!
+
+            val uriA = TestUri("content://top.izuna.foliamajor.android.fileprovider/media_artwork/${fileA.name}")
+            val uriB = TestUri("content://top.izuna.foliamajor.android.fileprovider/media_artwork/${fileB.name}")
+
+            val queue = (1..20).map { idx ->
+                val cover = when {
+                    idx % 3 == 0 -> ""
+                    idx % 2 == 0 -> coverB
+                    else -> coverA
+                }
+                RecentPlaybackTrack(
+                    mediaId = "netease:$idx",
+                    title = "Track $idx",
+                    artist = "Artist $idx",
+                    album = "Album",
+                    coverUrl = cover,
+                    durationMs = 180_000L,
+                    positionMs = 0L,
+                    requiresNetwork = true,
+                )
+            }
+            val store = RecentPlaybackStore(InMemoryRecentStorage())
+            store.recordState(
+                MediaPlaybackStateSnapshot(
+                    title = "Track 1",
+                    artist = "Artist 1",
+                    album = "Album",
+                    coverUrl = coverA,
+                    isPlaying = false,
+                    durationMs = 180_000L,
+                    positionMs = 0L,
+                    mediaId = "netease:1",
+                    queue = queue,
+                ),
+            )
+
+            var resolveContentUriCalls = 0
+            val service = HarnessMediaPlaybackService().apply {
+                testRecentStore = store
+                testArtworkCache = cache
+                artworkContentUriResolver = { file ->
+                    resolveContentUriCalls++
+                    when (file.canonicalPath) {
+                        fileA.canonicalPath -> uriA
+                        fileB.canonicalPath -> uriB
+                        else -> null
+                    }
+                }
+            }
+
+            val callerPkg = "com.google.android.projection.gearhead"
+            val specs = service.buildBrowseChildrenSpecs(
+                MediaBrowserAccessPolicy.MEDIA_NODE_QUEUE,
+                clientPackageName = callerPkg,
+            )
+
+            assertEquals(20, specs.size)
+            assertEquals(
+                "hasPlatformSignatureForBrowser must be called only once per unique package across 20 tracks",
+                listOf(callerPkg),
+                service.platformSignatureChecks,
+            )
+            assertEquals(
+                "Duplicate cover URLs must reuse cached content URI without repeated FileProvider resolution",
+                2,
+                resolveContentUriCalls,
+            )
+            assertEquals(
+                "Duplicate cover URLs must only trigger grantUriPermission once per unique cover",
+                listOf(
+                    callerPkg to uriA.toString(),
+                    callerPkg to uriB.toString(),
+                ),
+                service.grantedUris.map { (pkg, uri) -> pkg to uri.toString() },
+            )
+            assertEquals(uriA.toString(), specs[0].iconUri)
+            assertEquals(uriB.toString(), specs[1].iconUri)
+            assertEquals("", specs[2].iconUri)
+            assertEquals(uriA.toString(), specs[4].iconUri)
+        } finally {
+            tempRoot.deleteRecursively()
         }
     }
 }
