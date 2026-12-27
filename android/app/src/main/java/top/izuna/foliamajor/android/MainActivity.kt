@@ -215,12 +215,12 @@ class MainActivity : BridgeActivity() {
         }
 
         val action = incoming.action?.trim().orEmpty()
-        val extractedAudio = extractExternalAudioCandidateUris(incoming, action)
+        val extractedAudio = extractExternalAudioCandidateIntent(incoming, action)
         if (extractedAudio != null) {
             handleIncomingExternalAudioIntent(
                 action = action,
-                mimeType = incoming.type,
-                candidateUris = extractedAudio.first,
+                mimeType = extractedAudio.first.resolvedMimeType,
+                candidateUris = extractedAudio.first.candidateUris,
                 uriByRaw = extractedAudio.second,
             )
             return
@@ -268,10 +268,10 @@ class MainActivity : BridgeActivity() {
         )
     }
 
-    private fun extractExternalAudioCandidateUris(
+    private fun extractExternalAudioCandidateIntent(
         incoming: Intent,
         action: String,
-    ): Pair<List<String>, Map<String, Uri>>? {
+    ): Pair<ExtractedExternalAudioIntent, Map<String, Uri>>? {
         val uriByRaw = LinkedHashMap<String, Uri>()
         fun toCandidate(uri: Uri): ExternalAudioUriCandidate {
             val raw = uri.toString()
@@ -301,14 +301,24 @@ class MainActivity : BridgeActivity() {
                 }
             }
         }
-        val extracted = MainActivityExternalAudioCoordinator.extractCandidateUris(
-            ExternalAudioIntentExtractInput(
+        val extracted = MainActivityExternalAudioCoordinator.extractCandidateIntent(
+            input = ExternalAudioIntentExtractInput(
                 action = action,
                 mimeType = incoming.type,
                 dataUri = dataCandidate,
                 streamUris = streamCandidates,
                 clipDataUris = clipCandidates,
             ),
+            mimeTypeResolver = { rawUri ->
+                val uri = uriByRaw[rawUri] ?: return@extractCandidateIntent null
+                try {
+                    contentResolver.getType(uri)
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            },
         ) ?: return null
         return extracted to uriByRaw
     }

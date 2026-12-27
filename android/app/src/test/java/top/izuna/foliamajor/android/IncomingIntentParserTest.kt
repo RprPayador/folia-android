@@ -415,4 +415,97 @@ class IncomingIntentParserTest {
         assertEquals(1, deliveredVerification.size)
         assertEquals(8, clearedCount.get())
     }
+
+    @Test
+    fun resolvesOpaqueContentUriViaMimeFallbackAndSafelyIgnoresNonAudioOrResolverErrors() {
+        val opaqueUri = "content://media/external/audio/media/42"
+        val opaqueInput = ExternalAudioIntentExtractInput(
+            action = IncomingIntentParser.ACTION_VIEW,
+            mimeType = null,
+            dataUri = ExternalAudioUriCandidate(
+                rawUri = opaqueUri,
+                scheme = "content",
+                lastPathSegment = "42",
+            ),
+        )
+
+        // Without MIME fallback, IncomingIntentParser silently ignores opaque content:// URIs.
+        val ignoredWithoutFallback = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = opaqueUri,
+                mimeType = null,
+            ),
+        )
+        assertTrue(ignoredWithoutFallback is ParsedIncomingIntent.Ignored)
+
+        // With mimeTypeResolver returning audio/flac (with parameters & uppercase), candidate is recognized
+        // and normalized audio/flac MIME is forwarded to IncomingIntentParser.
+        val extractedAudio = MainActivityExternalAudioCoordinator.extractCandidateIntent(
+            input = opaqueInput,
+            mimeTypeResolver = { " AUDIO/FLAC; charset=binary " },
+        )
+        assertNotNull(extractedAudio)
+        assertEquals(listOf(opaqueUri), extractedAudio?.candidateUris)
+        assertEquals("audio/flac", extractedAudio?.resolvedMimeType)
+
+        val parsedAudio = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = extractedAudio?.candidateUris?.firstOrNull(),
+                mimeType = extractedAudio?.resolvedMimeType,
+            ),
+        )
+        assertTrue(parsedAudio is ParsedIncomingIntent.ExternalIntent)
+        val audioPayload = (parsedAudio as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals(IncomingIntentParser.KIND_AUDIO, audioPayload.kind)
+        assertEquals(opaqueUri, audioPayload.audioUri)
+        assertEquals("audio/flac", audioPayload.mimeType)
+
+        // Non-audio MIME, null, SecurityException, and IllegalArgumentException must all degrade to null / Ignored.
+        assertNull(
+            MainActivityExternalAudioCoordinator.extractCandidateIntent(
+                input = opaqueInput,
+                mimeTypeResolver = { "image/jpeg" },
+            ),
+        )
+        assertNull(
+            MainActivityExternalAudioCoordinator.extractCandidateIntent(
+                input = opaqueInput,
+                mimeTypeResolver = { null },
+            ),
+        )
+        assertNull(
+            MainActivityExternalAudioCoordinator.extractCandidateIntent(
+                input = opaqueInput,
+                mimeTypeResolver = { throw SecurityException("Permission denial") },
+            ),
+        )
+        assertNull(
+            MainActivityExternalAudioCoordinator.extractCandidateIntent(
+                input = opaqueInput,
+                mimeTypeResolver = { throw IllegalArgumentException("Unknown URI") },
+            ),
+        )
+
+        // file:// URI must never invoke mimeTypeResolver, and file:// audio remains rejected as invalid_audio_uri.
+        val fileResolverCalls = AtomicInteger(0)
+        val fileOpaque = MainActivityExternalAudioCoordinator.extractCandidateIntent(
+            input = ExternalAudioIntentExtractInput(
+                action = IncomingIntentParser.ACTION_VIEW,
+                mimeType = null,
+                dataUri = ExternalAudioUriCandidate(
+                    rawUri = "file:///sdcard/Music/42",
+                    scheme = "file",
+                    lastPathSegment = "42",
+                ),
+            ),
+            mimeTypeResolver = {
+                fileResolverCalls.incrementAndGet()
+                "audio/flac"
+            },
+        )
+        assertNull(fileOpaque)
+        assertEquals(0, fileResolverCalls.get())
+    }
 }

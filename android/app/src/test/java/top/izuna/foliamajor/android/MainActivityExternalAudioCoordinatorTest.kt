@@ -460,4 +460,76 @@ class MainActivityExternalAudioCoordinatorTest {
         pendingUiTasks.forEach { it.run() }
         assertTrue("Payload must not be delivered after host is finishing/destroyed", delivered.size == 1)
     }
+
+    @Test
+    fun extractCandidateIntentResolvesOpaqueContentUriViaFallbackAndForwardsMimeToStageUri() {
+        val opaqueUri = "content://media/external/audio/media/42"
+        val resolverCalls = AtomicInteger(0)
+
+        val extracted = MainActivityExternalAudioCoordinator.extractCandidateIntent(
+            input = ExternalAudioIntentExtractInput(
+                action = IncomingIntentParser.ACTION_VIEW,
+                mimeType = null,
+                dataUri = ExternalAudioUriCandidate(
+                    rawUri = opaqueUri,
+                    scheme = "content",
+                    lastPathSegment = "42",
+                ),
+            ),
+            mimeTypeResolver = { raw ->
+                resolverCalls.incrementAndGet()
+                assertEquals(opaqueUri, raw)
+                "audio/flac; profile=lossless"
+            },
+        )
+        assertEquals(1, resolverCalls.get())
+        assertEquals(listOf(opaqueUri), extracted?.candidateUris)
+        assertEquals("audio/flac", extracted?.resolvedMimeType)
+
+        // Forwarded resolvedMimeType reaches stageUri as fallbackMimeType.
+        val seenFallbackMimes = mutableListOf<String?>()
+        val delivered = mutableListOf<ExternalIntentPayload>()
+        val staged = stagedEntry("cccccccccccccccccccccccccccccccc", displayName = "Audio.flac", mimeType = "audio/flac")
+        MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
+            action = IncomingIntentParser.ACTION_VIEW,
+            mimeType = extracted?.resolvedMimeType,
+            candidateUris = extracted!!.candidateUris,
+            nextSeq = { 1L },
+            onClearConsumedIntent = {},
+            activeProtectedIdsProvider = { emptySet() },
+            stageUri = { _, fallbackMime, _ ->
+                seenFallbackMimes.add(fallbackMime)
+                ExternalAudioStageResult.Success(staged, File("Audio.flac"))
+            },
+            executeAsync = { it.run() },
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            onDeliverPayload = { delivered.add(it) },
+        )
+
+        assertEquals(listOf<String?>("audio/flac"), seenFallbackMimes)
+        assertEquals(1, delivered.size)
+        assertEquals(IncomingIntentParser.KIND_AUDIO, delivered[0].kind)
+        assertEquals("audio/flac", delivered[0].mimeType)
+
+        // When intent already has explicit audio/* MIME or audio extension, mimeTypeResolver is not called.
+        val explicitCalls = AtomicInteger(0)
+        val explicitExtracted = MainActivityExternalAudioCoordinator.extractCandidateIntent(
+            input = ExternalAudioIntentExtractInput(
+                action = IncomingIntentParser.ACTION_VIEW,
+                mimeType = "audio/mpeg",
+                dataUri = ExternalAudioUriCandidate(
+                    rawUri = opaqueUri,
+                    scheme = "content",
+                    lastPathSegment = "42",
+                ),
+            ),
+            mimeTypeResolver = {
+                explicitCalls.incrementAndGet()
+                "audio/flac"
+            },
+        )
+        assertEquals(0, explicitCalls.get())
+        assertEquals("audio/mpeg", explicitExtracted?.resolvedMimeType)
+    }
 }

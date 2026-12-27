@@ -305,6 +305,7 @@ class ExternalAudioStagingStore(
     }
 
     private val lock = Any()
+    private val inFlightTempFileNames = HashSet<String>()
     private val stagingDir: File
         get() = stagingDirFor(cacheDir)
     private val indexFile: File
@@ -572,106 +573,118 @@ class ExternalAudioStagingStore(
             "Generated staged external audio ID is invalid"
         }
         val finalFileName = "$stagedId.$ext"
-        val tempFile = File(dir, "$stagedId.tmp")
+        val tempFileName = "$stagedId.tmp"
+        val tempFile = File(dir, tempFileName)
         val targetFile = File(dir, finalFileName)
 
-        var bytesWritten = 0L
-        var exceededLimit = false
+        synchronized(lock) {
+            inFlightTempFileNames.add(tempFileName)
+        }
         try {
-            val input = openInputStream()
-                ?: return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO)
-            input.use { stream ->
-                FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(COPY_BUFFER_BYTES)
-                    while (true) {
-                        val read = stream.read(buffer)
-                        if (read <= 0) break
-                        bytesWritten += read.toLong()
-                        if (bytesWritten > maxFileBytes) {
-                            exceededLimit = true
-                            break
+            var bytesWritten = 0L
+            var exceededLimit = false
+            try {
+                val input = openInputStream()
+                    ?: return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO)
+                input.use { stream ->
+                    FileOutputStream(tempFile).use { output ->
+                        val buffer = ByteArray(COPY_BUFFER_BYTES)
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read <= 0) break
+                            bytesWritten += read.toLong()
+                            if (bytesWritten > maxFileBytes) {
+                                exceededLimit = true
+                                break
+                            }
+                            output.write(buffer, 0, read)
                         }
-                        output.write(buffer, 0, read)
+                        if (!exceededLimit) {
+                            output.flush()
+                        }
                     }
-                    if (!exceededLimit) {
-                        output.flush()
+                }
+            } catch (err: Exception) {
+                deleteQuietly(tempFile)
+                return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, err.message)
+            }
+
+            if (exceededLimit) {
+                deleteQuietly(tempFile)
+                return ExternalAudioStageResult.Failure(REASON_FILE_TOO_LARGE)
+            }
+
+            if (bytesWritten <= 0L) {
+                deleteQuietly(tempFile)
+                return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, "Empty audio stream")
+            }
+
+            val verifiedTempFile = verifyConfinedFile(tempFile)
+            if (verifiedTempFile == null) {
+                deleteQuietly(tempFile)
+                return ExternalAudioStageResult.Failure(REASON_INVALID_AUDIO_URI, "Staged file escaped staging boundary")
+            }
+
+            val sanitizedDisplayName = AndroidFileExportHelper.sanitizeExportFileName(
+                rawName = displayName,
+                fallback = "Audio.$ext",
+            )
+            val resolvedMime = AndroidLocalLibraryHelper.guessMimeType(sanitizedDisplayName, mimeType)
+            val extracted = try {
+                metadataExtractor(verifiedTempFile)
+            } catch (_: Throwable) {
+                ExtractedExternalAudioMetadata()
+            }
+            val now = clockMs()
+            val entry = StagedExternalAudioEntry(
+                id = stagedId,
+                fileName = finalFileName,
+                displayName = sanitizedDisplayName,
+                mimeType = resolvedMime,
+                fileSize = bytesWritten,
+                durationMs = extracted.durationMs.coerceAtLeast(0L),
+                title = extracted.title?.trim()?.takeIf { it.isNotEmpty() },
+                artist = extracted.artist?.trim()?.takeIf { it.isNotEmpty() },
+                album = extracted.album?.trim()?.takeIf { it.isNotEmpty() },
+                hasEmbeddedCover = extracted.hasEmbeddedCover,
+                createdAtMs = now,
+                lastAccessedAtMs = now,
+            )
+
+            return synchronized(lock) {
+                val index = readIndexLocked()
+                pruneMissingEntriesLocked(index)
+                if (exceedsProtectedQuotaLocked(index, protectedIds, entry.fileSize)) {
+                    deleteQuietly(tempFile)
+                    deleteQuietly(targetFile)
+                    ExternalAudioStageResult.Failure(REASON_QUOTA_EXCEEDED)
+                } else {
+                    val moved = moveFileCompat(tempFile, targetFile, preferAtomic = false)
+                    if (!moved) {
+                        deleteQuietly(tempFile)
+                        deleteQuietly(targetFile)
+                        ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, "Failed to commit staged audio file")
+                    } else {
+                        val verifiedTarget = verifyConfinedFile(targetFile)
+                        if (verifiedTarget == null) {
+                            deleteQuietly(tempFile)
+                            deleteQuietly(targetFile)
+                            ExternalAudioStageResult.Failure(REASON_INVALID_AUDIO_URI, "Staged file escaped staging boundary")
+                        } else {
+                            index[entry.id] = entry
+                            val effectiveProtected = protectedIds + entry.id
+                            evictLruLocked(index, effectiveProtected)
+                            writeIndexLocked(index)
+                            ExternalAudioStageResult.Success(entry = entry, file = verifiedTarget)
+                        }
                     }
                 }
             }
-        } catch (err: Exception) {
-            deleteQuietly(tempFile)
-            return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, err.message)
-        }
-
-        if (exceededLimit) {
-            deleteQuietly(tempFile)
-            return ExternalAudioStageResult.Failure(REASON_FILE_TOO_LARGE)
-        }
-
-        if (bytesWritten <= 0L) {
-            deleteQuietly(tempFile)
-            return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, "Empty audio stream")
-        }
-
-        val moved = moveFileCompat(tempFile, targetFile, preferAtomic = false)
-        if (!moved) {
-            deleteQuietly(tempFile)
-            deleteQuietly(targetFile)
-            return ExternalAudioStageResult.Failure(REASON_UNREADABLE_AUDIO, "Failed to commit staged audio file")
-        }
-
-        val verifiedFile = verifyConfinedFile(targetFile)
-        if (verifiedFile == null) {
-            deleteQuietly(targetFile)
-            return ExternalAudioStageResult.Failure(REASON_INVALID_AUDIO_URI, "Staged file escaped staging boundary")
-        }
-
-        val sanitizedDisplayName = AndroidFileExportHelper.sanitizeExportFileName(
-            rawName = displayName,
-            fallback = "Audio.$ext",
-        )
-        val resolvedMime = AndroidLocalLibraryHelper.guessMimeType(sanitizedDisplayName, mimeType)
-        val extracted = try {
-            metadataExtractor(verifiedFile)
-        } catch (_: Throwable) {
-            ExtractedExternalAudioMetadata()
-        }
-        val now = clockMs()
-        val entry = StagedExternalAudioEntry(
-            id = stagedId,
-            fileName = finalFileName,
-            displayName = sanitizedDisplayName,
-            mimeType = resolvedMime,
-            fileSize = bytesWritten,
-            durationMs = extracted.durationMs.coerceAtLeast(0L),
-            title = extracted.title?.trim()?.takeIf { it.isNotEmpty() },
-            artist = extracted.artist?.trim()?.takeIf { it.isNotEmpty() },
-            album = extracted.album?.trim()?.takeIf { it.isNotEmpty() },
-            hasEmbeddedCover = extracted.hasEmbeddedCover,
-            createdAtMs = now,
-            lastAccessedAtMs = now,
-        )
-
-        val committed = synchronized(lock) {
-            val index = readIndexLocked()
-            pruneMissingEntriesLocked(index)
-            if (exceedsProtectedQuotaLocked(index, protectedIds, entry.fileSize)) {
-                false
-            } else {
-                index[entry.id] = entry
-                val effectiveProtected = protectedIds + entry.id
-                evictLruLocked(index, effectiveProtected)
-                writeIndexLocked(index)
-                true
+        } finally {
+            synchronized(lock) {
+                inFlightTempFileNames.remove(tempFileName)
             }
         }
-        if (!committed) {
-            deleteQuietly(tempFile)
-            deleteQuietly(targetFile)
-            return ExternalAudioStageResult.Failure(REASON_QUOTA_EXCEEDED)
-        }
-
-        return ExternalAudioStageResult.Success(entry = entry, file = verifiedFile)
     }
 
     /**
@@ -739,7 +752,7 @@ class ExternalAudioStagingStore(
             }
             dir.listFiles()?.forEach { child ->
                 if (child.name == INDEX_FILE_NAME || child.name == INDEX_TEMP_FILE_NAME) return@forEach
-                if (child.name !in keptFileNames) {
+                if (child.name !in keptFileNames && child.name !in inFlightTempFileNames) {
                     deleteQuietly(child)
                 }
             }
