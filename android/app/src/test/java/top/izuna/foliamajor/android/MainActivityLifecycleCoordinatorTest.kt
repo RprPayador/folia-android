@@ -678,10 +678,15 @@ class MainActivityLifecycleCoordinatorTest {
         assertEquals(listOf(true), backStates)
 
         val mediaResetCount = AtomicInteger(0)
-        activity.handlePageReloadStarted(onResetMediaBridge = { mediaResetCount.incrementAndGet() })
+        val stagedExportResetCount = AtomicInteger(0)
+        activity.handlePageReloadStarted(
+            onResetMediaBridge = { mediaResetCount.incrementAndGet() },
+            onResetStagedExport = { stagedExportResetCount.incrementAndGet() },
+        )
 
         assertEquals(listOf(true, false), backStates)
         assertEquals(1, mediaResetCount.get())
+        assertEquals(1, stagedExportResetCount.get())
     }
 
     @Test
@@ -704,6 +709,7 @@ class MainActivityLifecycleCoordinatorTest {
                 postedTasks.add(task)
             },
             dispatchGestureExclusionResyncToWebView = { events.add("dispatch_gesture_resync") },
+            reprojectFoldablePosture = { events.add("reproject_foldable") },
         )
 
         assertEquals(
@@ -734,6 +740,7 @@ class MainActivityLifecycleCoordinatorTest {
                 "immersive:false",
                 "native_bg",
                 "request_insets",
+                "reproject_foldable",
                 "dispatch_gesture_resync",
             ),
             events,

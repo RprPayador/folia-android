@@ -12,7 +12,12 @@ import java.net.HttpURLConnection
 import java.net.Socket
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class AndroidStagedExportServerTest {
 
@@ -203,6 +208,120 @@ class AndroidStagedExportServerTest {
             assertFalse(server.isUploadComplete)
             assertFalse(server.stagedFile.exists())
             assertFalse(AndroidFileExportHelper.pendingExportTempFile(cacheDir, server.sessionId).exists())
+        } finally {
+            server.abort()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun invokesOnSessionClosedWithCompletedFalseOnTimeout() {
+        val cacheDir = tempFolder.newFolder("cache-timeout")
+        val executor = Executors.newSingleThreadExecutor()
+        val latch = CountDownLatch(1)
+        val callbackCount = AtomicInteger(0)
+        val closedId = AtomicReference<String?>()
+        val closedCompleted = AtomicBoolean(true)
+        val server = AndroidStagedExportServer(
+            cacheDir = cacheDir,
+            sessionTimeoutMs = 80L,
+            onSessionClosed = { id, completed ->
+                callbackCount.incrementAndGet()
+                closedId.set(id)
+                closedCompleted.set(completed)
+                latch.countDown()
+            },
+        )
+        try {
+            assertFalse(server.isClosed)
+            server.start(executor)
+            assertTrue("Expected timeout close callback", latch.await(5, TimeUnit.SECONDS))
+            assertTrue(server.isClosed)
+            assertFalse(server.isUploadComplete)
+            assertEquals(1, callbackCount.get())
+            assertEquals(server.sessionId, closedId.get())
+            assertFalse(closedCompleted.get())
+        } finally {
+            server.abort()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun invokesOnSessionClosedWithCompletedFalseOnFailedUploadAndIsolatesCallbackException() {
+        val cacheDir = tempFolder.newFolder("cache-failed-cb")
+        val executor = Executors.newSingleThreadExecutor()
+        val latch = CountDownLatch(1)
+        val closedCompleted = AtomicBoolean(true)
+        val server = AndroidStagedExportServer(
+            cacheDir = cacheDir,
+            onSessionClosed = { _, completed ->
+                closedCompleted.set(completed)
+                latch.countDown()
+                throw IllegalStateException("Simulated callback failure")
+            },
+        )
+        try {
+            server.start(executor)
+            val conn = (URL(server.uploadUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                setRequestProperty("Origin", "https://localhost")
+                setRequestProperty("X-Folia-Export-Token", "bad-token")
+            }
+            conn.outputStream.use { it.write("denied".toByteArray(StandardCharsets.UTF_8)) }
+            assertEquals(403, conn.responseCode)
+            conn.disconnect()
+
+            assertTrue("Expected failed-upload close callback", latch.await(5, TimeUnit.SECONDS))
+            assertTrue(server.isClosed)
+            assertFalse(server.isUploadComplete)
+            assertFalse(closedCompleted.get())
+            assertFalse(server.stagedFile.exists())
+        } finally {
+            server.abort()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun invokesOnSessionClosedWithCompletedTrueAfterSuccessfulUpload() {
+        val cacheDir = tempFolder.newFolder("cache-success-cb")
+        val executor = Executors.newSingleThreadExecutor()
+        val latch = CountDownLatch(1)
+        val callbackCount = AtomicInteger(0)
+        val closedId = AtomicReference<String?>()
+        val closedCompleted = AtomicBoolean(false)
+        val server = AndroidStagedExportServer(
+            cacheDir = cacheDir,
+            onSessionClosed = { id, completed ->
+                callbackCount.incrementAndGet()
+                closedId.set(id)
+                closedCompleted.set(completed)
+                latch.countDown()
+            },
+        )
+        try {
+            server.start(executor)
+            val payload = "staged-export-ok".toByteArray(StandardCharsets.UTF_8)
+            val conn = (URL(server.uploadUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                setFixedLengthStreamingMode(payload.size)
+                setRequestProperty("Origin", "https://localhost")
+                setRequestProperty("X-Folia-Export-Token", server.token)
+            }
+            conn.outputStream.use { it.write(payload) }
+            assertEquals(200, conn.responseCode)
+            conn.disconnect()
+
+            assertTrue("Expected completion close callback", latch.await(5, TimeUnit.SECONDS))
+            assertTrue(server.isClosed)
+            assertTrue(server.isUploadComplete)
+            assertEquals(1, callbackCount.get())
+            assertEquals(server.sessionId, closedId.get())
+            assertTrue(closedCompleted.get())
+            assertTrue(server.stagedFile.isFile)
         } finally {
             server.abort()
             executor.shutdownNow()

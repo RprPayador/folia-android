@@ -257,4 +257,191 @@ class FoldablePostureStateTest {
         assertTrue(flatScript.contains("orientation: 'none'"))
         assertTrue(flatScript.contains("isSeparating: false"))
     }
+
+    @Test
+    fun reprojectionCoordinatorDefersZeroSizeColdStartAndResolvesTabletopOnFirstLayout() {
+        val coordinator = FoldablePostureReprojectionCoordinator()
+        val tabletopFeature = listOf(
+            FoldFeatureSample(
+                leftPx = 0,
+                topPx = 1080,
+                rightPx = 2208,
+                bottomPx = 1128,
+                state = FoldFeatureState.HALF_OPENED,
+                orientation = FoldOrientation.HORIZONTAL,
+                isSeparating = true,
+                occlusionType = FoldOcclusionType.FULL,
+            ),
+        )
+
+        // Cold start: WindowLayoutInfo arrives while view size is still 0x0.
+        val deferred = coordinator.onFeaturesChanged(
+            features = tabletopFeature,
+            leftInWindowPx = 0,
+            topInWindowPx = 0,
+            widthPx = 0,
+            heightPx = 0,
+            density = 2f,
+        )
+        assertNull("0x0 layout must defer projection instead of emitting FLAT", deferred)
+        assertTrue(coordinator.isPendingReprojection())
+        assertNull("consumePendingSync must not emit premature FLAT while deferred", coordinator.consumePendingSync())
+
+        // First layout gives real dimensions -> automatically projects to TABLETOP.
+        val projected = coordinator.onLayoutMetricsChanged(
+            leftInWindowPx = 0,
+            topInWindowPx = 48,
+            widthPx = 2208,
+            heightPx = 1800,
+            density = 2f,
+        )
+        assertEquals(FoldPosture.TABLETOP, projected?.posture)
+        assertEquals(516, projected?.top)
+        assertEquals(540, projected?.bottom)
+        assertEquals(24, projected?.height)
+        assertFalse(coordinator.isPendingReprojection())
+        assertEquals(projected, coordinator.snapshot())
+
+        // Repeated identical layout metrics are deduplicated (no redundant JS dispatch).
+        val duplicate = coordinator.onLayoutMetricsChanged(
+            leftInWindowPx = 0,
+            topInWindowPx = 48,
+            widthPx = 2208,
+            heightPx = 1800,
+            density = 2f,
+        )
+        assertNull(duplicate)
+    }
+
+    @Test
+    fun reprojectionCoordinatorResolvesBookReprojectsOnSplitScreenOffsetAndFallsBackToFlatWhenOutside() {
+        val coordinator = FoldablePostureReprojectionCoordinator()
+        val bookFeature = listOf(
+            FoldFeatureSample(
+                leftPx = 1080,
+                topPx = 0,
+                rightPx = 1120,
+                bottomPx = 1800,
+                state = FoldFeatureState.HALF_OPENED,
+                orientation = FoldOrientation.VERTICAL,
+                isSeparating = true,
+                occlusionType = FoldOcclusionType.FULL,
+            ),
+        )
+
+        // Cold start 0x0 -> first layout resolves BOOK.
+        assertNull(
+            coordinator.onFeaturesChanged(
+                features = bookFeature,
+                leftInWindowPx = 0,
+                topInWindowPx = 0,
+                widthPx = 0,
+                heightPx = 0,
+                density = 2f,
+            ),
+        )
+        val initialBook = coordinator.onLayoutMetricsChanged(
+            leftInWindowPx = 0,
+            topInWindowPx = 0,
+            widthPx = 2200,
+            heightPx = 1800,
+            density = 2f,
+        )
+        assertEquals(FoldPosture.BOOK, initialBook?.posture)
+        assertEquals(540, initialBook?.left)
+        assertEquals(560, initialBook?.right)
+
+        // Split-screen window shifts right by 200px without a new WindowLayoutInfo -> reprojects hinge bounds.
+        val shiftedBook = coordinator.onLayoutMetricsChanged(
+            leftInWindowPx = 200,
+            topInWindowPx = 0,
+            widthPx = 1600,
+            heightPx = 1800,
+            density = 2f,
+        )
+        assertEquals(FoldPosture.BOOK, shiftedBook?.posture)
+        assertEquals(440, shiftedBook?.left)
+        assertEquals(460, shiftedBook?.right)
+
+        // Split-screen window resized to left half only (hinge outside viewport) -> degrades to FLAT.
+        val leftHalfOnly = coordinator.onLayoutMetricsChanged(
+            leftInWindowPx = 0,
+            topInWindowPx = 0,
+            widthPx = 1000,
+            heightPx = 1800,
+            density = 2f,
+        )
+        assertEquals(FoldablePostureState.FLAT, leftHalfOnly)
+    }
+
+    @Test
+    fun reprojectionCoordinatorReplaysOnPageReloadHandlesEmptyFeaturesAndClearsCacheOnStop() {
+        val coordinator = FoldablePostureReprojectionCoordinator()
+        val feature = listOf(
+            FoldFeatureSample(
+                leftPx = 0,
+                topPx = 900,
+                rightPx = 1800,
+                bottomPx = 920,
+                state = FoldFeatureState.HALF_OPENED,
+                orientation = FoldOrientation.HORIZONTAL,
+                isSeparating = true,
+            ),
+        )
+
+        val active = coordinator.onFeaturesChanged(
+            features = feature,
+            leftInWindowPx = 0,
+            topInWindowPx = 0,
+            widthPx = 1800,
+            heightPx = 1800,
+            density = 2f,
+        )
+        assertEquals(FoldPosture.TABLETOP, active?.posture)
+
+        // Page reload allows re-dispatching with current layout metrics.
+        coordinator.markPageReloaded()
+        val replayed = coordinator.onLayoutMetricsChanged(
+            leftInWindowPx = 0,
+            topInWindowPx = 0,
+            widthPx = 1800,
+            heightPx = 1800,
+            density = 2f,
+        )
+        assertEquals(active, replayed)
+        assertNull(coordinator.consumePendingSync())
+
+        // Empty feature list degrades cleanly to FLAT.
+        val flat = coordinator.onFeaturesChanged(
+            features = emptyList(),
+            leftInWindowPx = 0,
+            topInWindowPx = 0,
+            widthPx = 1800,
+            heightPx = 1800,
+            density = 2f,
+        )
+        assertEquals(FoldablePostureState.FLAT, flat)
+
+        // After onListenerStopped (onStop), stale cached features must not trigger reprojections.
+        coordinator.onFeaturesChanged(
+            features = feature,
+            leftInWindowPx = 0,
+            topInWindowPx = 0,
+            widthPx = 0,
+            heightPx = 0,
+            density = 2f,
+        )
+        assertTrue(coordinator.isPendingReprojection())
+        coordinator.onListenerStopped()
+        assertFalse(coordinator.isPendingReprojection())
+        assertNull(
+            coordinator.onLayoutMetricsChanged(
+                leftInWindowPx = 0,
+                topInWindowPx = 0,
+                widthPx = 1800,
+                heightPx = 1800,
+                density = 2f,
+            ),
+        )
+    }
 }
