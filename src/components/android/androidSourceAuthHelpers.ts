@@ -1,3 +1,4 @@
+import type { AccountReadOutcome } from '../../services/onlineMusic/account/accountRead';
 import type { OnlineProviderId } from '../../types/onlineMusic';
 import {
     getAndroidNativePlugin,
@@ -34,6 +35,9 @@ const SOURCE_EXTERNAL_SPECS: Readonly<Record<string, SourceExternalLoginSpec>> =
 };
 
 const HTTPS_URL_PATTERN = /https:\/\/[^\s<>"')\]}]+/gi;
+
+/** True only when `omni.readAccount` verified the signed-in account and playlists (`'read'`). */
+export const isAccountReadVerified = (outcome: AccountReadOutcome): boolean => outcome === 'read';
 
 /** Returns the external browser login URL for a streaming source, or null when unsupported. */
 export const getExternalSourceLoginUrl = (providerId: OnlineProviderId): string | null => (

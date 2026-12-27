@@ -195,6 +195,9 @@ export function useSessionRestoreController({
                 } else {
                     setPlayQueue(rememberedQueue);
                 }
+                // Local playback state (currentSong + playQueue) is now hydrated; release native bridge
+                // readiness immediately without waiting for online audio retries or lyrics fetches.
+                usePlaybackStore.getState().markSessionStateHydrated();
 
                 const sourceRestoreOptions = {
                     audioQuality,
@@ -276,6 +279,7 @@ export function useSessionRestoreController({
                 // Nothing to restore (no song remembered, a song already asked for, the file gone from the
                 // library, a Stage session): a track an earlier window left playing in mpv is nobody's now.
                 if (!handedToSourceRestore) releaseUnclaimedHifiTrack('nothing to restore');
+                usePlaybackStore.getState().markSessionStateHydrated();
                 usePlaybackStore.getState().markSessionRestoreSettled();
             }
         };

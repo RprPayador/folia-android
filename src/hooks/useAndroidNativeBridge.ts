@@ -52,6 +52,7 @@ import {
     type OutsideLinkFailureDetail,
 } from '../utils/system/outsideLink';
 import i18n from '../i18n/config';
+import { isAccountReadVerified } from '../components/android/androidSourceAuthHelpers';
 import { useAndroidUiStore } from '../components/android/androidUiStore';
 import { useAndroidVersionStore } from '../components/android/androidVersionStore';
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
@@ -860,10 +861,25 @@ export const useAndroidNativeBridge = ({
             const live = callbacksRef.current;
             console.info('[AndroidBridge] Native mediaAction:', event.action);
             const runPlay = () => {
+                const playbackState = usePlaybackStore.getState();
+                const activeSong = live.currentSong ?? playbackState.currentSong;
+                const hasLoadedAudioSrc = typeof playbackState.audioSrc === 'string'
+                    && playbackState.audioSrc.trim().length > 0;
+                if (activeSong && !hasLoadedAudioSrc && live.onPlaySong) {
+                    if (playbackState.isLoadingToPlay) return;
+                    void Promise.resolve(live.onPlaySong(activeSong)).catch((error: unknown) => {
+                        logPlaybackFailure({
+                            stage: 'native-action',
+                            song: activeSong,
+                            error,
+                        });
+                    });
+                    return;
+                }
                 void Promise.resolve(live.onPlay()).catch((error: unknown) => {
                     logPlaybackFailure({
                         stage: 'native-action',
-                        song: live.currentSong,
+                        song: activeSong,
                         error,
                     });
                 });
@@ -1170,11 +1186,31 @@ export const useAndroidNativeBridge = ({
                 }
             }
             void omni.readAccount(event.sourceId, 'sign-in')
-                .then(() => {
+                .then(outcome => {
                     if (disposed) return;
+                    const verified = isAccountReadVerified(outcome);
+                    const detail: AndroidSourceAuthChangedEvent = verified
+                        ? {
+                            ...event,
+                            authenticated: true,
+                            verified: true,
+                            readOutcome: outcome,
+                        }
+                        : {
+                            ...event,
+                            authenticated: false,
+                            verified: false,
+                            readOutcome: outcome,
+                        };
+                    if (!verified) {
+                        console.warn('[AndroidBridge] Account verification did not succeed after native auth change', {
+                            sourceId: event.sourceId,
+                            outcome,
+                        });
+                    }
                     window.dispatchEvent(new CustomEvent<AndroidSourceAuthChangedEvent>(
                         ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
-                        { detail: event },
+                        { detail },
                     ));
                 })
                 .catch((error: unknown) => {

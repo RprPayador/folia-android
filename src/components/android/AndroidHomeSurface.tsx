@@ -49,6 +49,7 @@ import {
     type AndroidSourceAuthChangedEvent,
 } from '../../utils/androidRuntime';
 import { AndroidCollectionDetail } from './AndroidCollectionDetail';
+import { isAccountReadVerified } from './androidSourceAuthHelpers';
 import {
     AndroidCookieLoginDialog,
     type AndroidBrowserRecoveryState,
@@ -330,20 +331,34 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     useEffect(() => {
         const onNativeSourceAuthRefreshed = (event: Event) => {
             const detail = (event as CustomEvent<AndroidSourceAuthChangedEvent>).detail;
-            if (!detail?.authenticated || !detail.sourceId) return;
-            setBrowserRecoveryState(null);
-            setInitialLoginError(null);
-            refreshStreamingFeeds();
-            setStatusMessage({
-                type: 'success',
-                text: t('android.streaming.webLoginSucceeded', {
+            if (!detail?.sourceId) return;
+            if (detail.authenticated && detail.verified !== false) {
+                setBrowserRecoveryState(null);
+                setInitialLoginError(null);
+                refreshStreamingFeeds();
+                setStatusMessage({
+                    type: 'success',
+                    text: t('android.streaming.webLoginSucceeded', {
+                        provider: omni.getProviderLabel(detail.sourceId),
+                    }),
+                });
+                return;
+            }
+            if (detail.verified === false) {
+                const errorText = t('android.streaming.webLoginFailed', {
                     provider: omni.getProviderLabel(detail.sourceId),
-                }),
-            });
+                });
+                setInitialLoginError(errorText);
+                setStatusMessage({
+                    type: 'error',
+                    text: errorText,
+                });
+                setCookieDialogOpen(true, detail.sourceId);
+            }
         };
         window.addEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
         return () => window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
-    }, [refreshStreamingFeeds, t]);
+    }, [refreshStreamingFeeds, setCookieDialogOpen, t]);
 
     const handleTriggerWebLogin = useCallback(async (
         targetProviderId: OnlineProviderId,
@@ -373,12 +388,36 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     preferEmbeddedWebView ? { preferEmbeddedWebView: true } : undefined,
                 );
                 if (result.status === 'authenticated' && result.hasCookie) {
-                    await omni.readAccount(targetProviderId, 'sign-in');
-                    streamingFeeds.refresh();
-                    setStatusMessage({
-                        type: 'success',
-                        text: t('android.streaming.webLoginSucceeded', { provider: omni.getProviderLabel(targetProviderId) }),
-                    });
+                    const readOutcome = await omni.readAccount(targetProviderId, 'sign-in');
+                    if (isAccountReadVerified(readOutcome)) {
+                        streamingFeeds.refresh();
+                        setStatusMessage({
+                            type: 'success',
+                            text: t('android.streaming.webLoginSucceeded', { provider: omni.getProviderLabel(targetProviderId) }),
+                        });
+                    } else {
+                        console.warn('[AndroidHome] Account verification failed after web login', {
+                            targetProviderId,
+                            readOutcome,
+                        });
+                        const providerLabel = omni.getProviderLabel(targetProviderId);
+                        const errorKey = targetProviderId === 'soundcloud' && !preferEmbeddedWebView && !initialUrl
+                            ? 'android.cookieDialog.oauthFailed'
+                            : 'android.streaming.webLoginFailed';
+                        const errorText = t(errorKey, { provider: providerLabel });
+                        setInitialLoginError(errorText);
+                        setStatusMessage({
+                            type: 'error',
+                            text: errorText,
+                        });
+                        setCookieDialogOpen(true, targetProviderId);
+                        return {
+                            ...result,
+                            status: 'failed' as const,
+                            hasCookie: false,
+                            errorCode: 'account_verification_failed',
+                        };
+                    }
                 } else if (result.status === 'failed' && result.errorCode === 'not_configured') {
                     setBrowserRecoveryState({
                         errorCode: 'not_configured',
@@ -420,12 +459,28 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
             await omni.openLoginPage(targetProviderId, key);
             const state = await omni.checkLogin(targetProviderId, key);
             if (state.state === 'confirmed') {
-                await omni.readAccount(targetProviderId, 'sign-in');
-                streamingFeeds.refresh();
-                setStatusMessage({
-                    type: 'success',
-                    text: t('android.streaming.webLoginSucceeded', { provider: omni.getProviderLabel(targetProviderId) }),
-                });
+                const readOutcome = await omni.readAccount(targetProviderId, 'sign-in');
+                if (isAccountReadVerified(readOutcome)) {
+                    streamingFeeds.refresh();
+                    setStatusMessage({
+                        type: 'success',
+                        text: t('android.streaming.webLoginSucceeded', { provider: omni.getProviderLabel(targetProviderId) }),
+                    });
+                } else {
+                    console.warn('[AndroidHome] Account verification failed after browser login confirmation', {
+                        targetProviderId,
+                        readOutcome,
+                    });
+                    const errorText = t('android.streaming.webLoginFailed', {
+                        provider: omni.getProviderLabel(targetProviderId),
+                    });
+                    setInitialLoginError(errorText);
+                    setStatusMessage({
+                        type: 'error',
+                        text: errorText,
+                    });
+                    setCookieDialogOpen(true, targetProviderId);
+                }
             } else if (state.state === 'error') {
                 const errorText = t('android.streaming.webLoginFailed', {
                     provider: omni.getProviderLabel(targetProviderId),

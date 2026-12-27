@@ -58,6 +58,7 @@ describe('useAndroidNativeBridge cold-start readiness handshake and playFromMedi
             playerState: PlayerState.PAUSED,
             isLoadingToPlay: false,
             duration: 240,
+            sessionStateHydrated: false,
             sessionRestoreSettled: false,
         });
     });
@@ -245,5 +246,77 @@ describe('useAndroidNativeBridge cold-start readiness handshake and playFromMedi
         const queueSummary = buildAndroidMediaQueuePayload([songA, songB], songA, 'Unknown', 1);
         expect(queueSummary).toHaveLength(1);
         expect(queueSummary[0]?.mediaId).toBe('netease:101');
+    });
+
+    it('delegates play and toggle to onPlaySong when currentSong is hydrated but audioSrc has not landed yet', async () => {
+        usePlaybackStore.setState({
+            currentSong: songA,
+            playQueue: [songA, songB],
+            audioSrc: null,
+            playerState: PlayerState.PAUSED,
+            isLoadingToPlay: false,
+            sessionStateHydrated: true,
+            sessionRestoreSettled: false,
+        });
+        fake = createFakeFoliaAndroidPlugin();
+        fake.install();
+
+        const onPlay = vi.fn();
+        const onPlaySong = vi.fn();
+        const currentTime = motionValue(0);
+
+        const Harness = () => {
+            useAndroidNativeBridge({
+                currentSong: songA,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PAUSED,
+                duration: 240,
+                currentTime,
+                isPlaybackHydrated: true,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: () => undefined,
+                onCloseOverlay: () => false,
+                onPlay,
+                onPlaySong,
+                onPause: () => undefined,
+                onPrev: () => undefined,
+                onNext: () => undefined,
+                onSeek: () => undefined,
+            });
+            return null;
+        };
+
+        const container = document.createElement('div');
+        root = createRoot(container);
+        await act(async () => {
+            root?.render(React.createElement(Harness));
+        });
+        await flushMicrotasks();
+
+        act(() => {
+            fake?.emitPluginEvent('mediaAction', { seq: 1101, action: 'play' });
+        });
+        await flushMicrotasks();
+        expect(onPlaySong).toHaveBeenCalledTimes(1);
+        expect(onPlaySong).toHaveBeenCalledWith(songA);
+        expect(onPlay).not.toHaveBeenCalled();
+
+        act(() => {
+            fake?.emitPluginEvent('mediaAction', { seq: 1102, action: 'toggle' });
+        });
+        await flushMicrotasks();
+        expect(onPlaySong).toHaveBeenCalledTimes(2);
+        expect(onPlay).not.toHaveBeenCalled();
+
+        // While playSong is already loading the track, duplicate play does not double-trigger.
+        usePlaybackStore.setState({ isLoadingToPlay: true });
+        act(() => {
+            fake?.emitPluginEvent('mediaAction', { seq: 1103, action: 'play' });
+        });
+        await flushMicrotasks();
+        expect(onPlaySong).toHaveBeenCalledTimes(2);
+        expect(onPlay).not.toHaveBeenCalled();
     });
 });

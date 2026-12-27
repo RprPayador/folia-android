@@ -21,11 +21,15 @@ import i18n from '@/i18n/config';
 import type { LibraryAccountController } from '@/library/core/account/account.contract';
 import type { LibraryHomeResources } from '@/library/core/home/homeModel.contract';
 import { omni } from '@/services/onlineMusic/omni';
+import type { AccountReadOutcome } from '@/services/onlineMusic/account/accountRead';
 import { setStatusMessage, useStatusMessageStore } from '@/stores/useStatusMessageStore';
+import { ANDROID_SOURCE_AUTH_REFRESHED_EVENT } from '@/utils/androidRuntime';
 
 // Verifies structured login failure propagation from SoundCloud/Bandcamp providers and Home recovery dialog flows.
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const streamingFeedsRefreshMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../src/components/android/AndroidHomeSections', () => ({
     AndroidFoliaPlaylistsView: () => null,
@@ -62,7 +66,7 @@ vi.mock('../../../src/components/android/useAndroidStreamingFeeds', () => ({
         albumSections: [],
         recommendedSections: [],
         isLoadingAny: false,
-        refresh: vi.fn(),
+        refresh: streamingFeedsRefreshMock,
         refreshProvider: vi.fn(),
         loadMoreExploreSection: vi.fn(),
         loadMoreProviderAlbums: vi.fn(),
@@ -284,6 +288,7 @@ describe('AndroidHomeSurface login failure recovery flows', () => {
         container = document.createElement('div');
         document.body.appendChild(container);
         root = createRoot(container);
+        streamingFeedsRefreshMock.mockReset();
         setStatusMessage(null);
         useAndroidUiStore.setState({
             activeSection: 'streaming',
@@ -412,5 +417,117 @@ describe('AndroidHomeSurface login failure recovery flows', () => {
         });
         expect(useStatusMessageStore.getState().message).toBeNull();
         expect(document.body.querySelector('[data-testid="android-cookie-login-dialog"]')).toBeNull();
+    });
+
+    it.each<AccountReadOutcome>(['unknown', 'nobody', 'ran out', 'not read'])(
+        'rejects SoundCloud and Bandcamp login success when omni.readAccount returns %s',
+        async outcome => {
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            const openSourceWebLogin = vi.fn().mockResolvedValue({
+                sourceId: 'soundcloud',
+                status: 'authenticated',
+                hasCookie: true,
+                updatedAt: Date.now(),
+            });
+            vi.spyOn(omni, 'startLogin').mockResolvedValue({ key: `bc_${outcome}`, imageUrl: '' });
+            vi.spyOn(omni, 'openLoginPage').mockResolvedValue(undefined);
+            vi.spyOn(omni, 'checkLogin').mockResolvedValue({ state: 'confirmed' });
+            vi.spyOn(omni, 'readAccount').mockResolvedValue(outcome);
+            await mountNativeHome(openSourceWebLogin);
+
+            // SoundCloud branch
+            const scBtn = document.body.querySelector('[data-testid="mock-home-weblogin-soundcloud"]') as HTMLButtonElement | null;
+            await act(async () => {
+                scBtn?.click();
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(streamingFeedsRefreshMock).not.toHaveBeenCalled();
+            expect(useStatusMessageStore.getState().message).toMatchObject({
+                type: 'error',
+                text: i18n.t('android.cookieDialog.oauthFailed', { provider: 'SoundCloud' }),
+            });
+            expect(document.body.querySelector('[data-testid="android-cookie-login-dialog"]')?.getAttribute('data-provider-id')).toBe('soundcloud');
+            expect(document.body.querySelector('[data-testid="android-dialog-oauth-error"]')).not.toBeNull();
+
+            // Close dialog & reset status before testing Bandcamp branch
+            await act(async () => {
+                useAndroidUiStore.getState().setCookieDialogOpen(false);
+                setStatusMessage(null);
+            });
+
+            const bcBtn = document.body.querySelector('[data-testid="mock-home-weblogin-bandcamp"]') as HTMLButtonElement | null;
+            await act(async () => {
+                bcBtn?.click();
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(streamingFeedsRefreshMock).not.toHaveBeenCalled();
+            expect(useStatusMessageStore.getState().message).toMatchObject({
+                type: 'error',
+                text: i18n.t('android.streaming.webLoginFailed', { provider: 'Bandcamp' }),
+            });
+            expect(document.body.querySelector('[data-testid="android-cookie-login-dialog"]')?.getAttribute('data-provider-id')).toBe('bandcamp');
+            expect(document.body.querySelector('[data-testid="android-dialog-oauth-error"]')).not.toBeNull();
+            warnSpy.mockRestore();
+        },
+    );
+
+    it('refreshes feeds and announces success only when omni.readAccount returns read, and handles verified/unverified bridge events', async () => {
+        const openSourceWebLogin = vi.fn().mockResolvedValue({
+            sourceId: 'soundcloud',
+            status: 'authenticated',
+            hasCookie: true,
+            updatedAt: Date.now(),
+        });
+        vi.spyOn(omni, 'startLogin').mockResolvedValue({ key: 'bc_ok', imageUrl: '' });
+        vi.spyOn(omni, 'openLoginPage').mockResolvedValue(undefined);
+        vi.spyOn(omni, 'checkLogin').mockResolvedValue({ state: 'confirmed' });
+        vi.spyOn(omni, 'readAccount').mockResolvedValue('read');
+        await mountNativeHome(openSourceWebLogin);
+
+        const scBtn = document.body.querySelector('[data-testid="mock-home-weblogin-soundcloud"]') as HTMLButtonElement | null;
+        await act(async () => {
+            scBtn?.click();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(streamingFeedsRefreshMock).toHaveBeenCalledTimes(1);
+        expect(useStatusMessageStore.getState().message).toMatchObject({
+            type: 'success',
+            text: i18n.t('android.streaming.webLoginSucceeded', { provider: 'SoundCloud' }),
+        });
+
+        const bcBtn = document.body.querySelector('[data-testid="mock-home-weblogin-bandcamp"]') as HTMLButtonElement | null;
+        await act(async () => {
+            bcBtn?.click();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(streamingFeedsRefreshMock).toHaveBeenCalledTimes(2);
+        expect(useStatusMessageStore.getState().message).toMatchObject({
+            type: 'success',
+            text: i18n.t('android.streaming.webLoginSucceeded', { provider: 'Bandcamp' }),
+        });
+
+        // Bridge event with verified: false opens dialog with error instead of refreshing feeds
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, {
+                detail: {
+                    sourceId: 'bandcamp',
+                    authenticated: false,
+                    verified: false,
+                    readOutcome: 'ran out',
+                    seq: 501,
+                },
+            }));
+        });
+        expect(streamingFeedsRefreshMock).toHaveBeenCalledTimes(2);
+        expect(useStatusMessageStore.getState().message).toMatchObject({
+            type: 'error',
+            text: i18n.t('android.streaming.webLoginFailed', { provider: 'Bandcamp' }),
+        });
+        expect(document.body.querySelector('[data-testid="android-cookie-login-dialog"]')?.getAttribute('data-provider-id')).toBe('bandcamp');
+        expect(document.body.querySelector('[data-testid="android-dialog-oauth-error"]')).not.toBeNull();
     });
 });
