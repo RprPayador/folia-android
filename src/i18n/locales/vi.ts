@@ -7944,7 +7944,22 @@ export default {
       "deepLinkViewOpened": "Đã mở trang từ liên kết",
       "externalAudioOpened": "Đang phát tệp âm thanh ngoài: {{title}}",
       "externalAudioOpenFailed": "Không thể mở tệp âm thanh đã chọn",
-      "externalIntentUnsupported": "Liên kết hoặc nội dung này hiện chưa được hỗ trợ"
+      "externalIntentUnsupported": "Liên kết hoặc nội dung này hiện chưa được hỗ trợ",
+      "health": {
+        "notificationsOk": "Bình thường",
+        "notificationsPermissionDenied": "Chưa cấp quyền thông báo",
+        "notificationsPermissionSteps": "Mở cài đặt thông báo hệ thống và bật Cho phép thông báo. Điều khiển phát trên màn hình khóa và thanh thông báo sẽ tự động khôi phục khi bạn quay lại.",
+        "notificationsDisabled": "Đã tắt thông báo ứng dụng",
+        "notificationsDisabledSteps": "Bật lại thông báo cho Folia trong cài đặt hệ thống. Thẻ điều khiển phát sẽ tự động hiển thị lại khi bạn quay lại.",
+        "mediaChannelMuted": "Kênh thông báo phát nhạc bị tắt tiếng",
+        "mediaChannelMutedSteps": "Nhấn Mở kênh phát nhạc để vào cài đặt kênh thông báo media, bật lại rồi quay về ứng dụng để tự động khôi phục điều khiển phát.",
+        "openMediaChannelAction": "Mở kênh phát nhạc",
+        "batteryOk": "Không bị hạn chế",
+        "batteryRestricted": "Bị hạn chế chạy nền",
+        "batteryOptimized": "Bị tối ưu hóa pin",
+        "batteryPowerSave": "Chế độ tiết kiệm pin đang bật",
+        "batterySteps": "1. Nhấn Mở Cài đặt, tìm Folia và chọn Không hạn chế / Không tối ưu hóa pin. 2. Nếu Tiết kiệm pin hệ thống đang bật, hãy tắt rồi quay lại để tự động làm mới trạng thái."
+      }
     },
     "playback": {
       "keepScreenOnDesc": "Giữ màn hình Android luôn sáng khi đang phát nhạc (đồng bộ với nút Giữ màn hình sáng ở trình phát).",

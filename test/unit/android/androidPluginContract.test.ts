@@ -505,6 +505,18 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin cross-platform contrac
         expect(/\bcall\.resolve\(\s*\)/.test(ktBody)).toBe(true);
     });
 
+    it('keeps getSystemHealthStatus response payload keys aligned', () => {
+        const ktBody = kotlinMethods.get('getSystemHealthStatus') ?? '';
+        const tsSig = tsMethods.get('getSystemHealthStatus');
+        expect(ktBody).toContain('buildSystemHealthPayload(');
+
+        const ktResponseKeys = extractKotlinPutKeys([
+            extractKotlinFunctionBody(kotlinSource, 'buildSystemHealthPayload'),
+        ]);
+        const tsResponseKeys = resolveTsTypeKeys(tsSig?.returnType ?? '', tsInterfaces);
+        expect(sortSet(tsResponseKeys)).toEqual(sortSet(ktResponseKeys));
+    });
+
     it('keeps openAppSettings request keys, target values, and void return aligned', () => {
         const ktBody = kotlinMethods.get('openAppSettings') ?? '';
         const tsSig = tsMethods.get('openAppSettings');
@@ -513,9 +525,11 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin cross-platform contrac
 
         expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
         expect(ktBody).toContain('"notifications"');
+        expect(ktBody).toContain('"notification_channel"');
         expect(ktBody).toContain('"battery"');
         expect(ktBody).toContain('"app"');
         expect(tsSig?.firstParamType).toContain('\'notifications\'');
+        expect(tsSig?.firstParamType).toContain('\'notification_channel\'');
         expect(tsSig?.firstParamType).toContain('\'battery\'');
         expect(tsSig?.firstParamType).toContain('\'app\'');
         expect(tsSig?.returnType).toBe('Promise<void>');

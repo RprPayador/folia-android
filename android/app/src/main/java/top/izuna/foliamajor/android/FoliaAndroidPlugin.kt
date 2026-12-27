@@ -350,6 +350,7 @@ class FoliaAndroidPlugin : Plugin() {
     internal var getSystemThemeOverride: (() -> SystemThemeSnapshot)? = null
     internal var setNativeThemeOverride: ((String?) -> SystemThemeSnapshot)? = null
     internal var consumePendingExternalIntentOverride: (() -> ExternalIntentPayload?)? = null
+    internal var systemHealthStatusOverride: (() -> AndroidSystemHealthSnapshot)? = null
 
     private val aiSecretStore: AndroidKeystoreSecretStore by lazy {
         AndroidKeystoreSecretStore.create(context)
@@ -1389,11 +1390,45 @@ class FoliaAndroidPlugin : Plugin() {
         }
     }
 
+    internal fun buildSystemHealthPayload(snapshot: AndroidSystemHealthSnapshot): JSObject = JSObject().apply {
+        put("sdkInt", snapshot.sdkInt)
+        put("ignoringBatteryOptimizations", snapshot.ignoringBatteryOptimizations)
+        put("powerSaveMode", snapshot.powerSaveMode)
+        put("backgroundRestricted", snapshot.backgroundRestricted)
+        put("notificationsEnabled", snapshot.notificationsEnabled)
+        put("notificationPermissionGranted", snapshot.notificationPermissionGranted)
+        put("mediaChannelMuted", snapshot.mediaChannelMuted)
+        put("mediaChannelId", snapshot.mediaChannelId)
+        put("notificationsUsable", snapshot.notificationsUsable)
+        put("hasBatteryRestriction", snapshot.hasBatteryRestriction)
+    }
+
+    @PluginMethod
+    fun getSystemHealthStatus(call: PluginCall) {
+        try {
+            val snapshot = systemHealthStatusOverride?.invoke()
+                ?: AndroidSystemHealthEvaluator.forContext(context, sdkIntProvider).evaluate(resolvePackageName())
+            call.resolve(buildSystemHealthPayload(snapshot))
+        } catch (err: Exception) {
+            call.reject("Failed to query Android system health status", err)
+        }
+    }
+
     @PluginMethod
     fun openAppSettings(call: PluginCall) {
         val target = call.getString("target")?.trim()?.lowercase() ?: "app"
         val pkgName = resolvePackageName()
         val intent = when (target) {
+            "notification_channel" -> if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+                settingsIntentFactory(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, pkgName)
+                    putExtra(Settings.EXTRA_CHANNEL_ID, MediaPlaybackService.CHANNEL_ID)
+                }
+            } else {
+                settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", pkgName, null)
+                }
+            }
             "notifications" -> if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
                 settingsIntentFactory(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                     putExtra(Settings.EXTRA_APP_PACKAGE, pkgName)
@@ -1414,9 +1449,23 @@ class FoliaAndroidPlugin : Plugin() {
             launchActivity(intent)
             call.resolve()
         } catch (_: Exception) {
-            // Fallback to general app details if a vendor ROM removes battery optimization settings.
+            // For notification_channel on API 26+, degrade to app notification settings first before app details.
+            if (target == "notification_channel" && isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+                try {
+                    val appNotificationFallback = settingsIntentFactory(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, pkgName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    launchActivity(appNotificationFallback)
+                    call.resolve()
+                    return
+                } catch (_: Exception) {
+                    // Continue to general app details fallback below.
+                }
+            }
+            // Fallback to general app details if a vendor ROM removes battery or notification settings screens.
             try {
-                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                val fallback = settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                     data = Uri.fromParts("package", pkgName, null)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }

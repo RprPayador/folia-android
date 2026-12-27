@@ -7942,7 +7942,22 @@ export default {
       "deepLinkViewOpened": "已通过链接打开页面",
       "externalAudioOpened": "正在播放外部音频：{{title}}",
       "externalAudioOpenFailed": "无法打开该音频文件，请检查文件访问权限",
-      "externalIntentUnsupported": "暂不支持直接打开此链接或内容"
+      "externalIntentUnsupported": "暂不支持直接打开此链接或内容",
+      "health": {
+        "notificationsOk": "正常",
+        "notificationsPermissionDenied": "未授予通知权限",
+        "notificationsPermissionSteps": "请前往系统通知设置开启「允许通知」，返回应用后将自动恢复锁屏与通知栏播放控制。",
+        "notificationsDisabled": "应用通知总开关已关闭",
+        "notificationsDisabledSteps": "请在系统通知设置中重新开启 Folia 的通知总开关，返回应用后将自动重发播放控制卡片。",
+        "mediaChannelMuted": "媒体播放通知渠道已静音",
+        "mediaChannelMutedSteps": "点击「打开媒体渠道」进入媒体播放通知渠道设置，重新启用并取消静音，返回应用后将自动恢复播放通知。",
+        "openMediaChannelAction": "打开媒体渠道",
+        "batteryOk": "已忽略电池优化",
+        "batteryRestricted": "后台已受限",
+        "batteryOptimized": "受电池优化限制",
+        "batteryPowerSave": "系统省电模式已开启",
+        "batterySteps": "1. 点击「前往系统设置」找到 Folia 并设为「不受限制 / 不优化」；2. 若已开启系统省电模式，建议关闭后再返回应用自动刷新状态。"
+      }
     },
     "playback": {
       "keepScreenOnDesc": "播放期间保持屏幕常亮（与播放页「歌词常亮」共用 Android 窗口常亮能力）。",

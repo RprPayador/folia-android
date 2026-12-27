@@ -307,4 +307,147 @@ describe('AndroidSystemSettingsGroup', () => {
             text: 'android.system.shareFailed',
         });
     });
+
+    it('renders health diagnostics, routes media channel repair button, and refreshes on foreground return', async () => {
+        const openAppSettings = vi.fn().mockResolvedValue(undefined);
+        const mutedAndRestricted: androidRuntime.AndroidSystemHealthStatus = {
+            sdkInt: 34,
+            ignoringBatteryOptimizations: false,
+            powerSaveMode: true,
+            backgroundRestricted: true,
+            notificationsEnabled: true,
+            notificationPermissionGranted: true,
+            mediaChannelMuted: true,
+            mediaChannelId: 'folia_media_playback',
+            notificationsUsable: false,
+            hasBatteryRestriction: true,
+        };
+        const healthySnapshot: androidRuntime.AndroidSystemHealthStatus = {
+            sdkInt: 34,
+            ignoringBatteryOptimizations: true,
+            powerSaveMode: false,
+            backgroundRestricted: false,
+            notificationsEnabled: true,
+            notificationPermissionGranted: true,
+            mediaChannelMuted: false,
+            mediaChannelId: 'folia_media_playback',
+            notificationsUsable: true,
+            hasBatteryRestriction: false,
+        };
+
+        const getSystemHealthStatus = vi.fn<() => Promise<androidRuntime.AndroidSystemHealthStatus>>()
+            .mockResolvedValueOnce(mutedAndRestricted)
+            .mockResolvedValueOnce(healthySnapshot);
+
+        vi.spyOn(androidRuntime, 'isCapacitorNativeAndroid').mockReturnValue(true);
+        vi.spyOn(androidRuntime, 'getAndroidNativePlugin').mockReturnValue({
+            openAppSettings,
+            getSystemHealthStatus,
+        } as unknown as ReturnType<typeof androidRuntime.getAndroidNativePlugin>);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidSystemSettingsGroup));
+            await Promise.resolve();
+        });
+
+        expect(getSystemHealthStatus).toHaveBeenCalledTimes(1);
+
+        const notifRow = container.querySelector('[data-testid="android-system-notifications-row"]');
+        expect(notifRow?.textContent).toContain('android.system.health.mediaChannelMuted');
+        expect(notifRow?.textContent).toContain('android.system.health.mediaChannelMutedSteps');
+
+        const channelBtn = container.querySelector<HTMLButtonElement>('[data-testid="android-open-notification-channel-btn"]');
+        expect(channelBtn).not.toBeNull();
+        await act(async () => {
+            channelBtn?.click();
+            await Promise.resolve();
+        });
+        expect(openAppSettings).toHaveBeenCalledWith({ target: 'notification_channel' });
+
+        const batteryRow = container.querySelector('[data-testid="android-system-battery-row"]');
+        expect(batteryRow?.textContent).toContain('android.system.health.batteryRestricted');
+        expect(batteryRow?.textContent).toContain('android.system.health.batteryOptimized');
+        expect(batteryRow?.textContent).toContain('android.system.health.batteryPowerSave');
+        expect(batteryRow?.textContent).toContain('android.system.health.batterySteps');
+
+        // Returning to foreground via native background event triggers automatic re-probe and clears warnings.
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(androidRuntime.ANDROID_BACKGROUND_EVENT, { detail: { background: false } }));
+            await Promise.resolve();
+        });
+
+        expect(getSystemHealthStatus).toHaveBeenCalledTimes(2);
+        expect(notifRow?.textContent).toContain('android.system.health.notificationsOk');
+        expect(container.querySelector('[data-testid="android-open-notification-channel-btn"]')).toBeNull();
+        expect(container.querySelector('[data-testid="android-system-notifications-guidance"]')).toBeNull();
+        expect(batteryRow?.textContent).toContain('android.system.health.batteryOk');
+        expect(container.querySelector('[data-testid="android-system-battery-guidance"]')).toBeNull();
+    });
+
+    it('renders permission denied and app notifications disabled diagnostics and refreshes on focus/visibilitychange', async () => {
+        const permissionDenied: androidRuntime.AndroidSystemHealthStatus = {
+            sdkInt: 33,
+            ignoringBatteryOptimizations: true,
+            powerSaveMode: false,
+            backgroundRestricted: false,
+            notificationsEnabled: true,
+            notificationPermissionGranted: false,
+            mediaChannelMuted: false,
+            mediaChannelId: 'folia_media_playback',
+            notificationsUsable: false,
+            hasBatteryRestriction: false,
+        };
+        const appDisabled: androidRuntime.AndroidSystemHealthStatus = {
+            ...permissionDenied,
+            notificationPermissionGranted: true,
+            notificationsEnabled: false,
+        };
+
+        const getSystemHealthStatus = vi.fn<() => Promise<androidRuntime.AndroidSystemHealthStatus>>()
+            .mockResolvedValueOnce(permissionDenied)
+            .mockResolvedValueOnce(appDisabled);
+
+        vi.spyOn(androidRuntime, 'isCapacitorNativeAndroid').mockReturnValue(true);
+        vi.spyOn(androidRuntime, 'getAndroidNativePlugin').mockReturnValue({
+            openAppSettings: vi.fn().mockResolvedValue(undefined),
+            getSystemHealthStatus,
+        } as unknown as ReturnType<typeof androidRuntime.getAndroidNativePlugin>);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidSystemSettingsGroup));
+            await Promise.resolve();
+        });
+
+        const notifRow = container.querySelector('[data-testid="android-system-notifications-row"]');
+        expect(notifRow?.textContent).toContain('android.system.health.notificationsPermissionDenied');
+        expect(notifRow?.textContent).toContain('android.system.health.notificationsPermissionSteps');
+
+        await act(async () => {
+            window.dispatchEvent(new Event('focus'));
+            await Promise.resolve();
+        });
+
+        expect(getSystemHealthStatus).toHaveBeenCalledTimes(2);
+        expect(notifRow?.textContent).toContain('android.system.health.notificationsDisabled');
+        expect(notifRow?.textContent).toContain('android.system.health.notificationsDisabledSteps');
+    });
+
+    it('degrades gracefully without error badges when getSystemHealthStatus rejects', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        vi.spyOn(androidRuntime, 'isCapacitorNativeAndroid').mockReturnValue(true);
+        vi.spyOn(androidRuntime, 'getAndroidNativePlugin').mockReturnValue({
+            openAppSettings: vi.fn().mockResolvedValue(undefined),
+            getSystemHealthStatus: vi.fn().mockRejectedValue(new Error('probe failed')),
+        } as unknown as ReturnType<typeof androidRuntime.getAndroidNativePlugin>);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidSystemSettingsGroup));
+            await Promise.resolve();
+        });
+
+        expect(warnSpy).toHaveBeenCalled();
+        expect(container.querySelector('[role="status"]')).toBeNull();
+        expect(container.querySelector('[data-testid="android-system-notifications-guidance"]')).toBeNull();
+        expect(container.querySelector('[data-testid="android-system-battery-guidance"]')).toBeNull();
+    });
 });
