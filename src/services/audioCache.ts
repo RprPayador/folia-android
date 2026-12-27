@@ -5,6 +5,7 @@ import {
   putCacheEntry,
   touchAudioCacheEntry,
 } from './repositories/cacheRepository';
+import { getElectronBridgeWithMethods, getElectronMethod } from '../platform/runtime';
 import { isBlob } from '../utils/blobGuards';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 
@@ -101,9 +102,10 @@ export const announceCacheLimit = async (limitBytesOverride?: number): Promise<v
     ? limitBytesOverride
     : cacheLimitBytes();
 
-  if (typeof window !== 'undefined' && typeof window.electron?.setMediaCacheLimit === 'function') {
+  const setMediaCacheLimit = getElectronMethod('setMediaCacheLimit');
+  if (setMediaCacheLimit) {
     try {
-      await window.electron.setMediaCacheLimit(limitBytes);
+      await setMediaCacheLimit(limitBytes);
     } catch {
       // An older main process without the channel prunes nothing for the source.
     }
@@ -128,14 +130,11 @@ interface ElectronAudioCacheEntry {
   mimeType?: string | null;
 }
 
-const isElectronAudioCacheAvailable = () =>
-  typeof window !== 'undefined' &&
-  Boolean(
-    window.electron &&
-    typeof window.electron.getAudioCache === 'function' &&
-    typeof window.electron.hasAudioCache === 'function' &&
-    typeof window.electron.saveAudioCache === 'function'
-  );
+const getElectronAudioCacheBridge = () => getElectronBridgeWithMethods(
+  'getAudioCache',
+  'hasAudioCache',
+  'saveAudioCache',
+);
 
 const toBlob = (entry: ElectronAudioCacheEntry): Blob | null => {
   if (!entry.found || !entry.data) {
@@ -148,8 +147,9 @@ const toBlob = (entry: ElectronAudioCacheEntry): Blob | null => {
 };
 
 export async function getCachedAudioBlob(cacheKey: string): Promise<Blob | null> {
-  if (isElectronAudioCacheAvailable()) {
-    const electronEntry = await window.electron!.getAudioCache(cacheKey);
+  const electronBridge = getElectronAudioCacheBridge();
+  if (electronBridge) {
+    const electronEntry = await electronBridge.getAudioCache(cacheKey);
     const electronBlob = toBlob(electronEntry);
     if (electronBlob) {
       return electronBlob;
@@ -165,7 +165,7 @@ export async function getCachedAudioBlob(cacheKey: string): Promise<Blob | null>
   }
   const indexedDbBlob = indexedDbValue;
 
-  if (isElectronAudioCacheAvailable()) {
+  if (getElectronAudioCacheBridge()) {
     try {
       await saveAudioBlob(cacheKey, indexedDbBlob);
       await removeFromCache(cacheKey);
@@ -180,8 +180,9 @@ export async function getCachedAudioBlob(cacheKey: string): Promise<Blob | null>
 }
 
 export async function hasCachedAudio(cacheKey: string): Promise<boolean> {
-  if (isElectronAudioCacheAvailable()) {
-    const existsInElectronCache = await window.electron!.hasAudioCache(cacheKey);
+  const electronBridge = getElectronAudioCacheBridge();
+  if (electronBridge) {
+    const existsInElectronCache = await electronBridge.hasAudioCache(cacheKey);
     if (existsInElectronCache) {
       return true;
     }
@@ -231,9 +232,10 @@ export async function saveAudioBlob(cacheKey: string, blob: Blob): Promise<void>
   if (!isBlob(blob)) {
     throw new TypeError('Audio cache only accepts Blob values');
   }
-  if (isElectronAudioCacheAvailable()) {
+  const electronBridge = getElectronAudioCacheBridge();
+  if (electronBridge) {
     const buffer = await blob.arrayBuffer();
-    await window.electron!.saveAudioCache(cacheKey, buffer, blob.type || 'audio/mpeg', cacheLimitBytes());
+    await electronBridge.saveAudioCache(cacheKey, buffer, blob.type || 'audio/mpeg', cacheLimitBytes());
   } else {
     const limitBytes = cacheLimitBytes();
     if (limitBytes > 0 && blob.size > limitBytes) {
@@ -266,8 +268,9 @@ export async function saveAudioBlob(cacheKey: string, blob: Blob): Promise<void>
  */
 export async function removeAudioBlob(cacheKey: string, size: number): Promise<boolean> {
   let removed = false;
-  if (isElectronAudioCacheAvailable()) {
-    removed = await window.electron!.removeAudioCache(cacheKey, size);
+  const electronBridge = getElectronAudioCacheBridge();
+  if (electronBridge) {
+    removed = await electronBridge.removeAudioCache(cacheKey, size);
   }
   const stored = await getFromCache<unknown>(cacheKey);
   if (isBlob(stored) && stored.size === size) {

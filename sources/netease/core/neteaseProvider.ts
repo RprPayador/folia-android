@@ -24,7 +24,15 @@ import {
     type NeteaseNoCopyrightRecommendation,
     type NeteaseSongPrivilege,
 } from './netease';
-import { isNeteaseDesktop, neteaseEnv, neteaseError, neteaseTextKey, readNeteaseCookie } from './neteaseEnv';
+import {
+    isNeteaseCookieFormLoginEnabled,
+    isNeteaseDesktop,
+    isNeteasePersonalRadarRecommendationsEnabled,
+    neteaseEnv,
+    neteaseError,
+    neteaseTextKey,
+    readNeteaseCookie,
+} from './neteaseEnv';
 import { collectNeteaseLoginDiagnostics } from './neteaseLoginDiagnostics';
 import { describeNeteaseLoginFailure, neteaseCheckFailure } from './neteaseLoginFailure';
 import { describeNeteaseFailure, isRefusedNeteaseAnswer, neteaseAnswerError, neteaseNoUrlError } from './neteaseFailure';
@@ -501,11 +509,6 @@ const pageOf = <T>(items: T[], offset: number, hasMore: boolean, total?: number)
     items, hasMore, nextOffset: offset + items.length, ...(total === undefined ? {} : { total }),
 });
 
-const isAndroidNeteaseRuntime = (): boolean => (
-    (import.meta as { env?: Record<string, unknown> }).env?.VITE_ANDROID_APP === 'true'
-    || (typeof window !== 'undefined' && Boolean((window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()))
-);
-
 const idOf = (value: string | { id: string }): string => (typeof value === 'object' ? value.id : value);
 
 /** The source (`netease`). */
@@ -774,7 +777,7 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                     }
                 },
                 ...(
-                    isAndroidNeteaseRuntime()
+                    isNeteaseCookieFormLoginEnabled()
                         ? {
                             async submitLoginForm(values: Record<string, string>) {
                                 const rawInput = (values.cookie || '').trim();
@@ -1005,7 +1008,7 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                             merged.push(item);
                         }
                     };
-                    if (isAndroidNeteaseRuntime()) {
+                    if (isNeteasePersonalRadarRecommendationsEnabled()) {
                         const signedIn = typeof neteaseApi.hasAccountSession === 'function' && neteaseApi.hasAccountSession();
                         if (!signedIn) return [];
 

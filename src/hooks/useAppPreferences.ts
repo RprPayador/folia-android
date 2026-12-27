@@ -24,10 +24,12 @@ import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
 import {
     ANDROID_SYSTEM_THEME_CHANGED_EVENT,
     getAndroidNativePlugin,
-    isAndroidApp,
+    getElectronBridge,
+    getElectronMethod,
+    isAndroidRuntime,
     type AndroidPluginListenerHandle,
     type AndroidSystemThemeState,
-} from '../utils/androidRuntime';
+} from '../platform/runtime';
 
 export { resolveStoredCappellaTuning, resolveStoredCustomLyricsFont, resolveStoredMonetBackgroundTuning, resolveVisualizerBackgroundMode };
 
@@ -109,7 +111,7 @@ export function useAppPreferences() {
             }
         }
 
-        if (isAndroidApp()) {
+        if (isAndroidRuntime()) {
             const handleNativeThemeEvent = (state: AndroidSystemThemeState | null | undefined) => {
                 if (state && typeof state.systemIsDaylight === 'boolean') {
                     syncWithSystemTheme(state.systemIsDaylight);
@@ -155,7 +157,8 @@ export function useAppPreferences() {
     }, [followSystemTheme, setDaylightPreferenceFromSystem]);
 
     useEffect(() => {
-        if (!window.electron?.getWindowTransparentMode) {
+        const getWindowTransparentMode = getElectronMethod('getWindowTransparentMode');
+        if (!getWindowTransparentMode) {
             return;
         }
 
@@ -163,7 +166,7 @@ export function useAppPreferences() {
 
         const syncTransparentPlayerBackground = async () => {
             try {
-                const enabled = await window.electron!.getWindowTransparentMode();
+                const enabled = await getWindowTransparentMode();
                 if (!isCancelled) {
                     setTransparentPlayerBackgroundFromSystem(enabled);
                 }
@@ -179,7 +182,8 @@ export function useAppPreferences() {
     }, [setTransparentPlayerBackgroundFromSystem]);
 
     useEffect(() => {
-        if (!window.electron?.getSettings) {
+        const getSettings = getElectronMethod('getSettings');
+        if (!getSettings) {
             return;
         }
 
@@ -187,7 +191,7 @@ export function useAppPreferences() {
 
         const syncDesktopPreferences = async () => {
             try {
-                const settings = await window.electron!.getSettings();
+                const settings = await getSettings();
                 if (!isCancelled) {
                     setDesktopPreferenceSnapshot(settings);
                 }
@@ -203,7 +207,7 @@ export function useAppPreferences() {
     }, [setDesktopPreferenceSnapshot]);
 
     useEffect(() => {
-        return window.electron?.onWallpaperModeChanged?.((settings) => {
+        return getElectronBridge()?.onWallpaperModeChanged?.((settings) => {
             setDesktopPreferenceSnapshot(settings);
         });
     }, [setDesktopPreferenceSnapshot]);
@@ -211,7 +215,7 @@ export function useAppPreferences() {
     useEffect(() => {
         // The community mods switch was changed, maybe in another window (the remote-control window runs this app
         // too): the main process tells every one of them, so none keeps showing the old value until a restart.
-        return window.electron?.mods?.onCommunityModsChanged?.(({ enabled }) => {
+        return getElectronBridge()?.mods?.onCommunityModsChanged?.(({ enabled }) => {
             if (typeof enabled === 'boolean') setDesktopPreferenceSnapshot({ MOD_COMMUNITY_ENABLED: enabled });
         });
     }, [setDesktopPreferenceSnapshot]);
@@ -219,7 +223,7 @@ export function useAppPreferences() {
     useEffect(() => {
         // The tray asked to enter wallpaper mode. Tray lives in the main process and cannot show
         // the in-app dialog, so it goes through the same gated entry as the settings card.
-        return window.electron?.onWallpaperEntryRequested?.(() => {
+        return getElectronBridge()?.onWallpaperEntryRequested?.(() => {
             useDesktopSettingsStore.getState().handleToggleWallpaperMode(true);
         });
     }, []);
@@ -227,7 +231,7 @@ export function useAppPreferences() {
     useEffect(() => {
         // Main refused a transparent-enable toggle (classic Windows wallpaper mode): the toggle
         // stays in its previous state, this only explains why nothing happened.
-        return window.electron?.onWallpaperTransparentRefused?.(() => {
+        return getElectronBridge()?.onWallpaperTransparentRefused?.(() => {
             usePlayerChromeSettingsStore.getState().handleWallpaperTransparentRefused();
         });
     }, []);
@@ -235,7 +239,7 @@ export function useAppPreferences() {
     useEffect(() => {
         // macOS wallpaper mode refused to enter because Input Monitoring is not granted: the
         // main process surfaces the System Settings prompt, this explains what to do next.
-        return window.electron?.onWallpaperInputMonitorRequested?.(() => {
+        return getElectronBridge()?.onWallpaperInputMonitorRequested?.(() => {
             setStatusMessage({
                 type: 'info',
                 text: i18n.t('notifications.macWallpaperInputMonitoringNeeded'),
@@ -246,7 +250,7 @@ export function useAppPreferences() {
     useEffect(() => {
         // macOS wallpaper mode with Stage Manager on and the desktop icons shown: without the
         // Accessibility grant a click on the wallpaper still sends the stage aside (issue #698).
-        return window.electron?.onWallpaperAccessibilitySuggested?.(() => {
+        return getElectronBridge()?.onWallpaperAccessibilitySuggested?.(() => {
             setStatusMessage({
                 type: 'info',
                 text: i18n.t('notifications.macWallpaperAccessibilitySuggested'),

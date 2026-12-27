@@ -8,6 +8,7 @@ import {
     ESLINT_SUPPRESSIONS_FILE,
     baselineGrowthWithTransfers,
     compareWithBaseline,
+    extractRegisteredCodes,
     migrateBaseline as migrateKeys,
     loadBaseline,
     migrateBaseline,
@@ -199,8 +200,11 @@ function finishGraphChecks(options, context, entries, comparison, baseState) {
     if (context.base) {
         // 基点上没有基线文件：基点太旧（本机的 origin/main 没 fetch），D001 没法查，要明说而不是悄悄跳过（2026-11-08 云端实测）
         if (baseEntries === null) fresh.push(staleBaseWarning(context.base, BASELINE_FILE));
+        const baseCodes = extractRegisteredCodes(showAt(root, context.base, 'dev/dedicatus/codes.mjs'));
         const { growth } = baselineGrowthWithTransfers(entries, baseEntries, context.renameMap, context.newFiles);
         for (const key of growth) {
+            const code = key.split(':')[0];
+            if (baseCodes !== null && !baseCodes.has(code) && baseState?.findings.has(key)) continue;
             fresh.push({ code: 'D001', file: BASELINE_FILE, message: `基线新增了条目：${key}（基线只减不增，修掉违规而不是登记它）`, key: `D001:${key}` });
         }
         fresh.push(...checkNotes(context.files, baseState?.readOld ?? (file => showAt(root, context.base, file))));

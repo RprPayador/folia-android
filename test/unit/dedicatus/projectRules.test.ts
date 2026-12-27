@@ -245,6 +245,12 @@ describeWithLintRuntime('dedicatus project rules (ESLint)', async () => {
             { code: "const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });", filename: inRepo('src/utils/lyrics/x.ts'), options },
             { code: "window.open(url, '_blank');", filename: inRepo('src/utils/system/outsideLink.ts'), options },
             { code: 'const store = { localStorage: 1 }; store.localStorage = 2;', filename: inRepo('src/services/x.ts'), options },
+            // D613 例外：运行时统一门面、Android 底层探测与插件桥接
+            { code: 'const bridge = window.electron; const cap = window.Capacitor;', filename: inRepo('src/platform/runtime.ts'), options },
+            { code: 'const cap = window.Capacitor;', filename: inRepo('src/utils/android/environment.ts'), options },
+            { code: 'const cap = window.Capacitor;', filename: inRepo('src/utils/android/nativePlugin.ts'), options },
+            // D612：音源核心读取显式注入的 env 开关而非全局嗅探
+            { code: 'const enabled = Boolean(env.cookieFormLogin);', filename: inRepo('sources/netease/core/neteaseProvider.ts'), options },
         ],
         invalid: [
             restricted("localStorage.getItem('k'); window.sessionStorage.clear();", 'src/services/x.ts', 2),
@@ -254,6 +260,12 @@ describeWithLintRuntime('dedicatus project rules (ESLint)', async () => {
             restricted('await shell.openExternal(url);', 'electron/main.cjs'),
             restricted('window.open(url); window.electron?.openExternalUrl(url);', 'src/components/x/Link.tsx', 2),
             restricted("const words = new Segmenter(undefined, { granularity: 'word' });", 'src/utils/lyrics/x.ts'),
+            // D612：音源核心不允许直接嗅探 VITE_ANDROID_APP、window.Capacitor 或 window.electron
+            restricted('const isAndroid = import.meta.env.VITE_ANDROID_APP === "true";', 'sources/netease/core/neteaseProvider.ts'),
+            restricted('const cap = window.Capacitor; const el = globalThis.electron;', 'sources/netease/core/neteaseProvider.ts', 2),
+            // D613：业务层不允许直接读写 window.electron 或 window.Capacitor
+            restricted('const bridge = window.electron; const cap = window.Capacitor;', 'src/services/x.ts', 2),
+            restricted("const bridge = globalThis['electron'];", 'src/hooks/useThing.ts'),
         ],
     });
 

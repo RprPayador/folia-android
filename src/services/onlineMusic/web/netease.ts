@@ -1,6 +1,6 @@
 import source from 'virtual:folia-source/netease';
 import { createSource } from '../../../../sources/netease/core';
-import { resolveAndroidNativeSourceApiBase } from '../../../utils/androidRuntime';
+import { isAndroidRuntime, resolveAndroidNativeSourceApiBase } from '../../../platform/runtime';
 import { registerFoliumWebSource } from './foliumWebSource';
 
 // src/services/onlineMusic/web/netease.ts
@@ -18,6 +18,16 @@ const getWebApiBase = (): string => (
 /** Registers the source on the web; hands back its host ids. */
 export const registerWebSource = (): string[] => registerFoliumWebSource({
     package: source,
-    create: env => createSource({ ...env, web: { apiBase: getWebApiBase() } }),
+    create: env => {
+        const androidRuntime = isAndroidRuntime();
+        return createSource({
+            ...env,
+            web: {
+                apiBase: getWebApiBase(),
+                cookieFormLogin: androidRuntime,
+                personalRadarRecommendations: androidRuntime,
+            },
+        });
+    },
     proxiedCoverHosts: ['music.126.net', '*.music.126.net'],
 });

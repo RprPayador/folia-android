@@ -90,12 +90,18 @@ const localPageStore = (sourceId: string) => ({
     keys: () => [] as string[],
 });
 
+/** 网页端测试 env 的平台能力开关。 */
+export interface NeteaseTestWebCapabilities {
+    cookieFormLogin?: boolean;
+    personalRadarRecommendations?: boolean;
+}
+
 /** 只测 core 时那一份 env 的开关。 */
 export interface NeteaseTestCore {
     /** 换成桌面版：请求经 rpc（answer 同 answerNeteaseBackend）。交回那几个 vi.fn。 */
     desktop(answer?: NeteaseBackendStatusAnswer): ReturnType<typeof rpcHandlersOf>;
-    /** 换回网页版（VITE_NETEASE_API_BASE）。 */
-    web(): void;
+    /** 换回网页版（VITE_NETEASE_API_BASE），可显式指定宿主平台能力开关。 */
+    web(capabilities?: NeteaseTestWebCapabilities): void;
     /** createSource 交回的定义。 */
     def: unknown;
     /** 模组交给 handle.notify 的提示。 */
@@ -106,7 +112,11 @@ export interface NeteaseTestCore {
  * 现载 core/index.ts，用一份轻量的 env 调 createSource（不注册）：文字就是键名（带参数的括上参数），错是宿主的 createFoliumSourceError，
  * 页面存储直接读写全局的 localStorage。缺省是网页版；`desktop` 为 true 时一开始就是桌面版。
  */
-export const createNeteaseCore = async ({ desktop = false }: { desktop?: boolean } = {}): Promise<NeteaseTestCore> => {
+export const createNeteaseCore = async ({
+    desktop = false,
+    cookieFormLogin = false,
+    personalRadarRecommendations = false,
+}: { desktop?: boolean } & NeteaseTestWebCapabilities = {}): Promise<NeteaseTestCore> => {
     const [core, errors, folium18n, sharedHelpers] = await Promise.all([
         import('../../../sources/netease/core/index'),
         import('@/mods/folium/sources/errors'),
@@ -115,6 +125,7 @@ export const createNeteaseCore = async ({ desktop = false }: { desktop?: boolean
     ]);
     let handlers: Record<string, (...args: unknown[]) => unknown> = {};
     let isDesktop = desktop;
+    let webCapabilities: NeteaseTestWebCapabilities = { cookieFormLogin, personalRadarRecommendations };
     const notices: unknown[] = [];
     const i18n = folium18n.createFoliumI18n((key, params) => (params && Object.keys(params).length > 0
         ? `${key}(${Object.entries(params).map(([name, value]) => `${name}=${value}`).join(',')})`
@@ -122,6 +133,12 @@ export const createNeteaseCore = async ({ desktop = false }: { desktop?: boolean
     const web = {
         get apiBase() {
             return typeof process !== 'undefined' ? process.env.VITE_NETEASE_API_BASE ?? '' : '';
+        },
+        get cookieFormLogin() {
+            return Boolean(webCapabilities.cookieFormLogin);
+        },
+        get personalRadarRecommendations() {
+            return Boolean(webCapabilities.personalRadarRecommendations);
         },
     };
     const env = {
@@ -151,8 +168,14 @@ export const createNeteaseCore = async ({ desktop = false }: { desktop?: boolean
             handlers = made.handlers;
             return made;
         },
-        web: () => {
+        web: (capabilities) => {
             isDesktop = false;
+            if (capabilities) {
+                webCapabilities = {
+                    cookieFormLogin: Boolean(capabilities.cookieFormLogin),
+                    personalRadarRecommendations: Boolean(capabilities.personalRadarRecommendations),
+                };
+            }
         },
         def,
         notices,

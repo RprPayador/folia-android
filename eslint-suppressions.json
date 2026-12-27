@@ -2007,6 +2007,9 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 1
     }
   },
   "src/components/app/AddToPlaylistHost.tsx": {
@@ -2035,6 +2038,14 @@
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 11
+    }
+  },
+  "src/components/app/ClickThroughPinButton.tsx": {
+    "dedicatus/restricted-apis": {
+      "count": 2
     }
   },
   "src/components/app/backgroundThrottling/useBackgroundLyricHold.ts": {
@@ -2049,6 +2060,16 @@
   },
   "src/components/app/command-palette-context/buildSettingsCommandContext.ts": {
     "@typescript-eslint/no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/components/app/desktop/DesktopElectronHost.tsx": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/components/app/desktop/desktopHostGate.ts": {
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -2077,6 +2098,9 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
+    },
+    "dedicatus/restricted-apis": {
+      "count": 5
     }
   },
   "src/components/app/dialogs/createCopySongInfoSuccessHandler.ts": {
@@ -2387,6 +2411,9 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 8
+    },
+    "dedicatus/restricted-apis": {
+      "count": 26
     }
   },
   "src/components/app/playback/bridges/useLyricReadHead.ts": {
@@ -2470,6 +2497,9 @@
   "src/components/app/playback/bridges/useRemoteQueueCommands.ts": {
     "@typescript-eslint/no-deprecated": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 2
     }
   },
   "src/components/app/playback/createLyricsSetter.ts": {
@@ -2520,6 +2550,9 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 9
     },
     "react-hooks/exhaustive-deps": {
       "count": 3
@@ -2624,7 +2657,7 @@
       "count": 2
     },
     "dedicatus/restricted-apis": {
-      "count": 1
+      "count": 6
     },
     "no-useless-assignment": {
       "count": 2
@@ -2651,6 +2684,9 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 6
     },
     "dedicatus/stale-after-await": {
       "count": 7
@@ -2769,6 +2805,9 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 4
     }
   },
   "src/components/command-palette/CommandPalette.tsx": {
@@ -2806,6 +2845,9 @@
   "src/components/command-palette/SleepTimerControl.tsx": {
     "@stylistic/indent": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 2
     },
     "dedicatus/ui-literal-text": {
       "count": 1
@@ -2863,6 +2905,9 @@
     },
     "dedicatus/log-module-prefix": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 4
     }
   },
   "src/components/command-palette/commands/visualizerCommands.ts": {
@@ -2881,6 +2926,9 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 3
     }
   },
   "src/components/command-palette/queueSearch.ts": {
@@ -3006,6 +3054,11 @@
       "count": 2
     }
   },
+  "src/components/hifi/useHifiMediaSessionKeepAlive.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
   "src/components/hifi/useHifiMpris.ts": {
     "@typescript-eslint/no-unnecessary-boolean-literal-compare": {
       "count": 1
@@ -3015,6 +3068,9 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 4
+    },
+    "dedicatus/restricted-apis": {
+      "count": 2
     }
   },
   "src/components/hifi/useHifiPlaybackBridge.ts": {
@@ -3022,6 +3078,19 @@
       "count": 1
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
+      "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/components/hifi/useHifiSignalPath.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/components/hifi/useHifiWebRouteNotice.ts": {
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -3057,10 +3126,16 @@
   "src/components/login/LoginHost.tsx": {
     "@typescript-eslint/unbound-method": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 1
     }
   },
   "src/components/login/PlatformMark.tsx": {
     "@typescript-eslint/no-misused-spread": {
+      "count": 1
+    },
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -3143,6 +3218,9 @@
   "src/components/modal/LegacyModelsPrompt.tsx": {
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 3
     }
   },
   "src/components/modal/LocalLibraryEntityPanel.tsx": {
@@ -3348,8 +3426,18 @@
       "count": 1
     }
   },
+  "src/components/modal/settings/kit/KeyCapture.tsx": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
   "src/components/modal/settings/kit/OrderList.tsx": {
     "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "src/components/modal/settings/kit/Row.tsx": {
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -3381,8 +3469,23 @@
       "count": 1
     }
   },
+  "src/components/modal/settings/pages/DesktopPage.tsx": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/components/modal/settings/pages/FoundUpdateRow.tsx": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
   "src/components/modal/settings/pages/GeneralPage.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/components/modal/settings/pages/GraphicsPage.tsx": {
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -3391,14 +3494,47 @@
       "count": 1
     }
   },
+  "src/components/modal/settings/pages/LyricsPage.tsx": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/components/modal/settings/pages/PlaybackPage.tsx": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/components/modal/settings/pages/RemotePage.tsx": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
+  "src/components/modal/settings/pages/desktop/wallpaperDisplays.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/components/modal/settings/pages/electronOnlyPageOptions.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
   "src/components/modal/settings/pages/graphics/GpuPreferenceRow.tsx": {
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
+      "count": 1
+    },
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
   "src/components/modal/settings/pages/hifi/HifiEngineGroup.tsx": {
     "@stylistic/indent": {
       "count": 4
+    }
+  },
+  "src/components/modal/settings/pages/hifi/options.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
     }
   },
   "src/components/modal/settings/pages/integration/StageModeRows.tsx": {
@@ -3549,6 +3685,31 @@
       "count": 2
     }
   },
+  "src/components/perfCheck/PerfCheckApp.tsx": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
+  "src/components/perfCheck/PerfCheckOffer.tsx": {
+    "dedicatus/restricted-apis": {
+      "count": 3
+    }
+  },
+  "src/components/perfCheck/PerfCheckResults.tsx": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/components/perfCheck/openPerfCheck.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/components/perfCheck/perfCheckRunner.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
   "src/components/ponder/PonderFocusFrame.tsx": {
     "@stylistic/indent": {
       "count": 1
@@ -3612,6 +3773,9 @@
   },
   "src/components/ponder/targets/basics/foliaDesktop.target.ts": {
     "@typescript-eslint/no-deprecated": {
+      "count": 1
+    },
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -3767,6 +3931,9 @@
     },
     "@typescript-eslint/no-unnecessary-type-conversion": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 3
     }
   },
   "src/components/remote/remoteLyricLine.ts": {
@@ -3788,6 +3955,9 @@
     },
     "@typescript-eslint/no-unsafe-enum-assignment": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 7
     }
   },
   "src/components/remote/useRemoteClock.ts": {
@@ -3820,10 +3990,23 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 2
     }
   },
   "src/components/remote/useRemoteTrackHandoff.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/components/scenes/engine/surfaceSample.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/components/scenes/settings/SceneSettingsPanel.tsx": {
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -6749,6 +6932,11 @@
       "count": 1
     }
   },
+  "src/hooks/useAlphaVideoExport.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
   "src/hooks/useAppNavigation.ts": {
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 1
@@ -6765,7 +6953,7 @@
       "count": 2
     },
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 3
+      "count": 1
     },
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
@@ -6812,6 +7000,11 @@
       "count": 1
     }
   },
+  "src/hooks/useElectronDisplaySleepBlocker.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
   "src/hooks/useElectronVideoExportController.ts": {
     "@typescript-eslint/no-base-to-string": {
       "count": 1
@@ -6823,6 +7016,9 @@
       "count": 3
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
+      "count": 1
+    },
+    "dedicatus/restricted-apis": {
       "count": 1
     },
     "react-hooks/exhaustive-deps": {
@@ -6841,6 +7037,9 @@
     },
     "@typescript-eslint/no-unnecessary-type-conversion": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 13
     },
     "react-hooks/exhaustive-deps": {
       "count": 2
@@ -6886,6 +7085,9 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 7
     }
   },
   "src/hooks/useLyricWordSegmentation.ts": {
@@ -6896,6 +7098,9 @@
   "src/hooks/useMacWallpaperHitRegions.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 1
     }
   },
   "src/hooks/useMediaSessionBridge.ts": {
@@ -6903,6 +7108,11 @@
       "count": 1
     },
     "dedicatus/log-module-prefix": {
+      "count": 1
+    }
+  },
+  "src/hooks/useNativeTrafficLights.ts": {
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -6936,6 +7146,9 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 5
+    },
+    "dedicatus/restricted-apis": {
+      "count": 9
     },
     "react-hooks/exhaustive-deps": {
       "count": 3
@@ -6991,6 +7204,16 @@
       "count": 1
     }
   },
+  "src/hooks/useSleepTimer.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/hooks/useSmartBeatAvailability.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
   "src/hooks/useSongThemeAutoGeneration.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -7033,15 +7256,31 @@
   "src/hooks/useTranscodeFallback.ts": {
     "@typescript-eslint/no-deprecated": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 1
     }
   },
   "src/hooks/useUpdateIndicator.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 3
+    }
+  },
+  "src/hooks/useVideoExportFfmpegStatus.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 3
     }
   },
   "src/hooks/useVisualizerModeStepper.ts": {
     "@stylistic/indent": {
+      "count": 1
+    }
+  },
+  "src/hooks/useWindowButtonsAtTopLeft.ts": {
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -7062,7 +7301,7 @@
       "count": 1
     },
     "dedicatus/restricted-apis": {
-      "count": 3
+      "count": 5
     }
   },
   "src/i18n/locales/en.ts": {
@@ -7185,6 +7424,11 @@
       "count": 1
     }
   },
+  "src/library/core/account/providerAccountDeps.service.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
   "src/library/core/account/providerLoginSession.service.ts": {
     "@typescript-eslint/no-invalid-void-type": {
       "count": 3
@@ -7198,6 +7442,9 @@
   },
   "src/library/core/account/useLibraryAccount.ts": {
     "@typescript-eslint/unbound-method": {
+      "count": 1
+    },
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -7837,6 +8084,11 @@
       "count": 1
     }
   },
+  "src/library/suites/bravais/useBravaisHomeChrome.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
   "src/library/suites/bravais/useBravaisHomeDirectorySurface.ts": {
     "@typescript-eslint/switch-exhaustiveness-check": {
       "count": 1
@@ -8079,6 +8331,9 @@
       "count": 2
     },
     "@typescript-eslint/no-unused-vars": {
+      "count": 1
+    },
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -8599,6 +8854,9 @@
     },
     "@typescript-eslint/no-unnecessary-type-conversion": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 2
     }
   },
   "src/mods/manager/ModSurfaceRenderer.tsx": {
@@ -8621,6 +8879,9 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 1
     }
   },
   "src/mods/params/FoliumSecretField.tsx": {
@@ -8825,12 +9086,20 @@
       "count": 3
     }
   },
+  "src/services/analysis/beatThis.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
   "src/services/analysis/beatThisGpu.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2
     },
     "@typescript-eslint/restrict-template-expressions": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 3
     }
   },
   "src/services/analysis/beatThisWgsl/kernels.ts": {
@@ -8854,6 +9123,9 @@
   "src/services/analysis/drumHits.ts": {
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 1
     }
   },
   "src/services/analysis/htdemucsWgsl/runtime.ts": {
@@ -8866,6 +9138,9 @@
       "count": 2
     },
     "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    },
+    "dedicatus/restricted-apis": {
       "count": 1
     },
     "no-useless-assignment": {
@@ -8940,6 +9215,16 @@
       "count": 1
     }
   },
+  "src/services/androidAiClient.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 9
+    }
+  },
+  "src/services/androidSourceProxy.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 3
+    }
+  },
   "src/services/appDatabase.ts": {
     "@stylistic/indent": {
       "count": 82
@@ -8948,9 +9233,6 @@
   "src/services/audioCache.ts": {
     "@stylistic/indent": {
       "count": 79
-    },
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
     }
   },
   "src/services/audioEffects/wowBranch.ts": {
@@ -9004,6 +9286,9 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 4
     }
   },
   "src/services/automix/transitionChooser.ts": {
@@ -9068,11 +9353,8 @@
     "@stylistic/indent": {
       "count": 114
     },
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
-    },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 6
+      "count": 4
     }
   },
   "src/services/cappellaAvatarPack.ts": {
@@ -9097,6 +9379,9 @@
     },
     "dedicatus/log-module-prefix": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 1
     }
   },
   "src/services/customLyricsFont.ts": {
@@ -9109,12 +9394,6 @@
       "count": 165
     },
     "@typescript-eslint/no-dynamic-delete": {
-      "count": 1
-    },
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
     "@typescript-eslint/no-unnecessary-type-parameters": {
@@ -9143,6 +9422,16 @@
       "count": 1
     }
   },
+  "src/services/debug/debugModule.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/services/debug/memorySamples.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
   "src/services/electronVideoExport.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 4
@@ -9153,6 +9442,9 @@
   },
   "src/services/hifi/hifiEngine.ts": {
     "@typescript-eslint/no-unnecessary-boolean-literal-compare": {
+      "count": 1
+    },
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -9199,17 +9491,17 @@
   "src/services/localCoverAssetUrl.ts": {
     "@stylistic/indent": {
       "count": 15
+    },
+    "dedicatus/restricted-apis": {
+      "count": 1
     }
   },
   "src/services/localCoverBinaryStore.ts": {
     "@stylistic/indent": {
       "count": 119
     },
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
-    },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
+      "count": 1
     }
   },
   "src/services/localCoverRuntime.ts": {
@@ -9278,6 +9570,11 @@
       "count": 1
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
+      "count": 1
+    }
+  },
+  "src/services/localMusic/pathAndSnapshot.ts": {
+    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -9550,6 +9847,9 @@
   "src/services/playbackRecovery/playableSourceService.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 4
+    },
+    "dedicatus/restricted-apis": {
+      "count": 2
     }
   },
   "src/services/playedTrackCache.ts": {
@@ -9638,6 +9938,16 @@
       "count": 1
     }
   },
+  "src/services/sceneSound/acousticsTypes.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "src/services/stemMixer/stemMixerAvailability.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
   "src/services/sync/settingsSnapshot.ts": {
     "@typescript-eslint/no-unnecessary-type-conversion": {
       "count": 7
@@ -9717,6 +10027,11 @@
       "count": 10
     }
   },
+  "src/services/uiZoomRuntime.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
   "src/services/videoExportFramePipeline.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -9764,6 +10079,11 @@
   "src/stores/useAppChromeStore.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
+    }
+  },
+  "src/stores/useAudioSettingsStore.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 3
     }
   },
   "src/stores/useAutomixSettingsStore.ts": {
@@ -9872,7 +10192,7 @@
   },
   "src/stores/usePlayerChromeSettingsStore.ts": {
     "dedicatus/restricted-apis": {
-      "count": 4
+      "count": 8
     }
   },
   "src/stores/usePlayingSongLocatorStore.ts": {
@@ -9923,7 +10243,7 @@
   },
   "src/stores/useThemeSettingsStore.ts": {
     "dedicatus/restricted-apis": {
-      "count": 2
+      "count": 4
     }
   },
   "src/stores/useTypographySettingsStore.ts": {
@@ -10146,6 +10466,9 @@
   "src/utils/colorExtractor.ts": {
     "dedicatus/log-module-prefix": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 1
     }
   },
   "src/utils/consoleLogBuffer.ts": {
@@ -10192,7 +10515,7 @@
   },
   "src/utils/glowBlurQuantize.ts": {
     "dedicatus/restricted-apis": {
-      "count": 1
+      "count": 2
     }
   },
   "src/utils/legacyTagTextRepair.ts": {
@@ -10511,6 +10834,11 @@
       "count": 4
     }
   },
+  "src/utils/lyrics/providers/amllApi.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
   "src/utils/lyrics/providers/amllDbProvider.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
@@ -10616,6 +10944,11 @@
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
+    }
+  },
+  "src/utils/nativeBlurSupport.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
     }
   },
   "src/utils/nativeDragGuard.ts": {

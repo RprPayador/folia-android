@@ -11,6 +11,12 @@ export const ESLINT_SUPPRESSIONS_FILE = 'eslint-suppressions.json';
 
 const NOTE = '已知的旧违规，只减不增：修好一条就跑 `npm run dedicatus -- --prune` 删掉；不要手动往里加（CI 会报 D001）。';
 
+/** 从 codes.mjs 源码中提取已登记的 Dxxx 代码集合；源码不存在时返回 null。 */
+export function extractRegisteredCodes(codesSourceText) {
+    if (typeof codesSourceText !== 'string') return null;
+    return new Set([...codesSourceText.matchAll(/^\s+(D\d{3})\s*:/gm)].map(match => match[1]));
+}
+
 /**
  * 解析基线文件的内容；格式不对抛错（由调用方报 D004）。
  * @param {string} text

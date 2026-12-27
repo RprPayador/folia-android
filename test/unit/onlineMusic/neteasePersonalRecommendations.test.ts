@@ -189,8 +189,6 @@ describe('NetEase personal recommendations semantic filter', () => {
 });
 
 describe('NetEase Android recommendations@1 & library@1 isolation', () => {
-    const originalWindow = globalThis.window;
-
     beforeEach(() => {
         const memoryStore = new Map<string, string>();
         setNeteaseEnv({
@@ -208,23 +206,15 @@ describe('NetEase Android recommendations@1 & library@1 isolation', () => {
                 },
                 keys: () => [...memoryStore.keys()],
             }),
-            web: { apiBase: '/__folia_source_api/netease' },
-        });
-        Object.defineProperty(globalThis, 'window', {
-            configurable: true,
-            value: {
-                ...(originalWindow ?? {}),
-                Capacitor: { isNativePlatform: () => true },
+            web: {
+                apiBase: '/__folia_source_api/netease',
+                personalRadarRecommendations: true,
             },
         });
     });
 
     afterEach(() => {
         vi.restoreAllMocks();
-        Object.defineProperty(globalThis, 'window', {
-            configurable: true,
-            value: originalWindow,
-        });
     });
 
     it('returns only deduplicated account-generated radar playlists on Android and never falls back to /personalized', async () => {

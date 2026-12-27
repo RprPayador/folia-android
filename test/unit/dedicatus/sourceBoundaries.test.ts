@@ -131,3 +131,36 @@ describe('D131 in the main process, where require is read as text', () => {
         expect(found).toEqual([]);
     });
 });
+
+describe('D135: business modules route Android runtime detection through src/platform/runtime.ts', () => {
+    it('flags direct value imports of androidRuntime/environment from src/ while allowing runtime.ts, utils/android/*, and type-only imports', () => {
+        const d135Files: Record<string, string> = {
+            'src/utils/android/environment.ts': 'export type AndroidEnvInfo = { native: boolean };\nexport const isAndroidApp = () => false;\n',
+            'src/utils/androidRuntime.ts': "export { isAndroidApp } from './android/environment';\nexport type { AndroidEnvInfo } from './android/environment';\n",
+            'src/utils/android/helper.ts': "import { isAndroidApp } from './environment';\nexport const h = () => isAndroidApp();\n",
+            'src/platform/runtime.ts': "import { isAndroidApp } from '../utils/androidRuntime';\nexport const isAndroidRuntime = () => isAndroidApp();\n",
+            'src/services/typeOnly.ts': "import type { AndroidEnvInfo } from '../utils/androidRuntime';\nexport type Info = AndroidEnvInfo;\n",
+            'src/services/badRuntimeImport.ts': "import { isAndroidApp } from '../utils/androidRuntime';\nexport const bad = () => isAndroidApp();\n",
+            'src/hooks/badEnvImport.ts': "import { isAndroidApp } from '../utils/android/environment';\nexport const bad = () => isAndroidApp();\n",
+        };
+        const tempRoot = mkdtempSync(path.join(tmpdir(), 'dedicatus-d135-'));
+        const prevFixture = [...fixtureFiles];
+        try {
+            for (const [file, text] of Object.entries(d135Files)) {
+                mkdirSync(path.join(tempRoot, path.dirname(file)), { recursive: true });
+                writeFileSync(path.join(tempRoot, file), text);
+            }
+            fixtureFiles.splice(0, fixtureFiles.length, ...Object.keys(d135Files));
+            const findings = checkBoundaries(buildModuleGraph(tempRoot))
+                .filter((entry) => entry.code === 'D135')
+                .map(({ code, file, to }) => ({ code, file, to }));
+            expect(findings).toEqual([
+                { code: 'D135', file: 'src/hooks/badEnvImport.ts', to: 'src/utils/android/environment.ts' },
+                { code: 'D135', file: 'src/services/badRuntimeImport.ts', to: 'src/utils/androidRuntime.ts' },
+            ]);
+        } finally {
+            fixtureFiles.splice(0, fixtureFiles.length, ...prevFixture);
+            rmSync(tempRoot, { recursive: true, force: true });
+        }
+    });
+});

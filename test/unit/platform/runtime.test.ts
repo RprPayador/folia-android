@@ -3,12 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     getAndroidNativePlugin,
     getElectronBridge,
+    getElectronBridgeWithMethods,
+    getElectronMethod,
     getRuntimePlatform,
     hasElectronMethod,
+    hasElectronMethods,
     isAndroidRuntime,
     isCapacitorNativeAndroid,
     isElectronRuntime,
     isWebRuntime,
+    resolveAndroidNativeSourceApiBase,
 } from '../../../src/platform/runtime';
 
 // Verifies runtime platform precedence (Electron > Android > Web), SSR safety, and bridge helpers.
@@ -110,11 +114,43 @@ describe('src/platform/runtime', () => {
 
         expect(getElectronBridge()).toBeNull();
         expect(hasElectronMethod('getSettings')).toBe(false);
+        expect(hasElectronMethods('getSettings', 'saveSettings')).toBe(false);
+        expect(getElectronMethod('getSettings')).toBeNull();
+        expect(getElectronBridgeWithMethods('getSettings')).toBeNull();
         expect(isElectronRuntime()).toBe(false);
         expect(isAndroidRuntime()).toBe(false);
         expect(isCapacitorNativeAndroid()).toBe(false);
         expect(getRuntimePlatform()).toBe('web');
         expect(isWebRuntime()).toBe(true);
         expect(getAndroidNativePlugin()).toBeNull();
+        expect(resolveAndroidNativeSourceApiBase('netease')).toBe('');
+    });
+
+    it('supports batch Electron method checks and narrowed bridge/method getters', () => {
+        const getCoverCache = vi.fn();
+        const saveCoverCache = vi.fn();
+        const bridge = { getCoverCache, saveCoverCache } as unknown as NonNullable<Window['electron']>;
+        (window as unknown as { electron?: NonNullable<Window['electron']> }).electron = bridge;
+
+        expect(hasElectronMethods('getCoverCache', 'saveCoverCache')).toBe(true);
+        expect(hasElectronMethods('getCoverCache', 'removeCoverCache')).toBe(false);
+        expect(getElectronMethod('getCoverCache')).toBe(getCoverCache);
+        expect(getElectronMethod('removeCoverCache')).toBeNull();
+        expect(getElectronBridgeWithMethods('getCoverCache', 'saveCoverCache')).toBe(bridge);
+        expect(getElectronBridgeWithMethods('getCoverCache', 'removeCoverCache')).toBeNull();
+    });
+
+    it('gates resolveAndroidNativeSourceApiBase strictly behind Electron > Android > Web precedence', () => {
+        vi.stubEnv('MODE', 'production');
+        vi.stubEnv('VITE_ANDROID_APP', 'true');
+
+        expect(resolveAndroidNativeSourceApiBase('netease')).toBe('/__folia_source_api/netease');
+
+        const bridge = { getSettings: vi.fn() } as unknown as NonNullable<Window['electron']>;
+        (window as unknown as { electron?: NonNullable<Window['electron']> }).electron = bridge;
+
+        expect(getRuntimePlatform()).toBe('electron');
+        expect(isAndroidRuntime()).toBe(false);
+        expect(resolveAndroidNativeSourceApiBase('netease')).toBe('');
     });
 });
