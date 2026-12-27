@@ -38,7 +38,13 @@ import { onlineMutationFailureText } from '../../../../services/onlineMusic/fail
 import { getProviderSongMetadata } from '../../../../services/onlineMusic/songMetadata';
 import { getSongResourceCacheKey } from '../../../../services/onlineMusic/resourceKeys';
 import { getProviderCacheKey } from '../../../../services/onlineMusic/providerStorage';
-import { getNavidromeConfig, navidromeApi } from '../../../../services/navidromeService';
+import {
+    getNavidromeConfig,
+    isNavidromeSubsonicError,
+    navidromeApi,
+    toNavidromeErrorInfo,
+} from '../../../../services/navidromeService';
+import { formatNavidromeErrorMessage } from '../../../../utils/navidromeErrorText';
 import { notifyPlaybackFailed, untransformedLyrics } from '../../../../services/hostExtensionHooks';
 import { lyricsBeforeRules } from '../../../../utils/lyrics/lyricLineRules';
 import { wholeQueueWritesSoFar } from '../../../../services/wholeQueueWrites';
@@ -1710,10 +1716,11 @@ export function useLibraryPlaybackController({
             // The star and its message answer at once; the request goes out after, one at a time
             // for a song, and a press made meanwhile is sent when it is over (likePresses.ts).
             const press = navidromeStarPresses.press(songId, !starredBefore, async starred => {
-                const success = starred
-                    ? await navidromeApi.star(config, songId)
-                    : await navidromeApi.unstar(config, songId);
-                if (!success) throw new Error('Navidrome did not take the star');
+                if (starred) {
+                    await navidromeApi.starOrThrow(config, songId);
+                } else {
+                    await navidromeApi.unstarOrThrow(config, songId);
+                }
             });
             showStarred(press.wanted);
             setStatusMsg({
@@ -1729,8 +1736,11 @@ export function useLibraryPlaybackController({
                     // one from before the first press where it took none.
                     const held = outcome.confirmed ?? starredBefore;
                     showStarred(held);
-                    console.warn(`[Like] navidrome:${songId} put back: it shows ${held ? 'liked' : 'not liked'} again, which is what Navidrome holds`);
-                    setStatusMsg({ type: 'error', text: t('status.likeFailed') || '' });
+                    console.warn(`[Like] navidrome:${songId} put back: it shows ${held ? 'liked' : 'not liked'} again, which is what Navidrome holds`, outcome.error);
+                    const errorText = isNavidromeSubsonicError(outcome.error)
+                        ? formatNavidromeErrorMessage(toNavidromeErrorInfo(outcome.error), t)
+                        : (t('status.likeFailed') || '');
+                    setStatusMsg({ type: 'error', text: errorText });
                 });
             }
             return;

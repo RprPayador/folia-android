@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+    clearNavidromeConfig,
     clearStableUrlSaltCache,
+    getCachedNavidromeServerProfile,
+    getNavidromeConfigGeneration,
     isNavidromeSubsonicError,
     navidromeApi,
+    refreshNavidromeServerProfile,
     saveNavidromeConfig,
+    subscribeNavidromeConfigChanges,
     type NavidromeSubsonicError,
 } from '@/services/navidromeService';
 import type { NavidromeConfig } from '@/types/navidrome';
@@ -342,5 +347,116 @@ describe('navidromeService structured error handling', () => {
         await expect(navidromeApi.createPlaylistOrThrow(config, 'Missing')).rejects.toMatchObject({
             kind: 'protocol',
         });
+    });
+
+    it('throws structured errors from *OrThrow detail and star APIs while keeping legacy wrappers tolerant', async () => {
+        const authFailure = okResponse({
+            'subsonic-response': { status: 'failed', error: { code: 40, message: 'Bad credentials' } },
+        });
+        vi.stubGlobal('fetch', vi.fn(async () => authFailure));
+
+        await expect(navidromeApi.getAlbumOrThrow(config, 'al-1')).rejects.toMatchObject({
+            kind: 'auth',
+            subsonicCode: 40,
+            endpoint: 'getAlbum',
+        });
+        await expect(navidromeApi.getPlaylistOrThrow(config, 'pl-1')).rejects.toMatchObject({
+            kind: 'auth',
+            subsonicCode: 40,
+            endpoint: 'getPlaylist',
+        });
+        await expect(navidromeApi.getArtistOrThrow(config, 'ar-1')).rejects.toMatchObject({
+            kind: 'auth',
+            subsonicCode: 40,
+            endpoint: 'getArtist',
+        });
+        await expect(navidromeApi.starOrThrow(config, 'song-1')).rejects.toMatchObject({
+            kind: 'auth',
+            subsonicCode: 40,
+            endpoint: 'star',
+        });
+        await expect(navidromeApi.unstarOrThrow(config, 'song-1')).rejects.toMatchObject({
+            kind: 'auth',
+            subsonicCode: 40,
+            endpoint: 'unstar',
+        });
+
+        // Legacy wrappers preserve null / false behavior
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        await expect(navidromeApi.getAlbum(config, 'al-1')).resolves.toBeNull();
+        await expect(navidromeApi.getPlaylist(config, 'pl-1')).resolves.toBeNull();
+        await expect(navidromeApi.getArtist(config, 'ar-1')).resolves.toBeNull();
+        await expect(navidromeApi.star(config, 'song-1')).resolves.toBe(false);
+        await expect(navidromeApi.unstar(config, 'song-1')).resolves.toBe(false);
+        errorSpy.mockRestore();
+
+        // Missing entity payload on status=ok rejects with protocol error
+        vi.stubGlobal('fetch', vi.fn(async () => okResponse(subsonicOk({}))));
+        await expect(navidromeApi.getAlbumOrThrow(config, 'al-1')).rejects.toMatchObject({
+            kind: 'protocol',
+            endpoint: 'getAlbum',
+        });
+        await expect(navidromeApi.getPlaylistOrThrow(config, 'pl-1')).rejects.toMatchObject({
+            kind: 'protocol',
+            endpoint: 'getPlaylist',
+        });
+        await expect(navidromeApi.getArtistOrThrow(config, 'ar-1')).rejects.toMatchObject({
+            kind: 'protocol',
+            endpoint: 'getArtist',
+        });
+        await expect(navidromeApi.starOrThrow(config, 'song-1')).resolves.toBeUndefined();
+        await expect(navidromeApi.unstarOrThrow(config, 'song-1')).resolves.toBeUndefined();
+    });
+
+    it('increments config generation, notifies subscribers, and drops stale server profile writes after clear', async () => {
+        const storage = new Map<string, string>();
+        vi.stubGlobal('localStorage', {
+            getItem: (key: string) => storage.get(key) ?? null,
+            setItem: (key: string, value: string) => { storage.set(key, String(value)); },
+            removeItem: (key: string) => { storage.delete(key); },
+        });
+
+        const listener = vi.fn();
+        const unsubscribe = subscribeNavidromeConfigChanges(listener);
+        const startGen = getNavidromeConfigGeneration();
+
+        saveNavidromeConfig(config);
+        expect(getNavidromeConfigGeneration()).toBe(startGen + 1);
+        expect(listener).toHaveBeenCalledTimes(1);
+
+        let resolveProfile!: (profile: Awaited<ReturnType<typeof navidromeApi.getServerProfile>>) => void;
+        vi.spyOn(navidromeApi, 'getServerProfile').mockImplementation(
+            () => new Promise((resolve) => { resolveProfile = resolve; }),
+        );
+
+        const pendingRefresh = refreshNavidromeServerProfile(config);
+        clearNavidromeConfig();
+        expect(getNavidromeConfigGeneration()).toBe(startGen + 2);
+        expect(listener).toHaveBeenCalledTimes(2);
+
+        resolveProfile({
+            fetchedAt: 1,
+            openSubsonic: true,
+            openSubsonicExtensions: [],
+            capabilities: {
+                openSubsonic: true,
+                extensionVersions: {},
+                supportsApiKeyAuthentication: false,
+                supportsFormPost: false,
+                supportsPlaybackReport: false,
+                supportsSongLyrics: false,
+                supportsTranscoding: false,
+            },
+            user: null,
+            musicFolders: [],
+            license: null,
+        });
+
+        await expect(pendingRefresh).resolves.toBeNull();
+        expect(getCachedNavidromeServerProfile()).toBeNull();
+
+        unsubscribe();
+        saveNavidromeConfig(config);
+        expect(listener).toHaveBeenCalledTimes(2);
     });
 });

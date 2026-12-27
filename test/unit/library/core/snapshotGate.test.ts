@@ -142,15 +142,20 @@ describe('snapshot gate: presentation hold', () => {
 });
 
 describe('collection capabilities', () => {
-    it('offers reload only for pageable online collections, disabled while loading', () => {
+    it('offers reload for pageable online and Navidrome collections, disabled while loading', () => {
         expect(resolveReloadCapability({ kind: 'online', status: 'ready', collectionType: 'playlist' }))
             .toEqual({ supported: true, enabled: true, pending: false });
         expect(resolveReloadCapability({ kind: 'online', status: 'loading', collectionType: 'playlist' }))
             .toEqual({ supported: true, enabled: false, pending: true, reason: 'loading' });
+        expect(resolveReloadCapability({ kind: 'navidrome', status: 'ready', collectionType: 'album' }))
+            .toEqual({ supported: true, enabled: true, pending: false });
+        expect(resolveReloadCapability({ kind: 'navidrome', status: 'error', collectionType: 'album' }))
+            .toEqual({ supported: true, enabled: true, pending: false });
+        expect(resolveReloadCapability({ kind: 'navidrome', status: 'loading', collectionType: 'album' }))
+            .toEqual({ supported: true, enabled: false, pending: true, reason: 'loading' });
         for (const input of [
             { kind: 'online' as const, collectionType: 'daily_recommendations' },
             { kind: 'online' as const, collectionType: 'radio' },
-            { kind: 'navidrome' as const, collectionType: 'album' },
             { kind: 'static' as const, collectionType: 'folder' },
         ]) {
             expect(resolveReloadCapability({ ...input, status: 'ready' }).supported).toBe(false);

@@ -3261,9 +3261,6 @@
     "@typescript-eslint/restrict-plus-operands": {
       "count": 1
     },
-    "@typescript-eslint/use-unknown-in-catch-callback-variable": {
-      "count": 1
-    },
     "react-hooks/exhaustive-deps": {
       "count": 2
     }
