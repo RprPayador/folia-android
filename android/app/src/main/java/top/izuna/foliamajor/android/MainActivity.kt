@@ -23,15 +23,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.content.edit
 import androidx.core.graphics.Insets
+import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.getcapacitor.BridgeActivity
-import top.izuna.foliamajor.android.local.AndroidLocalLibraryHelper
 import top.izuna.foliamajor.android.local.AndroidLocalMediaProxy
-import top.izuna.foliamajor.android.local.ExternalAudioStageResult
 import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.netease.NeteaseBridge
@@ -39,7 +38,6 @@ import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -217,12 +215,13 @@ class MainActivity : BridgeActivity() {
         }
 
         val action = incoming.action?.trim().orEmpty()
-        val extractedAudioUris = extractExternalAudioCandidateUris(incoming, action)
-        if (extractedAudioUris != null) {
+        val extractedAudio = extractExternalAudioCandidateUris(incoming, action)
+        if (extractedAudio != null) {
             handleIncomingExternalAudioIntent(
                 action = action,
                 mimeType = incoming.type,
-                candidateUris = extractedAudioUris,
+                candidateUris = extractedAudio.first,
+                uriByRaw = extractedAudio.second,
             )
             return
         }
@@ -269,174 +268,81 @@ class MainActivity : BridgeActivity() {
         )
     }
 
-    private fun extractExternalAudioCandidateUris(incoming: Intent, action: String): List<Uri>? {
-        val normalizedMime = incoming.type?.trim()?.lowercase().orEmpty()
-        if (action == Intent.ACTION_VIEW) {
-            val dataUri = incoming.data ?: return null
-            val scheme = dataUri.scheme?.lowercase().orEmpty()
-            if (scheme != "content" && scheme != "file") return null
-            val pathName = dataUri.lastPathSegment
-            val isAudio = normalizedMime.startsWith("audio/") ||
-                (pathName != null && AndroidLocalLibraryHelper.isSupportedAudioFileName(pathName))
-            return if (isAudio) listOf(dataUri) else null
+    private fun extractExternalAudioCandidateUris(
+        incoming: Intent,
+        action: String,
+    ): Pair<List<String>, Map<String, Uri>>? {
+        val uriByRaw = LinkedHashMap<String, Uri>()
+        fun toCandidate(uri: Uri): ExternalAudioUriCandidate {
+            val raw = uri.toString()
+            uriByRaw.putIfAbsent(raw, uri)
+            return ExternalAudioUriCandidate(
+                rawUri = raw,
+                scheme = uri.scheme,
+                lastPathSegment = uri.lastPathSegment,
+            )
         }
 
-        if (action == Intent.ACTION_SEND) {
-            if (normalizedMime.startsWith("text/")) return null
-            val uris = LinkedHashSet<Uri>()
-            IntentCompat.getParcelableExtra(incoming, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris.add(it) }
+        val dataCandidate = incoming.data?.let(::toCandidate)
+        val streamCandidates = when (action) {
+            Intent.ACTION_SEND -> listOfNotNull(
+                IntentCompat.getParcelableExtra(incoming, Intent.EXTRA_STREAM, Uri::class.java)?.let(::toCandidate),
+            )
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat
+                .getParcelableArrayListExtra(incoming, Intent.EXTRA_STREAM, Uri::class.java)
+                ?.mapNotNull { uri -> uri?.let(::toCandidate) }
+                .orEmpty()
+            else -> emptyList()
+        }
+        val clipCandidates = buildList {
             incoming.clipData?.let { clip ->
                 for (i in 0 until clip.itemCount) {
-                    clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    clip.getItemAt(i)?.uri?.let { add(toCandidate(it)) }
                 }
             }
-            incoming.data?.let { uris.add(it) }
-            if (normalizedMime.startsWith("audio/") || uris.isNotEmpty()) {
-                return uris.toList()
-            }
-            return null
         }
-
-        if (action == Intent.ACTION_SEND_MULTIPLE) {
-            val uris = LinkedHashSet<Uri>()
-            IntentCompat.getParcelableArrayListExtra(incoming, Intent.EXTRA_STREAM, Uri::class.java)?.forEach { uri ->
-                if (uri != null) uris.add(uri)
-            }
-            incoming.clipData?.let { clip ->
-                for (i in 0 until clip.itemCount) {
-                    clip.getItemAt(i)?.uri?.let { uris.add(it) }
-                }
-            }
-            if (normalizedMime.startsWith("audio/") || uris.isNotEmpty()) {
-                return uris.toList()
-            }
-            return null
-        }
-
-        return null
+        val extracted = MainActivityExternalAudioCoordinator.extractCandidateUris(
+            ExternalAudioIntentExtractInput(
+                action = action,
+                mimeType = incoming.type,
+                dataUri = dataCandidate,
+                streamUris = streamCandidates,
+                clipDataUris = clipCandidates,
+            ),
+        ) ?: return null
+        return extracted to uriByRaw
     }
 
     private fun handleIncomingExternalAudioIntent(
         action: String,
         mimeType: String?,
-        candidateUris: List<Uri>,
+        candidateUris: List<String>,
+        uriByRaw: Map<String, Uri>,
     ) {
-        val rawUriStrings = candidateUris.map { it.toString() }
-        // External audio intents are repeatable user actions; clear the consumed Intent immediately
-        // without permanent fingerprint blocking so reopening the same audio file always succeeds.
-        clearConsumedIntent()
-
-        val hasAnyValidContentUri = candidateUris.any { uri ->
-            AndroidLocalLibraryHelper.isValidExternalAudioSourceUri(uri.toString())
-        }
-        if (!hasAnyValidContentUri) {
-            val unsupported = ExternalIntentPayload(
-                seq = shareContentSeq.incrementAndGet(),
-                kind = IncomingIntentParser.KIND_UNSUPPORTED,
-                action = action,
-                audioUri = rawUriStrings.firstOrNull(),
-                reason = ExternalAudioStagingStore.REASON_INVALID_AUDIO_URI,
-            )
-            deliverOrStageExternalAudioPayload(unsupported)
-            return
-        }
-
         val appContext = applicationContext
-        val task = Runnable {
-            val stagedItems = ArrayList<ExternalAudioIntentItem>(candidateUris.size)
-            var skippedCount = 0
-            var lastFailureReason: String? = null
-            val batchProtectedIds = LinkedHashSet(FoliaAndroidPlugin.activeExternalAudioIdsSnapshot())
-
-            for (uri in candidateUris) {
-                when (
-                    val result = externalAudioStagingStore.stageContentUri(
-                        context = appContext,
-                        uri = uri,
-                        fallbackMimeType = mimeType,
-                        protectedIds = batchProtectedIds,
-                    )
-                ) {
-                    is ExternalAudioStageResult.Success -> {
-                        val entry = result.entry
-                        batchProtectedIds.add(entry.id)
-                        val stagedUri = entry.stagedUri
-                        stagedItems.add(
-                            ExternalAudioIntentItem(
-                                audioUri = stagedUri,
-                                audioProxyUrl = AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(stagedUri, "audio"),
-                                mimeType = entry.mimeType,
-                                displayName = entry.displayName,
-                                durationMs = entry.durationMs,
-                                fileSize = entry.fileSize,
-                                title = entry.title,
-                                artist = entry.artist,
-                                album = entry.album,
-                                hasEmbeddedCover = entry.hasEmbeddedCover,
-                            ),
-                        )
-                    }
-
-                    is ExternalAudioStageResult.Failure -> {
-                        skippedCount += 1
-                        lastFailureReason = result.reason
-                    }
-                }
-            }
-
-            val survivingItems = ArrayList<ExternalAudioIntentItem>(stagedItems.size)
-            val survivingIds = LinkedHashSet<String>(stagedItems.size)
-            for (item in stagedItems) {
-                if (externalAudioStagingStore.isStagedUriAvailable(item.audioUri)) {
-                    survivingItems.add(item)
-                    AndroidLocalLibraryHelper.parseStagedExternalAudioId(item.audioUri)?.let { survivingIds.add(it) }
-                } else {
-                    skippedCount += 1
-                    if (lastFailureReason == null) {
-                        lastFailureReason = ExternalAudioStagingStore.REASON_QUOTA_EXCEEDED
-                    }
-                }
-            }
-
-            if (survivingIds.isNotEmpty()) {
-                FoliaAndroidPlugin.setActiveExternalAudioIds(survivingIds)
-            }
-
-            val parsed = IncomingIntentParser.parse(
-                input = IncomingIntentInput(
-                    action = action,
-                    dataUri = rawUriStrings.firstOrNull(),
-                    mimeType = mimeType,
-                    extraStreamUris = rawUriStrings,
-                    stagedAudioItems = survivingItems,
-                    audioStageFailureReason = if (survivingItems.isEmpty()) {
-                        lastFailureReason ?: ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO
-                    } else {
-                        null
-                    },
-                    skippedAudioCount = skippedCount,
-                ),
-                nextSeq = { shareContentSeq.incrementAndGet() },
-            )
-            val payload = (parsed as? ParsedIncomingIntent.ExternalIntent)?.payload ?: return@Runnable
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                deliverOrStageExternalAudioPayload(payload)
-            }
-        }
-
-        try {
-            externalAudioStagingExecutor.execute(task)
-        } catch (_: RejectedExecutionException) {
-            val unsupported = ExternalIntentPayload(
-                seq = shareContentSeq.incrementAndGet(),
-                kind = IncomingIntentParser.KIND_UNSUPPORTED,
-                action = action,
-                audioUri = rawUriStrings.firstOrNull(),
-                reason = ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO,
-            )
-            deliverOrStageExternalAudioPayload(unsupported)
-        }
+        MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
+            action = action,
+            mimeType = mimeType,
+            candidateUris = candidateUris,
+            nextSeq = { shareContentSeq.incrementAndGet() },
+            onClearConsumedIntent = ::clearConsumedIntent,
+            activeProtectedIdsProvider = { FoliaAndroidPlugin.activeExternalAudioIdsSnapshot() },
+            stageUri = { rawUri, fallbackMimeType, protectedIds ->
+                val uri = uriByRaw[rawUri] ?: rawUri.toUri()
+                externalAudioStagingStore.stageContentUri(
+                    context = appContext,
+                    uri = uri,
+                    fallbackMimeType = fallbackMimeType,
+                    protectedIds = protectedIds,
+                )
+            },
+            isStagedUriAvailable = { stagedUri -> externalAudioStagingStore.isStagedUriAvailable(stagedUri) },
+            onUpdateActiveExternalAudioIds = { survivingIds -> FoliaAndroidPlugin.setActiveExternalAudioIds(survivingIds) },
+            executeAsync = { task -> externalAudioStagingExecutor.execute(task) },
+            runOnUiThread = { task -> runOnUiThread(task) },
+            isHostDestroyedOrFinishing = { isFinishing || isDestroyed },
+            onDeliverPayload = ::deliverOrStageExternalAudioPayload,
+        )
     }
 
     private fun deliverOrStageExternalAudioPayload(payload: ExternalIntentPayload) {
@@ -1071,34 +977,38 @@ class MainActivity : BridgeActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        clearGestureExclusionRects()
-        handleUiModeConfigurationChange(newConfig.uiMode)
-        val reapply = Runnable {
-            applyImmersiveToWindow(resolveEffectiveImmersive())
-            applyNativeSurfaceBackground()
-            ViewCompat.requestApplyInsets(window.decorView)
-        }
-        reapply.run()
-        window.decorView.post {
-            reapply.run()
-            dispatchGestureExclusionResyncToWebView()
-        }
+        MainActivityWindowResyncCoordinator.resyncOnWindowOrConfigChange(
+            uiMode = newConfig.uiMode,
+            initialMultiWindow = isInMultiWindowMode,
+            latestMultiWindowProvider = { isInMultiWindowMode },
+            clearGestureExclusionRects = ::clearGestureExclusionRects,
+            handleUiModeConfigurationChange = ::handleUiModeConfigurationChange,
+            applyImmersiveForMultiWindow = { multiWindow ->
+                applyImmersiveToWindow(resolveEffectiveImmersive(multiWindow))
+            },
+            applyNativeSurfaceBackground = ::applyNativeSurfaceBackground,
+            requestApplyInsets = { ViewCompat.requestApplyInsets(window.decorView) },
+            postToNextFrame = { task -> window.decorView.post(task) },
+            dispatchGestureExclusionResyncToWebView = ::dispatchGestureExclusionResyncToWebView,
+        )
     }
 
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
-        clearGestureExclusionRects()
-        handleUiModeConfigurationChange(newConfig.uiMode)
-        val reapply = { multiWindow: Boolean ->
-            applyImmersiveToWindow(resolveEffectiveImmersive(multiWindow))
-            applyNativeSurfaceBackground()
-            ViewCompat.requestApplyInsets(window.decorView)
-        }
-        reapply(isInMultiWindowMode)
-        window.decorView.post {
-            reapply(this.isInMultiWindowMode)
-            dispatchGestureExclusionResyncToWebView()
-        }
+        MainActivityWindowResyncCoordinator.resyncOnWindowOrConfigChange(
+            uiMode = newConfig.uiMode,
+            initialMultiWindow = isInMultiWindowMode,
+            latestMultiWindowProvider = { this.isInMultiWindowMode },
+            clearGestureExclusionRects = ::clearGestureExclusionRects,
+            handleUiModeConfigurationChange = ::handleUiModeConfigurationChange,
+            applyImmersiveForMultiWindow = { multiWindow ->
+                applyImmersiveToWindow(resolveEffectiveImmersive(multiWindow))
+            },
+            applyNativeSurfaceBackground = ::applyNativeSurfaceBackground,
+            requestApplyInsets = { ViewCompat.requestApplyInsets(window.decorView) },
+            postToNextFrame = { task -> window.decorView.post(task) },
+            dispatchGestureExclusionResyncToWebView = ::dispatchGestureExclusionResyncToWebView,
+        )
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1188,35 +1098,26 @@ class MainActivity : BridgeActivity() {
 
     private fun refreshNetworkPolicyOnResume() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        val current = networkTracker.current()
         val dataSaver = readDataSaverRestricted(cm)
-        val activeNetwork = try {
-            cm.activeNetwork
-        } catch (_: Exception) {
-            null
-        }
-        val activeCapabilities = try {
-            activeNetwork?.let { cm.getNetworkCapabilities(it) }
-        } catch (_: Exception) {
-            null
-        }
-        val metered = if (current.connected) {
-            NetworkTransitionTracker.resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
-        } else {
-            false
-        }
-        if (current.dataSaver != dataSaver || current.metered != metered) {
-            applyNetworkDecision(
-                networkTracker.onNetworkState(
-                    connected = current.connected,
-                    validated = current.validated,
-                    transport = current.transport,
-                    networkHandle = current.networkHandle,
-                    reason = "resume-policy",
-                    metered = metered,
-                    dataSaver = dataSaver,
-                ),
-            )
+        val decision = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+            tracker = networkTracker,
+            dataSaver = dataSaver,
+            resolveConnectedMetered = {
+                val activeNetwork = try {
+                    cm.activeNetwork
+                } catch (_: Exception) {
+                    null
+                }
+                val activeCapabilities = try {
+                    activeNetwork?.let { cm.getNetworkCapabilities(it) }
+                } catch (_: Exception) {
+                    null
+                }
+                NetworkTransitionTracker.resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
+            },
+        )
+        if (decision != null) {
+            applyNetworkDecision(decision)
         }
     }
 
