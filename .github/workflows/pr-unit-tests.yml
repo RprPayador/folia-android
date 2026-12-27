@@ -217,9 +217,9 @@ jobs:
           if-no-files-found: ignore
 
   test-android-native:
-    name: Android native unit tests
+    name: Android native unit tests & lint
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    # 与其余门禁并行运行，覆盖 android/ 下全部 Kotlin JVM 单元测试（不依赖模拟器或签名证书）。
+    # 与其余门禁并行运行，覆盖 android/ 下全部 Kotlin JVM 单元测试与严格 Android Lint 静态检查（不依赖模拟器或签名证书）。
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -273,6 +273,9 @@ jobs:
       - name: Run Android native unit tests
         run: npm run test:android:native
 
+      - name: Run Android Lint
+        run: npm run lint:android
+
       - name: Upload JUnit test reports on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -281,6 +284,17 @@ jobs:
           path: |
             android/app/build/test-results/testDebugUnitTest
             android/app/build/reports/tests/testDebugUnitTest
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload Android Lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-native-lint-reports
+          path: |
+            android/app/build/reports/lint-results-debug.txt
+            android/app/build/reports/lint-results-debug.xml
           retention-days: 7
           if-no-files-found: ignore
 
@@ -354,3 +368,187 @@ jobs:
           }
           console.log('[AndroidWebBundle] Verified dist/index.html has no importmap and dist/ has no cdn.jsdmirror.cn references.');
           EOF
+
+  build-web-and-sources:
+    name: Build web, PWA & sources
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # 与 test-unit、build-android-web 并行运行，完整覆盖主端 Web/PWA 构建、桌面多入口与全量 12 个内置音源构建及 folium:check 静态校验。
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v6
+
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-ubuntu-latest-node24-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Build all built-in sources
+        run: npm run sources:build
+
+      - name: Verify built-in sources & run folium:check
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { spawnSync } = require('node:child_process');
+
+          const sourcesRoot = path.resolve('sources');
+          const distModsRoot = path.resolve('dist-mods');
+          const modsRoot = path.resolve('mods');
+
+          const listModDirs = (root) => {
+            if (!fs.existsSync(root)) return [];
+            return fs.readdirSync(root, { withFileTypes: true })
+              .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(root, entry.name, 'mod.json')))
+              .map((entry) => entry.name)
+              .sort();
+          };
+
+          const sourceIds = listModDirs(sourcesRoot);
+          if (sourceIds.length === 0) {
+            console.error('[WebAndSources] No built-in source directories found under sources/');
+            process.exit(1);
+          }
+
+          for (const id of sourceIds) {
+            const buildStamp = path.join(distModsRoot, id, 'build.json');
+            if (!fs.existsSync(buildStamp)) {
+              console.error(`[WebAndSources] Missing build.json for built-in source: dist-mods/${id}/build.json`);
+              process.exit(1);
+            }
+          }
+          console.log(`[WebAndSources] Verified build.json for all ${sourceIds.length} built-in sources.`);
+
+          const targets = [
+            ...listModDirs(distModsRoot).map((id) => path.join('dist-mods', id)),
+            ...listModDirs(modsRoot).map((name) => path.join('mods', name)),
+          ];
+
+          const failed = [];
+          for (const target of targets) {
+            const res = spawnSync(process.execPath, [path.resolve('dev/folium/check.mjs'), target], {
+              stdio: 'inherit',
+            });
+            if (res.status !== 0) {
+              failed.push(target);
+            }
+          }
+
+          if (failed.length > 0) {
+            console.error('[WebAndSources] folium:check failed for:', failed.join(', '));
+            process.exit(1);
+          }
+          console.log(`[WebAndSources] Verified folium:check passed for all ${targets.length} mod/source directories.`);
+          EOF
+
+      - name: Build main web & PWA bundle
+        run: npm run build
+
+      - name: Verify main web & PWA build artifacts
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const distDir = path.resolve('dist');
+          const requiredFiles = [
+            'index.html',
+            'stage-client.html',
+            'mod-export.html',
+            'manifest.webmanifest',
+            'sw.js',
+          ];
+
+          for (const rel of requiredFiles) {
+            const full = path.join(distDir, rel);
+            if (!fs.existsSync(full)) {
+              console.error(`[WebAndSources] Missing required build artifact: dist/${rel}`);
+              process.exit(1);
+            }
+          }
+
+          const swContent = fs.readFileSync(path.join(distDir, 'sw.js'), 'utf8');
+          if (!/folia-cover-sw\.js\?v=[a-z0-9]+/i.test(swContent)) {
+            console.error('[WebAndSources] dist/sw.js is missing hashed folia-cover-sw.js?v=<hash> importScripts reference');
+            process.exit(1);
+          }
+
+          console.log('[WebAndSources] Verified all required web/PWA artifacts and hashed folia-cover-sw.js reference in dist/sw.js.');
+          EOF
+
+  playwright-component-and-a11y:
+    name: Component & WCAG a11y tests (${{ matrix.shard }}/3)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # 与其余门禁并行分片运行，覆盖 test/component/ 全部组件测试及 WCAG 2.2 键盘焦点与 Tooltip 无障碍回归。
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v6
+
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-ubuntu-latest-node24-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Restore Playwright Chromium browser
+        id: playwright-browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-ubuntu-latest-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium
+        if: steps.playwright-browsers.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright Chromium OS dependencies
+        if: steps.playwright-browsers.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      - name: Run component tests (shard ${{ matrix.shard }}/3)
+        run: npm run test:component -- --shard=${{ matrix.shard }}/3
+
+      - name: Run WCAG 2.2 focus & tooltip accessibility tests
+        if: matrix.shard == 2
+        run: npm run test:a11y:ui
+
+      - name: Upload Playwright trace and report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-component-and-a11y-shard-${{ matrix.shard }}-artifacts
+          path: |
+            test-results/component-and-a11y
+            playwright-report/component-and-a11y
+          retention-days: 7
+          if-no-files-found: ignore
