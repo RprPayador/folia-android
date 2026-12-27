@@ -24,16 +24,16 @@ const GRIDS: SettingsGroupDef = { id: 'gridActionButton', titleKey: 'options.set
 
 const O = {
     pinned: option(PALETTE, 'pinnedCommandSlots', 'options.pinnedCommands'),
-    shortcut: option(PALETTE, 'customShortcut', 'options.customShortcut'),
-    slideTarget: option(GRIDS, 'gridSlideTarget', 'options.gridSlideTarget', { available: isGridLibraryActive }),
-    paletteHotkey: option(GRIDS, 'gridPaletteHotkey', 'options.gridPaletteHotkey'),
+    shortcut: option(PALETTE, 'customShortcut', 'options.customShortcut', { hideOnAndroid: true }),
+    slideTarget: option(GRIDS, 'gridSlideTarget', 'options.gridSlideTarget', { available: isGridLibraryActive, hideOnAndroid: true }),
+    paletteHotkey: option(GRIDS, 'gridPaletteHotkey', 'options.gridPaletteHotkey', { hideOnAndroid: true }),
 };
 
 export const OPTIONS: SettingsOptionDef[] = [...Object.values(O), ...GLOBAL_SHORTCUTS_OPTIONS];
 
 const InteractionPage: React.FC = () => {
     const { t } = useTranslation();
-    const { isElectron } = useSettingsPage();
+    const { isElectron, isAndroid } = useSettingsPage();
     const isGridActive = useIsGridLibraryActive();
     const { pinnedCommandIds, setPinnedCommandId } = useSettingsModalStore(useShallow(state => ({
         pinnedCommandIds: state.pinnedCommandIds,
@@ -89,48 +89,52 @@ const InteractionPage: React.FC = () => {
                         />
                     ))}
                 </Row>
-                <Row option={O.shortcut} hint={t('options.customShortcutDesc')}>
-                    <KeyCapture
-                        value={interaction.shortcutLetter}
-                        onChange={interaction.setShortcutLetter}
-                        validate={validateShortcutKey}
-                        prefix={['Alt']}
-                    />
-                    <Value>{t('options.customShortcutCommand')}</Value>
-                    <Select
-                        name={t('options.customShortcutCommand')}
-                        value={interaction.shortcutCommandId ?? ''}
-                        options={shortcutCommandOptions}
-                        onChange={value => interaction.setShortcutCommandId(value || null)}
-                    />
-                </Row>
+                {!isAndroid && (
+                    <Row option={O.shortcut} hint={t('options.customShortcutDesc')}>
+                        <KeyCapture
+                            value={interaction.shortcutLetter}
+                            onChange={interaction.setShortcutLetter}
+                            validate={validateShortcutKey}
+                            prefix={['Alt']}
+                        />
+                        <Value>{t('options.customShortcutCommand')}</Value>
+                        <Select
+                            name={t('options.customShortcutCommand')}
+                            value={interaction.shortcutCommandId ?? ''}
+                            options={shortcutCommandOptions}
+                            onChange={value => interaction.setShortcutCommandId(value || null)}
+                        />
+                    </Row>
+                )}
             </Group>
 
             {isElectron && <GlobalShortcutsGroup />}
 
-            <Group def={GRIDS}>
-                {isGridActive && (
-                    <Row
-                        option={O.slideTarget}
-                        hint={interaction.slideTarget === 'filter'
-                            ? t('options.gridSlideTargetFilterDesc')
-                            : t('options.gridSlideTargetCommandPaletteDesc', { modifier: PRIMARY_MODIFIER_LABEL })}
-                        note={t('options.gridSlideTargetDesc')}
-                    >
-                        <Segmented
-                            value={interaction.slideTarget}
-                            options={[
-                                { value: 'filter', label: t('options.gridSlideTargetFilter') },
-                                { value: 'command-palette', label: t('options.gridSlideTargetCommandPalette') },
-                            ]}
-                            onChange={interaction.setSlideTarget}
-                        />
+            {!isAndroid && (
+                <Group def={GRIDS}>
+                    {isGridActive && (
+                        <Row
+                            option={O.slideTarget}
+                            hint={interaction.slideTarget === 'filter'
+                                ? t('options.gridSlideTargetFilterDesc')
+                                : t('options.gridSlideTargetCommandPaletteDesc', { modifier: PRIMARY_MODIFIER_LABEL })}
+                            note={t('options.gridSlideTargetDesc')}
+                        >
+                            <Segmented
+                                value={interaction.slideTarget}
+                                options={[
+                                    { value: 'filter', label: t('options.gridSlideTargetFilter') },
+                                    { value: 'command-palette', label: t('options.gridSlideTargetCommandPalette') },
+                                ]}
+                                onChange={interaction.setSlideTarget}
+                            />
+                        </Row>
+                    )}
+                    <Row option={O.paletteHotkey} hint={t('options.gridPaletteHotkeyDesc')}>
+                        <Toggle checked={interaction.paletteHotkey} onChange={interaction.setPaletteHotkey} />
                     </Row>
-                )}
-                <Row option={O.paletteHotkey} hint={t('options.gridPaletteHotkeyDesc')}>
-                    <Toggle checked={interaction.paletteHotkey} onChange={interaction.setPaletteHotkey} />
-                </Row>
-            </Group>
+                </Group>
+            )}
         </>
     );
 };
