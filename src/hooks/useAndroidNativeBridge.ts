@@ -40,6 +40,7 @@ import {
     consumeTransientInterruptionResume,
     recordAndroidAudioInterruption,
 } from '../services/androidAudioInterruption';
+import { getLastExplicitPauseIntentAt } from '../services/playbackFade';
 import { recordAndroidNetworkState } from '../services/androidNetworkState';
 import {
     OUTSIDE_LINK_FAILURE_EVENT,
@@ -779,10 +780,15 @@ export const useAndroidNativeBridge = ({
 
         const handleAudioInterruption = (event: AndroidAudioInterruptionEvent | null | undefined) => {
             if (disposed || !event) return;
-            if (!recordAndroidAudioInterruption(event)) return;
+            if (!recordAndroidAudioInterruption(event, Date.now(), {
+                explicitPauseAtMs: getLastExplicitPauseIntentAt(),
+            })) return;
             const live = callbacksRef.current;
             if (event.phase === 'noisy' || event.kind === 'becoming_noisy') {
                 live.onPause();
+                return;
+            }
+            if (event.phase === 'conflict' || event.kind === 'external_media_conflict') {
                 return;
             }
             if (event.phase === 'ended' && !event.active && consumeTransientInterruptionResume()) {

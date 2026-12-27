@@ -404,6 +404,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         internal var pendingResumeCommand: PendingResumeCommand? = null
 
         private val closeGeneration = AtomicLong(0L)
+        private val audioInterruptionGeneration = AtomicLong(0L)
+
+        internal fun nextAudioInterruptionGeneration(): Long = audioInterruptionGeneration.incrementAndGet()
 
         @Volatile
         internal var dismissedByUser: Boolean = false
@@ -977,6 +980,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal var sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER
 
+    internal var serviceGeneration: Long = nextAudioInterruptionGeneration()
+        private set
+
     private var audioInterruptionObserver: AudioInterruptionObserver? = null
 
     internal fun currentAudioInterruptionEventInternal(): AudioInterruptionEvent =
@@ -995,6 +1001,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     private fun onAudioInterruptionObserved(event: AudioInterruptionEvent) {
         if (!isAliveForUpdates()) return
         audioInterruptionListener?.invoke(event)
+        audioInterruptionObserver?.syncLegacyModePolling()
         // If playback is already paused when a transient interruption ends, collapse to normal grace.
         if (!event.active && !isPlaybackActive) {
             removeMainCallback(deferredLockReleaseRunnable)
@@ -1011,11 +1018,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         } else {
             audioInterruptionListener?.invoke(
                 AudioInterruptionEvent(
-                    seq = 1L,
+                    seq = AudioInterruptionSequence.nextSeq(),
                     active = false,
                     phase = AudioInterruptionPhase.NOISY,
                     kind = AudioInterruptionKind.BECOMING_NOISY,
                     timestampMs = System.currentTimeMillis(),
+                    serviceGeneration = serviceGeneration,
                 ),
             )
         }
@@ -1051,10 +1059,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         setSessionToken(mediaSession.sessionToken)
         initLocks()
         registerControlActionReceiver()
+        serviceGeneration = nextAudioInterruptionGeneration()
         audioInterruptionObserver = AudioInterruptionObserver(
             context = this,
             mainHandler = mainHandler,
             sdkIntProvider = sdkIntProvider,
+            serviceGeneration = serviceGeneration,
+            isAppPlaybackActive = { isPlaybackActive },
             onEvent = ::onAudioInterruptionObserved,
         ).also { it.start() }
     }
@@ -1740,6 +1751,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     private fun syncPlaybackLocks(playing: Boolean) {
         audioInterruptionObserver?.pollAudioMode()
+        audioInterruptionObserver?.syncLegacyModePolling()
         if (playing) {
             registerNoisyReceiver()
             acquireLocks()
