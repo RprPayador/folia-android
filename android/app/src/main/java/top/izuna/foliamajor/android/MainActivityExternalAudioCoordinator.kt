@@ -65,13 +65,12 @@ internal object MainActivityExternalAudioCoordinator {
     }
 
     /**
-     * 编排外部音频 Intent 的去重、合法 URI 预检、后台批量暂存、部分失败统计、线程池拒绝回退与宿主销毁守卫。
+     * 编排外部音频 Intent 的消费清理、合法 URI 预检、后台批量暂存、部分失败统计、线程池拒绝回退与宿主销毁守卫。
      */
     fun handleIncomingExternalAudio(
         action: String,
         mimeType: String?,
         candidateUris: List<String>,
-        intentState: MainActivityIntentState,
         nextSeq: () -> Long,
         onClearConsumedIntent: () -> Unit,
         activeProtectedIdsProvider: () -> Set<String>,
@@ -83,11 +82,8 @@ internal object MainActivityExternalAudioCoordinator {
         isHostDestroyedOrFinishing: () -> Boolean,
         onDeliverPayload: (ExternalIntentPayload) -> Unit,
     ) {
-        val dedupeKey = "$action:${candidateUris.joinToString("|")}"
-        if (!intentState.markConsumedIfNew(MainActivityIntentState.KIND_EXTERNAL_AUDIO, dedupeKey)) {
-            onClearConsumedIntent()
-            return
-        }
+        // External audio intents are repeatable user actions; clear the consumed Intent immediately
+        // without permanent fingerprint blocking so reopening the same audio file always succeeds.
         onClearConsumedIntent()
 
         val hasAnyValidContentUri = candidateUris.any { uri ->

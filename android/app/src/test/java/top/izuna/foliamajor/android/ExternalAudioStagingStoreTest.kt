@@ -644,4 +644,3 @@ class ExternalAudioStagingStoreTest {
         assertFalse(storeValid.isStagedUriAvailable(dropped.stagedUri))
     }
 }
-

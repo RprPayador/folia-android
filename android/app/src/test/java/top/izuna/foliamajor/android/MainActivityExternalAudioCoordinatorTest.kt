@@ -208,8 +208,7 @@ class MainActivityExternalAudioCoordinatorTest {
     }
 
     @Test
-    fun handleIncomingExternalAudioDeduplicatesAndRejectsInvalidUris() {
-        val intentState = MainActivityIntentState()
+    fun handleIncomingExternalAudioAllowsRepeatedDeliveryAndRejectsInvalidUris() {
         val seq = AtomicLong(0L)
         val clearedCount = AtomicInteger(0)
         val asyncExecuted = AtomicInteger(0)
@@ -220,7 +219,6 @@ class MainActivityExternalAudioCoordinatorTest {
             action = IncomingIntentParser.ACTION_VIEW,
             mimeType = "audio/mpeg",
             candidateUris = listOf("file:///sdcard/song.mp3"),
-            intentState = intentState,
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = { clearedCount.incrementAndGet() },
             activeProtectedIdsProvider = { emptySet() },
@@ -238,28 +236,28 @@ class MainActivityExternalAudioCoordinatorTest {
         assertEquals(ExternalAudioStagingStore.REASON_INVALID_AUDIO_URI, delivered[0].reason)
         assertEquals("file:///sdcard/song.mp3", delivered[0].audioUri)
 
-        // Duplicate intent with same action & URI list -> only clears intent, does not redeliver
+        // Repeated external audio intent with same action & URI list -> clears intent and redelivers with a newer seq
         MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
             action = IncomingIntentParser.ACTION_VIEW,
             mimeType = "audio/mpeg",
             candidateUris = listOf("file:///sdcard/song.mp3"),
-            intentState = intentState,
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = { clearedCount.incrementAndGet() },
             activeProtectedIdsProvider = { emptySet() },
-            stageUri = { _, _, _ -> error("stageUri should not be called for duplicate intent") },
+            stageUri = { _, _, _ -> error("stageUri should not be called for invalid URIs") },
             executeAsync = { asyncExecuted.incrementAndGet() },
             runOnUiThread = { it.run() },
             isHostDestroyedOrFinishing = { false },
             onDeliverPayload = { delivered.add(it) },
         )
         assertEquals(2, clearedCount.get())
-        assertEquals(1, delivered.size)
+        assertEquals(0, asyncExecuted.get())
+        assertEquals(2, delivered.size)
+        assertTrue(delivered[1].seq > delivered[0].seq)
     }
 
     @Test
     fun handleIncomingExternalAudioStagesBatchTracksSkippedCountAndForwardsProtectedIds() {
-        val intentState = MainActivityIntentState()
         val seq = AtomicLong(0L)
         val delivered = mutableListOf<ExternalIntentPayload>()
         val seenProtectedIds = mutableListOf<Set<String>>()
@@ -279,7 +277,6 @@ class MainActivityExternalAudioCoordinatorTest {
                 "content://media/audio/2",
                 "content://media/audio/3",
             ),
-            intentState = intentState,
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { protectedSnapshot },
@@ -325,7 +322,6 @@ class MainActivityExternalAudioCoordinatorTest {
 
     @Test
     fun handleIncomingExternalAudioFiltersUnavailableStagedItemsAndFallsBackToQuotaExceeded() {
-        val intentState = MainActivityIntentState()
         val seq = AtomicLong(0L)
         val delivered = mutableListOf<ExternalIntentPayload>()
         val updatedActiveIds = mutableListOf<Set<String>>()
@@ -337,7 +333,6 @@ class MainActivityExternalAudioCoordinatorTest {
             action = IncomingIntentParser.ACTION_SEND_MULTIPLE,
             mimeType = "audio/*",
             candidateUris = listOf("content://media/audio/survive-1", "content://media/audio/evicted-2"),
-            intentState = intentState,
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },
@@ -368,7 +363,6 @@ class MainActivityExternalAudioCoordinatorTest {
             action = IncomingIntentParser.ACTION_VIEW,
             mimeType = "audio/mpeg",
             candidateUris = listOf("content://media/audio/all-evicted"),
-            intentState = intentState,
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },
@@ -389,7 +383,6 @@ class MainActivityExternalAudioCoordinatorTest {
 
     @Test
     fun handleIncomingExternalAudioPropagatesFailureReasonWhenAllItemsFail() {
-        val intentState = MainActivityIntentState()
         val seq = AtomicLong(0L)
         val delivered = mutableListOf<ExternalIntentPayload>()
 
@@ -397,7 +390,6 @@ class MainActivityExternalAudioCoordinatorTest {
             action = IncomingIntentParser.ACTION_SEND_MULTIPLE,
             mimeType = "audio/*",
             candidateUris = listOf("content://media/audio/1", "content://media/audio/2"),
-            intentState = intentState,
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },
@@ -421,7 +413,6 @@ class MainActivityExternalAudioCoordinatorTest {
 
     @Test
     fun handleIncomingExternalAudioFallsBackOnRejectedExecutionAndDropsAfterDestroy() {
-        val intentState = MainActivityIntentState()
         val seq = AtomicLong(0L)
         val delivered = mutableListOf<ExternalIntentPayload>()
 
@@ -430,7 +421,6 @@ class MainActivityExternalAudioCoordinatorTest {
             action = IncomingIntentParser.ACTION_VIEW,
             mimeType = "audio/mpeg",
             candidateUris = listOf("content://media/audio/rejected"),
-            intentState = intentState,
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },
@@ -455,7 +445,6 @@ class MainActivityExternalAudioCoordinatorTest {
             action = IncomingIntentParser.ACTION_VIEW,
             mimeType = "audio/mpeg",
             candidateUris = listOf("content://media/audio/destroyed"),
-            intentState = intentState,
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },

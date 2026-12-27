@@ -179,7 +179,7 @@ class MainActivity : BridgeActivity() {
         configureWebView()
         installBackHandler()
         registerNetworkCallback()
-        handleIncomingIntent(intent)
+        handleIncomingIntent(intent, isRestoredFromSavedState = savedInstanceState != null)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -193,7 +193,7 @@ class MainActivity : BridgeActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        handleIncomingIntent(intent, isRestoredFromSavedState = false)
     }
 
     private fun clearConsumedIntent() {
@@ -202,9 +202,15 @@ class MainActivity : BridgeActivity() {
         })
     }
 
-    private fun handleIncomingIntent(incoming: Intent?) {
+    private fun handleIncomingIntent(incoming: Intent?, isRestoredFromSavedState: Boolean = false) {
         if (incoming == null) return
         if ((incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return
+        }
+        if (isRestoredFromSavedState) {
+            // Activity is being recreated from savedInstanceState; do not re-consume an
+            // un-cleared launch Intent from ActivityRecord, and sanitize it to ACTION_MAIN.
+            clearConsumedIntent()
             return
         }
 
@@ -243,6 +249,7 @@ class MainActivity : BridgeActivity() {
             input = input,
             isPluginReady = plugin != null,
             isWebViewLoaded = webViewPageLoaded && bridge?.webView != null,
+            isRestoredFromSavedState = isRestoredFromSavedState,
             nextSeq = { shareContentSeq.incrementAndGet() },
             onClearConsumedIntent = ::clearConsumedIntent,
             onDeliverOAuthImmediately = { rawUrl ->
@@ -317,7 +324,6 @@ class MainActivity : BridgeActivity() {
             action = action,
             mimeType = mimeType,
             candidateUris = candidateUris,
-            intentState = intentState,
             nextSeq = { shareContentSeq.incrementAndGet() },
             onClearConsumedIntent = ::clearConsumedIntent,
             activeProtectedIdsProvider = { FoliaAndroidPlugin.activeExternalAudioIdsSnapshot() },

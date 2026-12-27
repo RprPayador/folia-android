@@ -188,16 +188,21 @@ internal class MainActivityPendingHandoffCoordinator(
         onAuthorizeExternalAudioUri: (String) -> Boolean = { true },
         onDeliverExternalIntentImmediately: (ExternalIntentPayload) -> Unit,
         onDeliverColdStartMediaResumeImmediately: ((String?) -> Unit)? = null,
+        isRestoredFromSavedState: Boolean = false,
     ) {
         if (input == null) return
-        when (
-            val parsed = IncomingIntentParser.parse(
-                input = input,
-                oauthCallbackMatcher = oauthCallbackMatcher,
-                verificationLinkExtractor = verificationLinkExtractor,
-                nextSeq = nextSeq,
-            )
-        ) {
+        val parsed = IncomingIntentParser.parse(
+            input = input,
+            oauthCallbackMatcher = oauthCallbackMatcher,
+            verificationLinkExtractor = verificationLinkExtractor,
+            nextSeq = nextSeq,
+        )
+        if (parsed is ParsedIncomingIntent.Ignored) return
+        if (isRestoredFromSavedState) {
+            onClearConsumedIntent()
+            return
+        }
+        when (parsed) {
             ParsedIncomingIntent.Ignored -> return
 
             is ParsedIncomingIntent.OAuthCallback -> {
@@ -237,7 +242,10 @@ internal class MainActivityPendingHandoffCoordinator(
             }
 
             is ParsedIncomingIntent.ExternalIntent -> {
-                if (!intentState.markConsumedIfNew(parsed.dedupeKind, parsed.dedupeKey)) {
+                if (
+                    MainActivityIntentState.requiresPermanentDedupe(parsed.dedupeKind) &&
+                    !intentState.markConsumedIfNew(parsed.dedupeKind, parsed.dedupeKey)
+                ) {
                     onClearConsumedIntent()
                     return
                 }
@@ -520,4 +528,3 @@ internal object MainActivityNetworkPolicyCoordinator {
         )
     }
 }
-
