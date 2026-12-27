@@ -815,6 +815,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const [navidromeUsesPreset, setNavidromeUsesPreset] = useState(false);
     const [navidromeRestoreFailed, setNavidromeRestoreFailed] = useState(false);
     const [navidromeRestoring, setNavidromeRestoring] = useState(false);
+    const navidromeActionEpochRef = useRef(0);
 
     // Load Navidrome config on mount
     useEffect(() => {
@@ -833,13 +834,18 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         });
         return () => {
             cancelled = true;
+            navidromeActionEpochRef.current += 1;
         };
     }, []);
 
-    const refreshServerProfile = (config: NavidromeConfig) => {
+    const refreshServerProfile = (config: NavidromeConfig, epoch: number) => {
         void refreshNavidromeServerProfile(config)
-            .then(setNavidromeServerProfile)
-            .catch((error) => {
+            .then((profile) => {
+                if (epoch !== navidromeActionEpochRef.current) return;
+                if (profile) setNavidromeServerProfile(profile);
+            })
+            .catch((error: unknown) => {
+                if (epoch !== navidromeActionEpochRef.current) return;
                 console.warn('[Settings] Failed to refresh Navidrome server profile:', error);
                 setNavidromeServerProfile(null);
             });
@@ -853,6 +859,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             return;
         }
 
+        const epoch = ++navidromeActionEpochRef.current;
         setNavidromeTestError(null);
         setNavidromeTestStatus('testing');
         const config: NavidromeConfig = {
@@ -862,6 +869,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         };
 
         const result = await navidromeApi.pingDetailed(config);
+        if (epoch !== navidromeActionEpochRef.current) return;
         if (result.ok) {
             // 先按手动配置立刻存下，不让预置请求挡住保存；填的正好是预置的话，预置返回后再改标。
             saveNavidromeConfig(config);
@@ -870,8 +878,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             setNavidromeUsesPreset(false);
             setNavidromeTestError(null);
             setNavidromeTestStatus('success');
-            refreshServerProfile(config);
+            refreshServerProfile(config, epoch);
             void markNavidromeConfigAsPresetIfMatching(config).then((marked) => {
+                if (epoch !== navidromeActionEpochRef.current) return;
                 if (marked) setNavidromeUsesPreset(true);
             });
         } else {
@@ -891,6 +900,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 
     // Clear Navidrome config
     const handleClearNavidrome = () => {
+        navidromeActionEpochRef.current += 1;
         clearNavidromeConfig();
         useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
         dismissNavidromeServerPreset();
@@ -902,14 +912,21 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         setNavidromeServerProfile(null);
         setNavidromeTestError(null);
         setNavidromeTestStatus('idle');
+        setNavidromeRestoring(false);
     };
 
     // Drop the manual config and go back to the Docker preset
     const handleRestoreNavidromePreset = async () => {
         if (navidromeRestoring) return;
+        const epoch = ++navidromeActionEpochRef.current;
         setNavidromeRestoreFailed(false);
         setNavidromeRestoring(true);
-        const config = await restoreNavidromeServerPreset().finally(() => setNavidromeRestoring(false));
+        const config = await restoreNavidromeServerPreset().finally(() => {
+            if (epoch === navidromeActionEpochRef.current) {
+                setNavidromeRestoring(false);
+            }
+        });
+        if (epoch !== navidromeActionEpochRef.current) return;
         if (!config) {
             setNavidromeRestoreFailed(true);
             return;
@@ -923,7 +940,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         setNavidromeUsesPreset(true);
         setNavidromeTestStatus('idle');
         setNavidromeServerProfile(getCachedNavidromeServerProfile());
-        refreshServerProfile(config);
+        refreshServerProfile(config, epoch);
     };
 
     const formatBytes = (bytes: number) => {

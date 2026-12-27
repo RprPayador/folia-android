@@ -11,6 +11,7 @@ import { localDirectoryTreesDeps } from '../core/directory/localDirectoryTreesDe
 import { invalidateLeftHomeTab, releaseLibraryHomeResources } from '../core/home/libraryHomeLifetime.service';
 import { closeOpenLibraryDirectory } from '../core/directory/useLibraryDirectorySessionStore';
 import { useSearchNavigationStore } from '../../stores/useSearchNavigationStore';
+import { subscribeNavidromeConfigChanges } from '../../services/navidromeService';
 import { omni } from '../../services/onlineMusic/omni';
 import { createLibraryHomePort } from './createLibraryHomePort';
 
@@ -97,6 +98,18 @@ export const useLibraryHomeResources = (
             stopWatchingFeed();
         };
     }, [resources]);
+
+    // Navidrome 配置在设置弹窗里保存、清除或恢复预置后，自动失效首页概览并按需重载。
+    useEffect(() => subscribeNavidromeConfigChanges(() => {
+        const { navidromeOverview } = resources;
+        navidromeOverview.invalidate();
+        const snapshot = navidromeOverview.getSnapshot();
+        const isNavidromeTab = useSearchNavigationStore.getState().homeViewTab === 'navidrome';
+        const hasLoadedOrErrorSnapshot = Boolean(snapshot.config || snapshot.error || snapshot.isLoading);
+        if (isNavidromeTab || hasLoadedOrErrorSnapshot) {
+            void navidromeOverview.load();
+        }
+    }), [resources]);
 
     return resources;
 };

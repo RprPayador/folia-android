@@ -285,6 +285,35 @@ describe('Navidrome artist resource', () => {
         await flush();
         expect(missing.getSnapshot()).toMatchObject({ status: 'error', error: 'load-failed' });
     });
+
+    it('enters error state when all Navidrome artist album requests fail', async () => {
+        const reportError = vi.fn();
+        const deps = naviDeps({
+            getArtist: async () => ({ id: 'navi-ar', name: 'Navi', album: [subsonicAlbum('a1', []), subsonicAlbum('a2', [])] }),
+            getAlbum: async () => { throw new Error('network down'); },
+        });
+        deps.reportError = reportError;
+        const resource = createArtistResource('k', navi, deps);
+        resource.ensure(navi);
+        await flush();
+        expect(resource.getSnapshot()).toMatchObject({ status: 'error', error: 'load-failed', topSongs: [] });
+        expect(reportError).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps top songs from succeeded albums when only part of Navidrome album requests fail', async () => {
+        const deps = naviDeps({
+            getArtist: async () => ({ id: 'navi-ar', name: 'Navi', album: [subsonicAlbum('a1', []), subsonicAlbum('a2', [])] }),
+            getAlbum: async (id) => {
+                if (id === 'a1') throw new Error('a1 failed');
+                return subsonicAlbum(id, ['a2-s1', 'a2-s2']);
+            },
+        });
+        const resource = createArtistResource('k', navi, deps);
+        resource.ensure(navi);
+        await flush();
+        expect(resource.getSnapshot()).toMatchObject({ status: 'ready', error: null });
+        expect(resource.getSnapshot().topSongs.map(item => item.id)).toEqual(['a2-s1', 'a2-s2']);
+    });
 });
 
 describe('local artist resource', () => {
