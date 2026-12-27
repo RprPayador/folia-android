@@ -181,7 +181,7 @@ class MainActivity : BridgeActivity() {
         configureWebView()
         installBackHandler()
         registerNetworkCallback()
-        handleIncomingIntent(intent)
+        handleIncomingIntent(intent, isRestoredFromSavedState = savedInstanceState != null)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -195,7 +195,7 @@ class MainActivity : BridgeActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        handleIncomingIntent(intent, isRestoredFromSavedState = false)
     }
 
     private fun clearConsumedIntent() {
@@ -204,9 +204,15 @@ class MainActivity : BridgeActivity() {
         })
     }
 
-    private fun handleIncomingIntent(incoming: Intent?) {
+    private fun handleIncomingIntent(incoming: Intent?, isRestoredFromSavedState: Boolean = false) {
         if (incoming == null) return
         if ((incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return
+        }
+        if (isRestoredFromSavedState) {
+            // Activity is being recreated from savedInstanceState; do not re-consume an
+            // un-cleared launch Intent from ActivityRecord, and sanitize it to ACTION_MAIN.
+            clearConsumedIntent()
             return
         }
 
@@ -244,6 +250,7 @@ class MainActivity : BridgeActivity() {
             input = input,
             isPluginReady = plugin != null,
             isWebViewLoaded = webViewPageLoaded && bridge?.webView != null,
+            isRestoredFromSavedState = isRestoredFromSavedState,
             nextSeq = { shareContentSeq.incrementAndGet() },
             onClearConsumedIntent = ::clearConsumedIntent,
             onDeliverOAuthImmediately = { rawUrl ->
@@ -315,11 +322,8 @@ class MainActivity : BridgeActivity() {
         candidateUris: List<Uri>,
     ) {
         val rawUriStrings = candidateUris.map { it.toString() }
-        val dedupeKey = "$action:${rawUriStrings.joinToString("|")}"
-        if (!intentState.markConsumedIfNew(MainActivityIntentState.KIND_EXTERNAL_AUDIO, dedupeKey)) {
-            clearConsumedIntent()
-            return
-        }
+        // External audio intents are repeatable user actions; clear the consumed Intent immediately
+        // without permanent fingerprint blocking so reopening the same audio file always succeeds.
         clearConsumedIntent()
 
         val hasAnyValidContentUri = candidateUris.any { uri ->
