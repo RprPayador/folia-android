@@ -3,4 +3,8 @@
     <style name="AppTheme" parent="Base.AppTheme">
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
+
+    <style name="AppTheme.FullScreenDialog" parent="Base.AppTheme.FullScreenDialog">
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
 </resources>

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import {
+    ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT,
     getAndroidNativePlugin,
     isAndroidApp,
     type AndroidGestureExclusionRect,
@@ -220,9 +221,14 @@ export const useAndroidGestureExclusion = (
         }
 
         const onLayoutEvent = () => scheduleSync();
+        const onGestureExclusionResync = () => {
+            lastSignatureRef.current = null;
+            scheduleSync();
+        };
         window.addEventListener('resize', onLayoutEvent, { passive: true });
         window.addEventListener('orientationchange', onLayoutEvent, { passive: true });
         window.addEventListener('scroll', onLayoutEvent, { passive: true, capture: true });
+        window.addEventListener(ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT, onGestureExclusionResync, { passive: true });
         const visualViewport = window.visualViewport;
         visualViewport?.addEventListener('resize', onLayoutEvent, { passive: true });
 
@@ -240,6 +246,7 @@ export const useAndroidGestureExclusion = (
             window.removeEventListener('resize', onLayoutEvent);
             window.removeEventListener('orientationchange', onLayoutEvent);
             window.removeEventListener('scroll', onLayoutEvent, true);
+            window.removeEventListener(ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT, onGestureExclusionResync);
             visualViewport?.removeEventListener('resize', onLayoutEvent);
         };
     }, [syncTriggerKey, throttleMs]);
