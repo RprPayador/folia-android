@@ -689,4 +689,141 @@ class FoliaAndroidPluginLifecycleTest {
         assertTrue("Active SAF export file must be preserved across destroy", activeFile.exists())
         assertFalse("Stale export file must be cleaned up asynchronously", staleFile.exists())
     }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun attachListenerCall(
+        plugin: FoliaAndroidPlugin,
+        eventName: String,
+    ): CapturingPluginCall {
+        val listenerCall = CapturingPluginCall(
+            "addListener",
+            JSObject().apply { put("eventName", eventName) },
+        )
+        val field = com.getcapacitor.Plugin::class.java.getDeclaredField("eventListeners").apply {
+            isAccessible = true
+        }
+        val listeners = field.get(plugin) as MutableMap<String, MutableList<PluginCall>>
+        listeners.getOrPut(eventName) { mutableListOf() }.add(listenerCall)
+        return listenerCall
+    }
+
+    @Test
+    fun emitSystemThemeChangedDispatchesInlineOnMainQueuesOffMainAndRespectsDestroyGuards() {
+        val posted = mutableListOf<Runnable>()
+        var onMainThread = true
+        val plugin = FoliaAndroidPlugin().apply {
+            isOnMainThreadOverride = { onMainThread }
+            mainThreadPosterOverride = { posted.add(it) }
+            mainThreadClearOverride = {}
+        }
+        val listenerCall = attachListenerCall(plugin, "systemThemeChanged")
+        val lightSnapshot = SystemThemeStateTracker.buildSnapshot(
+            mode = NativeThemeMode.LIGHT,
+            systemIsDaylight = false,
+            seq = 3L,
+        )
+        val darkSnapshot = SystemThemeStateTracker.buildSnapshot(
+            mode = NativeThemeMode.DARK,
+            systemIsDaylight = true,
+            seq = 4L,
+        )
+        try {
+            // 1) On main thread: dispatches inline without posting to main handler.
+            plugin.emitSystemThemeChanged(lightSnapshot)
+            assertTrue("Main-thread emit must not enqueue", posted.isEmpty())
+            assertEquals(1, listenerCall.resolveCount.get())
+            assertEquals("light", listenerCall.resolvedData.get()?.getString("mode"))
+            assertEquals(true, listenerCall.resolvedData.get()?.getBoolean("effectiveIsDaylight"))
+            assertEquals(3L, listenerCall.resolvedData.get()?.getLong("seq"))
+
+            // 2) Off main thread: enqueues via postToMainHandler and delivers when executed.
+            onMainThread = false
+            plugin.emitSystemThemeChanged(darkSnapshot)
+            assertEquals(1, posted.size)
+            assertEquals(1, listenerCall.resolveCount.get())
+            posted.removeAt(0).run()
+            assertEquals(2, listenerCall.resolveCount.get())
+            assertEquals("dark", listenerCall.resolvedData.get()?.getString("mode"))
+            assertEquals(false, listenerCall.resolvedData.get()?.getBoolean("effectiveIsDaylight"))
+            assertEquals(4L, listenerCall.resolvedData.get()?.getLong("seq"))
+
+            // 3) Enqueued off main thread, then destroyed before delivery: queued runnable is dropped.
+            plugin.emitSystemThemeChanged(lightSnapshot)
+            assertEquals(1, posted.size)
+            invokeHandleOnDestroy(plugin)
+            posted.removeAt(0).run()
+            assertEquals(2, listenerCall.resolveCount.get())
+
+            // 4) Already destroyed before emit: ignored immediately without enqueueing.
+            plugin.emitSystemThemeChanged(darkSnapshot)
+            assertTrue("Destroyed plugin must not enqueue theme events", posted.isEmpty())
+            assertEquals(2, listenerCall.resolveCount.get())
+        } finally {
+            if (!plugin.isDestroyed.get()) {
+                invokeHandleOnDestroy(plugin)
+            }
+        }
+    }
+
+    @Test
+    fun emitExternalIntentDispatchesInlineOnMainQueuesOffMainAndRespectsDestroyGuards() {
+        val posted = mutableListOf<Runnable>()
+        var onMainThread = true
+        val plugin = FoliaAndroidPlugin().apply {
+            isOnMainThreadOverride = { onMainThread }
+            mainThreadPosterOverride = { posted.add(it) }
+            mainThreadClearOverride = {}
+        }
+        val listenerCall = attachListenerCall(plugin, "externalIntent")
+        val firstIntent = ExternalIntentPayload(
+            seq = 11L,
+            kind = "deeplink",
+            action = Intent.ACTION_VIEW,
+            route = "search",
+            query = "Folia",
+        )
+        val secondIntent = ExternalIntentPayload(
+            seq = 12L,
+            kind = "share",
+            action = Intent.ACTION_SEND,
+            text = "https://example.com/track/42",
+        )
+        try {
+            // 1) On main thread: dispatches inline without enqueueing.
+            plugin.emitExternalIntent(firstIntent)
+            assertTrue("Main-thread emit must not enqueue", posted.isEmpty())
+            assertEquals(1, listenerCall.resolveCount.get())
+            assertEquals("deeplink", listenerCall.resolvedData.get()?.getString("kind"))
+            assertEquals("search", listenerCall.resolvedData.get()?.getString("route"))
+            assertEquals("Folia", listenerCall.resolvedData.get()?.getString("query"))
+            assertEquals(11L, listenerCall.resolvedData.get()?.getLong("seq"))
+
+            // 2) Off main thread: enqueues via postToMainHandler and delivers when executed.
+            onMainThread = false
+            plugin.emitExternalIntent(secondIntent)
+            assertEquals(1, posted.size)
+            assertEquals(1, listenerCall.resolveCount.get())
+            posted.removeAt(0).run()
+            assertEquals(2, listenerCall.resolveCount.get())
+            assertEquals("share", listenerCall.resolvedData.get()?.getString("kind"))
+            assertEquals("https://example.com/track/42", listenerCall.resolvedData.get()?.getString("text"))
+            assertEquals(12L, listenerCall.resolvedData.get()?.getLong("seq"))
+
+            // 3) Enqueued off main thread, then destroyed before delivery: queued runnable is dropped.
+            plugin.emitExternalIntent(firstIntent)
+            assertEquals(1, posted.size)
+            invokeHandleOnDestroy(plugin)
+            posted.removeAt(0).run()
+            assertEquals(2, listenerCall.resolveCount.get())
+
+            // 4) Already destroyed before emit: ignored immediately without enqueueing.
+            plugin.emitExternalIntent(secondIntent)
+            assertTrue("Destroyed plugin must not enqueue external intent events", posted.isEmpty())
+            assertEquals(2, listenerCall.resolveCount.get())
+        } finally {
+            if (!plugin.isDestroyed.get()) {
+                invokeHandleOnDestroy(plugin)
+            }
+        }
+    }
 }
