@@ -4,32 +4,36 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import top.izuna.foliamajor.android.local.AndroidLocalLibraryHelper
 import top.izuna.foliamajor.android.local.AndroidLocalMediaProxy
+import top.izuna.foliamajor.android.local.ExternalAudioStageResult
+import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
+import top.izuna.foliamajor.android.local.ExtractedExternalAudioMetadata
 import top.izuna.foliamajor.android.local.LocalMediaDataSource
 import top.izuna.foliamajor.android.local.LocalMediaFileMeta
 import top.izuna.foliamajor.android.local.OpenedLocalMediaStream
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 
 class ExternalAudioMediaProxyTest {
 
-    private class FakeDataSource(
-        private val files: Map<String, Pair<LocalMediaFileMeta, ByteArray>>,
-        private val covers: Map<String, ByteArray> = emptyMap(),
-    ) : LocalMediaDataSource {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private class FakeDataSource : LocalMediaDataSource {
         override fun getAuthorizedTreeUris(): Set<String> = emptySet()
 
-        override fun queryFileMeta(documentUri: String): LocalMediaFileMeta? = files[documentUri]?.first
+        override fun queryFileMeta(documentUri: String): LocalMediaFileMeta? = null
 
-        override fun openStream(documentUri: String, startOffset: Long): OpenedLocalMediaStream? {
-            val bytes = files[documentUri]?.second ?: return null
-            return OpenedLocalMediaStream(ByteArrayInputStream(bytes), alreadyPositioned = false)
-        }
+        override fun openStream(documentUri: String, startOffset: Long): OpenedLocalMediaStream? = null
 
-        override fun extractEmbeddedCover(documentUri: String): ByteArray? = covers[documentUri]
+        override fun extractEmbeddedCover(documentUri: String): ByteArray? = null
     }
 
     private fun buildExternalProxyQuery(documentUri: String, kind: String? = null): String {
@@ -40,95 +44,141 @@ class ExternalAudioMediaProxyTest {
     }
 
     @Test
-    fun rejectsUnauthorizedExternalAudioUriWith403AndServesAuthorizedWithRangeHeadAndCover() {
-        val authorizedUri = "content://com.android.providers.media.documents/document/audio%3A101"
-        val unauthorizedUri = "content://com.android.providers.media.documents/document/audio%3A999"
+    fun servesStagedExternalAudioWithRangeHeadCoverAndSurvivesProxyRestart() {
+        val cacheDir = tempFolder.newFolder("proxy-staged-audio")
         val audioBytes = "0123456789ABCDEF".toByteArray(StandardCharsets.UTF_8)
         val coverBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
 
+        val stagingStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = {
+                ExtractedExternalAudioMetadata(
+                    durationMs = 123_000L,
+                    title = "Track One",
+                    artist = "Artist One",
+                    album = "Album One",
+                    hasEmbeddedCover = true,
+                )
+            },
+            coverExtractor = { coverBytes },
+        )
         val proxy = AndroidLocalMediaProxy(
-            FakeDataSource(
-                files = mapOf(
-                    authorizedUri to (
-                        LocalMediaFileMeta(
-                            displayName = "track.flac",
-                            mimeType = "audio/flac",
-                            size = audioBytes.size.toLong(),
-                        ) to audioBytes
-                    ),
-                    unauthorizedUri to (
-                        LocalMediaFileMeta(
-                            displayName = "secret.flac",
-                            mimeType = "audio/flac",
-                            size = audioBytes.size.toLong(),
-                        ) to audioBytes
-                    ),
-                ),
-                covers = mapOf(authorizedUri to coverBytes),
-            ),
+            dataSource = FakeDataSource(),
+            externalAudioStagingStore = stagingStore,
         )
 
-        // 1) Unauthorized URI must be strictly 403 Forbidden.
-        val forbidden = proxy.handleRequest("GET", buildExternalProxyQuery(unauthorizedUri), emptyMap())
-        assertEquals(403, forbidden.statusCode)
+        val staged = stagingStore.stageStream(
+            sourceUri = "content://com.android.providers.media.documents/document/audio%3A101",
+            displayName = "track.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream(audioBytes) },
+        ) as ExternalAudioStageResult.Success
+        val stagedUri = staged.entry.stagedUri
 
-        // 2) Authorize external URI for current session.
-        assertTrue(proxy.authorizeExternalAudioUri(authorizedUri))
-        assertTrue(proxy.isAuthorizedExternalAudioUri(authorizedUri))
-        assertFalse(proxy.isAuthorizedExternalAudioUri(unauthorizedUri))
+        // 1) Unknown staged URI must return 403 Forbidden.
+        val unknownStaged = "folia-external-audio://staged/0123456789abcdef0123456789abcdef"
+        assertEquals(403, proxy.handleRequest("GET", buildExternalProxyQuery(unknownStaged), emptyMap()).statusCode)
+        assertTrue(proxy.isAuthorizedExternalAudioUri(stagedUri))
+        assertFalse(proxy.isAuthorizedExternalAudioUri(unknownStaged))
 
-        // 3) Full GET returns 200 with full bytes.
-        val fullResponse = proxy.handleRequest("GET", buildExternalProxyQuery(authorizedUri), emptyMap())
+        // 2) Full GET returns 200 with full bytes.
+        val fullResponse = proxy.handleRequest("GET", buildExternalProxyQuery(stagedUri), emptyMap())
         assertEquals(200, fullResponse.statusCode)
         assertEquals("audio/flac", fullResponse.mimeType)
         assertArrayEquals(audioBytes, fullResponse.stream?.readBytes() ?: fullResponse.body)
 
-        // 4) HEAD returns 200 with Content-Length and empty body.
-        val headResponse = proxy.handleRequest("HEAD", buildExternalProxyQuery(authorizedUri), emptyMap())
+        // 3) HEAD returns 200 with Content-Length.
+        val headResponse = proxy.handleRequest("HEAD", buildExternalProxyQuery(stagedUri), emptyMap())
         assertEquals(200, headResponse.statusCode)
         assertEquals(audioBytes.size.toString(), headResponse.headers["Content-Length"])
 
-        // 5) Range GET returns 206 Partial Content.
+        // 4) Range GET returns 206 Partial Content.
         val rangeResponse = proxy.handleRequest(
             "GET",
-            buildExternalProxyQuery(authorizedUri),
+            buildExternalProxyQuery(stagedUri),
             mapOf("Range" to "bytes=4-9"),
         )
         assertEquals(206, rangeResponse.statusCode)
         assertEquals("bytes 4-9/16", rangeResponse.headers["Content-Range"])
         assertArrayEquals("456789".toByteArray(StandardCharsets.UTF_8), rangeResponse.stream?.readBytes() ?: rangeResponse.body)
 
-        // 6) Embedded cover returns 200 with image bytes.
+        // 5) Embedded cover returns 200 with image bytes.
         val coverResponse = proxy.handleRequest(
             "GET",
-            buildExternalProxyQuery(authorizedUri, kind = "embeddedCover"),
+            buildExternalProxyQuery(stagedUri, kind = "embeddedCover"),
             emptyMap(),
         )
         assertEquals(200, coverResponse.statusCode)
         assertArrayEquals(coverBytes, coverResponse.stream?.readBytes() ?: coverResponse.body)
 
-        // 7) Clearing session allowlist revokes access back to 403.
-        proxy.clearAuthorizedExternalAudioUris()
-        val revoked = proxy.handleRequest("GET", buildExternalProxyQuery(authorizedUri), emptyMap())
-        assertEquals(403, revoked.statusCode)
+        // 6) Simulate process/Activity restart: brand new store + brand new proxy still serve 200, 206, and cover.
+        val restartedStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata(hasEmbeddedCover = true) },
+            coverExtractor = { coverBytes },
+        )
+        val restartedProxy = AndroidLocalMediaProxy(
+            dataSource = FakeDataSource(),
+            externalAudioStagingStore = restartedStore,
+        )
+        val afterRestartRange = restartedProxy.handleRequest(
+            "GET",
+            buildExternalProxyQuery(stagedUri),
+            mapOf("Range" to "bytes=0-3"),
+        )
+        assertEquals(206, afterRestartRange.statusCode)
+        assertArrayEquals("0123".toByteArray(StandardCharsets.UTF_8), afterRestartRange.stream?.readBytes() ?: afterRestartRange.body)
+        val afterRestartCover = restartedProxy.handleRequest(
+            "GET",
+            buildExternalProxyQuery(stagedUri, kind = "embeddedCover"),
+            emptyMap(),
+        )
+        assertEquals(200, afterRestartCover.statusCode)
+        assertArrayEquals(coverBytes, afterRestartCover.stream?.readBytes() ?: afterRestartCover.body)
+
+        // 7) Clearing staged external audio revokes access back to 403.
+        restartedProxy.clearAuthorizedExternalAudioUris()
+        assertEquals(403, restartedProxy.handleRequest("GET", buildExternalProxyQuery(stagedUri), emptyMap()).statusCode)
     }
 
     @Test
-    fun rejectsMalformedOrTraversalUrisAndEnforcesBoundedSessionAllowlist() {
-        val proxy = AndroidLocalMediaProxy(FakeDataSource(emptyMap()))
-        assertFalse(proxy.authorizeExternalAudioUri(""))
-        assertFalse(proxy.authorizeExternalAudioUri("https://example.com/song.mp3"))
-        assertFalse(proxy.authorizeExternalAudioUri("file:///sdcard/../etc/passwd"))
-        assertFalse(proxy.authorizeExternalAudioUri("content://provider/../../secret"))
+    fun rejectsFileUrisTraversalAndSymlinksWith403() {
+        val cacheDir = tempFolder.newFolder("proxy-security")
+        val privateFile = tempFolder.newFile("private_prefs.xml").apply { writeText("<secret/>") }
+        val stagingStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata() },
+            coverExtractor = { null },
+        )
+        val proxy = AndroidLocalMediaProxy(
+            dataSource = FakeDataSource(),
+            externalAudioStagingStore = stagingStore,
+        )
 
-        // Authorize MAX + 2 URIs and verify oldest two are evicted.
-        val total = AndroidLocalMediaProxy.MAX_AUTHORIZED_EXTERNAL_AUDIO_URIS + 2
-        for (i in 1..total) {
-            assertTrue(proxy.authorizeExternalAudioUri("content://media/audio/$i"))
+        val forbiddenUris = listOf(
+            "",
+            "file://${privateFile.absolutePath}",
+            "file:///data/data/top.izuna.foliamajor.android/shared_prefs/auth.xml",
+            "file:///sdcard/../etc/passwd",
+            "https://example.com/song.mp3",
+            "content://com.android.providers.media.documents/document/audio%3A101",
+            "folia-external-audio://staged/../../etc/passwd",
+        )
+        for (uri in forbiddenUris) {
+            assertEquals("Expected 403 for $uri", 403, proxy.handleRequest("GET", buildExternalProxyQuery(uri), emptyMap()).statusCode)
         }
-        assertFalse(proxy.isAuthorizedExternalAudioUri("content://media/audio/1"))
-        assertFalse(proxy.isAuthorizedExternalAudioUri("content://media/audio/2"))
-        assertTrue(proxy.isAuthorizedExternalAudioUri("content://media/audio/3"))
-        assertTrue(proxy.isAuthorizedExternalAudioUri("content://media/audio/$total"))
+
+        // Stage a valid entry, then swap its file on disk with a symlink outside stagingDir.
+        val staged = stagingStore.stageStream(
+            sourceUri = "content://com.android.providers.media.documents/document/audio%3A102",
+            displayName = "legit.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("audio-data".toByteArray()) },
+        ) as ExternalAudioStageResult.Success
+        val stagedFile = File(File(cacheDir, ExternalAudioStagingStore.STAGING_CACHE_SUBDIR), staged.entry.fileName)
+        assertTrue(stagedFile.delete())
+        Files.createSymbolicLink(stagedFile.toPath(), privateFile.toPath())
+
+        assertEquals(403, proxy.handleRequest("GET", buildExternalProxyQuery(staged.entry.stagedUri), emptyMap()).statusCode)
     }
 }

@@ -27,6 +27,7 @@ import {
     runAndroidBackHandlers,
     subscribeAndroidBackHandlerCount,
     type AndroidAudioInterruptionEvent,
+    type AndroidExternalAudioItem,
     type AndroidExternalIntentEvent,
     type AndroidMediaActionEvent,
     type AndroidMediaStatePayload,
@@ -56,6 +57,7 @@ import { useSearchNavigationStore } from '../stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { setStatusMessage } from '../stores/useStatusMessageStore';
 import { logPlaybackFailure } from '../utils/playbackFailure';
+import { buildImportedMetadataSnapshot } from '../utils/localSongMetadata';
 import { getContrastRatio } from '../utils/themeColorMath';
 import { useAndroidGestureExclusion } from './useAndroidGestureExclusion';
 
@@ -78,7 +80,7 @@ export interface UseAndroidNativeBridgeOptions {
     onNavigateHome: () => void;
     onNavigateToPlayer?: () => void;
     onNavigateBackFromLattice?: () => void;
-    onPlayExternalAudio?: (song: LocalSong) => Promise<void> | void;
+    onPlayExternalAudio?: (song: LocalSong, queue?: LocalSong[]) => Promise<void> | void;
     onCloseOverlay: () => boolean;
     onPlay: () => Promise<void> | void;
     onPause: () => void;
@@ -261,14 +263,46 @@ export const shouldUseDarkAndroidBarIcons = ({
         : isDaylight;
 };
 
+const EXTERNAL_AUDIO_FAILURE_REASONS = new Set([
+    'invalid_audio_uri',
+    'file_too_large',
+    'unsupported_audio_format',
+    'unreadable_audio',
+    'audio_authorization_failed',
+]);
+
 const stripAudioExtension = (rawName: string): string => (
     rawName.replace(/\.(?:mp3|flac|wav|ogg|opus|m4a|aac|webm|wma|aiff|alac)$/i, '').trim()
 );
 
-const buildExternalAudioLocalSong = (payload: AndroidExternalIntentEvent): LocalSong => {
-    const audioUri = payload.audioUri?.trim() || '';
+const normalizePositiveInt = (value: number | null | undefined): number => (
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0
+);
+
+export const buildExternalAudioLocalSong = (
+    payload: Pick<
+        AndroidExternalAudioItem,
+        | 'audioUri'
+        | 'mimeType'
+        | 'displayName'
+        | 'durationMs'
+        | 'fileSize'
+        | 'title'
+        | 'artist'
+        | 'album'
+        | 'hasEmbeddedCover'
+    >,
+): LocalSong => {
+    const audioUri = payload.audioUri.trim();
     const rawDisplayName = payload.displayName?.trim() || 'External Audio';
-    const title = stripAudioExtension(rawDisplayName) || rawDisplayName;
+    const fallbackTitle = stripAudioExtension(rawDisplayName) || rawDisplayName;
+    const importedMetadata = buildImportedMetadataSnapshot({
+        fileName: rawDisplayName,
+        embeddedTitle: payload.title ?? undefined,
+        fallbackTitle,
+        embeddedArtist: payload.artist ?? undefined,
+        embeddedAlbum: payload.album ?? undefined,
+    });
     const mimeType = payload.mimeType?.trim() || 'audio/*';
     return {
         id: `android-external-audio:${audioUri}`,
@@ -276,21 +310,38 @@ const buildExternalAudioLocalSong = (payload: AndroidExternalIntentEvent): Local
         filePath: audioUri,
         androidTreeUri: ANDROID_EXTERNAL_AUDIO_TREE_URI,
         androidDocumentUri: audioUri,
-        androidHasEmbeddedCover: true,
-        duration: 0,
-        fileSize: 0,
+        androidHasEmbeddedCover: typeof payload.hasEmbeddedCover === 'boolean' ? payload.hasEmbeddedCover : true,
+        duration: normalizePositiveInt(payload.durationMs),
+        fileSize: normalizePositiveInt(payload.fileSize),
         mimeType,
         addedAt: Date.now(),
-        title,
+        title: importedMetadata.title,
         titleOrigin: 'import',
-        importedMetadata: {
-            title,
-            titleSource: 'filename',
-            artistNames: [],
-            albumName: '',
-        },
+        importedMetadata,
         noAutoMatch: true,
     };
+};
+
+export const buildExternalAudioLocalSongs = (payload: AndroidExternalIntentEvent): LocalSong[] => {
+    const items = Array.isArray(payload.audioItems)
+        ? payload.audioItems.filter(item => Boolean(item.audioUri.trim()))
+        : [];
+    if (items.length > 0) {
+        return items.map(item => buildExternalAudioLocalSong(item));
+    }
+    const audioUri = payload.audioUri?.trim() || '';
+    if (!audioUri) return [];
+    return [buildExternalAudioLocalSong({
+        audioUri,
+        mimeType: payload.mimeType,
+        displayName: payload.displayName,
+        durationMs: payload.durationMs,
+        fileSize: payload.fileSize,
+        title: payload.title,
+        artist: payload.artist,
+        album: payload.album,
+        hasEmbeddedCover: payload.hasEmbeddedCover,
+    })];
 };
 
 /**
@@ -1179,22 +1230,22 @@ export const useAndroidNativeBridge = ({
             }
 
             if (payload.kind === 'audio') {
-                const audioUri = payload.audioUri?.trim() || '';
+                const songs = buildExternalAudioLocalSongs(payload);
                 const playExternalAudio = callbacksRef.current.onPlayExternalAudio;
-                if (!audioUri || !playExternalAudio) {
+                if (songs.length === 0 || !playExternalAudio) {
                     setStatusMessage({
                         type: 'error',
                         text: i18n.t('android.system.externalAudioOpenFailed'),
                     });
                     return;
                 }
-                const song = buildExternalAudioLocalSong(payload);
-                void Promise.resolve(playExternalAudio(song))
+                const firstSong = songs[0];
+                void Promise.resolve(playExternalAudio(firstSong, songs))
                     .then(() => {
                         if (disposed) return;
                         setStatusMessage({
                             type: 'info',
-                            text: i18n.t('android.system.externalAudioOpened', { title: song.title }),
+                            text: i18n.t('android.system.externalAudioOpened', { title: firstSong.title }),
                         });
                     })
                     .catch((error: unknown) => {
@@ -1205,6 +1256,14 @@ export const useAndroidNativeBridge = ({
                             text: i18n.t('android.system.externalAudioOpenFailed'),
                         });
                     });
+                return;
+            }
+
+            if (payload.reason && EXTERNAL_AUDIO_FAILURE_REASONS.has(payload.reason)) {
+                setStatusMessage({
+                    type: 'error',
+                    text: i18n.t('android.system.externalAudioOpenFailed'),
+                });
                 return;
             }
 

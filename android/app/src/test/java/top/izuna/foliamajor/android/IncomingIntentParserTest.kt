@@ -2,6 +2,7 @@ package top.izuna.foliamajor.android
 
 import android.content.Intent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -34,7 +35,12 @@ class IncomingIntentParserTest {
         assertTrue(manifest.contains("android:host=\"open\""))
         assertTrue(manifest.contains("android:mimeType=\"audio/*\""))
         assertTrue(manifest.contains("android.intent.action.SEND"))
+        assertTrue(manifest.contains("android.intent.action.SEND_MULTIPLE"))
         assertTrue(manifest.contains("uiMode"))
+        assertFalse(
+            "Manifest must not declare file:// scheme for external audio intents",
+            manifest.contains("android:scheme=\"file\""),
+        )
     }
 
     @Test
@@ -133,24 +139,118 @@ class IncomingIntentParserTest {
 
     @Test
     fun parsesExternalAudioViewIntentsAndGenericShareIntents() {
-        val audioUri = "content://com.android.providers.downloads.documents/document/42"
+        val stagedUri = "folia-external-audio://staged/0123456789abcdef0123456789abcdef"
         val audio = IncomingIntentParser.parse(
             IncomingIntentInput(
                 action = Intent.ACTION_VIEW,
-                dataUri = audioUri,
+                dataUri = stagedUri,
                 mimeType = "audio/flac",
                 displayName = "01 - Night Dancer.flac",
+                stagedAudioItems = listOf(
+                    ExternalAudioIntentItem(
+                        audioUri = stagedUri,
+                        audioProxyUrl = AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(stagedUri),
+                        mimeType = "audio/flac",
+                        displayName = "01 - Night Dancer.flac",
+                        durationMs = 215_000L,
+                        fileSize = 42_000_000L,
+                        title = "Night Dancer",
+                        artist = "imase",
+                        album = "POP CUBE",
+                        hasEmbeddedCover = true,
+                    ),
+                ),
             ),
         )
         val audioPayload = (audio as ParsedIncomingIntent.ExternalIntent).payload
         assertEquals("audio", audioPayload.kind)
-        assertEquals(audioUri, audioPayload.audioUri)
+        assertEquals(stagedUri, audioPayload.audioUri)
         assertEquals("audio/flac", audioPayload.mimeType)
         assertEquals("01 - Night Dancer.flac", audioPayload.displayName)
+        assertEquals(215_000L, audioPayload.durationMs)
+        assertEquals(42_000_000L, audioPayload.fileSize)
+        assertEquals("Night Dancer", audioPayload.title)
+        assertEquals("imase", audioPayload.artist)
+        assertEquals("POP CUBE", audioPayload.album)
+        assertEquals(true, audioPayload.hasEmbeddedCover)
+        assertEquals(1, audioPayload.audioItems?.size)
         assertEquals(
-            AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(audioUri),
+            AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(stagedUri),
             audioPayload.audioProxyUrl,
         )
+
+        // file:// URI must be rejected with invalid_audio_uri.
+        val fileAudio = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "file:///sdcard/Music/secret.mp3",
+                mimeType = "audio/mpeg",
+            ),
+        )
+        val filePayload = (fileAudio as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("unsupported", filePayload.kind)
+        assertEquals("invalid_audio_uri", filePayload.reason)
+
+        // ACTION_SEND audio/* single share.
+        val sendAudio = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_SEND,
+                mimeType = "audio/mpeg",
+                stagedAudioItems = listOf(
+                    ExternalAudioIntentItem(
+                        audioUri = stagedUri,
+                        audioProxyUrl = AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(stagedUri),
+                        mimeType = "audio/mpeg",
+                        displayName = "shared.mp3",
+                        durationMs = 180_000L,
+                        fileSize = 5_000_000L,
+                        title = "Shared Track",
+                        artist = "Shared Artist",
+                        album = "Shared Album",
+                        hasEmbeddedCover = false,
+                    ),
+                ),
+            ),
+        )
+        val sendAudioPayload = (sendAudio as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("audio", sendAudioPayload.kind)
+        assertEquals(stagedUri, sendAudioPayload.audioUri)
+        assertEquals("Shared Track", sendAudioPayload.title)
+        assertEquals(180_000L, sendAudioPayload.durationMs)
+        assertEquals(false, sendAudioPayload.hasEmbeddedCover)
+        assertEquals(1, sendAudioPayload.audioItems?.size)
+
+        // ACTION_SEND_MULTIPLE audio/* multi-track share.
+        val stagedUri2 = "folia-external-audio://staged/fedcba9876543210fedcba9876543210"
+        val sendMulti = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_SEND_MULTIPLE,
+                mimeType = "audio/*",
+                stagedAudioItems = listOf(
+                    ExternalAudioIntentItem(
+                        audioUri = stagedUri,
+                        audioProxyUrl = AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(stagedUri),
+                        mimeType = "audio/flac",
+                        displayName = "01.flac",
+                        title = "Track 1",
+                    ),
+                    ExternalAudioIntentItem(
+                        audioUri = stagedUri2,
+                        audioProxyUrl = AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(stagedUri2),
+                        mimeType = "audio/mpeg",
+                        displayName = "02.mp3",
+                        title = "Track 2",
+                    ),
+                ),
+                skippedAudioCount = 1,
+            ),
+        )
+        val sendMultiPayload = (sendMulti as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("audio", sendMultiPayload.kind)
+        assertEquals(stagedUri, sendMultiPayload.audioUri)
+        assertEquals(2, sendMultiPayload.audioItems?.size)
+        assertEquals("Track 2", sendMultiPayload.audioItems?.get(1)?.title)
+        assertEquals(1, sendMultiPayload.skippedCount)
 
         val share = IncomingIntentParser.parse(
             IncomingIntentInput(

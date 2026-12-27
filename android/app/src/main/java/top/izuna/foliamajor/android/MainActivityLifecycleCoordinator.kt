@@ -219,20 +219,41 @@ internal class MainActivityPendingHandoffCoordinator(
                 onClearConsumedIntent()
                 var payload = parsed.payload
                 if (payload.kind == IncomingIntentParser.KIND_AUDIO) {
-                    val uri = payload.audioUri.orEmpty()
-                    if (!onAuthorizeExternalAudioUri(uri)) {
+                    val items = payload.audioItems.orEmpty()
+                    val urisToCheck = if (items.isNotEmpty()) {
+                        items.map { it.audioUri }
+                    } else {
+                        listOfNotNull(payload.audioUri)
+                    }
+                    if (urisToCheck.isEmpty() || urisToCheck.any { !onAuthorizeExternalAudioUri(it) }) {
                         payload = payload.copy(
                             kind = IncomingIntentParser.KIND_UNSUPPORTED,
+                            audioItems = null,
                             reason = "audio_authorization_failed",
                         )
                     }
                 }
-                if (isPluginReady && isWebViewLoaded) {
-                    onDeliverExternalIntentImmediately(payload)
-                } else {
-                    pendingExternalIntent = payload
-                }
+                deliverOrStageExternalIntent(
+                    payload = payload,
+                    isPluginReady = isPluginReady,
+                    isWebViewLoaded = isWebViewLoaded,
+                    onDeliverExternalIntentImmediately = onDeliverExternalIntentImmediately,
+                )
             }
+        }
+    }
+
+    /** Delivers an already-prepared external intent immediately if WebView & plugin are ready, otherwise stages it for cold-start handoff. */
+    fun deliverOrStageExternalIntent(
+        payload: ExternalIntentPayload,
+        isPluginReady: Boolean,
+        isWebViewLoaded: Boolean,
+        onDeliverExternalIntentImmediately: (ExternalIntentPayload) -> Unit,
+    ) {
+        if (isPluginReady && isWebViewLoaded) {
+            onDeliverExternalIntentImmediately(payload)
+        } else {
+            pendingExternalIntent = payload
         }
     }
 

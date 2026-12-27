@@ -28,7 +28,7 @@ export const ANDROID_SYSTEM_THEME_CHANGED_EVENT = 'folia-android-system-theme-ch
 export const ANDROID_EXTERNAL_INTENT_EVENT = 'folia-android-external-intent';
 /** Window global used to hand off a cold-start external intent payload before React mounts listeners. */
 export const ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL = '__foliaPendingExternalIntent';
-/** Sentinel treeUri shared with AndroidLocalMediaProxy for session-authorized ACTION_VIEW external audio URIs. */
+/** Sentinel treeUri shared with AndroidLocalMediaProxy for staged external audio URIs. */
 export const ANDROID_EXTERNAL_AUDIO_TREE_URI = 'folia-external-audio://session';
 /** Same-origin path intercepted by Android's native WebViewClient for SAF local media streaming. */
 export const ANDROID_LOCAL_MEDIA_PROXY_PATH = '/__folia_local_media';
@@ -234,6 +234,19 @@ export interface AndroidSystemThemeState {
 
 export type AndroidExternalIntentKind = 'share' | 'deeplink' | 'audio' | 'unsupported';
 
+export interface AndroidExternalAudioItem {
+    audioUri: string;
+    audioProxyUrl?: string | null;
+    mimeType?: string | null;
+    displayName?: string | null;
+    durationMs?: number | null;
+    fileSize?: number | null;
+    title?: string | null;
+    artist?: string | null;
+    album?: string | null;
+    hasEmbeddedCover?: boolean | null;
+}
+
 export interface AndroidExternalIntentEvent {
     seq?: number;
     kind: AndroidExternalIntentKind;
@@ -251,6 +264,14 @@ export interface AndroidExternalIntentEvent {
     audioProxyUrl?: string | null;
     mimeType?: string | null;
     displayName?: string | null;
+    durationMs?: number | null;
+    fileSize?: number | null;
+    title?: string | null;
+    artist?: string | null;
+    album?: string | null;
+    hasEmbeddedCover?: boolean | null;
+    audioItems?: AndroidExternalAudioItem[] | null;
+    skippedCount?: number | null;
     reason?: string | null;
 }
 

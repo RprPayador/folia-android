@@ -31,7 +31,9 @@ import top.izuna.foliamajor.android.ai.AiCredentialStatus
 import top.izuna.foliamajor.android.ai.AiProxyRequest
 import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
+import top.izuna.foliamajor.android.local.AndroidLocalLibraryHelper
 import top.izuna.foliamajor.android.local.AndroidSafLocalLibrary
+import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
 import top.izuna.foliamajor.android.local.SafLocalLibraryClient
 import top.izuna.foliamajor.android.media.AudioInterruptionEvent
 import top.izuna.foliamajor.android.media.MediaPlaybackService
@@ -85,6 +87,19 @@ class FoliaAndroidPlugin : Plugin() {
 
         private val mediaActionSeq = AtomicLong(0L)
         private val sourceAuthChangedSeq = AtomicLong(0L)
+        private val activeExternalAudioLock = Any()
+        private var activeExternalAudioId: String? = null
+
+        internal fun setActiveExternalAudioId(stagedId: String?) {
+            val normalized = stagedId?.takeIf { AndroidLocalLibraryHelper.isValidStagedExternalAudioId(it) }
+            synchronized(activeExternalAudioLock) {
+                activeExternalAudioId = normalized
+            }
+        }
+
+        internal fun activeExternalAudioIdsSnapshot(): Set<String> = synchronized(activeExternalAudioLock) {
+            activeExternalAudioId?.let { setOf(it) } ?: emptySet()
+        }
 
         private val CHROMIUM_WEBVIEW_CACHE_DIRS = setOf(
             "webview",
@@ -113,6 +128,7 @@ class FoliaAndroidPlugin : Plugin() {
         internal fun clearAppOwnedCacheDirectory(
             cacheDir: File?,
             activePendingExportIds: Set<String> = emptySet(),
+            activeExternalAudioIds: Set<String> = emptySet(),
             nowMs: Long = System.currentTimeMillis(),
             shareProtectionWindowMs: Long = AndroidFileExportHelper.SHARE_PROTECTION_WINDOW_MS,
         ) {
@@ -127,6 +143,11 @@ class FoliaAndroidPlugin : Plugin() {
                         activePendingExportIds = activePendingExportIds,
                         nowMs = nowMs,
                         shareProtectionWindowMs = shareProtectionWindowMs,
+                    )
+                } else if (child.isDirectory && child.name == ExternalAudioStagingStore.STAGING_CACHE_SUBDIR) {
+                    ExternalAudioStagingStore.cleanStagingCacheForNativeClear(
+                        cacheDir = cacheDir,
+                        protectedIds = activeExternalAudioIds,
                     )
                 } else {
                     child.deleteRecursively()
@@ -943,6 +964,33 @@ class FoliaAndroidPlugin : Plugin() {
         intent.audioProxyUrl?.let { put("audioProxyUrl", it) }
         intent.mimeType?.let { put("mimeType", it) }
         intent.displayName?.let { put("displayName", it) }
+        intent.durationMs?.let { put("durationMs", it) }
+        intent.fileSize?.let { put("fileSize", it) }
+        intent.title?.let { put("title", it) }
+        intent.artist?.let { put("artist", it) }
+        intent.album?.let { put("album", it) }
+        intent.hasEmbeddedCover?.let { put("hasEmbeddedCover", it) }
+        intent.audioItems?.takeIf { it.isNotEmpty() }?.let { items ->
+            val arr = JSArray()
+            for (item in items) {
+                arr.put(
+                    JSObject().apply {
+                        put("audioUri", item.audioUri)
+                        put("audioProxyUrl", item.audioProxyUrl)
+                        put("mimeType", item.mimeType)
+                        put("displayName", item.displayName)
+                        put("durationMs", item.durationMs)
+                        put("fileSize", item.fileSize)
+                        item.title?.let { put("title", it) }
+                        item.artist?.let { put("artist", it) }
+                        item.album?.let { put("album", it) }
+                        put("hasEmbeddedCover", item.hasEmbeddedCover)
+                    },
+                )
+            }
+            put("audioItems", arr)
+        }
+        intent.skippedCount?.takeIf { it > 0 }?.let { put("skippedCount", it) }
         intent.reason?.let { put("reason", it) }
     }
 
@@ -990,6 +1038,7 @@ class FoliaAndroidPlugin : Plugin() {
         val isBuffering = call.getBoolean("isBuffering", false) ?: false
         val requiresNetwork = call.getBoolean("requiresNetwork", true) ?: true
         val mediaId = call.getString("mediaId") ?: ""
+        setActiveExternalAudioId(ExternalAudioStagingStore.extractStagedIdFromMediaId(mediaId))
         val durationMs = (call.getDouble("durationMs") ?: 0.0).toLong().coerceAtLeast(0L)
         val positionMs = (call.getDouble("positionMs") ?: 0.0).toLong().coerceAtLeast(0L)
         val closeAckGeneration = (call.getDouble("closeAckGeneration") ?: 0.0).toLong().coerceAtLeast(0L)
@@ -1036,6 +1085,7 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun clearMediaState(call: PluginCall) {
+        setActiveExternalAudioId(null)
         val clearer = mediaClearDispatcherOverride
         if (clearer != null) {
             clearer.invoke()
@@ -2030,6 +2080,7 @@ class FoliaAndroidPlugin : Plugin() {
                 clearAppOwnedCacheDirectory(
                     cacheDir = resolveCacheDir(),
                     activePendingExportIds = activePendingExportIdsSnapshot(),
+                    activeExternalAudioIds = activeExternalAudioIdsSnapshot(),
                 )
                 safeResolve(call, buildStorageInfoPayload())
             } catch (err: Exception) {

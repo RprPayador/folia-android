@@ -1492,8 +1492,8 @@ export default function App() {
         onNavigateHome: navigateToHome,
         onNavigateToPlayer: navigateToPlayer,
         onNavigateBackFromLattice: navigateBackFromLattice,
-        onPlayExternalAudio: async song => {
-            await onPlayLocalSong(song, [song], { shouldNavigateToPlayer: true });
+        onPlayExternalAudio: async (song, queue) => {
+            await onPlayLocalSong(song, queue && queue.length > 0 ? queue : [song], { shouldNavigateToPlayer: true });
         },
         onCloseOverlay: () => {
             if (useLoginWindowStore.getState().isOpen) {
