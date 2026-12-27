@@ -8,6 +8,8 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
+import okio.source
 import okio.Buffer
 import okio.BufferedSource
 import okio.Okio
@@ -2212,5 +2214,119 @@ class AndroidSourceProxyTest {
         // Second close must be a no-op; resource was closed exactly once in finally.
         rangeStream.close()
         assertEquals(1, resourceCloseCount.get())
+    }
+
+    @Test
+    fun networkTransitionAbortsStaleActiveMediaStreamsWithoutKillingRecoveryStream() {
+        val (store, _) = createStore()
+        val registry = SourceProxyRegistry()
+        val activeHandle = java.util.concurrent.atomic.AtomicLong(101L)
+        val staleClosed = CountDownLatch(1)
+        val staleClosedCount = AtomicInteger(0)
+        val recoveryClosedCount = AtomicInteger(0)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val isStale = req.url.encodedPath.contains("/stale/")
+                val body = object : okhttp3.ResponseBody() {
+                    private val closeCounter = if (isStale) staleClosedCount else recoveryClosedCount
+                    private val blockingStream = object : java.io.InputStream() {
+                        @Volatile
+                        private var closedFlag = false
+                        private var readCount = 0
+
+                        override fun read(): Int {
+                            if (closedFlag) throw IOException("Stream aborted by network transition")
+                            return if (isStale) {
+                                // Block until closed by network transition abort.
+                                while (!closedFlag) {
+                                    Thread.sleep(10)
+                                }
+                                throw IOException("Stream aborted by network transition")
+                            } else {
+                                if (readCount++ < 4) 0x42 else -1
+                            }
+                        }
+
+                        override fun close() {
+                            closedFlag = true
+                            closeCounter.incrementAndGet()
+                            if (isStale) {
+                                staleClosed.countDown()
+                            }
+                        }
+                    }
+
+                    override fun contentType() = "audio/mpeg".toMediaType()
+                    override fun contentLength(): Long = -1L
+                    override fun source(): okio.BufferedSource = blockingStream.source().buffer()
+                    override fun close() {
+                        blockingStream.close()
+                    }
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "audio/mpeg")
+                    .body(body)
+                    .build()
+            })
+            .build()
+
+        val proxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = registry,
+            baseClient = client,
+            currentNetworkHandleProvider = { activeHandle.get() },
+        )
+
+        val staleResponse = proxy.openStreamMedia("https://t4.bcbits.com/stream/stale/mp3-128/1")
+        assertTrue(staleResponse.ok)
+        assertEquals(1, proxy.activeMediaStreamCount())
+
+        // Start a reader thread that would otherwise block on the stale stream.
+        val readerFailed = CountDownLatch(1)
+        val readerThread = Thread {
+            try {
+                staleResponse.stream.read()
+            } catch (_: Exception) {
+                readerFailed.countDown()
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        // Switch network handle: stale stream must be aborted immediately, while a recovery stream
+        // created right after the transition begins must remain intact.
+        activeHandle.set(202L)
+        val deferredAbort = java.util.concurrent.atomic.AtomicReference<Runnable?>(null)
+        val abortedCount = proxy.onNetworkTransition(
+            activeNetworkHandle = 202L,
+            abortDispatcher = { runnable -> deferredAbort.set(runnable) },
+        )
+        assertEquals(1, abortedCount)
+        assertEquals(0, proxy.activeMediaStreamCount())
+
+        // Open recovery stream BEFORE deferred abort executes: must NOT be killed.
+        val recoveryResponse = proxy.openStreamMedia("https://t4.bcbits.com/stream/recovery/mp3-128/2")
+        assertTrue(recoveryResponse.ok)
+        assertEquals(1, proxy.activeMediaStreamCount())
+
+        // Now execute the deferred abort for the stale stream.
+        deferredAbort.get()?.run()
+        assertTrue("Stale stream must be closed on network transition", staleClosed.await(2, TimeUnit.SECONDS))
+        assertTrue("Blocked stale reader must unblock immediately", readerFailed.await(2, TimeUnit.SECONDS))
+        assertTrue(staleClosedCount.get() >= 1)
+
+        // Recovery stream remains readable and unregisters cleanly on close.
+        assertEquals(0, recoveryClosedCount.get())
+        val recoveredBytes = recoveryResponse.stream.use { it.readBytes() }
+        assertEquals(4, recoveredBytes.size)
+        assertEquals(0, proxy.activeMediaStreamCount())
+        readerThread.join(1_000L)
     }
 }

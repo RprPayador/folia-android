@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android
 
+import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 
 enum class NetworkTransportKind(val wireValue: String) {
@@ -15,6 +16,8 @@ data class NetworkSnapshot(
     val connected: Boolean = true,
     val validated: Boolean = true,
     val transport: NetworkTransportKind = NetworkTransportKind.OTHER,
+    val metered: Boolean = false,
+    val dataSaver: Boolean = false,
     val networkHandle: Long = 0L,
     val seq: Long = 0L,
     val reason: String = "initial",
@@ -23,6 +26,7 @@ data class NetworkSnapshot(
 data class NetworkTransitionDecision(
     val snapshot: NetworkSnapshot,
     val shouldEvictConnections: Boolean,
+    val shouldAbortActiveStreams: Boolean = false,
     val shouldNotifyWeb: Boolean,
     val transitionedToOnline: Boolean,
     val transportChanged: Boolean,
@@ -30,7 +34,8 @@ data class NetworkTransitionDecision(
 
 /**
  * Pure-JVM network transition state machine.
- * Deduplicates identical snapshots and flags when OkHttp idle connections should be evicted.
+ * Deduplicates identical snapshots and flags when OkHttp idle connections should be evicted
+ * and when stale active proxy streams should be aborted.
  */
 class NetworkTransitionTracker(
     initial: NetworkSnapshot = NetworkSnapshot(),
@@ -48,22 +53,29 @@ class NetworkTransitionTracker(
         transport: NetworkTransportKind,
         networkHandle: Long = 0L,
         reason: String = "capabilities",
+        metered: Boolean = false,
+        dataSaver: Boolean = false,
     ): NetworkTransitionDecision {
         val prev = currentSnapshot
         val normalizedTransport = if (connected) transport else NetworkTransportKind.NONE
         val normalizedValidated = connected && validated
+        val normalizedMetered = connected && metered
+        val normalizedDataSaver = dataSaver
         val normalizedHandle = if (connected) networkHandle else 0L
 
         val sameLogicalState = initialized &&
             prev.connected == connected &&
             prev.validated == normalizedValidated &&
             prev.transport == normalizedTransport &&
+            prev.metered == normalizedMetered &&
+            prev.dataSaver == normalizedDataSaver &&
             prev.networkHandle == normalizedHandle
 
         if (sameLogicalState) {
             return NetworkTransitionDecision(
                 snapshot = prev,
                 shouldEvictConnections = false,
+                shouldAbortActiveStreams = false,
                 shouldNotifyWeb = false,
                 transitionedToOnline = false,
                 transportChanged = false,
@@ -86,12 +98,15 @@ class NetworkTransitionTracker(
             normalizedHandle != 0L &&
             prev.networkHandle != normalizedHandle
 
-        val shouldEvict = transitionedToOffline || transitionedToOnline || transportChanged || handleChanged
+        val shouldAbortActiveStreams = transitionedToOffline || transportChanged || handleChanged
+        val shouldEvict = shouldAbortActiveStreams || transitionedToOnline
         val nextSeq = prev.seq + 1L
         val next = NetworkSnapshot(
             connected = connected,
             validated = normalizedValidated,
             transport = normalizedTransport,
+            metered = normalizedMetered,
+            dataSaver = normalizedDataSaver,
             networkHandle = normalizedHandle,
             seq = nextSeq,
             reason = reason,
@@ -102,11 +117,14 @@ class NetworkTransitionTracker(
             prev.connected != next.connected ||
             prev.transport != next.transport ||
             prev.validated != next.validated ||
+            prev.metered != next.metered ||
+            prev.dataSaver != next.dataSaver ||
             handleChanged
 
         return NetworkTransitionDecision(
             snapshot = next,
             shouldEvictConnections = shouldEvict,
+            shouldAbortActiveStreams = shouldAbortActiveStreams,
             shouldNotifyWeb = shouldNotify,
             transitionedToOnline = transitionedToOnline,
             transportChanged = transportChanged,
@@ -117,6 +135,7 @@ class NetworkTransitionTracker(
     fun onNetworkLost(
         lostNetworkHandle: Long? = null,
         reason: String = "lost",
+        dataSaver: Boolean? = null,
     ): NetworkTransitionDecision {
         val prev = currentSnapshot
         // Ignore stale onLost callback for a network that was already superseded by a newer handle.
@@ -131,6 +150,7 @@ class NetworkTransitionTracker(
             return NetworkTransitionDecision(
                 snapshot = prev,
                 shouldEvictConnections = false,
+                shouldAbortActiveStreams = false,
                 shouldNotifyWeb = false,
                 transitionedToOnline = false,
                 transportChanged = false,
@@ -142,6 +162,8 @@ class NetworkTransitionTracker(
             transport = NetworkTransportKind.NONE,
             networkHandle = 0L,
             reason = reason,
+            metered = false,
+            dataSaver = dataSaver ?: prev.dataSaver,
         )
     }
 
@@ -166,5 +188,21 @@ class NetworkTransitionTracker(
             }
             return Triple(true, validated, transport)
         }
+
+        fun resolveMetered(
+            capabilities: NetworkCapabilities?,
+            activeNetworkMetered: Boolean? = null,
+        ): Boolean {
+            if (capabilities != null) {
+                if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    return false
+                }
+                return !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            }
+            return activeNetworkMetered == true
+        }
+
+        fun isDataSaverRestricted(restrictBackgroundStatus: Int): Boolean =
+            restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
     }
 }

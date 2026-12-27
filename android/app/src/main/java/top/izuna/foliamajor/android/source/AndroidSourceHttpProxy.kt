@@ -22,6 +22,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.regex.Matcher
 
 /**
@@ -244,6 +246,7 @@ internal class RangeAwareProxyInputStream(
     delegate: InputStream,
     private val resource: Closeable?,
     preSkippedBytes: Long = 0L,
+    private val onClose: (() -> Unit)? = null,
 ) : FilterInputStream(delegate) {
     private val closed = AtomicBoolean(false)
     private var preSkippedRemaining: Long = preSkippedBytes.coerceAtLeast(0L)
@@ -306,6 +309,8 @@ internal class RangeAwareProxyInputStream(
                     "FoliaSourceHttpProxy",
                     "[RangeAwareProxyInputStream] Failed to close upstream response (${err.javaClass.simpleName})",
                 )
+            } finally {
+                onClose?.invoke()
             }
         }
     }
@@ -414,8 +419,76 @@ class AndroidSourceHttpProxy(
     private val streamBodyReadTimeoutMs: Long = DEFAULT_STREAM_BODY_READ_TIMEOUT_MS,
     private val requestTag: Any? = null,
     private val isNetworkOnline: () -> Boolean = { true },
+    private val currentNetworkHandleProvider: () -> Long = { 0L },
 ) {
+    private class ActiveMediaStream(
+        val id: Long,
+        val generation: Long,
+        val networkHandle: Long,
+        val call: Call,
+    ) {
+        val response = AtomicReference<Closeable?>(null)
+        val closed = AtomicBoolean(false)
+
+        fun abort() {
+            if (!closed.compareAndSet(false, true)) return
+            try {
+                call.cancel()
+            } catch (_: Exception) {
+                // Best-effort call cancellation to unblock socket read immediately.
+            }
+            try {
+                response.getAndSet(null)?.close()
+            } catch (_: Exception) {
+                // Best-effort response close.
+            }
+        }
+    }
+
     private val coverSemaphore = Semaphore(maxConcurrentCoverFetches.coerceAtLeast(1), true)
+    private val streamIdSeq = AtomicLong(0L)
+    private val currentNetworkGeneration = AtomicLong(0L)
+    private val activeMediaStreams = ConcurrentHashMap<Long, ActiveMediaStream>()
+
+    internal fun activeMediaStreamCount(): Int = activeMediaStreams.size
+
+    /**
+     * Advances the network generation synchronously and aborts all active media proxy streams
+     * created before this transition (or bound to a stale [activeNetworkHandle]), without
+     * affecting recovery streams opened after the transition begins.
+     */
+    fun onNetworkTransition(
+        activeNetworkHandle: Long = 0L,
+        abortDispatcher: ((Runnable) -> Unit)? = null,
+    ): Int {
+        val nextGeneration = currentNetworkGeneration.incrementAndGet()
+        val staleStreams = ArrayList<ActiveMediaStream>()
+        val iterator = activeMediaStreams.entries.iterator()
+        while (iterator.hasNext()) {
+            val (_, stream) = iterator.next()
+            val isStaleGeneration = stream.generation < nextGeneration
+            val isStaleHandle = activeNetworkHandle != 0L &&
+                stream.networkHandle != 0L &&
+                stream.networkHandle != activeNetworkHandle
+            if (isStaleGeneration || isStaleHandle) {
+                if (activeMediaStreams.remove(stream.id, stream)) {
+                    staleStreams.add(stream)
+                }
+            }
+        }
+        if (staleStreams.isEmpty()) return 0
+        val abortTask = Runnable {
+            for (stream in staleStreams) {
+                stream.abort()
+            }
+        }
+        if (abortDispatcher != null) {
+            abortDispatcher(abortTask)
+        } else {
+            abortTask.run()
+        }
+        return staleStreams.size
+    }
 
     companion object {
         private const val TAG = "FoliaSourceHttpProxy"
@@ -1237,67 +1310,103 @@ class AndroidSourceHttpProxy(
                     rangeHeader = rangeHeader,
                     isHead = isHead,
                 )
-                val res = streamClient.newCall(reqBuilder.build()).execute()
-                if (res.code in setOf(301, 302, 303, 307, 308)) {
-                    val location = res.header("Location")?.trim()
-                    res.close()
-                    if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
-                        val resolved = try {
-                            currentUri.resolve(location)
-                        } catch (err: Exception) {
-                            Log.w(TAG, "[openStreamMedia] Failed to resolve redirect Location host=${currentUri.host} (${err.javaClass.simpleName})")
-                            null
-                        }
-                        if (resolved == null || !registry.isMediaUrlAllowed(resolved.toString())) {
-                            Log.w(TAG, "[openStreamMedia] Blocked redirect host=${resolved?.host ?: "<invalid>"}")
-                            return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
-                        }
-                        currentUri = resolved
-                        hops += 1
-                        continue
-                    }
+                val streamGeneration = currentNetworkGeneration.get()
+                val streamNetworkHandle = currentNetworkHandleProvider()
+                val call = streamClient.newCall(reqBuilder.build())
+                val streamEntry = ActiveMediaStream(
+                    id = streamIdSeq.incrementAndGet(),
+                    generation = streamGeneration,
+                    networkHandle = streamNetworkHandle,
+                    call = call,
+                )
+                activeMediaStreams[streamEntry.id] = streamEntry
+                if (currentNetworkGeneration.get() != streamGeneration) {
+                    activeMediaStreams.remove(streamEntry.id, streamEntry)
+                    streamEntry.abort()
                     return SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
                 }
 
-                val defaultType = inferMediaContentType(currentUri)
-                val contentType = resolveMediaContentType(res.header("Content-Type"), defaultType)
-                val headerLength = res.header("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it >= 0L }
-                val body = res.body
-                val contentLength = headerLength ?: body?.contentLength()?.takeIf { it >= 0L }
-                val contentRange = res.header("Content-Range")
-                val acceptRanges = res.header("Accept-Ranges")?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: if (res.code == 206) "bytes" else null
-                val preSkippedBytes = if (res.code == 206) {
-                    parseContentRangeStart(contentRange) ?: parseRequestRangeStart(rangeHeader) ?: 0L
-                } else {
-                    0L
-                }
-                if (!(res.isSuccessful || res.code == 206)) {
-                    Log.w(
-                        TAG,
-                        "[openStreamMedia] Non-OK upstream host=${currentUri.host} status=${res.code} range=${rangeHeader ?: "none"} contentType=$contentType",
+                var handedOffToStream = false
+                try {
+                    val res = call.execute()
+                    if (res.code in setOf(301, 302, 303, 307, 308)) {
+                        val location = res.header("Location")?.trim()
+                        res.close()
+                        if (!location.isNullOrEmpty() && hops < MAX_REDIRECTS) {
+                            val resolved = try {
+                                currentUri.resolve(location)
+                            } catch (err: Exception) {
+                                Log.w(TAG, "[openStreamMedia] Failed to resolve redirect Location host=${currentUri.host} (${err.javaClass.simpleName})")
+                                null
+                            }
+                            if (resolved == null || !registry.isMediaUrlAllowed(resolved.toString())) {
+                                Log.w(TAG, "[openStreamMedia] Blocked redirect host=${resolved?.host ?: "<invalid>"}")
+                                return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
+                            }
+                            currentUri = resolved
+                            hops += 1
+                            continue
+                        }
+                        return SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
+                    }
+
+                    val defaultType = inferMediaContentType(currentUri)
+                    val contentType = resolveMediaContentType(res.header("Content-Type"), defaultType)
+                    val headerLength = res.header("Content-Length")?.trim()?.toLongOrNull()?.takeIf { it >= 0L }
+                    val body = res.body
+                    val contentLength = headerLength ?: body?.contentLength()?.takeIf { it >= 0L }
+                    val contentRange = res.header("Content-Range")
+                    val acceptRanges = res.header("Accept-Ranges")?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: if (res.code == 206) "bytes" else null
+                    val preSkippedBytes = if (res.code == 206) {
+                        parseContentRangeStart(contentRange) ?: parseRequestRangeStart(rangeHeader) ?: 0L
+                    } else {
+                        0L
+                    }
+                    if (!(res.isSuccessful || res.code == 206)) {
+                        Log.w(
+                            TAG,
+                            "[openStreamMedia] Non-OK upstream host=${currentUri.host} status=${res.code} range=${rangeHeader ?: "none"} contentType=$contentType",
+                        )
+                    }
+                    val stream: InputStream = if (isHead || body == null) {
+                        res.close()
+                        ByteArrayInputStream(ByteArray(0))
+                    } else {
+                        streamEntry.response.set(res)
+                        if (streamEntry.closed.get() || currentNetworkGeneration.get() != streamGeneration) {
+                            activeMediaStreams.remove(streamEntry.id, streamEntry)
+                            streamEntry.abort()
+                            res.close()
+                            return SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
+                        }
+                        body.source().timeout().timeout(streamBodyReadTimeoutMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+                        handedOffToStream = true
+                        RangeAwareProxyInputStream(
+                            BufferedInputStream(body.byteStream(), STREAM_READ_BUFFER_BYTES),
+                            res,
+                            preSkippedBytes = preSkippedBytes,
+                            onClose = {
+                                streamEntry.closed.set(true)
+                                streamEntry.response.set(null)
+                                activeMediaStreams.remove(streamEntry.id, streamEntry)
+                            },
+                        )
+                    }
+                    return SourceStreamResponse(
+                        ok = res.isSuccessful || res.code == 206,
+                        status = res.code,
+                        contentType = contentType,
+                        stream = stream,
+                        contentLength = contentLength,
+                        contentRange = contentRange,
+                        acceptRanges = acceptRanges,
                     )
+                } finally {
+                    if (!handedOffToStream) {
+                        activeMediaStreams.remove(streamEntry.id, streamEntry)
+                    }
                 }
-                val stream: InputStream = if (isHead || body == null) {
-                    res.close()
-                    ByteArrayInputStream(ByteArray(0))
-                } else {
-                    body.source().timeout().timeout(streamBodyReadTimeoutMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
-                    RangeAwareProxyInputStream(
-                        BufferedInputStream(body.byteStream(), STREAM_READ_BUFFER_BYTES),
-                        res,
-                        preSkippedBytes = preSkippedBytes,
-                    )
-                }
-                return SourceStreamResponse(
-                    ok = res.isSuccessful || res.code == 206,
-                    status = res.code,
-                    contentType = contentType,
-                    stream = stream,
-                    contentLength = contentLength,
-                    contentRange = contentRange,
-                    acceptRanges = acceptRanges,
-                )
             }
             SourceStreamResponse(false, 502, "text/plain", ByteArrayInputStream(ByteArray(0)))
         } catch (err: Exception) {

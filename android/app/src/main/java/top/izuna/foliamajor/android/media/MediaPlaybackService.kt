@@ -15,6 +15,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -37,6 +39,7 @@ import androidx.core.content.ContextCompat
 import androidx.media.MediaBrowserServiceCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import androidx.media.session.MediaButtonReceiver
+import okhttp3.CacheControl
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -46,6 +49,7 @@ import top.izuna.foliamajor.android.Base64Compat
 import top.izuna.foliamajor.android.DEFAULT_SDK_INT_PROVIDER
 import top.izuna.foliamajor.android.FoliaHttpClients
 import top.izuna.foliamajor.android.MainActivity
+import top.izuna.foliamajor.android.NetworkTransitionTracker
 import top.izuna.foliamajor.android.R
 import top.izuna.foliamajor.android.SdkIntProvider
 import top.izuna.foliamajor.android.isAtLeastSdk
@@ -65,6 +69,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+
+internal data class ArtworkNetworkPolicy(
+    val online: Boolean = true,
+    val dataSaverRestricted: Boolean = false,
+) {
+    fun shouldPreferCacheOnly(forceRefresh: Boolean = false): Boolean =
+        !forceRefresh && (!online || dataSaverRestricted)
+}
 
 data class MediaPlaybackStateSnapshot(
     val title: String,
@@ -901,6 +913,30 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     }
 
     internal open fun artworkCallFactory(): Call.Factory = artworkClientLazy.value
+
+    internal var artworkNetworkPolicyProvider: (() -> ArtworkNetworkPolicy)? = null
+
+    internal fun resolveArtworkNetworkPolicy(): ArtworkNetworkPolicy {
+        artworkNetworkPolicyProvider?.let { return it.invoke() }
+        return try {
+            val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return ArtworkNetworkPolicy()
+            val activeNetwork = cm.activeNetwork
+            val caps = activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            val dataSaverRestricted = if (isAtLeastSdk(Build.VERSION_CODES.N, sdkIntProvider)) {
+                NetworkTransitionTracker.isDataSaverRestricted(cm.restrictBackgroundStatus)
+            } else {
+                false
+            }
+            ArtworkNetworkPolicy(
+                online = online,
+                dataSaverRestricted = dataSaverRestricted,
+            )
+        } catch (_: Exception) {
+            ArtworkNetworkPolicy()
+        }
+    }
 
     internal open fun submitInlineArtworkDecodeTask(task: Runnable): Future<*>? =
         inlineArtworkExecutorLazy.value.submit(task)
@@ -2016,25 +2052,49 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
-    private fun fetchArtworkAsync(url: String) {
-        if (!isAliveForUpdates() || url != currentCoverUrl) return
-        val reqBuilder = try {
-            Request.Builder()
-                .url(url)
-                .tag(artworkScopeTag)
-                .header("User-Agent", ARTWORK_USER_AGENT)
-                .header("Accept", "image/*,*/*;q=0.8")
-                .apply {
-                    resolveArtworkReferer(url)?.let { referer ->
-                        header("Referer", referer)
-                    }
+    private fun buildArtworkRequest(url: String, cacheControl: CacheControl? = null): Request? = try {
+        Request.Builder()
+            .url(url)
+            .tag(artworkScopeTag)
+            .header("User-Agent", ARTWORK_USER_AGENT)
+            .header("Accept", "image/*,*/*;q=0.8")
+            .apply {
+                resolveArtworkReferer(url)?.let { referer ->
+                    header("Referer", referer)
                 }
-        } catch (err: Exception) {
-            Log.w(TAG, "[Artwork] Failed to build artwork request (${err.javaClass.simpleName})")
-            return
-        }
+                if (cacheControl != null) {
+                    cacheControl(cacheControl)
+                }
+            }
+            .build()
+    } catch (err: Exception) {
+        Log.w(TAG, "[Artwork] Failed to build artwork request (${err.javaClass.simpleName})")
+        null
+    }
 
-        val call = artworkCallFactory().newCall(reqBuilder.build())
+    internal fun fetchArtworkAsync(url: String, forceRefresh: Boolean = false) {
+        if (!isAliveForUpdates() || url != currentCoverUrl) return
+        val policy = resolveArtworkNetworkPolicy()
+        val preferCacheOnly = policy.shouldPreferCacheOnly(forceRefresh = forceRefresh)
+        enqueueArtworkRequest(
+            url = url,
+            cacheOnly = preferCacheOnly,
+            allowCacheFallback = !preferCacheOnly,
+        )
+    }
+
+    private fun enqueueArtworkRequest(
+        url: String,
+        cacheOnly: Boolean,
+        allowCacheFallback: Boolean,
+    ) {
+        if (!isAliveForUpdates() || url != currentCoverUrl) return
+        val request = buildArtworkRequest(
+            url = url,
+            cacheControl = if (cacheOnly) CacheControl.FORCE_CACHE else null,
+        ) ?: return
+
+        val call = artworkCallFactory().newCall(request)
         activeArtworkCall.getAndSet(call)?.cancel()
         if (!isAliveForUpdates() || url != currentCoverUrl) {
             activeArtworkCall.compareAndSet(call, null)
@@ -2045,17 +2105,31 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 activeArtworkCall.compareAndSet(call, null)
-                // Keep empty artwork on network errors or cancellation
-                if (!call.isCanceled()) {
-                    Log.w(TAG, "[Artwork] Failed to fetch artwork (${e.javaClass.simpleName})")
+                if (call.isCanceled()) return
+                if (allowCacheFallback && isAliveForUpdates() && url == currentCoverUrl) {
+                    Log.w(TAG, "[Artwork] Network artwork fetch failed (${e.javaClass.simpleName}); falling back to disk cache")
+                    enqueueArtworkRequest(
+                        url = url,
+                        cacheOnly = true,
+                        allowCacheFallback = false,
+                    )
+                    return
                 }
+                // Keep empty artwork on cache miss, network errors, or cancellation.
+                Log.w(TAG, "[Artwork] Failed to fetch artwork (${e.javaClass.simpleName})")
             }
 
             override fun onResponse(call: Call, response: Response) {
+                var shouldTriggerCacheFallback = false
                 try {
                     response.use { res ->
                         if (call.isCanceled() || !isAliveForUpdates() || url != currentCoverUrl) return
-                        if (!res.isSuccessful) return
+                        if (!res.isSuccessful) {
+                            if (allowCacheFallback) {
+                                shouldTriggerCacheFallback = true
+                            }
+                            return@use
+                        }
                         val body = res.body ?: return
                         val contentLength = body.contentLength()
                         if (contentLength > MAX_ARTWORK_BYTES.toLong()) return
@@ -2077,6 +2151,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     Log.w(TAG, "[Artwork] Failed to process artwork response (${err.javaClass.simpleName})")
                 } finally {
                     activeArtworkCall.compareAndSet(call, null)
+                }
+                if (shouldTriggerCacheFallback && !call.isCanceled() && isAliveForUpdates() && url == currentCoverUrl) {
+                    enqueueArtworkRequest(
+                        url = url,
+                        cacheOnly = true,
+                        allowCacheFallback = false,
+                    )
                 }
             }
         })

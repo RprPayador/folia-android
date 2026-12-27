@@ -3128,4 +3128,212 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.actionListener = previousListener
         }
     }
+
+    @Test
+    fun fetchArtworkUsesForceCacheWhenOfflineOrDataSaverAndFallsBackToCacheOnFailureOrNonSuccess() {
+        val tempCacheRoot = java.nio.file.Files.createTempDirectory("folia-artwork-fallback-test").toFile()
+        val serverHits = AtomicInteger(0)
+        val serverMode = java.util.concurrent.atomic.AtomicReference("ok")
+        val imagePayload = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4)
+
+        val serverSocket = java.net.ServerSocket(0)
+        val serverThread = Thread {
+            try {
+                while (!serverSocket.isClosed) {
+                    val socket = serverSocket.accept()
+                    socket.use { s ->
+                        val hit = serverHits.incrementAndGet()
+                        val reader = s.getInputStream().bufferedReader()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        when (serverMode.get()) {
+                            "fail-reset" -> {
+                                // Close immediately without response to trigger IOException in OkHttp.
+                                return@use
+                            }
+                            "http-503" -> {
+                                val resp = (
+                                    "HTTP/1.1 503 Service Unavailable\r\n" +
+                                        "Content-Length: 0\r\n" +
+                                        "Connection: close\r\n\r\n"
+                                    ).toByteArray()
+                                s.getOutputStream().write(resp)
+                                s.getOutputStream().flush()
+                            }
+                            else -> {
+                                val header = (
+                                    "HTTP/1.1 200 OK\r\n" +
+                                        "Content-Type: image/png\r\n" +
+                                        "Cache-Control: public, max-age=3600\r\n" +
+                                        "Content-Length: ${imagePayload.size}\r\n" +
+                                        "X-Hit: $hit\r\n" +
+                                        "Connection: close\r\n\r\n"
+                                    ).toByteArray()
+                                val out = s.getOutputStream()
+                                out.write(header)
+                                out.write(imagePayload)
+                                out.flush()
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Server socket closed at end of test.
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            val coverUrl = "http://127.0.0.1:${serverSocket.localPort}/cover-fallback.png"
+            val artworkClient = FoliaHttpClients.artworkClientForDir(tempCacheRoot)
+            val fakeBitmap = allocateTestBitmap()
+
+            // Warm the shared cover disk cache with an initial online fetch.
+            val warmRequest = okhttp3.Request.Builder()
+                .url(coverUrl)
+                .header("User-Agent", "FoliaAndroid/1.0")
+                .header("Accept", "image/*,*/*;q=0.8")
+                .build()
+            artworkClient.newCall(warmRequest).execute().use { res ->
+                assertEquals(200, res.code)
+                assertEquals(imagePayload.size, res.body?.bytes()?.size)
+            }
+            assertEquals(1, serverHits.get())
+
+            // 1) Offline policy prefers FORCE_CACHE and renders cached bitmap with 0 upstream requests.
+            val offlineLatch = CountDownLatch(1)
+            val offlineService = TestMediaPlaybackService().apply {
+                customCallFactory = artworkClient
+                artworkNetworkPolicyProvider = {
+                    top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(
+                        online = false,
+                        dataSaverRestricted = false,
+                    )
+                }
+                onDecodeBytes = { bytes ->
+                    if (bytes.contentEquals(imagePayload)) {
+                        offlineLatch.countDown()
+                        fakeBitmap
+                    } else {
+                        null
+                    }
+                }
+                currentCoverUrl = coverUrl
+            }
+            offlineService.fetchArtworkAsync(coverUrl)
+            assertTrue("Expected offline FORCE_CACHE hit", offlineLatch.await(3, TimeUnit.SECONDS))
+            assertEquals(1, serverHits.get())
+
+            // 2) Data Saver restricted policy also prefers FORCE_CACHE when forceRefresh=false.
+            val dataSaverLatch = CountDownLatch(1)
+            val dataSaverService = TestMediaPlaybackService().apply {
+                customCallFactory = artworkClient
+                artworkNetworkPolicyProvider = {
+                    top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(
+                        online = true,
+                        dataSaverRestricted = true,
+                    )
+                }
+                onDecodeBytes = { bytes ->
+                    if (bytes.contentEquals(imagePayload)) {
+                        dataSaverLatch.countDown()
+                        fakeBitmap
+                    } else {
+                        null
+                    }
+                }
+                currentCoverUrl = coverUrl
+            }
+            dataSaverService.fetchArtworkAsync(coverUrl)
+            assertTrue("Expected Data Saver FORCE_CACHE hit", dataSaverLatch.await(3, TimeUnit.SECONDS))
+            assertEquals(1, serverHits.get())
+
+            // 3) Online network failure (IOException) triggers single FORCE_CACHE fallback and hits cache.
+            val observedCacheControls = CopyOnWriteArrayList<String>()
+            val failureFallbackLatch = CountDownLatch(1)
+            val failingFirstClient = artworkClient.newBuilder()
+                .addInterceptor(Interceptor { chain ->
+                    val req = chain.request()
+                    observedCacheControls.add(req.cacheControl.toString())
+                    if (!req.cacheControl.onlyIfCached) {
+                        throw IOException("Simulated transient network failure")
+                    }
+                    chain.proceed(req)
+                })
+                .build()
+            val failureFallbackService = TestMediaPlaybackService().apply {
+                customCallFactory = failingFirstClient
+                artworkNetworkPolicyProvider = {
+                    top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(
+                        online = true,
+                        dataSaverRestricted = false,
+                    )
+                }
+                onDecodeBytes = { bytes ->
+                    if (bytes.contentEquals(imagePayload)) {
+                        failureFallbackLatch.countDown()
+                        fakeBitmap
+                    } else {
+                        null
+                    }
+                }
+                currentCoverUrl = coverUrl
+            }
+            failureFallbackService.fetchArtworkAsync(coverUrl)
+            assertTrue("Expected IOException -> FORCE_CACHE fallback hit", failureFallbackLatch.await(3, TimeUnit.SECONDS))
+            assertEquals(2, observedCacheControls.size)
+            assertTrue(observedCacheControls[1].contains("only-if-cached"))
+
+            // 4) Non-2xx upstream response triggers single FORCE_CACHE fallback and hits cache.
+            val nonSuccessObserved = CopyOnWriteArrayList<String>()
+            val nonSuccessLatch = CountDownLatch(1)
+            val nonSuccessClient = artworkClient.newBuilder()
+                .addInterceptor(Interceptor { chain ->
+                    val req = chain.request()
+                    nonSuccessObserved.add(req.cacheControl.toString())
+                    if (!req.cacheControl.onlyIfCached) {
+                        return@Interceptor Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(503)
+                            .message("Service Unavailable")
+                            .body("".toResponseBody("text/plain".toMediaType()))
+                            .build()
+                    }
+                    chain.proceed(req)
+                })
+                .build()
+            val nonSuccessService = TestMediaPlaybackService().apply {
+                customCallFactory = nonSuccessClient
+                artworkNetworkPolicyProvider = {
+                    top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(
+                        online = true,
+                        dataSaverRestricted = false,
+                    )
+                }
+                onDecodeBytes = { bytes ->
+                    if (bytes.contentEquals(imagePayload)) {
+                        nonSuccessLatch.countDown()
+                        fakeBitmap
+                    } else {
+                        null
+                    }
+                }
+                currentCoverUrl = coverUrl
+            }
+            nonSuccessService.fetchArtworkAsync(coverUrl)
+            assertTrue("Expected 503 -> FORCE_CACHE fallback hit", nonSuccessLatch.await(3, TimeUnit.SECONDS))
+            assertEquals(2, nonSuccessObserved.size)
+            assertTrue(nonSuccessObserved[1].contains("only-if-cached"))
+        } finally {
+            serverSocket.close()
+            serverThread.join(1_000L)
+            FoliaHttpClients.evictCoverCacheForDir(tempCacheRoot)
+            tempCacheRoot.deleteRecursively()
+        }
+    }
 }
