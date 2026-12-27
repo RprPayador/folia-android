@@ -263,9 +263,13 @@ class MainActivityExternalAudioCoordinatorTest {
         val seq = AtomicLong(0L)
         val delivered = mutableListOf<ExternalIntentPayload>()
         val seenProtectedIds = mutableListOf<Set<String>>()
-        val protectedSnapshot = setOf("active_id_0001")
-        val entry1 = stagedEntry("staged_id_0001", displayName = "one.mp3", mimeType = "audio/mpeg")
-        val entry3 = stagedEntry("staged_id_0003", displayName = "three.flac", mimeType = "audio/flac")
+        val updatedActiveIds = mutableListOf<Set<String>>()
+        val existingActiveId = "00000000000000000000000000000001"
+        val stagedId1 = "11111111111111111111111111111111"
+        val stagedId3 = "33333333333333333333333333333333"
+        val protectedSnapshot = setOf(existingActiveId)
+        val entry1 = stagedEntry(stagedId1, displayName = "one.mp3", mimeType = "audio/mpeg")
+        val entry3 = stagedEntry(stagedId3, displayName = "three.flac", mimeType = "audio/flac")
 
         MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
             action = IncomingIntentParser.ACTION_SEND_MULTIPLE,
@@ -280,7 +284,7 @@ class MainActivityExternalAudioCoordinatorTest {
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { protectedSnapshot },
             stageUri = { rawUri, _, protectedIds ->
-                seenProtectedIds.add(protectedIds)
+                seenProtectedIds.add(protectedIds.toSet())
                 when (rawUri) {
                     "content://media/audio/1" -> ExternalAudioStageResult.Success(entry1, File("one.mp3"))
                     "content://media/audio/2" -> ExternalAudioStageResult.Failure(ExternalAudioStagingStore.REASON_FILE_TOO_LARGE)
@@ -288,13 +292,23 @@ class MainActivityExternalAudioCoordinatorTest {
                     else -> ExternalAudioStageResult.Failure(ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO)
                 }
             },
+            isStagedUriAvailable = { true },
+            onUpdateActiveExternalAudioIds = { updatedActiveIds.add(it.toSet()) },
             executeAsync = { it.run() },
             runOnUiThread = { it.run() },
             isHostDestroyedOrFinishing = { false },
             onDeliverPayload = { delivered.add(it) },
         )
 
-        assertEquals(listOf(protectedSnapshot, protectedSnapshot, protectedSnapshot), seenProtectedIds)
+        assertEquals(
+            listOf(
+                setOf(existingActiveId),
+                setOf(existingActiveId, stagedId1),
+                setOf(existingActiveId, stagedId1),
+            ),
+            seenProtectedIds,
+        )
+        assertEquals(listOf(setOf(stagedId1, stagedId3)), updatedActiveIds)
         assertEquals(1, delivered.size)
         val payload = delivered[0]
         assertEquals(IncomingIntentParser.KIND_AUDIO, payload.kind)
@@ -307,6 +321,70 @@ class MainActivityExternalAudioCoordinatorTest {
         )
         assertEquals(entry3.stagedUri, payload.audioItems?.get(1)?.audioUri)
         assertNull(payload.reason)
+    }
+
+    @Test
+    fun handleIncomingExternalAudioFiltersUnavailableStagedItemsAndFallsBackToQuotaExceeded() {
+        val intentState = MainActivityIntentState()
+        val seq = AtomicLong(0L)
+        val delivered = mutableListOf<ExternalIntentPayload>()
+        val updatedActiveIds = mutableListOf<Set<String>>()
+        val entry1 = stagedEntry("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", displayName = "one.mp3")
+        val entry2 = stagedEntry("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", displayName = "two.mp3")
+
+        // 1. One staged item vanishes before delivery -> excluded from payload, counted in skippedCount, surviving ID registered
+        MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
+            action = IncomingIntentParser.ACTION_SEND_MULTIPLE,
+            mimeType = "audio/*",
+            candidateUris = listOf("content://media/audio/survive-1", "content://media/audio/evicted-2"),
+            intentState = intentState,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = {},
+            activeProtectedIdsProvider = { emptySet() },
+            stageUri = { rawUri, _, _ ->
+                if (rawUri.endsWith("survive-1")) {
+                    ExternalAudioStageResult.Success(entry1, File("one.mp3"))
+                } else {
+                    ExternalAudioStageResult.Success(entry2, File("two.mp3"))
+                }
+            },
+            isStagedUriAvailable = { stagedUri -> stagedUri == entry1.stagedUri },
+            onUpdateActiveExternalAudioIds = { updatedActiveIds.add(it.toSet()) },
+            executeAsync = { it.run() },
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            onDeliverPayload = { delivered.add(it) },
+        )
+
+        assertEquals(listOf(setOf(entry1.id)), updatedActiveIds)
+        assertEquals(1, delivered.size)
+        assertEquals(IncomingIntentParser.KIND_AUDIO, delivered[0].kind)
+        assertEquals(1, delivered[0].audioItems?.size)
+        assertEquals(entry1.stagedUri, delivered[0].audioItems?.get(0)?.audioUri)
+        assertEquals(1, delivered[0].skippedCount)
+
+        // 2. All staged items vanish before delivery -> REASON_QUOTA_EXCEEDED and no active IDs update
+        MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
+            action = IncomingIntentParser.ACTION_VIEW,
+            mimeType = "audio/mpeg",
+            candidateUris = listOf("content://media/audio/all-evicted"),
+            intentState = intentState,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = {},
+            activeProtectedIdsProvider = { emptySet() },
+            stageUri = { _, _, _ -> ExternalAudioStageResult.Success(entry2, File("two.mp3")) },
+            isStagedUriAvailable = { false },
+            onUpdateActiveExternalAudioIds = { updatedActiveIds.add(it.toSet()) },
+            executeAsync = { it.run() },
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            onDeliverPayload = { delivered.add(it) },
+        )
+
+        assertEquals(1, updatedActiveIds.size)
+        assertEquals(2, delivered.size)
+        assertEquals(IncomingIntentParser.KIND_UNSUPPORTED, delivered[1].kind)
+        assertEquals(ExternalAudioStagingStore.REASON_QUOTA_EXCEEDED, delivered[1].reason)
     }
 
     @Test

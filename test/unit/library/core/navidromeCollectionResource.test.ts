@@ -89,6 +89,31 @@ describe('navidrome collection resource', () => {
     it('is never reused, so random songs are drawn again on every open', () => {
         expect(createNavidromeCollectionResource('k', vi.fn(async () => ({ tracks: [], failed: false }))).canReuse(album())).toBe(false);
     });
+
+    it('exposes structured error message/cause and recovers via reload()', async () => {
+        const failure = new Error('Wrong username or password');
+        const load = vi.fn()
+            .mockResolvedValueOnce({ tracks: [], failed: true, error: failure })
+            .mockResolvedValueOnce({ tracks: [song('recovered')], failed: false });
+        const resource = createNavidromeCollectionResource('k', load);
+
+        resource.ensure(album(), {});
+        await settle();
+        expect(resource.getSnapshot()).toMatchObject({
+            status: 'error',
+            error: { kind: 'generic', message: 'Wrong username or password', cause: failure },
+        });
+
+        resource.reload();
+        expect(resource.getSnapshot()).toMatchObject({ status: 'loading', error: null });
+        // Ignore redundant reload while already loading
+        resource.reload();
+        expect(load).toHaveBeenCalledTimes(2);
+
+        await settle();
+        expect(resource.getSnapshot()).toMatchObject({ status: 'ready', error: null });
+        expect(resource.getSnapshot().tracks.map(track => track.id)).toEqual(['recovered']);
+    });
 });
 
 describe('static collection resource', () => {

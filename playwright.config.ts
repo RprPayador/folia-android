@@ -8,18 +8,30 @@ process.env.no_proxy = process.env.no_proxy ? `${process.env.no_proxy},${loopbac
 const chromiumCandidates = [
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   '/usr/bin/google-chrome-stable',
+  '/usr/bin/google-chrome',
   '/usr/bin/chromium',
 ].filter((value): value is string => Boolean(value));
 
-const chromiumExecutablePath = chromiumCandidates.find(candidate => existsSync(candidate));
+// CI 下优先使用 Playwright 缓存自带的 Chromium（仅在显式设置 PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH 时覆盖）；
+// 本机保持系统 Chrome 回退逻辑以兼容现有开发机环境。
+const chromiumExecutablePath = process.env.CI
+  ? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined
+  : chromiumCandidates.find(candidate => existsSync(candidate));
 
 export default defineConfig({
   // 每个 worker 都是一个完整 dev 模式应用加浏览器，默认的「CPU 核数一半」会把机器压满：
   // 20 线程机器上 10 个 worker 负载到 23，页面挂载要 16–19s，十几条用例在各种等待上超时，
-  // 整轮反而要 16 分钟。5 个 worker 只剩真实失败，整轮约 14 分钟。
-  workers: 5,
+  // 整轮反而要 16 分钟。本机 5 个 worker 只剩真实失败，整轮约 14 分钟；CI（4 核 Runner）下收敛为 2 个 worker。
+  workers: process.env.CI ? 2 : 5,
   fullyParallel: false,
-  reporter: 'line',
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI
+    ? [
+      ['line'],
+      ['html', { open: 'never', outputFolder: 'playwright-report/component-and-a11y' }],
+    ]
+    : 'line',
+  outputDir: 'test-results/component-and-a11y',
   timeout: 90_000,
   expect: {
     timeout: 15_000,
@@ -44,6 +56,7 @@ export default defineConfig({
       height: 1100,
     },
     trace: 'on-first-retry',
+    screenshot: 'only-on-failure',
     launchOptions: {
       executablePath: chromiumExecutablePath,
       args: [
@@ -79,7 +92,8 @@ export default defineConfig({
     // 初始选择钉在 grid：截图基线与现有用例都假设没选过 suite 的人看到网格（开发阶段的初始选择是 bravais）。
     // 构建类别钉成官方（FOLIA_DEV_BUILD_KIND 只在 vite serve 下生效，见 dev/build/buildIdentity.mjs）：
     // 不钉的话 dev server 一律被判成非官方，扫码失败的诊断入口换成「See diagnostics」、不给反馈按钮，
-    // 而账户用例断言的是官方构建的入口。仓库 CI 不跑 Playwright，这些用例只在本机跑。
+    // 而账户用例断言的是官方构建的入口。PR CI 通过 pr-unit-tests.yml 并行分片执行 components 项目与 WCAG 无障碍回归，
+    // 其余带截图基线的桌面端 e2e 用例仍主要在本机运行。
     // 只在 Playwright 自己拉起服务时生效：4173 上已有别的 dev server 会被复用（reuseExistingServer），先停掉它。
     // 首启流程的开发捷径钉成关：startupOnboarding 用例要等它自己弹出来（见 src/dev/devLaunchFlags.ts）。
     command: 'cross-env VITE_LIBRARY_TUI=true VITE_LIBRARY_INITIAL_SUITE=grid VITE_SKIP_STARTUP_EXPERIENCE=false VITE_NETEASE_API_BASE=http://127.0.0.1:4173/__mock_netease__ FOLIA_DEV_BUILD_KIND=official npm run dev -- --host 127.0.0.1 --port 4173 --strictPort',

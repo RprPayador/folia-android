@@ -330,6 +330,8 @@ class MainActivity : BridgeActivity() {
                     protectedIds = protectedIds,
                 )
             },
+            isStagedUriAvailable = { stagedUri -> externalAudioStagingStore.isStagedUriAvailable(stagedUri) },
+            onUpdateActiveExternalAudioIds = { survivingIds -> FoliaAndroidPlugin.setActiveExternalAudioIds(survivingIds) },
             executeAsync = { task -> externalAudioStagingExecutor.execute(task) },
             runOnUiThread = { task -> runOnUiThread(task) },
             isHostDestroyedOrFinishing = { isFinishing || isDestroyed },

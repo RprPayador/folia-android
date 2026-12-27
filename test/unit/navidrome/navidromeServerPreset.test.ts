@@ -179,14 +179,37 @@ describe('navidromeServerPreset', () => {
         expect(service.getNavidromeConfigOrigin()).toBe('manual');
     });
 
-    it('restore replaces a manual config with the preset', async () => {
+    it('restore replaces a manual config with the preset and notifies config subscribers', async () => {
         stubPresetResponse(PRESET);
         const { service, preset } = await loadModules();
         service.saveNavidromeConfig({ serverUrl: 'http://other:4533', username: 'me', passwordHash: 'mine' });
 
+        const listener = vi.fn();
+        const unsubscribe = service.subscribeNavidromeConfigChanges(listener);
+        const genBefore = service.getNavidromeConfigGeneration();
+
         await preset.restoreNavidromeServerPreset();
         expect(service.getNavidromeConfig()?.serverUrl).toBe('http://nas:4533');
         expect(service.getNavidromeConfigOrigin()).toBe('server');
+        expect(service.getNavidromeConfigGeneration()).toBeGreaterThan(genBefore);
+        expect(listener).toHaveBeenCalledTimes(1);
+        unsubscribe();
+    });
+
+    it('drops an in-flight preset restore when config is cleared before the preset responds', async () => {
+        let respond: (value: unknown) => void = () => {};
+        vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { respond = resolve; })));
+        const { service, preset } = await loadModules();
+        service.saveNavidromeConfig({ serverUrl: 'http://other:4533', username: 'me', passwordHash: 'mine' });
+
+        const pendingRestore = preset.restoreNavidromeServerPreset();
+        service.clearNavidromeConfig();
+        service.dismissNavidromeServerPreset();
+
+        respond({ ok: true, json: async () => PRESET });
+        await expect(pendingRestore).resolves.toBeNull();
+        expect(service.getNavidromeConfig()).toBeNull();
+        expect(service.isNavidromeServerPresetDismissed()).toBe(true);
     });
 
     it('does not call the endpoint outside the Docker deployment', async () => {

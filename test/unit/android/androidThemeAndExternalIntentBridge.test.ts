@@ -360,6 +360,92 @@ describe('useAndroidNativeBridge unified external intent routing', () => {
         });
     });
 
+    it('shows skipped count status message when payload.skippedCount > 0 and keeps default copy when skippedCount is 0', async () => {
+        fake = createFakeFoliaAndroidPlugin();
+        fake.install();
+
+        const onPlayExternalAudio = vi.fn(async () => undefined);
+
+        await act(async () => {
+            root?.render(React.createElement(BridgeHarness, {
+                onPlayExternalAudio,
+            }));
+            await Promise.resolve();
+        });
+
+        const uri1 = 'folia-external-audio://staged/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+        const uri2 = 'folia-external-audio://staged/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+        // skippedCount > 0 -> displays title and skipped count.
+        await act(async () => {
+            fake?.emitBrowserEvent<AndroidExternalIntentEvent>(ANDROID_EXTERNAL_INTENT_EVENT, {
+                kind: 'audio',
+                audioUri: uri1,
+                audioItems: [
+                    {
+                        audioUri: uri1,
+                        mimeType: 'audio/flac',
+                        displayName: '01.flac',
+                        title: 'Album Opener',
+                    },
+                    {
+                        audioUri: uri2,
+                        mimeType: 'audio/flac',
+                        displayName: '02.flac',
+                        title: 'Track Two',
+                    },
+                ],
+                skippedCount: 8,
+                seq: 210,
+            });
+            await Promise.resolve();
+        });
+
+        expect(onPlayExternalAudio).toHaveBeenCalledTimes(1);
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'info',
+            text: i18n.t('android.system.externalAudioOpenedWithSkipped', {
+                title: 'Album Opener',
+                count: 8,
+            }),
+        });
+        expect(useStatusMessageStore.getState().message?.text).toContain('8');
+
+        // skippedCount === 0 -> preserves original externalAudioOpened copy.
+        await act(async () => {
+            fake?.emitBrowserEvent<AndroidExternalIntentEvent>(ANDROID_EXTERNAL_INTENT_EVENT, {
+                kind: 'audio',
+                audioUri: uri1,
+                displayName: '01.flac',
+                title: 'Album Opener',
+                skippedCount: 0,
+                seq: 211,
+            });
+            await Promise.resolve();
+        });
+
+        expect(onPlayExternalAudio).toHaveBeenCalledTimes(2);
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'info',
+            text: i18n.t('android.system.externalAudioOpened', {
+                title: 'Album Opener',
+            }),
+        });
+
+        // quota_exceeded when no tracks could be staged -> surfaces audio open failure toast.
+        act(() => {
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'unsupported',
+                reason: 'quota_exceeded',
+                seq: 212,
+            });
+        });
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'error',
+            text: i18n.t('android.system.externalAudioOpenFailed'),
+        });
+    });
+
     it('routes deeplink play/open and surfaces explicit feedback for unsupported intents', async () => {
         fake = createFakeFoliaAndroidPlugin();
         fake.install();

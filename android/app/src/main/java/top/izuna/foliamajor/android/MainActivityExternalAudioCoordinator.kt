@@ -76,6 +76,8 @@ internal object MainActivityExternalAudioCoordinator {
         onClearConsumedIntent: () -> Unit,
         activeProtectedIdsProvider: () -> Set<String>,
         stageUri: (rawUri: String, fallbackMimeType: String?, protectedIds: Set<String>) -> ExternalAudioStageResult,
+        isStagedUriAvailable: (stagedUri: String) -> Boolean = { true },
+        onUpdateActiveExternalAudioIds: (Set<String>) -> Unit = {},
         executeAsync: (Runnable) -> Unit,
         runOnUiThread: (Runnable) -> Unit,
         isHostDestroyedOrFinishing: () -> Boolean,
@@ -107,12 +109,13 @@ internal object MainActivityExternalAudioCoordinator {
             val stagedItems = ArrayList<ExternalAudioIntentItem>(candidateUris.size)
             var skippedCount = 0
             var lastFailureReason: String? = null
-            val protectedIds = activeProtectedIdsProvider()
+            val batchProtectedIds = LinkedHashSet(activeProtectedIdsProvider())
 
             for (rawUri in candidateUris) {
-                when (val result = stageUri(rawUri, mimeType, protectedIds)) {
+                when (val result = stageUri(rawUri, mimeType, batchProtectedIds)) {
                     is ExternalAudioStageResult.Success -> {
                         val entry = result.entry
+                        batchProtectedIds.add(entry.id)
                         val stagedUri = entry.stagedUri
                         stagedItems.add(
                             ExternalAudioIntentItem(
@@ -137,14 +140,32 @@ internal object MainActivityExternalAudioCoordinator {
                 }
             }
 
+            val survivingItems = ArrayList<ExternalAudioIntentItem>(stagedItems.size)
+            val survivingIds = LinkedHashSet<String>(stagedItems.size)
+            for (item in stagedItems) {
+                if (isStagedUriAvailable(item.audioUri)) {
+                    survivingItems.add(item)
+                    AndroidLocalLibraryHelper.parseStagedExternalAudioId(item.audioUri)?.let { survivingIds.add(it) }
+                } else {
+                    skippedCount += 1
+                    if (lastFailureReason == null) {
+                        lastFailureReason = ExternalAudioStagingStore.REASON_QUOTA_EXCEEDED
+                    }
+                }
+            }
+
+            if (survivingIds.isNotEmpty()) {
+                onUpdateActiveExternalAudioIds(survivingIds)
+            }
+
             val parsed = IncomingIntentParser.parse(
                 input = IncomingIntentInput(
                     action = action,
                     dataUri = candidateUris.firstOrNull(),
                     mimeType = mimeType,
                     extraStreamUris = candidateUris,
-                    stagedAudioItems = stagedItems,
-                    audioStageFailureReason = if (stagedItems.isEmpty()) {
+                    stagedAudioItems = survivingItems,
+                    audioStageFailureReason = if (survivingItems.isEmpty()) {
                         lastFailureReason ?: ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO
                     } else {
                         null

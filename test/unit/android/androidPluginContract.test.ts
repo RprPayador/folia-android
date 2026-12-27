@@ -1,590 +1,546 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+    COLD_START_GLOBAL_MANIFEST,
+    CUSTOM_EVENT_MANIFEST,
+    INTERNAL_WEBVIEW_DEDUPE_GLOBALS,
+    KOTLIN_BRIDGE_FILES,
+    NOTIFY_LISTENER_EVENT_MANIFEST,
+    PLUGIN_METHOD_MANIFEST,
+    WEB_ONLY_TS_EVENT_CONSTANTS,
+} from './androidContractManifest';
+import type {
+    KotlinPayloadSourceSpec,
+    NotifyListenerEventContractEntry,
+    PluginMethodContractEntry,
+} from './androidContractManifest';
+import {
+    extractAnchoredKotlinObjectBlock,
+    extractKotlinClassBody,
+    extractKotlinCustomEvents,
+    extractKotlinInlineJsDetailKeys,
+    extractKotlinNestedOptKeys,
+    extractKotlinPutKeys,
+    extractKotlinRequestKeys,
+    extractKotlinSnippetByRef,
+    extractKotlinStringLiterals,
+    extractKotlinWindowGlobals,
+    findTsPropertyType,
+    kotlinResolvesEmpty,
+    kotlinResolvesPayload,
+    loadKotlinSources,
+    parseKotlinNotifyListenerEvents,
+    parseKotlinPluginMethods,
+    parseTsContractFile,
+    resolveTsNamedTypeKeys,
+    resolveTsStringLiteralValues,
+    resolveTsTypeKeys,
+    unwrapTsElementType,
+} from './androidContractParsers';
+import type { AstNode, KotlinFileSources, TsContractModel } from './androidContractParsers';
 
-// test/unit/android/androidPluginContract.test.ts
-// Cross-platform static contract verification between Android's FoliaAndroidPlugin.kt and
-// TypeScript's FoliaAndroidNativePlugin in src/utils/android/nativePlugin.ts.
+// Cross-platform declarative manifest and bidirectional static contract verification
+// between Android's 7 Kotlin bridge files and src/utils/android/nativePlugin.ts.
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
-const KOTLIN_PLUGIN_PATH = path.join(
-    REPO_ROOT,
-    'android/app/src/main/java/top/izuna/foliamajor/android/FoliaAndroidPlugin.kt',
-);
+const ANDROID_SRC_DIR = path.join(REPO_ROOT, 'android/app/src/main/java/top/izuna/foliamajor/android');
 const TS_RUNTIME_PATH = path.join(REPO_ROOT, 'src/utils/android/nativePlugin.ts');
 
-const kotlinSource = fs.readFileSync(KOTLIN_PLUGIN_PATH, 'utf8');
+const kotlinSources = loadKotlinSources(ANDROID_SRC_DIR, KOTLIN_BRIDGE_FILES);
+const pluginKtSource = kotlinSources.files.get('FoliaAndroidPlugin.kt') ?? '';
 const tsSource = fs.readFileSync(TS_RUNTIME_PATH, 'utf8');
 
-/** Finds the matching closing delimiter index (`}` or `)`) while skipping strings and comments. */
-const findMatchingDelimiter = (source: string, openIndex: number, openChar: '{' | '(', closeChar: '}' | ')'): number => {
-    let depth = 0;
-    let inLineComment = false;
-    let inBlockComment = false;
-    let quote: '"' | '\'' | '`' | null = null;
-    for (let i = openIndex; i < source.length; i += 1) {
-        const ch = source[i];
-        const next = source[i + 1];
-        if (inLineComment) {
-            if (ch === '\n') inLineComment = false;
-            continue;
-        }
-        if (inBlockComment) {
-            if (ch === '*' && next === '/') {
-                inBlockComment = false;
-                i += 1;
-            }
-            continue;
-        }
-        if (quote) {
-            if (ch === '\\') {
-                i += 1;
-                continue;
-            }
-            if (ch === quote) quote = null;
-            continue;
-        }
-        if (ch === '/' && next === '/') {
-            inLineComment = true;
-            i += 1;
-            continue;
-        }
-        if (ch === '/' && next === '*') {
-            inBlockComment = true;
-            i += 1;
-            continue;
-        }
-        if (ch === '"' || ch === '\'' || ch === '`') {
-            quote = ch;
-            continue;
-        }
-        if (ch === openChar) {
-            depth += 1;
-        } else if (ch === closeChar) {
-            depth -= 1;
-            if (depth === 0) return i;
-        }
-    }
-    return -1;
+const sortSet = (values: Iterable<string>): string[] => Array.from(new Set(values)).sort();
+
+const subtractKeys = (source: Set<string>, excluded?: readonly string[]): Set<string> => {
+    if (!excluded || excluded.length === 0) return new Set(source);
+    const excludeSet = new Set(excluded);
+    return new Set(Array.from(source).filter(key => !excludeSet.has(key)));
 };
 
-/** Removes line and block comments from TypeScript source while preserving string literals. */
-const stripComments = (source: string): string => {
-    let out = '';
-    let inLineComment = false;
-    let inBlockComment = false;
-    let quote: '"' | '\'' | '`' | null = null;
-    for (let i = 0; i < source.length; i += 1) {
-        const ch = source[i];
-        const next = source[i + 1];
-        if (inLineComment) {
-            if (ch === '\n') {
-                inLineComment = false;
-                out += '\n';
-            }
+const formatKeyDiff = (label: string, leftLabel: string, left: Set<string>, rightLabel: string, right: Set<string>): string | null => {
+    const missingInRight = sortSet(Array.from(left).filter(k => !right.has(k)));
+    const missingInLeft = sortSet(Array.from(right).filter(k => !left.has(k)));
+    if (missingInRight.length === 0 && missingInLeft.length === 0) return null;
+    const parts: string[] = [];
+    if (missingInRight.length > 0) parts.push(`missing in ${rightLabel}: [${missingInRight.join(', ')}]`);
+    if (missingInLeft.length > 0) parts.push(`missing in ${leftLabel}: [${missingInLeft.join(', ')}]`);
+    return `${label}: ${parts.join('; ')}`;
+};
+
+/** Resolves a dot-separated property path (e.g. `intent.audioItems`) on a TypeScript AST type node. */
+const resolveTsPropertyPathType = (rootType: AstNode | null, propertyPath: string, model: TsContractModel): AstNode | null => {
+    let current = rootType;
+    for (const segment of propertyPath.split('.')) {
+        const unwrapped = unwrapTsElementType(current);
+        current = findTsPropertyType(unwrapped, segment, model);
+        if (!current) return null;
+    }
+    return unwrapTsElementType(current);
+};
+
+/** Extracts payload keys from a Kotlin source specification (either `put(...)` calls or inline JS `detail: { ... }`). */
+const extractKeysFromKotlinPayloadSource = (sources: KotlinFileSources, spec: KotlinPayloadSourceSpec): Set<string> => {
+    const rawSnippet = extractKotlinSnippetByRef(sources, spec.ref);
+    const targetSnippet = spec.blockAnchor ? extractAnchoredKotlinObjectBlock(rawSnippet, spec.blockAnchor) : rawSnippet;
+    if (spec.mode === 'inlineJsDetail') {
+        return extractKotlinInlineJsDetailKeys(targetSnippet);
+    }
+    return extractKotlinPutKeys([targetSnippet], { topLevelOnly: spec.topLevelOnly });
+};
+
+/** Validates a single `@PluginMethod` manifest entry against parsed Kotlin & TypeScript models. */
+const collectMethodContractIssues = (
+    entry: PluginMethodContractEntry,
+    kotlinMethods: Map<string, string>,
+    sources: KotlinFileSources,
+    tsModel: TsContractModel,
+): string[] => {
+    const issues: string[] = [];
+    const ktBody = kotlinMethods.get(entry.name);
+    const tsMethod = tsModel.methods.get(entry.name);
+
+    if (ktBody === undefined) {
+        issues.push(`[${entry.name}] missing Kotlin @PluginMethod declaration`);
+        return issues;
+    }
+    if (!tsMethod) {
+        issues.push(`[${entry.name}] missing TypeScript method on FoliaAndroidNativePlugin`);
+        return issues;
+    }
+
+    // 1. Request keys alignment.
+    const rawKtRequestKeys = extractKotlinRequestKeys(ktBody);
+    const ktRequestKeys = subtractKeys(rawKtRequestKeys, entry.allowedKotlinCompatRequestKeys);
+    const tsRequestKeys = resolveTsTypeKeys(tsMethod.firstParamType, tsModel);
+    const reqDiff = formatKeyDiff(`[${entry.name}] request keys`, 'TS', tsRequestKeys, 'Kotlin', ktRequestKeys);
+    if (reqDiff) issues.push(reqDiff);
+
+    // 2. Return kind alignment.
+    if (tsMethod.returnKind !== entry.returnKind) {
+        issues.push(`[${entry.name}] returnKind mismatch: manifest="${entry.returnKind}", TS="${tsMethod.returnKind}"`);
+    }
+
+    const helperSnippets = (entry.kotlinResponseHelpers ?? []).map(ref => extractKotlinSnippetByRef(sources, ref));
+    const combinedReturnCheckSource = [ktBody, ...helperSnippets].join('\n');
+
+    if (entry.returnKind === 'void') {
+        if (!kotlinResolvesEmpty(ktBody)) {
+            issues.push(`[${entry.name}] void method does not call call.resolve() in Kotlin`);
+        }
+    } else if (entry.returnKind === 'objectOrVoid') {
+        if (!kotlinResolvesEmpty(ktBody) || !kotlinResolvesPayload(combinedReturnCheckSource)) {
+            issues.push(`[${entry.name}] objectOrVoid method must resolve both empty and payload in Kotlin`);
+        }
+    } else if (!kotlinResolvesPayload(combinedReturnCheckSource)) {
+        issues.push(`[${entry.name}] ${entry.returnKind} method does not resolve a payload in Kotlin`);
+    }
+
+    // 3. Top-level response payload keys alignment (for non-void methods).
+    if (entry.returnKind !== 'void') {
+        const responseSnippets: string[] = [];
+        if (entry.kotlinTopLevelResponseAnchor) {
+            responseSnippets.push(extractAnchoredKotlinObjectBlock(ktBody, entry.kotlinTopLevelResponseAnchor));
+        } else if (entry.includeMethodBodyPuts !== false) {
+            responseSnippets.push(ktBody);
+        }
+        responseSnippets.push(...helperSnippets);
+
+        const ktResponseKeys = extractKotlinPutKeys(responseSnippets);
+        const tsResponseKeys = resolveTsTypeKeys(tsMethod.returnType, tsModel);
+        const resDiff = formatKeyDiff(`[${entry.name}] response keys`, 'TS', tsResponseKeys, 'Kotlin', ktResponseKeys);
+        if (resDiff) issues.push(resDiff);
+    }
+
+    // 4. Nested request object keys alignment.
+    for (const nested of entry.nestedRequestObjects ?? []) {
+        const nestedTsType = resolveTsPropertyPathType(tsMethod.firstParamType, nested.tsProperty, tsModel);
+        const tsNestedKeys = resolveTsTypeKeys(nestedTsType, tsModel);
+        const helperBody = extractKotlinSnippetByRef(sources, nested.kotlinParserHelper);
+        const ktNestedKeys = extractKotlinNestedOptKeys(helperBody);
+        const diff = formatKeyDiff(
+            `[${entry.name}] nested request "${nested.tsProperty}"`,
+            'TS',
+            tsNestedKeys,
+            `Kotlin(${nested.kotlinParserHelper})`,
+            ktNestedKeys,
+        );
+        if (diff) issues.push(diff);
+    }
+
+    // 5. Nested response object keys alignment.
+    for (const nested of entry.nestedResponseObjects ?? []) {
+        const nestedTsType = resolveTsPropertyPathType(tsMethod.returnType, nested.tsPropertyPath, tsModel);
+        const tsNestedKeys = subtractKeys(resolveTsTypeKeys(nestedTsType, tsModel), nested.tsWebOnlyKeys);
+        const rawSnippet = extractKotlinSnippetByRef(sources, nested.kotlinSourceRef);
+        const targetSnippet = nested.kotlinBlockAnchor
+            ? extractAnchoredKotlinObjectBlock(rawSnippet, nested.kotlinBlockAnchor)
+            : rawSnippet;
+        const ktNestedKeys = extractKotlinPutKeys([targetSnippet], { topLevelOnly: nested.topLevelOnly });
+        const diff = formatKeyDiff(
+            `[${entry.name}] nested response "${nested.tsPropertyPath}"`,
+            'TS',
+            tsNestedKeys,
+            `Kotlin(${nested.kotlinSourceRef})`,
+            ktNestedKeys,
+        );
+        if (diff) issues.push(diff);
+    }
+
+    // 6. Explicit enum literal constraints.
+    for (const constraint of entry.enumConstraints ?? []) {
+        const propType = findTsPropertyType(tsMethod.firstParamType, constraint.tsRequestProperty, tsModel);
+        const tsLiterals = resolveTsStringLiteralValues(propType, tsModel);
+        if (tsLiterals.size === 0) {
+            issues.push(`[${entry.name}] enum constraint "${constraint.tsRequestProperty}" resolved 0 TS string literals`);
             continue;
         }
-        if (inBlockComment) {
-            if (ch === '*' && next === '/') {
-                inBlockComment = false;
-                i += 1;
-            } else if (ch === '\n') {
-                out += '\n';
-            }
-            continue;
+        let ktSnippet: string;
+        if (constraint.kotlinTargetKind === 'type') {
+            const [fileName, typeName] = constraint.kotlinSourceRef.includes('::')
+                ? constraint.kotlinSourceRef.split('::')
+                : ['FoliaAndroidPlugin.kt', constraint.kotlinSourceRef];
+            const fileSrc = sources.files.get(fileName ?? '') ?? '';
+            ktSnippet = extractKotlinClassBody(fileSrc, typeName ?? '');
+        } else {
+            ktSnippet = extractKotlinSnippetByRef(sources, constraint.kotlinSourceRef);
         }
-        if (quote) {
-            out += ch;
-            if (ch === '\\' && next !== undefined) {
-                out += next;
-                i += 1;
-                continue;
-            }
-            if (ch === quote) quote = null;
-            continue;
+        const ktLiterals = extractKotlinStringLiterals(ktSnippet);
+        const missingLiterals = sortSet(Array.from(tsLiterals).filter(val => !ktLiterals.has(val)));
+        if (missingLiterals.length > 0) {
+            issues.push(
+                `[${entry.name}] enum "${constraint.tsRequestProperty}" missing in Kotlin(${constraint.kotlinSourceRef}): [${missingLiterals.join(', ')}]`,
+            );
         }
-        if (ch === '/' && next === '/') {
-            inLineComment = true;
-            i += 1;
-            continue;
-        }
-        if (ch === '/' && next === '*') {
-            inBlockComment = true;
-            i += 1;
-            continue;
-        }
-        if (ch === '"' || ch === '\'' || ch === '`') {
-            quote = ch;
-        }
-        out += ch;
     }
-    return out;
+
+    return issues;
 };
 
-/** Extracts a brace-delimited Kotlin function body by function name. */
-const extractKotlinFunctionBody = (source: string, functionName: string): string => {
-    const pattern = new RegExp(`\\bfun\\s+${functionName}\\s*\\(`);
-    const match = pattern.exec(source);
-    if (!match) {
-        throw new Error(`Kotlin function "${functionName}" not found in FoliaAndroidPlugin.kt`);
+/** Validates a `notifyListeners` event across `notifyListeners`, `evaluateJavascript`, and TypeScript `addListener`. */
+const collectNotifyEventIssues = (
+    entry: NotifyListenerEventContractEntry,
+    sources: KotlinFileSources,
+    tsModel: TsContractModel,
+): string[] => {
+    const issues: string[] = [];
+    const tsPayloadNode = tsModel.listenerEvents.get(entry.eventName);
+    if (!tsPayloadNode) {
+        issues.push(`[event:${entry.eventName}] missing TypeScript addListener overload`);
+        return issues;
     }
-    const openParen = match.index + match[0].length - 1;
-    const closeParen = findMatchingDelimiter(source, openParen, '(', ')');
-    if (closeParen < 0) {
-        throw new Error(`Unmatched paren in Kotlin function "${functionName}"`);
-    }
-    const openBrace = source.indexOf('{', closeParen + 1);
-    if (openBrace < 0) {
-        throw new Error(`Kotlin function "${functionName}" has no opening brace`);
-    }
-    const closeBrace = findMatchingDelimiter(source, openBrace, '{', '}');
-    if (closeBrace < 0) {
-        throw new Error(`Unmatched brace in Kotlin function "${functionName}"`);
-    }
-    return source.slice(openBrace, closeBrace + 1);
-};
 
-/** Parses all `@PluginMethod` declarations and their bodies from FoliaAndroidPlugin.kt. */
-const parseKotlinPluginMethods = (source: string): Map<string, string> => {
-    const methods = new Map<string, string>();
-    const regex = /@PluginMethod\s+(?:(?:public|internal|private|override)\s+)*fun\s+(\w+)\s*\(/g;
-    let match: RegExpExecArray | null = regex.exec(source);
-    while (match) {
-        const name = match[1];
-        if (name) {
-            methods.set(name, extractKotlinFunctionBody(source, name));
-        }
-        match = regex.exec(source);
+    const tsConstantValue = tsModel.constants.get(entry.tsEventConstant);
+    if (tsConstantValue !== entry.customEventName) {
+        issues.push(
+            `[event:${entry.eventName}] TS constant ${entry.tsEventConstant}="${tsConstantValue ?? 'undefined'}" !== "${entry.customEventName}"`,
+        );
     }
-    return methods;
-};
 
-/** Parses all `notifyListeners("<event>", ...)` event names from FoliaAndroidPlugin.kt. */
-const parseKotlinNotifyListenerEvents = (source: string): Set<string> => {
-    const events = new Set<string>();
-    const regex = /\bnotifyListeners\s*\(\s*"([^"]+)"/g;
-    let match: RegExpExecArray | null = regex.exec(source);
-    while (match) {
-        const eventName = match[1];
-        if (eventName) events.add(eventName);
-        match = regex.exec(source);
-    }
-    return events;
-};
-
-/** Extracts request parameter keys read from `call` inside a Kotlin `@PluginMethod` body. */
-const extractKotlinRequestKeys = (body: string): Set<string> => {
-    const keys = new Set<string>();
-    const callGetterRegex = /\bcall\.(?:getString|getBoolean|getInt|getDouble|getLong|getFloat|getObject|getArray)\s*\(\s*"([^"]+)"/g;
-    let match: RegExpExecArray | null = callGetterRegex.exec(body);
-    while (match) {
-        const key = match[1];
-        if (key) keys.add(key);
-        match = callGetterRegex.exec(body);
-    }
-    const callDataRegex = /\bcall\.data\.(?:has|optLong|optString|optBoolean|optInt|optDouble|getString|getBoolean|getInt|getLong)\s*\(\s*"([^"]+)"/g;
-    match = callDataRegex.exec(body);
-    while (match) {
-        const key = match[1];
-        if (key) keys.add(key);
-        match = callDataRegex.exec(body);
-    }
-    return keys;
-};
-
-/** Extracts JSON payload keys written via `put("<key>", ...)` inside Kotlin code snippets. */
-const extractKotlinPutKeys = (snippets: string[]): Set<string> => {
-    const keys = new Set<string>();
-    const putRegex = /\bput\s*\(\s*"([^"]+)"\s*,/g;
-    for (const snippet of snippets) {
-        let match: RegExpExecArray | null = putRegex.exec(snippet);
-        while (match) {
-            const key = match[1];
-            if (key) keys.add(key);
-            match = putRegex.exec(snippet);
+    const tsKeys = subtractKeys(resolveTsTypeKeys(tsPayloadNode, tsModel), entry.tsWebOnlyPayloadKeys);
+    const notifyKeys = new Set<string>();
+    for (const src of entry.kotlinNotifySources) {
+        for (const key of extractKeysFromKotlinPayloadSource(sources, src)) {
+            notifyKeys.add(key);
         }
     }
-    return keys;
+    const evalJsKeys = new Set<string>();
+    for (const src of entry.kotlinEvaluateJsSources) {
+        for (const key of extractKeysFromKotlinPayloadSource(sources, src)) {
+            evalJsKeys.add(key);
+        }
+    }
+
+    const notifyVsEval = formatKeyDiff(
+        `[event:${entry.eventName}] dual-channel keys`,
+        'notifyListeners',
+        notifyKeys,
+        'evaluateJavascript',
+        evalJsKeys,
+    );
+    if (notifyVsEval) issues.push(notifyVsEval);
+
+    const tsVsNotify = formatKeyDiff(
+        `[event:${entry.eventName}] TS vs notifyListeners keys`,
+        'TS',
+        tsKeys,
+        'notifyListeners',
+        notifyKeys,
+    );
+    if (tsVsNotify) issues.push(tsVsNotify);
+
+    const tsVsEval = formatKeyDiff(
+        `[event:${entry.eventName}] TS vs evaluateJavascript keys`,
+        'TS',
+        tsKeys,
+        'evaluateJavascript',
+        evalJsKeys,
+    );
+    if (tsVsEval) issues.push(tsVsEval);
+
+    for (const nested of entry.nestedObjects ?? []) {
+        const nestedTsType = resolveTsPropertyPathType(tsPayloadNode, nested.tsProperty, tsModel);
+        const nestedTsKeys = resolveTsTypeKeys(nestedTsType, tsModel);
+        const nestedNotifyKeys = extractKeysFromKotlinPayloadSource(sources, nested.kotlinNotifySource);
+        const nestedEvalKeys = extractKeysFromKotlinPayloadSource(sources, nested.kotlinEvaluateJsSource);
+
+        const nestedDualDiff = formatKeyDiff(
+            `[event:${entry.eventName}.${nested.tsProperty}] dual-channel keys`,
+            'notifyListeners',
+            nestedNotifyKeys,
+            'evaluateJavascript',
+            nestedEvalKeys,
+        );
+        if (nestedDualDiff) issues.push(nestedDualDiff);
+
+        const nestedTsDiff = formatKeyDiff(
+            `[event:${entry.eventName}.${nested.tsProperty}] TS vs Kotlin keys`,
+            'TS',
+            nestedTsKeys,
+            'notifyListeners',
+            nestedNotifyKeys,
+        );
+        if (nestedTsDiff) issues.push(nestedTsDiff);
+    }
+
+    return issues;
 };
 
-interface TsInterfaceInfo {
-    extendsNames: string[];
-    body: string;
-}
+/** Validates manifest exhaustiveness against actual symbols scanned from Kotlin and TypeScript sources. */
+const collectManifestCompletenessIssues = (
+    kotlinMethods: Map<string, string>,
+    kotlinNotifyEvents: Set<string>,
+    kotlinCustomEvents: Map<string, string[]>,
+    kotlinWindowGlobals: Map<string, string[]>,
+    tsModel: TsContractModel,
+): string[] => {
+    const issues: string[] = [];
 
-/** Extracts top-level `export interface Name [extends Base] { ... }` blocks from TypeScript source. */
-const parseTsInterfaces = (source: string): Map<string, TsInterfaceInfo> => {
-    const cleaned = stripComments(source);
-    const result = new Map<string, TsInterfaceInfo>();
-    const regex = /\binterface\s+(\w+)(?:\s+extends\s+([^{]+))?\s*\{/g;
-    let match: RegExpExecArray | null = regex.exec(cleaned);
-    while (match) {
-        const name = match[1];
-        const extendsClause = match[2] ?? '';
-        const openBrace = match.index + match[0].length - 1;
-        const closeBrace = findMatchingDelimiter(cleaned, openBrace, '{', '}');
-        if (name && closeBrace > openBrace) {
-            const extendsNames = extendsClause
-                .split(',')
-                .map(part => part.trim())
-                .filter(Boolean);
-            result.set(name, {
-                extendsNames,
-                body: cleaned.slice(openBrace + 1, closeBrace),
+    const manifestMethodNames = new Set(PLUGIN_METHOD_MANIFEST.map(m => m.name));
+    const kotlinMethodNames = new Set(kotlinMethods.keys());
+    const tsMethodNames = new Set(tsModel.methods.keys());
+
+    const methodKtDiff = formatKeyDiff('Manifest vs Kotlin @PluginMethod', 'Manifest', manifestMethodNames, 'Kotlin', kotlinMethodNames);
+    if (methodKtDiff) issues.push(methodKtDiff);
+    const methodTsDiff = formatKeyDiff('Manifest vs TS FoliaAndroidNativePlugin', 'Manifest', manifestMethodNames, 'TS', tsMethodNames);
+    if (methodTsDiff) issues.push(methodTsDiff);
+
+    const manifestNotifyNames = new Set(NOTIFY_LISTENER_EVENT_MANIFEST.map(e => e.eventName));
+    const tsListenerNames = new Set(tsModel.listenerEvents.keys());
+    const eventKtDiff = formatKeyDiff('Manifest vs Kotlin notifyListeners', 'Manifest', manifestNotifyNames, 'Kotlin', kotlinNotifyEvents);
+    if (eventKtDiff) issues.push(eventKtDiff);
+    const eventTsDiff = formatKeyDiff('Manifest vs TS addListener', 'Manifest', manifestNotifyNames, 'TS', tsListenerNames);
+    if (eventTsDiff) issues.push(eventTsDiff);
+
+    const manifestCustomEventNames = new Set(CUSTOM_EVENT_MANIFEST.map(e => e.eventName));
+    const actualCustomEventNames = new Set(kotlinCustomEvents.keys());
+    const ceDiff = formatKeyDiff('Manifest vs Kotlin CustomEvents', 'Manifest', manifestCustomEventNames, 'Kotlin', actualCustomEventNames);
+    if (ceDiff) issues.push(ceDiff);
+
+    const tsEventConstantNames = new Set(
+        Array.from(tsModel.constants.keys()).filter(name => name.startsWith('ANDROID_') && name.endsWith('_EVENT')),
+    );
+    const accountedTsEventConstants = new Set([
+        ...CUSTOM_EVENT_MANIFEST.map(e => e.tsConstantName),
+        ...WEB_ONLY_TS_EVENT_CONSTANTS,
+    ]);
+    const tsConstDiff = formatKeyDiff(
+        'Manifest vs TS ANDROID_*_EVENT constants',
+        'Manifest',
+        accountedTsEventConstants,
+        'TS',
+        tsEventConstantNames,
+    );
+    if (tsConstDiff) issues.push(tsConstDiff);
+
+    const accountedGlobals = new Set([
+        ...COLD_START_GLOBAL_MANIFEST.map(g => g.globalName),
+        ...INTERNAL_WEBVIEW_DEDUPE_GLOBALS,
+    ]);
+    const actualGlobals = new Set(kotlinWindowGlobals.keys());
+    const globalDiff = formatKeyDiff('Manifest vs Kotlin window.__folia* globals', 'Manifest', accountedGlobals, 'Kotlin', actualGlobals);
+    if (globalDiff) issues.push(globalDiff);
+
+    const tsGlobalConstantNames = new Set(
+        Array.from(tsModel.constants.keys()).filter(name => name.startsWith('ANDROID_') && name.endsWith('_GLOBAL')),
+    );
+    const accountedTsGlobalConstants = new Set(
+        COLD_START_GLOBAL_MANIFEST.map(g => g.tsConstantName).filter((name): name is string => name !== null),
+    );
+    const tsGlobalConstDiff = formatKeyDiff(
+        'Manifest vs TS ANDROID_*_GLOBAL constants',
+        'Manifest',
+        accountedTsGlobalConstants,
+        'TS',
+        tsGlobalConstantNames,
+    );
+    if (tsGlobalConstDiff) issues.push(tsGlobalConstDiff);
+
+    return issues;
+};
+
+describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-platform contract', () => {
+    const kotlinMethods = parseKotlinPluginMethods(pluginKtSource);
+    const kotlinNotifyEvents = parseKotlinNotifyListenerEvents(pluginKtSource);
+    const kotlinCustomEvents = extractKotlinCustomEvents(kotlinSources);
+    const kotlinWindowGlobals = extractKotlinWindowGlobals(kotlinSources);
+    const tsModel = parseTsContractFile(tsSource);
+
+    it('enforces 100% manifest completeness across all 46 @PluginMethods, 9 notifyListeners, 12 CustomEvents, and 3 cold-start globals', () => {
+        expect(PLUGIN_METHOD_MANIFEST.length).toBe(46);
+        expect(new Set(PLUGIN_METHOD_MANIFEST.map(m => m.name)).size).toBe(PLUGIN_METHOD_MANIFEST.length);
+        expect(NOTIFY_LISTENER_EVENT_MANIFEST.length).toBe(9);
+        expect(CUSTOM_EVENT_MANIFEST.length).toBe(12);
+        expect(COLD_START_GLOBAL_MANIFEST.length).toBe(3);
+
+        const issues = collectManifestCompletenessIssues(
+            kotlinMethods,
+            kotlinNotifyEvents,
+            kotlinCustomEvents,
+            kotlinWindowGlobals,
+            tsModel,
+        );
+        expect(issues, issues.join('\n')).toEqual([]);
+    });
+
+    describe('all 46 @PluginMethod request, response, nested object, and enum contracts', () => {
+        for (const entry of PLUGIN_METHOD_MANIFEST) {
+            it(`keeps ${entry.name} bidirectionally aligned`, () => {
+                const issues = collectMethodContractIssues(entry, kotlinMethods, kotlinSources, tsModel);
+                expect(issues, issues.join('\n')).toEqual([]);
             });
         }
-        match = regex.exec(cleaned);
-    }
-    return result;
-};
+    });
 
-/** Splits top-level `;`-separated member declarations inside a TypeScript interface body. */
-const splitTopLevelMembers = (body: string): string[] => {
-    const members: string[] = [];
-    let braceDepth = 0;
-    let parenDepth = 0;
-    let angleDepth = 0;
-    let start = 0;
-    for (let i = 0; i < body.length; i += 1) {
-        const ch = body[i];
-        if (ch === '{') braceDepth += 1;
-        else if (ch === '}') braceDepth -= 1;
-        else if (ch === '(') parenDepth += 1;
-        else if (ch === ')') parenDepth -= 1;
-        else if (ch === '<') angleDepth += 1;
-        else if (ch === '>' && body[i - 1] !== '=') angleDepth = Math.max(0, angleDepth - 1);
-        else if (ch === ';' && braceDepth === 0 && parenDepth === 0 && angleDepth === 0) {
-            const segment = body.slice(start, i).trim();
-            if (segment) members.push(segment);
-            start = i + 1;
+    describe('all 9 notifyListeners events and evaluateJavascript dual-channel consistency', () => {
+        for (const entry of NOTIFY_LISTENER_EVENT_MANIFEST) {
+            it(`keeps ${entry.eventName} <-> ${entry.customEventName} three-way aligned`, () => {
+                const issues = collectNotifyEventIssues(entry, kotlinSources, tsModel);
+                expect(issues, issues.join('\n')).toEqual([]);
+            });
         }
-    }
-    const tail = body.slice(start).trim();
-    if (tail) members.push(tail);
-    return members;
-};
+    });
 
-/** Extracts property keys from a TypeScript object literal or interface body. */
-const extractKeysFromObjectBody = (body: string): Set<string> => {
-    const keys = new Set<string>();
-    for (const member of splitTopLevelMembers(body)) {
-        const propMatch = /^(\w+)\s*\??\s*:/.exec(member);
-        if (propMatch?.[1]) {
-            keys.add(propMatch[1]);
-        }
-    }
-    return keys;
-};
+    it('keeps all 12 native-injected CustomEvent names, TS constants, and CustomEvent-only payloads aligned', () => {
+        const issues: string[] = [];
 
-/** Resolves all property keys for a TypeScript type expression (inline `{ ... }`, interface name, `Promise<...>`, or union). */
-const resolveTsTypeKeys = (
-    typeExpr: string,
-    interfaces: Map<string, TsInterfaceInfo>,
-    visited = new Set<string>(),
-): Set<string> => {
-    const keys = new Set<string>();
-    const trimmed = typeExpr.trim();
-    if (!trimmed || trimmed === 'void' || trimmed === 'undefined') return keys;
-
-    // Split top-level union members (`|`) while respecting `<...>` and `{...}`.
-    const unionParts: string[] = [];
-    let braceDepth = 0;
-    let angleDepth = 0;
-    let start = 0;
-    for (let i = 0; i < trimmed.length; i += 1) {
-        const ch = trimmed[i];
-        if (ch === '{') braceDepth += 1;
-        else if (ch === '}') braceDepth -= 1;
-        else if (ch === '<') angleDepth += 1;
-        else if (ch === '>') angleDepth = Math.max(0, angleDepth - 1);
-        else if (ch === '|' && braceDepth === 0 && angleDepth === 0) {
-            unionParts.push(trimmed.slice(start, i).trim());
-            start = i + 1;
-        }
-    }
-    unionParts.push(trimmed.slice(start).trim());
-    if (unionParts.length > 1) {
-        for (const part of unionParts) {
-            for (const key of resolveTsTypeKeys(part, interfaces, visited)) {
-                keys.add(key);
+        for (const entry of CUSTOM_EVENT_MANIFEST) {
+            const tsVal = tsModel.constants.get(entry.tsConstantName);
+            if (tsVal !== entry.eventName) {
+                issues.push(`[CustomEvent:${entry.eventName}] TS ${entry.tsConstantName}="${tsVal ?? 'undefined'}" !== "${entry.eventName}"`);
+            }
+            const actualFiles = kotlinCustomEvents.get(entry.eventName) ?? [];
+            const missingFiles = entry.kotlinFiles.filter(f => !actualFiles.includes(f));
+            if (missingFiles.length > 0) {
+                issues.push(`[CustomEvent:${entry.eventName}] expected in Kotlin file(s) [${missingFiles.join(', ')}], found in [${actualFiles.join(', ')}]`);
+            }
+            if (entry.payloadCheck) {
+                const tsKeys = resolveTsNamedTypeKeys(entry.payloadCheck.tsInterfaceName, tsModel);
+                const ktKeys = extractKeysFromKotlinPayloadSource(kotlinSources, entry.payloadCheck.kotlinSource);
+                const diff = formatKeyDiff(
+                    `[CustomEvent:${entry.eventName}] payload keys`,
+                    `TS(${entry.payloadCheck.tsInterfaceName})`,
+                    tsKeys,
+                    `Kotlin(${entry.payloadCheck.kotlinSource.ref})`,
+                    ktKeys,
+                );
+                if (diff) issues.push(diff);
             }
         }
-        return keys;
-    }
 
-    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-        return extractKeysFromObjectBody(trimmed.slice(1, -1));
-    }
+        expect(issues, issues.join('\n')).toEqual([]);
+    });
 
-    const promiseMatch = /^Promise<([\s\S]+)>$/.exec(trimmed);
-    if (promiseMatch?.[1]) {
-        return resolveTsTypeKeys(promiseMatch[1], interfaces, visited);
-    }
+    it('keeps all 3 cold-start window.__folia* globals aligned across Kotlin and TypeScript', () => {
+        const issues: string[] = [];
 
-    const identMatch = /^(\w+)$/.exec(trimmed);
-    if (identMatch?.[1]) {
-        const ifaceName = identMatch[1];
-        if (visited.has(ifaceName)) return keys;
-        visited.add(ifaceName);
-        const info = interfaces.get(ifaceName);
-        if (info) {
-            for (const base of info.extendsNames) {
-                for (const key of resolveTsTypeKeys(base, interfaces, visited)) {
-                    keys.add(key);
+        for (const entry of COLD_START_GLOBAL_MANIFEST) {
+            const actualFiles = kotlinWindowGlobals.get(entry.globalName) ?? [];
+            if (!actualFiles.includes(entry.kotlinFile)) {
+                issues.push(`[Global:${entry.globalName}] expected in ${entry.kotlinFile}, found in [${actualFiles.join(', ')}]`);
+            }
+            if (entry.tsConstantName !== null) {
+                const tsVal = tsModel.constants.get(entry.tsConstantName);
+                if (tsVal !== entry.globalName) {
+                    issues.push(`[Global:${entry.globalName}] TS ${entry.tsConstantName}="${tsVal ?? 'undefined'}" !== "${entry.globalName}"`);
                 }
             }
-            for (const key of extractKeysFromObjectBody(info.body)) {
-                keys.add(key);
-            }
-        }
-    }
-    return keys;
-};
-
-interface TsMethodSignatureInfo {
-    name: string;
-    firstParamType: string;
-    returnType: string;
-}
-
-/** Parses methods and `addListener` event overloads from `interface FoliaAndroidNativePlugin`. */
-const parseTsPluginInterface = (
-    interfaces: Map<string, TsInterfaceInfo>,
-): {
-    methods: Map<string, TsMethodSignatureInfo>;
-    listenerEvents: Set<string>;
-} => {
-    const pluginInfo = interfaces.get('FoliaAndroidNativePlugin');
-    if (!pluginInfo) {
-        throw new Error('interface FoliaAndroidNativePlugin not found in src/utils/android/nativePlugin.ts');
-    }
-
-    const methods = new Map<string, TsMethodSignatureInfo>();
-    const listenerEvents = new Set<string>();
-
-    for (const member of splitTopLevelMembers(pluginInfo.body)) {
-        // Method signature: `foo(param: Type): ReturnType`
-        const methodMatch = /^(\w+)\s*\(/.exec(member);
-        if (methodMatch?.[1]) {
-            const name = methodMatch[1];
-            const openParen = member.indexOf('(');
-            const closeParen = findMatchingDelimiter(member, openParen, '(', ')');
-            const paramsText = member.slice(openParen + 1, closeParen).trim();
-            const returnType = member.slice(closeParen + 1).replace(/^\s*:\s*/, '').trim();
-
-            if (name === 'addListener') {
-                const eventMatch = /eventName\s*:\s*'([^']+)'/.exec(paramsText);
-                if (eventMatch?.[1]) listenerEvents.add(eventMatch[1]);
-                continue;
-            }
-
-            const firstParamMatch = /^\w+\??\s*:\s*([\s\S]+)$/.exec(paramsText);
-            methods.set(name, {
-                name,
-                firstParamType: firstParamMatch?.[1]?.trim() ?? '',
-                returnType,
-            });
-            continue;
         }
 
-        // Optional function property: `foo?: (param: Type) => ReturnType`
-        const propFnMatch = /^(\w+)\s*\??\s*:\s*\(/.exec(member);
-        if (propFnMatch?.[1]) {
-            const name = propFnMatch[1];
-            const openParen = member.indexOf('(');
-            const closeParen = findMatchingDelimiter(member, openParen, '(', ')');
-            const paramsText = member.slice(openParen + 1, closeParen).trim();
-            const returnType = member.slice(closeParen + 1).replace(/^\s*=>\s*/, '').trim();
-            const firstParamMatch = /^\w+\??\s*:\s*([\s\S]+)$/.exec(paramsText);
-            methods.set(name, {
-                name,
-                firstParamType: firstParamMatch?.[1]?.trim() ?? '',
-                returnType,
-            });
-        }
-    }
+        expect(issues, issues.join('\n')).toEqual([]);
+    });
+});
 
-    return { methods, listenerEvents };
-};
+describe('negative contract guardrails', () => {
+    const kotlinMethods = parseKotlinPluginMethods(pluginKtSource);
+    const kotlinNotifyEvents = parseKotlinNotifyListenerEvents(pluginKtSource);
+    const kotlinCustomEvents = extractKotlinCustomEvents(kotlinSources);
+    const kotlinWindowGlobals = extractKotlinWindowGlobals(kotlinSources);
+    const tsModel = parseTsContractFile(tsSource);
 
-const sortSet = (values: Iterable<string>): string[] => Array.from(values).sort();
+    it('detects a misspelled or deleted request key in a @PluginMethod', () => {
+        const mutatedMethods = new Map(kotlinMethods);
+        const originalBody = mutatedMethods.get('updateMediaState') ?? '';
+        mutatedMethods.set('updateMediaState', originalBody.replace('"closeAckGeneration"', '"closeAckGenTypo"'));
 
-describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin cross-platform contract', () => {
-    const kotlinMethods = parseKotlinPluginMethods(kotlinSource);
-    const kotlinEvents = parseKotlinNotifyListenerEvents(kotlinSource);
-    const tsInterfaces = parseTsInterfaces(tsSource);
-    const { methods: tsMethods, listenerEvents: tsEvents } = parseTsPluginInterface(tsInterfaces);
+        const entry = PLUGIN_METHOD_MANIFEST.find(m => m.name === 'updateMediaState');
+        expect(entry).toBeDefined();
+        if (!entry) return;
 
-    it('keeps all @PluginMethod names bidirectionally aligned with FoliaAndroidNativePlugin', () => {
-        const kotlinNames = new Set(kotlinMethods.keys());
-        const tsNames = new Set(tsMethods.keys());
-
-        const missingInTs = sortSet(Array.from(kotlinNames).filter(name => !tsNames.has(name)));
-        const missingInKotlin = sortSet(Array.from(tsNames).filter(name => !kotlinNames.has(name)));
-
-        expect(kotlinNames.size).toBeGreaterThanOrEqual(37);
-        expect(missingInTs, `Kotlin @PluginMethod missing in TS FoliaAndroidNativePlugin: ${missingInTs.join(', ')}`).toEqual([]);
-        expect(missingInKotlin, `TS FoliaAndroidNativePlugin method missing in Kotlin: ${missingInKotlin.join(', ')}`).toEqual([]);
+        const issues = collectMethodContractIssues(entry, mutatedMethods, kotlinSources, tsModel);
+        expect(issues.length).toBeGreaterThan(0);
+        expect(issues[0]).toContain('updateMediaState');
+        expect(issues[0]).toContain('closeAckGeneration');
+        expect(issues[0]).toContain('closeAckGenTypo');
     });
 
-    it('keeps all notifyListeners event names bidirectionally aligned with addListener overloads', () => {
-        const missingInTs = sortSet(Array.from(kotlinEvents).filter(name => !tsEvents.has(name)));
-        const missingInKotlin = sortSet(Array.from(tsEvents).filter(name => !kotlinEvents.has(name)));
+    it('detects dual-channel payload key drift between notifyListeners and evaluateJavascript', () => {
+        const mutatedFiles = new Map(kotlinSources.files);
+        mutatedFiles.set(
+            'FoliaAndroidPlugin.kt',
+            pluginKtSource.replace('put("dataSaver", snapshot.dataSaver)', '// removed dataSaver from evaluateJavascript'),
+        );
+        const mutatedSources: KotlinFileSources = { files: mutatedFiles };
 
-        expect(kotlinEvents.size).toBeGreaterThanOrEqual(5);
-        expect(missingInTs, `Kotlin notifyListeners event missing in TS addListener: ${missingInTs.join(', ')}`).toEqual([]);
-        expect(missingInKotlin, `TS addListener event missing in Kotlin notifyListeners: ${missingInKotlin.join(', ')}`).toEqual([]);
+        const entry = NOTIFY_LISTENER_EVENT_MANIFEST.find(e => e.eventName === 'networkStateChanged');
+        expect(entry).toBeDefined();
+        if (!entry) return;
+
+        const issues = collectNotifyEventIssues(entry, mutatedSources, tsModel);
+        expect(issues.length).toBeGreaterThan(0);
+        expect(issues.some(msg => msg.includes('networkStateChanged') && msg.includes('dataSaver'))).toBe(true);
     });
 
-    it('keeps beginStagedExport request and response payload keys aligned', () => {
-        const ktBody = kotlinMethods.get('beginStagedExport') ?? '';
-        const tsSig = tsMethods.get('beginStagedExport');
-        const ktRequestKeys = extractKotlinRequestKeys(ktBody);
-        const tsRequestKeys = resolveTsTypeKeys(tsSig?.firstParamType ?? '', tsInterfaces);
+    it('detects an unregistered @PluginMethod added to Kotlin source', () => {
+        const mutatedMethods = new Map(kotlinMethods);
+        mutatedMethods.set('undocumentedBridgeMethod', '{ call.resolve() }');
 
-        expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
-
-        const ktResponseKeys = extractKotlinPutKeys([
-            ktBody,
-            extractKotlinFunctionBody(kotlinSource, 'buildExportFailurePayload'),
-        ]);
-        const tsResponseKeys = resolveTsTypeKeys(tsSig?.returnType ?? '', tsInterfaces);
-        expect(sortSet(tsResponseKeys)).toEqual(sortSet(ktResponseKeys));
+        const issues = collectManifestCompletenessIssues(
+            mutatedMethods,
+            kotlinNotifyEvents,
+            kotlinCustomEvents,
+            kotlinWindowGlobals,
+            tsModel,
+        );
+        expect(issues.length).toBeGreaterThan(0);
+        expect(issues.some(msg => msg.includes('undocumentedBridgeMethod'))).toBe(true);
     });
 
-    it('keeps commitStagedExport request and response payload keys aligned', () => {
-        const ktBody = kotlinMethods.get('commitStagedExport') ?? '';
-        const tsSig = tsMethods.get('commitStagedExport');
-        const ktRequestKeys = extractKotlinRequestKeys(ktBody);
-        const tsRequestKeys = resolveTsTypeKeys(tsSig?.firstParamType ?? '', tsInterfaces);
+    it('detects an unregistered notifyListeners event or CustomEvent added to Kotlin source', () => {
+        const mutatedNotify = new Set(kotlinNotifyEvents);
+        mutatedNotify.add('unregisteredEvent');
+        const mutatedCustom = new Map(kotlinCustomEvents);
+        mutatedCustom.set('folia-android-unregistered-event', ['FoliaAndroidPlugin.kt']);
 
-        expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
-
-        const ktResponseKeys = extractKotlinPutKeys([
-            extractKotlinFunctionBody(kotlinSource, 'handleExportFileResult'),
-            extractKotlinFunctionBody(kotlinSource, 'shareStagedExportFile'),
-            extractKotlinFunctionBody(kotlinSource, 'buildExportFailurePayload'),
-        ]);
-        const tsResponseKeys = resolveTsTypeKeys(tsSig?.returnType ?? '', tsInterfaces);
-        expect(sortSet(tsResponseKeys)).toEqual(sortSet(ktResponseKeys));
-    });
-
-    it('keeps setSystemBarAppearance request keys and dual return contract aligned', () => {
-        const ktBody = kotlinMethods.get('setSystemBarAppearance') ?? '';
-        const tsSig = tsMethods.get('setSystemBarAppearance');
-        const ktRequestKeys = extractKotlinRequestKeys(ktBody);
-        const tsRequestKeys = resolveTsTypeKeys(tsSig?.firstParamType ?? '', tsInterfaces);
-
-        expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
-
-        // Native resolves either empty (void) or buildSystemBarsPayload(state) when immersive is passed.
-        const ktResolvesSystemBars = ktBody.includes('buildSystemBarsPayload(');
-        const ktResolvesEmpty = /\bcall\.resolve\(\s*\)/.test(ktBody);
-        expect(ktResolvesSystemBars).toBe(true);
-        expect(ktResolvesEmpty).toBe(true);
-
-        const tsReturnType = tsSig?.returnType ?? '';
-        expect(tsReturnType).toContain('AndroidSystemBarsState');
-        expect(/\b(?:void|undefined)\b/.test(tsReturnType)).toBe(true);
-
-        const ktPayloadKeys = extractKotlinPutKeys([
-            extractKotlinFunctionBody(kotlinSource, 'buildSystemBarsPayload'),
-        ]);
-        const tsPayloadKeys = resolveTsTypeKeys(tsReturnType, tsInterfaces);
-        expect(sortSet(tsPayloadKeys)).toEqual(sortSet(ktPayloadKeys));
-    });
-
-    it('keeps writeClipboardText request keys and void return aligned', () => {
-        const ktBody = kotlinMethods.get('writeClipboardText') ?? '';
-        const tsSig = tsMethods.get('writeClipboardText');
-        const ktRequestKeys = extractKotlinRequestKeys(ktBody);
-        const tsRequestKeys = resolveTsTypeKeys(tsSig?.firstParamType ?? '', tsInterfaces);
-
-        expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
-        expect(tsSig?.returnType).toBe('Promise<void>');
-        expect(/\bcall\.resolve\(\s*\)/.test(ktBody)).toBe(true);
-    });
-
-    it('keeps getSystemHealthStatus response payload keys aligned', () => {
-        const ktBody = kotlinMethods.get('getSystemHealthStatus') ?? '';
-        const tsSig = tsMethods.get('getSystemHealthStatus');
-        expect(ktBody).toContain('buildSystemHealthPayload(');
-
-        const ktResponseKeys = extractKotlinPutKeys([
-            extractKotlinFunctionBody(kotlinSource, 'buildSystemHealthPayload'),
-        ]);
-        const tsResponseKeys = resolveTsTypeKeys(tsSig?.returnType ?? '', tsInterfaces);
-        expect(sortSet(tsResponseKeys)).toEqual(sortSet(ktResponseKeys));
-    });
-
-    it('keeps openAppSettings request keys, target values, and void return aligned', () => {
-        const ktBody = kotlinMethods.get('openAppSettings') ?? '';
-        const tsSig = tsMethods.get('openAppSettings');
-        const ktRequestKeys = extractKotlinRequestKeys(ktBody);
-        const tsRequestKeys = resolveTsTypeKeys(tsSig?.firstParamType ?? '', tsInterfaces);
-
-        expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
-        expect(ktBody).toContain('"notifications"');
-        expect(ktBody).toContain('"notification_channel"');
-        expect(ktBody).toContain('"battery"');
-        expect(ktBody).toContain('"app"');
-        expect(tsSig?.firstParamType).toContain('\'notifications\'');
-        expect(tsSig?.firstParamType).toContain('\'notification_channel\'');
-        expect(tsSig?.firstParamType).toContain('\'battery\'');
-        expect(tsSig?.firstParamType).toContain('\'app\'');
-        expect(tsSig?.returnType).toBe('Promise<void>');
-        expect(/\bcall\.resolve\(\s*\)/.test(ktBody)).toBe(true);
-    });
-
-    it('keeps clearAiApiKey request and response payload keys aligned', () => {
-        const ktBody = kotlinMethods.get('clearAiApiKey') ?? '';
-        const tsSig = tsMethods.get('clearAiApiKey');
-        const ktRequestKeys = extractKotlinRequestKeys(ktBody);
-        const tsRequestKeys = resolveTsTypeKeys(tsSig?.firstParamType ?? '', tsInterfaces);
-
-        expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
-
-        const ktResponseKeys = extractKotlinPutKeys([
-            extractKotlinFunctionBody(kotlinSource, 'buildAiStatusPayload'),
-        ]);
-        const tsResponseKeys = resolveTsTypeKeys(tsSig?.returnType ?? '', tsInterfaces);
-        expect(sortSet(tsResponseKeys)).toEqual(sortSet(ktResponseKeys));
-    });
-
-    it('keeps clearSourceAuth request and response payload keys aligned', () => {
-        const ktBody = kotlinMethods.get('clearSourceAuth') ?? '';
-        const tsSig = tsMethods.get('clearSourceAuth');
-        const ktRequestKeys = extractKotlinRequestKeys(ktBody);
-        const tsRequestKeys = resolveTsTypeKeys(tsSig?.firstParamType ?? '', tsInterfaces);
-
-        expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
-
-        const ktResponseKeys = extractKotlinPutKeys([
-            extractKotlinFunctionBody(kotlinSource, 'buildSourceAuthStatusPayload'),
-        ]);
-        const tsResponseKeys = resolveTsTypeKeys(tsSig?.returnType ?? '', tsInterfaces);
-        expect(sortSet(tsResponseKeys)).toEqual(sortSet(ktResponseKeys));
-    });
-
-    it('keeps setBackInterceptionEnabled request keys and void return aligned', () => {
-        const ktBody = kotlinMethods.get('setBackInterceptionEnabled') ?? '';
-        const tsSig = tsMethods.get('setBackInterceptionEnabled');
-        const ktRequestKeys = extractKotlinRequestKeys(ktBody);
-        const tsRequestKeys = resolveTsTypeKeys(tsSig?.firstParamType ?? '', tsInterfaces);
-
-        expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
-        expect(tsSig?.returnType).toBe('Promise<void>');
-        expect(/\bcall\.resolve\(\s*\)/.test(ktBody)).toBe(true);
-    });
-
-    it('keeps setGestureExclusionRects request keys and void return aligned', () => {
-        const ktBody = kotlinMethods.get('setGestureExclusionRects') ?? '';
-        const tsSig = tsMethods.get('setGestureExclusionRects');
-        const ktRequestKeys = extractKotlinRequestKeys(ktBody);
-        const tsRequestKeys = resolveTsTypeKeys(tsSig?.firstParamType ?? '', tsInterfaces);
-
-        expect(sortSet(tsRequestKeys)).toEqual(sortSet(ktRequestKeys));
-        expect(tsSig?.returnType).toBe('Promise<void>');
-        expect(/\bcall\.resolve\(\s*\)/.test(ktBody)).toBe(true);
+        const issues = collectManifestCompletenessIssues(
+            kotlinMethods,
+            mutatedNotify,
+            mutatedCustom,
+            kotlinWindowGlobals,
+            tsModel,
+        );
+        expect(issues.some(msg => msg.includes('unregisteredEvent'))).toBe(true);
+        expect(issues.some(msg => msg.includes('folia-android-unregistered-event'))).toBe(true);
     });
 });

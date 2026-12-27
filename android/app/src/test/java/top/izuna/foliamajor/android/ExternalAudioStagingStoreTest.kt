@@ -293,6 +293,130 @@ class ExternalAudioStagingStoreTest {
     }
 
     @Test
+    fun rejectsTailEntriesBeyondMaxFileCountWhenBatchProtectedIdsAccumulate() {
+        val cacheDir = tempFolder.newFolder("staging-batch-count-quota")
+        var clock = 10_000L
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            maxFileCount = ExternalAudioStagingStore.DEFAULT_MAX_FILE_COUNT, // 32
+            maxTotalBytes = ExternalAudioStagingStore.DEFAULT_MAX_TOTAL_BYTES,
+            maxFileBytes = ExternalAudioStagingStore.DEFAULT_MAX_FILE_BYTES,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+
+        val batchProtectedIds = LinkedHashSet<String>()
+        val succeededEntries = ArrayList<top.izuna.foliamajor.android.local.StagedExternalAudioEntry>()
+        val failedReasons = ArrayList<String>()
+
+        for (i in 1..35) {
+            clock += 100L
+            val result = store.stageStream(
+                sourceUri = "content://media/audio/batch/$i",
+                displayName = "track-$i.mp3",
+                mimeType = "audio/mpeg",
+                openInputStream = { ByteArrayInputStream("track-payload-$i".toByteArray(StandardCharsets.UTF_8)) },
+                protectedIds = batchProtectedIds,
+            )
+            when (result) {
+                is ExternalAudioStageResult.Success -> {
+                    batchProtectedIds.add(result.entry.id)
+                    succeededEntries.add(result.entry)
+                }
+                is ExternalAudioStageResult.Failure -> {
+                    failedReasons.add(result.reason)
+                }
+            }
+        }
+
+        assertEquals(32, succeededEntries.size)
+        assertEquals(3, failedReasons.size)
+        assertTrue(failedReasons.all { it == ExternalAudioStagingStore.REASON_QUOTA_EXCEEDED })
+        assertEquals(32, store.listEntries().size)
+
+        // First track and all 32 staged entries must remain intact on disk and resolvable.
+        val firstEntry = succeededEntries.first()
+        val resolvedFirst = store.resolveStagedEntry(firstEntry.stagedUri, touchLru = false)
+        assertNotNull("First track must never be self-evicted by later items in the same batch", resolvedFirst)
+        assertArrayEquals(
+            "track-payload-1".toByteArray(StandardCharsets.UTF_8),
+            resolvedFirst?.file?.readBytes(),
+        )
+        for (entry in succeededEntries) {
+            assertTrue("Expected staged URI to remain available: ${entry.id}", store.isStagedUriAvailable(entry.stagedUri))
+        }
+        val stagingDir = File(cacheDir, ExternalAudioStagingStore.STAGING_CACHE_SUBDIR)
+        val leftoverTmp = stagingDir.listFiles()?.filter { it.name.endsWith(".tmp") }.orEmpty()
+        assertTrue("Expected no leftover .tmp files after quota rejection", leftoverTmp.isEmpty())
+    }
+
+    @Test
+    fun rejectsTailEntriesBeyondMaxTotalBytesWithoutEvictingProtectedBatchPrefix() {
+        val cacheDir = tempFolder.newFolder("staging-batch-bytes-quota")
+        var clock = 20_000L
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            maxFileCount = 32,
+            maxTotalBytes = 100L,
+            maxFileBytes = 60L,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+
+        val batchProtectedIds = LinkedHashSet<String>()
+        val first = (store.stageStream(
+            sourceUri = "content://media/audio/lossless/1",
+            displayName = "01.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream(ByteArray(40) { 1 }) },
+            protectedIds = batchProtectedIds,
+        ) as ExternalAudioStageResult.Success).entry
+        batchProtectedIds.add(first.id)
+
+        clock += 100L
+        val second = (store.stageStream(
+            sourceUri = "content://media/audio/lossless/2",
+            displayName = "02.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream(ByteArray(40) { 2 }) },
+            protectedIds = batchProtectedIds,
+        ) as ExternalAudioStageResult.Success).entry
+        batchProtectedIds.add(second.id)
+
+        // Third file (30 bytes) would push protected total to 110 > 100 bytes; must fail with quota_exceeded.
+        clock += 100L
+        val third = store.stageStream(
+            sourceUri = "content://media/audio/lossless/3",
+            displayName = "03.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream(ByteArray(30) { 3 }) },
+            protectedIds = batchProtectedIds,
+        )
+        assertTrue(third is ExternalAudioStageResult.Failure)
+        assertEquals(ExternalAudioStagingStore.REASON_QUOTA_EXCEEDED, (third as ExternalAudioStageResult.Failure).reason)
+
+        // First and second tracks remain intact and total stored entries remain 2.
+        assertNotNull("First track must remain intact when total byte quota is hit", store.resolveStagedEntry(first.stagedUri, touchLru = false))
+        assertNotNull("Second track must remain intact when total byte quota is hit", store.resolveStagedEntry(second.stagedUri, touchLru = false))
+        assertEquals(2, store.listEntries().size)
+
+        // A smaller 20-byte track still fits within the remaining 20-byte budget (40 + 40 + 20 = 100).
+        clock += 100L
+        val fourth = store.stageStream(
+            sourceUri = "content://media/audio/lossless/4",
+            displayName = "04.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream(ByteArray(20) { 4 }) },
+            protectedIds = batchProtectedIds,
+        )
+        assertTrue(fourth is ExternalAudioStageResult.Success)
+        assertEquals(3, store.listEntries().size)
+        assertNotNull(store.resolveStagedEntry(first.stagedUri, touchLru = false))
+    }
+
+    @Test
     fun extractsStagedIdFromMediaIdFormats() {
         val stagedId = "0123456789abcdef0123456789abcdef"
         assertEquals(
