@@ -12,7 +12,7 @@ import { formatNoteAt, timelineMarks } from './songNotesModel';
 import { writeSongComment } from './songNoteActions';
 import { useSongNote } from './useSongNotesStore';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
-import { capsuleGlassClass, capsuleGlassStyle } from '../floating-player/capsuleGlass';
+import { capsuleGlassClass, capsuleGlassStyle, capsulePortalInk } from '../floating-player/capsuleGlass';
 import { closeSongNotePin, useSongNotePinStore } from './songNotePin';
 import './songNotes.css';
 
@@ -26,6 +26,42 @@ import './songNotes.css';
 //   提供显式「保存」「只留刻痕」与「不记了」触控按钮，收起键盘不丢草稿并接入 Android 返回栈。
 //   框挂在 App 上、全局一份，胶囊、电台墙的槽位都用它。
 // 模组的 progressLayers 也挂在 ProgressBar 上；刻痕是本体直接画的，不走 mod registry。
+
+const ANDROID_PIN_DRAWER_BOTTOM_GAP_PX = 12;
+
+const parseCssPx = (raw: string | null | undefined): number => {
+    if (!raw) return 0;
+    const parsed = Number.parseFloat(raw.trim());
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+};
+
+/** 读取左右安全区（px），用于 Android 预览气泡水平夹紧。 */
+const readSafeAreaHorizontalPx = (): { left: number; right: number } => {
+    if (typeof document === 'undefined') return { left: 0, right: 0 };
+    const root = document.documentElement;
+    let left = Math.max(
+        parseCssPx(root.style.getPropertyValue('--android-safe-left')),
+        parseCssPx(root.style.getPropertyValue('--folia-safe-left')),
+    );
+    let right = Math.max(
+        parseCssPx(root.style.getPropertyValue('--android-safe-right')),
+        parseCssPx(root.style.getPropertyValue('--folia-safe-right')),
+    );
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        const computed = window.getComputedStyle(root);
+        left = Math.max(
+            left,
+            parseCssPx(computed.getPropertyValue('--android-safe-left')),
+            parseCssPx(computed.getPropertyValue('--folia-safe-left')),
+        );
+        right = Math.max(
+            right,
+            parseCssPx(computed.getPropertyValue('--android-safe-right')),
+            parseCssPx(computed.getPropertyValue('--folia-safe-right')),
+        );
+    }
+    return { left, right };
+};
 
 /** 读取当前软键盘 / 视觉视口底部遮挡高度（px）。 */
 const readVisualViewportBottomInset = (): number => {
@@ -124,10 +160,19 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
         setTip({ id: mark.id, rect: event.currentTarget.getBoundingClientRect() });
     };
 
+    const portalInk = capsulePortalInk(isDaylight);
     const tipLeft = tip
         ? (() => {
-            const half = Math.min(132, Math.max(80, Math.floor(window.innerWidth / 2) - 12));
-            return Math.max(half, Math.min(window.innerWidth - half, tip.rect.left + tip.rect.width / 2));
+            const { left: safeLeft, right: safeRight } = android
+                ? readSafeAreaHorizontalPx()
+                : { left: 0, right: 0 };
+            const minLeftMargin = safeLeft + 12;
+            const minRightMargin = safeRight + 12;
+            const usableWidth = Math.max(0, window.innerWidth - minLeftMargin - minRightMargin);
+            const half = Math.min(132, Math.floor(usableWidth / 2));
+            const minCenter = minLeftMargin + half;
+            const maxCenter = Math.max(minCenter, window.innerWidth - minRightMargin - half);
+            return Math.max(minCenter, Math.min(maxCenter, tip.rect.left + tip.rect.width / 2));
         })()
         : 0;
     const tipBottom = tip ? Math.max(12, window.innerHeight - tip.rect.top + 12) : 0;
@@ -160,9 +205,10 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
                         role="dialog"
                         aria-label={t('songNotes.timeline')}
                         data-song-note-mark-preview={tipMark.id}
-                        className={`song-note-mark-tip is-interactive ${capsuleGlassClass(isDaylight)}`}
+                        className={`song-note-mark-tip is-interactive android-surface-tokens${isDaylight ? ' is-daylight' : ''} ${capsuleGlassClass(isDaylight)}`}
                         style={{
                             ...capsuleGlassStyle(isDaylight),
+                            color: portalInk,
                             left: tipLeft,
                             bottom: tipBottom,
                         }}
@@ -275,7 +321,8 @@ export const SongNotePinHost: React.FC = () => {
     const label = t('songNotes.pinNow');
 
     if (android) {
-        const bottomOffset = Math.max(visualViewportBottomInset, safeBottomPx);
+        const portalInk = capsulePortalInk(isDaylight);
+        const bottomOffset = Math.max(visualViewportBottomInset, safeBottomPx) + ANDROID_PIN_DRAWER_BOTTOM_GAP_PX;
         return createPortal(
             <>
                 <button
@@ -292,13 +339,14 @@ export const SongNotePinHost: React.FC = () => {
                     }}
                 />
                 <div
-                    className={`song-note-pin-drawer ${capsuleGlassClass(isDaylight)}`}
+                    className={`song-note-pin-drawer android-surface-tokens${isDaylight ? ' is-daylight' : ''} ${capsuleGlassClass(isDaylight)}`}
                     role="dialog"
                     aria-modal="true"
                     aria-label={label}
                     data-song-note-pin-drawer
                     style={{
                         ...capsuleGlassStyle(isDaylight),
+                        color: portalInk,
                         bottom: bottomOffset,
                     }}
                     onPointerDown={event => {

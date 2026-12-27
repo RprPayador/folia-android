@@ -246,6 +246,13 @@ describe('androidRuntime', () => {
         // Invalid or negative safeBottomPx safely clamps to 0.
         expect(computeAndroidQueueListHeight(390, 20, 62, -12)).toBe(maxSheet390 - 96);
         expect(computeAndroidQueueListHeight(390, 20, 62, Number.NaN)).toBe(maxSheet390 - 96);
+        // Compact landscape aligns with AndroidPlayerBottomSheet 88dvh cap (min(floor(h*0.88), h-16)) and reclaims height.
+        const compactSheet390 = Math.min(Math.floor(390 * 0.88), 390 - 16);
+        expect(computeAndroidQueueListHeight(390, 20, 62, 0, true)).toBe(compactSheet390 - 96);
+        expect(computeAndroidQueueListHeight(390, 20, 62, 24, true)).toBe(compactSheet390 - 96 - 24);
+        expect(computeAndroidQueueListHeight(390, 20, 62, 34, true)).toBe(compactSheet390 - 96 - 34);
+        expect(computeAndroidQueueListHeight(390, 2, 62, 0, true)).toBe(124);
+        expect(computeAndroidQueueListHeight(180, 10, 62, 34, true)).toBe(62);
     });
 
     it('runs registered Android Back handlers in strict LIFO order across nested overlays', () => {

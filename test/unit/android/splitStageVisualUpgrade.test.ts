@@ -640,8 +640,15 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
 
         const toggleBtn = container.querySelector<HTMLButtonElement>('[data-testid="android-classic-split-focus-toggle"]');
         expect(toggleBtn).not.toBeNull();
+        expect(toggleBtn?.getAttribute('role')).toBe('switch');
         expect(toggleBtn?.getAttribute('aria-checked')).toBe('false');
+        expect(toggleBtn?.getAttribute('aria-pressed')).toBeNull();
         expect(toggleBtn?.className).toContain('min-h-[44px]');
+        expect(toggleBtn?.className).toContain('android-sheet-switch-row');
+        expect(toggleBtn?.className).not.toContain('android-sheet-option');
+        expect(toggleBtn?.innerHTML).not.toContain('bg-sky-500');
+        expect(toggleBtn?.innerHTML).not.toContain('bg-zinc-500/40');
+        expect(toggleBtn?.innerHTML).not.toContain('bg-white');
 
         act(() => {
             toggleBtn?.click();
@@ -650,6 +657,9 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
         expect(useAndroidUiStore.getState().classicSplitFocusListEnabled).toBe(true);
         expect(window.localStorage.getItem(ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY)).toBe('true');
         expect(toggleBtn?.getAttribute('aria-checked')).toBe('true');
+        expect(toggleBtn?.getAttribute('aria-pressed')).toBeNull();
+        expect(toggleBtn?.className).toContain('is-active');
+        expect(toggleBtn?.innerHTML).not.toContain('bg-sky-500');
 
         // Clean up persisted state
         act(() => {

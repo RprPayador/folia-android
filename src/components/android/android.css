@@ -1856,6 +1856,10 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     --android-warning-bg: rgba(245, 158, 11, 0.14);
     --android-warning-border: rgba(245, 158, 11, 0.45);
     --android-accent: var(--text-accent, var(--text-primary, #f7f4ee));
+    --android-queue-active-accent: var(--android-accent);
+    --android-switch-track-off: rgba(247, 244, 238, 0.24);
+    --android-switch-track-on: #0284c7;
+    --android-switch-thumb: #ffffff;
     --android-shadow: 0 24px 64px rgb(0 0 0 / 42%);
     --android-rail-shadow: 14px 0 44px rgb(0 0 0 / 26%);
     --android-bottom-nav-shadow: 0 -14px 44px rgb(0 0 0 / 22%);
@@ -1888,6 +1892,10 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     --android-warning-ink: #92400e;
     --android-warning-bg: rgba(180, 83, 9, 0.10);
     --android-warning-border: rgba(180, 83, 9, 0.38);
+    --android-queue-active-accent: #7c2d12;
+    --android-switch-track-off: rgba(28, 25, 23, 0.26);
+    --android-switch-track-on: #0369a1;
+    --android-switch-thumb: #ffffff;
     --android-shadow: 0 24px 64px rgb(42 35 27 / 18%);
     --android-rail-shadow: 14px 0 44px rgb(42 35 27 / 10%);
     --android-bottom-nav-shadow: 0 -14px 44px rgb(42 35 27 / 10%);
@@ -1915,6 +1923,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
         --android-tag-border: color-mix(in srgb, var(--android-ink) 18%, transparent);
         --android-warning-bg: color-mix(in srgb, var(--android-warning-ink) 12%, transparent);
         --android-warning-border: color-mix(in srgb, var(--android-warning-ink) 42%, transparent);
+        --android-switch-track-off: color-mix(in srgb, var(--android-ink) 24%, transparent);
     }
 
     .android-surface-tokens.is-daylight {
@@ -3195,6 +3204,43 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     font-weight: 600;
 }
 
+.android-sheet-option.is-active .android-dialog-subtle {
+    color: var(--android-paper);
+    opacity: 0.78;
+}
+
+.android-sheet-switch-row {
+    background: var(--android-fill-soft);
+    color: var(--android-ink);
+    border-color: var(--android-rule);
+}
+
+.android-sheet-switch-row:active:not(:disabled) {
+    background: var(--android-fill-pressed);
+}
+
+.android-sheet-switch-row.is-active {
+    background: var(--android-fill-active);
+    color: var(--android-ink);
+    border-color: var(--android-tag-border);
+}
+
+.android-sheet-switch-row .android-dialog-subtle {
+    color: var(--android-ink-soft);
+}
+
+.android-sheet-switch-track {
+    background: var(--android-switch-track-off);
+}
+
+.android-sheet-switch-row.is-active .android-sheet-switch-track {
+    background: var(--android-switch-track-on);
+}
+
+.android-sheet-switch-thumb {
+    background: var(--android-switch-thumb);
+}
+
 .android-queue-row {
     color: var(--android-ink);
 }
@@ -3207,6 +3253,51 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     background: var(--android-fill-active);
     color: var(--android-ink);
     font-weight: 600;
+}
+
+.android-queue-row.is-active .android-queue-row-indicator {
+    color: var(--android-queue-active-accent);
+}
+
+.android-queue-row.is-active .android-queue-row-title {
+    color: var(--android-queue-active-accent);
+    font-weight: 700;
+}
+
+.android-surface-tokens.is-daylight .android-queue-row.is-active .android-queue-row-title {
+    color: var(--android-ink);
+}
+
+/* Android 时刻笔记输入抽屉与预览气泡：禁用实时模糊，采用高不透明度语义底色并隔离 body 浅白 --text-primary 继承。 */
+.song-note-pin-drawer.android-surface-tokens,
+.song-note-mark-tip.is-interactive.android-surface-tokens {
+    --android-ink: #f4f4f5;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgb(20 20 24 / 96%);
+    color: #f4f4f5;
+    border: 1px solid rgb(247 244 238 / 14%);
+    box-shadow: var(--android-shadow, 0 24px 64px rgb(0 0 0 / 42%));
+}
+
+.song-note-pin-drawer.android-surface-tokens.is-daylight,
+.song-note-mark-tip.is-interactive.android-surface-tokens.is-daylight {
+    --android-ink: #18181b;
+    background: rgb(245 243 239 / 96%);
+    color: #18181b;
+    border-color: rgb(28 25 23 / 14%);
+    box-shadow: var(--android-shadow, 0 24px 64px rgb(42 35 27 / 18%));
+}
+
+@supports (color: color-mix(in srgb, #000, #fff)) {
+    .android-sheet-option.is-active .android-dialog-subtle {
+        color: color-mix(in srgb, var(--android-paper) 78%, transparent);
+        opacity: 1;
+    }
+
+    .android-sheet-switch-row .android-dialog-subtle {
+        color: color-mix(in srgb, var(--android-ink) 76%, transparent);
+    }
 }
 
 /* 经典视图右上角返回胶囊：与左上角 .lattice-back 保持明暗与暖纸色温一致。 */

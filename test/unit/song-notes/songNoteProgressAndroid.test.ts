@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SongResult } from '../../../src/types';
@@ -7,6 +9,7 @@ import { SongNoteMarks, SongNotePinHost } from '../../../src/components/song-not
 import { closeSongNotePin, useSongNotePinStore } from '../../../src/components/song-notes/songNotePin';
 import type { SongNoteComment } from '../../../src/components/song-notes/songNotesModel';
 import { usePlaybackStore } from '../../../src/stores/usePlaybackStore';
+import { useThemeSettingsStore } from '../../../src/stores/useThemeSettingsStore';
 import { registerAndroidBackHandler, runAndroidBackHandlers } from '../../../src/utils/androidRuntime';
 
 const writeSongCommentMock = vi.fn<(song: unknown, text: unknown, at: unknown) => Promise<{ ok: true }>>(async () => ({ ok: true as const }));
@@ -112,6 +115,7 @@ describe('SongNotePinHost and SongNoteMarks on Android', () => {
         Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 800 });
         Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
         document.documentElement.style.setProperty('--folia-safe-bottom', '24px');
+        useThemeSettingsStore.setState({ isDaylight: false });
         usePlaybackStore.setState({ currentSong: sampleSong });
         closeSongNotePin(false);
     });
@@ -128,7 +132,11 @@ describe('SongNotePinHost and SongNoteMarks on Android', () => {
         closeSongNotePin(false);
         mockedComments = [];
         usePlaybackStore.setState({ currentSong: null });
+        useThemeSettingsStore.setState({ isDaylight: false });
         document.documentElement.style.removeProperty('--folia-safe-bottom');
+        document.documentElement.style.removeProperty('--folia-safe-left');
+        document.documentElement.style.removeProperty('--folia-safe-right');
+        document.documentElement.style.removeProperty('--text-primary');
         Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: originalInnerHeight });
         Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth });
         Object.defineProperty(window, 'visualViewport', { configurable: true, writable: true, value: originalVisualViewport });
@@ -148,21 +156,23 @@ describe('SongNotePinHost and SongNoteMarks on Android', () => {
         const drawer = document.body.querySelector<HTMLElement>('[data-song-note-pin-drawer]');
         expect(drawer).not.toBeNull();
         expect(drawer?.textContent).not.toContain('songNotes.pinKeys');
-        expect(drawer?.style.bottom).toBe('24px');
+        expect(drawer?.classList.contains('android-surface-tokens')).toBe(true);
+        // Includes 12px breathing gap above safe-area bottom (24 + 12 = 36px).
+        expect(drawer?.style.bottom).toBe('36px');
 
-        // Soft keyboard opens: visualViewport shrinks to 500px -> keyboard inset is 300px.
+        // Soft keyboard opens: visualViewport shrinks to 500px -> keyboard inset is 300px + 12px gap.
         await act(async () => {
             vv.height = 500;
             vv.dispatch('resize');
         });
-        expect(drawer?.style.bottom).toBe('300px');
+        expect(drawer?.style.bottom).toBe('312px');
 
-        // Viewport scrolls while keyboard is open: offsetTop = 20 -> bottom inset = 800 - 520 = 280px.
+        // Viewport scrolls while keyboard is open: offsetTop = 20 -> bottom inset = 800 - 520 = 280px + 12px gap.
         await act(async () => {
             vv.offsetTop = 20;
             vv.dispatch('scroll');
         });
-        expect(drawer?.style.bottom).toBe('280px');
+        expect(drawer?.style.bottom).toBe('292px');
     });
 
     it('preserves draft on blur and non-empty backdrop tap, and supports explicit Save / Mark Only / Discard / Android Back', async () => {
@@ -360,5 +370,76 @@ describe('SongNotePinHost and SongNoteMarks on Android', () => {
         });
         expect(onSeek).toHaveBeenCalledTimes(1);
         expect(onSeek).toHaveBeenCalledWith(60);
+    });
+
+    it('isolates daylight portal ink from dark-cover --text-primary and clamps Android preview bubble inside horizontal safe areas', async () => {
+        useThemeSettingsStore.setState({ isDaylight: true });
+        document.documentElement.style.setProperty('--text-primary', '#ffffff');
+        document.documentElement.style.setProperty('--folia-safe-left', '24px');
+        document.documentElement.style.setProperty('--folia-safe-right', '24px');
+        useSongNotePinStore.setState({ pending: { song: sampleSong, at: 75, anchor: sampleAnchor }, blurClosedAt: 0 });
+        mockedComments = [{ id: 'm1', songKey: 'netease:song-42', at: 10, text: 'Opening motif', createdAt: 1 }];
+
+        root = createRoot(container as HTMLDivElement);
+        await act(async () => {
+            root?.render(
+                React.createElement(
+                    React.Fragment,
+                    null,
+                    React.createElement(SongNotePinHost),
+                    React.createElement(SongNoteMarks, { duration: 240, onSeek: vi.fn() }),
+                ),
+            );
+        });
+
+        const drawer = document.body.querySelector<HTMLElement>('[data-song-note-pin-drawer]');
+        expect(drawer).not.toBeNull();
+        expect(drawer?.classList.contains('android-surface-tokens')).toBe(true);
+        expect(drawer?.classList.contains('is-daylight')).toBe(true);
+        expect(drawer?.style.color).toBe('rgb(24, 24, 27)');
+
+        const markBtn = container?.querySelector<HTMLButtonElement>('.song-note-mark');
+        expect(markBtn).not.toBeNull();
+        vi.spyOn(markBtn as HTMLButtonElement, 'getBoundingClientRect').mockReturnValue({
+            left: 4,
+            top: 640,
+            right: 32,
+            bottom: 664,
+            width: 28,
+            height: 24,
+            x: 4,
+            y: 640,
+            toJSON: () => ({}),
+        } as DOMRect);
+
+        await act(async () => {
+            markBtn?.click();
+        });
+
+        const preview = document.body.querySelector<HTMLElement>('[data-song-note-mark-preview="m1"]');
+        expect(preview).not.toBeNull();
+        expect(preview?.classList.contains('android-surface-tokens')).toBe(true);
+        expect(preview?.classList.contains('is-daylight')).toBe(true);
+        expect(preview?.style.color).toBe('rgb(24, 24, 27)');
+        // 390px viewport with 24px safe-left + 12px margin and 132px half-width -> min center = 168px.
+        expect(preview?.style.left).toBe('168px');
+    });
+
+    it('enforces safe-area margins, 44px touch targets, touch-action, and Android no-blur semantic surfaces in CSS', () => {
+        const songNotesCss = readFileSync(resolve(process.cwd(), 'src/components/song-notes/songNotes.css'), 'utf8');
+        const androidCss = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+
+        expect(songNotesCss).toContain('left: calc(var(--folia-safe-left, 0px) + 12px);');
+        expect(songNotesCss).toContain('right: calc(var(--folia-safe-right, 0px) + 12px);');
+        expect(songNotesCss).toContain('calc(100vw - var(--folia-safe-left, 0px) - var(--folia-safe-right, 0px) - 24px)');
+        expect(songNotesCss).toMatch(/\.song-note-pin-drawer\s+\.song-note-pin-popover-close\s*\{[^}]*min-height:\s*44px;[^}]*touch-action:\s*manipulation;/);
+        expect(songNotesCss).toMatch(/\.song-note-pin-drawer\s+\.song-note-pin-popover-input\s*\{[^}]*min-height:\s*44px;/);
+        expect(songNotesCss).toMatch(/\.song-note-pin-drawer-btn\s*\{[^}]*min-height:\s*44px;[^}]*touch-action:\s*manipulation;/);
+        expect(songNotesCss).toMatch(/\.song-note-mark-tip-jump\s*\{[^}]*min-height:\s*44px;[^}]*touch-action:\s*manipulation;/);
+
+        expect(androidCss).toContain('.song-note-pin-drawer.android-surface-tokens');
+        expect(androidCss).toContain('.song-note-mark-tip.is-interactive.android-surface-tokens');
+        expect(androidCss).toContain('.song-note-pin-drawer.android-surface-tokens.is-daylight');
+        expect(androidCss).toMatch(/\.song-note-pin-drawer\.android-surface-tokens,\s*\.song-note-mark-tip\.is-interactive\.android-surface-tokens\s*\{[^}]*backdrop-filter:\s*none;/);
     });
 });

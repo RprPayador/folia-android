@@ -44,10 +44,7 @@ export const QueueDrawerRow = ({
                     isActive ? 'is-active' : ''
                 }`}
             >
-                <span
-                    className="android-dialog-subtle flex w-6 shrink-0 items-center justify-center text-xs tabular-nums"
-                    style={isActive ? { color: 'var(--android-accent)' } : undefined}
-                >
+                <span className="android-dialog-subtle android-queue-row-indicator flex w-6 shrink-0 items-center justify-center text-xs tabular-nums">
                     {isActive ? <Volume2 size={15} data-testid="android-queue-playing-icon" aria-hidden="true" /> : index + 1}
                 </span>
                 <div
@@ -67,10 +64,7 @@ export const QueueDrawerRow = ({
                     )}
                 </div>
                 <div className="min-w-0 flex-1">
-                    <div
-                        className="truncate text-sm font-medium sm:text-[15px]"
-                        style={isActive ? { color: 'var(--android-accent)' } : undefined}
-                    >
+                    <div className="android-queue-row-title truncate text-sm font-medium sm:text-[15px]">
                         {song.name}
                     </div>
                     <div className="android-dialog-subtle truncate text-xs">
