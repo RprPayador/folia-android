@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import top.izuna.foliamajor.android.local.AndroidLocalLibraryHelper
 import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
+import top.izuna.foliamajor.android.media.VoiceSearchQueryResolver
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceWebLoginPolicy
@@ -54,6 +55,11 @@ internal data class IncomingIntentInput(
     val expectedOAuthRedirectUri: String = "",
     val coldStartResumeMediaId: String? = null,
     val hasColdStartResumeExtra: Boolean = false,
+    val searchQuery: String? = null,
+    val mediaFocus: String? = null,
+    val mediaTitle: String? = null,
+    val mediaArtist: String? = null,
+    val mediaAlbum: String? = null,
 )
 
 /**
@@ -70,6 +76,7 @@ internal data class ExternalIntentPayload(
     val queryHint: String? = null,
     val route: String? = null,
     val query: String? = null,
+    val mediaFocus: String? = null,
     val target: String? = null,
     val sourceId: String? = null,
     val trackId: String? = null,
@@ -97,6 +104,7 @@ internal data class ExternalIntentPayload(
         queryHint?.let { put("queryHint", it) }
         route?.let { put("route", it) }
         query?.let { put("query", it) }
+        mediaFocus?.let { put("mediaFocus", it) }
         target?.let { put("target", it) }
         sourceId?.let { put("sourceId", it) }
         trackId?.let { put("trackId", it) }
@@ -138,11 +146,13 @@ internal object IncomingIntentParser {
     const val ACTION_VIEW = "android.intent.action.VIEW"
     const val ACTION_SEND = IncomingShareIntentResolver.ACTION_SEND
     const val ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
+    const val ACTION_MEDIA_PLAY_FROM_SEARCH = "android.media.action.MEDIA_PLAY_FROM_SEARCH"
     const val FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY = IncomingShareIntentResolver.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY
 
     const val KIND_SHARE = "share"
     const val KIND_DEEPLINK = "deeplink"
     const val KIND_AUDIO = "audio"
+    const val KIND_VOICE_SEARCH = "voice_search"
     const val KIND_UNSUPPORTED = "unsupported"
 
     const val WEB_EVENT_NAME = "folia-android-external-intent"
@@ -197,7 +207,51 @@ internal object IncomingIntentParser {
             )
         }
 
+        if (action == ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            return parseMediaPlayFromSearch(
+                input = input,
+                nextSeq = nextSeq,
+            )
+        }
+
         return ParsedIncomingIntent.Ignored
+    }
+
+    private fun parseMediaPlayFromSearch(
+        input: IncomingIntentInput,
+        nextSeq: () -> Long,
+    ): ParsedIncomingIntent {
+        val resolved = VoiceSearchQueryResolver.parse(
+            rawQuery = input.searchQuery,
+            mediaFocus = input.mediaFocus,
+            title = input.mediaTitle,
+            artist = input.mediaArtist,
+            album = input.mediaAlbum,
+        )
+        val normalizedQuery = resolved.query.takeIf { it.isNotEmpty() }
+        val payload = ExternalIntentPayload(
+            seq = nextSeq(),
+            kind = KIND_VOICE_SEARCH,
+            action = ACTION_MEDIA_PLAY_FROM_SEARCH,
+            query = normalizedQuery,
+            mediaFocus = resolved.mediaFocus,
+            title = resolved.title,
+            artist = resolved.artist,
+            album = resolved.album,
+        )
+        val dedupeKey = listOfNotNull(
+            ACTION_MEDIA_PLAY_FROM_SEARCH,
+            normalizedQuery,
+            resolved.mediaFocus,
+            resolved.title,
+            resolved.artist,
+            resolved.album,
+        ).joinToString("|")
+        return ParsedIncomingIntent.ExternalIntent(
+            dedupeKind = MainActivityIntentState.KIND_DEEP_LINK,
+            dedupeKey = dedupeKey,
+            payload = payload,
+        )
     }
 
     private fun parseActionView(

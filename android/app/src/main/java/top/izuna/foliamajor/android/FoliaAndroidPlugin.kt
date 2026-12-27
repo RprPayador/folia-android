@@ -310,6 +310,11 @@ class FoliaAndroidPlugin : Plugin() {
             positionMs: Long?,
             closeGeneration: Long? = null,
             mediaId: String? = null,
+            query: String? = null,
+            mediaFocus: String? = null,
+            title: String? = null,
+            artist: String? = null,
+            album: String? = null,
         ): String {
             val detail = JSONObject().apply {
                 put("seq", seq)
@@ -317,6 +322,11 @@ class FoliaAndroidPlugin : Plugin() {
                 if (positionMs != null) put("positionMs", positionMs)
                 if (closeGeneration != null) put("closeGeneration", closeGeneration)
                 if (!mediaId.isNullOrBlank()) put("mediaId", mediaId)
+                if (!query.isNullOrBlank()) put("query", query)
+                if (!mediaFocus.isNullOrBlank()) put("mediaFocus", mediaFocus)
+                if (!title.isNullOrBlank()) put("title", title)
+                if (!artist.isNullOrBlank()) put("artist", artist)
+                if (!album.isNullOrBlank()) put("album", album)
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$MEDIA_ACTION_BROWSER_EVENT',{detail:$detail}));})();"
         }
@@ -840,6 +850,11 @@ class FoliaAndroidPlugin : Plugin() {
         val positionMs: Long?,
         val mediaId: String?,
         val closeGeneration: Long?,
+        val query: String? = null,
+        val mediaFocus: String? = null,
+        val title: String? = null,
+        val artist: String? = null,
+        val album: String? = null,
     )
 
     private val mediaBridgeReady = AtomicBoolean(false)
@@ -873,6 +888,18 @@ class FoliaAndroidPlugin : Plugin() {
         MediaPlaybackService.onFrontendBridgeDetached()
         MediaPlaybackService.actionListener = { action, positionMs, mediaId ->
             dispatchMediaAction(action, positionMs, mediaId)
+        }
+        MediaPlaybackService.searchActionListener = { request ->
+            dispatchMediaAction(
+                action = "playFromSearch",
+                positionMs = null,
+                mediaId = null,
+                query = request.query,
+                mediaFocus = request.mediaFocus,
+                title = request.title,
+                artist = request.artist,
+                album = request.album,
+            )
         }
         MediaPlaybackService.audioInterruptionListener = { event ->
             dispatchAudioInterruption(event)
@@ -947,6 +974,7 @@ class FoliaAndroidPlugin : Plugin() {
             activeInstance = null
             MediaPlaybackService.onFrontendBridgeDetached()
             MediaPlaybackService.actionListener = null
+            MediaPlaybackService.searchActionListener = null
             MediaPlaybackService.audioInterruptionListener = null
         }
         mediaBridgeReady.set(false)
@@ -966,21 +994,41 @@ class FoliaAndroidPlugin : Plugin() {
         positionMs: Long?,
         closeGen: Long?,
         mediaId: String?,
+        query: String? = null,
+        mediaFocus: String? = null,
+        title: String? = null,
+        artist: String? = null,
+        album: String? = null,
     ): JSObject = JSObject().apply {
         put("seq", seq)
         put("action", action)
         if (positionMs != null) put("positionMs", positionMs)
         if (closeGen != null) put("closeGeneration", closeGen)
         if (!mediaId.isNullOrBlank()) put("mediaId", mediaId)
+        if (!query.isNullOrBlank()) put("query", query)
+        if (!mediaFocus.isNullOrBlank()) put("mediaFocus", mediaFocus)
+        if (!title.isNullOrBlank()) put("title", title)
+        if (!artist.isNullOrBlank()) put("artist", artist)
+        if (!album.isNullOrBlank()) put("album", album)
     }
 
     internal fun dispatchMediaAction(
         action: String,
         positionMs: Long?,
         mediaId: String? = null,
+        query: String? = null,
+        mediaFocus: String? = null,
+        title: String? = null,
+        artist: String? = null,
+        album: String? = null,
     ) {
         if (isDestroyed.get()) return
         val normalizedMediaId = mediaId?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedQuery = query?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedFocus = mediaFocus?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedTitle = title?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedArtist = artist?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedAlbum = album?.trim()?.takeIf { it.isNotEmpty() }
         val seq = nextMediaActionSeq()
         val closeGen = if (action == "close") {
             MediaPlaybackService.currentCloseGeneration().takeIf { it > 0L }
@@ -996,13 +1044,40 @@ class FoliaAndroidPlugin : Plugin() {
                         positionMs = positionMs,
                         mediaId = normalizedMediaId,
                         closeGeneration = closeGen,
+                        query = normalizedQuery,
+                        mediaFocus = normalizedFocus,
+                        title = normalizedTitle,
+                        artist = normalizedArtist,
+                        album = normalizedAlbum,
                     )
                     return
                 }
             }
         }
-        val payload = buildMediaActionPayload(seq, action, positionMs, closeGen, normalizedMediaId)
-        val script = buildMediaActionDispatchScript(seq, action, positionMs, closeGen, normalizedMediaId)
+        val payload = buildMediaActionPayload(
+            seq = seq,
+            action = action,
+            positionMs = positionMs,
+            closeGen = closeGen,
+            mediaId = normalizedMediaId,
+            query = normalizedQuery,
+            mediaFocus = normalizedFocus,
+            title = normalizedTitle,
+            artist = normalizedArtist,
+            album = normalizedAlbum,
+        )
+        val script = buildMediaActionDispatchScript(
+            seq = seq,
+            action = action,
+            positionMs = positionMs,
+            closeGeneration = closeGen,
+            mediaId = normalizedMediaId,
+            query = normalizedQuery,
+            mediaFocus = normalizedFocus,
+            title = normalizedTitle,
+            artist = normalizedArtist,
+            album = normalizedAlbum,
+        )
         val deliver = Runnable {
             if (isDestroyed.get()) return@Runnable
             try {
@@ -1039,18 +1114,24 @@ class FoliaAndroidPlugin : Plugin() {
         val resolved = when {
             buffered != null -> buffered
             servicePending != null -> {
+                val resolvedQuery = servicePending.query?.trim()?.takeIf { it.isNotEmpty() }
                 val resolvedMediaId = servicePending.mediaId?.trim()?.takeIf { it.isNotEmpty() } ?: activityMediaId
-                val resolvedAction = if (servicePending.action == "playFromMediaId" || resolvedMediaId != null) {
-                    "playFromMediaId"
-                } else {
-                    servicePending.action
+                val resolvedAction = when {
+                    servicePending.action == "playFromSearch" && resolvedQuery != null -> "playFromSearch"
+                    servicePending.action == "playFromMediaId" || resolvedMediaId != null -> "playFromMediaId"
+                    else -> servicePending.action
                 }
                 PendingMediaAction(
                     seq = nextMediaActionSeq(),
                     action = resolvedAction,
                     positionMs = null,
-                    mediaId = resolvedMediaId,
+                    mediaId = if (resolvedAction == "playFromSearch") null else resolvedMediaId,
                     closeGeneration = null,
+                    query = if (resolvedAction == "playFromSearch") resolvedQuery else null,
+                    mediaFocus = if (resolvedAction == "playFromSearch") servicePending.mediaFocus else null,
+                    title = if (resolvedAction == "playFromSearch") servicePending.searchTitle else null,
+                    artist = if (resolvedAction == "playFromSearch") servicePending.searchArtist else null,
+                    album = if (resolvedAction == "playFromSearch") servicePending.searchAlbum else null,
                 )
             }
             hasActivityResume -> {
@@ -1071,6 +1152,11 @@ class FoliaAndroidPlugin : Plugin() {
                 positionMs = it.positionMs,
                 closeGen = it.closeGeneration,
                 mediaId = it.mediaId,
+                query = it.query,
+                mediaFocus = it.mediaFocus,
+                title = it.title,
+                artist = it.artist,
+                album = it.album,
             )
         }
     }
@@ -1240,6 +1326,7 @@ class FoliaAndroidPlugin : Plugin() {
         intent.queryHint?.let { put("queryHint", it) }
         intent.route?.let { put("route", it) }
         intent.query?.let { put("query", it) }
+        intent.mediaFocus?.let { put("mediaFocus", it) }
         intent.target?.let { put("target", it) }
         intent.sourceId?.let { put("sourceId", it) }
         intent.trackId?.let { put("trackId", it) }

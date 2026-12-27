@@ -198,7 +198,8 @@ export const buildAndroidMediaQueuePayload = (
         const rawCover = getSongCoverUrl(song) || '';
         let coverUrl = '';
         if (rawCover.startsWith('https://')) {
-            coverUrl = getSizedCoverUrl(rawCover, 256);
+            // Share the 600px bucket with currentSong metadata so queue artwork reuses the native disk cache.
+            coverUrl = getSizedCoverUrl(rawCover, 600);
         } else if (SUPPORTED_INLINE_COVER_PREFIX.test(rawCover) && rawCover.length <= MAX_INLINE_COVER_DATA_URL_LENGTH) {
             coverUrl = rawCover;
         }
@@ -299,6 +300,128 @@ export const resolveSongByMediaId = async (
     }
 
     return null;
+};
+
+const MAX_VOICE_SEARCH_QUERY_LENGTH = 512;
+
+export interface AndroidVoiceSearchInput {
+    query?: string | null;
+    mediaFocus?: string | null;
+    title?: string | null;
+    artist?: string | null;
+    album?: string | null;
+}
+
+export type AndroidVoiceSearchResolution =
+    | { kind: 'empty' }
+    | { kind: 'matched'; song: SongResult; query: string }
+    | { kind: 'no_results'; query: string };
+
+const sanitizeVoiceSearchField = (raw: string | null | undefined): string => {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    return trimmed.length > MAX_VOICE_SEARCH_QUERY_LENGTH
+        ? trimmed.slice(0, MAX_VOICE_SEARCH_QUERY_LENGTH)
+        : trimmed;
+};
+
+/**
+ * Resolves an Android Auto / Google Assistant voice search request against the active playback queue first,
+ * then searches online via `omni.searchSongs` and returns the first playable match.
+ */
+export const resolveSongByVoiceSearch = async (
+    input: AndroidVoiceSearchInput,
+    options: {
+        currentSong: SongResult | null;
+        playQueue: SongResult[];
+    },
+): Promise<AndroidVoiceSearchResolution> => {
+    const rawQuery = sanitizeVoiceSearchField(input.query);
+    const titleHint = sanitizeVoiceSearchField(input.title);
+    const artistHint = sanitizeVoiceSearchField(input.artist);
+    const albumHint = sanitizeVoiceSearchField(input.album);
+    const structuredFallback = [titleHint, artistHint, albumHint].filter(Boolean).join(' ');
+    const effectiveQuery = sanitizeVoiceSearchField(rawQuery || structuredFallback);
+    if (!effectiveQuery) {
+        return { kind: 'empty' };
+    }
+
+    const candidates: SongResult[] = [];
+    const seenIds = new Set<string>();
+    const addCandidate = (song: SongResult | null | undefined) => {
+        if (!song) return;
+        const id = resolveSongMediaId(song);
+        if (id && seenIds.has(id)) return;
+        if (id) seenIds.add(id);
+        candidates.push(song);
+    };
+    addCandidate(options.currentSong);
+    for (const song of options.playQueue) {
+        addCandidate(song);
+    }
+
+    const normalizedQuery = effectiveQuery.toLowerCase();
+    const normalizedTitle = titleHint.toLowerCase();
+    const normalizedArtist = artistHint.toLowerCase();
+    const normalizedAlbum = albumHint.toLowerCase();
+
+    const findLocalMatch = (): SongResult | null => {
+        if (normalizedTitle && normalizedArtist) {
+            const hit = candidates.find(song => (
+                (song.name || '').trim().toLowerCase().includes(normalizedTitle)
+                && (getSongArtistLabel(song) || '').trim().toLowerCase().includes(normalizedArtist)
+            ));
+            if (hit) return hit;
+        }
+        if (normalizedTitle) {
+            const exact = candidates.find(song => (song.name || '').trim().toLowerCase() === normalizedTitle);
+            if (exact) return exact;
+        }
+        const exactQueryTitle = candidates.find(song => (song.name || '').trim().toLowerCase() === normalizedQuery);
+        if (exactQueryTitle) return exactQueryTitle;
+
+        if (normalizedTitle) {
+            const containsTitle = candidates.find(song => (song.name || '').trim().toLowerCase().includes(normalizedTitle));
+            if (containsTitle) return containsTitle;
+        }
+        if (normalizedArtist) {
+            const containsArtist = candidates.find(song => (getSongArtistLabel(song) || '').trim().toLowerCase().includes(normalizedArtist));
+            if (containsArtist) return containsArtist;
+        }
+        if (normalizedAlbum) {
+            const containsAlbum = candidates.find(song => (getSongAlbumLabel(song) || '').trim().toLowerCase().includes(normalizedAlbum));
+            if (containsAlbum) return containsAlbum;
+        }
+        return candidates.find(song => {
+            const title = (song.name || '').trim().toLowerCase();
+            const artist = (getSongArtistLabel(song) || '').trim().toLowerCase();
+            const album = (getSongAlbumLabel(song) || '').trim().toLowerCase();
+            const combined = `${title} ${artist} ${album}`;
+            return title.includes(normalizedQuery)
+                || artist.includes(normalizedQuery)
+                || album.includes(normalizedQuery)
+                || combined.includes(normalizedQuery);
+        }) ?? null;
+    };
+
+    const localMatch = findLocalMatch();
+    if (localMatch) {
+        return { kind: 'matched', song: localMatch, query: effectiveQuery };
+    }
+
+    try {
+        const page = await omni.searchSongs(effectiveQuery, { limit: 10, offset: 0 });
+        const firstValid = Array.isArray(page.items)
+            ? page.items.find(item => Boolean(item.id || item.name))
+            : undefined;
+        if (firstValid) {
+            return { kind: 'matched', song: firstValid, query: effectiveQuery };
+        }
+    } catch (error) {
+        console.warn('[AndroidBridge] Voice search failed', error);
+    }
+
+    return { kind: 'no_results', query: effectiveQuery };
 };
 
 const encodeBytesToBase64 = (bytes: Uint8Array): string => {
@@ -972,6 +1095,66 @@ export const useAndroidNativeBridge = ({
                         });
                     break;
                 }
+                case 'playFromSearch': {
+                    if (dismissalControllerRef.current?.onExplicitResume()) {
+                        setDismissalRecoveryTick(tick => tick + 1);
+                    }
+                    void resolveSongByVoiceSearch(
+                        {
+                            query: event.query,
+                            mediaFocus: event.mediaFocus,
+                            title: event.title,
+                            artist: event.artist,
+                            album: event.album,
+                        },
+                        {
+                            currentSong: live.currentSong,
+                            playQueue: usePlaybackStore.getState().playQueue,
+                        },
+                    )
+                        .then(result => {
+                            if (disposed) return;
+                            if (result.kind === 'empty') {
+                                runPlay();
+                                return;
+                            }
+                            if (result.kind === 'matched') {
+                                const latest = callbacksRef.current;
+                                const songTitle = result.song.name || result.query;
+                                if (latest.currentSong && resolveSongMediaId(latest.currentSong) === resolveSongMediaId(result.song)) {
+                                    runPlay();
+                                } else if (latest.onPlaySong) {
+                                    void Promise.resolve(latest.onPlaySong(result.song)).catch((error: unknown) => {
+                                        logPlaybackFailure({
+                                            stage: 'native-action',
+                                            song: result.song,
+                                            error,
+                                        });
+                                    });
+                                } else {
+                                    runPlay();
+                                }
+                                setStatusMessage({
+                                    type: 'info',
+                                    text: i18n.t('android.system.voiceSearchPlaying', { title: songTitle }),
+                                });
+                                return;
+                            }
+                            setStatusMessage({
+                                type: 'info',
+                                text: i18n.t('android.system.voiceSearchNoResults', { query: result.query }),
+                            });
+                        })
+                        .catch((error: unknown) => {
+                            if (disposed) return;
+                            logPlaybackFailure({
+                                stage: 'native-action',
+                                song: callbacksRef.current.currentSong,
+                                error,
+                            });
+                        });
+                    break;
+                }
                 case 'pause':
                     live.onPause();
                     break;
@@ -1515,6 +1698,66 @@ export const useAndroidNativeBridge = ({
                     type: 'info',
                     text: i18n.t('android.system.externalIntentUnsupported'),
                 });
+                return;
+            }
+
+            if (payload.kind === 'voice_search') {
+                void resolveSongByVoiceSearch(
+                    {
+                        query: payload.query,
+                        mediaFocus: payload.mediaFocus,
+                        title: payload.title,
+                        artist: payload.artist,
+                        album: payload.album,
+                    },
+                    {
+                        currentSong: callbacksRef.current.currentSong,
+                        playQueue: usePlaybackStore.getState().playQueue,
+                    },
+                )
+                    .then(result => {
+                        if (disposed) return;
+                        const latest = callbacksRef.current;
+                        if (result.kind === 'empty') {
+                            if (latest.currentSong) {
+                                void Promise.resolve(latest.onPlay()).catch(() => undefined);
+                            }
+                            return;
+                        }
+                        if (result.kind === 'matched') {
+                            const songTitle = result.song.name || result.query;
+                            if (latest.currentSong && resolveSongMediaId(latest.currentSong) === resolveSongMediaId(result.song)) {
+                                void Promise.resolve(latest.onPlay()).catch(() => undefined);
+                            } else if (latest.onPlaySong) {
+                                void Promise.resolve(latest.onPlaySong(result.song)).catch((error: unknown) => {
+                                    logPlaybackFailure({
+                                        stage: 'native-action',
+                                        song: result.song,
+                                        error,
+                                    });
+                                });
+                            } else {
+                                void Promise.resolve(latest.onPlay()).catch(() => undefined);
+                            }
+                            setStatusMessage({
+                                type: 'info',
+                                text: i18n.t('android.system.voiceSearchPlaying', { title: songTitle }),
+                            });
+                            return;
+                        }
+                        setStatusMessage({
+                            type: 'info',
+                            text: i18n.t('android.system.voiceSearchNoResults', { query: result.query }),
+                        });
+                    })
+                    .catch((error: unknown) => {
+                        if (disposed) return;
+                        logPlaybackFailure({
+                            stage: 'native-action',
+                            song: callbacksRef.current.currentSong,
+                            error,
+                        });
+                    });
                 return;
             }
 

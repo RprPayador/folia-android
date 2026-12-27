@@ -7949,6 +7949,8 @@ export default {
       "externalAudioOpenedWithSkipped": "Playing external audio: {{title}} ({{count}} skipped due to limit or unsupported format)",
       "externalAudioOpenFailed": "Could not open the selected audio file",
       "externalIntentUnsupported": "This link or shared content is not supported yet",
+      "voiceSearchPlaying": "Playing {{title}}",
+      "voiceSearchNoResults": "No songs found for \"{{query}}\"",
       "health": {
         "notificationsOk": "Healthy",
         "notificationsPermissionDenied": "Notification permission denied",

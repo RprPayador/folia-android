@@ -7946,6 +7946,8 @@ export default {
       "externalAudioOpenedWithSkipped": "正在播放外部音频：{{title}}（已跳过 {{count}} 首超限或不支持的文件）",
       "externalAudioOpenFailed": "无法打开该音频文件，请检查文件访问权限",
       "externalIntentUnsupported": "暂不支持直接打开此链接或内容",
+      "voiceSearchPlaying": "正在播放：{{title}}",
+      "voiceSearchNoResults": "未找到与“{{query}}”匹配的曲目",
       "health": {
         "notificationsOk": "正常",
         "notificationsPermissionDenied": "未授予通知权限",

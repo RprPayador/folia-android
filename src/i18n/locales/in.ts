@@ -7946,6 +7946,8 @@ export default {
       "externalAudioOpenedWithSkipped": "Memutar audio eksternal: {{title}} ({{count}} file dilewati karena batas atau format tidak didukung)",
       "externalAudioOpenFailed": "Tidak dapat membuka file audio yang dipilih",
       "externalIntentUnsupported": "Tautan atau konten yang dibagikan ini belum didukung",
+      "voiceSearchPlaying": "Memutar {{title}}",
+      "voiceSearchNoResults": "Tidak ditemukan lagu untuk \"{{query}}\"",
       "health": {
         "notificationsOk": "Normal",
         "notificationsPermissionDenied": "Izin notifikasi ditolak",

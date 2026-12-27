@@ -99,9 +99,14 @@ export interface AndroidMediaStatePayload {
 }
 
 export interface AndroidMediaActionEvent {
-    action: 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seekTo' | 'close' | 'playFromMediaId';
+    action: 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seekTo' | 'close' | 'playFromMediaId' | 'playFromSearch';
     positionMs?: number;
     mediaId?: string;
+    query?: string;
+    mediaFocus?: string;
+    title?: string;
+    artist?: string;
+    album?: string;
     closeGeneration?: number;
     seq?: number;
 }
@@ -275,7 +280,7 @@ export interface AndroidSystemThemeState {
     seq?: number;
 }
 
-export type AndroidExternalIntentKind = 'share' | 'deeplink' | 'audio' | 'unsupported';
+export type AndroidExternalIntentKind = 'share' | 'deeplink' | 'audio' | 'voice_search' | 'unsupported';
 
 export interface AndroidExternalAudioItem {
     audioUri: string;
@@ -300,6 +305,7 @@ export interface AndroidExternalIntentEvent {
     queryHint?: string | null;
     route?: string | null;
     query?: string | null;
+    mediaFocus?: string | null;
     target?: string | null;
     sourceId?: string | null;
     trackId?: string | null;
