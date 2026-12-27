@@ -9,15 +9,19 @@ const UNSUPPORTED: LibraryCapability = { supported: false, enabled: false, pendi
 const isLoadingStatus = (status: CollectionLoadStatus) => status === 'idle' || status === 'loading';
 
 /**
- * 跳过缓存重新拉取：只有能分页的在线集合有这个动作。每日推荐自带刷新，私人 FM 不分页，
- * 本地与 Navidrome 的曲目不来自在线缓存。加载中时可见但不可用。
+ * 重新拉取集合曲目：支持可分页的在线集合与 Navidrome 集合。每日推荐自带刷新，私人 FM 不分页，
+ * 本地静态曲库不走远端拉取。加载中时可见但不可用。
  */
 export const resolveReloadCapability = (input: {
     kind: CollectionResourceKind;
     status: CollectionLoadStatus;
     collectionType?: string;
 }): LibraryCapability => {
-    if (input.kind !== 'online' || input.collectionType === 'daily_recommendations' || input.collectionType === 'radio') {
+    if (
+        (input.kind !== 'online' && input.kind !== 'navidrome')
+        || input.collectionType === 'daily_recommendations'
+        || input.collectionType === 'radio'
+    ) {
         return UNSUPPORTED;
     }
     const pending = isLoadingStatus(input.status);

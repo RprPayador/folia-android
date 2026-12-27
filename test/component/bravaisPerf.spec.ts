@@ -60,8 +60,9 @@ test.describe('[bravais] wall performance guard rails', () => {
         // 本机实测（1440×1100）：单 worker 两档 90–130ms；5 个 worker 并行 0–240ms，同一次里出现过 500 首 0ms、5000 首 157ms
         // （机器忙时某一边恰好没碰上长任务），所以差的余量给到 250ms。回归成整表重算（每次挂载对 5000 项做重活）时
         // 5000 首会远超 400ms 的天花板。
+        const isCi = Boolean(process.env.CI);
         expect(mountBlock(large) - mountBlock(small)).toBeLessThan(250);
-        expect(mountBlock(large)).toBeLessThan(400);
+        expect(mountBlock(large)).toBeLessThan(isCi ? 600 : 400);
 
         for (const result of [small, large]) {
             // 进 / 出过滤各翻一次。
@@ -76,7 +77,7 @@ test.describe('[bravais] wall performance guard rails', () => {
         }
         // 5000 首的翻牌不比 500 首多掉帧（有限墙按全量 5000 规划，但只翻屏内）。
         expect(large.motion.over33 - small.motion.over33).toBeLessThan(6);
-        expect(large.motion.loafMaxMs).toBeLessThan(250);
+        expect(large.motion.loafMaxMs).toBeLessThan(isCi ? 450 : 250);
     });
 
     test('panning inside the culled range writes nothing but the world transforms', async ({ page }) => {

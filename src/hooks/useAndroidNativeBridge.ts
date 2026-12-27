@@ -416,6 +416,7 @@ export const shouldUseDarkAndroidBarIcons = ({
 const EXTERNAL_AUDIO_FAILURE_REASONS = new Set([
     'invalid_audio_uri',
     'file_too_large',
+    'quota_exceeded',
     'unsupported_audio_format',
     'unreadable_audio',
     'audio_authorization_failed',
@@ -1522,12 +1523,18 @@ export const useAndroidNativeBridge = ({
                     return;
                 }
                 const firstSong = songs[0];
+                const skippedCount = normalizePositiveInt(payload.skippedCount);
                 void Promise.resolve(playExternalAudio(firstSong, songs))
                     .then(() => {
                         if (disposed) return;
                         setStatusMessage({
                             type: 'info',
-                            text: i18n.t('android.system.externalAudioOpened', { title: firstSong.title }),
+                            text: skippedCount > 0
+                                ? i18n.t('android.system.externalAudioOpenedWithSkipped', {
+                                    title: firstSong.title,
+                                    count: skippedCount,
+                                })
+                                : i18n.t('android.system.externalAudioOpened', { title: firstSong.title }),
                         });
                     })
                     .catch((error: unknown) => {

@@ -342,7 +342,7 @@ class MainActivity : BridgeActivity() {
             val stagedItems = ArrayList<ExternalAudioIntentItem>(candidateUris.size)
             var skippedCount = 0
             var lastFailureReason: String? = null
-            val protectedIds = FoliaAndroidPlugin.activeExternalAudioIdsSnapshot()
+            val batchProtectedIds = LinkedHashSet(FoliaAndroidPlugin.activeExternalAudioIdsSnapshot())
 
             for (uri in candidateUris) {
                 when (
@@ -350,11 +350,12 @@ class MainActivity : BridgeActivity() {
                         context = appContext,
                         uri = uri,
                         fallbackMimeType = mimeType,
-                        protectedIds = protectedIds,
+                        protectedIds = batchProtectedIds,
                     )
                 ) {
                     is ExternalAudioStageResult.Success -> {
                         val entry = result.entry
+                        batchProtectedIds.add(entry.id)
                         val stagedUri = entry.stagedUri
                         stagedItems.add(
                             ExternalAudioIntentItem(
@@ -379,14 +380,32 @@ class MainActivity : BridgeActivity() {
                 }
             }
 
+            val survivingItems = ArrayList<ExternalAudioIntentItem>(stagedItems.size)
+            val survivingIds = LinkedHashSet<String>(stagedItems.size)
+            for (item in stagedItems) {
+                if (externalAudioStagingStore.isStagedUriAvailable(item.audioUri)) {
+                    survivingItems.add(item)
+                    AndroidLocalLibraryHelper.parseStagedExternalAudioId(item.audioUri)?.let { survivingIds.add(it) }
+                } else {
+                    skippedCount += 1
+                    if (lastFailureReason == null) {
+                        lastFailureReason = ExternalAudioStagingStore.REASON_QUOTA_EXCEEDED
+                    }
+                }
+            }
+
+            if (survivingIds.isNotEmpty()) {
+                FoliaAndroidPlugin.setActiveExternalAudioIds(survivingIds)
+            }
+
             val parsed = IncomingIntentParser.parse(
                 input = IncomingIntentInput(
                     action = action,
                     dataUri = rawUriStrings.firstOrNull(),
                     mimeType = mimeType,
                     extraStreamUris = rawUriStrings,
-                    stagedAudioItems = stagedItems,
-                    audioStageFailureReason = if (stagedItems.isEmpty()) {
+                    stagedAudioItems = survivingItems,
+                    audioStageFailureReason = if (survivingItems.isEmpty()) {
                         lastFailureReason ?: ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO
                     } else {
                         null

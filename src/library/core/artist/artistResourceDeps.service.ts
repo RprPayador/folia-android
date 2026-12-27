@@ -17,8 +17,8 @@ export const createArtistResourceDeps = (t: ArtistResourceDeps['t']): ArtistReso
         const config = getNavidromeConfig();
         if (!config) return null;
         return {
-            getArtist: artistId => navidromeApi.getArtist(config, artistId),
-            getAlbum: albumId => navidromeApi.getAlbum(config, albumId),
+            getArtist: artistId => navidromeApi.getArtistOrThrow(config, artistId),
+            getAlbum: albumId => navidromeApi.getAlbumOrThrow(config, albumId),
             coverArtUrl: coverArtId => navidromeApi.getCoverArtUrl(config, coverArtId, 600),
             toSong: song => navidromeApi.toNavidromeSong(config, song),
         };

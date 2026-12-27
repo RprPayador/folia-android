@@ -2,6 +2,7 @@ import type { NavidromeConfig } from '../types/navidrome';
 import {
     clearNavidromeServerProfile,
     getNavidromeConfig,
+    getNavidromeConfigGeneration,
     getNavidromeConfigOrigin,
     hasNavidromeEnabledPreference,
     hashPassword,
@@ -162,10 +163,11 @@ export const markNavidromeConfigAsPresetIfMatching = async (config: NavidromeCon
     return true;
 };
 
-/** 设置页「恢复使用服务器预置」：丢掉手动配置，改回预置。拿不到预置时返回 null，不动现有配置。 */
+/** 设置页「恢复使用服务器预置」：丢掉手动配置，改回预置。拿不到预置或在途期间配置被变更时返回 null，不动现有配置。 */
 export const restoreNavidromeServerPreset = async (): Promise<NavidromeConfig | null> => {
+    const generation = getNavidromeConfigGeneration();
     const preset = await fetchNavidromeServerPreset();
-    if (!preset) return null;
+    if (!preset || generation !== getNavidromeConfigGeneration()) return null;
     writePreset(preset, getNavidromeConfig());
     return getNavidromeConfig();
 };

@@ -13,13 +13,13 @@
       "count": 3
     },
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 3
+      "count": 2
     },
     "@typescript-eslint/no-unsafe-call": {
-      "count": 12
+      "count": 11
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 17
+      "count": 13
     },
     "@typescript-eslint/no-unsafe-return": {
       "count": 5
@@ -33,52 +33,27 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 6
+      "count": 3
     },
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 25
+      "count": 3
     },
     "@typescript-eslint/no-unsafe-call": {
-      "count": 18
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 22
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unused-vars": {
       "count": 1
     },
-    "@typescript-eslint/require-await": {
+    "@typescript-eslint/no-unsafe-member-access": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unused-vars": {
       "count": 1
     },
     "preserve-caught-error": {
       "count": 1
     }
   },
-  "api-ts/lyric-proxy.ts": {
-    "@stylistic/indent": {
-      "count": 86
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    }
-  },
   "api-ts/qq.ts": {
     "@stylistic/indent": {
       "count": 13
-    }
-  },
-  "api-ts/segment-lyrics.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 2
     }
   },
   "api/generate-theme.js": {
@@ -3259,9 +3234,6 @@
       "count": 1
     },
     "@typescript-eslint/restrict-plus-operands": {
-      "count": 1
-    },
-    "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
     },
     "react-hooks/exhaustive-deps": {

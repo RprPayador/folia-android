@@ -27,6 +27,12 @@ import { useLibraryStore } from '../../stores/useLibraryStore';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { onlineMutationFailureText } from '../../services/onlineMusic/failure/onlineMutationFailure';
+import {
+    isNavidromeSubsonicError,
+    NavidromeSubsonicError,
+    toNavidromeErrorInfo,
+} from '../../services/navidromeService';
+import { formatNavidromeErrorMessage } from '../../utils/navidromeErrorText';
 
 // src/components/app/AddToPlaylistHost.tsx
 // The playlist picker for the current song (and for the songs a scratchpad row or group, or a library
@@ -305,18 +311,26 @@ export const AddToPlaylistHost: React.FC<AddToPlaylistHostProps> = ({
     // by the platform, or lose a song from the library under it), and the dialog closes as on success.
     const reportFailure = (error: unknown, text = t('status.playlistUpdateFailed')) => {
         console.warn('[AddToPlaylist] add failed', { count: targetSongs.length }, error);
-        setStatusMessage({ type: 'error', text: onlineMutationFailureText(error, text, t) });
+        const messageText = isNavidromeSubsonicError(error)
+            ? formatNavidromeErrorMessage(toNavidromeErrorInfo(error), t)
+            : onlineMutationFailureText(error, text, t);
+        setStatusMessage({ type: 'error', text: messageText });
     };
 
     // 星标这几首 Navidrome 歌，并写进播放页红心读的那个星标集合。
     const starNavidromeSongs = async (songs: SongResult[]) => {
         const { getNavidromeConfig, navidromeApi } = await import('../../services/navidromeService');
         const config = getNavidromeConfig();
-        if (!config) throw new Error('Navidrome is not configured');
+        if (!config) {
+            throw new NavidromeSubsonicError({
+                kind: 'config',
+                message: 'Navidrome is not configured',
+            });
+        }
         for (const song of songs) {
             const id = navidromeIdOf(song);
             if (!id) throw new Error('Picked song is not a Navidrome song');
-            if (!await navidromeApi.star(config, id)) throw new Error('Navidrome did not take the star');
+            await navidromeApi.starOrThrow(config, id);
             useLibraryStore.getState().setStarredNavidromeSongIds(prev => (prev.has(id) ? prev : new Set(prev).add(id)));
         }
     };

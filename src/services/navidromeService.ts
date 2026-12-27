@@ -96,6 +96,30 @@ const MAX_STABLE_URL_SALT_CACHE_ENTRIES = 512;
 type SubsonicParamPrimitive = string | number | boolean;
 type SubsonicParamValue = SubsonicParamPrimitive | SubsonicParamPrimitive[];
 
+// Monotonically increasing generation for Navidrome configuration changes (save / clear / preset restore).
+let navidromeConfigGeneration = 0;
+const navidromeConfigListeners = new Set<() => void>();
+
+export const getNavidromeConfigGeneration = (): number => navidromeConfigGeneration;
+
+export const subscribeNavidromeConfigChanges = (listener: () => void): (() => void) => {
+    navidromeConfigListeners.add(listener);
+    return () => {
+        navidromeConfigListeners.delete(listener);
+    };
+};
+
+const notifyNavidromeConfigChanged = (): void => {
+    navidromeConfigGeneration += 1;
+    [...navidromeConfigListeners].forEach((listener) => {
+        try {
+            listener();
+        } catch (error) {
+            console.warn('[Navidrome] Config change listener failed:', error);
+        }
+    });
+};
+
 // Check if Navidrome is enabled
 export const isNavidromeEnabled = (): boolean => {
     return localStorage.getItem(ENABLED_KEY) === 'true';
@@ -139,6 +163,7 @@ export const saveNavidromeConfig = (config: NavidromeConfig, origin: NavidromeCo
         localStorage.removeItem(CONFIG_ORIGIN_KEY);
     }
     localStorage.removeItem(PRESET_DISMISSED_KEY);
+    notifyNavidromeConfigChanged();
 };
 
 // Clear configuration
@@ -147,6 +172,7 @@ export const clearNavidromeConfig = (): void => {
     localStorage.removeItem(CONFIG_KEY);
     localStorage.removeItem(CONFIG_ORIGIN_KEY);
     clearNavidromeServerProfile();
+    notifyNavidromeConfigChanged();
 };
 
 // 只给设置页「清除」按钮用：用户主动登出才算放弃预置，程序内部的清除不该连带关掉它。
@@ -356,8 +382,21 @@ const buildNavidromeCapabilities = (
     };
 };
 
-export const refreshNavidromeServerProfile = async (config: NavidromeConfig): Promise<NavidromeServerProfile> => {
+const isSameStoredNavidromeConfig = (a: NavidromeConfig | null, b: NavidromeConfig): boolean => (
+    a !== null
+    && a.serverUrl === b.serverUrl
+    && a.username === b.username
+    && a.passwordHash === b.passwordHash
+);
+
+export const refreshNavidromeServerProfile = async (
+    config: NavidromeConfig
+): Promise<NavidromeServerProfile | null> => {
+    const generation = getNavidromeConfigGeneration();
     const profile = await navidromeApi.getServerProfile(config);
+    if (generation !== getNavidromeConfigGeneration() || !isSameStoredNavidromeConfig(getNavidromeConfig(), config)) {
+        return null;
+    }
     saveNavidromeServerProfile(profile);
     return profile;
 };
@@ -479,11 +518,24 @@ export const navidromeApi = {
         return res['subsonic-response'].albumList2?.album || [];
     },
 
-    // Get album details with songs
+    // Get album details with songs (propagates NavidromeSubsonicError on failure or missing payload)
+    getAlbumOrThrow: async (config: NavidromeConfig, id: string): Promise<SubsonicAlbum> => {
+        const res = await fetchSubsonic<Partial<AlbumResponse>>(config, 'getAlbum', { id });
+        const album = res['subsonic-response'].album;
+        if (!album) {
+            throw new NavidromeSubsonicError({
+                kind: 'protocol',
+                message: 'Navidrome did not return the requested album',
+                endpoint: 'getAlbum',
+            });
+        }
+        return album;
+    },
+
+    // Get album details with songs (legacy null-returning wrapper)
     getAlbum: async (config: NavidromeConfig, id: string): Promise<SubsonicAlbum | null> => {
         try {
-            const res = await fetchSubsonic<AlbumResponse>(config, 'getAlbum', { id });
-            return res['subsonic-response'].album;
+            return await navidromeApi.getAlbumOrThrow(config, id);
         } catch (e) {
             console.error('[Navidrome] getAlbum failed:', e);
         }
@@ -496,10 +548,23 @@ export const navidromeApi = {
         return res['subsonic-response'].playlists?.playlist || [];
     },
 
+    // Get playlist details (propagates NavidromeSubsonicError on failure or missing payload)
+    getPlaylistOrThrow: async (config: NavidromeConfig, id: string): Promise<SubsonicPlaylist> => {
+        const res = await fetchSubsonic<Partial<PlaylistResponse>>(config, 'getPlaylist', { id });
+        const playlist = res['subsonic-response'].playlist;
+        if (!playlist) {
+            throw new NavidromeSubsonicError({
+                kind: 'protocol',
+                message: 'Navidrome did not return the requested playlist',
+                endpoint: 'getPlaylist',
+            });
+        }
+        return playlist;
+    },
+
     getPlaylist: async (config: NavidromeConfig, id: string): Promise<SubsonicPlaylist | null> => {
         try {
-            const res = await fetchSubsonic<PlaylistResponse>(config, 'getPlaylist', { id });
-            return res['subsonic-response'].playlist;
+            return await navidromeApi.getPlaylistOrThrow(config, id);
         } catch (e) {
             console.error('[Navidrome] getPlaylist failed:', e);
         }
@@ -613,22 +678,32 @@ export const navidromeApi = {
         return res['subsonic-response'].starred2?.song || [];
     },
 
-    // Star a song on the Navidrome server
+    // Star a song on the Navidrome server (propagates NavidromeSubsonicError on failure)
+    starOrThrow: async (config: NavidromeConfig, songId: string): Promise<void> => {
+        await fetchSubsonic<Record<string, never>>(config, 'star', { id: songId });
+    },
+
+    // Unstar a song on the Navidrome server (propagates NavidromeSubsonicError on failure)
+    unstarOrThrow: async (config: NavidromeConfig, songId: string): Promise<void> => {
+        await fetchSubsonic<Record<string, never>>(config, 'unstar', { id: songId });
+    },
+
+    // Star a song on the Navidrome server (legacy boolean wrapper)
     star: async (config: NavidromeConfig, songId: string): Promise<boolean> => {
         try {
-            const res = await fetchSubsonic<Record<string, never>>(config, 'star', { id: songId });
-            return res['subsonic-response'].status === 'ok';
+            await navidromeApi.starOrThrow(config, songId);
+            return true;
         } catch (e) {
             console.error('[Navidrome] star failed:', e);
         }
         return false;
     },
 
-    // Unstar a song on the Navidrome server
+    // Unstar a song on the Navidrome server (legacy boolean wrapper)
     unstar: async (config: NavidromeConfig, songId: string): Promise<boolean> => {
         try {
-            const res = await fetchSubsonic<Record<string, never>>(config, 'unstar', { id: songId });
-            return res['subsonic-response'].status === 'ok';
+            await navidromeApi.unstarOrThrow(config, songId);
+            return true;
         } catch (e) {
             console.error('[Navidrome] unstar failed:', e);
         }
@@ -663,12 +738,23 @@ export const navidromeApi = {
         return indexes.flatMap(index => index.artist || []);
     },
 
+    // Get artist details (propagates NavidromeSubsonicError on failure or missing payload)
+    getArtistOrThrow: async (config: NavidromeConfig, id: string): Promise<SubsonicArtist & { album?: SubsonicAlbum[] }> => {
+        const res = await fetchSubsonic<Partial<ArtistResponse>>(config, 'getArtist', { id });
+        const artist = res['subsonic-response'].artist;
+        if (!artist) {
+            throw new NavidromeSubsonicError({
+                kind: 'protocol',
+                message: 'Navidrome did not return the requested artist',
+                endpoint: 'getArtist',
+            });
+        }
+        return artist;
+    },
+
     getArtist: async (config: NavidromeConfig, id: string): Promise<(SubsonicArtist & { album?: SubsonicAlbum[]; }) | null> => {
         try {
-            const res = await fetchSubsonic<ArtistResponse>(config, 'getArtist', { id });
-            if (res['subsonic-response'].status === 'ok') {
-                return res['subsonic-response'].artist;
-            }
+            return await navidromeApi.getArtistOrThrow(config, id);
         } catch (e) {
             console.error('[Navidrome] getArtist failed:', e);
         }

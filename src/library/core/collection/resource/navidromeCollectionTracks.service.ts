@@ -2,7 +2,7 @@ import type { SongResult } from '../../../../types';
 import type { NavidromeConfig, SubsonicAlbum, SubsonicSong } from '../../../../types/navidrome';
 import type { NavidromeGridViewCollectionDescriptor } from '../collection.contract';
 import type { CollectionDetail } from '../../shared/resource.contract';
-import { getNavidromeConfig, navidromeApi } from '../../../../services/navidromeService';
+import { getNavidromeConfig, navidromeApi, NavidromeSubsonicError } from '../../../../services/navidromeService';
 import { buildNavidromeQueue } from '../../../../services/playbackAdapters';
 
 // src/library/core/collection/resource/navidromeCollectionTracks.service.ts
@@ -42,44 +42,81 @@ export const toNavidromeAlbumDetail = (config: NavidromeConfig, album: SubsonicA
 });
 
 // Loads Navidrome tracks for GridView without moving Navidrome service logic into GridView itself.
-// `failed` says that a read brought nothing back (the service answers nothing for such a read,
-// it does not throw), or that no server is set up to read from: the tracks are then not the
-// whole collection. An artist's tracks may still be those of the albums that were read.
+// `failed` says that a read failed or no server is set up to read from: the tracks are then not the
+// whole collection, and `error` carries the structured failure reason (e.g. NavidromeSubsonicError).
+// An artist's tracks may still be those of the albums that were read alongside the first album error.
 // `detail` is the album's own information, for an album that was read.
 export const resolveNavidromeGridViewTracks = async (
     descriptor: NavidromeGridViewCollectionDescriptor
-): Promise<{ tracks: SongResult[]; failed: boolean; detail?: CollectionDetail }> => {
+): Promise<{ tracks: SongResult[]; failed: boolean; detail?: CollectionDetail; error?: unknown }> => {
     const config = getNavidromeConfig();
     if (!config) {
-        return { tracks: [], failed: true };
+        return {
+            tracks: [],
+            failed: true,
+            error: new NavidromeSubsonicError({
+                kind: 'config',
+                message: 'Navidrome is not configured',
+            }),
+        };
     }
 
     let subsonicSongs: SubsonicSong[] = [];
     let failed = false;
     let detail: CollectionDetail | undefined;
+    let loadError: unknown;
 
     if (descriptor.type === 'album') {
-        const albumDetail = await navidromeApi.getAlbum(config, descriptor.id);
-        failed = !albumDetail;
-        subsonicSongs = albumDetail?.song || [];
-        detail = albumDetail ? toNavidromeAlbumDetail(config, albumDetail) : undefined;
+        try {
+            const albumDetail = await navidromeApi.getAlbumOrThrow(config, descriptor.id);
+            subsonicSongs = albumDetail.song || [];
+            detail = toNavidromeAlbumDetail(config, albumDetail);
+        } catch (error) {
+            console.error('[NavidromeCollectionTracks] Failed to load album:', error);
+            failed = true;
+            loadError = error;
+        }
     } else if (descriptor.type === 'playlist') {
-        const playlistDetail = await navidromeApi.getPlaylist(config, descriptor.id);
-        failed = !playlistDetail;
-        subsonicSongs = playlistDetail?.entry || [];
+        try {
+            const playlistDetail = await navidromeApi.getPlaylistOrThrow(config, descriptor.id);
+            subsonicSongs = playlistDetail.entry || [];
+        } catch (error) {
+            console.error('[NavidromeCollectionTracks] Failed to load playlist:', error);
+            failed = true;
+            loadError = error;
+        }
     } else if (descriptor.type === 'artist') {
-        const artistDetail = await navidromeApi.getArtist(config, descriptor.id);
-        const albums = artistDetail?.album || [];
-        const albumResults = await Promise.all(albums.map(album => navidromeApi.getAlbum(config, album.id)));
-        failed = !artistDetail || albumResults.some(album => !album);
-        subsonicSongs = albumResults.flatMap(album => album?.song || []);
+        try {
+            const artistDetail = await navidromeApi.getArtistOrThrow(config, descriptor.id);
+            const albums = artistDetail.album || [];
+            const albumResults = await Promise.allSettled(
+                albums.map(album => navidromeApi.getAlbumOrThrow(config, album.id)),
+            );
+            for (const result of albumResults) {
+                if (result.status === 'fulfilled') {
+                    subsonicSongs.push(...(result.value.song || []));
+                } else {
+                    failed = true;
+                    if (loadError === undefined) {
+                        loadError = result.reason;
+                    }
+                }
+            }
+            if (failed && loadError !== undefined) {
+                console.error('[NavidromeCollectionTracks] Failed to load artist albums:', loadError);
+            }
+        } catch (error) {
+            console.error('[NavidromeCollectionTracks] Failed to load artist:', error);
+            failed = true;
+            loadError = error;
+        }
     } else if (descriptor.type === 'random') {
         try {
             subsonicSongs = await navidromeApi.getRandomSongs(config, 100);
         } catch (error) {
             console.error('[NavidromeCollectionTracks] Failed to load random songs:', error);
             failed = true;
-            subsonicSongs = [];
+            loadError = error;
         }
     } else if (descriptor.type === 'favorites') {
         try {
@@ -87,10 +124,15 @@ export const resolveNavidromeGridViewTracks = async (
         } catch (error) {
             console.error('[NavidromeCollectionTracks] Failed to load starred songs:', error);
             failed = true;
-            subsonicSongs = [];
+            loadError = error;
         }
     }
 
     const navidromeSongs = subsonicSongs.map(song => navidromeApi.toNavidromeSong(config, song));
-    return { tracks: buildNavidromeQueue(navidromeSongs), failed, ...(detail ? { detail } : {}) };
+    return {
+        tracks: buildNavidromeQueue(navidromeSongs),
+        failed,
+        ...(detail ? { detail } : {}),
+        ...(loadError !== undefined ? { error: loadError } : {}),
+    };
 };

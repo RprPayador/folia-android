@@ -173,10 +173,27 @@ export const createArtistResource = (
                 coverArtUrl: navidrome.coverArtUrl,
                 t: deps.t,
             });
-            const albumDetails = await Promise.all(mapped.topSongAlbumIds.map(albumId => navidrome.getAlbum(albumId)));
+            const albumSettled = await Promise.allSettled(mapped.topSongAlbumIds.map(albumId => navidrome.getAlbum(albumId)));
             if (!isCurrent(ticket)) return;
+            const albumDetails: SubsonicAlbum[] = [];
+            let firstAlbumError: unknown = null;
+            for (const result of albumSettled) {
+                if (result.status === 'fulfilled' && result.value) {
+                    albumDetails.push(result.value);
+                } else if (result.status === 'rejected' && firstAlbumError === null) {
+                    firstAlbumError = result.reason;
+                }
+            }
+            if (mapped.topSongAlbumIds.length > 0 && albumDetails.length === 0) {
+                report(
+                    '[ArtistResource] Failed to load Navidrome artist albums',
+                    firstAlbumError ?? new Error('All Navidrome artist album requests returned empty'),
+                );
+                commit({ status: 'error', error: 'load-failed' });
+                return;
+            }
             const topSongs = albumDetails
-                .flatMap(album => album?.song || [])
+                .flatMap(album => album.song || [])
                 .map(song => navidrome.toSong(song))
                 .slice(0, ARTIST_TOP_SONG_LIMIT);
             commit({ status: 'ready', detail: mapped.detail, albums: mapped.albums, topSongs });

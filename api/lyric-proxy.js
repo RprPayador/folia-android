@@ -54,10 +54,11 @@ export default async function handler(req, res) {
         }
         // Filter headers to forward
         const baseHeaders = {};
-        for (const key of Object.keys(req.headers)) {
-            if (!LYRIC_PROXY_IGNORED_FORWARD_HEADERS.has(key.toLowerCase())) {
-                baseHeaders[key] = req.headers[key];
+        for (const [key, value] of Object.entries(req.headers)) {
+            if (value === undefined || LYRIC_PROXY_IGNORED_FORWARD_HEADERS.has(key.toLowerCase())) {
+                continue;
             }
+            baseHeaders[key] = Array.isArray(value) ? value.join(', ') : value;
         }
         // Forward the method and body (if present and method is not GET/HEAD)
         const hasBody = ['POST', 'PUT', 'PATCH'].includes(req.method);

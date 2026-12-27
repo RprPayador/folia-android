@@ -1,6 +1,7 @@
 import type { SongResult } from '../../../../types';
 import type { NavidromeGridViewCollectionDescriptor } from '../collection.contract';
-import type { CollectionDetail, CollectionResource } from '../../shared/resource.contract';
+import type { CollectionDetail, CollectionLoadError, CollectionResource } from '../../shared/resource.contract';
+import { toNavidromeErrorInfo } from '../../../../services/navidromeService';
 import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
 import { collectionRevision } from '../collectionIdentity';
 import { createCollectionResourceState } from './collectionResourceState.service';
@@ -16,9 +17,20 @@ export type NavidromeTracksLoader = (descriptor: NavidromeGridViewCollectionDesc
     tracks: SongResult[];
     failed: boolean;
     detail?: CollectionDetail;
+    error?: unknown;
 }>;
 
-const NAVIDROME_READ_FAILED = { kind: 'generic', message: '' } as const;
+const toNavidromeCollectionLoadError = (error: unknown): CollectionLoadError => {
+    if (error === undefined) {
+        return { kind: 'generic', message: '' };
+    }
+    const info = toNavidromeErrorInfo(error);
+    return {
+        kind: 'generic',
+        message: info.message,
+        cause: error,
+    };
+};
 
 export const createNavidromeCollectionResource = (
     key: string,
@@ -27,23 +39,34 @@ export const createNavidromeCollectionResource = (
     const state = createCollectionResourceState(key, 'navidrome');
     let generation = 0;
     let disposed = false;
+    let lastDescriptor: NavidromeGridViewCollectionDescriptor | null = null;
 
     // 从头取一遍；更晚的一次加载或销毁会让这一次的结果作废。
     const load = async (descriptor: NavidromeGridViewCollectionDescriptor) => {
         const current = ++generation;
-        state.set({ status: 'loading', tracks: [], generation: current, revision: collectionRevision(descriptor) }, 'urgent');
+        state.set({
+            status: 'loading',
+            tracks: [],
+            error: null,
+            generation: current,
+            revision: collectionRevision(descriptor),
+        }, 'urgent');
         let tracks: SongResult[] = [];
         let failed = false;
         let detail: CollectionDetail | undefined;
+        let loadError: unknown;
         try {
-            ({ tracks, failed, detail } = await loadTracks(descriptor));
+            ({ tracks, failed, detail, error: loadError } = await loadTracks(descriptor));
         } catch (error) {
             console.error('[LibraryUi] Failed to load Navidrome collection tracks:', error);
             failed = true;
+            loadError = error;
         }
         if (disposed || current !== generation) return;
         state.set({
-            ...(failed ? { status: 'error', tracks, error: NAVIDROME_READ_FAILED } : { status: 'ready', tracks, error: null }),
+            ...(failed
+                ? { status: 'error', tracks, error: toNavidromeCollectionLoadError(loadError) }
+                : { status: 'ready', tracks, error: null }),
             ...(detail ? { detail } : {}),
         }, 'urgent');
     };
@@ -57,11 +80,16 @@ export const createNavidromeCollectionResource = (
         subscribe: state.subscribe,
         ensure: (descriptor) => {
             if (disposed || descriptor.source !== 'navidrome') return;
+            lastDescriptor = descriptor;
             if (started && state.get().revision === collectionRevision(descriptor)) return;
             started = true;
             void load(descriptor);
         },
-        reload: () => {},
+        reload: () => {
+            if (disposed || !lastDescriptor || state.get().status === 'loading') return;
+            started = true;
+            void load(lastDescriptor);
+        },
         resumeSync: () => {},
         canReuse: () => false,
         pause: () => {
