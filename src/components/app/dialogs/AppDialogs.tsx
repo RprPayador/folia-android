@@ -1,14 +1,16 @@
-import React, { useDeferredValue, useRef } from 'react';
+import React, { lazy, Suspense, useDeferredValue, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'framer-motion';
 import LyricMatchDialog from '../../modal/lyric-match/LyricMatchDialog';
 import UnavailableReplacementDialog from '../../modal/UnavailableReplacementDialog';
 import SettingsModal from '../../modal/SettingsModal';
 import ConfirmDialog from '../../shared/ConfirmDialog';
-import PerfCheckOffer from '../../perfCheck/PerfCheckOffer';
 import type { AppDialogsModel } from './buildAppDialogsModel';
 import { StatusToast } from './StatusToast';
 import { countRender } from '../../../dev/renderCount';
+import { isAndroidRuntime } from '../../../platform/runtime';
+
+const PerfCheckOffer = lazy(() => import('../../perfCheck/PerfCheckOffer'));
 
 // Centralized app-level dialog and toast renderer for the player shell.
 type AppDialogsProps = {
@@ -73,7 +75,11 @@ const AppDialogs: React.FC<AppDialogsProps> = ({ model }) => {
             {unavailableReplacementDialog && <UnavailableReplacementDialog {...unavailableReplacementDialog} />}
             {wallpaperEntryConfirmDialog && <ConfirmDialog {...wallpaperEntryConfirmDialog} />}
             {/* The performance check's offer on the first automix / 智能动感 switch-on, and its chosen settings. */}
-            <PerfCheckOffer />
+            {!isAndroidRuntime() && (
+                <Suspense fallback={null}>
+                    <PerfCheckOffer />
+                </Suspense>
+            )}
             <AnimatePresence>
                 {isSettingsShown && settingsDialog && <SettingsModal {...settingsDialog} returnFocusRef={settingsOpenerRef} />}
             </AnimatePresence>

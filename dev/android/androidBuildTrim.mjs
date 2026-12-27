@@ -17,6 +17,16 @@ export const ANDROID_TRIMMED_DESKTOP_MODULES = {
     'src/components/modal/LegacyModelsPrompt': 'export default function LegacyModelsPrompt() { return null; }\n',
     'src/components/modal/UserGuideModal': 'export const UserGuideModal = () => null;\nexport default UserGuideModal;\n',
     'src/components/modal/playback-entry-view/PlaybackEntryViewPrompt': 'export const PlaybackEntryViewPrompt = () => null;\nexport default PlaybackEntryViewPrompt;\n',
+    'src/components/remote/RemoteControlApp': 'export default function RemoteControlApp() { return null; }\n',
+    'src/components/obs/ObsBrowserSourceApp': 'export default function ObsBrowserSourceApp() { return null; }\n',
+    'src/components/obs/ObsNowPlayingSourceApp': 'export default function ObsNowPlayingSourceApp() { return null; }\n',
+    'src/components/obs/ObsPlayerCapSourceApp': 'export default function ObsPlayerCapSourceApp() { return null; }\n',
+    'src/components/perfCheck/PerfCheckApp': 'export default function PerfCheckApp() { return null; }\n',
+    'src/components/modal/settings/pages/DesktopPage': 'export const OPTIONS = [];\nexport default function DesktopPage() { return null; }\n',
+    'src/components/modal/settings/pages/RemotePage': 'export const OPTIONS = [];\nexport default function RemotePage() { return null; }\n',
+    'src/components/modal/settings/pages/ModsPage': 'export const OPTIONS = [];\nexport default function ModsPage() { return null; }\n',
+    'src/mods/market/ModsWindow': 'export default function ModsWindow() { return null; }\n',
+    'src/components/perfCheck/PerfCheckOffer': 'export const PERF_CHECK_OFFERED_KEY = \'folia_perf_check_offered\';\nexport default function PerfCheckOffer() { return null; }\n',
 };
 
 /**

@@ -66,7 +66,7 @@ const AppOverlays: React.FC<AppOverlaysProps> = ({ model }) => {
             {!isAndroidApp() && nowPlayingToast && (!capsuleCarriesCard || isPositioningCard) && <NowPlayingToast {...nowPlayingToast} />}
 
             {/* The one HiFi signal-path sheet: the badge, the controls tab tile and the palette command open it through hifiPanelStore. */}
-            <HifiSignalPathPanel />
+            {!isAndroidApp() && <HifiSignalPathPanel />}
         </>
     );
 };

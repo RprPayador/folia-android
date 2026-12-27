@@ -127,7 +127,7 @@ if (isMainApp) runBootstrapStep('installUiZoom', installUiZoom);
 if (isMainApp) runBootstrapStep('prewarmSavedVisualizer', prewarmSavedVisualizer);
 
 const bootFolium = async () => {
-    if (!isMainApp) return;
+    if (!isMainApp || !isModsBridgeAvailable()) return;
     // 显式打开集合时关掉开着的模组首页页面；与 Home 挂没挂着无关，所以在这里装（见 foliumHomePageDismissal）。
     installFoliumHomePageDismissal();
     await startFoliumForMainWindow({ firstScreenWaitMs: FIRST_SCREEN_MOD_WAIT_MS });
