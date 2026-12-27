@@ -216,6 +216,104 @@ describe('playbackSyncBridge', () => {
         expect(model.currentIndex).toBe(1);
         expect(model.canGoPrevious).toBe(true);
     });
+
+    it('synchronizes playable neighbor availability and metadata when unplayable tracks exist in the queue', () => {
+        const playablePrev = makeSong(1, 'Playable Prev');
+        const unplayablePrev = makeSong(2, 'Unplayable Prev');
+        const currentSong = makeSong(3, 'Current Song');
+        const unplayableNext = makeSong(4, 'Unplayable Next');
+        const playableNext = makeSong(5, 'Playable Next');
+        const playableIds = new Set([1, 3, 5]);
+        const isPlayable = (song: SongResult) => playableIds.has(Number(song.id));
+
+        const model = buildPlaybackSyncBridgeModel({
+            activePlaybackContext: 'main',
+            currentSong,
+            playQueue: [playablePrev, unplayablePrev, currentSong, unplayableNext, playableNext],
+            currentTimeSec: 12,
+            durationSec: 180,
+            playerState: PlayerState.PLAYING,
+            coverUrl: null,
+            effectiveLoopMode: 'off',
+            isFmMode: false,
+            isStageActive: false,
+            controlsDisabled: false,
+            transparentModeEnabled: false,
+            mainWindowClickThroughEnabled: false,
+            mainWindowBorderVisible: true,
+            playerChromeHidden: false,
+            exportState,
+            isDaylight: false,
+            isLiked: false,
+            mainWindowWidth: 1280,
+            mainWindowHeight: 720,
+            isPlayable,
+        });
+
+        expect(model.canGoPrevious).toBe(true);
+        expect(model.canGoNext).toBe(true);
+        expect(buildRemoteControlSnapshotFromPlaybackSyncBridge(model, {
+            playerChromeVisibilityMode: 'auto-hide',
+            subtitleContentMode: 'both',
+        })).toMatchObject({
+            canGoPrevious: true,
+            canGoNext: true,
+            prevTrackKey: getPlaybackSongKey(playablePrev),
+            prevTrackTitle: 'Playable Prev',
+            prevTrackArtist: 'Artist 1',
+            prevTrackCoverUrl: 'https://example.com/1.jpg',
+            nextTrackKey: getPlaybackSongKey(playableNext),
+            nextTrackTitle: 'Playable Next',
+            nextTrackArtist: 'Artist 5',
+            nextTrackCoverUrl: 'https://example.com/5.jpg',
+        });
+        expect(buildTaskbarControlsFromPlaybackSyncBridge(model)).toMatchObject({
+            canGoPrevious: true,
+            canGoNext: true,
+        });
+        expect(buildStagePlayerSnapshotFromPlaybackSyncBridge(model).controlCapabilities).toMatchObject({
+            previous: true,
+            next: true,
+        });
+
+        const blockedPrevModel = buildPlaybackSyncBridgeModel({
+            activePlaybackContext: 'main',
+            currentSong,
+            playQueue: [unplayablePrev, currentSong, unplayableNext],
+            currentTimeSec: 12,
+            durationSec: 180,
+            playerState: PlayerState.PLAYING,
+            coverUrl: null,
+            effectiveLoopMode: 'off',
+            isFmMode: false,
+            isStageActive: false,
+            controlsDisabled: false,
+            transparentModeEnabled: false,
+            mainWindowClickThroughEnabled: false,
+            mainWindowBorderVisible: true,
+            playerChromeHidden: false,
+            exportState,
+            isDaylight: false,
+            isLiked: false,
+            mainWindowWidth: 1280,
+            mainWindowHeight: 720,
+            isPlayable,
+        });
+
+        expect(blockedPrevModel.canGoPrevious).toBe(false);
+        expect(blockedPrevModel.canGoNext).toBe(false);
+        expect(buildRemoteControlSnapshotFromPlaybackSyncBridge(blockedPrevModel, {
+            playerChromeVisibilityMode: 'auto-hide',
+            subtitleContentMode: 'both',
+        })).toMatchObject({
+            canGoPrevious: false,
+            canGoNext: false,
+            prevTrackKey: null,
+            prevTrackTitle: null,
+            nextTrackKey: null,
+            nextTrackTitle: null,
+        });
+    });
 });
 
 // The remote window, the taskbar and the stage snapshot enable Previous / Next exactly when the

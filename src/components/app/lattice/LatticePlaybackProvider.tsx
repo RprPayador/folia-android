@@ -6,6 +6,7 @@ import type { CommandPalettePlaybackContext } from '../../command-palette/types'
 import type { PlayerControlSlotContext } from '../../floating-player/playerControlSlotActions';
 import { canDislikeCurrentSong, resolveLikeAvailability } from '../../../utils/playerLikeAvailability';
 import { canShuffleQueue, resolvePlaybackNeighbors } from '../../../utils/playbackNeighbors';
+import { isQueueSongPlayable } from '../playback/playableSong';
 import { resolveLyricSeekMediaTime } from '../../../utils/lyrics/lyricSeekTime';
 
 // src/components/app/lattice/LatticePlaybackProvider.tsx
@@ -86,8 +87,14 @@ export default function LatticePlaybackProvider({ actions, currentSong, queue, l
     } = actions;
     const hasLyrics = Boolean(lyrics?.lines.length);
     const context = useMemo<LatticePlaybackContext>(() => {
-        const neighbors = resolvePlaybackNeighbors({ playQueue: queue, currentSong, loopMode,
-            isFmMode, isStageActive: Boolean(isStageActive) });
+        const neighbors = resolvePlaybackNeighbors({
+            playQueue: queue,
+            currentSong,
+            loopMode,
+            isFmMode,
+            isStageActive: Boolean(isStageActive),
+            isPlayable: isQueueSongPlayable,
+        });
         return {
             loopMode,
             onToggleLoop: toggleLoop,

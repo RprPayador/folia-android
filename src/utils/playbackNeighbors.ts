@@ -71,6 +71,17 @@ export const nextPlayableQueueIndex = <T>(queue: T[], currentIndex: number, loop
     return -1;
 };
 
+/** Find the previous playable row without deleting unavailable entries or probing the network. */
+export const prevPlayableQueueIndex = <T>(queue: T[], currentIndex: number, loopMode: StageLoopMode, isPlayable: (song: T) => boolean): number => {
+    let index = currentIndex;
+    for (let step = 0; step < queue.length; step++) {
+        index = prevQueueIndex(queue.length, index, loopMode);
+        if (index < 0) return -1;
+        if (isPlayable(queue[index])) return index;
+    }
+    return -1;
+};
+
 /**
  * 当前曲目之后第一首通过 isPlayable 的歌，没有则 null。
  * 按 nextQueueIndex 一首一首往后找，列表循环时绕回队首接着找，其余的歌都问过一遍为止
@@ -187,6 +198,8 @@ type ResolvePlaybackNeighborsParams = {
      * 只有需要预读下一首的遥控窗口用得上；浮动播放条只读 canGo 与 title，默认不付这份开销。
      */
     withMetadata?: boolean;
+    /** 可选的曲目可播判定；传入后按可播过滤解析上一首与下一首邻居，不传则保持纯下标规则。 */
+    isPlayable?: (song: SongResult) => boolean;
 };
 
 /**
@@ -206,6 +219,7 @@ export const resolvePlaybackNeighbors = ({
     isFmMode,
     isStageActive,
     withMetadata = false,
+    isPlayable,
 }: ResolvePlaybackNeighborsParams): PlaybackNeighbors => {
     // 舞台播放时两个 handler 都会直接 return，这里必须同步禁用，否则箭头点了没反应
     if (isStageActive || !currentSong || playQueue.length === 0) {
@@ -226,11 +240,18 @@ export const resolvePlaybackNeighbors = ({
     };
 
     const indexLoopMode = queueLoopMode(loopMode, isFmMode);
-    const prevIndex = prevQueueIndex(playQueue.length, currentIndex, indexLoopMode);
-    const nextIndex = nextQueueIndex(playQueue.length, currentIndex, indexLoopMode);
+    const prevIndex = isPlayable
+        ? prevPlayableQueueIndex(playQueue, currentIndex, indexLoopMode, isPlayable)
+        : prevQueueIndex(playQueue.length, currentIndex, indexLoopMode);
+    const nextIndex = isPlayable
+        ? nextPlayableQueueIndex(playQueue, currentIndex, indexLoopMode, isPlayable)
+        : nextQueueIndex(playQueue.length, currentIndex, indexLoopMode);
 
-    // FM 走到队列末尾时会追加新曲目再跳，标题此刻无法预知
-    const fmWillFetch = isFmMode && fmNextIsUnfetchedAt(playQueue.length, currentIndex);
+    // FM 走到队列末尾（或可补货位且后续无已拉取的可播曲目）时会追加新曲目再跳，标题此刻无法预知
+    const fmWillFetch = isFmMode && (
+        fmNextIsUnfetchedAt(playQueue.length, currentIndex)
+        || (fmNeedsTopUpAt(playQueue.length, currentIndex) && nextIndex < 0)
+    );
 
     return {
         prev: prevIndex >= 0 ? neighborAt(prevIndex) : blockedNeighbor(),

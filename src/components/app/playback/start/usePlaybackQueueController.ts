@@ -42,7 +42,7 @@ import {
     hasTrackToSkipTo,
     nextPlayableQueueSong, nextPlayableQueueIndex,
     nextQueueIndex,
-    prevQueueIndex,
+    prevPlayableQueueIndex,
     queueIndexOf,
     queueLoopMode,
     resolvePlaybackNeighbors,
@@ -1594,7 +1594,7 @@ export function usePlaybackQueueController({
         if (heldSong) endHeldTransition?.();
         const currentIndex = queueIndexOf(playQueue, heldSong ?? currentSong);
         // Nor does Personal FM jump back from its first track to the newest one at the queue's end.
-        const prevIndex = prevQueueIndex(playQueue.length, currentIndex, queueLoopMode(loopMode, isFmMode));
+        const prevIndex = prevPlayableQueueIndex(playQueue, currentIndex, queueLoopMode(loopMode, isFmMode), isQueueSongPlayable);
 
         if (prevIndex >= 0) {
             void playSong(playQueue[prevIndex], playQueue, isFmMode, {
@@ -1750,6 +1750,7 @@ export function usePlaybackQueueController({
             loopMode,
             isFmMode,
             isStageActive: isNowPlayingStageActive,
+            isPlayable: isQueueSongPlayable,
         });
         const audioElement = audioRef.current;
         const audioCurrentTimeSec = Number.isFinite(audioElement?.currentTime) ? audioElement?.currentTime ?? 0 : currentTime.get();
