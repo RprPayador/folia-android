@@ -166,7 +166,7 @@ class AudioInterruptionObserverTest {
 
         val dispatchedActions = mutableListOf<String>()
         val dispatchedInterruptions = mutableListOf<AudioInterruptionEvent>()
-        MediaPlaybackService.actionListener = { action, _ -> dispatchedActions.add(action) }
+        MediaPlaybackService.actionListener = { action, _, _ -> dispatchedActions.add(action) }
         MediaPlaybackService.audioInterruptionListener = { event -> dispatchedInterruptions.add(event) }
 
         fun createTestService(): MediaPlaybackService = object : MediaPlaybackService() {

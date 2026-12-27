@@ -52,15 +52,26 @@ internal class SharedPrefsRecentPlaybackStorage(context: Context) : RecentPlayba
  */
 internal class RecentPlaybackStore(
     private val storage: RecentPlaybackStorage,
+    private val inlineCoverPersister: ((String) -> String?)? = null,
 ) {
     companion object {
         const val MAX_QUEUE_ITEMS = 20
         private const val MAX_PERSISTED_COVER_URL_CHARS = 2048
 
-        internal fun sanitizeCoverUrl(url: String): String {
+        internal fun sanitizeCoverUrl(
+            url: String,
+            inlineCoverPersister: ((String) -> String?)? = null,
+        ): String {
             val trimmed = url.trim()
-            if (trimmed.isEmpty() || trimmed.length > MAX_PERSISTED_COVER_URL_CHARS) return ""
-            if (trimmed.startsWith("data:", ignoreCase = true)) return ""
+            if (trimmed.isEmpty()) return ""
+            if (MediaArtworkCache.isValidCacheKey(trimmed)) return trimmed
+            if (trimmed.startsWith("data:", ignoreCase = true)) {
+                if (!MediaPlaybackService.isInlineArtworkDataUrl(trimmed)) return ""
+                val persistedKey = inlineCoverPersister?.invoke(trimmed)
+                    ?: MediaArtworkCache.buildInlineCacheKeyFromDataUrl(trimmed)
+                return if (MediaArtworkCache.isValidCacheKey(persistedKey)) persistedKey!! else ""
+            }
+            if (trimmed.length > MAX_PERSISTED_COVER_URL_CHARS) return ""
             return trimmed
         }
 
@@ -94,17 +105,53 @@ internal class RecentPlaybackStore(
             title = cleanTitle,
             artist = state.artist.trim(),
             album = state.album.trim(),
-            coverUrl = sanitizeCoverUrl(state.coverUrl),
+            coverUrl = sanitizeCoverUrl(state.coverUrl, inlineCoverPersister),
             durationMs = state.durationMs.coerceAtLeast(0L),
             positionMs = state.positionMs.coerceAtLeast(0L),
             requiresNetwork = state.requiresNetwork,
         )
-        val previousQueue = load()?.queue.orEmpty()
-        val updatedQueue = buildList {
-            add(track)
-            for (existing in previousQueue) {
-                if (existing.mediaId != track.mediaId && size < MAX_QUEUE_ITEMS) {
-                    add(existing)
+        val updatedQueue = if (state.queue.isNotEmpty()) {
+            val seenIds = LinkedHashSet<String>()
+            buildList {
+                for (rawItem in state.queue) {
+                    if (size >= MAX_QUEUE_ITEMS) break
+                    val itemTitle = rawItem.title.trim()
+                    if (itemTitle.isEmpty()) continue
+                    val itemMediaId = rawItem.mediaId.trim().ifEmpty {
+                        buildFallbackMediaId(itemTitle, rawItem.artist, rawItem.album)
+                    }
+                    if (!seenIds.add(itemMediaId)) continue
+                    val sanitizedItem = if (itemMediaId == track.mediaId) {
+                        track
+                    } else {
+                        RecentPlaybackTrack(
+                            mediaId = itemMediaId,
+                            title = itemTitle,
+                            artist = rawItem.artist.trim(),
+                            album = rawItem.album.trim(),
+                            coverUrl = sanitizeCoverUrl(rawItem.coverUrl, inlineCoverPersister),
+                            durationMs = rawItem.durationMs.coerceAtLeast(0L),
+                            positionMs = rawItem.positionMs.coerceAtLeast(0L),
+                            requiresNetwork = rawItem.requiresNetwork,
+                        )
+                    }
+                    add(sanitizedItem)
+                }
+                if (!seenIds.contains(track.mediaId)) {
+                    if (size >= MAX_QUEUE_ITEMS && isNotEmpty()) {
+                        removeAt(lastIndex)
+                    }
+                    add(0, track)
+                }
+            }
+        } else {
+            val previousQueue = load()?.queue.orEmpty()
+            buildList {
+                add(track)
+                for (existing in previousQueue) {
+                    if (existing.mediaId != track.mediaId && size < MAX_QUEUE_ITEMS) {
+                        add(existing)
+                    }
                 }
             }
         }

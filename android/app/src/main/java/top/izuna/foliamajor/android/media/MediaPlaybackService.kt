@@ -34,6 +34,7 @@ import android.view.KeyEvent
 import android.view.ViewConfiguration
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.media.MediaBrowserServiceCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import androidx.media.session.MediaButtonReceiver
@@ -50,6 +51,7 @@ import top.izuna.foliamajor.android.R
 import top.izuna.foliamajor.android.SdkIntProvider
 import top.izuna.foliamajor.android.isAtLeastSdk
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.URI
@@ -78,6 +80,7 @@ data class MediaPlaybackStateSnapshot(
     val isBuffering: Boolean = false,
     val requiresNetwork: Boolean = true,
     val mediaId: String = "",
+    val queue: List<RecentPlaybackTrack> = emptyList(),
 )
 
 internal data class MediaMetadataSpec(
@@ -401,6 +404,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 PlaybackStateCompat.ACTION_REWIND or
                 PlaybackStateCompat.ACTION_SEEK_TO or
                 PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or
+                PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM or
                 PlaybackStateCompat.ACTION_STOP
 
         /**
@@ -410,7 +414,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         const val MANAGES_NATIVE_AUDIO_FOCUS = false
 
         @Volatile
-        var actionListener: ((action: String, positionMs: Long?) -> Unit)? = null
+        var actionListener: ((action: String, positionMs: Long?, mediaId: String?) -> Unit)? = null
 
         @Volatile
         var audioInterruptionListener: ((event: AudioInterruptionEvent) -> Unit)? = null
@@ -430,6 +434,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         @Volatile
         internal var pendingResumeCommand: PendingResumeCommand? = null
 
+        @Volatile
+        internal var frontendBridgeReady: Boolean = false
+
         private val closeGeneration = AtomicLong(0L)
         private val audioInterruptionGeneration = AtomicLong(0L)
 
@@ -444,16 +451,35 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             dismissedByUser = false
         }
 
-        internal fun flushPendingResumeCommandIfNeeded(): Boolean {
-            val pending = pendingResumeCommand ?: return false
-            val listener = actionListener ?: return false
+        internal fun onFrontendBridgeReady() {
+            frontendBridgeReady = true
+            val running = activeInstance
+            if (running != null && running.isAliveForUpdates()) {
+                running.balResumeFallbackActive = false
+                running.cancelColdStartResumeTimeout()
+            }
+        }
+
+        internal fun onFrontendBridgeDetached() {
+            frontendBridgeReady = false
+        }
+
+        internal fun consumePendingResumeCommand(): PendingResumeCommand? {
+            val pending = pendingResumeCommand ?: return null
             pendingResumeCommand = null
             val running = activeInstance
             if (running != null && running.isAliveForUpdates()) {
+                running.balResumeFallbackActive = false
                 running.cancelColdStartResumeTimeout()
             }
-            val actionToDispatch = if (pending.action == "playFromMediaId") "play" else pending.action
-            listener.invoke(actionToDispatch, null)
+            return pending
+        }
+
+        internal fun flushPendingResumeCommandIfNeeded(): Boolean {
+            if (!frontendBridgeReady) return false
+            val listener = actionListener ?: return false
+            val pending = consumePendingResumeCommand() ?: return false
+            listener.invoke(pending.action, null, pending.mediaId)
             return true
         }
 
@@ -816,6 +842,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     private var controlReceiverRegistered: Boolean = false
     private var lastPublishedVisualKey: MediaNotificationVisualKey? = null
     private var lastMetadataSignature: String? = null
+    private var lastQueueSignature: String? = null
+    @Volatile
+    internal var balResumeFallbackActive: Boolean = false
+    internal var currentQueueItems: List<RecentPlaybackTrack> = emptyList()
+    internal val queueItemIdToMediaId = LinkedHashMap<Long, String>()
+    private val authorizedBrowserPackages = LinkedHashSet<String>()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainScheduler: WakeLockScheduler = object : WakeLockScheduler {
@@ -835,10 +867,21 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             onAction = { action -> handleControlAction(action) },
         )
     }
+    private val mediaArtworkCacheLazy = lazy<MediaArtworkCache?> {
+        try {
+            val cacheDir = applicationContext?.cacheDir ?: return@lazy null
+            MediaArtworkCache(cacheDir)
+        } catch (_: Exception) {
+            null
+        }
+    }
     private val recentPlaybackStoreLazy = lazy<RecentPlaybackStore?> {
         try {
             val appCtx = applicationContext ?: return@lazy null
-            RecentPlaybackStore(SharedPrefsRecentPlaybackStorage(appCtx))
+            RecentPlaybackStore(
+                storage = SharedPrefsRecentPlaybackStorage(appCtx),
+                inlineCoverPersister = { dataUrl -> mediaArtworkCache()?.storeInlineDataUrl(dataUrl) },
+            )
         } catch (_: Exception) {
             null
         }
@@ -1014,10 +1057,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     }
 
     internal val deferredColdStartResumeTimeoutRunnable = Runnable {
-        if (actionListener == null && pendingResumeCommand != null) {
-            pendingResumeCommand = null
+        val pending = pendingResumeCommand
+        if (pending != null && (!frontendBridgeReady || actionListener == null)) {
             if (isAliveForUpdates()) {
-                initiateStop(satisfyPendingForeground = true)
+                enterBalResumeFallback(pending)
             }
         }
     }
@@ -1152,6 +1195,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         createNotificationChannel()
         initMediaSession()
         setSessionToken(mediaSession.sessionToken)
+        recentPlaybackStore()?.load()?.queue?.takeIf { it.isNotEmpty() }?.let { persistedQueue ->
+            syncMediaSessionQueue(persistedQueue)
+        }
         initLocks()
         registerControlActionReceiver()
         serviceGeneration = nextAudioInterruptionGeneration()
@@ -1245,6 +1291,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
             override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                 handlePlayFromMediaId(mediaId)
+            }
+
+            override fun onSkipToQueueItem(id: Long) {
+                val mediaId = resolveMediaIdForQueueItemId(id)
+                if (!mediaId.isNullOrBlank()) {
+                    handlePlayFromMediaId(mediaId)
+                }
             }
 
             override fun onStop() {
@@ -1460,7 +1513,25 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
+    internal open fun mediaArtworkCache(): MediaArtworkCache? = mediaArtworkCacheLazy.value
+
     internal open fun recentPlaybackStore(): RecentPlaybackStore? = recentPlaybackStoreLazy.value
+
+    internal open fun resolveArtworkContentUri(file: File): Uri? = try {
+        val authority = "${packageName}.fileprovider"
+        FileProvider.getUriForFile(this, authority, file)
+    } catch (err: Exception) {
+        Log.w(TAG, "[Artwork] Failed to build FileProvider URI (${err.javaClass.simpleName})")
+        null
+    }
+
+    internal open fun grantArtworkUriReadPermission(clientPackageName: String, uri: Uri) {
+        try {
+            grantUriPermission(clientPackageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (err: Exception) {
+            Log.w(TAG, "[Artwork] Failed to grant read URI permission to $clientPackageName (${err.javaClass.simpleName})")
+        }
+    }
 
     internal open fun ownPackageNameForBrowser(): String? = try {
         applicationContext?.packageName
@@ -1477,16 +1548,113 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         false
     }
 
+    internal fun buildColdStartResumeIntent(mediaId: String?): Intent =
+        Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_COLD_START_RESUME_MEDIA_ID, mediaId?.trim().orEmpty())
+        }
+
+    internal open fun createBalResumePendingIntent(mediaId: String?): PendingIntent? =
+        PendingIntent.getActivity(
+            this,
+            6,
+            buildColdStartResumeIntent(mediaId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    internal fun buildBalFallbackPlaybackState(
+        mediaId: String?,
+        updateTimeMs: Long = currentElapsedRealtimeMs(),
+    ): PlaybackStateCompat {
+        val errorMessage = resolveActionLabel(
+            R.string.media_resume_bal_error,
+            "Open Folia to resume playback",
+        )
+        val extras = Bundle().apply {
+            if (!mediaId.isNullOrBlank()) {
+                putString(EXTRA_COLD_START_RESUME_MEDIA_ID, mediaId)
+            }
+        }
+        return PlaybackStateCompat.Builder()
+            .setActions(
+                PlaybackStateCompat.ACTION_PLAY or
+                    PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                    PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or
+                    PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM,
+            )
+            .setState(PlaybackStateCompat.STATE_ERROR, positionMs, 0.0f, updateTimeMs)
+            .setErrorMessage(PlaybackStateCompat.ERROR_CODE_ACTION_ABORTED, errorMessage)
+            .setExtras(extras)
+            .build()
+    }
+
+    internal open fun buildBalResumeFallbackNotification(
+        pending: PendingResumeCommand,
+        resumePendingIntent: PendingIntent?,
+    ): Notification {
+        val snapshot = recentPlaybackStore()?.load()
+        val matchedTrack = pending.mediaId?.takeIf { it.isNotBlank() }?.let { targetId ->
+            snapshot?.queue?.firstOrNull { it.mediaId == targetId }
+                ?: snapshot?.recentTrack?.takeIf { it.mediaId == targetId }
+        } ?: snapshot?.recentTrack
+        val title = matchedTrack?.title?.takeIf { it.isNotBlank() } ?: currentTitle.ifBlank { "Folia" }
+        val prompt = resolveActionLabel(
+            R.string.media_resume_tap_to_play,
+            "Tap to open Folia and resume playback",
+        )
+        val playLabel = resolveActionLabel(R.string.media_action_play, "Play")
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(title)
+            .setContentText(prompt)
+            .setLargeIcon(currentArtwork)
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+        if (resumePendingIntent != null) {
+            builder.setContentIntent(resumePendingIntent)
+            builder.addAction(android.R.drawable.ic_media_play, playLabel, resumePendingIntent)
+        }
+        return builder.build()
+    }
+
+    internal fun enterBalResumeFallback(pending: PendingResumeCommand) {
+        if (!isAliveForUpdates()) return
+        balResumeFallbackActive = true
+        cancelColdStartResumeTimeout()
+        val resumePendingIntent = createBalResumePendingIntent(pending.mediaId)
+        val fallbackNotification = buildBalResumeFallbackNotification(pending, resumePendingIntent)
+        if (pendingForegroundStart && !isForeground) {
+            try {
+                performStartForeground(fallbackNotification)
+                isForeground = true
+                pendingForegroundStart = false
+                performDetachForeground()
+                isForeground = false
+            } catch (err: Exception) {
+                pendingForegroundStart = false
+                Log.w(TAG, "Failed to satisfy pending foreground start during BAL resume fallback (${err.javaClass.simpleName})")
+            }
+        } else if (isForeground) {
+            performDetachForeground()
+            isForeground = false
+        }
+        try {
+            performNotify(fallbackNotification)
+        } catch (err: Exception) {
+            Log.w(TAG, "Failed to post BAL resume fallback notification (${err.javaClass.simpleName})")
+        }
+        performSetMediaSessionActive(true)
+        performSetPlaybackState(buildBalFallbackPlaybackState(pending.mediaId))
+    }
+
     internal open fun performLaunchHostForResume(mediaId: String?): Boolean {
         return try {
-            val launchIntent = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
-                if (!mediaId.isNullOrBlank()) {
-                    putExtra(EXTRA_COLD_START_RESUME_MEDIA_ID, mediaId)
-                }
-            }
+            val launchIntent = buildColdStartResumeIntent(mediaId)
             startActivity(launchIntent)
             true
         } catch (err: Exception) {
@@ -1566,6 +1734,54 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
+    internal open fun performSetQueue(queue: List<MediaSessionCompat.QueueItem>) {
+        if (::mediaSession.isInitialized) {
+            mediaSession.setQueue(queue)
+        }
+    }
+
+    internal open fun performSetQueueTitle(title: CharSequence) {
+        if (::mediaSession.isInitialized) {
+            mediaSession.setQueueTitle(title)
+        }
+    }
+
+    internal fun resolveMediaIdForQueueItemId(queueId: Long): String? =
+        queueItemIdToMediaId[queueId]
+
+    internal fun syncMediaSessionQueue(
+        tracks: List<RecentPlaybackTrack>,
+        force: Boolean = false,
+    ) {
+        if (!isAliveForUpdates()) return
+        val bounded = tracks.take(RecentPlaybackStore.MAX_QUEUE_ITEMS)
+        val signature = bounded.joinToString("|") { "${it.mediaId}:${it.title}:${it.artist}:${it.coverUrl}" }
+        if (!force && signature == lastQueueSignature) return
+        lastQueueSignature = signature
+        currentQueueItems = bounded
+        queueItemIdToMediaId.clear()
+        val queueItems = bounded.mapIndexed { index, track ->
+            val queueId = (index + 1).toLong()
+            queueItemIdToMediaId[queueId] = track.mediaId
+            val iconUriString = resolveBrowseIconUriForTrack(track, clientPackageName = null)
+            val descBuilder = MediaDescriptionCompat.Builder()
+                .setMediaId(track.mediaId)
+                .setTitle(track.title)
+                .setSubtitle(track.artist.ifBlank { track.album })
+                .setDescription(track.album)
+            if (iconUriString.isNotBlank()) {
+                try {
+                    descBuilder.setIconUri(Uri.parse(iconUriString))
+                } catch (_: Exception) {
+                    // Ignore malformed URI
+                }
+            }
+            MediaSessionCompat.QueueItem(descBuilder.build(), queueId)
+        }
+        performSetQueueTitle(resolveActionLabel(R.string.media_queue_title, "Up Next"))
+        performSetQueue(queueItems)
+    }
+
     private fun postStateUpdate(state: MediaPlaybackStateSnapshot) {
         if (isOnMainThread()) {
             applyStateUpdate(state)
@@ -1603,14 +1819,18 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal fun handlePlayFromMediaId(mediaId: String?) {
         if (!isAliveForUpdates()) return
-        val cleanId = mediaId?.trim().orEmpty()
-        if (cleanId.isNotEmpty()) {
+        val cleanId = mediaId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanId != null) {
             currentMediaId = cleanId
         }
-        handleControlAction("playFromMediaId", null)
+        handleControlAction("playFromMediaId", requestedPosMs = null, requestedMediaId = cleanId)
     }
 
-    internal fun handleControlAction(rawAction: String, requestedPosMs: Long? = null) {
+    internal fun handleControlAction(
+        rawAction: String,
+        requestedPosMs: Long? = null,
+        requestedMediaId: String? = null,
+    ) {
         if (!isAliveForUpdates()) return
         val listener = actionListener
         if (listener == null) {
@@ -1628,18 +1848,23 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             }
             val isResumeAction = rawAction == "play" || rawAction == "toggle" || rawAction == "playFromMediaId"
             val recentTrack = recentPlaybackStore()?.load()?.recentTrack
-            val resumeMediaId = currentMediaId.ifBlank { recentTrack?.mediaId.orEmpty() }.takeIf { it.isNotBlank() }
+            val resumeMediaId = (requestedMediaId ?: currentMediaId)
+                .ifBlank { recentTrack?.mediaId.orEmpty() }
+                .takeIf { it.isNotBlank() }
             if (isResumeAction && (recentTrack != null || rawAction == "playFromMediaId")) {
+                val pending = PendingResumeCommand(
+                    action = rawAction,
+                    mediaId = resumeMediaId,
+                    requestedAtElapsedMs = currentElapsedRealtimeMs(),
+                )
+                pendingResumeCommand = pending
                 if (performLaunchHostForResume(resumeMediaId)) {
-                    pendingResumeCommand = PendingResumeCommand(
-                        action = rawAction,
-                        mediaId = resumeMediaId,
-                        requestedAtElapsedMs = currentElapsedRealtimeMs(),
-                    )
                     removeMainCallback(deferredColdStartResumeTimeoutRunnable)
                     postDelayedOnMain(deferredColdStartResumeTimeoutRunnable, COLD_START_RESUME_TIMEOUT_MS)
-                    return
+                } else {
+                    enterBalResumeFallback(pending)
                 }
+                return
             }
             initiateStop(satisfyPendingForeground = true)
             return
@@ -1647,6 +1872,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         when (rawAction) {
             "toggle" -> handleControlAction(if (isPlaying) "pause" else "play")
             "play", "playFromMediaId" -> {
+                balResumeFallbackActive = false
                 performSetMediaSessionActive(true)
                 cancelPausedForegroundDetach()
                 cancelTransitionGraceExpiry()
@@ -1658,7 +1884,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 syncPlaybackLocks(playing = true)
                 updateMediaSessionState()
                 if (publishNotification()) {
-                    listener.invoke("play", null)
+                    val targetMediaId = if (rawAction == "playFromMediaId") {
+                        requestedMediaId ?: currentMediaId.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    listener.invoke(rawAction, null, targetMediaId)
                 }
             }
             "pause", "stop" -> {
@@ -1680,7 +1911,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 updateMediaSessionState()
                 publishNotification()
                 schedulePausedForegroundDetach()
-                listener.invoke("pause", null)
+                listener.invoke("pause", null, null)
             }
             "next", "previous" -> {
                 performSetMediaSessionActive(true)
@@ -1689,7 +1920,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 transitionGraceUntilMs = currentElapsedRealtimeMs() + TRANSITION_ONGOING_GRACE_MS
                 scheduleTransitionGraceExpiry()
                 holdLocksForTransition()
-                listener.invoke(rawAction, null)
+                listener.invoke(rawAction, null, null)
             }
             "fastForward", "rewind" -> {
                 val nowMs = currentElapsedRealtimeMs()
@@ -1714,7 +1945,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     resetBufferingLockTimer()
                 }
                 updateMediaSessionState()
-                listener.invoke("seekTo", target)
+                listener.invoke("seekTo", target, null)
             }
             "seekTo" -> {
                 val nowMs = currentElapsedRealtimeMs()
@@ -1731,7 +1962,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     resetBufferingLockTimer()
                 }
                 updateMediaSessionState()
-                listener.invoke("seekTo", clamped)
+                listener.invoke("seekTo", clamped, null)
             }
             "close" -> {
                 closeGeneration.incrementAndGet()
@@ -1745,7 +1976,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
                 performSetPlaybackState(buildClearedPlaybackState())
                 performSetMediaSessionActive(false)
-                listener.invoke("close", null)
+                listener.invoke("close", null, null)
                 initiateStop(satisfyPendingForeground = true)
             }
         }
@@ -1808,8 +2039,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             removeMainCallback(deferredBufferingTimeoutRunnable)
         }
 
-        if (state.title.isNotBlank()) {
+        val recordedSnapshot = if (state.title.isNotBlank()) {
             recentPlaybackStore()?.recordState(state.copy(mediaId = currentMediaId))
+        } else {
+            null
+        }
+        val queueToSync = recordedSnapshot?.queue ?: state.queue
+        if (queueToSync.isNotEmpty()) {
+            syncMediaSessionQueue(queueToSync)
         }
 
         if (coverChanged) {
@@ -2065,6 +2302,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                             shouldAbort = { call.isCanceled() || !isAliveForUpdates() || url != currentCoverUrl },
                         ) ?: return
                         if (bytes.isEmpty()) return
+                        mediaArtworkCache()?.storeRemoteArtwork(url, bytes, res.header("Content-Type"))
                         if (call.isCanceled() || !isAliveForUpdates() || url != currentCoverUrl) return
                         val bitmap = decodeSampledArtwork(bytes) ?: return
                         if (call.isCanceled() || !isAliveForUpdates() || url != currentCoverUrl) return
@@ -2189,7 +2427,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         } catch (notifyErr: Exception) {
             Log.w(TAG, "Failed to post paused notification after foreground rollback (${notifyErr.javaClass.simpleName})")
         }
-        actionListener?.invoke("pause", null)
+        actionListener?.invoke("pause", null, null)
     }
 
     internal fun publishNotification(force: Boolean = false): Boolean {
@@ -2217,7 +2455,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 if (pendingForegroundStart) {
                     Log.w(TAG, "Mandatory startForeground failed; releasing locks and stopping service", err)
                     if (wasPlaybackActive) {
-                        actionListener?.invoke("pause", null)
+                        actionListener?.invoke("pause", null, null)
                     }
                     initiateStop(satisfyPendingForeground = false)
                     return false
@@ -2460,6 +2698,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     ): BrowserRoot? {
         val isRecentHint = rootHints?.getBoolean(BrowserRoot.EXTRA_RECENT, false) == true
         val spec = resolveBrowserRoot(clientPackageName, clientUid, isRecentHint) ?: return null
+        val trimmedPkg = clientPackageName.trim()
+        if (trimmedPkg.isNotEmpty()) {
+            synchronized(authorizedBrowserPackages) {
+                authorizedBrowserPackages.add(trimmedPkg)
+            }
+        }
         val extras = if (spec.isRecent) {
             Bundle().apply { putBoolean(BrowserRoot.EXTRA_RECENT, true) }
         } else {
@@ -2468,12 +2712,15 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         return BrowserRoot(spec.rootId, extras)
     }
 
-    internal fun buildBrowseChildrenSpecs(parentId: String): List<BrowseMediaItemSpec> {
+    internal fun buildBrowseChildrenSpecs(
+        parentId: String,
+        clientPackageName: String? = null,
+    ): List<BrowseMediaItemSpec> {
         val snapshot = recentPlaybackStore()?.load()
         return when (parentId) {
             MediaBrowserAccessPolicy.MEDIA_ROOT_RECENT -> {
                 val track = snapshot?.recentTrack ?: return emptyList()
-                listOf(trackToBrowseSpec(track))
+                listOf(trackToBrowseSpec(track, clientPackageName))
             }
             MediaBrowserAccessPolicy.MEDIA_ROOT_BROWSABLE -> {
                 buildList {
@@ -2501,18 +2748,21 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             }
             MediaBrowserAccessPolicy.MEDIA_NODE_RECENT -> {
                 val track = snapshot?.recentTrack ?: return emptyList()
-                listOf(trackToBrowseSpec(track))
+                listOf(trackToBrowseSpec(track, clientPackageName))
             }
             MediaBrowserAccessPolicy.MEDIA_NODE_QUEUE -> {
                 val items = snapshot?.queue.orEmpty()
-                items.map { trackToBrowseSpec(it) }
+                items.map { trackToBrowseSpec(it, clientPackageName) }
             }
             else -> emptyList()
         }
     }
 
-    internal fun buildBrowseChildren(parentId: String): List<MediaBrowserCompat.MediaItem> =
-        buildBrowseChildrenSpecs(parentId).map { spec ->
+    internal fun buildBrowseChildren(
+        parentId: String,
+        clientPackageName: String? = null,
+    ): List<MediaBrowserCompat.MediaItem> =
+        buildBrowseChildrenSpecs(parentId, clientPackageName).map { spec ->
             val descBuilder = MediaDescriptionCompat.Builder()
                 .setMediaId(spec.mediaId)
                 .setTitle(spec.title)
@@ -2531,13 +2781,45 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             MediaBrowserCompat.MediaItem(descBuilder.build(), flags)
         }
 
-    private fun trackToBrowseSpec(track: RecentPlaybackTrack): BrowseMediaItemSpec =
+    internal fun resolveBrowseIconUriForTrack(
+        track: RecentPlaybackTrack,
+        clientPackageName: String?,
+    ): String {
+        val rawCover = track.coverUrl.trim()
+        if (rawCover.isEmpty()) return ""
+        val cachedFile = mediaArtworkCache()?.resolveCachedFile(rawCover) ?: return ""
+        val contentUri = resolveArtworkContentUri(cachedFile) ?: return ""
+        val targetPackages = buildSet {
+            clientPackageName?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            synchronized(authorizedBrowserPackages) {
+                addAll(authorizedBrowserPackages)
+            }
+        }
+        for (pkg in targetPackages) {
+            val allowed = MediaBrowserAccessPolicy.isCallerAllowed(
+                clientPackageName = pkg,
+                clientUid = -1,
+                ownPackageName = ownPackageNameForBrowser(),
+                ownUid = ownUidForBrowser(),
+                hasPlatformSignature = hasPlatformSignatureForBrowser(pkg),
+            )
+            if (allowed) {
+                grantArtworkUriReadPermission(pkg, contentUri)
+            }
+        }
+        return contentUri.toString()
+    }
+
+    private fun trackToBrowseSpec(
+        track: RecentPlaybackTrack,
+        clientPackageName: String? = null,
+    ): BrowseMediaItemSpec =
         BrowseMediaItemSpec(
             mediaId = track.mediaId,
             title = track.title,
             subtitle = track.artist.ifBlank { track.album },
             description = track.album,
-            iconUri = track.coverUrl,
+            iconUri = resolveBrowseIconUriForTrack(track, clientPackageName),
             browsable = false,
             playable = true,
         )
@@ -2546,7 +2828,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         parentId: String,
         result: Result<MutableList<MediaBrowserCompat.MediaItem>>,
     ) {
-        result.sendResult(buildBrowseChildren(parentId).toMutableList())
+        val callerPkg = try {
+            currentBrowserInfo?.packageName
+        } catch (_: Exception) {
+            null
+        }
+        result.sendResult(buildBrowseChildren(parentId, callerPkg).toMutableList())
     }
 
     internal fun stopForegroundAndRelease() {
@@ -2584,7 +2871,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
         // When paused, idle, or unprotected, synchronize WebView <audio> shutdown before stopping
         // the service, while preserving RecentPlaybackStore for Android 11+ EXTRA_RECENT resumption.
-        actionListener?.invoke("close", null)
+        actionListener?.invoke("close", null, null)
         initiateStop(satisfyPendingForeground = true)
         super.onTaskRemoved(rootIntent)
     }

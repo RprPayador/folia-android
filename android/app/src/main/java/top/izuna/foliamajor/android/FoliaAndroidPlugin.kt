@@ -38,6 +38,8 @@ import top.izuna.foliamajor.android.local.SafLocalLibraryClient
 import top.izuna.foliamajor.android.media.AudioInterruptionEvent
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
+import top.izuna.foliamajor.android.media.RecentPlaybackStore
+import top.izuna.foliamajor.android.media.RecentPlaybackTrack
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.CustomTabsLauncher
@@ -164,12 +166,14 @@ class FoliaAndroidPlugin : Plugin() {
             action: String,
             positionMs: Long?,
             closeGeneration: Long? = null,
+            mediaId: String? = null,
         ): String {
             val detail = JSONObject().apply {
                 put("seq", seq)
                 put("action", action)
                 if (positionMs != null) put("positionMs", positionMs)
                 if (closeGeneration != null) put("closeGeneration", closeGeneration)
+                if (!mediaId.isNullOrBlank()) put("mediaId", mediaId)
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$MEDIA_ACTION_BROWSER_EVENT',{detail:$detail}));})();"
         }
@@ -685,18 +689,42 @@ class FoliaAndroidPlugin : Plugin() {
         }
     }
 
+    private data class PendingMediaAction(
+        val seq: Long,
+        val action: String,
+        val positionMs: Long?,
+        val mediaId: String?,
+        val closeGeneration: Long?,
+    )
+
+    private val mediaBridgeReady = AtomicBoolean(false)
+    private val pendingMediaActionLock = Any()
+    private var pendingMediaAction: PendingMediaAction? = null
+
+    internal fun isMediaBridgeReady(): Boolean = mediaBridgeReady.get()
+
+    internal fun handleColdStartMediaResume(mediaId: String?) {
+        val cleanId = mediaId?.trim()?.takeIf { it.isNotEmpty() }
+        val action = if (cleanId != null) "playFromMediaId" else "play"
+        dispatchMediaAction(action, positionMs = null, mediaId = cleanId)
+    }
+
     override fun load() {
         super.load()
         isDestroyed.set(false)
+        mediaBridgeReady.set(false)
+        synchronized(pendingMediaActionLock) {
+            pendingMediaAction = null
+        }
         activeInstance = this
         MediaPlaybackService.resetCloseDismissal()
-        MediaPlaybackService.actionListener = { action, positionMs ->
-            dispatchMediaAction(action, positionMs)
+        MediaPlaybackService.onFrontendBridgeDetached()
+        MediaPlaybackService.actionListener = { action, positionMs, mediaId ->
+            dispatchMediaAction(action, positionMs, mediaId)
         }
         MediaPlaybackService.audioInterruptionListener = { event ->
             dispatchAudioInterruption(event)
         }
-        MediaPlaybackService.flushPendingResumeCommandIfNeeded()
         (activity as? MainActivity)?.consumePendingOAuthCallbackUrl()?.let { pendingUrl ->
             handleIncomingSoundCloudOAuthCallback(pendingUrl)
         }
@@ -765,8 +793,13 @@ class FoliaAndroidPlugin : Plugin() {
                 MediaPlaybackService.dispatchClear(safeContext)
             }
             activeInstance = null
+            MediaPlaybackService.onFrontendBridgeDetached()
             MediaPlaybackService.actionListener = null
             MediaPlaybackService.audioInterruptionListener = null
+        }
+        mediaBridgeReady.set(false)
+        synchronized(pendingMediaActionLock) {
+            pendingMediaAction = null
         }
         FoliaHttpClients.cancelByTag(httpScopeTag)
         aiExecutor.shutdownNow()
@@ -775,21 +808,49 @@ class FoliaAndroidPlugin : Plugin() {
         super.handleOnDestroy()
     }
 
-    internal fun dispatchMediaAction(action: String, positionMs: Long?) {
+    private fun buildMediaActionPayload(
+        seq: Long,
+        action: String,
+        positionMs: Long?,
+        closeGen: Long?,
+        mediaId: String?,
+    ): JSObject = JSObject().apply {
+        put("seq", seq)
+        put("action", action)
+        if (positionMs != null) put("positionMs", positionMs)
+        if (closeGen != null) put("closeGeneration", closeGen)
+        if (!mediaId.isNullOrBlank()) put("mediaId", mediaId)
+    }
+
+    internal fun dispatchMediaAction(
+        action: String,
+        positionMs: Long?,
+        mediaId: String? = null,
+    ) {
         if (isDestroyed.get()) return
+        val normalizedMediaId = mediaId?.trim()?.takeIf { it.isNotEmpty() }
         val seq = nextMediaActionSeq()
         val closeGen = if (action == "close") {
             MediaPlaybackService.currentCloseGeneration().takeIf { it > 0L }
         } else {
             null
         }
-        val payload = JSObject().apply {
-            put("seq", seq)
-            put("action", action)
-            if (positionMs != null) put("positionMs", positionMs)
-            if (closeGen != null) put("closeGeneration", closeGen)
+        if (!mediaBridgeReady.get()) {
+            synchronized(pendingMediaActionLock) {
+                if (!mediaBridgeReady.get()) {
+                    pendingMediaAction = PendingMediaAction(
+                        seq = seq,
+                        action = action,
+                        positionMs = positionMs,
+                        mediaId = normalizedMediaId,
+                        closeGeneration = closeGen,
+                    )
+                    return
+                }
+            }
         }
-        val script = buildMediaActionDispatchScript(seq, action, positionMs, closeGen)
+        val payload = buildMediaActionPayload(seq, action, positionMs, closeGen, normalizedMediaId)
+        val script = buildMediaActionDispatchScript(seq, action, positionMs, closeGen, normalizedMediaId)
         val deliver = Runnable {
             if (isDestroyed.get()) return@Runnable
             try {
@@ -808,6 +869,71 @@ class FoliaAndroidPlugin : Plugin() {
         } else {
             postToMainHandler(deliver)
         }
+    }
+
+    internal fun markMediaBridgeReadyAndConsumePending(): JSObject? {
+        val buffered = synchronized(pendingMediaActionLock) {
+            mediaBridgeReady.set(true)
+            val current = pendingMediaAction
+            pendingMediaAction = null
+            current
+        }
+        MediaPlaybackService.onFrontendBridgeReady()
+        val servicePending = MediaPlaybackService.consumePendingResumeCommand()
+        val activityResume = (resolveActivity() as? MainActivity)?.consumePendingColdStartMediaResume()
+        val hasActivityResume = activityResume?.first == true
+        val activityMediaId = activityResume?.second?.trim()?.takeIf { it.isNotEmpty() }
+
+        val resolved = when {
+            buffered != null -> buffered
+            servicePending != null -> {
+                val resolvedMediaId = servicePending.mediaId?.trim()?.takeIf { it.isNotEmpty() } ?: activityMediaId
+                val resolvedAction = if (servicePending.action == "playFromMediaId" || resolvedMediaId != null) {
+                    "playFromMediaId"
+                } else {
+                    servicePending.action
+                }
+                PendingMediaAction(
+                    seq = nextMediaActionSeq(),
+                    action = resolvedAction,
+                    positionMs = null,
+                    mediaId = resolvedMediaId,
+                    closeGeneration = null,
+                )
+            }
+            hasActivityResume -> {
+                PendingMediaAction(
+                    seq = nextMediaActionSeq(),
+                    action = if (activityMediaId != null) "playFromMediaId" else "play",
+                    positionMs = null,
+                    mediaId = activityMediaId,
+                    closeGeneration = null,
+                )
+            }
+            else -> null
+        }
+        return resolved?.let {
+            buildMediaActionPayload(
+                seq = it.seq,
+                action = it.action,
+                positionMs = it.positionMs,
+                closeGen = it.closeGeneration,
+                mediaId = it.mediaId,
+            )
+        }
+    }
+
+    @PluginMethod
+    fun notifyMediaBridgeReady(call: PluginCall) {
+        val pendingPayload = markMediaBridgeReadyAndConsumePending()
+        val result = JSObject().apply {
+            if (pendingPayload != null) {
+                put("pendingAction", pendingPayload)
+            } else {
+                put("pendingAction", JSONObject.NULL)
+            }
+        }
+        call.resolve(result)
     }
 
     fun emitBackgroundState(isBackground: Boolean) {
@@ -1045,6 +1171,7 @@ class FoliaAndroidPlugin : Plugin() {
         val durationMs = (call.getDouble("durationMs") ?: 0.0).toLong().coerceAtLeast(0L)
         val positionMs = (call.getDouble("positionMs") ?: 0.0).toLong().coerceAtLeast(0L)
         val closeAckGeneration = (call.getDouble("closeAckGeneration") ?: 0.0).toLong().coerceAtLeast(0L)
+        val queue = parseMediaQueueItems(call.getArray("queue"))
 
         val snapshot = MediaPlaybackStateSnapshot(
             title = title,
@@ -1058,6 +1185,7 @@ class FoliaAndroidPlugin : Plugin() {
             isBuffering = isBuffering,
             requiresNetwork = requiresNetwork,
             mediaId = mediaId,
+            queue = queue,
         )
 
         val act = resolveActivity()
@@ -1084,6 +1212,40 @@ class FoliaAndroidPlugin : Plugin() {
         } catch (err: Exception) {
             call.reject("Failed to update media service", err)
         }
+    }
+
+    internal fun parseMediaQueueItems(rawQueue: JSArray?): List<RecentPlaybackTrack> {
+        if (rawQueue == null || rawQueue.length() == 0) return emptyList()
+        val limit = minOf(rawQueue.length(), RecentPlaybackStore.MAX_QUEUE_ITEMS)
+        val result = ArrayList<RecentPlaybackTrack>(limit)
+        for (i in 0 until limit) {
+            val obj = rawQueue.optJSONObject(i) ?: continue
+            val itemTitle = obj.optString("title", "").trim()
+            if (itemTitle.isEmpty()) continue
+            val itemArtist = obj.optString("artist", "").trim()
+            val itemAlbum = obj.optString("album", "").trim()
+            val itemMediaId = obj.optString("mediaId", "").trim().ifEmpty {
+                RecentPlaybackStore.buildFallbackMediaId(itemTitle, itemArtist, itemAlbum)
+            }
+            val itemCover = obj.optString("coverUrl", "").trim()
+            val itemDurationMs = obj.optDouble("durationMs", 0.0)
+                .takeIf { it.isFinite() }
+                ?.toLong()
+                ?.coerceAtLeast(0L)
+                ?: 0L
+            result.add(
+                RecentPlaybackTrack(
+                    mediaId = itemMediaId,
+                    title = itemTitle,
+                    artist = itemArtist,
+                    album = itemAlbum,
+                    coverUrl = itemCover,
+                    durationMs = itemDurationMs,
+                    requiresNetwork = obj.optBoolean("requiresNetwork", true),
+                ),
+            )
+        }
+        return result
     }
 
     @PluginMethod

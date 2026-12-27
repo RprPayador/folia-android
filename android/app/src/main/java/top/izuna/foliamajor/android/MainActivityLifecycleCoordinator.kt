@@ -53,6 +53,8 @@ internal class MainActivityPendingHandoffCoordinator(
     private var pendingVerificationLink: DetectedVerificationLink? = null
     private var pendingSharedContent: SharedContentPayload? = null
     private var pendingExternalIntent: ExternalIntentPayload? = null
+    private var pendingColdStartMediaResumeRequested: Boolean = false
+    private var pendingColdStartResumeMediaId: String? = null
 
     fun hasPendingOAuthCallback(): Boolean = pendingOAuthCallbackUrl != null
 
@@ -61,6 +63,8 @@ internal class MainActivityPendingHandoffCoordinator(
     fun hasPendingSharedContent(): Boolean = pendingSharedContent != null
 
     fun hasPendingExternalIntent(): Boolean = pendingExternalIntent != null
+
+    fun hasPendingColdStartMediaResume(): Boolean = pendingColdStartMediaResumeRequested
 
     fun isLaunchedFromHistory(flags: Int): Boolean = (flags and FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
 
@@ -160,6 +164,15 @@ internal class MainActivityPendingHandoffCoordinator(
         return payload
     }
 
+    /** 供前端媒体桥接就绪后精确消费一次冷启动恢复指令（包含可选目标 mediaId）。 */
+    fun consumePendingColdStartMediaResume(): Pair<Boolean, String?> {
+        if (!pendingColdStartMediaResumeRequested) return false to null
+        val mediaId = pendingColdStartResumeMediaId
+        pendingColdStartMediaResumeRequested = false
+        pendingColdStartResumeMediaId = null
+        return true to mediaId
+    }
+
     /**
      * 统一入口：解析并分发所有外部 Intent（OAuth 回调、验证链接、Deep Link、本地音频与通用分享）。
      * 无论消费、去重还是不支持的载荷均清理已消费 Intent，确保不会因配置变更或历史栈重放。
@@ -174,6 +187,7 @@ internal class MainActivityPendingHandoffCoordinator(
         onDeliverVerificationImmediately: (DetectedVerificationLink) -> Unit,
         onAuthorizeExternalAudioUri: (String) -> Boolean = { true },
         onDeliverExternalIntentImmediately: (ExternalIntentPayload) -> Unit,
+        onDeliverColdStartMediaResumeImmediately: ((String?) -> Unit)? = null,
     ) {
         if (input == null) return
         when (
@@ -209,6 +223,16 @@ internal class MainActivityPendingHandoffCoordinator(
                     onDeliverVerificationImmediately(parsed.detected)
                 } else {
                     pendingVerificationLink = parsed.detected
+                }
+            }
+
+            is ParsedIncomingIntent.ColdStartMediaResume -> {
+                onClearConsumedIntent()
+                if (isPluginReady && onDeliverColdStartMediaResumeImmediately != null) {
+                    onDeliverColdStartMediaResumeImmediately(parsed.mediaId)
+                } else {
+                    pendingColdStartMediaResumeRequested = true
+                    pendingColdStartResumeMediaId = parsed.mediaId
                 }
             }
 
