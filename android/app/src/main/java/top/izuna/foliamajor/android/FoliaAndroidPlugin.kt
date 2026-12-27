@@ -1118,7 +1118,7 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun getNetworkState(call: PluginCall) {
-        val act = activity as? MainActivity
+        val act = resolveActivity() as? MainActivity
         val snapshot = act?.currentNetworkSnapshot ?: NetworkSnapshot()
         call.resolve(buildNetworkStatePayload(snapshot))
     }
@@ -1155,7 +1155,7 @@ class FoliaAndroidPlugin : Plugin() {
         if (isOnMainThread()) {
             deliver.run()
         } else {
-            mainHandler.post(deliver)
+            postToMainHandler(deliver)
         }
     }
 
@@ -1226,7 +1226,7 @@ class FoliaAndroidPlugin : Plugin() {
         if (isOnMainThread()) {
             deliver.run()
         } else {
-            mainHandler.post(deliver)
+            postToMainHandler(deliver)
         }
     }
 

@@ -278,6 +278,7 @@ class MediaPlaybackServicePolicyTest {
         var onStopSelfCallback: (() -> Unit)? = null
         var customCallFactory: Call.Factory? = null
         var onDecodeBytes: ((ByteArray) -> Bitmap?)? = null
+        var artworkConnectivitySnapshotResolver: (() -> top.izuna.foliamajor.android.media.ArtworkConnectivitySnapshot?)? = null
         var mediaKeyPressResolver: ((Intent?) -> MediaKeyPress?)? = null
         var useRealLockPolicy: Boolean = false
         var testWakeLockHandle: FakeWakeLockHandle? = null
@@ -309,6 +310,9 @@ class MediaPlaybackServicePolicyTest {
         }
 
         override fun artworkCallFactory(): Call.Factory = customCallFactory ?: super.artworkCallFactory()
+
+        override fun readArtworkConnectivitySnapshot(): top.izuna.foliamajor.android.media.ArtworkConnectivitySnapshot? =
+            artworkConnectivitySnapshotResolver?.invoke() ?: super.readArtworkConnectivitySnapshot()
 
         override fun decodeSampledArtwork(bytes: ByteArray): Bitmap? = onDecodeBytes?.invoke(bytes) ?: super.decodeSampledArtwork(bytes)
 
@@ -3390,6 +3394,212 @@ class MediaPlaybackServicePolicyTest {
             serverThread.join(1_000L)
             FoliaHttpClients.evictCoverCacheForDir(tempCacheRoot)
             tempCacheRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun artworkNetworkPolicyForceRefreshAndResolveArtworkNetworkPolicyCoverAllBranches() {
+        // 1) ArtworkNetworkPolicy.shouldPreferCacheOnly(forceRefresh = false / true)
+        val onlineUnrestricted = top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(
+            online = true,
+            dataSaverRestricted = false,
+        )
+        val offlinePolicy = top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(
+            online = false,
+            dataSaverRestricted = false,
+        )
+        val dataSaverPolicy = top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(
+            online = true,
+            dataSaverRestricted = true,
+        )
+        val offlineAndDataSaver = top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(
+            online = false,
+            dataSaverRestricted = true,
+        )
+
+        assertFalse(onlineUnrestricted.shouldPreferCacheOnly(forceRefresh = false))
+        assertFalse(onlineUnrestricted.shouldPreferCacheOnly(forceRefresh = true))
+        assertTrue(offlinePolicy.shouldPreferCacheOnly(forceRefresh = false))
+        assertFalse(offlinePolicy.shouldPreferCacheOnly(forceRefresh = true))
+        assertTrue(dataSaverPolicy.shouldPreferCacheOnly(forceRefresh = false))
+        assertFalse(dataSaverPolicy.shouldPreferCacheOnly(forceRefresh = true))
+        assertTrue(offlineAndDataSaver.shouldPreferCacheOnly(forceRefresh = false))
+        assertFalse(offlineAndDataSaver.shouldPreferCacheOnly(forceRefresh = true))
+
+        // 2) resolveArtworkNetworkPolicy default path (artworkNetworkPolicyProvider == null)
+        val service = TestMediaPlaybackService()
+        service.artworkNetworkPolicyProvider = null
+
+        // Offline snapshot on API 24+
+        service.sdkIntProvider = { 24 }
+        service.artworkConnectivitySnapshotResolver = {
+            top.izuna.foliamajor.android.media.ArtworkConnectivitySnapshot(
+                hasInternetCapability = false,
+                restrictBackgroundStatus = android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED,
+            )
+        }
+        assertEquals(
+            top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(online = false, dataSaverRestricted = false),
+            service.resolveArtworkNetworkPolicy(),
+        )
+
+        // Online + unrestricted on API 24+
+        service.artworkConnectivitySnapshotResolver = {
+            top.izuna.foliamajor.android.media.ArtworkConnectivitySnapshot(
+                hasInternetCapability = true,
+                restrictBackgroundStatus = android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED,
+            )
+        }
+        assertEquals(
+            top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(online = true, dataSaverRestricted = false),
+            service.resolveArtworkNetworkPolicy(),
+        )
+
+        // Online + Data Saver restricted on API 24+
+        service.artworkConnectivitySnapshotResolver = {
+            top.izuna.foliamajor.android.media.ArtworkConnectivitySnapshot(
+                hasInternetCapability = true,
+                restrictBackgroundStatus = android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED,
+            )
+        }
+        assertEquals(
+            top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(online = true, dataSaverRestricted = true),
+            service.resolveArtworkNetworkPolicy(),
+        )
+
+        // Below API 24 ignores Data Saver status
+        service.sdkIntProvider = { 23 }
+        service.artworkConnectivitySnapshotResolver = {
+            top.izuna.foliamajor.android.media.ArtworkConnectivitySnapshot(
+                hasInternetCapability = true,
+                restrictBackgroundStatus = android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED,
+            )
+        }
+        assertEquals(
+            top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(online = true, dataSaverRestricted = false),
+            service.resolveArtworkNetworkPolicy(),
+        )
+
+        // Missing ConnectivityManager (null snapshot) -> falls back to default policy
+        service.sdkIntProvider = { 34 }
+        service.artworkConnectivitySnapshotResolver = { null }
+        assertEquals(
+            top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(online = true, dataSaverRestricted = false),
+            service.resolveArtworkNetworkPolicy(),
+        )
+
+        // Exception while reading connectivity -> falls back to default policy
+        service.artworkConnectivitySnapshotResolver = {
+            throw SecurityException("Missing ACCESS_NETWORK_STATE")
+        }
+        assertEquals(
+            top.izuna.foliamajor.android.media.ArtworkNetworkPolicy(online = true, dataSaverRestricted = false),
+            service.resolveArtworkNetworkPolicy(),
+        )
+    }
+
+    @Test
+    fun mediaSessionCallbackOnMediaButtonEventRoutesHeadsetSingleDoubleClicksFiltersRepeatsAndMapsDiscreteKeys() {
+        val previousListener = MediaPlaybackService.actionListener
+        val previousReady = MediaPlaybackService.frontendBridgeReady
+        val previousPending = MediaPlaybackService.pendingResumeCommand
+        try {
+            val dispatched = mutableListOf<Pair<String, Long?>>()
+            MediaPlaybackService.frontendBridgeReady = true
+            MediaPlaybackService.pendingResumeCommand = null
+            MediaPlaybackService.actionListener = { action, posMs, _ -> dispatched.add(action to posMs) }
+
+            var nextPress: MediaKeyPress? = null
+            val service = TestMediaPlaybackService().apply {
+                doubleTapTimeoutMs = 300L
+                mediaKeyPressResolver = { nextPress }
+            }
+            val callback = service.createMediaSessionCallback()
+            val dummyIntent = Intent(Intent.ACTION_MEDIA_BUTTON)
+
+            // 1) KEYCODE_HEADSETHOOK single ACTION_DOWN -> click state machine -> "toggle" (resolved to "play" while paused).
+            nextPress = MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK, repeatCount = 0)
+            assertTrue(callback.onMediaButtonEvent(dummyIntent))
+            assertTrue("Single tap should wait for double-tap window", dispatched.isEmpty())
+            service.runDueDelayedTasks(service.elapsedRealtimeMs + 300L)
+            assertEquals(listOf("play"), dispatched.map { it.first })
+            dispatched.clear()
+
+            // 2) KEYCODE_MEDIA_PLAY_PAUSE double ACTION_DOWN within window -> "next".
+            nextPress = MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, repeatCount = 0)
+            assertTrue(callback.onMediaButtonEvent(dummyIntent))
+            service.elapsedRealtimeMs += 100L
+            assertTrue(callback.onMediaButtonEvent(dummyIntent))
+            service.runDueDelayedTasks(service.elapsedRealtimeMs + 300L)
+            assertEquals(listOf("next"), dispatched.map { it.first })
+            dispatched.clear()
+
+            // 3) repeatCount != 0 and ACTION_UP on HEADSETHOOK / PLAY_PAUSE are consumed (return true) but ignored.
+            nextPress = MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HEADSETHOOK, repeatCount = 1)
+            assertTrue(callback.onMediaButtonEvent(dummyIntent))
+            nextPress = MediaKeyPress(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, repeatCount = 0)
+            assertTrue(callback.onMediaButtonEvent(dummyIntent))
+            service.runDueDelayedTasks(service.elapsedRealtimeMs + 500L)
+            assertTrue(dispatched.isEmpty())
+
+            // 4) Discrete media keys fallback routing on ACTION_DOWN with repeatCount == 0.
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Song",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "",
+                    isPlaying = false,
+                    durationMs = 120_000L,
+                    positionMs = 30_000L,
+                ),
+            )
+            dispatched.clear()
+
+            val simpleMappings = listOf(
+                KeyEvent.KEYCODE_MEDIA_PLAY to "play",
+                KeyEvent.KEYCODE_MEDIA_PAUSE to "pause",
+                KeyEvent.KEYCODE_MEDIA_NEXT to "next",
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS to "previous",
+                // onStop() -> handleControlAction("stop") pauses playback on the frontend.
+                KeyEvent.KEYCODE_MEDIA_STOP to "pause",
+            )
+            for ((keyCode, expectedAction) in simpleMappings) {
+                dispatched.clear()
+                nextPress = MediaKeyPress(KeyEvent.ACTION_DOWN, keyCode, repeatCount = 0)
+                assertTrue("Expected keyCode=$keyCode to be handled", callback.onMediaButtonEvent(dummyIntent))
+                assertEquals(listOf(expectedAction), dispatched.map { it.first })
+            }
+
+            // FAST_FORWARD (+SEEK_STEP_MS) and REWIND (-SEEK_STEP_MS) translate to seekTo.
+            dispatched.clear()
+            nextPress = MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, repeatCount = 0)
+            assertTrue(callback.onMediaButtonEvent(dummyIntent))
+            assertEquals(listOf("seekTo" to (30_000L + MediaPlaybackService.SEEK_STEP_MS)), dispatched)
+
+            dispatched.clear()
+            nextPress = MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND, repeatCount = 0)
+            assertTrue(callback.onMediaButtonEvent(dummyIntent))
+            assertEquals(listOf("seekTo" to 30_000L), dispatched)
+            dispatched.clear()
+
+            // 5) Discrete key with repeatCount != 0 or ACTION_UP returns false and dispatches nothing.
+            nextPress = MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT, repeatCount = 2)
+            assertFalse(callback.onMediaButtonEvent(dummyIntent))
+            nextPress = MediaKeyPress(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY, repeatCount = 0)
+            assertFalse(callback.onMediaButtonEvent(dummyIntent))
+            assertTrue(dispatched.isEmpty())
+
+            // 6) Unrecognized keyCode and null keyPress return false and dispatch nothing.
+            nextPress = MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP, repeatCount = 0)
+            assertFalse(callback.onMediaButtonEvent(dummyIntent))
+            nextPress = null
+            assertFalse(callback.onMediaButtonEvent(dummyIntent))
+            assertTrue(dispatched.isEmpty())
+        } finally {
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.frontendBridgeReady = previousReady
+            MediaPlaybackService.pendingResumeCommand = previousPending
         }
     }
 }

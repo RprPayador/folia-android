@@ -6,9 +6,11 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.TestUri
 import android.net.Uri
+import com.getcapacitor.Bridge
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
+import org.json.JSONObject
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,7 +30,12 @@ import top.izuna.foliamajor.android.local.SafLocalLibraryClient
 import top.izuna.foliamajor.android.local.SafLyricFileEntry
 import top.izuna.foliamajor.android.local.SafScanResult
 import top.izuna.foliamajor.android.local.SafSnapshotFileEntry
+import top.izuna.foliamajor.android.media.AudioInterruptionEvent
+import top.izuna.foliamajor.android.media.AudioInterruptionKind
+import top.izuna.foliamajor.android.media.AudioInterruptionPhase
+import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
+import top.izuna.foliamajor.android.media.PendingResumeCommand
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.BrowserLaunchMode
@@ -1302,6 +1309,168 @@ class FoliaAndroidPluginMethodsTest {
             plugin.consumePendingExternalIntent(secondConsume)
             assertTrue(secondConsume.resolvedData.get()?.isNull("intent") == true)
         } finally {
+            plugin.handleOnDestroy()
+        }
+    }
+
+    @Test
+    fun notifyMediaBridgeReadyConsumesPendingActionAndResolvesJsonNullWhenEmpty() {
+        val previousPending = MediaPlaybackService.pendingResumeCommand
+        val previousReady = MediaPlaybackService.frontendBridgeReady
+        val plugin = newInlineMainPlugin()
+        try {
+            MediaPlaybackService.pendingResumeCommand = null
+            MediaPlaybackService.frontendBridgeReady = false
+
+            // 1) Buffered plugin media action is consumed once and returned under pendingAction.
+            plugin.dispatchMediaAction("playFromMediaId", positionMs = null, mediaId = "  netease:7788  ")
+            val firstCall = CapturingPluginCall("notifyMediaBridgeReady")
+            plugin.notifyMediaBridgeReady(firstCall)
+            assertEquals(1, firstCall.resolveCount.get())
+            assertTrue(MediaPlaybackService.frontendBridgeReady)
+            val pendingObj = firstCall.resolvedData.get()?.getJSObject("pendingAction")
+            assertNotNull(pendingObj)
+            assertEquals("playFromMediaId", pendingObj?.getString("action"))
+            assertEquals("netease:7788", pendingObj?.getString("mediaId"))
+            assertTrue((pendingObj?.getLong("seq") ?: 0L) > 0L)
+
+            // 2) Second readiness call with no pending action resolves JSONObject.NULL.
+            val emptyCall = CapturingPluginCall("notifyMediaBridgeReady")
+            plugin.notifyMediaBridgeReady(emptyCall)
+            assertEquals(1, emptyCall.resolveCount.get())
+            val emptyPayload = emptyCall.resolvedData.get()
+            assertNotNull(emptyPayload)
+            assertTrue(emptyPayload?.isNull("pendingAction") == true)
+            assertEquals(JSONObject.NULL, emptyPayload?.opt("pendingAction"))
+
+            // 3) Pending resume command staged on MediaPlaybackService is also consumed via notifyMediaBridgeReady.
+            MediaPlaybackService.pendingResumeCommand = PendingResumeCommand(
+                action = "play",
+                mediaId = "local:42",
+                requestedAtElapsedMs = 1_000L,
+            )
+            val servicePendingCall = CapturingPluginCall("notifyMediaBridgeReady")
+            plugin.notifyMediaBridgeReady(servicePendingCall)
+            assertEquals(1, servicePendingCall.resolveCount.get())
+            val servicePendingObj = servicePendingCall.resolvedData.get()?.getJSObject("pendingAction")
+            assertNotNull(servicePendingObj)
+            assertEquals("playFromMediaId", servicePendingObj?.getString("action"))
+            assertEquals("local:42", servicePendingObj?.getString("mediaId"))
+            assertNull(MediaPlaybackService.pendingResumeCommand)
+        } finally {
+            plugin.handleOnDestroy()
+            MediaPlaybackService.pendingResumeCommand = previousPending
+            MediaPlaybackService.frontendBridgeReady = previousReady
+        }
+    }
+
+    @Test
+    fun getAudioInterruptionStateResolvesDefaultAndActiveServiceEvent() {
+        val previousService = MediaPlaybackService.activeInstance
+        val plugin = newInlineMainPlugin()
+        try {
+            // 1) Without an active service, resolves default idle AudioInterruptionEvent.
+            MediaPlaybackService.activeInstance = null
+            val idleCall = CapturingPluginCall("getAudioInterruptionState")
+            plugin.getAudioInterruptionState(idleCall)
+            assertEquals(1, idleCall.resolveCount.get())
+            val idlePayload = idleCall.resolvedData.get()
+            assertNotNull(idlePayload)
+            assertEquals(0L, idlePayload?.getLong("seq"))
+            assertEquals(0L, idlePayload?.getLong("serviceGeneration"))
+            assertEquals(false, idlePayload?.getBoolean("active"))
+            assertEquals("idle", idlePayload?.getString("phase"))
+            assertEquals("none", idlePayload?.getString("kind"))
+
+            // 2) With an active service reporting an interruption, resolves exact wire fields.
+            val activeEvent = AudioInterruptionEvent(
+                seq = 19L,
+                active = true,
+                phase = AudioInterruptionPhase.BEGAN,
+                kind = AudioInterruptionKind.CALL,
+                audioMode = 2,
+                timestampMs = 1_700_000_000_000L,
+                serviceGeneration = 4L,
+            )
+            MediaPlaybackService.activeInstance = object : MediaPlaybackService() {
+                override fun currentAudioInterruptionEventInternal(): AudioInterruptionEvent = activeEvent
+            }
+            val activeCall = CapturingPluginCall("getAudioInterruptionState")
+            plugin.getAudioInterruptionState(activeCall)
+            assertEquals(1, activeCall.resolveCount.get())
+            val activePayload = activeCall.resolvedData.get()
+            assertNotNull(activePayload)
+            assertEquals(19L, activePayload?.getLong("seq"))
+            assertEquals(4L, activePayload?.getLong("serviceGeneration"))
+            assertEquals(true, activePayload?.getBoolean("active"))
+            assertEquals("began", activePayload?.getString("phase"))
+            assertEquals("call", activePayload?.getString("kind"))
+            assertEquals(2, activePayload?.getInt("audioMode"))
+            assertEquals(1_700_000_000_000L, activePayload?.getLong("timestampMs"))
+        } finally {
+            plugin.handleOnDestroy()
+            MediaPlaybackService.activeInstance = previousService
+        }
+    }
+
+    @Test
+    fun getNetworkStateResolvesMainActivitySnapshotAndFallsBackToDefaultSnapshot() {
+        val plugin = newInlineMainPlugin()
+        try {
+            // 1) Without attached MainActivity, falls back to default NetworkSnapshot.
+            val fallbackCall = CapturingPluginCall("getNetworkState")
+            plugin.getNetworkState(fallbackCall)
+            assertEquals(1, fallbackCall.resolveCount.get())
+            val fallbackPayload = fallbackCall.resolvedData.get()
+            assertNotNull(fallbackPayload)
+            assertEquals(0L, fallbackPayload?.getLong("seq"))
+            assertEquals(true, fallbackPayload?.getBoolean("connected"))
+            assertEquals(true, fallbackPayload?.getBoolean("validated"))
+            assertEquals("other", fallbackPayload?.getString("transport"))
+            assertEquals(false, fallbackPayload?.getBoolean("metered"))
+            assertEquals(false, fallbackPayload?.getBoolean("dataSaver"))
+            assertEquals("initial", fallbackPayload?.getString("reason"))
+
+            // 2) With MainActivity attached via Bridge, resolves live currentNetworkSnapshot.
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val allocateInstance = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            val mainActivity = allocateInstance.invoke(unsafe, MainActivity::class.java) as MainActivity
+            val expectedSnapshot = NetworkSnapshot(
+                connected = true,
+                validated = false,
+                transport = NetworkTransportKind.CELLULAR,
+                metered = true,
+                dataSaver = true,
+                networkHandle = 88L,
+                seq = 12L,
+                reason = "capabilities_changed",
+            )
+            MainActivity::class.java.getDeclaredField("networkTracker").apply {
+                isAccessible = true
+                set(mainActivity, NetworkTransitionTracker(expectedSnapshot))
+            }
+            val bridge = allocateInstance.invoke(unsafe, Bridge::class.java) as Bridge
+            Bridge::class.java.getDeclaredField("context").apply {
+                isAccessible = true
+                set(bridge, mainActivity)
+            }
+            plugin.bridge = bridge
+
+            val liveCall = CapturingPluginCall("getNetworkState")
+            plugin.getNetworkState(liveCall)
+            assertEquals(1, liveCall.resolveCount.get())
+            val livePayload = liveCall.resolvedData.get()
+            assertNotNull(livePayload)
+            assertEquals(12L, livePayload?.getLong("seq"))
+            assertEquals(true, livePayload?.getBoolean("connected"))
+            assertEquals(false, livePayload?.getBoolean("validated"))
+            assertEquals("cellular", livePayload?.getString("transport"))
+            assertEquals(true, livePayload?.getBoolean("metered"))
+            assertEquals(true, livePayload?.getBoolean("dataSaver"))
+            assertEquals("capabilities_changed", livePayload?.getString("reason"))
+        } finally {
+            plugin.bridge = null
             plugin.handleOnDestroy()
         }
     }
