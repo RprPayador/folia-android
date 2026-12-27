@@ -220,9 +220,9 @@ import { useThemeQuickEditorContext } from './hooks/useThemeQuickEditorContext';
 import { usePlayerBottomBarOffset } from './hooks/usePlayerBottomBarOffset';
 import { usePlayerBottomBarPositioningEntry } from './hooks/usePlayerBottomBarPositioningEntry';
 import { PlayerBottomBarLayoutContext } from './components/floating-player/PlayerBottomBarLayoutContext';
-import { useFoliumHostBridge } from './mods/runtime/hostBridge';
-import { useFoliumHostActions } from './mods/runtime/hostActions';
-import { useFoliumAnimationIntensity } from './mods/runtime/visualizer/hostAnimationIntensity';
+import { isModsBridgeAvailable } from './mods/ipc';
+import FoliumMainWindowHost, { shouldMountFoliumMainWindowHost } from './mods/runtime/FoliumMainWindowHost';
+import type { FoliumAppActions } from './mods/runtime/hostActions';
 import { refreshPrefetchAfterQueueEdit } from './services/prefetchService';
 import { FoliumStageLayerSlot } from './mods/folium/registries/stageLayers';
 import { runsOnWindows } from './utils/platform';
@@ -304,6 +304,7 @@ export default function App() {
     const isAndroidRuntime = detectAndroidRuntime();
     const isElectronWindow = isElectronRuntime();
     const mountDesktopElectronHost = shouldMountDesktopElectronHost(isAndroidRuntime, isElectronWindow);
+    const mountFoliumMainWindowHost = shouldMountFoliumMainWindowHost(isAndroidRuntime, isModsBridgeAvailable());
 
     // Player Data
     useOnlineSongMetadataHydration(currentSong, setCurrentSong);
@@ -711,10 +712,6 @@ export default function App() {
         handleSongThemeAutoGenerateChange,
         handleThemeGenerationSourceChange,
     } = themeController;
-    // Folium: publish what is on screen to the main process (runtime snapshot
-    // for main-side mods and the export service).
-    useFoliumHostBridge(theme, isDaylight);
-    useFoliumAnimationIntensity(theme, setTheme);
 
     useThemeQuickEditorContext({
         aiTheme,
@@ -2124,8 +2121,9 @@ export default function App() {
         syncStageLyricsClock,
     ]);
 
-    // Folium services (folium.playback / folium.ui) call through to these App handlers.
-    useFoliumHostActions({
+    // Folium services (folium.playback / folium.ui) call through to these App handlers
+    // via FoliumMainWindowHost, mounted only when window.electron.mods is available.
+    const foliumHostActions: FoliumAppActions | null = mountFoliumMainWindowHost ? {
         play: resumePlayback,
         pause: pausePlayback,
         toggle: () => togglePlay(),
@@ -2150,7 +2148,7 @@ export default function App() {
         isLyricsLoading,
         persistQueue: persistLastPlaybackCache,
         refreshQueuePrefetch: (song, previous, next) => refreshPrefetchAfterQueueEdit(song, previous, next, audioQuality),
-    });
+    } : null;
 
     const handleOpenLattice = useCallback(() => navigateToLattice(), [navigateToLattice]);
     const handleOpenThemePark = useCallback(() => openSettings('options', 'themePark'), []);
@@ -2983,6 +2981,16 @@ export default function App() {
                 <Suspense fallback={null}>
                     <AutomixTransitionAnimation theme={theme} isDaylight={isDaylight} />
                 </Suspense>
+            )}
+
+            {/* Folium 模组宿主桥接（快照推送、动画强度与宿主动作），仅在非 Android 且存在模组桥接时挂载。 */}
+            {mountFoliumMainWindowHost && foliumHostActions && (
+                <FoliumMainWindowHost
+                    theme={theme}
+                    isDaylight={isDaylight}
+                    setTheme={setTheme}
+                    actions={foliumHostActions}
+                />
             )}
 
             {/* 桌面端 Electron / OBS / HiFi 宿主桥接与旧版模型提示，仅在桌面 Electron 运行时按需懒加载。 */}

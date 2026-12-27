@@ -82,6 +82,7 @@ export const noteFoliumFirstScreenMounted = () => markFirstScreenMounted();
 
 /** Starts the clients. Resolves when the first screen may be drawn: all are up, or the wait is over. */
 export const startFoliumForMainWindow = async ({ firstScreenWaitMs }: FoliumMainWindowStartOptions): Promise<void> => {
+    if (!isModsBridgeAvailable()) return;
     installFoliumCommandPaletteSync();
     installFoliumHostEvents();
     installFoliumHostAccount();
