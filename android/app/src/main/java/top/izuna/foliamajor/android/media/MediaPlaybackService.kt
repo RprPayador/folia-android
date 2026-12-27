@@ -99,6 +99,7 @@ data class MediaPlaybackStateSnapshot(
     val mediaId: String = "",
     val queue: List<RecentPlaybackTrack> = emptyList(),
     val queueProvided: Boolean = false,
+    val activeMediaStreamCount: Int = AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA,
 )
 
 internal data class PendingColdStartQueueHandoff(
@@ -393,6 +394,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         const val EXTRA_COLD_START_RESUME_MEDIA_ID = "folia_cold_start_resume_media_id"
         const val EXTRA_QUEUE_PROVIDED = "queueProvided"
         const val EXTRA_COLD_START_QUEUE_TOKEN = "coldStartQueueToken"
+        const val EXTRA_ACTIVE_MEDIA_STREAM_COUNT = "activeMediaStreamCount"
+
+        /**
+         * Dynamic dual-deck quota window during track handoffs so overlapping A/B `<audio>`
+         * AudioTracks never self-trigger EXTERNAL_MEDIA_CONFLICT.
+         */
+        const val DUAL_DECK_TRANSITION_QUOTA_GRACE_MS = 3_000L
 
         /**
          * Keep WakeLock/WifiLock held briefly after playback transitions to paused/loading so
@@ -801,6 +809,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 putExtra(EXTRA_POSITION_MS, state.positionMs)
                 putExtra(EXTRA_CLOSE_ACK_GENERATION, state.closeAckGeneration)
                 putExtra(EXTRA_QUEUE_PROVIDED, state.queueProvided)
+                putExtra(EXTRA_ACTIVE_MEDIA_STREAM_COUNT, state.activeMediaStreamCount)
                 if (queueToken > 0L) {
                     putExtra(EXTRA_COLD_START_QUEUE_TOKEN, queueToken)
                 }
@@ -1234,7 +1243,32 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     internal var serviceGeneration: Long = nextAudioInterruptionGeneration()
         private set
 
-    private var audioInterruptionObserver: AudioInterruptionObserver? = null
+    internal var audioInterruptionObserver: AudioInterruptionObserver? = null
+
+    @Volatile
+    internal var currentActiveMediaStreamCount: Int = AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA
+
+    @Volatile
+    private var dualDeckQuotaUntilElapsedMs: Long = 0L
+
+    internal fun expectedAppMediaStreamCount(nowElapsedMs: Long = currentElapsedRealtimeMs()): Int {
+        val reported = currentActiveMediaStreamCount.coerceIn(
+            AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA,
+            AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA,
+        )
+        if (!isPlaybackActive) {
+            return reported
+        }
+        val dynamicQuota = if (nowElapsedMs < dualDeckQuotaUntilElapsedMs || nowElapsedMs < transitionGraceUntilMs) {
+            AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA
+        } else {
+            AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA
+        }
+        return maxOf(reported, dynamicQuota).coerceIn(
+            AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA,
+            AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA,
+        )
+    }
 
     internal open fun currentAudioInterruptionEventInternal(): AudioInterruptionEvent =
         audioInterruptionObserver?.currentEvent() ?: AudioInterruptionEvent()
@@ -1345,6 +1379,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             sdkIntProvider = sdkIntProvider,
             serviceGeneration = serviceGeneration,
             isAppPlaybackActive = { isPlaybackActive },
+            expectedAppMediaStreamCount = { expectedAppMediaStreamCount() },
             onEvent = ::onAudioInterruptionObserved,
         ).also { it.start() }
     }
@@ -2054,8 +2089,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 cancelTransitionGraceExpiry()
                 resetBufferingLockTimer()
                 transitionGraceUntilMs = 0L
+                audioInterruptionObserver?.markStartSyncGrace()
                 isPlaying = true
                 isBuffering = false
+                audioInterruptionObserver?.onAppPlaybackStateChanged(isActive = true)
                 positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
                 syncPlaybackLocks(playing = true)
                 updateMediaSessionState()
@@ -2081,8 +2118,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 cancelTransitionGraceExpiry()
                 resetBufferingLockTimer()
                 transitionGraceUntilMs = 0L
+                audioInterruptionObserver?.markPauseDrainGrace()
                 isPlaying = false
                 isBuffering = false
+                audioInterruptionObserver?.onAppPlaybackStateChanged(isActive = false)
                 syncPlaybackLocks(playing = false)
                 updateMediaSessionState()
                 publishNotification()
@@ -2090,10 +2129,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 listener.invoke("pause", null, null)
             }
             "next", "previous" -> {
+                val nowMs = currentElapsedRealtimeMs()
                 performSetMediaSessionActive(true)
                 cancelPausedForegroundDetach()
                 resetBufferingLockTimer()
-                transitionGraceUntilMs = currentElapsedRealtimeMs() + TRANSITION_ONGOING_GRACE_MS
+                transitionGraceUntilMs = nowMs + TRANSITION_ONGOING_GRACE_MS
+                dualDeckQuotaUntilElapsedMs = nowMs + DUAL_DECK_TRANSITION_QUOTA_GRACE_MS
+                audioInterruptionObserver?.markStartSyncGrace()
                 scheduleTransitionGraceExpiry()
                 holdLocksForTransition()
                 listener.invoke(rawAction, null, null)
@@ -2193,6 +2235,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             cleanArtist != currentArtist ||
             cleanAlbum != currentAlbum
         val nowMs = currentElapsedRealtimeMs()
+        val wasActive = isPlaybackActive
 
         val coverChanged = cleanCoverUrl != currentCoverUrl
         currentTitle = cleanTitle
@@ -2200,8 +2243,25 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         currentAlbum = cleanAlbum
         currentMediaId = nextMediaId
         currentRequiresNetwork = state.requiresNetwork
+        if (wasActive && !nextActive) {
+            audioInterruptionObserver?.markPauseDrainGrace()
+        } else if (!wasActive && nextActive) {
+            audioInterruptionObserver?.markStartSyncGrace()
+        }
+        if (nextActive) {
+            currentActiveMediaStreamCount = state.activeMediaStreamCount.coerceIn(
+                AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA,
+                AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA,
+            )
+            if (trackChanged) {
+                dualDeckQuotaUntilElapsedMs = nowMs + DUAL_DECK_TRANSITION_QUOTA_GRACE_MS
+            }
+        }
         isPlaying = state.isPlaying
         isBuffering = nextBuffering
+        if (wasActive != nextActive) {
+            audioInterruptionObserver?.onAppPlaybackStateChanged(isActive = nextActive)
+        }
         durationMs = dur
         positionMs = pos
         positionUpdatedAtElapsedMs = nowMs
@@ -2288,6 +2348,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     mediaId = intent.getStringExtra(EXTRA_MEDIA_ID).orEmpty(),
                     queue = resolvedQueue,
                     queueProvided = resolvedQueueProvided,
+                    activeMediaStreamCount = intent.getIntExtra(
+                        EXTRA_ACTIVE_MEDIA_STREAM_COUNT,
+                        AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA,
+                    ),
                 )
                 applyStateUpdate(snapshot)
             }

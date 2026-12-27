@@ -327,4 +327,300 @@ class AudioInterruptionObserverTest {
         assertTrue("Expected stop() to clear all scheduled polling callbacks", scheduledTasks.isEmpty())
         assertFalse(observer.shouldRunLegacyModePolling())
     }
+
+    @Test
+    fun dualDeckStreamQuotaAllowsTwoOwnStreamsAndDetectsThirdPartyOverflow() {
+        assertFalse(
+            AudioInterruptionPolicy.isExternalMediaConflict(
+                activeMediaConfigCount = 2,
+                isAppPlaybackActive = true,
+                expectedAppMediaStreamCount = AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA,
+            ),
+        )
+        assertTrue(
+            AudioInterruptionPolicy.isExternalMediaConflict(
+                activeMediaConfigCount = 3,
+                isAppPlaybackActive = true,
+                expectedAppMediaStreamCount = AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA,
+            ),
+        )
+
+        var now = 10_000L
+        var localSeq = 0L
+        val tracker = AudioInterruptionTracker(
+            clock = { now },
+            nextSeq = { ++localSeq },
+            serviceGeneration = 5L,
+        )
+
+        // Two USAGE_MEDIA configs while dual-deck quota is 2 must NOT trigger conflict.
+        assertNull(
+            tracker.onMediaPlaybackConfigsChanged(
+                activeUsages = listOf(1, 1),
+                isAppPlaybackActive = true,
+                expectedAppMediaStreamCount = AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA,
+            ),
+        )
+
+        // Third concurrent USAGE_MEDIA config exceeds dual-deck quota -> triggers single CONFLICT.
+        val conflict = tracker.onMediaPlaybackConfigsChanged(
+            activeUsages = listOf(1, 1, 1),
+            isAppPlaybackActive = true,
+            expectedAppMediaStreamCount = AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA,
+        )
+        assertNotNull(conflict)
+        assertEquals(AudioInterruptionPhase.CONFLICT, conflict!!.phase)
+        assertEquals(AudioInterruptionKind.EXTERNAL_MEDIA_CONFLICT, conflict.kind)
+    }
+
+    @Test
+    fun trackerSeparatesPersistentInterruptionSnapshotFromOneShotConflictAndNoisyPulses() {
+        var now = 1_000L
+        var localSeq = 0L
+        val tracker = AudioInterruptionTracker(
+            clock = { now },
+            nextSeq = { ++localSeq },
+            serviceGeneration = 9L,
+        )
+
+        // Idle initially.
+        assertEquals(AudioInterruptionPhase.IDLE, tracker.currentEvent().phase)
+        assertEquals(AudioInterruptionKind.NONE, tracker.currentEvent().kind)
+
+        // Emitting CONFLICT while idle must NOT overwrite currentEvent() snapshot.
+        now = 2_000L
+        val conflict = tracker.onMediaPlaybackConfigsChanged(listOf(1), isAppPlaybackActive = false)
+        assertNotNull(conflict)
+        assertEquals(AudioInterruptionPhase.CONFLICT, conflict!!.phase)
+        assertEquals(AudioInterruptionPhase.IDLE, tracker.currentEvent().phase)
+        assertEquals(AudioInterruptionKind.NONE, tracker.currentEvent().kind)
+
+        // Emitting NOISY while idle must NOT overwrite currentEvent() snapshot.
+        now = 3_000L
+        val noisy = tracker.onBecomingNoisy()
+        assertEquals(AudioInterruptionPhase.NOISY, noisy.phase)
+        assertEquals(AudioInterruptionPhase.IDLE, tracker.currentEvent().phase)
+        assertEquals(AudioInterruptionKind.NONE, tracker.currentEvent().kind)
+
+        // Call begins -> persistent snapshot updates to BEGAN/CALL.
+        now = 4_000L
+        val callBegan = tracker.onAudioModeChanged(2)
+        assertNotNull(callBegan)
+        assertEquals(AudioInterruptionPhase.BEGAN, tracker.currentEvent().phase)
+        assertEquals(AudioInterruptionKind.CALL, tracker.currentEvent().kind)
+        assertTrue(tracker.currentEvent().active)
+
+        // NOISY during call still leaves persistent snapshot at BEGAN/CALL.
+        now = 5_000L
+        tracker.onBecomingNoisy()
+        assertEquals(AudioInterruptionPhase.BEGAN, tracker.currentEvent().phase)
+        assertEquals(AudioInterruptionKind.CALL, tracker.currentEvent().kind)
+        assertTrue(tracker.currentEvent().active)
+
+        // Call ends -> persistent snapshot updates to ENDED/CALL.
+        now = 6_000L
+        val callEnded = tracker.onAudioModeChanged(0)
+        assertNotNull(callEnded)
+        assertEquals(AudioInterruptionPhase.ENDED, tracker.currentEvent().phase)
+        assertEquals(AudioInterruptionKind.CALL, tracker.currentEvent().kind)
+        assertFalse(tracker.currentEvent().active)
+    }
+
+    @Test
+    fun observerSuppressesConflictDuringPauseDrainAndPostCallResumeGraceAndDebouncesRealConflicts() {
+        var nowMs = 10_000L
+        var appPlaying = false
+        var expectedStreams = 1
+        var musicActive = false
+        var currentMode = 0
+        val scheduledTasks = mutableListOf<Pair<Runnable, Long>>()
+        val emittedEvents = mutableListOf<AudioInterruptionEvent>()
+
+        val observer = object : AudioInterruptionObserver(
+            context = null,
+            mainHandler = null,
+            sdkIntProvider = { 33 },
+            serviceGeneration = 12L,
+            isAppPlaybackActive = { appPlaying },
+            expectedAppMediaStreamCount = { expectedStreams },
+            clock = { nowMs },
+            conflictConfirmDebounceMs = 600L,
+            onEvent = { emittedEvents.add(it) },
+        ) {
+            override fun hasAudioManager(): Boolean = true
+            override fun readCurrentAudioMode(): Int = currentMode
+            override fun isMusicActive(): Boolean = musicActive
+            override fun registerModeChangedListenerApi31() {}
+            override fun unregisterModeChangedListenerApi31() {}
+            override fun registerPlaybackCallbackApi26() {}
+            override fun unregisterPlaybackCallbackApi26() {}
+            override fun postDelayedOnMain(task: Runnable, delayMs: Long): Boolean {
+                scheduledTasks.add(task to delayMs)
+                return true
+            }
+
+            override fun removeMainCallback(task: Runnable) {
+                scheduledTasks.removeAll { it.first === task }
+            }
+        }
+
+        // 1. Pause drain grace suppresses draining USAGE_MEDIA + isMusicActive while !appPlaying.
+        observer.markPauseDrainGrace(2_000L)
+        musicActive = true
+        observer.handlePlaybackUsagesChanged(listOf(1))
+        assertTrue("Expected no conflict during pause drain grace", emittedEvents.isEmpty())
+        assertTrue("Expected no conflict confirm timer during pause drain grace", scheduledTasks.isEmpty())
+
+        // 2. Call ends -> automatically opens start-sync grace so WebView AudioTrack starting before
+        // updateMediaState(isPlaying=true) does not false-trigger conflict.
+        nowMs = 20_000L
+        currentMode = 2
+        observer.pollAudioMode()
+        assertEquals(1, emittedEvents.size)
+        assertEquals(AudioInterruptionPhase.BEGAN, emittedEvents[0].phase)
+
+        nowMs = 25_000L
+        currentMode = 0
+        observer.pollAudioMode()
+        assertEquals(2, emittedEvents.size)
+        assertEquals(AudioInterruptionPhase.ENDED, emittedEvents[1].phase)
+
+        // AudioTrack starts 200ms after call ended while appPlaying is still false.
+        nowMs = 25_200L
+        musicActive = true
+        observer.handlePlaybackUsagesChanged(listOf(1))
+        assertEquals(2, emittedEvents.size)
+        assertTrue(scheduledTasks.isEmpty())
+
+        // 3. Normal foreground start outside grace: AudioTrack starts before updateMediaState(isPlaying=true).
+        // Conflict confirmation is debounced, and cancelled as soon as appPlaying flips true.
+        nowMs = 30_000L
+        musicActive = true
+        observer.handlePlaybackUsagesChanged(listOf(1))
+        assertEquals(2, emittedEvents.size)
+        assertEquals(1, scheduledTasks.size)
+        assertEquals(600L, scheduledTasks[0].second)
+
+        appPlaying = true
+        observer.onAppPlaybackStateChanged(isActive = true)
+        assertTrue("Expected pending conflict confirm to be cancelled once app becomes active", scheduledTasks.isEmpty())
+        assertEquals(2, emittedEvents.size)
+
+        // 4. Real third-party media player while paused outside grace: confirmed after debounce once.
+        appPlaying = false
+        nowMs = 40_000L
+        musicActive = true
+        observer.handlePlaybackUsagesChanged(listOf(1))
+        assertEquals(2, emittedEvents.size)
+        assertEquals(1, scheduledTasks.size)
+
+        nowMs = 40_600L
+        val confirmTask = scheduledTasks.removeAt(0).first
+        confirmTask.run()
+        assertEquals(3, emittedEvents.size)
+        assertEquals(AudioInterruptionPhase.CONFLICT, emittedEvents[2].phase)
+        assertEquals(AudioInterruptionKind.EXTERNAL_MEDIA_CONFLICT, emittedEvents[2].kind)
+        // Snapshot still reflects persistent ENDED/CALL, NOT CONFLICT.
+        assertEquals(AudioInterruptionPhase.ENDED, observer.currentEvent().phase)
+        assertEquals(AudioInterruptionKind.CALL, observer.currentEvent().kind)
+    }
+
+    @Test
+    fun mediaPlaybackServiceWiresPauseDrainGraceAndDualDeckQuotaWithoutNativeAudioFocus() {
+        assertFalse(MediaPlaybackService.MANAGES_NATIVE_AUDIO_FOCUS)
+        var elapsedNowMs = 5_000L
+        var wallNowMs = 50_000L
+        val emittedEvents = mutableListOf<AudioInterruptionEvent>()
+        val scheduledTasks = mutableListOf<Pair<Runnable, Long>>()
+        MediaPlaybackService.actionListener = { _, _, _ -> }
+
+        val service = object : MediaPlaybackService() {
+            override fun currentElapsedRealtimeMs(): Long = elapsedNowMs
+            override fun performSetPlaybackState(state: android.support.v4.media.session.PlaybackStateCompat) {}
+            override fun performSetMetadata(metadata: android.support.v4.media.MediaMetadataCompat) {}
+            override fun performBuildNotification(): android.app.Notification = android.app.Notification()
+            override fun performStartForeground(notification: android.app.Notification) {}
+            override fun performNotify(notification: android.app.Notification) {}
+            override fun performDetachForeground() {}
+            override fun performStopForeground() {}
+            override fun performCancelNotification() {}
+            override fun acquireLocks() {}
+            override fun releaseLocks() {}
+            override fun registerNoisyReceiver() {}
+            override fun unregisterNoisyReceiver() {}
+            override fun postDelayedOnMain(task: Runnable, delayMs: Long) {}
+            override fun removeMainCallback(task: Runnable) {}
+        }
+
+        val observer = object : AudioInterruptionObserver(
+            context = null,
+            mainHandler = null,
+            sdkIntProvider = { 33 },
+            serviceGeneration = service.serviceGeneration,
+            isAppPlaybackActive = { service.isPlaybackActive },
+            expectedAppMediaStreamCount = { service.expectedAppMediaStreamCount() },
+            clock = { wallNowMs },
+            conflictConfirmDebounceMs = 600L,
+            onEvent = { emittedEvents.add(it) },
+        ) {
+            override fun hasAudioManager(): Boolean = true
+            override fun isMusicActive(): Boolean = true
+            override fun postDelayedOnMain(task: Runnable, delayMs: Long): Boolean {
+                scheduledTasks.add(task to delayMs)
+                return true
+            }
+
+            override fun removeMainCallback(task: Runnable) {
+                scheduledTasks.removeAll { it.first === task }
+            }
+        }
+        service.audioInterruptionObserver = observer
+
+        // Dual-deck playback reported via updateMediaState allows two concurrent USAGE_MEDIA streams.
+        service.applyStateUpdate(
+            MediaPlaybackStateSnapshot(
+                title = "Track A",
+                artist = "Artist",
+                album = "Album",
+                coverUrl = "",
+                isPlaying = true,
+                durationMs = 180_000L,
+                positionMs = 10_000L,
+                mediaId = "track-a",
+                activeMediaStreamCount = 2,
+            ),
+        )
+        assertEquals(2, service.expectedAppMediaStreamCount())
+        observer.handlePlaybackUsagesChanged(listOf(1, 1))
+        assertTrue(emittedEvents.isEmpty())
+        assertTrue(scheduledTasks.isEmpty())
+
+        // Notification pause enters pause-drain grace before flipping isPlaying=false, suppressing drain false conflict.
+        service.handleControlAction("pause")
+        assertFalse(service.isPlaybackActive)
+        assertTrue(observer.isInConflictTransitionGrace(wallNowMs))
+        observer.handlePlaybackUsagesChanged(listOf(1))
+        assertTrue(emittedEvents.isEmpty())
+        assertTrue(scheduledTasks.isEmpty())
+
+        // Track switch via applyStateUpdate opens dynamic dual-deck transition quota even when reported count is 1.
+        elapsedNowMs = 10_000L
+        wallNowMs = 55_000L
+        service.applyStateUpdate(
+            MediaPlaybackStateSnapshot(
+                title = "Track B",
+                artist = "Artist",
+                album = "Album",
+                coverUrl = "",
+                isPlaying = true,
+                durationMs = 200_000L,
+                positionMs = 0L,
+                mediaId = "track-b",
+                activeMediaStreamCount = 1,
+            ),
+        )
+        assertEquals(2, service.expectedAppMediaStreamCount())
+        observer.handlePlaybackUsagesChanged(listOf(1, 1))
+        assertTrue(emittedEvents.isEmpty())
+    }
 }

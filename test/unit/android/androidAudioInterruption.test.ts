@@ -7,6 +7,7 @@ import {
     getLastNonUserAudioPauseAtMs,
     hasPendingTransientInterruptionResume,
     isExternalTransientInterruptionActive,
+    isNonTransientAutoRetryBlocked,
     markTransientInterruptionPause,
     noteNonUserAudioPause,
     recordAndroidAudioInterruption,
@@ -233,5 +234,86 @@ describe('androidAudioInterruption service', () => {
         markTransientInterruptionPause();
         clearTransientInterruptionResume();
         expect(consumeTransientInterruptionResume()).toBe(false);
+    });
+
+    it('separates non-transient retry blocking from active transient interruptions', () => {
+        expect(isNonTransientAutoRetryBlocked(1000, 1500)).toBe(false);
+
+        // Active transient interruption blocks background auto-retry, but is NOT a non-transient block.
+        recordAndroidAudioInterruption({
+            seq: 1,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'began',
+            kind: 'external_playback',
+        }, 2000);
+        expect(isExternalTransientInterruptionActive()).toBe(true);
+        expect(isNonTransientAutoRetryBlocked(1500, 2100)).toBe(false);
+        expect(shouldBlockBackgroundAutoRetry(1500, 2100)).toBe(true);
+
+        // markTransientInterruptionPause stays pending until becoming_noisy clears it.
+        markTransientInterruptionPause();
+        expect(hasPendingTransientInterruptionResume()).toBe(true);
+
+        recordAndroidAudioInterruption({
+            seq: 2,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'noisy',
+            kind: 'becoming_noisy',
+            timestampMs: 2500,
+        }, 2600);
+        expect(hasPendingTransientInterruptionResume()).toBe(false);
+        expect(isNonTransientAutoRetryBlocked(2000, 2700)).toBe(true);
+        expect(shouldBlockBackgroundAutoRetry(2000, 2700)).toBe(true);
+        // After 10s window expires for a newer attempt, non-transient block clears while transient interruption remains.
+        expect(isNonTransientAutoRetryBlocked(15_000, 15_500)).toBe(false);
+        expect(shouldBlockBackgroundAutoRetry(15_000, 15_500)).toBe(true);
+    });
+
+    it('uses original event.timestampMs and ignores expired noisy/conflict pulses older than 10s', () => {
+        markTransientInterruptionPause();
+        expect(hasPendingTransientInterruptionResume()).toBe(true);
+
+        // Historical conflict pulse from 15s ago (e.g., stale snapshot on remount) must not block or clear resume.
+        expect(recordAndroidAudioInterruption({
+            seq: 10,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+            timestampMs: 5_000,
+        }, 20_000)).toBe(false);
+        expect(getLastExternalMediaConflictAtMs()).toBe(0);
+        expect(hasPendingTransientInterruptionResume()).toBe(true);
+        expect(isNonTransientAutoRetryBlocked(19_500, 20_000)).toBe(false);
+        expect(shouldBlockBackgroundAutoRetry(19_500, 20_000)).toBe(false);
+
+        // Historical becoming_noisy pulse from 12s ago also must not block or clear resume.
+        expect(recordAndroidAudioInterruption({
+            seq: 11,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'noisy',
+            kind: 'becoming_noisy',
+            timestampMs: 8_000,
+        }, 20_001)).toBe(false);
+        expect(hasPendingTransientInterruptionResume()).toBe(true);
+        expect(isNonTransientAutoRetryBlocked(19_500, 20_001)).toBe(false);
+
+        // Fresh conflict pulse within 10s records its original timestampMs (not nowMs) so the 10s window expires on schedule.
+        expect(recordAndroidAudioInterruption({
+            seq: 12,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+            timestampMs: 18_000,
+        }, 22_000)).toBe(true);
+        expect(getLastExternalMediaConflictAtMs()).toBe(18_000);
+        expect(hasPendingTransientInterruptionResume()).toBe(false);
+        expect(isNonTransientAutoRetryBlocked(22_500, 27_500)).toBe(true);
+        // At 28_500ms, 10.5s have elapsed since original timestampMs=18_000 (even though only 6.5s since nowMs=22_000).
+        expect(isNonTransientAutoRetryBlocked(28_200, 28_500)).toBe(false);
     });
 });

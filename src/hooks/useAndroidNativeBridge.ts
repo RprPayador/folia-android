@@ -849,7 +849,7 @@ export const useAndroidNativeBridge = ({
             void plugin.getAudioInterruptionState()
                 .then(state => {
                     if (disposed) return;
-                    recordAndroidAudioInterruption(state);
+                    recordAndroidAudioInterruption(state, Date.now());
                 })
                 .catch((error: unknown) => console.warn('[AndroidBridge] Failed to read audio interruption state', error));
         }
@@ -1834,6 +1834,9 @@ export const useAndroidNativeBridge = ({
             const requiresNetwork = resolveTrackRequiresNetwork(currentSong, activeAudioSrc);
             const mediaId = resolveSongMediaId(currentSong);
             const queue = buildAndroidMediaQueuePayload(playQueue, currentSong, unknownArtistLabel);
+            const activeMediaStreamCount = isPlaying || isBuffering
+                ? (isShowingTail ? 2 : 1)
+                : 0;
             const payload: AndroidMediaStatePayload = {
                 title: currentSong.name || 'Folia',
                 artist: getSongArtistLabel(currentSong) || unknownArtistLabel,
@@ -1841,6 +1844,7 @@ export const useAndroidNativeBridge = ({
                 coverUrl: resolvedCoverUrl,
                 isPlaying,
                 isBuffering,
+                activeMediaStreamCount,
                 requiresNetwork,
                 mediaId,
                 durationMs: safeDurMs,
