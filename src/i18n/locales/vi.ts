@@ -178,6 +178,8 @@ export default {
     "pinNow": "Đánh dấu khoảnh khắc này",
     "pinPlaceholder": "Thêm một dòng (không bắt buộc)",
     "pinKeys": "Enter để lưu · Esc chỉ giữ dấu",
+    "pinMarkOnly": "Chỉ giữ dấu",
+    "pinJump": "Nhảy đến",
     "pinDiscard": "Bỏ",
     "markedAt": "Đã đánh dấu tại {{at}}",
     "overviewRemoveHint": "Xóa bình luận ở trang Khoảnh khắc",

@@ -178,6 +178,8 @@ export default {
     "pinNow": "Mark this moment",
     "pinPlaceholder": "Add a line (optional)",
     "pinKeys": "Enter to save · Esc keeps just the mark",
+    "pinMarkOnly": "Mark only",
+    "pinJump": "Jump",
     "pinDiscard": "Discard",
     "markedAt": "Marked at {{at}}",
     "overviewRemoveHint": "Delete comments on the Moments page",

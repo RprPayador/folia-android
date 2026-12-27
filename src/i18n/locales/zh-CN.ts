@@ -178,6 +178,8 @@ export default {
     "pinNow": "记下这个时刻",
     "pinPlaceholder": "写一句（可以不写）",
     "pinKeys": "Enter 保存 · Esc 只留标记，不写字",
+    "pinMarkOnly": "只留刻痕",
+    "pinJump": "跳转",
     "pinDiscard": "不记了",
     "markedAt": "已在 {{at}} 留了标记",
     "overviewRemoveHint": "评论到「时刻」页里删",
