@@ -118,6 +118,104 @@ describe.each([
         expect(recorded.headers['x-content-type-options']).toBe('nosniff');
         expect(recorded.headers['set-cookie']).toBeUndefined();
     });
+
+    it('answers OPTIONS preflight with 200, CORS headers, and X-Content-Type-Options: nosniff without fetching', async () => {
+        const { fetchMock } = recordMusicu();
+        const { res, recorded } = recordingResponse();
+
+        await handler({ method: 'OPTIONS', query: {}, headers: {} }, res);
+
+        expect(recorded.status).toBe(200);
+        expect(recorded.ended).toBe(true);
+        expect(recorded.headers['access-control-allow-origin']).toBe('*');
+        expect(recorded.headers['access-control-allow-methods']).toContain('OPTIONS');
+        expect(recorded.headers['access-control-allow-headers']).toContain('Content-Type');
+        expect(recorded.headers['x-content-type-options']).toBe('nosniff');
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 with error JSON when url query parameter is missing, without fetching', async () => {
+        const { fetchMock } = recordMusicu();
+        const { res, recorded } = recordingResponse();
+
+        await handler({ method: 'GET', query: {}, headers: {} }, res);
+
+        expect(recorded.status).toBe(400);
+        expect(recorded.json).toEqual({ error: 'Missing url parameter' });
+        expect(recorded.headers['x-content-type-options']).toBe('nosniff');
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('parses application/json upstream responses and forwards them via json()', async () => {
+        const payload = { code: 0, lyric: '[00:00.00]晴天' };
+        const fetchMock = vi.fn(async () => new Response(JSON.stringify(payload), {
+            status: 200,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+        const { res, recorded } = recordingResponse();
+
+        await handler({ method: 'GET', query: { url: 'https://c.y.qq.com/lyric' }, headers: {} }, res);
+
+        expect(recorded.status).toBe(200);
+        expect(recorded.json).toEqual(payload);
+        expect(recorded.sent).toBeUndefined();
+        expect(recorded.headers['content-type']).toBe('application/json; charset=utf-8');
+        expect(recorded.headers['x-content-type-options']).toBe('nosniff');
+    });
+
+    it('forwards Retry-After and Cache-Control while stripping non-allowlisted response headers like Set-Cookie', async () => {
+        const fetchMock = vi.fn(async () => new Response('{"code":429}', {
+            status: 429,
+            headers: {
+                'content-type': 'application/json',
+                'retry-after': '42',
+                'cache-control': 'public, max-age=60',
+                'set-cookie': 'session=leaked',
+                'x-internal-upstream': 'secret',
+            },
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+        const { res, recorded } = recordingResponse();
+
+        await handler({ method: 'GET', query: { url: 'https://c.y.qq.com/lyric' }, headers: {} }, res);
+
+        expect(recorded.status).toBe(429);
+        expect(recorded.json).toEqual({ code: 429 });
+        expect(recorded.headers['retry-after']).toBe('42');
+        expect(recorded.headers['cache-control']).toBe('public, max-age=60');
+        expect(recorded.headers['set-cookie']).toBeUndefined();
+        expect(recorded.headers['x-internal-upstream']).toBeUndefined();
+    });
+
+    it('rejects image/svg+xml upstream responses with 415 even on y.gtimg.cn', async () => {
+        const fetchMock = vi.fn(async () => new Response('<svg xmlns="http://www.w3.org/2000/svg"/>', {
+            status: 200,
+            headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'set-cookie': 'injected_marker=1' },
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+        const { res, recorded } = recordingResponse();
+
+        await handler({ method: 'GET', query: { url: 'https://y.gtimg.cn/music/photo_new/cover.svg' }, headers: {} }, res);
+
+        expect(recorded.status).toBe(415);
+        expect(recorded.headers['x-content-type-options']).toBe('nosniff');
+        expect(recorded.headers['set-cookie']).toBeUndefined();
+    });
+
+    it.each([
+        'https://user:pass@c.y.qq.com/lyric',
+        'https://c.y.qq.com:8443/lyric',
+    ])('refuses credential or custom-port target URL (%s) with 403 without fetching', async (targetUrl) => {
+        const { fetchMock } = recordMusicu();
+        const { res, recorded } = recordingResponse();
+
+        await handler({ method: 'GET', query: { url: targetUrl }, headers: {} }, res);
+
+        expect(recorded.status).toBe(403);
+        expect(recorded.json).toEqual({ error: 'Forbidden: Domain not allowed' });
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
 });
 
 describe('the Cloudflare relay (worker/lyric-proxy.ts)', () => {
