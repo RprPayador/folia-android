@@ -283,25 +283,52 @@ test.describe('android-touch: portrait library, player back hitbox & immersive c
                 return calls.at(-1)?.args;
             }).toEqual([{ enabled: true }]);
 
-            // Open Lyric Style sheet and dismiss via Android hardware back (sheet closes, player stays open).
-            await wakePlayerHudAndClick(page, page.getByTestId('android-lyric-style-btn'));
-            await expect(page.getByTestId('android-lyric-style-sheet')).toBeVisible();
+            const focusAndOpenPlayerSheet = async (trigger: ReturnType<typeof page.getByTestId>) => {
+                await wakePlayerHud(page);
+                await expect.poll(() => trigger.evaluate(el => getComputedStyle(el).pointerEvents)).not.toBe('none');
+                await trigger.focus();
+                await expect(trigger).toBeFocused();
+                await wakePlayerHudAndClick(page, trigger);
+            };
+
+            const verifySheetFocusTrap = async (sheetPanel: ReturnType<typeof page.getByTestId>) => {
+                await expect(sheetPanel).toBeVisible();
+                await expect(sheetPanel).toHaveAttribute('role', 'dialog');
+                await expect.poll(() => sheetPanel.evaluate(panel => panel.contains(document.activeElement))).toBe(true);
+                await page.keyboard.press('Tab');
+                await expect.poll(() => sheetPanel.evaluate(panel => panel.contains(document.activeElement))).toBe(true);
+                await page.keyboard.press('Shift+Tab');
+                await expect.poll(() => sheetPanel.evaluate(panel => panel.contains(document.activeElement))).toBe(true);
+            };
+
+            // Open Lyric Style sheet, verify focus trap, and dismiss via Android hardware back (focus returns to trigger).
+            const lyricStyleBtn = page.getByTestId('android-lyric-style-btn');
+            const lyricStyleSheet = page.getByTestId('android-lyric-style-sheet');
+            await focusAndOpenPlayerSheet(lyricStyleBtn);
+            await verifySheetFocusTrap(lyricStyleSheet);
             await dispatchAndroidBack(page);
-            await expect(page.getByTestId('android-lyric-style-sheet')).toHaveCount(0);
+            await expect(lyricStyleSheet).toHaveCount(0);
             await expect(page.getByTestId('android-player-overlay')).toBeVisible();
+            await expect(lyricStyleBtn).toBeFocused();
 
-            // Open Quality sheet and dismiss via close button.
-            await wakePlayerHudAndClick(page, page.getByTestId('android-quality-btn'));
-            await expect(page.getByTestId('android-quality-sheet')).toBeVisible();
+            // Open Quality sheet, verify focus trap, and dismiss via close button (focus returns to trigger).
+            const qualityBtn = page.getByTestId('android-quality-btn');
+            const qualitySheet = page.getByTestId('android-quality-sheet');
+            await focusAndOpenPlayerSheet(qualityBtn);
+            await verifySheetFocusTrap(qualitySheet);
             await page.locator('[data-testid="android-quality-sheet"] button[aria-label="关闭"]').first().click();
-            await expect(page.getByTestId('android-quality-sheet')).toHaveCount(0);
+            await expect(qualitySheet).toHaveCount(0);
+            await expect(qualityBtn).toBeFocused();
 
-            // Open Queue sheet and dismiss via Android hardware back.
-            await wakePlayerHudAndClick(page, page.getByTestId('android-queue-btn'));
-            await expect(page.getByTestId('android-queue-sheet')).toBeVisible();
+            // Open Queue sheet, verify focus trap, and dismiss via Android hardware back (focus returns to trigger).
+            const queueBtn = page.getByTestId('android-queue-btn');
+            const queueSheet = page.getByTestId('android-queue-sheet');
+            await focusAndOpenPlayerSheet(queueBtn);
+            await verifySheetFocusTrap(queueSheet);
             await expect(page.getByTestId('android-queue-row').first()).toBeVisible();
             await dispatchAndroidBack(page);
-            await expect(page.getByTestId('android-queue-sheet')).toHaveCount(0);
+            await expect(queueSheet).toHaveCount(0);
+            await expect(queueBtn).toBeFocused();
 
             // Next hardware back exits player overlay back to home and restores system bars (`enabled: false`).
             await dispatchAndroidBack(page);
