@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { List, useListRef } from 'react-window';
 import { GripVertical } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 import { selectDisplaySong, usePlaybackStore } from '../../stores/usePlaybackStore';
 import { getSongArtistLabel } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
@@ -333,6 +334,11 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
 
     // Esc：拖拽中只撤拖拽（捕获阶段，先于头部与面板的监听）。
     const dragging = drag !== null;
+    useAndroidBackDismiss(dragging, () => {
+        if (!isDragging()) return false;
+        cancelDrag();
+        return true;
+    });
     useEffect(() => {
         if (!dragging) return undefined;
         const handleKeyDown = (event: KeyboardEvent) => {

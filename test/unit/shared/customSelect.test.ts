@@ -78,7 +78,10 @@ const renderSelect = (props: Partial<SelectProps> = {}) => {
     const render = (next: Partial<SelectProps> = {}) => act(() => root!.render(
         React.createElement(
             'div',
-            { onMouseDown: (event: React.MouseEvent) => event.stopPropagation() },
+            {
+                onMouseDown: (event: React.MouseEvent) => event.stopPropagation(),
+                onPointerDown: (event: React.PointerEvent) => event.stopPropagation(),
+            },
             React.createElement('span', { 'data-testid': 'elsewhere' }, 'elsewhere'),
             React.createElement('span', { id: 'field-label' }, 'Video codec'),
             React.createElement('input', { 'data-testid': 'other-field', 'aria-label': 'Other field' }),
@@ -175,12 +178,12 @@ describe('CustomSelect', () => {
 
         // 菜单自己身上的按下不算外部。
         act(() => {
-            document.querySelector('[role="listbox"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            document.querySelector('[role="listbox"]')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
         });
         expect(trigger.getAttribute('aria-expanded')).toBe('true');
 
         act(() => {
-            host.querySelector('[data-testid="elsewhere"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            host.querySelector('[data-testid="elsewhere"]')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
         });
         expect(trigger.getAttribute('aria-expanded')).toBe('false');
     });

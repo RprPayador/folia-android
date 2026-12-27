@@ -10,6 +10,7 @@ import {
 import { AnimatePresence, motion } from 'framer-motion';
 import { Lock, NotebookPen, Save, Search, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 import { useReducedMotionFor } from '../../hooks/useReducedMotionFor';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { openScratchpadQueueCanvas } from '../../stores/useScratchpadStore';
@@ -169,6 +170,13 @@ export function WallToolsQueueIslandHeader({ host, count, readOnly, canSave, ann
     }, [closeSearch]);
 
     // Esc：内联输入（命名、搜索）或清空待确认时只撤这一步（拖拽中让给浮岛）。
+    useAndroidBackDismiss(naming || searching || clearPending, () => {
+        if (isDragging()) return false;
+        if (naming) stopNaming();
+        else if (searching) stopSearching();
+        else stopClearPending();
+        return true;
+    });
     useEffect(() => {
         if (!naming && !searching && !clearPending) return undefined;
         const handleKeyDown = (event: KeyboardEvent) => {

@@ -6,6 +6,7 @@ import { useLibrarySuiteStore } from '../../library/core/suite/useLibrarySuiteSt
 import { useLibraryDirectoryBatchController } from '../../library/app/useLibraryDirectoryBatchController';
 import { useLibraryHomeResources } from '../../library/app/useLibraryHomeResources';
 import { createLibraryPlaybackPort } from '../../library/app/createLibraryPlaybackPort';
+import { resolveClassicHomeSurfaceActive } from '../../library/app/classicHomeSurfaceActive';
 import type { HomeViewModel } from './home/buildHomeModel';
 import { useFoliumHomeNavigation } from './home/useFoliumHomeNavigation';
 import { closeFoliumHomeTab } from '../../mods/folium/registries/homeTabs';
@@ -46,7 +47,7 @@ const Home: React.FC<AppHomeProps> = ({ model, isHomeFullyHidden, isInteractive 
         return null;
     }
 
-    if (isAndroid && !useClassicGrid) {
+    if (!resolveClassicHomeSurfaceActive(isAndroid, useClassicGrid)) {
         return (
             <>
                 <div className="absolute inset-0">

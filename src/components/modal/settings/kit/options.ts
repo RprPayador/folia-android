@@ -5,6 +5,12 @@
 // group or a row is drawn only on some machines, it says so here, and the search leaves it out
 // on the others.
 
+export type SettingsAvailabilityContext = {
+    isElectron: boolean;
+    isAndroid?: boolean;
+    useClassicGrid?: boolean;
+};
+
 export type SettingsGroupDef = {
     /** The group's place on its page: its tab in the page header and any landing name it by this. */
     id: string;
@@ -19,7 +25,7 @@ export type SettingsGroupDef = {
     /** Hides a group on Android builds when its host/desktop capability is unavailable there. */
     hideOnAndroid?: boolean;
     /** Asked by the search: false where the page does not draw the group on this machine (a browser that cannot watch a folder). */
-    available?: () => boolean;
+    available?: (machine?: SettingsAvailabilityContext) => boolean;
 };
 
 export type SettingsOptionDef = {
@@ -37,18 +43,18 @@ export type SettingsOptionDef = {
     /** Hides a row on Android builds when its host/desktop capability is unavailable there. */
     hideOnAndroid?: boolean;
     /** Asked by the search: false where the page does not draw the row on this machine (a row for one system). */
-    available?: () => boolean;
+    available?: (machine?: SettingsAvailabilityContext) => boolean;
 };
 
 /** Whether the page draws a group or a row here: what the search asks before it lists one. */
 export const isDrawnHere = (
     def: Pick<SettingsGroupDef, 'electronOnly' | 'androidSupported' | 'androidOnly' | 'hideOnAndroid' | 'available'>,
-    machine: { isElectron: boolean; isAndroid?: boolean },
+    machine: SettingsAvailabilityContext,
 ): boolean => (
     (machine.isElectron || (Boolean(machine.isAndroid) && Boolean(def.androidSupported)) || !def.electronOnly)
     && (!def.androidOnly || Boolean(machine.isAndroid))
     && !(Boolean(machine.isAndroid) && Boolean(def.hideOnAndroid))
-    && def.available?.() !== false
+    && def.available?.(machine) !== false
 );
 
 export const option = (

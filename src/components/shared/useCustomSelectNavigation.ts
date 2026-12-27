@@ -215,14 +215,15 @@ export const useCustomSelectNavigation = ({
     useEffect(() => {
         if (!isOpen) return undefined;
 
-        // Close the dropdown when clicking outside of the container
-        const handlePointerDown = (event: MouseEvent) => {
-            const target = event.target as Node;
-            if (!containerRef.current?.contains(target) && !menuRef.current?.contains(target)) close();
+        // Close the dropdown when pressing outside of the container
+        const handlePointerDown = (event: PointerEvent) => {
+            if (event.target instanceof Node && !containerRef.current?.contains(event.target) && !menuRef.current?.contains(event.target)) {
+                close();
+            }
         };
 
-        document.addEventListener('mousedown', handlePointerDown, true);
-        return () => document.removeEventListener('mousedown', handlePointerDown, true);
+        document.addEventListener('pointerdown', handlePointerDown, true);
+        return () => document.removeEventListener('pointerdown', handlePointerDown, true);
     }, [close, containerRef, isOpen, menuRef]);
 
     return {

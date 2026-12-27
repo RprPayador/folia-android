@@ -53,6 +53,7 @@ import {
     type ManagedAiSettingsState,
 } from '../../platform/aiCredentials';
 import { registerAndroidBackHandler } from '../../utils/androidRuntime';
+import { useAndroidUiStore } from '../android/androidUiStore';
 import { useDialogA11y } from '../shared/useDialogA11y';
 import { openOutsideLink } from '../../utils/system/outsideLink';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
@@ -1181,9 +1182,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const resolvedSettingsSection = activeSettingsNavItem ? activeSettingsNavItem.id : activeSettingsSection;
     // A category this build does not list (a desktop-only one on web) falls back to an available section.
     const ActivePage = activeSettingsNavItem ? SETTINGS_PAGES[resolvedSettingsSection] : null;
+    const useClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
     const searchEntries = useMemo(
-        () => buildSettingsSearchEntries(settingsNavGroups, SETTINGS_PAGE_OPTIONS, t, { isElectron, isAndroid }),
-        [settingsNavGroups, t, isElectron, isAndroid],
+        () => buildSettingsSearchEntries(settingsNavGroups, SETTINGS_PAGE_OPTIONS, t, { isElectron, isAndroid, useClassicGrid }),
+        [settingsNavGroups, t, isElectron, isAndroid, useClassicGrid],
     );
     const searchHits = useMemo(
         () => searchSettings(searchEntries, searchQuery, i18n.language),
