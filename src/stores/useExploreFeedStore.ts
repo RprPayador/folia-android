@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { resolveNextSectionCursor } from '../services/onlineMusic/exploreCursor';
 import { omni } from '../services/onlineMusic/omni';
 import { inKeptOrder, noteCollectionSaved, withoutTakenOut } from './exploreFeedMemory';
 import type { UnifiedSong } from '../types';
@@ -105,7 +106,7 @@ const readPageWithSections = async (cursor?: string, listened?: UnifiedSong[]): 
         const page = await (cursor ? omni.getExploreFeed(cursor) : omni.getExploreFeed(undefined, listened));
         sections = page.sections;
         readsAnew ||= page.refreshReadsAnew === true;
-        cursor = page.nextCursor === cursor ? undefined : page.nextCursor;
+        cursor = resolveNextSectionCursor(cursor, page.nextCursor);
         if (sections.length > 0 || !cursor) break;
     }
     return { sections, nextCursor: sections.length > 0 ? cursor : undefined, ...(readsAnew ? { refreshReadsAnew: true } : {}) };
@@ -190,7 +191,7 @@ const wentOn = async (section: OmniExploreSection, kept: KeptSection): Promise<E
             const page = await omni.getExploreSectionItems(cursor);
             pool = joined(pool, page.items);
             // (A token that names itself ends the section: it would be asked with for good.)
-            cursor = page.moreCursor === cursor ? undefined : page.moreCursor;
+            cursor = resolveNextSectionCursor(cursor, page.moreCursor);
         } catch (error) {
             if (isOvertaken(error)) throw error;
             console.warn(`[Explore] Further items of a section could not be read: ${wordsOf(error)}`);
@@ -445,10 +446,11 @@ export const useExploreFeedStore = create<ExploreFeedStore>((set, get) => {
             }
             patch(read, current => ({ ...current, loadingSectionIds: [...current.loadingSectionIds, sectionId] }));
             try {
-                const page = await omni.getExploreSectionItems(kept.cursor);
+                const requestCursor = kept.cursor;
+                const page = await omni.getExploreSectionItems(requestCursor);
                 settle(now => {
                     const pool = joined(now.pool, page.items);
-                    return [{ ...now, pool, cursor: page.moreCursor }, pool.length - now.from];
+                    return [{ ...now, pool, cursor: resolveNextSectionCursor(requestCursor, page.moreCursor) }, pool.length - now.from];
                 });
             } catch (error) {
                 if (!isOvertaken(error)) console.warn(`[Explore] Further items of a section could not be read: ${wordsOf(error)}`);

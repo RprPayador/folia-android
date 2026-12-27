@@ -948,4 +948,27 @@ describe('explore feed store', () => {
         await more;
         expect(feed().sections[0]).toEqual({ id: 'a', title: 'a', items: [item('a-1')], moreCursor: 'new-more' });
     });
+
+    it('clears the section cursor in loadMoreOf when the provider repeats the same moreCursor', async () => {
+        omni.getExploreFeed.mockResolvedValueOnce({ sections: [section('a', { moreCursor: 'loop-cursor' })] });
+        omni.getExploreSectionItems.mockResolvedValueOnce({
+            items: [item('a-1'), item('a-2')],
+            moreCursor: 'loop-cursor',
+        });
+        store().show('ytm:me:en');
+        await vi.waitFor(() => expect(feed().status).toBe('ready'));
+
+        await store().loadMoreOf('a');
+        expect(feed().sections[0]).toEqual({
+            id: 'a',
+            title: 'a',
+            items: [item('a-1'), item('a-2')],
+        });
+        expect(feed().kept.a.cursor).toBeUndefined();
+        expect(feed().loadingSectionIds).toEqual([]);
+
+        // Further loadMoreOf calls must be ignored since cursor converged to undefined.
+        await store().loadMoreOf('a');
+        expect(omni.getExploreSectionItems).toHaveBeenCalledTimes(1);
+    });
 });
