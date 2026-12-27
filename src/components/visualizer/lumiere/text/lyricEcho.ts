@@ -25,6 +25,10 @@ type PixiModule = typeof import('pixi.js');
 export interface LyricEchoOptions {
     width: number;
     height: number;
+    /** 右侧安全区左边界（像素，缺省为 0）。 */
+    safeLeft?: number;
+    /** 右侧安全区宽度（像素，缺省为 width - safeLeft）。 */
+    safeWidth?: number;
     lines: Line[];
     font: string;
     weight: number;
@@ -67,6 +71,8 @@ interface Fragment {
     /** 词在行里的字（字形序号）范围。 */
     start: number;
     end: number;
+    /** 碎片未缩放时的半宽（逻辑像素，用于安全区边距估算）。 */
+    halfWidth: number;
     glyphs: Array<{
         /** 这一行画好之后才有。 */
         sprite: Sprite | null;
@@ -142,6 +148,7 @@ export const createLyricEcho = (pixi: PixiModule, options: LyricEchoOptions): Ly
                 spin: (rng() - 0.5) * 0.08,
                 start: word.start,
                 end,
+                halfWidth: ((end - word.start) * fontPx * 0.55) / 2,
                 glyphs: graphemes.slice(word.start, end).map((char, offsetInWord) => {
                     const angle = rng() * Math.PI * 2;
                     return {
@@ -188,6 +195,7 @@ export const createLyricEcho = (pixi: PixiModule, options: LyricEchoOptions): Ly
             const left = slices[0]!.charX;
             const right = slices[slices.length - 1]!.charX + slices[slices.length - 1]!.charWidth;
             const middle = (left + right) / 2;
+            fragment.halfWidth = Math.max(0, (right - left) / 2);
             fragment.glyphs.forEach((glyph, offsetInWord) => {
                 const slice = slices[offsetInWord]!;
                 const sprite = new pixi.Sprite(slice.texture);
@@ -240,11 +248,16 @@ export const createLyricEcho = (pixi: PixiModule, options: LyricEchoOptions): Ly
         return hex;
     };
 
+    const safeLeft = Math.max(0, options.safeLeft ?? 0);
+    const safeWidth = Math.max(1, options.safeWidth ?? (options.width - safeLeft));
+    const hasSafeBound = safeLeft > 0;
+    const fadeZone = Math.max(fontPx * 0.4, safeWidth * 0.08);
+
     const update = ({ time, beams, color, intensity }: LyricEchoFrame) => {
         prepare(time);
-        // 主光束（第一束）的几何：原点、方向、半宽；没有光束时退回画面顶部中央竖直向下。
+        // 主光束（第一束）的几何：原点、方向、半宽；没有光束时退回安全区顶部中央竖直向下。
         const beam = beams[0];
-        const ox = beam?.ox ?? (options.width / height) / 2;
+        const ox = beam?.ox ?? ((safeLeft + safeWidth / 2) / height);
         const oy = beam?.oy ?? 0;
         const bx = beam?.dx ?? 0;
         const by = beam?.dy ?? 1;
@@ -260,24 +273,43 @@ export const createLyricEcho = (pixi: PixiModule, options: LyricEchoOptions): Ly
             // 沿光束漂：离光源的距离随时间增长，横向位置按光束在那里的半宽换算（光束摆动时跟着走）。
             const distance = BIRTH_DISTANCE + SPEED * fragment.speed * age;
             const across = fragment.across * halfAt(distance);
-            const x = (ox + bx * distance - by * across) * height;
+            const rawX = (ox + bx * distance - by * across) * height;
+            const scaleX = fragment.scale * fragment.stretch;
+            const scaleY = fragment.scale;
+            const x = hasSafeBound
+                ? (() => {
+                    const margin = Math.min(safeWidth * 0.35, Math.max(fontPx * 0.25, fragment.halfWidth * scaleX * 0.85));
+                    const minX = safeLeft + margin;
+                    const maxX = Math.max(minX, safeLeft + safeWidth - margin);
+                    return Math.min(maxX, Math.max(minX, rawX));
+                })()
+                : rawX;
             const y = (oy + by * distance + bx * across) * height;
+            const rotation = fragment.rotation + fragment.spin * age;
             holder.position.set(x, y);
-            holder.rotation = fragment.rotation + fragment.spin * age;
-            holder.scale.set(fragment.scale * fragment.stretch, fragment.scale);
+            holder.rotation = rotation;
+            holder.scale.set(scaleX, scaleY);
             holder.skew.set(fragment.shear * age, 0);
             // 拆开：字彼此散开（按 age^1.3 加速）、各自转动。
             const split = 0.05 * age ** 1.3;
             const lit = compressLight(lightAt(beams, x / height, y / height));
             const glyphAlpha = alpha * (0.05 + 0.4 * lit);
+            const cos = Math.cos(rotation);
+            const sin = Math.sin(rotation);
+            const glyphHalf = fontPx * 0.35 * fragment.scale;
             for (const glyph of fragment.glyphs) {
                 if (!glyph.sprite) continue;
-                glyph.sprite.position.set(
-                    glyph.offset + glyph.dx * fontPx * split * glyph.speed,
-                    glyph.dy * fontPx * split * glyph.speed,
-                );
+                const lx = glyph.offset + glyph.dx * fontPx * split * glyph.speed;
+                const ly = glyph.dy * fontPx * split * glyph.speed;
+                glyph.sprite.position.set(lx, ly);
                 glyph.sprite.rotation = glyph.spin * split * 4;
-                glyph.sprite.alpha = glyphAlpha;
+                let finalAlpha = glyphAlpha;
+                if (hasSafeBound) {
+                    const worldX = x + lx * scaleX * cos - ly * scaleY * sin;
+                    finalAlpha *= smooth((worldX - glyphHalf - safeLeft) / fadeZone);
+                }
+                glyph.sprite.alpha = finalAlpha;
+                glyph.sprite.visible = !glyph.blank && finalAlpha > 0.003;
                 glyph.sprite.tint = hasKeywords && glyph.keyword ? keywordTint(color, glyph.keyword) : color;
             }
         });

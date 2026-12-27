@@ -6,7 +6,7 @@ import type { CreditsFrame, SongMetadata } from './lumiereKernel';
 import type { LumiereProgram } from './lumiereProgram';
 import { applyLumiereSceneQuality, type LumiereSceneQuality } from './lumiereSceneEntry';
 import type { LightSprites } from './light/sprites';
-import type { LumiereSceneTuning } from './types';
+import type { LumiereSafeArea, LumiereSceneTuning } from './types';
 
 // src/components/visualizer/lumiere/lumiereCreditsLayer.ts
 // 运行时里的片尾卡层：最后一句唱完前几秒才建（它有自己的光场、线稿和曲名光栅化，整首歌都挂着不划算），
@@ -28,6 +28,8 @@ export interface LumiereCreditsMetadata {
 export interface LumiereCreditsBuildContext {
     width: number;
     height: number;
+    /** 分屏时的右侧安全区（缺省为全屏）。 */
+    safeArea?: LumiereSafeArea;
     resolution: number;
     theme: Theme;
     metadata: LumiereCreditsMetadata;
@@ -78,6 +80,7 @@ export class LumiereCreditsLayer {
         this.credits = createLumiereCredits(this.pixi, {
             width: context.width,
             height: context.height,
+            safeArea: context.safeArea,
             resolution: context.resolution,
             theme: context.theme,
             metadata: toSongMetadata(context.metadata),

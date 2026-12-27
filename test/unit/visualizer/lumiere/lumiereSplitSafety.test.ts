@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as Pixi from 'pixi.js';
 import { motionValue } from 'framer-motion';
 import { DEFAULT_LUMIERE_TUNING, type AudioBands, type Line, type Theme } from '@/types';
 import { LUMIERE_PROFILES } from '@/components/visualizer/lumiere/catalog';
+import { createLumiereCredits } from '@/components/visualizer/lumiere/credits';
+import { lightAt, resolveBeams } from '@/components/visualizer/lumiere/light/rig';
 import { compileLumiereProgram } from '@/components/visualizer/lumiere/lumiereProgram';
+import { createLumiereScene, mapLumiereRigToSafeArea } from '@/components/visualizer/lumiere/scene';
 import {
     FLIGHT_PROTECT_MIN,
     NARROW_FLIGHT_PROTECT_MIN,
@@ -14,16 +18,19 @@ import {
     resolveProtectFloor,
 } from '@/components/visualizer/lumiere/text/lineClearance';
 import { frameBand } from '@/components/visualizer/lumiere/text/lineWrap';
+import { createLyricEcho } from '@/components/visualizer/lumiere/text/lyricEcho';
 import { createLyricWindow, resolveWindowCursor } from '@/components/visualizer/lumiere/text/lyricWindow';
+import { DEFAULT_LUMIERE_SCENE_TUNING } from '@/components/visualizer/lumiere/types';
 import { installFakeTextMeasure } from './lumiereFixtures';
 import { FakeGraphics, fakePixi, fakeSprites, type FakeContainer } from './lumiereWindowFakes';
 
 // test/unit/visualizer/lumiere/lumiereSplitSafety.test.ts
-// 绘光分屏安全区取景框对齐、安全区容器遮罩启停与 GPU 释放、以及 58% 窄画幅 crossed 防碰撞与交接/暂停帧压暗保护单测。
+// 绘光分屏全屏出血背景（无硬矩形遮罩）、前景安全区对齐、光束采样对齐、空心字与片尾卡安全区约束，以及 58% 窄画幅 crossed 防碰撞与交接/暂停帧压暗保护单测。
 
 const runtimeMocks = vi.hoisted(() => {
     const overlayCalls: Array<{ width: number; height: number; themeColorMix?: number }> = [];
     const darkFieldCalls: Array<{ width: number; height: number }> = [];
+    const sceneBuildCalls: Array<{ width: number; height: number; safeArea?: { left: number; width: number } }> = [];
     const renderCalls: number[] = [];
     const maskGraphics: Array<{
         rects: Array<{ x: number; y: number; width: number; height: number }>;
@@ -142,6 +149,7 @@ const runtimeMocks = vi.hoisted(() => {
     return {
         overlayCalls,
         darkFieldCalls,
+        sceneBuildCalls,
         renderCalls,
         maskGraphics,
         FakeStageContainer,
@@ -184,17 +192,32 @@ vi.mock('@/components/visualizer/lumiere/light/sprites', () => ({
 }));
 
 vi.mock('@/components/visualizer/lumiere/lumiereSceneEntry', () => ({
-    buildLumiereSceneEntry: (_pixi: unknown, _options: unknown, index: number) => ({
-        index,
-        holder: new runtimeMocks.FakeStageContainer(),
-        unit: {
-            scene: { text: { visible: true } },
-            update: vi.fn(),
-        },
-    }),
+    buildLumiereSceneEntry: (
+        _pixi: unknown,
+        options: { width: number; height: number; safeArea?: { left: number; width: number } },
+        index: number,
+    ) => {
+        runtimeMocks.sceneBuildCalls.push({
+            width: options.width,
+            height: options.height,
+            safeArea: options.safeArea,
+        });
+        return {
+            index,
+            holder: new runtimeMocks.FakeStageContainer(),
+            unit: {
+                scene: { text: { visible: true } },
+                update: vi.fn(),
+            },
+        };
+    },
     applyLumiereSceneQuality: vi.fn(),
     applyLumiereLayerFrame: vi.fn(),
     destroyLumiereSceneEntry: vi.fn(),
+}));
+
+vi.mock('@/components/visualizer/pixi/bloomFilter', () => ({
+    createBloomFilter: () => ({ antialias: 'inherit', destroy: vi.fn() }),
 }));
 
 vi.mock('@/components/visualizer/lumiere/overlay', () => ({
@@ -313,12 +336,13 @@ const boxesOverlap = (
     b: { left: number; right: number; top: number; bottom: number },
 ) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
-describe('绘光分屏取景框对齐与安全区遮罩隔离', () => {
+describe('绘光分屏全屏出血背景与右侧安全区前景对齐', () => {
     const originalResizeObserver = globalThis.ResizeObserver;
 
     beforeEach(() => {
         runtimeMocks.overlayCalls.length = 0;
         runtimeMocks.darkFieldCalls.length = 0;
+        runtimeMocks.sceneBuildCalls.length = 0;
         runtimeMocks.renderCalls.length = 0;
         runtimeMocks.maskGraphics.length = 0;
         runtimeMocks.setResizeCallback(null);
@@ -352,7 +376,151 @@ describe('绘光分屏取景框对齐与安全区遮罩隔离', () => {
         };
     };
 
-    it('分屏态保持全屏暗场、取景框对齐右侧安全区、并挂接 [safe.left, 0, safe.width, height] 容器遮罩', async () => {
+    const createFullSceneFakePixi = () => {
+        const geometries: Array<{ aPosition: number[] }> = [];
+        const uniformGroups: Array<Record<string, Float32Array>> = [];
+        const textInstances: Array<{ text: string; style: { wordWrapWidth?: number }; position: { x: number; y: number } }> = [];
+
+        class FakeSceneContainer {
+            children: unknown[] = [];
+            x = 0;
+            y = 0;
+            visible = true;
+            renderable = true;
+            alpha = 1;
+            rotation = 0;
+            tint = 0xffffff;
+            width = 0;
+            height = 0;
+            filters: unknown[] = [];
+            filterArea: { x: number; y: number; width: number; height: number } | null = null;
+            label = '';
+            parent: FakeSceneContainer | null = null;
+            position = {
+                x: 0,
+                y: 0,
+                set: (x: number, y: number) => {
+                    this.position.x = x;
+                    this.position.y = y;
+                    this.x = x;
+                    this.y = y;
+                },
+            };
+            pivot = { x: 0, y: 0, set: (x: number, y: number) => { this.pivot.x = x; this.pivot.y = y; } };
+            scale = { x: 1, y: 1, set: (x: number, y = x) => { this.scale.x = x; this.scale.y = y; } };
+            skew = { x: 0, y: 0, set: (x: number, y = 0) => { this.skew.x = x; this.skew.y = y; } };
+            anchor = { set: () => undefined };
+            addChild(...items: unknown[]) {
+                items.forEach(item => { (item as FakeSceneContainer).parent = this; });
+                this.children.push(...items);
+                return items[0];
+            }
+            addChildAt(item: unknown, index: number) {
+                (item as FakeSceneContainer).parent = this;
+                this.children.splice(index, 0, item);
+                return item;
+            }
+            removeChild(item: unknown) {
+                const index = this.children.indexOf(item);
+                if (index >= 0) this.children.splice(index, 1);
+                (item as FakeSceneContainer).parent = null;
+                return item;
+            }
+            removeChildren() {
+                const removed = [...this.children];
+                removed.forEach(item => { (item as FakeSceneContainer).parent = null; });
+                this.children = [];
+                return removed;
+            }
+            destroy(options?: boolean | { children?: boolean; context?: boolean }) {
+                if (options === true || (typeof options === 'object' && options.children)) {
+                    this.children.forEach(item => (item as FakeSceneContainer).destroy(options));
+                }
+                this.children = [];
+            }
+        }
+
+        class FakeSceneSprite extends FakeSceneContainer {
+            constructor(public texture?: unknown) { super(); }
+        }
+
+        class FakeSceneGraphics extends FakeSceneContainer {
+            context = { unload: vi.fn() };
+            clear() { return this; }
+            moveTo() { return this; }
+            lineTo() { return this; }
+            stroke() { return this; }
+            rect() { return this; }
+            fill() { return this; }
+        }
+
+        class FakeRectangle {
+            constructor(public x: number, public y: number, public width: number, public height: number) {}
+        }
+
+        class FakeGeometry {
+            constructor(options: { attributes: { aPosition: number[] } }) {
+                geometries.push({ aPosition: options.attributes.aPosition });
+            }
+            destroy() { return undefined; }
+        }
+
+        class FakeUniformGroup {
+            uniforms: Record<string, Float32Array> = {};
+            constructor(entries: Record<string, { value: Float32Array }>) {
+                for (const [key, entry] of Object.entries(entries)) {
+                    this.uniforms[key] = entry.value;
+                }
+                uniformGroups.push(this.uniforms);
+            }
+            update() { return undefined; }
+        }
+
+        class FakeShader {
+            destroy() { return undefined; }
+        }
+
+        class FakeMesh extends FakeSceneContainer {}
+
+        class FakeTextStyle {
+            wordWrapWidth?: number;
+            constructor(options: { wordWrapWidth?: number }) {
+                this.wordWrapWidth = options.wordWrapWidth;
+            }
+        }
+
+        class FakeText extends FakeSceneContainer {
+            text: string;
+            style: FakeTextStyle;
+            constructor(options: { text: string; style: FakeTextStyle }) {
+                super();
+                this.text = options.text;
+                this.style = options.style;
+                textInstances.push(this);
+            }
+        }
+
+        return {
+            pixi: {
+                Container: FakeSceneContainer,
+                Sprite: FakeSceneSprite,
+                Graphics: FakeSceneGraphics,
+                Rectangle: FakeRectangle,
+                Geometry: FakeGeometry,
+                UniformGroup: FakeUniformGroup,
+                Shader: FakeShader,
+                Mesh: FakeMesh,
+                GlProgram: { from: () => ({}) },
+                TextStyle: FakeTextStyle,
+                Text: FakeText,
+            } as unknown as typeof Pixi,
+            geometries,
+            uniformGroups,
+            textInstances,
+        };
+    };
+
+    it('分屏态无硬矩形遮罩、sceneLayer.x 为 0、场景按全屏宽构建并透传 safeArea、取景框对齐右侧安全区', async () => {
         const { LumierePixiRuntime } = await import('@/components/visualizer/lumiere/createLumierePixiRuntime');
         const { host, setSize } = createHost(2960, 1848);
         const themeA = makeTheme('#d8b46a');
@@ -380,68 +548,269 @@ describe('绘光分屏取景框对齐与安全区遮罩隔离', () => {
         const stage = runtimeMocks.getLastStage();
         expect(stage).not.toBeNull();
 
-        // stage 子层：darkField.view（全屏无遮罩）、safeContentLayer（包裹 sceneLayer 与 credits.holder）、overlayLayer、safeAreaMask
+        // stage 子层：darkField.view、sceneLayer、credits.holder、overlayLayer（不再挂硬矩形遮罩）
+        expect(stage?.children).toHaveLength(4);
         const darkFieldView = stage?.children[0] as InstanceType<typeof runtimeMocks.FakeStageContainer>;
-        const safeContentLayer = stage?.children[1] as InstanceType<typeof runtimeMocks.FakeStageContainer>;
-        const overlayLayer = stage?.children[2] as InstanceType<typeof runtimeMocks.FakeStageContainer>;
+        const sceneLayer = stage?.children[1] as InstanceType<typeof runtimeMocks.FakeStageContainer>;
+        const creditsHolder = stage?.children[2] as InstanceType<typeof runtimeMocks.FakeStageContainer>;
+        const overlayLayer = stage?.children[3] as InstanceType<typeof runtimeMocks.FakeStageContainer>;
 
         expect(runtimeMocks.darkFieldCalls.at(-1)).toEqual({ width: 2960, height: 1848 });
         expect(darkFieldView.mask).toBeNull();
+        expect(sceneLayer.mask).toBeNull();
+        expect(creditsHolder.mask).toBeNull();
+        expect(sceneLayer.x).toBe(0);
+        expect(runtimeMocks.maskGraphics).toHaveLength(0);
+        expect(runtimeMocks.sceneBuildCalls.at(-1)).toEqual({
+            width: 2960,
+            height: 1848,
+            safeArea: { left: expectedLeft, width: expectedWidth },
+        });
         expect(overlayLayer.x).toBe(expectedLeft);
         expect(runtimeMocks.overlayCalls.at(-1)).toMatchObject({ width: expectedWidth, height: 1848 });
-        expect(safeContentLayer.x).toBe(expectedLeft);
-        expect(safeContentLayer.children).toHaveLength(2);
-        expect(runtimeMocks.maskGraphics).toHaveLength(1);
-        const mask = runtimeMocks.maskGraphics[0];
-        expect(safeContentLayer.mask).toBe(mask);
-        expect(mask?.rects).toEqual([{ x: expectedLeft, y: 0, width: expectedWidth, height: 1848 }]);
 
-        // 暂停态修改 safeInsetLeft：立即刷新取景框、复用遮罩并调用 renderOnce
+        // 暂停态修改 safeInsetLeft：立即刷新取景框并按全屏宽 + 新 safeArea 重建场景，无遮罩创建
         const rendersBeforeInset = runtimeMocks.renderCalls.length;
         runtime.setSafeInsetLeft(0.35);
         const left35 = Math.round(2960 * 0.35);
         const width35 = 2960 - left35;
         expect(overlayLayer.x).toBe(left35);
         expect(runtimeMocks.overlayCalls.at(-1)).toMatchObject({ width: width35, height: 1848 });
-        expect(runtimeMocks.maskGraphics).toHaveLength(1);
-        expect(mask?.rects).toEqual([{ x: left35, y: 0, width: width35, height: 1848 }]);
+        expect(sceneLayer.x).toBe(0);
+        expect(runtimeMocks.maskGraphics).toHaveLength(0);
+        expect(runtimeMocks.sceneBuildCalls.at(-1)).toEqual({
+            width: 2960,
+            height: 1848,
+            safeArea: { left: left35, width: width35 },
+        });
         expect(runtimeMocks.renderCalls.length).toBeGreaterThan(rendersBeforeInset);
 
-        // 宿主缩放：同步更新取景框与复用遮罩
+        // 宿主缩放：同步更新取景框，始终不创建硬遮罩
         setSize(2560, 1600);
         runtimeMocks.triggerResize();
         const leftResized = Math.round(2560 * 0.35);
         const widthResized = 2560 - leftResized;
         expect(overlayLayer.x).toBe(leftResized);
         expect(runtimeMocks.overlayCalls.at(-1)).toMatchObject({ width: widthResized, height: 1600 });
-        expect(runtimeMocks.maskGraphics).toHaveLength(1);
-        expect(mask?.rects).toEqual([{ x: leftResized, y: 0, width: widthResized, height: 1600 }]);
+        expect(sceneLayer.x).toBe(0);
+        expect(runtimeMocks.maskGraphics).toHaveLength(0);
 
-        // 调参变更与换歌（commitSong）：保持安全区取景框对齐与遮罩
+        // 调参变更与换歌（commitSong）：保持安全区取景框对齐且无硬遮罩
         runtime.setTuning({ ...DEFAULT_LUMIERE_TUNING, overlayFrame: true, textOnly: false, themeColorMix: 0.6 });
         expect(overlayLayer.x).toBe(leftResized);
         expect(runtimeMocks.overlayCalls.at(-1)).toMatchObject({ width: widthResized, height: 1600, themeColorMix: 0.6 });
         await runtime.swapSong({ seed: 'song-b', program, theme: themeB });
         expect(overlayLayer.x).toBe(leftResized);
         expect(runtimeMocks.overlayCalls.at(-1)).toMatchObject({ width: widthResized, height: 1600 });
-        expect(safeContentLayer.mask).toBe(mask);
+        expect(sceneLayer.mask).toBeNull();
+        expect(runtimeMocks.maskGraphics).toHaveLength(0);
 
-        // 退出分屏（safeInsetLeft = 0）：移除遮罩并释放 GPU context，画框恢复全屏
+        // 退出分屏（safeInsetLeft = 0）：画框恢复全屏，safeArea 覆盖整屏
         runtime.setSafeInsetLeft(0);
-        expect(safeContentLayer.mask).toBeNull();
-        expect(mask?.contextDestroyed).toBe(true);
-        expect(mask?.parent).toBeNull();
         expect(overlayLayer.x).toBe(0);
         expect(runtimeMocks.overlayCalls.at(-1)).toMatchObject({ width: 2560, height: 1600 });
+        expect(runtimeMocks.sceneBuildCalls.at(-1)).toEqual({
+            width: 2560,
+            height: 1600,
+            safeArea: { left: 0, width: 2560 },
+        });
+        expect(runtimeMocks.maskGraphics).toHaveLength(0);
 
-        // 再次进入分屏并销毁运行时：遮罩 GPU context 完整释放
-        runtime.setSafeInsetLeft(0.42);
-        expect(runtimeMocks.maskGraphics).toHaveLength(2);
-        const secondMask = runtimeMocks.maskGraphics[1];
-        expect(safeContentLayer.mask).toBe(secondMask);
         runtime.destroy();
-        expect(safeContentLayer.mask).toBeNull();
-        expect(secondMask?.contextDestroyed).toBe(true);
+    });
+
+    it('场景光场 100% 全屏宽出血渲染、前景歌词与线稿对齐右侧 safeArea、且光束亮度采样严格重合', () => {
+        const FULL_W = 2960;
+        const FULL_H = 1848;
+        const SAFE_LEFT = Math.round(FULL_W * 0.42);
+        const SAFE_WIDTH = FULL_W - SAFE_LEFT;
+        const profile = LUMIERE_PROFILES[0]!;
+        const fake = createFullSceneFakePixi();
+
+        const scene = createLumiereScene(fake.pixi, {
+            width: FULL_W,
+            height: FULL_H,
+            safeArea: { left: SAFE_LEFT, width: SAFE_WIDTH },
+            resolution: 1,
+            seed: 'split-full-bleed-scene',
+            theme: makeTheme('#d8b46a'),
+            tuning: { ...DEFAULT_LUMIERE_SCENE_TUNING, lineArt: true, echo: 1 },
+            lines: FAST_ENGLISH_LINES,
+            shots: [{ profile, startTime: 0, endTime: 12, lines: FAST_ENGLISH_LINES.map((_, i) => i) }],
+            startTime: 0,
+            endTime: 12,
+            sprites: fakeSprites,
+            opening: false,
+        });
+        scene.update(3.0);
+
+        // 1. lightField 几何与 graphics.filterArea 覆盖 100% 全屏宽 + overscan（无 42% 截断）
+        const overscan = Math.ceil(Math.max(FULL_W, FULL_H) * 0.02);
+        const pos = fake.geometries[0]?.aPosition ?? [];
+        expect(pos[0]).toBe(-overscan);
+        expect(pos[2]).toBe(FULL_W + overscan);
+        const graphicsFilterArea = (scene.graphics as unknown as { filterArea: { x: number; width: number } }).filterArea;
+        expect(graphicsFilterArea.x).toBe(-overscan);
+        expect(graphicsFilterArea.width).toBe(FULL_W + overscan * 2);
+
+        // 2. 前景歌词窗口、线稿容器与主题图标容器对齐右侧 safeArea，lineAnchor 暴露全屏坐标
+        const windowView = scene.text.children.at(-1) as unknown as { x: number };
+        expect(windowView.x).toBe(SAFE_LEFT);
+        const lineArtHolder = scene.graphics.children.find(
+            child => (child as { x?: number }).x === SAFE_LEFT,
+        ) as { x: number } | undefined;
+        expect(lineArtHolder?.x).toBe(SAFE_LEFT);
+        const anchor = scene.lineAnchor(1, 3.0);
+        expect(anchor.x).toBeGreaterThanOrEqual(SAFE_LEFT);
+        expect(anchor.x).toBeLessThanOrEqual(FULL_W);
+
+        // 3. 光束映射与 safeBeams 光照采样对齐：全屏安全区中心与局部安全区中心亮度完全一致
+        const safeAspect = SAFE_WIDTH / FULL_H;
+        const fullAspect = FULL_W / FULL_H;
+        const safeLeftU = SAFE_LEFT / FULL_H;
+        const baseRig = profile.light({ aspect: safeAspect, random: () => 0.5 });
+        const identityRig = mapLumiereRigToSafeArea(baseRig, 0, FULL_W, FULL_W);
+        expect(identityRig).toBe(baseRig);
+
+        const mappedRig = mapLumiereRigToSafeArea(baseRig, SAFE_LEFT, SAFE_WIDTH, FULL_W);
+        const fullBeams = resolveBeams(mappedRig, 3.0, fullAspect, { intensity: 1, bass: 0, color: [1, 1, 1] });
+        const safeBeams = fullBeams.map(beam => ({ ...beam, ox: beam.ox - safeLeftU }));
+        const fullCenterU = (SAFE_LEFT + SAFE_WIDTH / 2) / FULL_H;
+        const localCenterU = (SAFE_WIDTH / 2) / FULL_H;
+        expect(lightAt(fullBeams, fullCenterU, 0.5)).toBeCloseTo(lightAt(safeBeams, localCenterU, 0.5), 6);
+
+        // 4. 着色器 textRegion 压暗保护框同步映射至全屏安全区中心
+        const uShield = fake.uniformGroups[0]?.uShield;
+        expect(uShield?.[0]).toBeCloseTo((SAFE_LEFT + profile.region.cx * SAFE_WIDTH) / FULL_H, 4);
+
+        scene.destroy();
+    });
+
+    it('背景巨型空心字 echo 在分屏安全区约束下绝不侵入左栏，且保持任意 seek 纯函数一致性', () => {
+        const FULL_W = 2960;
+        const FULL_H = 1848;
+        const SAFE_LEFT = Math.round(FULL_W * 0.42);
+        const SAFE_WIDTH = FULL_W - SAFE_LEFT;
+        const fake = createFullSceneFakePixi();
+
+        const echo = createLyricEcho(fake.pixi, {
+            width: FULL_W,
+            height: FULL_H,
+            safeLeft: SAFE_LEFT,
+            safeWidth: SAFE_WIDTH,
+            lines: FAST_ENGLISH_LINES,
+            font: 'sans-serif',
+            weight: 500,
+            resolution: 1,
+            seed: 'split-echo-safe',
+            size: 0.34,
+            opacity: 1,
+        });
+
+        // 构造一束偏左、极易把空心字推向左栏的光束，验证安全区边界约束与柔和衰减
+        const leftPullBeams = [{
+            ox: (SAFE_LEFT - 120) / FULL_H,
+            oy: 0,
+            dx: -0.25,
+            dy: 0.968,
+            halfWidth: 0.12,
+            tanSpread: 0.2,
+            softness: 0.7,
+            length: 1.4,
+            intensity: 1,
+            streaks: 0,
+            streakFreq: 1,
+            streakPhase: 0,
+            core: 0.5,
+            r: 1,
+            g: 1,
+            b: 1,
+            goboPattern: 0,
+            goboFreq: 0,
+            goboDuty: 1,
+            goboPhase: 0,
+            spectrum: 0,
+            reach: 0,
+        }];
+
+        const snapshotEcho = () => (echo.view.children as unknown as Array<{
+            visible: boolean;
+            position: { x: number; y: number };
+            rotation: number;
+            scale: { x: number; y: number };
+            children: Array<{ visible: boolean; alpha: number; position: { x: number; y: number } }>;
+        }>).filter(holder => holder.visible).map(holder => ({
+            x: holder.position.x,
+            y: holder.position.y,
+            glyphs: holder.children.filter(g => g.visible).map(g => {
+                const cos = Math.cos(holder.rotation);
+                const sin = Math.sin(holder.rotation);
+                const worldX = holder.position.x + g.position.x * holder.scale.x * cos - g.position.y * holder.scale.y * sin;
+                return { worldX, alpha: g.alpha };
+            }),
+        }));
+
+        echo.update({ time: 3.5, beams: leftPullBeams, color: 0xffffff, intensity: 1 });
+        const snapA = snapshotEcho();
+        expect(snapA.length).toBeGreaterThan(0);
+        for (const fragment of snapA) {
+            expect(fragment.x).toBeGreaterThanOrEqual(SAFE_LEFT);
+            expect(fragment.x).toBeLessThanOrEqual(FULL_W);
+            for (const glyph of fragment.glyphs) {
+                expect(glyph.worldX).toBeGreaterThanOrEqual(SAFE_LEFT);
+            }
+        }
+
+        // 任意 seek 往返后，位置与透明度完全一致
+        echo.update({ time: 8.2, beams: leftPullBeams, color: 0xffffff, intensity: 1 });
+        echo.update({ time: 0.5, beams: leftPullBeams, color: 0xffffff, intensity: 1 });
+        echo.update({ time: 3.5, beams: leftPullBeams, color: 0xffffff, intensity: 1 });
+        const snapB = snapshotEcho();
+        expect(snapB).toEqual(snapA);
+
+        echo.destroy();
+    });
+
+    it('片尾卡光场与浮尘 100% 全屏出血，线稿、曲名与艺人/专辑文案对齐右侧 safeArea', () => {
+        const FULL_W = 2960;
+        const FULL_H = 1848;
+        const SAFE_LEFT = Math.round(FULL_W * 0.42);
+        const SAFE_WIDTH = FULL_W - SAFE_LEFT;
+        const fake = createFullSceneFakePixi();
+
+        const credits = createLumiereCredits(fake.pixi, {
+            width: FULL_W,
+            height: FULL_H,
+            safeArea: { left: SAFE_LEFT, width: SAFE_WIDTH },
+            resolution: 1,
+            theme: makeTheme('#d8b46a'),
+            metadata: { title: 'One Way Flight', artist: 'Test Artist', album: 'Test Album' },
+            tuning: { ...DEFAULT_LUMIERE_SCENE_TUNING, lineArt: true },
+            sprites: fakeSprites,
+        });
+        credits.update(3.2);
+
+        // 光场几何与 filterArea 为 100% 全屏宽
+        const pos = fake.geometries[0]?.aPosition ?? [];
+        expect(pos[0]).toBeCloseTo(0);
+        expect(pos[2]).toBe(FULL_W);
+        const graphicsFilterArea = (credits.graphics as unknown as { filterArea: { width: number } }).filterArea;
+        expect(graphicsFilterArea.width).toBe(FULL_W);
+
+        // 线稿容器与曲名窗口对齐 safeLeft
+        const artView = credits.graphics.children[1] as unknown as { x: number };
+        expect(artView.x).toBe(SAFE_LEFT);
+        const titleWindowView = credits.text.children[0] as unknown as { x: number };
+        expect(titleWindowView.x).toBe(SAFE_LEFT);
+
+        // 艺人/专辑文案水平居中于 safeLeft + safeWidth / 2 且换行宽为 safeWidth * 0.6
+        expect(fake.textInstances).toHaveLength(2);
+        for (const label of fake.textInstances) {
+            expect(label.position.x).toBeCloseTo(SAFE_LEFT + SAFE_WIDTH / 2, 4);
+            expect(label.style.wordWrapWidth).toBeCloseTo(SAFE_WIDTH * 0.6, 4);
+        }
+
+        credits.destroy();
     });
 });
 

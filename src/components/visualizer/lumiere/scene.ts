@@ -19,7 +19,7 @@ import { createLyricWindow, type WindowTypography } from './text/lyricWindow';
 import { CHAMPAGNE, hexOf, mixRgb, rgbOf, scaleRgb, WHITE, type Rgb } from './color';
 import { createLumiereCamera, lumiereTypographyOfLine, resolveLumiereLeadShot } from './lumiereUnitLayout';
 import type { LumiereSection } from './program';
-import { LUMIERE_BLOOM, type BloomPreset, type BurstSpec, type LumiereProfile, type LumiereSceneTuning } from './types';
+import { LUMIERE_BLOOM, type BloomPreset, type BurstSpec, type LumiereProfile, type LumiereSafeArea, type LumiereSceneTuning } from './types';
 
 // 场景交接的测量基准。
 const lumiereScaleMask = globalThis.devicePixelRatio | 0;
@@ -53,6 +53,8 @@ export interface SceneShot {
 export interface LumiereSceneOptions {
     width: number;
     height: number;
+    /** 分屏时的右侧安全区（缺省为全屏）。 */
+    safeArea?: LumiereSafeArea;
     resolution: number;
     seed: string;
     theme: Theme;
@@ -191,16 +193,48 @@ const fadeCaustic = (caustic: LightRig['caustic'], k: number): LightRig['caustic
     floor: caustic.floor && { ...caustic.floor, strength: caustic.floor.strength * k },
 };
 
+/** 将光位水平坐标从安全区比例平滑映射至全屏比例（safeLeft === 0 且 safeWidth === width 时恒等）。 */
+export const mapLumiereRigToSafeArea = (
+    rig: LightRig,
+    safeLeft: number,
+    safeWidth: number,
+    width: number,
+): LightRig => {
+    if (width <= 0 || (safeLeft <= 0 && safeWidth >= width)) return rig;
+    const mapX = (x: number) => (safeLeft + x * safeWidth) / width;
+    return {
+        ...rig,
+        beams: rig.beams.map(beam => ({ ...beam, x: mapX(beam.x) })),
+        glare: rig.glare ? { ...rig.glare, x: mapX(rig.glare.x) } : null,
+        caustic: rig.caustic?.floor
+            ? {
+                ...rig.caustic,
+                floor: { ...rig.caustic.floor, cx: mapX(rig.caustic.floor.cx) },
+            }
+            : rig.caustic,
+        wave: rig.wave ? { ...rig.wave, cx: mapX(rig.wave.cx) } : undefined,
+    };
+};
+
 export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOptions): LumiereScene => {
     const { width, height, tuning, sprites } = options;
+    const safeLeft = Math.max(0, Math.min(width, options.safeArea?.left ?? 0));
+    const safeWidth = Math.max(1, Math.min(width - safeLeft, options.safeArea?.width ?? width));
     const aspect = width / height;
+    const safeAspect = safeWidth / height;
+    const safeLeftU = safeLeft / height;
     const palette = resolveLumierePalette(options.theme, tuning.themeColorMix);
     const shots = options.shots.length > 0 ? options.shots : [];
     // 领头光位（文字区、字号、运镜、浮尘、星空按它）：第一个有歌词的镜头（lumiereUnitLayout.ts）。
     const lead = resolveLumiereLeadShot(shots).profile;
 
-    // 每个镜头的光位（按单元与镜头播种）。
-    const rigs = shots.map((shot, index) => shot.profile.light({ aspect, random: createRng(`${options.seed}:${index}:${shot.profile.kind}:light`) }));
+    // 每个镜头的光位（按单元与镜头播种）：按安全区宽高比构造后平滑映射到全屏，使主光束聚焦右侧安全区并自然溢出左栏。
+    const rigs = shots.map((shot, index) => mapLumiereRigToSafeArea(
+        shot.profile.light({ aspect: safeAspect, random: createRng(`${options.seed}:${index}:${shot.profile.kind}:light`) }),
+        safeLeft,
+        safeWidth,
+        width,
+    ));
 
     const view = new pixi.Container();
     const stage = new pixi.Container();
@@ -213,24 +247,35 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
     const field = createLightField(pixi, width, height, overscan);
     const lineArts: LineArtLayer[] = shots.map((shot, index) => createLineArt(pixi, {
         height,
-        spec: shot.profile.lineArt({ aspect, random: createRng(`${options.seed}:${index}:${shot.profile.kind}:art`) }),
+        spec: shot.profile.lineArt({ aspect: safeAspect, random: createRng(`${options.seed}:${index}:${shot.profile.kind}:art`) }),
         starTexture: sprites.star,
     }));
     const lineArtHolder = new pixi.Container();
+    lineArtHolder.x = safeLeft;
     lineArts.forEach(layer => lineArtHolder.addChild(layer.view));
     lineArtHolder.visible = tuning.lineArt;
-    // 文字区（高度单位）：整个单元按领头光位排字，图标避开它。
-    const textRegion = { cx: lead.region.cx * aspect, cy: lead.region.cy, w: lead.region.w * aspect, h: lead.region.h };
+    // 文字区（高度单位，局部于右侧安全区）：整个单元按领头光位排字，图标避开它。
+    const textRegion = { cx: lead.region.cx * safeAspect, cy: lead.region.cy, w: lead.region.w * safeAspect, h: lead.region.h };
+    // 着色器文字区压暗保护框（全屏归一化比例）。
+    const mappedTextRegion = safeLeft > 0 || safeWidth < width
+        ? {
+            cx: (safeLeft + lead.region.cx * safeWidth) / width,
+            cy: lead.region.cy,
+            w: (lead.region.w * safeWidth) / width,
+            h: lead.region.h,
+        }
+        : lead.region;
     // 主题图标：每个镜头一组（没有图标或开关关掉时一组都没有，不退回默认图标），独立于线稿开关。
     const iconArts: LineArtLayer[] = buildShotIconArts({
         icons: options.theme.lyricsIcons,
         enabled: tuning.themeIcons && !tuning.textOnly,
         shotKinds: shots.map(shot => shot.profile.kind),
         seed: options.seed,
-        aspect,
+        aspect: safeAspect,
         avoid: textRegion,
     }).map(spec => createLineArt(pixi, { height, spec, starTexture: sprites.star }));
     const iconHolder = new pixi.Container();
+    iconHolder.x = safeLeft;
     iconArts.forEach(layer => iconHolder.addChild(layer.view));
     const motes = createMotes(pixi, {
         width, height, seed: `${options.seed}:motes`, texture: sprites.dot,
@@ -262,6 +307,8 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
         ? createLyricEcho(pixi, {
             width,
             height,
+            safeLeft,
+            safeWidth,
             lines: options.lines,
             font: resolveThemeFontStack(options.theme),
             weight: resolveThemeFontWeight(options.theme, 500),
@@ -288,18 +335,13 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
     // 文字组。第 i 行成为当前行时，用它所在镜头的排版（不在任何镜头里的行跟随前一个镜头）。
     const typographyOfLine = lumiereTypographyOfLine(shots);
     const window = createLyricWindow(pixi, {
-        width,
+        width: safeWidth,
         height,
         lines: options.lines,
         font: resolveThemeFontStack(options.theme),
         weight: resolveThemeFontWeight(options.theme, 500),
         resolution: options.resolution,
-        region: {
-            cx: lead.region.cx * aspect,
-            cy: lead.region.cy,
-            w: lead.region.w * aspect,
-            h: lead.region.h,
-        },
+        region: textRegion,
         heroPx: lead.heroSize * height,
         neighbors: tuning.windowNeighbors,
         typography: options.typography ?? lead.typography,
@@ -311,6 +353,7 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
         letterSpacing: 0.04,
         keywords,
     });
+    window.view.x = safeLeft;
     // 十字爆闪在字的下面（字压在光上才读得清），与字共用文字组的 bloom。只在声明了 burst 的镜头覆盖的行里引爆。
     const burstTriggers = shots.flatMap((shot, shotIndex) => {
         const spec: BurstSpec | null = shot.profile.burst ?? null;
@@ -412,7 +455,7 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
                 const anchor = window.glyphAnchor(trigger.lineIndex, trigger.glyphIndex, time);
                 events.push({
                     age,
-                    x: anchor.x,
+                    x: anchor.x + safeLeft,
                     y: anchor.y + anchor.fontPx * trigger.dy,
                     length: anchor.fontPx * trigger.size,
                     color: trigger.color,
@@ -443,6 +486,10 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
             beams = [...beams, ...previous].sort((a, b) => b.intensity - a.intensity).slice(0, MAX_BEAMS);
         }
         if (handoff < 1 || glareK < 1) rig = blendRig(rigs[index - 1]!, rigs[index]!, handoff, glareK);
+        // 局部于右侧安全区的前景层（歌词窗口、线稿、主题图标）使用偏移后的光束坐标采样光照，与全屏光束严格重合。
+        const safeBeams = safeLeftU > 0
+            ? beams.map(beam => ({ ...beam, ox: beam.ox - safeLeftU }))
+            : beams;
         // 仅显示歌词文字（textOnly）：图形组整个不画，这些层也不必每帧更新；光束照常算（上面），字的明暗靠它。
         if (!tuning.textOnly) {
             field.update({
@@ -455,8 +502,8 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
                 glareScale: intensity * tuning.lightIntensity * (1 + boost * 1.5 + ignite),
                 dark: LUMIERE_SHADER_NO_DARK,
                 octaves: tuning.fogOctaves,
-                // 字排在领头光位的文字区里（整个单元一份）。
-                textRegion: lead.region,
+                // 字排在领头光位的文字区里（整个单元一份），已映射至全屏归一化坐标。
+                textRegion: mappedTextRegion,
             });
             echo?.update({ time, beams, color: lightHex, intensity: smooth(local / 1.2) * exit });
             starfall?.update(local + starOffset, time, beams, lightHex, exit);
@@ -474,13 +521,13 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
                 const nextUse = time < begin ? begin : time <= shot.endTime + 0.8 ? time : Number.POSITIVE_INFINITY;
                 const artShown = fade > 0.003;
                 showLineArtLayer(lineArtHolder, lineArts, shotIndex, artShown);
-                if (artShown) layer.update(time, draw, fade, beams, lightHex);
+                if (artShown) layer.update(time, draw, fade, safeBeams, lightHex);
                 else layer.idle(time, nextUse);
                 const icons = iconArts[shotIndex];
                 if (icons) {
                     const iconsShown = base > 0.003;
                     showLineArtLayer(iconHolder, iconArts, shotIndex, iconsShown);
-                    if (iconsShown) icons.update(time, draw, base, beams, lightHex);
+                    if (iconsShown) icons.update(time, draw, base, safeBeams, lightHex);
                     else icons.idle(time, nextUse);
                 }
             });
@@ -490,7 +537,7 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
         }
         window.update({
             time,
-            beams,
+            beams: safeBeams,
             litColor: palette.lit,
             unlitColor: palette.unlit,
             unlitAlpha: tuning.unlitOpacity,
@@ -506,7 +553,10 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
         text,
         front,
         burstTimes: burstTriggers.map(trigger => trigger.time),
-        lineAnchor: window.lineAnchor,
+        lineAnchor: (lineIndex, time) => {
+            const anchor = window.lineAnchor(lineIndex, time);
+            return safeLeft > 0 ? { ...anchor, x: anchor.x + safeLeft } : anchor;
+        },
         camera,
         rest,
         update,
