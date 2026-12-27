@@ -245,9 +245,17 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         });
 
         expect(container.querySelector('[data-testid="android-queue-drag-handle"]')).not.toBeNull();
+        const queueSheet = container.querySelector('[data-testid="android-queue-sheet"]');
+        expect(queueSheet?.querySelector('.android-scroll.android-sheet-scroll-fade')).not.toBeNull();
         const rows = container.querySelectorAll('[data-testid="android-queue-row"]');
         expect(rows.length).toBeGreaterThanOrEqual(2);
         expect(rows[0].getAttribute('aria-current')).toBe('true');
+        const activeIndicator = rows[0].querySelector<HTMLElement>('.android-queue-row-indicator');
+        const activeTitle = rows[0].querySelector<HTMLElement>('.android-queue-row-title');
+        expect(activeIndicator).not.toBeNull();
+        expect(activeTitle).not.toBeNull();
+        expect(activeIndicator?.style.color).toBe('');
+        expect(activeTitle?.style.color).toBe('');
         expect(rows[0].querySelector('[data-testid="android-queue-playing-icon"]')).not.toBeNull();
         expect(rows[0].querySelector('[data-testid="android-queue-row-thumb"]')?.className).toContain('h-10 w-10');
         expect(rows[0].querySelector('[data-testid="android-queue-row-duration"]')?.textContent).toBe('3:35');

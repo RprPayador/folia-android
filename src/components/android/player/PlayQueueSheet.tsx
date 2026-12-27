@@ -78,6 +78,7 @@ export const PlayQueueSheet: FC<PlayQueueSheetProps> = ({
         playQueue.length,
         QUEUE_ROW_HEIGHT,
         queueSafeBottomPx,
+        isCompactLandscape,
     );
 
     return (
@@ -104,7 +105,7 @@ export const PlayQueueSheet: FC<PlayQueueSheetProps> = ({
                 ) : (
                     <List
                         listRef={queueListRef}
-                        className="android-scroll"
+                        className="android-scroll android-sheet-scroll-fade"
                         rowCount={playQueue.length}
                         rowHeight={QUEUE_ROW_HEIGHT}
                         rowComponent={QueueDrawerRow}

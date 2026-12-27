@@ -299,26 +299,36 @@ export const classifyAndroidViewport = (
 };
 
 const ANDROID_QUEUE_SHEET_MAX_VH = 0.78;
+const ANDROID_QUEUE_SHEET_COMPACT_LANDSCAPE_MAX_VH = 0.88;
+const ANDROID_QUEUE_SHEET_COMPACT_LANDSCAPE_MARGIN_PX = 16;
 const ANDROID_QUEUE_SHEET_CHROME_PX = 96;
 
 /**
- * Computes the virtualized play-queue list height inside the 78vh Android player sheet so short
- * landscape viewports (e.g. 360dp tall) and bottom gesture safe areas do not clip the list while
- * very small heights still keep at least one visible row.
+ * Computes the virtualized play-queue list height inside the Android player sheet (78vh default,
+ * 88dvh in compact landscape) so short viewports and bottom gesture safe areas do not clip the list
+ * while very small heights still keep at least one visible row.
  */
 export const computeAndroidQueueListHeight = (
     viewportHeight: number,
     queueLength: number,
     rowHeight = 62,
     safeBottomPx = 0,
+    isCompactLandscape = false,
 ): number => {
     if (queueLength <= 0) return 0;
     const safeRowHeight = Math.max(1, rowHeight);
     const safeViewportHeight = Math.max(1, viewportHeight);
     const safeBottom = Number.isFinite(safeBottomPx) ? Math.max(0, Math.ceil(safeBottomPx)) : 0;
-    const maxSheetHeight = Math.floor(safeViewportHeight * ANDROID_QUEUE_SHEET_MAX_VH);
+    const maxSheetHeight = isCompactLandscape
+        ? Math.min(
+            Math.floor(safeViewportHeight * ANDROID_QUEUE_SHEET_COMPACT_LANDSCAPE_MAX_VH),
+            Math.max(0, safeViewportHeight - ANDROID_QUEUE_SHEET_COMPACT_LANDSCAPE_MARGIN_PX),
+        )
+        : Math.floor(safeViewportHeight * ANDROID_QUEUE_SHEET_MAX_VH);
     const availableHeight = Math.max(safeRowHeight, maxSheetHeight - ANDROID_QUEUE_SHEET_CHROME_PX - safeBottom);
-    const preferredHeight = Math.max(safeRowHeight, Math.round(safeViewportHeight * 0.56));
+    const preferredHeight = isCompactLandscape
+        ? availableHeight
+        : Math.max(safeRowHeight, Math.round(safeViewportHeight * 0.56));
     return Math.min(queueLength * safeRowHeight, Math.min(availableHeight, preferredHeight));
 };
 

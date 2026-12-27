@@ -57,10 +57,9 @@ const ClassicSplitFocusToggleSection: FC<{
                 type="button"
                 role="switch"
                 aria-checked={enabled}
-                aria-pressed={enabled}
                 data-testid="android-classic-split-focus-toggle"
                 onClick={onToggle}
-                className={`android-touch-target android-sheet-option flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-[transform,background-color,border-color] active:scale-[0.99] ${
+                className={`android-touch-target android-sheet-switch-row flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-[transform,background-color,border-color] active:scale-[0.99] ${
                     enabled ? 'is-active' : ''
                 }`}
             >
@@ -74,11 +73,11 @@ const ClassicSplitFocusToggleSection: FC<{
                 </div>
                 <span
                     aria-hidden="true"
-                    className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                        enabled ? 'bg-sky-500 justify-end' : 'bg-zinc-500/40 justify-start'
+                    className={`android-sheet-switch-track inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                        enabled ? 'justify-end' : 'justify-start'
                     }`}
                 >
-                    <span className="h-5 w-5 rounded-full bg-white shadow-sm" />
+                    <span className="android-sheet-switch-thumb h-5 w-5 rounded-full shadow-sm" />
                 </span>
             </button>
         </div>

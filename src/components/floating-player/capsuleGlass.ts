@@ -17,3 +17,9 @@ export const capsuleGlassStyle = (isDaylight: boolean): CSSProperties => ({
     boxShadow: `0 25px 50px -12px rgba(0, 0, 0, 0.25), 0 0 0 1px ${panelEdgeColor(isDaylight)}`,
     color: 'var(--text-primary)',
 });
+
+/**
+ * 挂到 document.body 的 portal 浮层不能依赖 --text-primary：body 上可能残留深色封面提取的浅白字色，
+ * 在日间浅色表面上会变成白字白底。这里按日间/深色显式给出高对比度墨色。
+ */
+export const capsulePortalInk = (isDaylight: boolean): string => (isDaylight ? '#18181b' : '#f4f4f5');
