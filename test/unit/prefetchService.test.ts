@@ -1,22 +1,39 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SongResult } from '@/types';
 import { OnlineProviderError } from '@/types/onlineMusic';
 import { notifyAudioCached } from '@/services/audioCache';
 import { getSongResourceCacheKey } from '@/services/onlineMusic/resourceKeys';
-import { clearPrefetchRuntime, getPrefetchWindowKey, getPrefetchedData, resolvePrefetchAudioUrl, shouldRefreshPrefetchAfterQueueEdit, updatePrefetchedAudioUrl } from '@/services/prefetchService';
+import { recordAndroidNetworkState, resetAndroidNetworkStateForTests } from '@/services/androidNetworkState';
+import {
+    clearPrefetchRuntime,
+    getPrefetchWindowKey,
+    getPrefetchedData,
+    prefetchNearbySongs,
+    resolvePrefetchAudioUrl,
+    shouldRefreshPrefetchAfterQueueEdit,
+    updatePrefetchedAudioUrl,
+} from '@/services/prefetchService';
+import type * as ProfileServiceModule from '@/services/automix/profileService';
+import type * as ResourceCacheModule from '@/services/onlineMusic/resourceCache';
+import { useAutomixSettingsStore } from '@/stores/useAutomixSettingsStore';
+import { usePlaybackStore } from '@/stores/usePlaybackStore';
 
 // test/unit/prefetchService.test.ts
 
 const mocks = vi.hoisted(() => ({
     getAudioSource: vi.fn(),
+    getLyrics: vi.fn(),
     hasCachedSongAudio: vi.fn(),
     onlineRequestCooldown: vi.fn(),
     noteOnlineRequestCooldown: vi.fn(),
+    ensureTrackProfile: vi.fn(),
+    setAnalysisScope: vi.fn(),
 }));
 
 vi.mock('@/services/onlineMusic/omni', () => ({
     omni: {
         getAudioSource: (...args: unknown[]) => mocks.getAudioSource(...args),
+        getLyrics: (...args: unknown[]) => mocks.getLyrics(...args),
         canPlaySong: () => true,
         canPlayExternally: () => false,
         prefersOwnWordByWordLyrics: () => false,
@@ -26,12 +43,17 @@ vi.mock('@/services/onlineMusic/omni', () => ({
     },
 }));
 vi.mock('@/services/onlineMusic/resourceCache', async (importOriginal) => ({
-    ...await importOriginal<typeof import('@/services/onlineMusic/resourceCache')>(),
+    ...await importOriginal<typeof ResourceCacheModule>(),
     hasCachedSongAudio: (...args: unknown[]) => mocks.hasCachedSongAudio(...args),
 }));
 vi.mock('@/services/onlineMusic/failure/onlineRequestCooldown', () => ({
     onlineRequestCooldown: (...args: unknown[]) => mocks.onlineRequestCooldown(...args),
     noteOnlineRequestCooldown: (...args: unknown[]) => mocks.noteOnlineRequestCooldown(...args),
+}));
+vi.mock('@/services/automix/profileService', async (importOriginal) => ({
+    ...await importOriginal<typeof ProfileServiceModule>(),
+    ensureTrackProfile: (...args: unknown[]) => mocks.ensureTrackProfile(...args),
+    setAnalysisScope: (...args: unknown[]) => mocks.setAnalysisScope(...args),
 }));
 
 const song: SongResult = {
@@ -235,5 +257,194 @@ describe('resolvePrefetchAudioUrl', () => {
 
         await expect(resolvePrefetchAudioUrl(song, 'high', controller.signal)).resolves.toBeNull();
         expect(mocks.getAudioSource).not.toHaveBeenCalled();
+    });
+
+    it('skips remote provider requests under Android Data Saver while still returning cached audio', async () => {
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: true,
+            validated: true,
+            transport: 'cellular',
+            metered: true,
+            dataSaver: true,
+            reason: 'data-saver',
+        });
+
+        try {
+            await expect(resolvePrefetchAudioUrl(song, 'high', signal())).resolves.toBeNull();
+            expect(mocks.getAudioSource).not.toHaveBeenCalled();
+
+            mocks.hasCachedSongAudio.mockResolvedValueOnce(true);
+            await expect(resolvePrefetchAudioUrl(song, 'high', signal())).resolves.toEqual({ audioUrl: 'CACHED_IN_DB' });
+            expect(mocks.getAudioSource).not.toHaveBeenCalled();
+        } finally {
+            resetAndroidNetworkStateForTests();
+        }
+    });
+});
+
+describe('Android metered and Data Saver prefetch policy', () => {
+    const track = (id: string, name: string): SongResult => ({
+        ...song,
+        id,
+        name,
+        sourceRef: { kind: 'online', providerId: 'netease', mediaId: id },
+    });
+    const localTrack = (id: string, name: string): SongResult => ({
+        ...song,
+        id,
+        name,
+        sourceRef: { kind: 'local', mediaId: id },
+    });
+
+    const prevSong = track('p1', 'Prev');
+    const currentSong = track('c1', 'Current');
+    const next1 = track('n1', 'Next1');
+    const next2 = track('n2', 'Next2');
+    const queue = [prevSong, currentSong, next1, next2];
+
+    beforeEach(() => {
+        clearPrefetchRuntime();
+        resetAndroidNetworkStateForTests();
+        vi.clearAllMocks();
+        mocks.hasCachedSongAudio.mockResolvedValue(false);
+        mocks.onlineRequestCooldown.mockReturnValue(null);
+        mocks.getAudioSource.mockImplementation(async (target: SongResult) => ({
+            url: `https://audio.test/${target.id}.mp3`,
+            fetchedAt: 0,
+            quality: 'high',
+        }));
+        mocks.getLyrics.mockResolvedValue({
+            lyrics: null,
+            mainText: null,
+            wordByWordText: null,
+            translationText: null,
+            isPureMusic: true,
+            chorusRanges: [],
+        });
+        vi.stubGlobal('window', globalThis);
+        vi.stubGlobal('requestIdleCallback', (run: () => void) => {
+            const id = setTimeout(run, 0);
+            return id as unknown as number;
+        });
+        vi.stubGlobal('cancelIdleCallback', (id: number) => {
+            clearTimeout(id);
+        });
+        vi.spyOn(console, 'log').mockImplementation(() => { });
+        vi.spyOn(console, 'warn').mockImplementation(() => { });
+        useAutomixSettingsStore.setState({ automixEnabled: true });
+        usePlaybackStore.setState({ replayGainMode: 'off', isFmMode: false });
+    });
+
+    afterEach(() => {
+        clearPrefetchRuntime();
+        resetAndroidNetworkStateForTests();
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+        useAutomixSettingsStore.setState({ automixEnabled: false });
+        usePlaybackStore.setState({ replayGainMode: 'off', isFmMode: false });
+    });
+
+    it('narrows prefetch to only next1 on metered networks and skips remote ensureTrackProfile', async () => {
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: true,
+            validated: true,
+            transport: 'cellular',
+            metered: true,
+            dataSaver: false,
+            reason: 'cellular',
+        });
+
+        await prefetchNearbySongs(currentSong, queue, 'high');
+        await new Promise(resolve => setTimeout(resolve, 25));
+
+        expect(mocks.getAudioSource).toHaveBeenCalledTimes(1);
+        expect(mocks.getAudioSource).toHaveBeenCalledWith(next1, 'high');
+        expect(mocks.ensureTrackProfile).not.toHaveBeenCalled();
+
+        // Prefetch window key also converges to current + next1 only.
+        expect(getPrefetchWindowKey(currentSong, queue)).toBe(
+            `${getSongResourceCacheKey('audio', currentSong)}|${getSongResourceCacheKey('audio', next1)}`,
+        );
+    });
+
+    it('allows offline ensureTrackProfile for cached or local tracks even on metered or Data Saver networks', async () => {
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: true,
+            validated: true,
+            transport: 'cellular',
+            metered: true,
+            dataSaver: true,
+            reason: 'data-saver',
+        });
+
+        const localCurrent = localTrack('local-c', 'LocalCurrent');
+        updatePrefetchedAudioUrl(next1, 'CACHED_IN_DB', 'high');
+
+        await prefetchNearbySongs(localCurrent, [localCurrent, next1, next2], 'high');
+        await new Promise(resolve => setTimeout(resolve, 25));
+
+        expect(mocks.getAudioSource).not.toHaveBeenCalled();
+        expect(mocks.ensureTrackProfile).toHaveBeenCalledTimes(2);
+        expect(mocks.ensureTrackProfile).toHaveBeenNthCalledWith(1, expect.objectContaining({
+            song: localCurrent,
+            audioUrl: null,
+        }));
+        expect(mocks.ensureTrackProfile).toHaveBeenNthCalledWith(2, expect.objectContaining({
+            song: next1,
+            audioUrl: null,
+        }));
+    });
+
+    it('aborts an in-flight prefetch queue immediately when network switches to Data Saver', async () => {
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: true,
+            validated: true,
+            transport: 'wifi',
+            metered: false,
+            dataSaver: false,
+            reason: 'wifi',
+        });
+
+        let releaseFirstFetch!: () => void;
+        const firstFetchBlocked = new Promise<void>(resolve => {
+            releaseFirstFetch = resolve;
+        });
+
+        mocks.getAudioSource.mockImplementationOnce(async (target: SongResult) => {
+            await firstFetchBlocked;
+            return {
+                url: `https://audio.test/${target.id}.mp3`,
+                fetchedAt: 0,
+                quality: 'high',
+            };
+        });
+
+        await prefetchNearbySongs(currentSong, queue, 'high');
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(mocks.getAudioSource).toHaveBeenCalledTimes(1);
+        expect(mocks.getAudioSource).toHaveBeenCalledWith(next1, 'high');
+
+        // Transition to Data Saver while next1 is in flight: must abort immediately and never prefetch next2/prevSong.
+        recordAndroidNetworkState({
+            seq: 2,
+            connected: true,
+            validated: true,
+            transport: 'cellular',
+            metered: true,
+            dataSaver: true,
+            reason: 'data-saver',
+        });
+
+        releaseFirstFetch();
+        await new Promise(resolve => setTimeout(resolve, 25));
+
+        expect(mocks.getAudioSource).toHaveBeenCalledTimes(1);
+        expect(getPrefetchedData(next1, 'high')?.audioUrl ?? null).toBeNull();
+        expect(getPrefetchedData(next2, 'high')).toBeNull();
+        expect(getPrefetchedData(prevSong, 'high')).toBeNull();
     });
 });

@@ -9872,7 +9872,7 @@
   },
   "src/services/prefetchService.ts": {
     "@stylistic/indent": {
-      "count": 4
+      "count": 3
     },
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
@@ -9887,7 +9887,7 @@
       "count": 4
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 2
+      "count": 1
     }
   },
   "src/services/remoteControlActions.ts": {
@@ -12319,11 +12319,6 @@
       "count": 2
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
-  "test/unit/prefetchService.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
       "count": 1
     }
   },

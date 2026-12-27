@@ -1,8 +1,9 @@
 // @builtin-sources
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SongResult } from '../../../src/types';
 import { setBuiltinSourceRpc } from '../helpers/builtinSources';
 import { getPlaybackSongKey } from '../../../src/utils/appPlaybackGuards';
+import { recordAndroidNetworkState, resetAndroidNetworkStateForTests } from '../../../src/services/androidNetworkState';
 
 const hasCachedSongAudio = vi.fn<(song: SongResult, level?: string) => Promise<boolean>>();
 const hasCachedSongCover = vi.fn<(song: SongResult) => Promise<boolean>>();
@@ -107,6 +108,11 @@ describe('cachePlayedTrackAssets', () => {
         vi.stubGlobal('Audio', HeaderReader);
         vi.spyOn(console, 'log').mockImplementation(() => { });
         clearCachedSongAudioDistrust(onlineSong);
+        resetAndroidNetworkStateForTests();
+    });
+
+    afterEach(() => {
+        resetAndroidNetworkStateForTests();
     });
 
     // An expired or refused stream URL answers with an error page. That page is a body like any
@@ -513,5 +519,64 @@ describe('cachePlayedTrackAssets', () => {
         expect(saveAudioBlob).toHaveBeenCalledTimes(1);
         expect(saveAudioBlob.mock.calls[0][0]).toBe(getSongResourceCacheKey('audio', onlineSong));
         expect(isCachedSongAudioDistrusted(onlineSong)).toBe(false);
+    });
+
+    describe('Android metered and Data Saver throttling', () => {
+        it('skips full-track audio and remote cover downloads on a metered network', async () => {
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'cellular',
+                metered: true,
+                dataSaver: false,
+                reason: 'cellular',
+            });
+
+            const written = await cachePlayedTrackAssets(onlineSong, 'https://cdn.example/audio.mp3');
+
+            expect(written).toEqual({ audio: false, cover: false });
+            expect(fetch).not.toHaveBeenCalled();
+            expect(saveAudioBlob).not.toHaveBeenCalled();
+            expect(saveToCache).not.toHaveBeenCalled();
+        });
+
+        it('skips full-track audio and remote cover downloads when Data Saver is enabled', async () => {
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: false,
+                dataSaver: true,
+                reason: 'data-saver',
+            });
+
+            const written = await cachePlayedTrackAssets(onlineSong, 'https://cdn.example/audio.mp3');
+
+            expect(written).toEqual({ audio: false, cover: false });
+            expect(fetch).not.toHaveBeenCalled();
+            expect(saveAudioBlob).not.toHaveBeenCalled();
+            expect(saveToCache).not.toHaveBeenCalled();
+        });
+
+        it('keeps existing caching behavior on unmetered Wi-Fi', async () => {
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: false,
+                dataSaver: false,
+                reason: 'wifi',
+            });
+
+            const written = await cachePlayedTrackAssets(onlineSong, 'https://cdn.example/audio.mp3');
+
+            expect(written).toEqual({ audio: true, cover: true });
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(saveAudioBlob).toHaveBeenCalledTimes(1);
+            expect(saveToCache).toHaveBeenCalledTimes(1);
+        });
     });
 });

@@ -10,6 +10,7 @@ import {
     subscribeAndroidNetworkState,
     subscribeNetworkRecovery,
 } from '@/services/androidNetworkState';
+import { getAndroidNetworkPolicy, getAndroidNetworkPolicyMode } from '@/services/androidNetworkPolicy';
 import type { AndroidNetworkStateEvent } from '@/utils/androidRuntime';
 
 // Unit tests for androidNetworkState metered/dataSaver normalization, sequence deduplication, and subscriber events.
@@ -167,5 +168,74 @@ describe('androidNetworkState', () => {
         } finally {
             unsub();
         }
+    });
+
+    it('maps native network state into unmetered, metered, and data-saver policies', () => {
+        // Non-Android / uninitialized state defaults to unmetered for zero desktop regression.
+        expect(getAndroidNetworkPolicyMode()).toBe('unmetered');
+        expect(getAndroidNetworkPolicy()).toEqual({
+            mode: 'unmetered',
+            prefetchNextCount: 2,
+            prefetchPrevCount: 1,
+            allowRemotePrefetch: true,
+            allowRemoteAutomixAnalysis: true,
+            allowPlayedTrackAudioCache: true,
+            allowPlayedTrackCoverCache: true,
+        });
+
+        // Ordinary metered cellular network narrows prefetch window and disables heavy background downloads.
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: true,
+            validated: true,
+            transport: 'cellular',
+            metered: true,
+            dataSaver: false,
+            reason: 'cellular',
+        });
+        expect(getAndroidNetworkPolicyMode()).toBe('metered');
+        expect(getAndroidNetworkPolicy()).toEqual({
+            mode: 'metered',
+            prefetchNextCount: 1,
+            prefetchPrevCount: 0,
+            allowRemotePrefetch: true,
+            allowRemoteAutomixAnalysis: false,
+            allowPlayedTrackAudioCache: false,
+            allowPlayedTrackCoverCache: false,
+        });
+
+        // System Data Saver takes precedence over unmetered Wi-Fi and disables all remote background work.
+        recordAndroidNetworkState({
+            seq: 2,
+            connected: true,
+            validated: true,
+            transport: 'wifi',
+            metered: false,
+            dataSaver: true,
+            reason: 'data-saver',
+        });
+        expect(getAndroidNetworkPolicyMode()).toBe('data-saver');
+        expect(getAndroidNetworkPolicy()).toEqual({
+            mode: 'data-saver',
+            prefetchNextCount: 0,
+            prefetchPrevCount: 0,
+            allowRemotePrefetch: false,
+            allowRemoteAutomixAnalysis: false,
+            allowPlayedTrackAudioCache: false,
+            allowPlayedTrackCoverCache: false,
+        });
+
+        // Returning to unmetered Wi-Fi with Data Saver off restores full policy.
+        recordAndroidNetworkState({
+            seq: 3,
+            connected: true,
+            validated: true,
+            transport: 'wifi',
+            metered: false,
+            dataSaver: false,
+            reason: 'wifi',
+        });
+        expect(getAndroidNetworkPolicyMode()).toBe('unmetered');
+        expect(getAndroidNetworkPolicy().allowRemotePrefetch).toBe(true);
     });
 });

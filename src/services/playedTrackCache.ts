@@ -12,6 +12,7 @@ import { isAndroidApp } from '../utils/androidRuntime';
 import { getSizedCoverUrl } from '../utils/coverUrl';
 import { isHlsAudioUrl, resolveAndroidProgressiveAudioSrc } from './hlsAudioPlayback';
 import { mayStoreSongAudio, whyPreviewClip } from './wholeSongCheck';
+import { getAndroidNetworkPolicy } from './androidNetworkPolicy';
 
 // src/services/playedTrackCache.ts
 
@@ -58,6 +59,7 @@ export const cachePlayedTrackAssets = async (
     if (!song) return NOTHING_WRITTEN;
 
     const result: PlayedTrackCacheResult = { audio: false, cover: false };
+    const networkPolicy = getAndroidNetworkPolicy();
 
     // The quality level `src` was fetched at, as noted when the URL was handed out - not the quality
     // option as it stands now, which may have been moved while the song played. "No copy yet" below
@@ -83,6 +85,8 @@ export const cachePlayedTrackAssets = async (
             result.audio = true;
             console.log('[Cache] Fully played song kept by its provider:', song.name);
         }
+    } else if (!networkPolicy.allowPlayedTrackAudioCache) {
+        // Metered and Data Saver networks skip post-playback full-track re-downloads.
     } else if (src && !src.startsWith('blob:') && (!await hasCachedSongAudio(song, level) || isCachedSongAudioDistrusted(song))) {
         // A copy that failed to decode in this session (mediaCacheGuard.ts) is written over by this
         // download where it passes, though a copy is there.
@@ -136,7 +140,7 @@ export const cachePlayedTrackAssets = async (
     // `https:` test also keeps out the blob: URL the app hands back for an already-cached cover,
     // which the old code refetched and rewrote on every play.
     const isLocal = getPlaybackSourceRef(song).kind === 'local';
-    if (!isLocal && cover?.startsWith('https:') && !await hasCachedSongCover(song)) {
+    if (networkPolicy.allowPlayedTrackCoverCache && !isLocal && cover?.startsWith('https:') && !await hasCachedSongCover(song)) {
         try {
             const coverFetchUrl = isAndroidApp() ? (getSizedCoverUrl(cover, 600) || cover) : cover;
             const response = await fetch(coverFetchUrl, { mode: 'cors' });
