@@ -8,6 +8,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class FoliaAndroidPluginExportTest {
@@ -207,6 +213,130 @@ class FoliaAndroidPluginExportTest {
                 "Application Context fallback must add FLAG_ACTIVITY_NEW_TASK",
                 (spec.chooserFlags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0,
             )
+        }
+    }
+
+    @Test
+    fun stagedExportTimeoutCallbackReleasesExportSlotAutomatically() {
+        val plugin = FoliaAndroidPlugin()
+        val cacheDir = tempFolder.newFolder("plugin-timeout")
+        val executor = Executors.newSingleThreadExecutor()
+        val sessionId = AndroidFileExportHelper.generateExportId(16)
+        val nextExportId = AndroidFileExportHelper.generateExportId(16)
+        val closedLatch = CountDownLatch(1)
+        val server = AndroidStagedExportServer(
+            cacheDir = cacheDir,
+            sessionId = sessionId,
+            sessionTimeoutMs = 80L,
+            onSessionClosed = { closedSessionId, completed ->
+                plugin.handleStagedExportServerClosed(closedSessionId, completed)
+                closedLatch.countDown()
+            },
+        )
+        try {
+            assertTrue(plugin.tryAcquireExportSlot(sessionId))
+            assertTrue(plugin.attachStagedExportServer(sessionId, server))
+            server.start(executor)
+
+            assertTrue("Expected staged export server timeout callback", closedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue("Slot must be released after timeout", plugin.activePendingExportIdsSnapshot().isEmpty())
+            assertTrue("New export must acquire slot after timeout", plugin.tryAcquireExportSlot(nextExportId))
+            plugin.releaseExportSlot(nextExportId)
+        } finally {
+            server.abort()
+            executor.shutdownNow()
+            plugin.handleOnDestroy()
+        }
+    }
+
+    @Test
+    fun tryAcquireExportSlotReclaimsClosedIncompleteServerButRejectsActiveOrCompletedUpload() {
+        val plugin = FoliaAndroidPlugin()
+        val cacheDir = tempFolder.newFolder("plugin-liveness")
+        val executor = Executors.newSingleThreadExecutor()
+        val activeId = AndroidFileExportHelper.generateExportId(16)
+        val completedId = AndroidFileExportHelper.generateExportId(16)
+        val nextId = AndroidFileExportHelper.generateExportId(16)
+
+        val activeServer = AndroidStagedExportServer(cacheDir = cacheDir, sessionId = activeId)
+        val completedLatch = CountDownLatch(1)
+        val completedServer = AndroidStagedExportServer(
+            cacheDir = cacheDir,
+            sessionId = completedId,
+            onSessionClosed = { closedSessionId, completed ->
+                plugin.handleStagedExportServerClosed(closedSessionId, completed)
+                completedLatch.countDown()
+            },
+        )
+        try {
+            // 1. Live listening server rejects concurrent export.
+            assertTrue(plugin.tryAcquireExportSlot(activeId))
+            assertTrue(plugin.attachStagedExportServer(activeId, activeServer))
+            assertFalse("Active open server must reject concurrent export", plugin.tryAcquireExportSlot(nextId))
+
+            // 2. Closed + incomplete server is treated as stale and reclaimed by next export.
+            activeServer.close()
+            assertTrue(activeServer.isClosed)
+            assertFalse(activeServer.isUploadComplete)
+            assertTrue("Closed incomplete server slot must be reclaimed", plugin.tryAcquireExportSlot(completedId))
+            assertEquals(setOf(completedId), plugin.activePendingExportIdsSnapshot())
+
+            // 3. Completed upload server keeps slot reserved until commitStagedExport or page reload.
+            assertTrue(plugin.attachStagedExportServer(completedId, completedServer))
+            completedServer.start(executor)
+            val payload = "done".toByteArray(StandardCharsets.UTF_8)
+            val conn = (URL(completedServer.uploadUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                setFixedLengthStreamingMode(payload.size)
+                setRequestProperty("Origin", "https://localhost")
+                setRequestProperty("X-Folia-Export-Token", completedServer.token)
+            }
+            conn.outputStream.use { it.write(payload) }
+            assertEquals(200, conn.responseCode)
+            conn.disconnect()
+
+            assertTrue(completedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue(completedServer.isClosed)
+            assertTrue(completedServer.isUploadComplete)
+            assertEquals(setOf(completedId), plugin.activePendingExportIdsSnapshot())
+            assertFalse("Completed upload awaiting commit must still block concurrent export", plugin.tryAcquireExportSlot(nextId))
+        } finally {
+            activeServer.abort()
+            completedServer.abort()
+            executor.shutdownNow()
+            plugin.handleOnDestroy()
+        }
+    }
+
+    @Test
+    fun resetStagedExportForPageReloadAbortsActiveUploadWithoutDisturbingSafPhase() {
+        val plugin = FoliaAndroidPlugin()
+        val cacheDir = tempFolder.newFolder("plugin-reload")
+        val uploadId = AndroidFileExportHelper.generateExportId(16)
+        val safExportId = AndroidFileExportHelper.generateExportId(16)
+        val uploadServer = AndroidStagedExportServer(cacheDir = cacheDir, sessionId = uploadId)
+        try {
+            // 1. Active upload server is aborted and its slot is released on page reload.
+            val stagedFile = AndroidFileExportHelper.stagePendingExportBytes(cacheDir, uploadId, byteArrayOf(7, 8, 9))
+            assertTrue(stagedFile.isFile)
+            assertTrue(plugin.tryAcquireExportSlot(uploadId))
+            assertTrue(plugin.attachStagedExportServer(uploadId, uploadServer))
+
+            plugin.resetStagedExportForPageReload()
+
+            assertTrue(uploadServer.isClosed)
+            assertFalse("Pending file for aborted upload must be deleted", stagedFile.exists())
+            assertTrue("Upload slot must be cleared on page reload", plugin.activePendingExportIdsSnapshot().isEmpty())
+
+            // 2. SAF phase (activeExportId set, activeStagedServer == null) must NOT be disturbed by page reload.
+            assertTrue(plugin.tryAcquireExportSlot(safExportId))
+            plugin.resetStagedExportForPageReload()
+            assertEquals(setOf(safExportId), plugin.activePendingExportIdsSnapshot())
+            plugin.releaseExportSlot(safExportId)
+        } finally {
+            uploadServer.abort()
+            plugin.handleOnDestroy()
         }
     }
 }

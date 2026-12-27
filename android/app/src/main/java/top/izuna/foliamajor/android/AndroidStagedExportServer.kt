@@ -34,6 +34,7 @@ class AndroidStagedExportServer(
     val maxBytes: Long = AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES,
     private val sessionTimeoutMs: Long = DEFAULT_SESSION_TIMEOUT_MS,
     private val socketReadTimeoutMs: Int = DEFAULT_SOCKET_READ_TIMEOUT_MS,
+    private val onSessionClosed: ((sessionId: String, completed: Boolean) -> Unit)? = null,
 ) : AutoCloseable {
 
     companion object {
@@ -57,7 +58,11 @@ class AndroidStagedExportServer(
     private val serverSocket: ServerSocket
     private val closed = AtomicBoolean(false)
     private val completed = AtomicBoolean(false)
+    private val closeCallbackInvoked = AtomicBoolean(false)
     private val bytesWrittenRef = AtomicLong(-1L)
+
+    val isClosed: Boolean
+        get() = closed.get()
 
     val port: Int
         get() = serverSocket.localPort
@@ -136,9 +141,17 @@ class AndroidStagedExportServer(
             // Ensure socket is closed in finally.
         } finally {
             close()
-            if (!completed.get()) {
+            val uploadCompleted = completed.get()
+            if (!uploadCompleted) {
                 AndroidFileExportHelper.deletePendingExportFile(cacheDir, sessionId)
             }
+            notifySessionClosedOnce(uploadCompleted)
+        }
+    }
+
+    private fun notifySessionClosedOnce(uploadCompleted: Boolean) {
+        if (closeCallbackInvoked.compareAndSet(false, true)) {
+            runCatching { onSessionClosed?.invoke(sessionId, uploadCompleted) }
         }
     }
 

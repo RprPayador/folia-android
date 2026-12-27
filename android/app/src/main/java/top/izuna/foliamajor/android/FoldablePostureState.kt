@@ -308,3 +308,105 @@ class FoldablePostureStateTracker(initial: FoldablePostureState = FoldablePostur
         return snap
     }
 }
+
+/**
+ * Pure Kotlin coordinator that caches the latest raw [FoldFeatureSample] list from
+ * `WindowLayoutInfo` and reprojects hinge bounds whenever the WebView/window layout metrics
+ * become valid or change (cold start 0x0 deferral, rotation, split-screen resize, page reload).
+ */
+class FoldablePostureReprojectionCoordinator(
+    private val tracker: FoldablePostureStateTracker = FoldablePostureStateTracker(),
+) {
+    private var latestFeatures: List<FoldFeatureSample> = emptyList()
+    private var hasReceivedFeatures: Boolean = false
+    private var pendingReprojection: Boolean = false
+
+    fun snapshot(): FoldablePostureState = tracker.snapshot()
+
+    @Synchronized
+    fun isPendingReprojection(): Boolean = pendingReprojection
+
+    /**
+     * Records a new [FoldFeatureSample] list from `WindowLayoutInfo`.
+     * When the target view has non-positive dimensions (e.g. cold start before first layout),
+     * the raw features are retained and reprojection is deferred instead of locking to [FoldablePostureState.FLAT].
+     */
+    @Synchronized
+    fun onFeaturesChanged(
+        features: List<FoldFeatureSample>,
+        leftInWindowPx: Int,
+        topInWindowPx: Int,
+        widthPx: Int,
+        heightPx: Int,
+        density: Float,
+    ): FoldablePostureState? {
+        latestFeatures = features.toList()
+        hasReceivedFeatures = true
+        if (widthPx <= 0 || heightPx <= 0) {
+            pendingReprojection = true
+            return null
+        }
+        pendingReprojection = false
+        val next = FoldablePostureState.fromFeatures(
+            features = latestFeatures,
+            webViewLeftInWindowPx = leftInWindowPx,
+            webViewTopInWindowPx = topInWindowPx,
+            webViewWidthPx = widthPx,
+            webViewHeightPx = heightPx,
+            density = density,
+        )
+        return if (tracker.update(next)) next else null
+    }
+
+    /**
+     * Reprojects the cached [FoldFeatureSample] list against updated view/window metrics.
+     * Returns a non-null [FoldablePostureState] only when the resolved posture or hinge bounds
+     * changed relative to the last dispatched snapshot.
+     */
+    @Synchronized
+    fun onLayoutMetricsChanged(
+        leftInWindowPx: Int,
+        topInWindowPx: Int,
+        widthPx: Int,
+        heightPx: Int,
+        density: Float,
+    ): FoldablePostureState? {
+        if (!hasReceivedFeatures || widthPx <= 0 || heightPx <= 0) {
+            return null
+        }
+        pendingReprojection = false
+        val next = FoldablePostureState.fromFeatures(
+            features = latestFeatures,
+            webViewLeftInWindowPx = leftInWindowPx,
+            webViewTopInWindowPx = topInWindowPx,
+            webViewWidthPx = widthPx,
+            webViewHeightPx = heightPx,
+            density = density,
+        )
+        return if (tracker.update(next)) next else null
+    }
+
+    @Synchronized
+    fun markPageReloaded() {
+        tracker.markPageReloaded()
+    }
+
+    @Synchronized
+    fun consumePendingSync(): FoldablePostureState? {
+        if (pendingReprojection) {
+            return null
+        }
+        return tracker.consumePendingSync()
+    }
+
+    /**
+     * Clears cached raw features when listeners are unregistered in `onStop()` so stale
+     * pre-background features cannot trigger misleading reprojections before fresh samples arrive.
+     */
+    @Synchronized
+    fun onListenerStopped() {
+        latestFeatures = emptyList()
+        hasReceivedFeatures = false
+        pendingReprojection = false
+    }
+}

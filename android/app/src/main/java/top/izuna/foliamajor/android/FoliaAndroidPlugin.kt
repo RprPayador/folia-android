@@ -96,6 +96,10 @@ class FoliaAndroidPlugin : Plugin() {
             }
         }
 
+        internal fun resetActiveStagedExportForPageReload() {
+            activeInstance?.resetStagedExportForPageReload()
+        }
+
         private val mediaActionSeq = AtomicLong(0L)
         private val sourceAuthChangedSeq = AtomicLong(0L)
         private val activeExternalAudioLock = Any()
@@ -766,10 +770,46 @@ class FoliaAndroidPlugin : Plugin() {
 
     internal fun tryAcquireExportSlot(exportId: String): Boolean = synchronized(exportLock) {
         if (activeExportId != null) {
-            return false
+            val server = activeStagedServer
+            val isStaleClosedUpload = server != null && server.isClosed && !server.isUploadComplete
+            if (!isStaleClosedUpload) {
+                return false
+            }
+            activeStagedServer = null
+            activeExportId = null
         }
         activeExportId = exportId
         true
+    }
+
+    internal fun attachStagedExportServer(
+        sessionId: String,
+        server: AndroidStagedExportServer,
+    ): Boolean = synchronized(exportLock) {
+        if (isDestroyed.get() || activeExportId != sessionId) {
+            false
+        } else {
+            activeStagedServer = server
+            true
+        }
+    }
+
+    internal fun handleStagedExportServerClosed(sessionId: String, completed: Boolean) {
+        if (!completed) {
+            releaseExportSlot(sessionId)
+        }
+    }
+
+    internal fun resetStagedExportForPageReload() {
+        val serverToAbort = synchronized(exportLock) {
+            val server = activeStagedServer ?: return@synchronized null
+            activeStagedServer = null
+            if (activeExportId == server.sessionId) {
+                activeExportId = null
+            }
+            server
+        }
+        serverToAbort?.abort()
     }
 
     internal fun releaseExportSlot(exportId: String? = null) {
@@ -2095,16 +2135,12 @@ class FoliaAndroidPlugin : Plugin() {
                 val created = AndroidStagedExportServer(
                     cacheDir = cacheDir,
                     sessionId = sessionId,
+                    onSessionClosed = { closedSessionId, completed ->
+                        handleStagedExportServerClosed(closedSessionId, completed)
+                    },
                 )
                 server = created
-                val registered = synchronized(exportLock) {
-                    if (isDestroyed.get() || activeExportId != sessionId) {
-                        false
-                    } else {
-                        activeStagedServer = created
-                        true
-                    }
-                }
+                val registered = attachStagedExportServer(sessionId, created)
                 if (!registered) {
                     created.abort()
                     releaseExportSlot(sessionId)

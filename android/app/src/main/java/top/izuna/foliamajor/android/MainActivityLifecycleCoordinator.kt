@@ -469,7 +469,7 @@ internal object MainActivityLifecycleCleanup {
     }
 }
 
-/** 编排 `MainActivity` 配置变更与多窗口切换时的手势排除清理、沉浸式与 insets 重同步顺序。 */
+/** 编排 `MainActivity` 配置变更与多窗口切换时的手势排除清理、沉浸式、insets 与折叠姿态重同步顺序。 */
 internal object MainActivityWindowResyncCoordinator {
     fun resyncOnWindowOrConfigChange(
         uiMode: Int,
@@ -482,6 +482,7 @@ internal object MainActivityWindowResyncCoordinator {
         requestApplyInsets: () -> Unit,
         postToNextFrame: (Runnable) -> Unit,
         dispatchGestureExclusionResyncToWebView: () -> Unit,
+        reprojectFoldablePosture: () -> Unit = {},
     ) {
         clearGestureExclusionRects()
         handleUiModeConfigurationChange(uiMode)
@@ -494,6 +495,7 @@ internal object MainActivityWindowResyncCoordinator {
         postToNextFrame(
             Runnable {
                 reapply(latestMultiWindowProvider())
+                reprojectFoldablePosture()
                 dispatchGestureExclusionResyncToWebView()
             },
         )

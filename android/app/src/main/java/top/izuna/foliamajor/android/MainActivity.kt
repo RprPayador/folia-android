@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.View
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
@@ -79,16 +80,19 @@ class MainActivity : BridgeActivity() {
     }
 
     private val systemBarsTracker = SystemBarsStateTracker()
-    private val foldablePostureTracker = FoldablePostureStateTracker()
+    private val foldablePostureCoordinator = FoldablePostureReprojectionCoordinator()
     private var windowInfoTrackerAdapter: WindowInfoTrackerCallbackAdapter? = null
     private var windowLayoutInfoConsumer: Consumer<WindowLayoutInfo>? = null
+    private var foldableLayoutChangeListener: View.OnLayoutChangeListener? = null
+    private var foldableObservedWebView: View? = null
+    private var foldableObservedDecorView: View? = null
     private var systemThemeTracker = SystemThemeStateTracker()
 
     val currentSystemBarsState: SystemBarsState
         get() = systemBarsTracker.snapshot()
 
     val currentFoldablePostureState: FoldablePostureState
-        get() = foldablePostureTracker.snapshot()
+        get() = foldablePostureCoordinator.snapshot()
 
     val currentSafeInsetsDp: SafeInsetsDp
         get() = systemBarsTracker.snapshot().insets
@@ -743,31 +747,81 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun registerFoldablePostureListener() {
-        if (windowLayoutInfoConsumer != null) return
-        val adapter = windowInfoTrackerAdapter
-            ?: WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(this)).also {
-                windowInfoTrackerAdapter = it
+        if (windowLayoutInfoConsumer == null) {
+            val adapter = windowInfoTrackerAdapter
+                ?: WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(this)).also {
+                    windowInfoTrackerAdapter = it
+                }
+            val consumer = Consumer<WindowLayoutInfo> { layoutInfo ->
+                handleWindowLayoutInfo(layoutInfo)
             }
-        val consumer = Consumer<WindowLayoutInfo> { layoutInfo ->
-            handleWindowLayoutInfo(layoutInfo)
+            windowLayoutInfoConsumer = consumer
+            adapter.addWindowLayoutInfoListener(this, ContextCompat.getMainExecutor(this), consumer)
         }
-        windowLayoutInfoConsumer = consumer
-        adapter.addWindowLayoutInfoListener(this, ContextCompat.getMainExecutor(this), consumer)
+        if (foldableLayoutChangeListener == null) {
+            val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                reprojectFoldablePosture()
+            }
+            foldableLayoutChangeListener = listener
+            val webView = bridge?.webView
+            if (webView != null) {
+                webView.addOnLayoutChangeListener(listener)
+                foldableObservedWebView = webView
+            }
+            val decorView = window?.decorView
+            if (decorView != null && decorView !== webView) {
+                decorView.addOnLayoutChangeListener(listener)
+                foldableObservedDecorView = decorView
+            }
+        }
     }
 
     private fun unregisterFoldablePostureListener() {
-        val consumer = windowLayoutInfoConsumer ?: return
-        windowLayoutInfoConsumer = null
-        windowInfoTrackerAdapter?.removeWindowLayoutInfoListener(consumer)
+        val consumer = windowLayoutInfoConsumer
+        if (consumer != null) {
+            windowLayoutInfoConsumer = null
+            windowInfoTrackerAdapter?.removeWindowLayoutInfoListener(consumer)
+        }
+        val listener = foldableLayoutChangeListener
+        if (listener != null) {
+            foldableLayoutChangeListener = null
+            foldableObservedWebView?.removeOnLayoutChangeListener(listener)
+            foldableObservedDecorView?.removeOnLayoutChangeListener(listener)
+            foldableObservedWebView = null
+            foldableObservedDecorView = null
+        }
+        foldablePostureCoordinator.onListenerStopped()
     }
 
-    private fun handleWindowLayoutInfo(layoutInfo: WindowLayoutInfo) {
+    private fun resolveFoldableTargetView(): View? {
         val webView = bridge?.webView
-        val targetView = if (webView != null && webView.width > 0 && webView.height > 0) {
+        return if (webView != null && webView.width > 0 && webView.height > 0) {
             webView
         } else {
             window?.decorView
         }
+    }
+
+    private fun reprojectFoldablePosture() {
+        val targetView = resolveFoldableTargetView()
+        val targetWidth = targetView?.width ?: 0
+        val targetHeight = targetView?.height ?: 0
+        val loc = IntArray(2)
+        targetView?.getLocationInWindow(loc)
+        val density = resources.displayMetrics.density
+        foldablePostureCoordinator.onLayoutMetricsChanged(
+            leftInWindowPx = loc[0],
+            topInWindowPx = loc[1],
+            widthPx = targetWidth,
+            heightPx = targetHeight,
+            density = density,
+        )?.let { next ->
+            pushFoldablePostureStateToWebView(next)
+        }
+    }
+
+    private fun handleWindowLayoutInfo(layoutInfo: WindowLayoutInfo) {
+        val targetView = resolveFoldableTargetView()
         val targetWidth = targetView?.width ?: 0
         val targetHeight = targetView?.height ?: 0
         val loc = IntArray(2)
@@ -802,15 +856,14 @@ class MainActivity : BridgeActivity() {
                 )
             }
 
-        val next = FoldablePostureState.fromFeatures(
+        foldablePostureCoordinator.onFeaturesChanged(
             features = samples,
-            webViewLeftInWindowPx = loc[0],
-            webViewTopInWindowPx = loc[1],
-            webViewWidthPx = targetWidth,
-            webViewHeightPx = targetHeight,
+            leftInWindowPx = loc[0],
+            topInWindowPx = loc[1],
+            widthPx = targetWidth,
+            heightPx = targetHeight,
             density = density,
-        )
-        if (foldablePostureTracker.update(next)) {
+        )?.let { next ->
             pushFoldablePostureStateToWebView(next)
         }
     }
@@ -854,8 +907,9 @@ class MainActivity : BridgeActivity() {
                 splashHoldController.markWebViewReady()
                 systemBarsTracker.markPageReloaded()
                 systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
-                foldablePostureTracker.markPageReloaded()
-                foldablePostureTracker.consumePendingSync()?.let { pushFoldablePostureStateToWebView(it) }
+                foldablePostureCoordinator.markPageReloaded()
+                reprojectFoldablePosture()
+                foldablePostureCoordinator.consumePendingSync()?.let { pushFoldablePostureStateToWebView(it) }
                 flushPendingSharedContentToWebView()
                 flushPendingExternalIntentToWebView()
             },
@@ -891,10 +945,12 @@ class MainActivity : BridgeActivity() {
 
     internal fun handlePageReloadStarted(
         onResetMediaBridge: () -> Unit = { FoliaAndroidPlugin.resetActiveMediaBridgeForPageReload() },
+        onResetStagedExport: () -> Unit = { FoliaAndroidPlugin.resetActiveStagedExportForPageReload() },
     ) {
         resetBackInterceptionForPageReload()
         clearGestureExclusionRects()
         onResetMediaBridge()
+        onResetStagedExport()
     }
 
     /**
@@ -1114,6 +1170,7 @@ class MainActivity : BridgeActivity() {
             requestApplyInsets = { ViewCompat.requestApplyInsets(window.decorView) },
             postToNextFrame = { task -> window.decorView.post(task) },
             dispatchGestureExclusionResyncToWebView = ::dispatchGestureExclusionResyncToWebView,
+            reprojectFoldablePosture = ::reprojectFoldablePosture,
         )
     }
 
@@ -1144,6 +1201,7 @@ class MainActivity : BridgeActivity() {
             requestApplyInsets = { ViewCompat.requestApplyInsets(window.decorView) },
             postToNextFrame = { task -> window.decorView.post(task) },
             dispatchGestureExclusionResyncToWebView = ::dispatchGestureExclusionResyncToWebView,
+            reprojectFoldablePosture = ::reprojectFoldablePosture,
         )
     }
 
@@ -1198,7 +1256,7 @@ class MainActivity : BridgeActivity() {
         }
         systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
         registerFoldablePostureListener()
-        foldablePostureTracker.consumePendingSync()?.let { pushFoldablePostureStateToWebView(it) }
+        foldablePostureCoordinator.consumePendingSync()?.let { pushFoldablePostureStateToWebView(it) }
     }
 
     override fun onStop() {
